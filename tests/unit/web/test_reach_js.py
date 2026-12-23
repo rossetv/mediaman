@@ -71,6 +71,14 @@ def test_writes_held_in_a_silence_go_one_after_another_in_the_order_pressed(out)
     }
 
 
+def test_a_held_write_with_no_answer_keeps_the_next_back_only_so_long(out) -> None:
+    assert out["heldWriteNeverAnswered"] == {
+        "early": ["/first"],
+        "sent": ["/first", "/second"],
+        "ends": ["waits", "came"],
+    }
+
+
 def test_a_change_still_held_as_the_page_goes_is_sent_then_and_only_then(out) -> None:
     assert out["heldChangeAsThePageGoes"] == {"before": 0, "gone": 1, "kept": ["/w"], "after": 1}
 

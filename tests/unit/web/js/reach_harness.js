@@ -135,6 +135,22 @@ const scenarios = {
     await p.pass(20000);
     return { sent: p.sent.filter((s) => s[0] === 'POST').map((s) => s[1]), ends: [first.is, second.is] };
   },
+  async heldWriteNeverAnswered() {
+    const p = page();
+    p.server.how = 'away';
+    p.end(p.api.get('/a', { hold: true }));
+    await p.pass(5000);
+    p.server.takes['/first'] = 1e9;
+    const first = p.end(p.api.post('/first', {}));
+    const second = p.end(p.api.post('/second', {}));
+    p.server.how = 'up';
+    const writes = () => p.sent.filter((s) => s[0] === 'POST').map((s) => s[1]);
+    for (let i = 0; i < 20 && !writes().length; i++) await p.pass(500);
+    await p.pass(20000);
+    const early = writes();
+    await p.pass(6000);
+    return { early, sent: writes(), ends: [first.is, second.is] };
+  },
   async late() {
     const out = {};
     for (const url of ['/a', '/api/plex/libraries?counts=1', '/api/setup/libraries', '/api/watch/languages/7/audio?language=fr']) {

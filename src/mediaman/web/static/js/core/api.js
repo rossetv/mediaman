@@ -45,7 +45,8 @@
  *
  * A write is never sent twice. One asked for while mediaman is known not to answer
  * is sent once it does, or rejects as above, unsent; those so held go in the order
- * they were asked for, each once the one before is answered or has failed. One whose
+ * they were asked for, each once the one before is answered, has failed or has been
+ * out for 25 s. One whose
  * answer was lost rejects as above, and says that it may have gone through.
  * ``options.keepalive`` sends it at once, to outlive the page. ``options.onSend`` is
  * called as a request goes out: until then an abort leaves it unsent. A write has no
@@ -276,7 +277,8 @@
     }).then(function (got) { over(); return got; }, function (err) { over(); return cut(err); });
   }
 
-  var turn = null; // settles once the newest write that was held is answered or has failed
+  var turn = null; // settles once the next held write may go
+  var TURN_MS = 25000; // a write out this long holds back no other
 
   /* *endpoint*'s answer, waited for as the head of this file says. */
   function answerOf(endpoint, fetchOpts, options, isWrite) {
@@ -285,9 +287,11 @@
     var tries = 0;
     var lates = 0;
     var renewed = false;
+    var out = null; // called as a held write goes out
     function send() {
       if (options.signal && options.signal.aborted) return Promise.reject(aborted());
       if (options.onSend) options.onSend();
+      if (out) out();
       return exchange(endpoint, Object.assign({}, fetchOpts), options.signal, limit, !isWrite && !atOnce && !renewed).then(function (got) {
         if (got === RENEW) {
           renewed = true;
@@ -313,9 +317,17 @@
       });
     }
     if (!isWrite || atOnce || !(turn || MM.reach.gap())) return ask();
-    var mine = (turn || Promise.resolve()).then(ask);
-    function over() { if (turn === done) turn = null; }
-    var done = turn = mine.then(over, over);
+    var free;
+    var timer = null;
+    var before = turn || Promise.resolve();
+    var done = turn = new Promise(function (resolve) { free = resolve; });
+    done.then(function () {
+      clearTimeout(timer);
+      if (turn === done) turn = null;
+    });
+    out = function () { timer = setTimeout(free, TURN_MS); };
+    var mine = before.then(ask);
+    mine.then(free, free);
     return mine;
   }
 
