@@ -413,7 +413,7 @@ def test_a_film_taken_in_doubt_is_put_before_a_person_until_they_keep_it(world):
     file = _take_in_doubt(world)
     [row] = namesakes.films_in_doubt(world.conn)
     assert (row["file_id"], row["other_show"]) == (file, "Lantern (2019, 92 minutes)")
-    assert "may be another film" in _asked_about(world)[0]
+    assert "The file of Lantern (2019) may be another film." in _asked_about(world)[0]
 
     namesakes.settle(world.conn, file, replace=False, film=True)
     assert namesakes.films_in_doubt(world.conn) == [] == _asked_about(world)

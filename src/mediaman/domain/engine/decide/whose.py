@@ -204,6 +204,11 @@ def plain_name(title: str) -> str:
     return _IN_BRACKETS.sub("", title) or title
 
 
+def dated_name(title: str, year: int | None) -> str:
+    """*title* with its *year*, which tells it from another of its name, unless it ends in it."""
+    return f"{title} ({year})" if year and not title.endswith(f"({year})") else title
+
+
 def bare_name(name: str, year: int | None) -> str:
     """*name* without the country and the title's own *year* it may end in. Another year at its
     end is a word of it."""

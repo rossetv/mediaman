@@ -3,6 +3,7 @@ and the numbering review."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -10,9 +11,13 @@ import pytest
 
 from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine import current
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.mover import Mover
+from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import namesakes, store
-from mediaman.web.routes.settings import router
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.web.routes.settings import engine_media, router
 
 NOW = "2026-01-01T12:00:00+00:00"
 PROFILE = {
@@ -332,6 +337,7 @@ def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(
     assert got["others"] == []
     [row] = _say(api, "replace", of="theirs").json()["others"][:1]
     assert "Looking for the right" in row["reason"] and not row["asks"]
+    assert row["series_title"] == "Harbour Lights (2005)"
 
 
 def test_a_part_of_a_show_is_replaced_and_the_rest_kept(api, conn):
@@ -461,6 +467,72 @@ def test_only_what_was_shown_is_moved(api, conn, two_shows, monkeypatch):
         ).json()["shows"]
         == []
     )
+
+
+def test_where_the_other_show_has_a_file_of_each_the_question_says_so(api, conn, two_shows):
+    for n, episode in enumerate(store.list_episodes(conn, 2)):
+        store.add_episode_file(conn, [episode["id"]], f"own {n}.mkv", NOW)
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["move"]["files"] == 0
+    assert asked["move"]["stays"] == [
+        {
+            "reason": "has_file", "files": 3,
+            "text": "Harbour Lights (2024) has a file of this episode already.",
+        }
+    ]  # fmt: skip
+
+
+def _live(monkeypatch):
+    """The real engine over the test's database, with no indexer and no download client."""
+    pressed = []
+    parts = RuntimeParts(
+        mode="on", connect=lambda: engine_media.get_db(), runner=SimpleNamespace(press=pressed.append),
+        grabber=None, watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]),
+        slots={},
+    )  # fmt: skip
+    monkeypatch.setattr(current, "engine", lambda: LiveEngine(parts))
+    return pressed
+
+
+def test_files_that_are_stuck_and_what_was_left_beside_one_are_said_and_the_missing_wanted(
+    api, conn, two_shows, monkeypatch
+):
+    pressed = _live(monkeypatch)
+    for n in (1, 2):
+        (two_shows / f"{n}.en.srt").write_text("words")
+    assert _say(api, "move").status_code == 200
+    nobody = SimpleNamespace(readable=True, media_ids=frozenset(), show_keys=frozenset())
+    now = [datetime(2026, 1, 1, 12, tzinfo=UTC)]
+
+    def no_subtitles(src, dest, **kw):
+        if src.endswith(".srt"):
+            return Failed(Failure.PERMISSION_DENIED, "no")
+        return transfer(src, dest, **kw)
+
+    mover = Mover(
+        lambda: conn, add_show=MagicMock(), playing=lambda _c: nobody, request_scan=MagicMock(),
+        clock=lambda: now[0].isoformat(), move=no_subtitles,
+    )  # fmt: skip
+    mover.run()
+    move = _moving(api)
+    assert (move["state"], move["moved"], move["to_go"]) == ("moving", 1, 2)
+    assert [s["which"] for s in move["stuck"]] == ["Season 1: 1", "Season 1: 2"]
+    assert {s["reason"] for s in move["stuck"]} == {"fault"}
+    assert move["waiting"] == {k: move["stuck"][0][k] for k in ("reason", "text")}
+
+    for _ in range(5):
+        now[0] += timedelta(hours=2)
+        mover.run()
+    move = _moving(api)
+    assert (move["state"], move["stuck"]) == ("moved", [])
+    assert move["bare"] == ["Season 1: 1", "Season 1: 2"]
+    assert (pressed, move["lacks"]["not_wanted"]) == ([], 3)
+
+    url = f"/api/engine/show-moves/{move['id']}"
+    [move] = api.post(url, json={"press": "get_missing"}).json()["moves"]
+    assert (move["lacks"]["episodes"], move["lacks"]["not_wanted"]) == (3, 0)
+    assert "get_missing" not in move["presses"]
+    assert [(u.kind, u.title_id, u.season) for u in pressed] == [("tv", 1, 1)]
 
 
 def test_nothing_is_moved_while_downloads_are_not_running_or_the_show_is_being_read(

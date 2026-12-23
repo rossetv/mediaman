@@ -313,6 +313,17 @@ def test_an_answer_that_has_nothing_to_act_on_is_left_out() -> None:
     assert got["waits"] == [30000]
 
 
+def test_where_no_file_can_be_moved_the_card_says_why_and_offers_no_move() -> None:
+    got = _run("mixedSwapped")
+
+    assert not any(label.startswith("Move") for label in got["offered"])
+    assert "None of them can be moved to Harbour Lights (2024)." in got["words"]
+    assert (
+        "24 files stay here: Harbour Lights (2024) has a file of this episode already."
+        in got["words"]
+    )
+
+
 def test_a_refused_answer_is_said_on_the_card_which_answers_by_what_is_read_anew() -> None:
     got = _run("mixedChanged")
 

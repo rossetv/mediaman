@@ -712,6 +712,15 @@ const scenarios = {
     };
   },
 
+  /* The two shows hold each other's same episodes: no file can move, and the server says why. */
+  async mixedSwapped() {
+    const swapped = aQuestion({
+      move: { files: 0, bytes: 0, adds_show: false, copies: 0, stays: [{ reason: 'has_file', files: 24, text: 'Harbour Lights (2024) has a file of this episode already.' }] },
+    });
+    const p = await mixedPage(() => ({ shows: [swapped] }), {});
+    return { offered: answers(p), words: p.top().querySelector('[data-mix]').textContent };
+  },
+
   /* Refused as the files had changed: said on the card, which is read anew and answers by it. */
   async mixedChanged() {
     let shown = 'first';

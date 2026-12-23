@@ -672,7 +672,11 @@ class Mover:
             _drop_copied(conn, way.at, way.to)
         self._mounts(conn, way)  # a first copy that cannot be seen now is still there
         if stays and patient:
-            raise _fault(f"what lies beside it stays, {stays}")
+            raise _Wait(
+                "fault",
+                f"Its subtitles or pictures can’t be moved after it now: {stays}. mediaman tries"
+                " again.",
+            )
         return bool(stays)
 
     def _announce(self, conn: sqlite3.Connection, way: _Way) -> None:

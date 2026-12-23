@@ -46,24 +46,18 @@ def _files(count: int) -> str:
     return "1 file" if count == 1 else f"{count} files"
 
 
-def _dated(title: str, year: int | None) -> str:
-    return f"{title} ({year})" if year and not title.endswith(f"({year})") else title
-
-
 def shows(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """The questions about shows, for an admin."""
+    from mediaman.domain.engine.decide.whose import dated_name
     from mediaman.domain.engine.library import mixed, moves, namesakes
 
     found = []
     for line in moves.questions(conn):
-        year = conn.execute(
-            "SELECT year FROM engine_series WHERE id = ?", (line.title_id,)
-        ).fetchone()[0]
-        title = _dated(line.title, year)
+        title = dated_name(line.title, line.year)
         if namesakes.being_read(conn, line.title_id):
             found.append(_reading(conn, line, title))
         else:
-            found.append(_question(mixed.look(conn, line), title, year))
+            found.append(_question(mixed.look(conn, line), title))
     return found
 
 
@@ -102,7 +96,7 @@ def _reading(conn: sqlite3.Connection, line: Line, title: str) -> dict[str, Any]
     }
 
 
-def _question(asked: Mixed, title: str, year: int | None) -> dict[str, Any]:
+def _question(asked: Mixed, title: str) -> dict[str, Any]:
     from mediaman.domain.engine.library import mixed, namesakes
 
     line = asked.line
@@ -113,7 +107,7 @@ def _question(asked: Mixed, title: str, year: int | None) -> dict[str, Any]:
     # Only where a release's name can say by its year which of the two shows it is, and not for a
     # file taken in doubt.
     taken = any(row["why"] == namesakes.TAKEN for row in line.rows)
-    told = year is not None and not (line.other or "").endswith(f"({year})")
+    told = line.year is not None and not (line.other or "").endswith(f"({line.year})")
     return {
         **_head(line, title),
         "shown": asked.shown,
@@ -186,7 +180,7 @@ def _untold(why: str, title: str, other: str | None) -> str:
 
 def _plan(asked: Mixed) -> dict[str, Any] | None:
     plan, other = asked.plan, asked.other
-    if plan is None or other is None or not plan.goes or other.tmdb_id is None:
+    if plan is None or other is None or other.tmdb_id is None:
         return None
     stays: dict[str, int] = {}
     for why in plan.stays.values():
@@ -236,11 +230,13 @@ _STATES = {
 
 
 def _move(conn: sqlite3.Connection, move: Move) -> dict[str, Any]:
+    from mediaman.domain.engine.decide.whose import dated_name
+
     row, lacks = move.row, move.lacks
     year = conn.execute(
         "SELECT year FROM engine_series WHERE id = ?", (row["series_id"],)
     ).fetchone()
-    title = _dated(row["title"], year and year[0])
+    title = dated_name(row["title"], year and year[0])
     return {
         "id": row["id"],
         "series_id": row["series_id"],

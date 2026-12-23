@@ -1140,7 +1140,7 @@ def test_an_admin_is_told_of_the_files_in_doubt_a_show_at_a_time(world):
         world.file(world.old, [world.eps[n]], name, name=f"{n}.mkv")
     world.look()
     told = namesakes.problems(world.conn)
-    assert len(told) == 1 and "3 files of Harbour Lights" in told[0]
+    assert len(told) == 1 and "3 files of Harbour Lights (2005) may" in told[0]
 
 
 def test_two_shows_of_one_title_get_a_folder_each_and_no_folder_is_renamed(world):

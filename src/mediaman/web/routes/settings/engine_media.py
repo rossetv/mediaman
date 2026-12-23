@@ -338,27 +338,20 @@ def _files_of_others(conn: sqlite3.Connection) -> dict[str, object]:
     from mediaman.domain.engine.library import namesakes
 
     return {
-        "others": _others(conn, namesakes.lines(conn)),
+        "others": _others(namesakes.lines(conn)),
         "shows": engine_mixed.shows(conn),
         "moves": engine_mixed.moves_shown(conn),
     }
 
 
-def _others(conn: sqlite3.Connection, lines: Sequence[Line]) -> list[dict[str, object]]:
-    lines = [line for line in lines if line.film or not line.asks]
-    shows = sorted({line.title_id for line in lines if not line.film})
-    marks = ", ".join("?" for _ in shows)
-    query = f"SELECT id, year FROM engine_series WHERE id IN ({marks})"  # nosec B608
-    years = dict(conn.execute(query, shows).fetchall())
-    return [
-        _line_shown(line, line.rows[0]["year"] if line.film else years.get(line.title_id))
-        for line in lines
-    ]
+def _others(lines: Sequence[Line]) -> list[dict[str, object]]:
+    return [_line_shown(line) for line in lines if line.film or not line.asks]
 
 
-def _line_shown(line: Line, year: int | None) -> dict[str, object]:
-    """A question for an admin, or what is being done, in the words of the page. *year* is the
-    title's own."""
+def _line_shown(line: Line) -> dict[str, object]:
+    """A question for an admin, or what is being done, in the words of the page."""
+    from mediaman.domain.engine.decide.whose import dated_name
+
     first, count = line.rows[0], len(line.rows)
     one = not line.film and count == 1
     return {
@@ -366,7 +359,7 @@ def _line_shown(line: Line, year: int | None) -> dict[str, object]:
         "shown": line.shown,
         "film": line.film,
         "title_id": line.title_id,
-        "series_title": f"{line.title} ({year})" if line.film and year else line.title,
+        "series_title": dated_name(line.title, line.year),
         "season_number": first["season_number"] if one else None,
         "episode_number": first["episode_number"] if one else None,
         "title": first["title"] if one else None,
@@ -374,7 +367,7 @@ def _line_shown(line: Line, year: int | None) -> dict[str, object]:
         "which": ""
         if line.film or one
         else engine_mixed.which((r["season_number"], r["episode_number"]) for r in line.rows),
-        "reason": _whose(line, year),
+        "reason": _whose(line, line.year),
         "asks": line.asks,
     }
 
@@ -491,7 +484,7 @@ def _settled(file_id: int, body: _Settle, admin: str, *, film: bool) -> JSONResp
     looked_for = line is not None and any(row["wanted"] for row in line.rows)
     said = "" if line is None else _put_right(line)
     # What is replaced now may be in one line with others that were already.
-    return respond_ok({"reason": said, "looked_for": looked_for, "others": _others(conn, lines)})
+    return respond_ok({"reason": said, "looked_for": looked_for, "others": _others(lines)})
 
 
 _REFUSALS = {

@@ -135,6 +135,20 @@
     }).join('') + '</div><div>' + press + '</div>' + wrong + '</div>';
   }
 
+  /* What of the other show's files stays all the same, and why. */
+  function staysLines(move) {
+    return move.stays.map(function (stay) {
+      return files(stay.files) + ' ' + one(stay.files, 'stays', 'stay') + ' here: ' + stay.text;
+    });
+  }
+
+  function noneHtml(q) {
+    var says = ['None of them can be moved to ' + q.other + '.'].concat(q.move ? staysLines(q.move) : []);
+    return '<div class="setg-row"><div>' + says.map(function (line) {
+      return '<div class="setg-row-sub">' + F.esc(line) + '</div>';
+    }).join('') + '</div></div>';
+  }
+
   function moveAnswer(q, busy, error) {
     var move = q.move;
     if (!move || !move.files || !q.other) return '';
@@ -145,9 +159,7 @@
       !move.copies ? '' : (move.copies === n ? one(n, 'It goes', 'They go') : move.copies + ' of them go') + ' to another disk: ' +
         one(move.copies, 'it is copied and checked before it leaves', 'each is copied and checked before it leaves') + ' the first one.'
     ];
-    lines = lines.concat(move.stays.map(function (stay) {
-      return files(stay.files) + ' ' + one(stay.files, 'stays', 'stay') + ' here: ' + stay.text;
-    }));
+    lines = lines.concat(staysLines(move));
     if (q.untold) lines.push('The ' + one(q.untold, 'one that can’t be told stays', q.untold + ' that can’t be told stay') + ' here too.');
     return answerHtml('Move them to ' + q.other, lines,
       button('data-answer="move" data-k="move"', 'Move ' + files(n), 'primary', busy, 'Move ' + files(n) + ' to ' + q.other), errorHtml(error, 'move'));
@@ -214,9 +226,7 @@
     } else {
       var waiting = function (name) { return busy && (busy === name ? true : 'other'); };
       var move = moveAnswer(q, waiting('move'), error);
-      // The server says why only beside what can be moved.
-      var none = !move && q.other && q.theirs
-        ? '<div class="setg-row"><div class="setg-row-sub">' + F.esc('None of them can be moved to ' + q.other + '.') + '</div></div>' : '';
+      var none = !move && q.other && q.theirs ? noneHtml(q) : '';
       var answers = none + move + replaceAnswer(q, waiting('replace'), error) + keepAnswer(q, waiting('keep'), error);
       body = countsHtml(q) + '<div class="stxl-mix__answers">' + answers + '</div>' +
         untoldHtml(q, waiting, error) + seasonsHtml(card, q, open);

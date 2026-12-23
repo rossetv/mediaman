@@ -38,6 +38,7 @@ from mediaman.domain.engine.decide.whose import (
     Says,
     Show,
     Told,
+    dated_name,
     fits,
     forms_of,
     going_by,
@@ -781,7 +782,7 @@ def files_of_others(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT f.id AS file_id, f.other_show, f.other_show_state, f.release_title,"
         f" {_WHY_SQL},"
-        " s.id AS series_id, s.title AS series_title, e.season_number, e.episode_number, e.title,"
+        " s.id AS series_id, s.title AS series_title, s.year, e.season_number, e.episode_number, e.title,"
         " s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
         "  AND NOT e.numbering_review AS wanted"
         " FROM engine_episode_files f JOIN engine_episodes e ON e.file_id = f.id"
@@ -825,7 +826,7 @@ def problems(conn: sqlite3.Connection) -> list[str]:
     shows: dict[tuple[str, int], int] = defaultdict(int)
     for line in lines(conn):
         if not line.film and asks(conn, line):
-            shows[line.title, line.title_id] += len(line.files)
+            shows[dated_name(line.title, line.year), line.title_id] += len(line.files)
     say = "Say in Settings, under Quality & Files, what is to be done."
     return [
         *(
@@ -834,7 +835,7 @@ def problems(conn: sqlite3.Connection) -> list[str]:
             for (title, _), count in sorted(shows.items())
         ),
         *(
-            f"The file of {film['title']} may be another film. {say}"
+            f"The file of {dated_name(film['title'], film['year'])} may be another film. {say}"
             for film in films_in_doubt(conn)
             if film["other_show_state"] in IN_DOUBT
         ),
@@ -881,6 +882,11 @@ class Line:
     @property
     def title_id(self) -> int:
         return int(self.rows[0]["movie_id" if self.film else "series_id"])
+
+    @property
+    def year(self) -> int | None:
+        year: int | None = self.rows[0]["year"]
+        return year
 
     @property
     def files(self) -> list[int]:
