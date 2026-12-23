@@ -1012,7 +1012,8 @@ def refresh_episodes(
     episode, the row at its new number is that episode's, and what was fetched for the old number
     is whichever episode's the source has there. An episode at a number with no row is new.
 
-    An episode that moved is wanted if it was and, in another season, that is.
+    An episode that moved is wanted if it was and, in another season, that is. In a season that is
+    off it keeps its wish, which the season holds back, and has it again where it goes next.
 
     Each item carries season_number, episode_number and a tmdb_episode_id or tvdb_episode_id. A
     value the source leaves as None never replaces the one stored of that episode. Of two items at
@@ -1185,21 +1186,23 @@ def refresh_episodes(
         }
         # Of a show whose later seasons nobody wants, a season wanted to its last episode still is
         # as it grows, but where only some episodes of it were asked for.
-        wanted_whole = {
-            s["season_number"] for s in get_seasons(conn, series_id) if s["monitored"]
-        } & ({r["season_number"] for r in rows} - unwanted - alone - evicted)
+        seasons = {s["season_number"]: s["monitored"] for s in get_seasons(conn, series_id)}
+        wanted_whole = {season for season, on in seasons.items() if on} & (
+            {r["season_number"] for r in rows} - unwanted - alone - evicted
+        )
+
+        def is_off(season: int) -> bool:
+            """Whether nothing of *season* is looked for, whatever its episodes say."""
+            return not seasons.get(season, series["monitor_new"] != "none" and season != 0)
 
         def moves_wanted(was: sqlite3.Row, season: int) -> bool:
             """Whether an episode wanted as *was* is wanted in *season* too: moving turns nothing
-            on that was off."""
-            if season == was["season_number"]:
+            on that was off. One in a season that is off keeps its wish for when it leaves it."""
+            if season == was["season_number"] or is_off(season) or is_off(was["season_number"]):
                 return bool(was["monitored"])
-            off = switched_off | evicted
             return bool(
-                series["monitored"]
-                and was["monitored"]
-                and was["season_number"] not in off
-                and season not in off | alone | {0}
+                was["monitored"]
+                and season not in alone
                 and (series["monitor_new"] == "all" or season in wanted_whole)
             )
 
@@ -1207,8 +1210,12 @@ def refresh_episodes(
             """Whether an episode the show never had is wanted."""
             season = ep["season_number"]
             grows = series["monitor_new"] == "none" and season in wanted_whole and season != 0
-            return (is_wanted(ep, season) or grows) and not _was_reissued(
-                _reissue_key(ep.get("title"), ep.get("air_date_utc")), reissued
+            return (
+                (is_wanted(ep, season) or grows)
+                and not is_off(season)
+                and not _was_reissued(
+                    _reissue_key(ep.get("title"), ep.get("air_date_utc")), reissued
+                )
             )
 
         # The wish goes with the episode, and does not stay with the number.

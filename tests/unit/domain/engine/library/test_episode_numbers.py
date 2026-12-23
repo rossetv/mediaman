@@ -12,6 +12,7 @@ import pytest
 
 from mediaman.domain.engine import restart, state
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
+from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.importing.run import Result
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
@@ -503,3 +504,44 @@ def test_a_file_put_back_at_its_number_is_turned_on_only_where_it_was(conn, lib,
     store.refresh_episodes(conn, show, _guide({100: (1, 1), 104: (1, 2), 101: (1, 3)}), LATER)
     on = {n: r["monitored"] for (_, n), r in _by_number(conn, show).items()}
     assert on == {1: 1, 2: 0, 3: 0} and (1, 2) in _files(conn, show)
+
+
+@pytest.mark.parametrize("policy", ["all", "future", "none"])
+@pytest.mark.parametrize("off", ["the specials", "a season that is off"])
+def test_a_wanted_episode_put_back_from_a_season_that_is_off_is_wanted_again(conn, off, policy):
+    series = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
+    here = {100 + n: (1, n) for n in range(1, 7)}
+    store.refresh_episodes(conn, series, _guide({**here, 120: (2, 1)}), NOW)
+    rows = _by_number(conn, series)
+    store.set_episodes_monitored(conn, [rows[1, 5]["id"]], False)
+    wanted.unmonitor(conn, "series", series, [2], NOW)
+    conn.execute("UPDATE engine_series SET monitor_new = ?", (policy,))
+    conn.commit()
+    before = _wanted(conn)
+    assert before == {(1, 1), (1, 2), (1, 3), (1, 4), (1, 6)}
+
+    season = 0 if off == "the specials" else 2
+    away = {**here, 105: (season, 3), 106: (season, 2), 120: (2, 1)}
+    for _ in range(2):
+        store.refresh_episodes(conn, series, _guide(away), LATER)
+        # The season holds it back: nothing says that it is missing or looked for.
+        assert _wanted(conn) == before - {(1, 6)}
+        now = datetime(2026, 2, 1, tzinfo=UTC)
+        assert all(u.unit.season == 1 for u in planner.wanted_lists(conn, now).missing)
+        key = TitleKey("tv", 1)
+        [told] = [s for s in reads.states(conn, [key], now)[key].seasons if s.number == season]
+        assert (told.wanted, told.missing, told.sought) == (False, 0, 0)
+        assert not any(e.wanted for e in reads.episodes(conn, key, now, season))
+
+    store.refresh_episodes(conn, series, _guide({**here, 120: (2, 1)}), LATER)
+    assert _wanted(conn) == before
+
+
+def test_a_new_episode_of_a_season_that_is_off_is_not_wanted_where_it_moves(conn):
+    series = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
+    here = {100: (1, 1), 101: (2, 1)}
+    store.refresh_episodes(conn, series, _guide(here), NOW)
+    wanted.unmonitor(conn, "series", series, [1], NOW)
+    store.refresh_episodes(conn, series, _guide({**here, 102: (1, 2)}), LATER)
+    store.refresh_episodes(conn, series, _guide({**here, 102: (2, 2)}), LATER)
+    assert _wanted(conn) == {(2, 1)}
