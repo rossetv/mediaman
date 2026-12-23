@@ -1,5 +1,6 @@
-"""A title's page on a narrow and a wide screen: an episode's More stands clear of its text, Back
-closes what is over the page before it leaves it, and the Trailer button holds its words."""
+"""A title's page on a narrow and a wide screen: an episode's More stands clear of its text, and
+under it, and follows a turn of the phone; Back closes what is over the page before it leaves it,
+and the Trailer button holds its words."""
 
 from __future__ import annotations
 
@@ -14,6 +15,8 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
 _LONG = "The harbour keeps its own hours and nobody on the night shift will say why. " * 8
+# Cut off beside a phone's picture, whole across a phone turned on its side.
+_MIDDLING = "The harbour keeps its own hours, and nobody on the night shift will say why."
 _WIDTHS = (1440, 820, 390, 360)
 # Each pair of boxes, one of More and one of the row's words, that share any room.
 _OVERLAPS = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow')].flatMap((row) => {
@@ -30,6 +33,15 @@ _OVERLAPS = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow'
 })"""
 _OFFERED = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow')].slice(0, 2)
   .map((row) => !!row.querySelector('.ttl-more').getClientRects().length)"""
+# How far right of its text each More stands.
+_ASIDE = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow')].flatMap((row) => {
+  const more = row.querySelector('.ttl-more');
+  if (!more || !more.getClientRects().length) return [];
+  const about = row.querySelector('.watch-ep__about').getBoundingClientRect();
+  return [Math.round(more.getBoundingClientRect().left - about.left)];
+})"""
+_MIDDLING_OFFERED = """() => !!document.querySelectorAll('.sl__s.is-open .watch-eprow')[2]
+  .querySelector('.ttl-more').getClientRects().length"""
 
 
 def _assisted(route: Any) -> None:
@@ -45,6 +57,7 @@ def _patched(route: Any) -> None:
     said["trailer_key"] = "abcdefghijk"
     said["episodes"][0]["summary"] = _LONG
     said["episodes"][1]["summary"] = "Short."
+    said["episodes"][2]["summary"] = _MIDDLING
     route.fulfill(response=answer, json=said)
 
 
@@ -78,6 +91,40 @@ def test_more_never_stands_over_an_episodes_text(page: Any) -> None:
         assert page.evaluate(_OVERLAPS) == [], f"opened at {width}"
         more.click()
         page.wait_for_timeout(700)
+
+
+@pytest.mark.parametrize("width", [1280, 844, 390, 340])
+def test_more_stands_under_its_own_text(page: Any, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 800})
+    page.wait_for_timeout(400)
+    aside = page.evaluate(_ASIDE)
+
+    assert aside and set(aside) == {0}
+
+
+def _turn(page: Any, width: int, height: int) -> None:
+    page.set_viewport_size({"width": width, "height": height})
+    page.wait_for_timeout(700)
+
+
+def test_a_turned_phone_offers_more_for_what_is_now_cut_off(page: Any) -> None:
+    offered = [page.evaluate(_MIDDLING_OFFERED)]
+    for size in ((844, 390), (390, 844)):
+        _turn(page, *size)
+        offered.append(page.evaluate(_MIDDLING_OFFERED))
+
+    assert offered == [True, False, True]
+
+
+def test_an_opened_description_stays_whole_through_a_turn(page: Any) -> None:
+    page.locator(".sl__s.is-open .watch-eprow .ttl-more").first.click()
+    page.wait_for_timeout(700)
+    _turn(page, 360, 844)
+    hidden = page.eval_on_selector(
+        ".sl__s.is-open .watch-ep__about", "(t) => t.scrollHeight - t.clientHeight"
+    )
+
+    assert hidden <= 1
 
 
 def _menu(page: Any) -> None:
