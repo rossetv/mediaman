@@ -190,7 +190,9 @@
   function paint() {
     if (!view || !view.body.isConnected) return;
     var out = F.head(view, 'How good a copy must be, and where it goes.') +
-      libraries() + finished() + '<div data-not-taken="' + turns + '"></div>' + (ids().length ? F.titles.group(view.all) : '');
+      libraries() + finished() + (ids().length ? F.titles.group(view.all) : '') +
+      // Last, as it arrives after the rest: nothing moves when it does.
+      '<div data-not-taken="' + turns + '"></div>';
     if (out === view.html) return;
     var held = view.body.contains(document.activeElement) && document.activeElement.id;
     view.html = out;

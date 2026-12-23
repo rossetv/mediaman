@@ -50,7 +50,27 @@
   function titleRow(t, attrs, sub, end) {
     return '<button type="button" class="yo-row space-item stxf-title" ' + attrs + '>' + poster(t) +
       '<span class="space-item__text"><span class="space-item__title"><span>' + F.esc(t.name) + '</span></span>' +
-      '<small>' + sub + '</small></span><span class="stxf-end-cell">' + end + F.ico('i-chevron-right', 'yo-row__chev') + '</span></button>';
+      '<small class="stxf-line">' + sub + '</small></span><span class="stxf-end-cell">' + end + F.ico('i-chevron-right', 'yo-row__chev') + '</span></button>';
+  }
+
+  function quoted(words) { return F.join(words.map(function (w) { return '“' + w + '”'; })); }
+
+  /* What a title takes that its library does not, or the other way, where the bounds don't say. */
+  function beyond(rules, theirs) {
+    var out = [];
+    var mine = rules.refused_terms || [];
+    var held = theirs.refused_terms || [];
+    var allowed = held.filter(function (w) { return mine.indexOf(w) === -1; });
+    var refused = mine.filter(function (w) { return held.indexOf(w) === -1; });
+    if (allowed.length) out.push(quoted(allowed) + ' allowed');
+    if (refused.length) out.push(quoted(refused) + ' refused');
+    if (!!rules.dolby_vision_allowed !== !!theirs.dolby_vision_allowed) {
+      out.push('Dolby Vision ' + (rules.dolby_vision_allowed ? 'on' : 'off'));
+    }
+    if (theirs.refuse_without_preferred && !rules.refuse_without_preferred) out.push('any language');
+    var sizes = ['min_mb_per_min', 'max_mb_per_min'].filter(function (k) { return (rules[k] || null) !== (theirs[k] || null); });
+    if (sizes.length) out.push(sizes.every(function (k) { return !rules[k]; }) ? 'any size' : 'other sizes');
+    return out;
   }
 
   function ownRow(t) {
@@ -59,7 +79,9 @@
     if (!set) return '';
     var rules = Object.assign({}, set, t.overrides);
     var list = F.data.qualities[t.kind];
-    return titleRow(t, 'data-you-go="settings/files/title-' + F.esc(arg(t)) + '"', F.esc(F.bars.word(rules, list)), F.bars.mini(rules, list));
+    var theirs = library && F.profile(library.profile_id);
+    var sub = [F.bars.word(rules, list)].concat(theirs ? beyond(rules, theirs) : []).join(', ');
+    return titleRow(t, 'data-you-go="settings/files/title-' + F.esc(arg(t)) + '"', F.esc(sub), F.bars.mini(rules, list));
   }
 
   function group(all) {
@@ -117,7 +139,7 @@
         if (!row) return;
         var t = found[Number(row.getAttribute('data-found-at'))];
         chosen[arg(t)] = t;
-        F.open('settings/files/title-' + arg(t));
+        F.open('settings/files/title-' + arg(t), { chosen: true });
       });
     },
     redraw: function () {},
@@ -226,6 +248,11 @@
       F.reload().then(function () {
         if (!v.card && info(v.arg) && unknown(info(v.arg))) unread(v);
       });
+    },
+    /* A title picked from the search takes its place, so the frame sees no view opened and leaves
+       the focus alone. The view can take it only once it is on its way in. */
+    shown: function (v) {
+      if (v.state.chosen && window.matchMedia('(min-width: 1000px)').matches) v.body.querySelector('h2').focus({ preventScroll: true });
     },
     redraw: function (v, why, ids) {
       var t = info(v.arg);

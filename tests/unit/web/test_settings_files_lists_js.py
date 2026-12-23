@@ -197,3 +197,16 @@ def test_a_title_goes_back_to_what_its_library_gets_and_undo_gives_it_its_own_ag
 
 def test_the_missing_titles_are_counted_again_with_each_new_read() -> None:
     assert _run("countedAgain") == [1, 2]
+
+
+def test_a_title_s_line_says_what_it_takes_that_its_library_does_not() -> None:
+    assert _run("ownLines") == ["“dubbed” allowed", "Dolby Vision off", "any size"]
+
+
+def test_a_saved_folder_that_is_not_there_is_said_to_be_missing() -> None:
+    (said,) = _run("savedGone")[-1:]
+    assert "can’t find /media/gone" in said and " here" not in said
+
+
+def test_the_ladder_of_a_title_picked_from_the_search_has_the_focus_on_its_heading() -> None:
+    assert _run("chosenHeading") == "Comet"

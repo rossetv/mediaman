@@ -137,10 +137,11 @@
 /* a title's row: the Storage panel's, inside a card here */
 .setg-pg [data-files] .stxf-title { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; min-height: 84px; padding: 9px 16px; background: none; text-align: left; }
 .stxf-end-cell { display: flex; align-items: center; gap: 12px; }
+.stxf-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stxf-mend { margin-top: 12px; }
 .setg-pg [data-files] .stxf-search { width: 100%; min-height: 44px; margin-bottom: 14px; font-size: max(16px, calc(16rem / 17)); }
 .setg-pg [data-files] .setg-card + [data-rules], .setg-pg [data-files] [data-rules] + [data-back] { margin-top: 14px; }
-.setg-pg [data-files] .yo-wide-btn { margin-top: 14px; }
+.setg-pg [data-files] .yo-wide-btn { margin-top: 14px; color: var(--t1); }
 
 @media (hover: hover) {
   .stxf-more:hover > .ico, .stxf-pick:hover > .ico, .stxf-end:hover .ico { color: var(--t1); }

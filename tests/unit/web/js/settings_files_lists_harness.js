@@ -623,6 +623,44 @@ const scenarios = {
       unsaved: p.F.isDirty(), sent: p.calls.filter((c) => c[0] === 'POST').length };
   },
 
+  // Titles whose bounds are their library's, let through by another setting.
+  async ownLines() {
+    const rules = (id, more) => Object.assign({ id, name: 'R' + id, kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV',
+      max_quality: 'SDTV', upgrades_allowed: true, refused_terms: ['dubbed'], dolby_vision_allowed: true, min_mb_per_min: null,
+      max_mb_per_min: 100, refuse_without_preferred: false, libraries: [], titles: [] }, more);
+    const sets = [rules(7), rules(8, { refused_terms: [] }), rules(9, { dolby_vision_allowed: false }), rules(10, { max_mb_per_min: null })];
+    const own = [8, 9, 10].map((id) => ({ ref: 'tmdb-movie-' + id, kind: 'movie', name: 'Title ' + id, library: '1', profile_id: id }));
+    const p = await page('settings/files', { own, profiles: sets, libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }],
+      qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] }, stock: [] }, {}, true);
+    return p.text('.stxf-title small').map((words) => words.slice(words.indexOf(',') + 1).trim());
+  },
+
+  // A saved folder that is not there, in the finished downloads view.
+  async savedGone() {
+    const p = await page('settings/files/paths', { mappings: [{ id: 1, client_id: 1, remote_prefix: '/nzb/done',
+      local_prefix: '/media/gone', exists: false }] }, {}, true);
+    return p.text('p.stxf-foot');
+  },
+
+  // A title picked from the search: the view that takes its place has the keyboard.
+  async chosenHeading() {
+    const rules = { id: 7, name: 'R7', kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',
+      upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true, preferred_language: null, prefer_original_language: false,
+      refuse_without_preferred: false, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null, libraries: [], titles: [] };
+    const p = await page('settings/files/choose', { profiles: [rules], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }],
+      qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] }, stock: [] },
+    { 'GET /api/engine/quality-files/titles?q=comet': { titles: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: null }] } }, true);
+    p.ctx.matchMedia = () => ({ matches: true });
+    const input = p.top().querySelector('input');
+    input.value = 'comet';
+    fire(p.doc, input, 'input');
+    await p.waited();
+    await p.press(p.top().querySelector('[data-found-at]'));
+    await p.go('settings/files/title-movie-1');
+    const at = p.doc.activeElement;
+    return at === p.top().querySelector('h2') && at.textContent;
+  },
+
   // Back to what the library gets, and Undo of it.
   async titleTakenBack() {
     const rules = (id) => ({ id, name: 'R' + id, kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',

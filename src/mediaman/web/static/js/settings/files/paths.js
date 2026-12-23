@@ -53,7 +53,12 @@
   }
 
   function savedHtml(m) {
-    return '<p class="stxf-foot">NZBGet’s <b>' + F.esc(m.remote_prefix) + '</b> is <b>' + F.esc(m.local_prefix) + '</b> here.' +
+    var theirs = '<b>' + F.esc(m.remote_prefix) + '</b>';
+    var ours = '<b>' + F.esc(m.local_prefix) + '</b>';
+    if (m.exists === false) {
+      return '<p class="stxf-foot stxf-warn">mediaman can’t find ' + ours + ', saved for NZBGet’s ' + theirs + '.</p>';
+    }
+    return '<p class="stxf-foot">NZBGet’s ' + theirs + ' is ' + ours + ' here.' +
       (m.exists === null ? ' Its disk didn’t answer. <button type="button" class="setg-retry" data-again>Check again</button>' : '') + '</p>';
   }
 
