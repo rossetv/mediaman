@@ -167,6 +167,15 @@ def test_an_admin_looks_now_keeps_and_deletes_a_season_and_a_kept_one_offers_no_
     assert out["kept"] == ["Look now", "Kept", ""]
 
 
+def test_a_season_s_delete_says_it_is_asking_and_takes_one_press_meanwhile():
+    assert _run("deleteWaits") == {
+        "asking": ["Asking…", "true"],
+        "sending": ["Deleting…", "true"],
+        "over": ["Delete", None],
+        "asked": 1,
+    }
+
+
 def test_a_season_s_more_stands_for_all_its_episodes_here():
     [item] = _run("tools")["more"]
     assert item["season"] == {"name": "Season 3", "keys": ["7001"]}

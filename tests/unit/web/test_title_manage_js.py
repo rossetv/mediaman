@@ -378,3 +378,39 @@ def test_the_sheet_goes_a_step_back_and_escape_gives_the_focus_back_to_its_opene
 )
 def test_a_list_drawn_again_leaves_the_focus_on_its_row(what: str, is_: object) -> None:
     assert _run("redraw")[what] == is_
+
+
+def test_delete_says_it_is_asking_and_a_second_press_does_nothing() -> None:
+    for name, out in _run("slowAsk").items():
+        assert out["busy"] == ["Asking…", "true", "true"], name
+        assert (out["asked"], out["toasts"]) == (1, []), name
+
+
+def test_the_delete_question_never_opens_once_its_title_or_sheet_is_gone() -> None:
+    out = _run("slowAsk")
+    assert out["stays"]["question"] is True
+    for name in ("closed", "another", "sheetShut"):
+        assert (out[name]["question"], out[name]["sent"]) == (False, []), name
+    # What was pressed is live again where it still stands.
+    assert out["closed"]["after"].startswith("Delete 2 seasons")
+
+
+def test_a_delete_given_up_by_shutting_its_sheet_can_be_pressed_again_at_once() -> None:
+    assert _run("askedAnew") == {"busy": "Asking…", "asked": 2, "questions": 1}
+
+
+@pytest.mark.parametrize("scenario", ["filmChangedOnceClosed", "seasonsChangedOnceClosed"])
+def test_a_changed_delete_is_not_asked_again_once_its_title_is_closed(scenario: str) -> None:
+    out = _run(scenario)
+    assert (out["question"], out["sent"]) == (False, 1)
+    assert "nothing was deleted" in out["toasts"][0]
+
+
+def test_a_season_that_is_in_already_is_not_said_to_be_on_its_way() -> None:
+    out = _run("hereAlready")
+    both = out["both"]
+    assert "Season 4 is still on its way and stays." in both["question"]
+    assert "Season 3 is here already and stays." in both["question"]
+    assert "Season 3 and Season 4 are here already and stay." in out["two"]["question"]
+    # What stays is here, so what goes is not "all that is here".
+    assert (both["all"], both["go"]) == ("All 2 seasons30 GB", "Delete 2 seasons · 30 GB")

@@ -340,10 +340,11 @@ def _engine_block(
     engine does not track too.
 
     A show's ``stays`` are the seasons that would be followed on once every season held here is
-    deleted by *admin*, absent where the engine cannot say."""
+    deleted by *admin*, and ``here`` those of them that are in already; both absent where the
+    engine cannot say."""
     # Imported here, so that a start with downloads off loads no engine.
     from mediaman.domain.engine import config_store
-    from mediaman.domain.media_actions.deletion import fetches_more, still_to_come
+    from mediaman.domain.media_actions.deletion import fetches_more, here_already, still_to_come
 
     settings = _library_settings(conn, ref, title)
     kind = "movie" if _is_film(ref) else "tv"
@@ -388,7 +389,8 @@ def _engine_block(
     if kind == "tv":
         gone: set[int | None] = {s.season_number for s in held}
         try:
-            block["stays"] = still_to_come(conn, engine, title.key, gone, admin) if title else []
+            stays = still_to_come(conn, engine, title.key, gone, admin) if title else []
+            block.update(stays=stays, here=here_already(engine, title.key, stays) if title else [])
         except (EngineError, sqlite3.Error):
             logger.warning("watch.admin_title_stays_unread ref=%s", ref, exc_info=True)
     return block

@@ -526,6 +526,30 @@ const scenarios = {
     return { offered, looking, sent: [t.calls.post[0].url, t.calls.post[0].body], said, more: t.calls.more, keep: t.calls.keep, remove: t.calls.remove, kept: buttons() };
   },
 
+  /* A season's Delete says it is asking the server, then that it is sent, and takes one press meanwhile. */
+  async deleteWaits() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    t.season(3).part = null;
+    let tell, done, asked = 0;
+    t.window.MMWatch.admin.deleteSeasons = (...args) => {
+      asked += 1;
+      tell = args[5];
+      tell('asking');
+      return new Promise((resolve) => { done = resolve; });
+    };
+    await t.open(3, answer([held(1)], [miss(2)]));
+    const button = () => t.row(3).querySelector('.st__acts').children.find((b) => /Delet|Asking/.test(b.textContent));
+    const look = () => [button().textContent, button().getAttribute('aria-busy')];
+    t.click(button());
+    const asking = look();
+    t.click(button());
+    tell(true);
+    const sending = look();
+    done({ ok: false });
+    await t.settle();
+    return { asking, sending, over: look(), asked };
+  },
+
   /* A number finds the season of that number and the episode of the whole show; a name asks the
      server, and an answer to what is no longer typed is dropped. */
   async find() {

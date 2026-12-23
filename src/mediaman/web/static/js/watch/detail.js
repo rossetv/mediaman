@@ -2219,6 +2219,8 @@
     data: function () { return cur && cur.data; },
     now: function () { return cur && cur.data && cur.data.now; },
     facts: function () { return cur ? cur.facts : undefined; },
+    // Which opening of a title is on show; null while none is.
+    visit: function () { return isOpen && cur ? cur.seq : null; },
     // What its button says of it on its way, {text, icon}, for its cards.
     says: function () { return cur && cur.says; },
     changed: function () { drawParts(); },

@@ -19,6 +19,7 @@
   var fetching = {};   // the admin's switches pressed and not yet read back, by "season" or "season|episode"
   var looking = {};    // by season number: true while Look now is on its way, else whether it searched
   var had = {};        // by season number: what was on its way when Look now was pressed, said at once
+  var removing = {};   // by season number: 'asking' while its Delete asks the server, true as it is sent
 
   function page() { return MM.title.page; }
   var el = MM.dom.el;
@@ -32,6 +33,7 @@
     fetching = {};
     looking = {};
     had = {};
+    removing = {};
   }
 
   /* What of the season's state would make its list another one. */
@@ -615,11 +617,12 @@
             b.press = function () { languages(s, held, b); };
             return;
           }
-          var busy = act === 'look' && looking[s.number] === true;
+          var sent = act === 'delete' ? removing[s.number] : false;
+          var busy = sent || (act === 'look' && looking[s.number] === true);
           var face = {
             look: [busy ? 'Looking…' : 'Look now', 'i-magnifying-glass'],
             keep: [kept ? 'Kept' : 'Keep', 'i-lock'],
-            delete: ['Delete', 'i-trash-can']
+            delete: [sent === 'asking' ? 'Asking…' : sent ? 'Deleting…' : 'Delete', 'i-trash-can']
           }[act];
           kit().text(b.lastChild, face[0]);
           var ico = busy ? 'spin' : face[1];
@@ -629,6 +632,7 @@
             b.firstChild.appendChild(busy ? el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }) : MM.dom.icon(ico));
           }
           kit().attr(b, 'aria-label', act === 'look' ? face[0] + ' for ' + s.name : face[0] + ' ' + s.name);
+          kit().attr(b, 'aria-busy', sent ? 'true' : null);
           if (act !== 'look') b.setAttribute('aria-haspopup', 'dialog');
           b.press = function () {
             if (act === 'look') lookNow(s);
@@ -661,7 +665,15 @@
   }
 
   function remove(s, row, opener) {
-    window.MMWatch.admin.deleteSeasons(page().data().library_ref.slice('show-'.length), page().data().title, [{ id: row.id, number: s.number }], opener);
+    var mine = removing;
+    if (mine[s.number]) return;
+    function say(state) {
+      if (mine !== removing) return;
+      mine[s.number] = state;
+      kit().redraw();
+    }
+    window.MMWatch.admin.deleteSeasons(page().data().library_ref.slice('show-'.length), page().data().title, [{ id: row.id, number: s.number }], opener, false, say)
+      .then(function () { say(false); });
   }
 
   MM.title.episodes = { draw: draw, reset: reset, stale: stale, show: show, stands: stands };
