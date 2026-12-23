@@ -79,7 +79,8 @@ def still_wanted(
     """Whether what a release judged in *ctx* would be taken for is wanted as it was then: no
     other file has come for any of *slots*, and none is unwanted or stopped since."""
     try:
-        fresh = load_context(conn, ctx.unit, now)
+        # Names only judge releases, and reading every title's is slow under a write lock.
+        fresh = load_context(conn, ctx.unit, now, library={})
     except (UnknownTitle, NoProfile):
         return False
     for slot in slots:
