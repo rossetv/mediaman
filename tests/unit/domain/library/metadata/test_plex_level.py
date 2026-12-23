@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -188,6 +189,22 @@ def test_output_that_does_not_match_the_input_raises(tmp_path, served):
 
     with pytest.raises(LevelError, match="output"):
         leveller.level(SOURCE)
+
+
+def test_ffmpegs_output_is_held_once(tmp_path):
+    padding = (b"\x47\x1f\xff\x10" + bytes(184)) * 40_000
+    big = SOURCE + padding
+    leveller, _ = _fake(tmp_path)
+
+    tracemalloc.start()
+    try:
+        out = leveller.level(big)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert out.data == big
+    assert peak < len(big) * 1.6
 
 
 def _alive(pid: int) -> bool:

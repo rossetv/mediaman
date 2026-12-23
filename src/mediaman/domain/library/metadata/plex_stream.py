@@ -98,9 +98,9 @@ _SEGMENT_MAX_BYTES = 32 * 1024 * 1024
 _SEGMENT_CHUNK_BYTES = 256 * 1024
 # Enough of a segment's start for its PAT and program map, which Plex writes first.
 _PICTURE_HEAD_BYTES = 16 * ts_audio.PACKET
-# A levelled original's segment is held twice over, as Plex sent it and as levelled, and three
-# times while ffmpeg's output is taken over: two at once take about 576 MiB, which the
-# container's 1 GiB has room for beside the rest.
+# A levelled original's segment is held twice while it is levelled, as Plex sent it and as
+# levelled, and once while it is sent: two at once take about 384 MiB, which the container's
+# 1 GiB has room for beside the rest.
 MAX_LEVELLED_ORIGINAL_READS = 2
 _PLAYLIST_MAX_BYTES = 4 * 1024 * 1024
 _SUBTITLE_MAX_BYTES = 8 * 1024 * 1024

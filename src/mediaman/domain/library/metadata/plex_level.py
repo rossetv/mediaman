@@ -14,6 +14,7 @@ protocol alone, never a URL or a path. Its error output is thrown away unread.
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
 import os
 import shutil
@@ -236,7 +237,7 @@ class Leveller:
                 os.close(extra[1])
             raise LevelError("start") from exc
         pipes: list[IO[bytes]] = [p for p in (proc.stdin, proc.stdout) if p is not None]
-        out = bytearray()
+        out = io.BytesIO()
         over = threading.Event()
         threads = [
             threading.Thread(target=_feed, args=(proc.stdin, stdin), daemon=True),
@@ -268,7 +269,8 @@ class Leveller:
             raise LevelError("exit", code)
         if over.is_set():
             raise LevelError("output")
-        return bytes(out)
+        # Hands over the buffer itself, so the output is held once.
+        return out.getvalue()
 
 
 def tail_of(segment: bytes) -> tuple[bytes, ...]:
@@ -306,15 +308,15 @@ def _close(pipe: IO[bytes]) -> None:
         pipe.close()
 
 
-def _drain(pipe: IO[bytes] | None, out: bytearray, cap: int, over: threading.Event) -> None:
+def _drain(pipe: IO[bytes] | None, out: io.BytesIO, cap: int, over: threading.Event) -> None:
     if pipe is None:
         return
     try:
         while chunk := pipe.read(1 << 16):
-            if len(out) + len(chunk) > cap:
+            if out.tell() + len(chunk) > cap:
                 over.set()
             else:
-                out += chunk
+                out.write(chunk)
     except (ValueError, OSError):
         pass
 
