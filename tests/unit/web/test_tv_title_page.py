@@ -486,23 +486,3 @@ def test_after_a_stop_the_episodes_no_longer_looked_for_say_so() -> None:
     assert out["said"][1] == ["Not asked for"]
     assert out["reads"] == 1
     assert out["same"] and out["row"][0] == out["row"][1] and out["errors"] == []
-
-
-@pytest.mark.parametrize(
-    ("state", "said"), [("almost_ready", "almost ready"), ("downloading", "downloading")]
-)
-def test_how_another_copy_stands_is_said_in_one_sentence(state: str, said: str) -> None:
-    out = _run("copyStands", state)
-    assert out["line"].startswith(f"Another copy: {said}.") and out["errors"] == []
-
-
-@pytest.mark.parametrize(
-    ("state", "said"),
-    [("almost_ready", ": almost ready."), ("waiting_for_space", " waits for space.")],
-)
-def test_a_seasons_own_name_keeps_its_capitals_in_what_is_said_of_its_copy(
-    state: str, said: str
-) -> None:
-    out = _run("copyOfASeason", state)
-    assert out["line"] == f"Another copy of Harbour: Second Light{said}"
-    assert out["errors"] == []

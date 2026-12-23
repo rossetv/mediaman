@@ -172,21 +172,6 @@ const SCENARIOS = {
     return out;
   },
 
-  // A film here whose other copy is all downloaded.
-  async copyStands(state) {
-    const f = fixture('ttl_here');
-    f.now.copy = { ...fixture('ttl_coming').now.item, copy: 'another', state, percent: null, minutes: null };
-    const t = await titled(f);
-    return { line: t.line(), errors: t.errors };
-  },
-  // The same of a season's copy, where the season has a name of its own with a colon in it.
-  async copyOfASeason(state) {
-    const f = fixture('ttl_here_show');
-    f.d.seasons = [{ number: 2, name: 'Harbour: Second Light' }];
-    f.now.copy = { ...fixture('ttl_coming').now.item, kind: 'show', copy: 'another', season: 2, state, percent: null, minutes: null };
-    const t = await titled(f);
-    return { line: t.line(), errors: t.errors };
-  },
   async words(name, who, outage) {
     const f = fixture(name);
     if (outage) f.now.outage = outage;

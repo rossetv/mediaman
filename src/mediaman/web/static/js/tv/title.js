@@ -50,9 +50,6 @@
   // A TV is everyone's in the room: it says where the title turns up, not whom an email goes to.
   var MAILED = /You’ll get an email when it’s ready\.$/;
   var TURNS_UP = 'You’ll find it under Find when it’s ready.';
-  var COPY_SAID = /^(A better|Another) copy/;
-  // Not the S of an S3, nor a name such as NZBGet.
-  var AFTER_COLON = /(: )([A-Z])(?![A-Z0-9])/;
   var SHARED = 'Still coming. Someone else asked for it too.';
   var ONCE_OUT = 'It’s looked for by itself once it’s out.';
   var HELD = /^(movie|show)-[0-9]+$/;   // a library title's ref
@@ -747,8 +744,7 @@
       told.mailed = true;
       told.seasons = s.now.seasons.map(function (n) { return n.askable ? plain(n) : n; });
       var line = W.line(s.data, told, !!s.data.admin);
-      // The words for how a copy stands begin with a capital, which the one after its name loses.
-      if (line) { text = lowerStands(line.text.replace(MAILED, TURNS_UP), s.data); bad = line.bad; }
+      if (line) { text = line.text.replace(MAILED, TURNS_UP); bad = line.bad; }
       if (!text && s.playGo) text = s.playGo.left;
       // The web's words offer the show "now", as if seasons were on their way.
       var only = onlyNotOut(s);
@@ -756,18 +752,6 @@
     }
     say(s.parts.note, text, 'tvt-note' + (bad ? ' is-err' : ''));
     s.parts.head.classList[s.now.plex ? 'add' : 'remove']('is-told');
-  }
-
-  /* "Another copy: Almost ready" with no capital after its colon. A season's own name may hold a
-     colon too, so only what follows the name is looked at. */
-  function lowerStands(text, d) {
-    if (!COPY_SAID.test(text)) return text;
-    var seasons = (d.seasons || []).concat(d.more_seasons || []), from = 0;
-    for (var i = 0; i < seasons.length; i++) {
-      var name = seasons[i].name, at = name ? text.indexOf(name) : -1;
-      if (at >= 0) from = Math.max(from, at + name.length);
-    }
-    return text.slice(0, from) + text.slice(from).replace(AFTER_COLON, function (all, colon, first) { return colon + first.toLowerCase(); });
   }
 
   /* The seasons asked for where none of them is out, nothing of the show is here or on its way
