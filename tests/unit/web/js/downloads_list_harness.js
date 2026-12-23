@@ -46,6 +46,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
   asABrowser();
   const doc = makeDocument();
   doc.animated = [];
+  doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
   const chip = doc.createElement('button');
   doc.body.appendChild(chip);
 
@@ -111,7 +112,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
   };
 
   const ctx = vm.createContext({
-    window: win, document: doc, Date: Clocked, Promise,
+    window: win, document: doc, Date: Clocked, Promise, CustomEvent: class { constructor(type, o) { this.type = type; Object.assign(this, o); } },
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
   });
   ['core/dom.js', 'downloads/say.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js']
@@ -166,6 +167,26 @@ const without = (answer, key) => ({ ...answer, items: answer.items.filter((i) =>
 const changed = (answer, key, more) => ({ ...answer, items: answer.items.map((i) => (i.key === key ? { ...i, ...more } : i)) });
 
 const scenarios = {
+  /* What is pressed here is told to the page, and what the page was pressed for is read here. */
+  async oneMoment() {
+    const p = page();
+    const heard = [];
+    p.doc.addEventListener('mediaman:poll:now', (e) => heard.push(e.detail.by));
+    const reads = () => p.sent.got.length;
+    const press = async (by) => { const was = reads(); p.doc.dispatchEvent({ type: 'mediaman:poll:now', detail: { by } }); await settle(); return reads() - was; };
+    const shut = await press('title');
+    await p.open();
+    const open = await press('title');
+    heard.length = 0;
+    const was = reads();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    const early = heard.slice();
+    p.sent.later[0].go();
+    await settle();
+    return { shut, open, early, sent: heard, readAgain: reads() - was };
+  },
+
   async admin() {
     // Two more on the way, so that group is cut short.
     const queued = answers.admin.items.find((i) => i.key === 'movie-514');
@@ -551,18 +572,75 @@ const scenarios = {
       { id: '2', title: 'The Yellow Letters', season: 2, bytes: 9663676416, poster_url: '', watched_at: null, copy: 'unchecked' },
     ] };
     p.server.room = plan;
-    await p.act('movie-502', 'room');
+    const ask = p.row('movie-502').querySelector('[data-act="room"]');
+    ask.focus();
+    await p.press(ask);
     const shown = p.row('movie-502').querySelector('.dlp-plan').textContent;
     const help = p.told('movie-502').help;
+    const focus = p.doc.activeElement.className;
+    // A second tap, or a held Enter, just after the question comes answers it in no way.
+    await p.act('movie-502', 'make');
+    await p.act('movie-502', 'room-no');
+    await p.advance(599);
+    await p.act('movie-502', 'make');
     const posted = p.sent.posted.length;
+    const stands = p.told('movie-502').help;
+    await p.advance(1);
     p.server.post = () => Promise.reject(Object.assign(new Error('The list changed. Look again before removing.'), {
       error: 'changed', status: 409, data: { room: { ...plan, plan: 'bbbb', titles: plan.titles.slice(0, 1) } },
     }));
     await p.act('movie-502', 'make');
     const afterChange = { help: p.told('movie-502').help, errors: p.told('movie-502').errors };
-    p.server.post = () => Promise.resolve(changed(answers.admin, 'movie-502', { group: 'way', state: 'waiting_for_space', stuck: undefined, room: { disk: 'Films', need: 100, togo: 9663676416, share: 0 }, can: ['stop'] }));
+    // The list changed under the finger: the same goes for the new one.
     await p.act('movie-502', 'make');
-    return { got: p.sent.got.filter((u) => u.endsWith('/room')), shown, help, posted, afterChange, sent: p.sent.posted, after: p.told('movie-502') };
+    const postedAfterChange = p.sent.posted.length;
+    await p.advance(600);
+    p.server.post = () => Promise.resolve(changed(answers.admin, 'movie-502', { group: 'way', state: 'waiting_for_space', stuck: undefined, making: true, room: { disk: 'Films', need: 100, togo: 9663676416, share: 0 }, can: ['stop'] }));
+    await p.act('movie-502', 'make');
+    return { got: p.sent.got.filter((u) => u.endsWith('/room')), shown, help, focus, stands, posted, afterChange, postedAfterChange, sent: p.sent.posted, after: p.told('movie-502') };
+  },
+
+  /* What would go is on the page as the title comes to ask about a copy instead. */
+  async roomThenKept() {
+    const p = page();
+    await p.open();
+    p.server.room = { ok: true, plan: 'aaaa', disk: 'Films', need: 1, frees: 1, titles: [
+      { id: '1', title: 'Marble Parade', season: null, bytes: 1, poster_url: '', watched_at: null, copy: 'found' },
+    ] };
+    await p.act('movie-502', 'room');
+    const before = p.told('movie-502').help;
+    const kept = { download: 'ref-1', file: 'A.mkv', videos: 1, bytes: 1, why: 'x', replaces: [], more: 0, found: false };
+    p.server.answer = changed(answers.admin, 'movie-502', { stuck: 'doubt', why: '', room: undefined, can: ['stop', 'use', 'remove'], kept });
+    await p.advance(31000);
+    return { before, after: p.told('movie-502').help };
+  },
+
+  async roomWords() {
+    const p = page();
+    await p.open();
+    const ask = async (titles, more) => {
+      p.server.room = { ok: true, plan: 'p' + JSON.stringify([titles, more]).length, need: 8589934592, frees: 9663676416, titles, ...more };
+      await p.act('movie-502', 'room');
+      const out = [p.row('movie-502').querySelector('.dlp-fact').textContent, p.told('movie-502').help[1]];
+      await p.advance(600);
+      await p.act('movie-502', 'room-no');
+      return out;
+    };
+    const film = { id: '1', title: 'Marble Parade', season: null, bytes: 1, poster_url: '', watched_at: null, copy: 'found' };
+    const season = { ...film, id: '2', title: 'Salt Road', season: 2 };
+    const out = {
+      film: await ask([film]), films: await ask([film, film, film]), season: await ask([season]),
+      mixed: await ask([film, season]), better: await ask([film], { stops: ['Glass Orchard'] }),
+    };
+    // Refused while it still says how the last press ended: one of the two is told.
+    const said = changed(answers.admin, 'movie-502', { room: { disk: 'Films', need: 1, said: 'plex' } });
+    p.server.answer = said;
+    await p.advance(30000);
+    out.ended = p.told('movie-502').why;
+    p.server.room = new Error('Plex didn’t answer.');
+    await p.act('movie-502', 'room');
+    out.again = { why: p.told('movie-502').why, errors: p.told('movie-502').errors };
+    return out;
   },
 
   async poll() {
@@ -617,10 +695,12 @@ const scenarios = {
     const p = page();
     await p.open();
     const notes = () => p.qa('.dlp-outage').map((n) => n.textContent);
+    const red = () => p.qa('.dlp-outage').map((n) => n.classList.contains('is-bad'));
     const rows = p.qa('.dlp-row').length;
     p.server.answer = { ...answers.admin, stops: ['indexers_off', 'folder_missing'] };
     await p.advance(5000);
     const said = notes();
+    const marked = red();
     const held = p.told('movie-512').when;
     const kept = p.qa('.dlp-row').length === rows;
     p.server.answer = { ...answers.admin, stops: ['indexers_off'], items: [] };
@@ -629,7 +709,7 @@ const scenarios = {
     p.server.answer = answers.admin;
     // With nothing listed it asks less often.
     await p.advance(60000);
-    return { said, held, kept, bare, after: notes() };
+    return { said, marked, held, kept, bare, after: notes() };
   },
 
   async viewerOutage() {

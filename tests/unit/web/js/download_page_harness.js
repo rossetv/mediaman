@@ -252,10 +252,12 @@ const SCENARIOS = {
     const STATES = {
       held: { state: 'needs_attention', progress: 100, stuck: 'admin' },
       noRoom: { state: 'needs_attention', progress: 0, stuck: 'room' },
-      room: { state: 'waiting_for_space', progress: 0 },
+      room: { state: 'almost_ready', space: 'making_room', progress: 0 },
+      quietRoom: { state: 'almost_ready', space: 'waiting', progress: 0 },
       gaveUp: { state: 'given_up', progress: 0 },
       serverDown: { state: 'searching', progress: 0, looking: false, told: 'news_server' },
       unnamed: { state: 'searching', progress: 0, looking: false, told: 'unnamed_packs' },
+      turn: { state: 'searching', progress: 0, looking: false, told: 'turn' },
       coming: { state: 'coming', progress: 0, day: '2027-01-12' },
       setup: { state: 'searching', progress: 0, setup: 'An admin has to finish setting up downloads.' },
       partly: { ...READY, ready_note: '9 of 10 episodes are ready' },

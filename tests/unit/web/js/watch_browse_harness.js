@@ -573,12 +573,14 @@ const scenarios = {
     const send = (detail) => (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail }));
     send({ ref: 'tmdb-movie-5', download_state: 'queued', download_pct: null });
     const queued = badgeOf(p.doc, 'tmdb-movie-5');
+    send({ ref: 'tmdb-movie-5', download_state: 'queued', download_pct: null, download_says: { text: 'Not found yet', icon: 'i-magnifying-glass' } });
+    const says = badgeOf(p.doc, 'tmdb-movie-5');
     send({ ref: 'tmdb-movie-5', download_state: 'downloading', download_pct: 42 });
     const downloading = badgeOf(p.doc, 'tmdb-movie-5');
     send({ ref: 'tmdb-movie-5', download_state: 'downloading', download_pct: 100 });
     const importing = badgeOf(p.doc, 'tmdb-movie-5');
     send({ ref: 'tmdb-movie-5', download_state: 'in_library', download_pct: null });
-    return { queued, downloading, importing, inLibrary: badgeOf(p.doc, 'tmdb-movie-5') };
+    return { queued, says, downloading, importing, inLibrary: badgeOf(p.doc, 'tmdb-movie-5') };
   },
 
   // A detail opened from a result reports its state: the pick of the same title, kind and year shows it too.

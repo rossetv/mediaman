@@ -67,6 +67,23 @@ def test_the_line_under_the_name_says_what_kind_of_thing_and_how_far() -> None:
     assert subs["tv-606"] == "Season 4, episode 1 · arrived yesterday · for mia"
 
 
+def test_a_row_with_play_says_in_its_line_that_the_other_copy_waits() -> None:
+    assert _run("playsAndWaits") == [
+        "Another copy · waiting for space",
+        "Another copy · making room",
+    ]
+
+
+def test_the_question_about_a_copy_names_what_a_yes_ends() -> None:
+    asked = "Is this Example? mediaman isn’t sure: x."
+    assert _run("yesEnds") == [
+        asked,
+        f"{asked} Using it replaces the copy you have.",
+        f"{asked} Using it stops the copy someone picked.",
+        f"{asked} Using it replaces the copy you have and stops the copy someone picked.",
+    ]
+
+
 def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed() -> None:
     whys = {key: told["why"] for key, told in _run("admin").items() if told["why"]}
     assert whys == {
@@ -75,10 +92,35 @@ def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed()
         "It goes on by itself once there is room.",
         "tv-602": "Paused in the download program.",
         "tv-603": "Episode 2: The copy is locked with a password",
-        "movie-506": "Two went, 13 GB. Hollow Summer stays: it was kept meanwhile. "
-        "11 GB more is needed.",
+        "movie-506": "Two went, 13 GB. Hollow Summer was kept meanwhile. 11 GB more is needed.",
     }
     assert _run("made")["plexSilent"] == "Nothing was removed: Plex didn’t answer."
+
+
+def test_room_that_is_made_names_what_goes_and_what_it_waits_for() -> None:
+    room = _run("made")["room"]
+    assert room["names"] == [
+        "Making room",
+        "Removing Hollow Summer, The Lantern Year and Marble Parade.",
+    ]
+    assert room["many"][1] == "Removing A, B, C and 3 more."
+    assert room["plex"][0] == room["disk"][0] == "Waiting for space"
+    assert "Plex" in room["plex"][1] and "watched" in room["plex"][1]
+    assert "disk" in room["disk"][1]
+    assert room["done"][1].endswith("It carries on by itself")
+
+
+def test_room_that_was_not_made_says_first_that_nothing_went() -> None:
+    room = _run("made")["room"]
+    assert room["kept"] == (
+        "Nothing was removed. Hollow Summer was kept meanwhile, and the rest is not enough."
+    )
+    # With none of them left there is no rest.
+    assert room["all"] == (
+        "Nothing was removed. Hollow Summer was kept meanwhile and Marble Parade is playing."
+    )
+    for word in ("grown", "client", "late"):
+        assert room[word].startswith("Nothing was removed")
 
 
 def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
@@ -160,6 +202,7 @@ def test_the_facts_say_when_the_download_ends_and_how_big_it_is() -> None:
     assert told["daily_limit"].startswith("The indexers are at their daily limit.")
     assert told["unavailable"].startswith("No indexer answered.")
     assert "disk isn’t connected" in told["library_away"]
+    assert "that had a copy didn’t answer" in told["unheard"]
 
 
 def test_the_episodes_say_what_is_next_only_as_far_as_it_is_known() -> None:
@@ -295,6 +338,7 @@ def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -
         for line, note in zip(causes.values(), notes["causes"].values(), strict=True)
     )
     assert len(set(causes.values())) == len(causes)
+    assert not [code for code, line in causes.items() if "says why" in line]
     # Two indexers out of searches are one thing.
     assert len(notes["spent"]) == 1
     assert len(notes["several"]) == 3
@@ -302,3 +346,55 @@ def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -
     assert notes["none"] == []
     assert [note[0] for note in notes["lost"]] == ["Can’t reach mediaman"]
     assert len(notes["engine"]) == 1
+
+
+def test_notes_under_one_heading_stand_as_one_and_are_red_only_where_nothing_can_download() -> None:
+    out = _run("grouped")
+    [[title, line, bad]] = out["same"]
+    assert "No library folder" in line and "category" in line and bad == "bad"
+    assert [note[0] for note in out["mixed"]] == [
+        "Nothing new can be found",
+        "Nothing can be filed",
+    ]
+    # What is only not set up yet is not red.
+    assert out["unset"][0][2] == "off"
+    [[title, line, _]] = out["viewer"]
+    assert "already on its way carries on" in line and "Downloads aren’t" not in title
+    assert out["outages"] == {
+        "client": "bad",
+        "paused": "bad",
+        "news_server": "bad",
+        "engine": "bad",
+        "starting": "care",
+        "unreached": "care",
+    }
+
+
+def test_a_title_waiting_its_turn_is_not_said_to_be_looked_for_now() -> None:
+    turn = _run("made")["turn"]
+
+    assert turn["say"]["when"] == "Not looked for yet"
+    for facts in (turn["facts"], turn["viewers"]):
+        assert facts.startswith("It’s looked for by itself when its turn comes."), facts
+
+
+def test_what_cannot_be_filed_is_said_to_download_still_not_to_be_on_hold() -> None:
+    out = _run("filing")
+    assert out["say"]["when"] != "On hold" and "filed" in out["say"]["when"]
+    assert out["say"]["pct"] is not None and "On hold" not in out["pill"]["text"]
+    [[title, _]] = out["notes"]
+    assert title == "Nothing can be filed"
+    [[title, line]] = out["viewer"]
+    assert "still download" in line
+
+
+def test_a_failed_copy_waiting_its_turn_says_it_failed_and_that_another_is_looked_for() -> None:
+    out = _run("failedCopy")
+    said = " ".join(
+        [
+            out["say"]["when"],
+            out["say"]["sub"],
+            out["facts"] if isinstance(out["facts"], str) else " ".join(out["facts"]),
+        ]
+    )
+    assert "Not found yet" not in said and "failed" in said and "turn comes" in said

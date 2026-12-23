@@ -1403,6 +1403,9 @@
         return { look: 'warn', icon: 'i-triangle-exclamation', head: noFolderWords(n.libraries || []),
           rest: ' mediaman can’t tell which disk ' + (lone ? 'it is' : 'they are') + ' on, so nothing in ' + (lone ? 'it' : 'them') + ' is ever evicted to make room.',
           link: ['Set a folder in Settings', '/settings#setg-libraries'] };
+      case 'plex_server':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman is deleting nothing.', rest: ' ' + n.reason,
+          link: ['Open Overview', '/settings/overview'] };
       case 'cannot_tell':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
           rest: n.detail ? ' ' + n.detail : '' };
@@ -1414,9 +1417,9 @@
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Downloads are switched off on this server.',
           rest: ' Nothing is evicted to make room and nothing new is downloaded until they are switched on again.' };
       case 'not_moved_in':
-        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Your library hasn’t been brought in yet.',
-          rest: ' Sonarr or Radarr is still set up, so nothing is evicted: they would download it again.',
-          link: ['Bring it in, or remove their settings', '/settings/overview'] };
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Not everything Sonarr or Radarr holds has been brought in.',
+          rest: ' Nothing is evicted until it is: they could download it again.',
+          link: ['Bring in the rest, or give up, on Overview', '/settings/overview'] };
       case 'off':
         if (where === 'reclaimable') {
           return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
@@ -1662,7 +1665,7 @@
     var s = stats.storage;
     Z = { segs: [] };
     if (!stats.show_storage) {
-      pane.append(empty('i-plug', 'Connect Plex to get started', 'Then this shows how full your disks are.', ['Set up Plex', '/setup/plex?single=1&back=watch']));
+      pane.append(empty('i-plug', 'Connect Plex to get started', 'Then this shows how full your disks are.', ['Set up Plex', '/setup/plex']));
       return;
     }
     var body = Z.body = el('div', 'space-body');
@@ -2282,16 +2285,7 @@
         // It may be to delete again, and too small now to be among the heaviest.
         var rest = ids.filter(function (id) { return gone.indexOf(String(id)) < 0; })[0];
         if (rest !== undefined) (undone[k] = undone[k] || []).push(rest);
-        var why = MM.api.messageOf(err, 'Try again.');
-        var part = ids.filter(function (id) { return gone.indexOf(String(id)) >= 0; }).length;
-        if (part) {
-          core.toast(part === ids.length ? item.title + ' was deleted, but the server then reported a problem. ' + why
-            : 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why,
-            { variant: 'error', duration: 8000 });
-        } else if (away) {
-          core.toast('Part or all of ' + item.title + (err.error === 'already_deleted'
-            ? ' was already deleted. Nothing was deleted now.' : ' is no longer in the library. Nothing was deleted.'), { duration: 8000 });
-        } else core.sayNotDeleted(item.title, err);
+        core.sayNotDeleted(item.title, err, ids.length);
         refreshQuietly();
       });
     });

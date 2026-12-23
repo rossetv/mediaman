@@ -43,11 +43,11 @@ def test_resources_tells_a_refused_token_from_plex_being_down(plex, answer, rais
 
 
 def test_no_more_than_the_cap_of_addresses_is_tried():
-    servers = [
-        Server(f"s{n}", "t", tuple(f"http://10.0.{n}.{i}" for i in range(5))) for n in range(3)
-    ]
+    server = Server("s", "t", tuple(f"http://10.0.0.{i}" for i in range(12)))
     tried: list[str] = []
-    assert plex_servers.first_answering(servers, lambda uri, _t: tried.append(uri) or False) is None
+    assert (
+        plex_servers.answering_address(server, lambda uri, _t: tried.append(uri) or False) is None
+    )
     assert len(tried) == plex_servers.MAX_TRIES
 
 

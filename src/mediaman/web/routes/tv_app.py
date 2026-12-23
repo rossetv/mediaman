@@ -26,8 +26,9 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.responses import Response
 
 from mediaman.domain.auth import tv_viewer
+from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
-from mediaman.domain.downloads import strip
+from mediaman.domain.downloads import card_words, strip
 from mediaman.domain.library import catalog
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
@@ -64,6 +65,7 @@ from mediaman.web.routes.watch.library_row_api import api_watch_library_row
 from mediaman.web.routes.watch.next_api import api_watch_next
 from mediaman.web.routes.watch.recommended_api import api_watch_recommended
 from mediaman.web.routes.watch.stream_api import _StreamRoute
+from mediaman.web.routes.watch.title_now import api_watch_title_now
 
 logger = logging.getLogger(__name__)
 
@@ -266,6 +268,8 @@ _COMING = (
     "wanted",
 )
 
+_TMDB_REF = re.compile(r"tmdb-(movie|tv)-(\d{1,10})")
+
 #: (state, percent) of each title the downloads strip holds, by its refs.
 Held = dict[str, tuple[str, int]]
 
@@ -273,6 +277,12 @@ Held = dict[str, tuple[str, int]]
 def _strip_state(state: object, space: object) -> str:
     """The state the strip says of a download, one that waits for room told as that."""
     return ACTION_WAITING_FOR_SPACE if space else str(state)
+
+
+def _said_of(state: object, space: object, looking: object) -> str:
+    """The TV's word for it: a title no search runs for is only wanted."""
+    said = _strip_state(state, space)
+    return "wanted" if said in ("searching", "stuck") and looking is False else said
 
 
 def _telling_last(items: Sequence[strip.StripItem]) -> list[strip.StripItem]:
@@ -293,42 +303,12 @@ def _strip_held(request: Request) -> Held:
         return {}
     held: Held = {}
     for item in _telling_last(answer.strip.items):
-        said = (_strip_state(item.state, item.space), item.percent)
+        said = (_said_of(item.state, item.space, item.looking), item.percent)
         if item.tmdb_id:
             held[f"tmdb-{'movie' if item.kind == 'movie' else 'tv'}-{item.tmdb_id}"] = said
         if item.ref:
             held[item.ref] = said
     return held
-
-
-def _strip_seasons(request: Request) -> dict[str, dict[int, tuple[str, int]]]:
-    """The seasons the downloads strip holds of each show, with the state and percent it says of
-    them."""
-    try:
-        answer = downloads_strip.current(get_db(), request.app.state.config.secret_key)
-    except strip.Unavailable:
-        return {}
-    held: dict[str, dict[int, tuple[str, int]]] = {}
-    for item in _telling_last(answer.strip.items):
-        said = (_strip_state(item.state, item.space), item.percent)
-        for ref in (f"tmdb-tv-{item.tmdb_id}" if item.tmdb_id else "", item.ref):
-            if ref and item.seasons:
-                held.setdefault(ref, {}).update(dict.fromkeys(item.seasons, said))
-    return held
-
-
-def _seasons_said(
-    body: dict[str, Any], ref: str, held: dict[str, dict[int, tuple[str, int]]]
-) -> None:
-    """Each season of a show said as the strip says it where it holds that season."""
-    found = next((held[r] for r in (body.get("tmdb_ref"), ref) if r in held), None)
-    if found is None:
-        return
-    for season in [*(body.get("seasons") or []), *(body.get("more_seasons") or [])]:
-        # Plex may give a season no number.
-        number = season.get("number") if isinstance(season, dict) else None
-        if number is not None and (said := found.get(number)):
-            season["status"] = _coming(*said) or season.get("status")
 
 
 def _held_as(
@@ -358,9 +338,11 @@ def _card(
     raw: dict[str, Any],
     strip_held: Held,
     here: Callable[[], frozenset[str]],
+    says: Callable[[tuple[object, ...]], str | None],
 ) -> dict[str, Any] | None:
     """One card as the TV shows it, from a card of any of the Watch page's rows; None for one
-    that names no title the TV can open. *here* reads the names of the TV's people."""
+    that names no title the TV can open. *here* reads the names of the TV's people, and *says*
+    what the page of the title of some refs says of it."""
     ref = raw.get("library_ref") or raw.get("dismiss_ref") or raw.get("ref")
     href = raw.get("href")
     href = href if isinstance(href, str) else ""
@@ -376,12 +358,13 @@ def _card(
         rating_key = ref.removeprefix("movie-")
     show = raw.get("kind") in ("show", "tv") or ref.startswith(("show-", "tmdb-tv-"))
     pct = raw.get("progress_pct")
+    refs = (raw.get("tmdb_ref"), raw.get("ref"), ref)
     if "download_state" in raw:
-        refs = (raw.get("tmdb_ref"), ref)
         state, done = _held_as(raw["download_state"], raw.get("download_pct"), refs, strip_held)
     else:
         # The Downloads row's own cards are the strip's.
-        state, done = _strip_state(raw.get("state"), raw.get("space")), raw.get("percent")
+        state = _said_of(raw.get("state"), raw.get("space"), raw.get("looking"))
+        done = raw.get("percent")
     year = raw.get("year")
     poster = raw.get("poster_url")
     if isinstance(poster, str):
@@ -399,9 +382,26 @@ def _card(
             else None
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
-        "state": _coming(state, done),
+        "state": (coming := _coming(state, done)),
+        "says": says(refs) if coming else None,
         "together": _watched_with(here, raw.get("together")),
     }
+
+
+def _says(username: str | None) -> Callable[[tuple[object, ...]], str | None]:
+    """What the page of a title on its way says of it to *username*, by its refs."""
+    view = cache(catalog.download_view)
+    admin = cache(lambda: bool(username) and get_user_role(get_db(), str(username)) == "admin")
+
+    def says(refs: tuple[object, ...]) -> str | None:
+        for ref in refs:
+            named = _TMDB_REF.fullmatch(ref) if isinstance(ref, str) else None
+            told = view().says(named[1], int(named[2])) if named else None
+            if told is not None:
+                return card_words.as_told(told, admin=admin())
+        return None
+
+    return says
 
 
 def _watched_with(here: Callable[[], frozenset[str]], shared: Any) -> dict[str, Any] | None:
@@ -426,7 +426,10 @@ def _cards(
         strip_held = _strip_held(request)
     # Read once for all the cards, and only where one is of a title watched together.
     here = cache(lambda: frozenset(repo.people(get_db(), held.id)))
-    cards = (_card(request, held, raw, strip_held, here) for raw in raws if isinstance(raw, dict))
+    says = _says(held.owner)
+    cards = (
+        _card(request, held, raw, strip_held, here, says) for raw in raws if isinstance(raw, dict)
+    )
     return [card for card in cards if card is not None]
 
 
@@ -658,24 +661,22 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     if answer.status_code != 200:
         return _relay(request, viewer, answer)
     body = _body(answer)
-    extra: dict[str, Any] = {}
+    # An admin is told what holds a title up, as on Watch.
+    extra: dict[str, Any] = {"admin": get_user_role(get_db(), viewer.username) == "admin"}
     kind, _, key = ref.partition("-")
     if kind in ("movie", "show") and not body.get("backdrop_url"):
         # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
         extra["backdrop_url"] = _art(request, viewer.tv, key, _scale(request))
-    download = body.get("download")
-    if isinstance(download, dict) and download.get("state"):
-        # Said as Home's cards say it.
-        kind_of = "movie" if download.get("service") == "radarr" else "tv"
-        refs = (f"tmdb-{kind_of}-{download.get('tmdb_id')}", ref)
-        state, done = _held_as(download["state"], download.get("pct"), refs, _strip_held(request))
-        if state == "ready":
-            state = "in_library"
-        extra["download"] = {**download, "state": _coming(state, done) or state, "pct": done}
-    if body.get("kind") == "show":
-        _seasons_said(body, ref, _strip_seasons(request))
-        extra["seasons"], extra["more_seasons"] = body.get("seasons"), body.get("more_seasons")
     return _relay(request, viewer, answer, **extra)
+
+
+@router.get("/api/tv/device/app/title/{ref}/now")
+def app_title_now(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
+    """How the title stands, for the screen to read again while it may change."""
+    if isinstance(viewer, Response):
+        return viewer
+    answer = api_watch_title_now(ref, request, username=viewer.username)
+    return _relay(request, viewer, answer)
 
 
 @router.get("/api/tv/device/app/title/{ref}/season/{number}")

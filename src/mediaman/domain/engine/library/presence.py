@@ -33,6 +33,11 @@ NOT_FOUND = (
     " folder’s path and the mounts of mediaman’s container, or make the folder. It goes on by"
     " itself once the folder is there."
 )
+#: What a person is told of one whose disk has not answered yet.
+WAKING = (
+    "The library folder {folder} isn’t answering yet: its disk may be waking. Try again in a"
+    " minute."
+)
 #: What a person is told of one that is new and empty and could not be marked.
 UNMARKED = (
     "mediaman can’t write to the library folder {folder}, so nothing can be added to it. Check"
@@ -153,8 +158,13 @@ def titles_away(conn: sqlite3.Connection) -> set[tuple[str, int]]:
 
 def disconnected(conn: sqlite3.Connection) -> list[str]:
     """The library folders to tell a person of as away: not one whose disk may only be waking."""
-    now = time.monotonic()
-    return [f for f in away(conn) if now - _silent.get(f, -SILENT_S) >= SILENT_S]
+    return [f for f in away(conn) if not waking(f)]
+
+
+def waking(folder: str) -> bool:
+    """Whether the folder, one found away, has been silent for too short a time to call it so."""
+    since = _silent.get(folder)
+    return since is not None and time.monotonic() - since < SILENT_S
 
 
 def why_away(conn: sqlite3.Connection, folder: str) -> str:
@@ -183,6 +193,9 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     library is forgotten."""
     folders = _folders(conn)
     looks = _looks.read_all(folders, look)
+    for folder, found in looks.items():
+        if found is not None:
+            _silent.pop(folder, None)
     there = {f: found for f, found in looks.items() if found and not is_away(conn, f, found)}
     marked = _marks.read_all(there, mark)
     with conn:

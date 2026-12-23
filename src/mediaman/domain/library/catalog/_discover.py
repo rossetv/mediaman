@@ -526,6 +526,7 @@ def tmdb_card(
         library_ref=index.library_ref(kind, tmdb_id, title, view, year=year),
         download_state=state,
         download_pct=pct,
+        says=view.says(kind, tmdb_id),
     )
     # What tells it from another of its title and year, where there is one.
     original = str(item.get("original_title") or item.get("original_name") or "")

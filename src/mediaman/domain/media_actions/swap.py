@@ -35,7 +35,9 @@ from plexapi.exceptions import NotFound
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    ANOTHER_COPY,
     DELETED_BY_HAND,
+    NO_ROOM_CAME,
     STOPPED,
     UNWANTED,
     AlreadyImporting,
@@ -99,6 +101,8 @@ _sleep = time.sleep
 _SAYS: dict[str, str] = {
     "looking": "Looking for a copy that plays.",
     "downloading": "Downloading a copy that plays. The old copy stays until it is in.",
+    "waits": "A copy that plays was found. It’s downloaded once there is room for it on the disk."
+    " The old copy stays until it is in.",
     "replacing": "Putting the new copy in place of the old one.",
     "done": "The new copy is in.",
     "waiting": "No copy that plays was found yet. mediaman looks again every day.",
@@ -108,6 +112,7 @@ _SAYS: dict[str, str] = {
 _PLEX_UNREACHABLE = "mediaman couldn’t reach Plex."
 _DOWNLOAD_FAILED = "The download failed."
 _NOT_DOWN = "The download didn’t finish."
+_STILL_NO_ROOM = "There’s no room yet for the copy that was found."
 # Where a swap ends with nothing swapped.
 _REMOVED = "This title was removed from the library, so mediaman stopped getting another copy."
 _CHANGED = "A different copy is in place now, so mediaman left it as it is."
@@ -252,13 +257,15 @@ def state(swap: Swap) -> dict[str, object]:
     # One a person stopped, or that mediaman gave up on, is told as none under way: nothing
     # tries it again by itself, so a press is offered.
     over = swap.step == "not_in_arr"
-    gave_up = over and _GAVE_UP in (swap.reason or "")
+    gave_up = over and any(said in (swap.reason or "") for said in (_GAVE_UP, _NO_ROOM_CAME))
     stopped = over and (swap.reason or "").startswith(_STOPPED)
     said: dict[str, object] = {
         "step": None if gave_up or stopped else swap.step,
         "reason": swap.reason,
         "tried": True,
     }
+    if swap.step == "downloading" and swap.reason == _SAYS["waits"]:
+        said["waits"] = True
     # Its reason is then said in place of why the file cannot play.
     return {**said, "gave_up": True} if gave_up else said
 
@@ -841,6 +848,8 @@ NOT_READY = (
     " later."
 )
 _NO_SEARCH = "mediaman couldn’t search for a copy just now."
+_DISK_AWAY = "The disk this title is on isn’t connected. Ask again once it’s back."
+_DISK_WAKING = "The disk this title is on isn’t answering yet. Try again in a minute."
 _LIMIT_USED = "Every indexer has used up its daily limit."
 _COPIES_GONE = "Several copies were tried and couldn’t be fetched."
 _STOPPED = "The download was stopped."
@@ -850,6 +859,9 @@ NOT_HANDED_OVER = "The indexer didn’t hand over that copy."
 _HELD_UP = "An admin has to look at the downloads first."
 # Of ``allowance.FAILED_COPIES`` copies.
 _GAVE_UP = "mediaman got three copies it couldn’t use, so it stopped looking."
+_NO_ROOM_CAME = (
+    "In a week there was no room for the copy that was found, so mediaman stopped waiting."
+)
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 # A sample or an extra is named for its title and is no copy of it.
@@ -1081,7 +1093,7 @@ def _look_engine(
     for release in chosen:
         conn.commit()
         try:
-            ref = engine.grab(release, replace_existing=True, pressed=pressed)
+            ref = engine.grab(release, replace_existing=True, pressed=pressed, waits=True)
         except (GrabRefused, ReleaseGone) as exc:
             logger.info("swap: %s was not taken; the next copy is tried", release.name)
             # Once an indexer says a copy is gone, the ones after it keep to the usual limits.
@@ -1110,7 +1122,12 @@ def _why_not_grabbed(exc: EngineError) -> str:
     """What a person is told of a grab that could not be made."""
     # Imported where used: with downloads off no engine code is loaded.
     from mediaman.domain.engine import news_server
+    from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryWaking
 
+    if isinstance(exc, LibraryWaking):
+        return _DISK_WAKING
+    if isinstance(exc, LibraryAway):
+        return _DISK_AWAY
     if isinstance(exc, TooManyGone):
         return _COPIES_GONE
     if isinstance(exc, PickNotServed):
@@ -1203,6 +1220,7 @@ def _follow_engine(
     since = grabbed - timedelta(minutes=1) if grabbed else None
     after = 0
     until = now_utc() + _DOWNLOAD_FOR
+    item: QueueItem | None = None
     while True:
         if _deleted(conn, swap):
             # Not followed to its end: the engine would put it in, bringing the title back.
@@ -1220,6 +1238,14 @@ def _follow_engine(
             after = end.seq if end is not None else (found[-1].seq if found else after)
             if end is not None and end.kind is EventKind.IMPORTED:
                 return _finish_engine(conn, engine, swap, key, secret_key)
+            if end is not None and end.reason == ANOTHER_COPY:
+                # Whether that one is in, or came to nothing, is for the next look to say.
+                return _save(
+                    conn, swap, step="looking", reason=_SAYS["looking"], release=None,
+                    download_id=None,
+                )  # fmt: skip
+            if end is not None and end.reason == NO_ROOM_CAME:
+                return _close_stopped(conn, swap, _NO_ROOM_CAME)
             if end is not None and end.kind is EventKind.FAILED and _out_of_tries(conn, swap):
                 _cancel_retry(conn, engine, swap, key, end)
                 return _give_up(conn, swap)
@@ -1242,8 +1268,12 @@ def _follow_engine(
                 return _retry(conn, swap, said or _DOWNLOAD_FAILED, release=None, download_id=None)
             if item.status is QueueStatus.IMPORTING and swap.step != "replacing":
                 swap = _save(conn, swap, step="replacing", reason=_SAYS["replacing"])
+            says = _SAYS["waits" if item.unfetched else "downloading"]
+            if swap.step == "downloading" and swap.reason != says:
+                swap = _save(conn, swap, reason=says)
         if now_utc() >= until:
-            return _retry(conn, swap, _NOT_DOWN)
+            waits = item is not None and item.unfetched
+            return _retry(conn, swap, _STILL_NO_ROOM if waits else _NOT_DOWN)
         _sleep(_DOWNLOAD_EVERY_S)
 
 

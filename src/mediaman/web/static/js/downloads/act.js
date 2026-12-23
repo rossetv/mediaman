@@ -8,6 +8,7 @@
  * *host* is the panel: {state: {open, pressed, busy, errors, lost, answered, plans}, redraw(),
  * take(answer, key), reread(), hurry(key, act), refocus(key), shows(key), say(words)}. Needs core/api.js, dom.js, later.js,
  * reauth.js and ui-feedback.js.
+ * What was sent is told to the page as mediaman:poll:now, for all that shows the title to read again.
  */
 (function () {
   'use strict';
@@ -46,6 +47,12 @@
     window.UIFeedback.error(item.title + ': ' + host.state.errors[item.key]);
   }
 
+  /* The answer is the list as it now is, and whatever else shows the title is out of date. */
+  function took(answer, host, key) {
+    host.take(answer, key);
+    document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'panel' } }));
+  }
+
   function send(act, item, path, body, host, words) {
     var key = item.key;
     var state = host.state;
@@ -58,7 +65,7 @@
       delete state.plans[key];
       if (state.open === key && D.holds(item)) state.open = null;
       if (item.kept) answered(act, item, host);
-      host.take(answer, key);
+      took(answer, host, key);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {
       delete state.busy[key];
@@ -99,7 +106,7 @@
     done.then(function (answer) {
       if (!answer) return;
       delete pending[key];
-      host.take(answer);
+      took(answer, host);
     }, function (err) {
       delete pending[key];
       refused(key, err, host);
@@ -212,8 +219,8 @@
         return;
       case 'make':
         send(act, item, '/room', { plan: state.plans[key].plan }, host, {
-          title: 'Confirm it’s you', descText: 'Enter your password to remove these titles.',
-          confirmLabel: 'Remove', confirmVariant: 'danger'
+          title: 'Confirm it’s you', descText: 'Enter your password to delete these titles.',
+          confirmLabel: 'Delete', confirmVariant: 'danger'
         });
         return;
       case 'use':

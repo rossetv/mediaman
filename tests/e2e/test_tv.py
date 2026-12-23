@@ -264,7 +264,7 @@ def evicted_tv(browser, watch_app):
         context.close()
 
 
-def test_a_season_downloaded_again_opens_ready_on_its_tab_with_the_place_left_in_it(
+def test_a_season_got_back_from_its_tile_shows_its_episodes_with_the_place_left_in_them(
     evicted_tv, watch_app
 ):
     tv = evicted_tv
@@ -274,71 +274,37 @@ def test_a_season_downloaded_again_opens_ready_on_its_tab_with_the_place_left_in
     ref = next(r["ref"] for r in found["library"] if r["title"] == "The Long Coast")
     _home(tv)
     tv.page.evaluate(f"() => TV.screen.push('title', {{ ref: {ref!r}, title: 'The Long Coast' }})")
-    tv.page.wait_for_selector(".tvt-tab:text-is('Season 2')")
-    # It reads as any show with a season not on disk: the usual kicker and button, the picture in
-    # colour, and one quiet line of when and why.
-    look = tv.page.evaluate(
-        """() => ({
-          kick: document.querySelector('.tvt-kick').textContent,
-          note: document.querySelector('.tvt-note').textContent,
-          tone: document.querySelector('.tvt-note').className,
-          drained: document.querySelectorAll('.is-gone, .tvt-rise').length,
-          said: document.body.textContent.includes('Evicted'),
-        })"""
-    )
-    assert look["kick"] == "Show" and look["drained"] == 0 and not look["said"], look
-    assert re.fullmatch(r"Season 2 was evicted on \d+ \w+ to make room for .+\.", look["note"]), (
-        look
-    )
-    assert "is-quiet" in look["tone"], look
+    tv.page.wait_for_selector(".tvt-tile:has-text('Season 2')")
     tv.focus_shown()
-    for _ in range(8):
-        if tv.focused() == "Download seasons":
+    button = tv.focused()
+    assert button.startswith(("Play", "Resume"))
+
+    tv.press("ArrowDown")
+    for key in ["ArrowLeft"] * 3 + ["ArrowRight"] * 3:
+        if tv.focused().startswith("Season 2"):
             break
-        tv.press("ArrowRight")
-    assert tv.focused() == "Download seasons"
+        tv.press(key)
+    assert tv.focused().startswith("Season 2Evicted"), tv.focused()
+    said = tv.page.locator(".tvt-none p")
+    tv.page.wait_for_selector(".tvt-none p:has-text('Press OK to get it back.')")
+    assert said.inner_text().startswith("Evicted on ")
     tv.press("Enter")
-    tv.page.wait_for_selector(".tvt-pick")
-    assert tv.focused() == "Ask for 1 season"
+    tv.page.wait_for_selector(".tvx-dlg h2:text-is('Get Season 2 back?')")
     tv.press("Enter")
-    tv.page.wait_for_selector(".tvt-say:text-is('Queued')")
+    # Asked for, its tile says how it stands, the focus still on it and the button where it was.
+    tv.page.wait_for_function("() => !TV.focus.current().textContent.includes('Evicted')")
+    assert tv.focused().startswith("Season 2")
     watch_app.download("The Long Coast", "queued", seasons=[2])
     watch_app.download("The Long Coast", "ready", seasons=[2])
 
-    # Read again within a few seconds, it says so, and opens on the season back.
-    tv.page.wait_for_selector(".tvt-note:text-is('Season 2 is ready.')", timeout=15000)
-    tv.page.wait_for_selector(".is-eps .tvt-card:has-text('E3')")
+    # Read again within a few seconds, the season is here, its episodes under its tile.
+    tv.page.wait_for_selector(".is-eps .tvt-card.has-bar .tvt-num:text-is('3')", timeout=20000)
     tv.focus_shown()
-    assert tv.focused() == "Season 2"
-    seen = tv.page.evaluate(
-        """() => ({
-          on: [...document.querySelectorAll('.tvt-tab.is-on')].map(t => t.textContent),
-          heading: document.querySelector('.is-eps .tvt-h').textContent,
-          lit: document.querySelectorAll('.is-f').length,
-          kept: [...document.querySelectorAll('.is-eps .tvt-card')]
-            .filter(c => c.querySelector('.tvt-bar')).map(c => c.textContent),
-        })"""
+    assert tv.focused().startswith("Season 2")
+    assert tv.page.evaluate(
+        "() => TV.focus.current() === document.querySelector('.tvt-tile.is-at')"
     )
-    assert seen["on"] == ["Season 2"] and seen["heading"].startswith("Season 2")
-    assert seen["lit"] == 1
-    # The page went down to the tab as the line was said; once still, the line reads whole there.
-    tv.page.wait_for_function(
-        """() => document.querySelector('.tvt-page.is-deep') && document.querySelector('.tvt-page')
-          .getAnimations({ subtree: true }).every(a => a.playState !== 'running')"""
-    )
-    said = tv.page.evaluate(
-        """() => {
-          const note = document.querySelector('.tvt-note'), box = note.getBoundingClientRect();
-          let opacity = 1;
-          for (let el = note; el; el = el.parentElement) opacity *= +getComputedStyle(el).opacity;
-          return { opacity, top: box.top, bottom: box.bottom,
-                   veil: document.querySelector('.tvt-veil').getBoundingClientRect().bottom };
-        }"""
-    )
-    assert said["opacity"] == 1, said
-    assert said["veil"] <= said["top"] and said["bottom"] <= VIEWPORT["height"], said
-    # Where amy left it, 32 minutes into a 45-minute episode, is offered there.
-    assert len(seen["kept"]) == 1 and "E3 · 13 min left" in seen["kept"][0]
+    assert tv.page.locator(".is-eps .tvt-card.has-bar").count() == 1, "where amy left it"
     # The stand-in Plex has no episode pictures; nothing else may fail.
     assert [url for _, url in tv.failed if "/api/tv/device/img/" not in url] == []
 

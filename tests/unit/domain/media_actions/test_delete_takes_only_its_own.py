@@ -5,21 +5,25 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import unicodedata
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from mediaman.domain.downloads import requested
+from mediaman.domain.downloads import requested, titles
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EngineError, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.eviction import removing
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
@@ -29,8 +33,10 @@ from mediaman.domain.media_actions.deletion import (
     DeletePlan,
     DeleteRefused,
     DeleteResult,
+    Shown,
     delete_confirm,
 )
+from mediaman.platform.db import get_db
 from mediaman.platform.storage import deletion as storage
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_iso
@@ -39,7 +45,13 @@ from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
 )
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from mediaman.web.routes import library_api
+from tests.helpers.factories import (
+    insert_admin_user,
+    insert_media_item,
+    insert_scheduled_action,
+    insert_settings,
+)
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 STAMP = NOW.isoformat()
@@ -61,7 +73,9 @@ class World:
         self.film_root = store.add_root_folder(conn, "movie", str(self.films), STAMP)
         self.tv_root = store.add_root_folder(conn, "tv", str(self.tv), STAMP)
         parts = RuntimeParts(
-            mode="on", connect=lambda: conn, runner=None, grabber=None, watcher=None,
+            # No person waits for a search.
+            mode="on", connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
+            grabber=None, watcher=None,
             workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
         )  # fmt: skip
         self.engine = LiveEngine(parts, clock=lambda: NOW)
@@ -196,6 +210,8 @@ def _meanwhile(monkeypatch, then: Callable[[], object]) -> None:
 
     monkeypatch.setattr(deletion, "delete_tracked_files", remove)
     monkeypatch.setattr(deletions, "delete_tracked_files", remove)
+    # *then* uses the test's own connection.
+    monkeypatch.setattr(deletions, "remove", lambda work, note, **_: work(note))
 
 
 def _before_the_removal(monkeypatch, then: Callable[[], object]) -> None:
@@ -333,6 +349,26 @@ def test_an_episode_that_comes_while_its_season_is_deleted_stays_and_is_told(
     assert os.path.exists(came[0]) and not os.path.exists(first)
     assert "S01E02" in said and world.booked() == 1
     assert world.held() == came  # so that a later delete finds it
+
+
+@both_doors
+def test_a_file_added_and_one_that_took_the_name_of_what_went_are_counted_as_one_kind(
+    world, delete, monkeypatch
+):
+    show = world.show(11, "Salt Road")
+    first = world.episode(show, 1, 1)
+    world.item("s1", [first], tmdb=11, season=1)
+
+    def came():
+        world.write(Path(first), 300)
+        world.episode(show, 1, 2)
+
+    _meanwhile(monkeypatch, came)
+
+    said = delete(world.conn, "s1")
+
+    assert "2 files" in said and "came" in said
+    assert os.path.getsize(first) == 300 and len(world.held()) == 2
 
 
 @both_doors
@@ -901,6 +937,113 @@ def test_a_show_with_another_season_wanted_or_there_stays_followed(world, third)
         assert state.get_grab(world.conn, grab)["state"] == "downloading"
 
 
+@pytest.mark.parametrize("shown", [(1, 200), (1, 100), (2, 100)])
+def test_a_season_is_deleted_only_as_it_was_shown_and_asked_for_again_its_new_file_stays(
+    world, shown
+):
+    show = world.show(11, "Salt Road")
+    path = world.episode(show, 1, 1)
+    world.item("s1", [path], tmdb=11, season=1)
+    build = titles.built_generation()
+
+    said = press(world.conn, "s1", shown={"s1": Shown(*shown)})
+
+    if shown != (1, 100):
+        assert said.startswith("plan_changed") and os.path.exists(path)
+        assert titles.built_generation() == build
+        return
+    assert not os.path.exists(path)
+    assert titles.built_generation() > build, "Downloads reads anew what is on its way"
+    # Asked for again at once: the copy that comes has the name of the one that went.
+    runner = SimpleNamespace(press=lambda *_a, **_k: True, waited_for=frozenset)
+    world.engine._parts = replace(world.engine._parts, runner=runner)
+    world.engine.set_wanted(SHOW, True, frozenset({1}))
+    assert world.engine.states([SHOW])[SHOW].seasons[0].wanted
+    world.write(Path(path), 300)
+    store.add_episode_file(world.conn, 1, "Season 01/Salt Road S01E01.mkv", STAMP, size_bytes=300)
+    world.conn.commit()
+    reconcile_pending_delete_intents(
+        world.conn, build_verify_gone(world.conn), delete_roots=world.roots
+    )
+    assert os.path.getsize(path) == 300 and world.held() == [path]
+
+
+def _delete_all_here(world, app_factory, authed_client) -> str:
+    """An admin deletes season 1, all that is here of the show, from its page."""
+    client = authed_client(app_factory(library_api.router, conn=world.conn), world.conn)
+    parts = world.engine._parts
+    # The route runs on a thread of its own, and the engine on that thread's connection.
+    world.engine._parts = replace(parts, connect=get_db)
+    answer = client.post("/api/media/s1/delete", json={"whole_show": True})
+    world.engine._parts = parts
+    assert answer.status_code == 200, answer.text
+    return answer.json()["message"]
+
+
+def test_deleting_all_that_is_here_of_a_show_leaves_what_is_on_its_way(
+    world, app_factory, authed_client
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    coming = store.add_episode(world.conn, show, 2, 1, monitored=1)
+    store.add_episode(world.conn, show, 3, 1, monitored=1, air_date_utc="2025-01-01T00:00:00Z")
+    grab = state.begin_grab(
+        world.conn, tracking_id="t1", kind="tv", title_id=show, release_title="Salt.Road.S02",
+        origin="press", now=STAMP, episode_ids=[coming],
+    )  # fmt: skip
+    state.set_grab_state(world.conn, grab, "downloading", STAMP)
+    world.conn.commit()
+
+    said = _delete_all_here(world, app_factory, authed_client)
+
+    assert said.endswith("Seasons 2 and 3 are still on their way and stay")
+    assert state.get_grab(world.conn, grab)["state"] == "downloading"
+    seasons = {s.number: s for s in world.engine.states([SHOW])[SHOW].seasons}
+    assert (seasons[1].wanted, seasons[2].wanted, seasons[3].missing) == (False, True, 1)
+
+
+@pytest.mark.parametrize(
+    ("asker", "asked", "stays"),
+    [("bea", None, True), ("bea", {3}, True), ("bea", {1}, False), (None, None, False)],
+    ids=["all-of-it", "that-season", "the-one-deleted", "nobody"],
+)
+def test_an_announced_season_stays_wanted_only_where_somebody_else_asked_for_it(
+    world, app_factory, authed_client, asker, asked, stays
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    store.add_episode(world.conn, show, 3, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+    if asker:
+        insert_admin_user(world.conn, username=asker, role="viewer")
+        requested.record_ask(world.conn, asker, "tv", 11, NOW, asked_for=asked and frozenset(asked))
+
+    said = _delete_all_here(world, app_factory, authed_client)
+
+    assert _third(world).wanted is stays
+    assert ("Season 3 is still on its way and stays" in said) is stays
+
+
+def test_a_season_somebody_asked_for_and_an_admin_switched_off_is_not_on_its_way(
+    world, app_factory, authed_client
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    store.add_episode(world.conn, show, 3, 1, monitored=1, air_date_utc="2025-01-01T00:00:00Z")
+    world.conn.commit()
+    insert_admin_user(world.conn, username="bea", role="viewer")
+    requested.record_ask(world.conn, "bea", "tv", 11, NOW, asked_for=frozenset({3}))
+    runner = SimpleNamespace(press=lambda *_a, **_k: True, waited_for=frozenset)
+    world.engine._parts = replace(world.engine._parts, runner=runner)
+    world.engine.set_wanted(SHOW, False, frozenset({3}))
+
+    said = _delete_all_here(world, app_factory, authed_client)
+    store.add_season(world.conn, show, 4, now=STAMP)
+
+    assert "still on its way" not in said
+    assert not any(s.wanted for s in world.engine.states([SHOW])[SHOW].seasons)
+
+
 def test_a_show_of_one_season_deleted_as_a_whole_is_followed_no_more(world):
     show = world.show(11, "Salt Road")
     world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
@@ -909,3 +1052,30 @@ def test_a_show_of_one_season_deleted_as_a_whole_is_followed_no_more(world):
     store.add_season(world.conn, show, 3, now=STAMP)
 
     assert not _third(world).wanted
+
+
+def test_nothing_is_deleted_from_a_disk_an_eviction_hangs_on_and_another_disk_goes_on(
+    world, monkeypatch
+):
+    folders = {"1": {"path": str(world.films)}, "2": {"path": str(world.tv)}}
+    insert_settings(world.conn, plex_libraries='["1", "2"]', disk_thresholds=json.dumps(folders))
+    film = world.film("Glass Harbour", 1, "Glass Harbour (2020)", "film.mkv")
+    series = world.show(11, "Salt Road")
+    episode = world.episode(series, 1, 1)
+    world.item("season", [episode], tmdb=11, season=1)
+    monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.05)
+    answers = threading.Event()
+    with pytest.raises(removing.DiskHangs):
+        removing.remove(
+            lambda _: answers.wait(3), lambda *_: None, folders=[str(world.films)], rows=[]
+        )
+
+    try:
+        said = press(world.conn, "Glass Harbour")
+        press(world.conn, "season")
+    finally:
+        answers.set()
+
+    assert "does not answer" in said
+    assert Path(film).exists() and not Path(episode).exists()
+    assert world.booked() == 1

@@ -49,7 +49,7 @@ def test_only_an_admin_is_told_the_speed(client, me, admin):
     assert ("rate" in body) is admin
 
 
-def test_a_title_waiting_for_room_offers_no_press_to_make_it(client, monkeypatch):
+def test_a_title_waiting_for_room_offers_a_press_to_make_it(client, monkeypatch):
     engine = FakeEngine(now=now_utc())
     film = TitleKey("movie", 501)
     engine.know_movie(film.tmdb_id, "Ember Coast", year=2025)
@@ -64,7 +64,7 @@ def test_a_title_waiting_for_room_offers_no_press_to_make_it(client, monkeypatch
     forget_built()
 
     assert item["stuck"] == "room"
-    assert "room" not in item["can"] and "smaller" in item["can"]
+    assert item["can"] == ["room", "smaller", "stop"]
 
 
 def test_a_title_s_page_is_told_whether_it_is_coming_soon_whoever_asked_for_it(client):

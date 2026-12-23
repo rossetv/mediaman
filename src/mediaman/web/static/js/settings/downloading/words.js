@@ -102,6 +102,13 @@
 
   function cap(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
 
+  /* Each folder of a problem once: TV and anime may share one. */
+  function foldersOf(p) {
+    var each = (p.folders || []).map(function (f) { return f[1]; })
+      .filter(function (path, i, all) { return all.indexOf(path) === i; });
+    return each.length ? each : p.path ? [p.path] : [];
+  }
+
   function indexerOf(p, data) {
     return (data.indexers || []).filter(function (i) { return i.id === p.id; })[0] || {};
   }
@@ -278,12 +285,22 @@
       return alone('NZBGet is paused', 'It is paused, so everything mediaman sends waits there.',
         { acts: [['resume', 'Resume', 'primary']] });
     },
+    nzbget_no_news: function () {
+      return alone('NZBGet has no news server yet',
+        'Without one it has nowhere to download from. Get an account with a Usenet provider.', {
+          todo: 'Then enter its details in NZBGet under Settings, News-Servers.',
+          acts: [['visit', 'Open NZBGet', 'primary'], check('nzbget', 'Check again')]
+        });
+    },
     nzbget_news_server: function () {
       return alone('NZBGet gets nothing from its news server',
         'The account may have ended, or the server refuses its login. mediaman goes on by itself once a download gets through.', {
-          todo: 'Check it in NZBGet under Settings, News-Servers.',
-          acts: [['visit', 'Open NZBGet', 'primary']]
+          todo: 'Check it in NZBGet under Settings, News-Servers. Once it is put right, check again and mediaman tries its downloads once more.',
+          acts: [check('nzbget', 'Check again'), ['visit', 'Open NZBGet', 'ghost']]
         });
+    },
+    nzbget_news_unproven: function () {
+      return alone('The news server isn’t proven yet', 'The next download will show whether it works.');
     },
     nzbget_renames: function (p, data) {
       var can = !!(data.nzbget && data.nzbget.can_stop_renaming);
@@ -399,37 +416,53 @@
     },
     folder_slow: function (p) {
       var folders = (p.kinds || []).length > 1 ? ' folders' : ' folder';
-      return folder(p, 'The disk of the ' + (kindsOf(p) || 'library') + folders + ' is slow to answer',
-        'mediaman could not look at ' + (p.path || 'it') + ' in time, so it can’t say whether files can go there.', {
-          todo: 'Check that the disk is connected and running. If it was asleep, check again in a moment.',
+      var paths = foldersOf(p);
+      var many = paths.length > 1;
+      return folder(p, (many ? 'The disks of the ' : 'The disk of the ') + (kindsOf(p) || 'library') + folders +
+        (many ? ' are' : ' is') + ' slow to answer',
+        'mediaman could not look at ' + (list(paths) || 'it') + ' in time, so it can’t say whether files can go there.', {
+          todo: many ? 'Check that the disks are connected and running. If they were asleep, check again in a moment.'
+            : 'Check that the disk is connected and running. If it was asleep, check again in a moment.',
           acts: [check('all', 'Check again')]
         });
     },
     folder_checking: function (p, data) {
       var folders = (p.kinds || []).length > 1 ? ' folders' : ' folder';
       var named = 'the ' + (kindsOf(p) || 'library') + folders;
+      var paths = foldersOf(p);
+      var many = paths.length > 1;
+      var where = list(paths) || 'it';
       // The page has stopped asking by itself.
       if (data.gaveUp) {
-        return folder(p, 'No answer yet from the disk of ' + named,
-          'mediaman stopped asking about ' + (p.path || 'it') + '. Check that the disk is connected and running.',
-          { acts: [check('all', 'Check again')] });
+        return folder(p, 'No answer yet from the ' + (many ? 'disks' : 'disk') + ' of ' + named,
+          'mediaman stopped asking about ' + where + '. Check that the ' + (many ? 'disks are' : 'disk is') +
+          ' connected and running.', { acts: [check('all', 'Check again')] });
       }
       return folder(p, 'Still checking ' + named,
-        'The disk has not answered for ' + (p.path || 'it') + ' yet. It may be waking up.',
-        { acts: [check('all', 'Check again')] });
+        (many ? 'The disks have' : 'The disk has') + ' not answered for ' + where + ' yet. ' +
+        (many ? 'They' : 'It') + ' may be waking up.', { acts: [check('all', 'Check again')] });
     },
     folder_missing: function (p) {
+      if (p.what === 'away') {
+        return folder(p, 'A library folder isn’t connected', p.text, { acts: [check('all', 'Check again')] });
+      }
       return folder(p, 'A library folder is missing', 'mediaman can’t find ' + (p.path || 'it') + '.', {
         todo: 'Check that the disk is there, or choose another folder.',
         acts: [check('all', 'Check again'), go('settings/files', 'Choose folders', 'ghost')]
       });
     },
+    library_away: function (p) {
+      // The server's words name the folder and what brings it back.
+      var other = p.what === 'other';
+      return folder(p, 'mediaman can’t reach ' + (other ? 'another ' : 'the ') + (kindsOf(p) || 'library') + ' folder', p.text, {
+        todo: other ? 'What is new still goes to the main folder.' : p.level === 'warn' ? 'Your other libraries carry on.' : '',
+        acts: [check('all', 'Check again'), go('settings/files', 'Choose folders', 'ghost')]
+      });
+    },
     may_not_delete: function (p) {
       var kinds = cap(kindsOf(p) || 'files');
-      // TV and anime may share one.
-      var each = (p.folders || []).map(function (f) { return f[1]; })
-        .filter(function (path, i, all) { return all.indexOf(path) === i; });
-      var paths = list(each) || p.path || 'the folder';
+      var each = foldersOf(p);
+      var paths = list(each) || 'the folder';
       return folder(p, kinds + ' can’t be replaced with better ones',
         'mediaman may add to ' + paths + ' but not delete from ' + (each.length > 1 ? 'them' : 'it') + ', so upgrades stop there.', {
           brief: 'mediaman may not delete from ' + paths + '.',
@@ -470,6 +503,7 @@
   /* The line above a lead's title. */
   function lead(p, data) {
     if (p.code === 'folder_checking') return ['care', data.gaveUp ? 'Needs a look' : 'Still checking'];
+    if (p.code === 'nzbget_news_unproven') return ['care', 'Not sure yet'];
     if (p.level === 'setup') return ['go', 'Not ready yet'];
     if (p.level === 'warn') return ['care', 'Downloading works, but'];
     if (p.level !== 'stop') return ['care', 'Needs a look'];
@@ -478,7 +512,7 @@
     if (p.code === 'indexer_used_up' || p.code === 'indexer_limited') {
       return ['bad', p.until ? 'Nothing new until ' + clock(p.until) : 'Nothing new for now'];
     }
-    return ['bad', p.at === 'find' ? 'Nothing new can be found' : 'Nothing can download'];
+    return ['bad', p.at === 'find' ? 'Nothing new can be found' : p.at === 'file' ? 'Nothing can be filed' : 'Nothing can download'];
   }
 
   /* Where a press on the problem's row leads. */
@@ -527,14 +561,14 @@
     if (state === 'indexer_key') return [its, 'Refuses your key'];
     if (state === 'indexer_key_unreadable') return [its, 'Needs its key again'];
     if (state === 'indexer_address') {
-      return [its, p.what === 'path' ? 'Nothing at this address'
-        : p.what === 'refused' ? 'mediaman may not connect to it' : 'No site at this address'];
+      return p.what === 'refused' ? [its, 'mediaman may not connect to it', 'Blocked address']
+        : [its, p.what === 'path' ? 'Nothing at this address' : 'No site at this address', 'Wrong address'];
     }
     if (state === 'indexer_never') return [its, 'Has never answered'];
     if (state === 'indexer_down') return [its, 'Not answering' + (until ? '. Next try at ' + clock(until) : '')];
     if (state === 'indexer_fault') return [its, 'Isn’t working'];
     // What keeps it from being asked is said before how long it is paid for.
-    if (state === 'indexer_limited') return [its, 'At its limit' + (until ? ' until ' + clock(until) : '')];
+    if (state === 'indexer_limited') return [its, 'At its limit' + (until ? ' until ' + clock(until) : ''), 'At its limit'];
     if (state === 'indexer_used_up') return [its, 'Used up for today' + (until ? ', goes on ' + at(until, data.now) : '')];
     if (soon(row.expires_in)) return ['care', ranOut(row.expires_in)];
     if (state === 'new' || (state === 'ok' && !row.searched_at)) return ['ok', 'Not searched yet'];
@@ -555,13 +589,18 @@
       var down = problemsOf(data, 'nzbget').filter(function (p) { return p.code === state; })[0];
       return ['bad', 'Not answering' + (down && down.since ? ' since ' + since(down.since, data.now) : '')];
     }
+    if (state === 'nzbget_news_unproven') return ['care', 'Not proven yet'];
+    // What a tile has no room to say in full.
+    var brief = { nzbget_news_server: 'News server fails', nzbget_address: 'Wrong address',
+      nzbget_password_unreadable: 'Needs password' }[state];
     var words = {
       nzbget_never: 'Has never answered', nzbget_address: 'mediaman can’t reach this address',
       nzbget_login: 'Refuses the login', nzbget_paused: 'Paused',
       nzbget_password_unreadable: 'Needs its password again', nzbget_no_history: 'Keeps no history',
+      nzbget_no_news: 'Has no news server yet',
       nzbget_news_server: 'Gets nothing from its news server'
     }[state];
-    return ['bad', words || saidBy(data, state, 'nzbget')];
+    return ['bad', words || saidBy(data, state, 'nzbget'), brief];
   }
 
   function libraryLine(library, data) {
@@ -577,6 +616,7 @@
       folder_unseen: 'mediaman can’t see NZBGet’s folder',
       not_writable: 'mediaman can’t write there',
       folder_missing: 'The folder can’t be found',
+      library_away: 'Its folder can’t be reached',
       folder_slow: 'Its disk is slow to answer',
       folder_checking: data.gaveUp ? 'Its disk hasn’t answered' : 'Still being checked',
       may_not_delete: 'Upgrades can’t replace files there'
@@ -584,6 +624,7 @@
     var p = (data.problems || []).filter(function (x) {
       return x.code === state && (!(x.kinds || []).length || x.kinds.indexOf(library.kind) !== -1);
     })[0];
+    if (p && p.what === 'other' && state === 'library_away') known = 'Another of its folders can’t be reached';
     return [p ? tone(p) : 'care', known || (p && p.text ? p.text : 'Needs a look')];
   }
 

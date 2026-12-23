@@ -24,6 +24,7 @@ from mediaman.domain.eviction.incoming import Incoming, IncomingReport, Landing
 from mediaman.domain.eviction.line import GB
 from mediaman.domain.library.activity.sources import PlexSession
 from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.fake_plex import SERVER, FakePlex
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 #: When the space of what went is no longer waited for.
@@ -694,6 +695,25 @@ def test_a_disk_that_misses_one_read_raises_no_alarm(conn, disk):
     assert not os.path.exists(film)
     assert _audits(conn, "eviction_stopped") == []
     assert _audits(conn, "eviction_resumed") == []
+
+
+def test_a_title_whose_disk_misses_the_read_after_it_went_counts_once(conn, disk, monkeypatch):
+    film = _movie(conn, disk, "film", days_untouched=300)
+    missed: list[str] = []
+
+    def free(folder):
+        if not os.path.exists(film) and not missed:
+            missed.append(folder)
+            return None
+        return disk.free(folder)
+
+    monkeypatch.setattr(run, "_free_now", free)
+
+    _pass(conn)
+    _pass(conn, now=NOW + timedelta(minutes=1))
+
+    assert missed and not os.path.exists(film)
+    assert conn.execute("SELECT evicted_bytes FROM eviction_days").fetchone()[0] == 10 * GB
 
 
 def test_a_disk_that_misses_its_read_before_an_eviction_raises_no_alarm(conn, disk, monkeypatch):
@@ -1684,3 +1704,29 @@ def test_a_download_behind_a_title_bigger_than_the_daily_limit_is_not_told_as_wa
         ("Big", 6 * GB)
     ]
     assert not Space(conn, disk.engine).waits(TitleKey("movie", 9), "Big", "ref")
+
+
+@pytest.mark.parametrize(
+    ("kept", "answers", "goes"),
+    [
+        ({"setup_plex_server": "srv-1"}, True, True),
+        ({}, True, True),  # none noted yet: the first to answer is taken for it
+        ({"setup_plex_server": "attic-id"}, True, False),
+        ({"setup_plex_address": "http://attic.lan:32400"}, True, False),
+        ({"setup_plex_server": "srv-1"}, False, False),
+    ],
+    ids=["the same server", "none noted", "another server", "moved before any answer", "silent"],
+)
+def test_nothing_is_deleted_unless_plex_is_the_server_the_libraries_were_chosen_on(
+    conn, disk, monkeypatch, kept, answers, goes
+):
+    plex = FakePlex().install(monkeypatch)
+    if not answers:
+        plex.answers["GET", f"{SERVER}/identity"] = (500, "")
+    insert_settings(conn, plex_url=SERVER, plex_token="t", **kept)
+    disk.base = 15 * GB
+    film = _movie(conn, disk, "film", days_untouched=300)
+
+    _pass(conn)
+
+    assert os.path.exists(film) is not goes

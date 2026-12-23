@@ -21,7 +21,8 @@ Seams, all in this process and none in the app:
 - setup: in the ``fresh`` states there is no account, and the setup code is fixed
   (``states.SETUP_CODE``); plex.tv, the Sonarr and Radarr a library is brought in from,
   NZBGet at nzbget.test:6789 and an SMTP server at smtp.test are fakes too.
-  ``/_watch/plex_tv?mode=no_server`` makes plex.tv's account own no server.
+  ``/_watch/plex_tv?mode=no_server`` makes plex.tv's account own no server, and
+  ``two_servers`` gives it a second one that does not answer.
 - mail: Mailgun answers every send, and each mail sent is written to ``mail.jsonl`` in the
   data dir (to, subject, html), so a test can open the link it holds.
 - AI: a taste portrait asked of the model is answered, after a second and a half, with
@@ -63,7 +64,7 @@ import requests
 
 from tests.e2e import server as base
 from tests.e2e.watch import library as lib
-from tests.e2e.watch import states, tmdb
+from tests.e2e.watch import states, states_setup, tmdb
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -597,6 +598,7 @@ def _plex_tv(method: str, path: str) -> requests.Response:
             return base._answer(200, "[]", js)
         server = {
             "name": "Plex",
+            "clientIdentifier": "e2e",
             "provides": "server",
             "productVersion": "1.41.0.0",
             "owned": True,
@@ -606,7 +608,8 @@ def _plex_tv(method: str, path: str) -> requests.Response:
                 {"uri": "http://plex.test:32400", "local": True, "relay": False},
             ],
         }
-        return base._answer(200, json.dumps([server]), js)
+        found = states_setup.two_servers(server) if world.plex_tv == "two_servers" else [server]
+        return base._answer(200, json.dumps(found), js)
     return base._answer(404, "{}", js)
 
 
@@ -762,6 +765,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
         return run(lambda conn: {"did": states.step(conn, world), "left": len(world.steps)})
 
     def download(title: str, stage: str, percent: int = 0, seasons: str = "") -> JSONResponse:
+        from mediaman.domain.downloads import titles
         from mediaman.domain.library.catalog import clear_library_index
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -779,6 +783,8 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
                     )
             # The library is read from the database directly here, as no scan has run.
             clear_library_index()
+            # A title's `now` goes by the queue as built a moment ago, which this has moved.
+            titles.forget_built()
             return {}
 
         return run(go)
@@ -795,7 +801,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
     def plex_tv(mode: str) -> JSONResponse:
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
-            if mode not in ("approve", "no_server"):
+            if mode not in ("approve", "no_server", "two_servers"):
                 raise ValueError(f"no plex.tv mode {mode!r}")
             world.plex_tv = mode
             return {"plex_tv": mode}

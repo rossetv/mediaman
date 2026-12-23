@@ -1,0 +1,287 @@
+/**
+ * setup/overview.js — Settings' Overview: what is left to connect, what is connected and what can
+ * wait, each a row that opens in place. The parts are the setup page's own; email, the web address
+ * and the permission to delete are Overview's alone.
+ *
+ *   MM.setup.overview.answer(parts, state) → [tone, words]: the line over the rows ('ok', 'warn'
+ *     or 'off')
+ *   MM.setup.overview.place(name, parts, state) → 'left', 'on', 'more', or null for no row
+ *   MM.setup.overview.mount(box)   draws into *box*; done at load for [data-ov-setup]
+ *
+ * The address settings/overview/<row> opens that row.
+ *
+ * Requires: setup/state.js, setup/ui.js, the parts, core/reauth.js, ui-feedback.js.
+ */
+(function () {
+  'use strict';
+
+  var MM = window.MM, setup = MM.setup, ui = setup.ui, esc = ui.esc, el = MM.dom.el;
+  var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'];
+  var CONNECTED = ['plex', 'tmdb', 'nzbget', 'indexer'];
+  var CARDS = [['left', 'Before you can download'], ['on', 'Connected'], ['more', 'When you like']];
+  var TILES = { library: 'pair', delete: 'delete' };
+  var ACT = { plex: 'Connect', tmdb: 'Connect', library: 'Open', nzbget: 'Connect', indexer: 'Add', email: 'Set up', address: 'Set up', delete: 'Show how' };
+  var NO_ANSWER = 'mediaman didn’t answer. Try again.';
+
+  function answer(parts, s) {
+    function bad(name) { return parts[name] && parts[name].state === 'bad'; }
+    if (bad('plex')) return ['warn', 'Plex isn’t answering, so nothing plays'];
+    if (bad('nzbget')) return ['warn', 'Downloads wait: ' + parts.nzbget.line];
+    if (bad('indexer')) return ['warn', 'Nothing can be found: ' + parts.indexer.line];
+    if (s.mode === 'off' || parts.missing.length) {
+      return ['off', parts.missing.indexOf('plex') > -1 ? 'Not ready yet' : 'You can watch what you have, but not download yet'];
+    }
+    if (bad('tmdb')) return ['warn', parts.tmdb.line];
+    if (parts.library.fix) return ['warn', parts.library.fix];
+    if (s.mode === 'shadow') return ['ok', 'On trial: mediaman searches but downloads nothing.'];
+    return ['ok', 'Ready. Ask for anything.'];
+  }
+
+  /* What Overview alone has a row for: [title, line, the card or null]. */
+  var OWN = {
+    email: function (s) {
+      return ['Email', s.email ? 'From ' + s.email : 'The weekly email, and word that a download is ready', s.email ? 'on' : 'more'];
+    },
+    address: function (s) { return ['Web address', 'So links in emails open', s.address ? null : 'more']; },
+    delete: function (s) {
+      return ['Permission to delete', 'Needed to free space and swap in better files', s.delete.state === 'ok' ? null : 'more'];
+    },
+  };
+
+  function place(name, parts, s) {
+    if (OWN[name]) return (s.hidden || []).indexOf(name) > -1 ? null : OWN[name](s)[2];
+    if (name === 'library') {
+      var lib = s.library;
+      if (parts.library.state === 'bad') return 'left';
+      /* Never answered and past answering: there is nothing to press. */
+      if (lib.state === 'ask' && !lib.open) return null;
+      return lib.state === 'reading' || lib.state === 'partly' || lib.state === 'ask' || lib.unread ? 'more' : 'on';
+    }
+    if (!parts[name]) return null;
+    return parts.missing.indexOf(name) > -1 ? 'left' : 'on';
+  }
+
+  /* ── Overview's own parts ── */
+
+  function button(words, look, attr) {
+    return '<button type="' + (attr ? 'button' : 'submit') + '" class="btn btn--' + look + ' btn--lg"' + (attr ? ' ' + attr : '') + '>' + words + '</button>';
+  }
+
+  function notNeeded() { return button('I don’t need this', 'ghost', 'data-hide'); }
+
+  function wireHide(body, form) {
+    var btn = form.querySelector('[data-hide]');
+    if (btn) btn.addEventListener('click', function () { body.ctx.hide(body.name); });
+  }
+
+  setup.part('email', {
+    start: function () { return 'ask'; },
+    stages: {
+      /* The three providers and their check are Integrations' email card. */
+      ask: function (body) {
+        var from = body.ctx.state.email;
+        return {
+          lead: from ? 'The weekly email, and word that a download is ready, are sent from <b>' + esc(from) + '</b>.'
+            : 'mediaman sends the weekly email, and word that a download is ready. It needs Mailgun, Amazon SES or a mail server.',
+          acts: '<a class="btn btn--primary btn--lg" href="#intg-email">' + (from ? 'Change' : 'Set up email') + '</a>' + (from ? '' : notNeeded()),
+          wire: function (form) { wireHide(body, form); },
+        };
+      },
+    },
+  });
+
+  setup.part('address', {
+    start: function () { return 'ask'; },
+    stages: {
+      ask: function (body) {
+        var forget;
+        return {
+          lead: 'Links in emails open here.',
+          html: ui.field({ name: 'url', label: 'Web address', value: body.ctx.state.address || '', placeholder: 'http://192.168.1.20:8282', inputmode: 'url', help: 'The address people open mediaman at.' }) +
+            '<p class="fs-bad" role="alert"></p>',
+          acts: button('Save', 'primary') + notNeeded(),
+          wire: function (form) {
+            forget = ui.draft(form, 'address');
+            wireHide(body, form);
+          },
+          submit: function (form, btn) {
+            if (btn.disabled) return;
+            var typed = ui.val(form, 'url');
+            if (!/^https?:\/\/[^\s/?#]+/i.test(typed)) { ui.refuse(form, 'url', 'Start it with http:// or https://.'); return; }
+            var live = body.live(), undo = ui.busy(btn, 'Saving…');
+            form.querySelector('.fs-bad').textContent = '';
+            MM.reauth.run(function () { return MM.api.put('/api/settings', { base_url: typed }); }).then(function () {
+              forget();
+              if (live()) body.done('Web address saved');
+            }, function (err) {
+              if (!live()) return;
+              undo();
+              if (!err || err.error !== 'reauth_cancelled') form.querySelector('.fs-bad').textContent = MM.api.messageOf(err, NO_ANSWER);
+            });
+          },
+        };
+      },
+    },
+  });
+
+  setup.part('delete', {
+    start: function () { return 'show'; },
+    stages: {
+      show: function (body) {
+        var d = body.ctx.state.delete;
+        var lead = d.state === 'cannot' ? 'A library’s folder is one mediaman may not delete from. Put its files in a folder of their own.'
+          : d.line ? 'Where mediaman runs, add this line and restart it.'
+            : 'Once a library has a folder, the line to add shows here.';
+        return {
+          lead: lead,
+          html: d.line ? ui.copy(d.line, 'Copy the line') : '',
+          acts: notNeeded(),
+          wire: function (form) { wireHide(body, form); },
+        };
+      },
+    },
+  });
+
+  /* ── The rows ── */
+
+  function mount(box) {
+    var ctx = setup.context('overview');
+    var rows = {}, cards = {}, open = null, wanted = null;
+
+    box.innerHTML = '<p class="ov-answer" role="status"><span class="conn-dot"></span><span data-answer>Looking…</span></p>';
+    CARDS.forEach(function (c) {
+      var card = el('section', 'setg-card ov-rows', null, { 'data-card': c[0] });
+      card.innerHTML = '<h3 class="ov-rows__t">' + c[1] + '</h3><div data-rows></div>';
+      card.hidden = true;
+      cards[c[0]] = card;
+      box.appendChild(card);
+    });
+    var off = el('div', 'fs-item');
+    off.innerHTML = '<div class="fs-item__hd">' + ui.tile('off') + '<span class="fs-item__t"><span class="fs-item__n">Downloading is switched off</span>' +
+      '<span class="fs-item__s">Where mediaman runs, take out MEDIAMAN_ENGINE and restart it.</span></span></div>';
+
+    function shut() {
+      if (open) rows[open].shut();
+      open = null;
+    }
+
+    function show(name) {
+      if (open !== name) {
+        shut();
+        open = name;
+        rows[name].open(ctx);
+      }
+      rows[name].look();
+    }
+
+    function draw() {
+      var s = ctx.state;
+      var parts = setup.partsOf(s, ctx.downloading, ctx.job, { libraries: ctx.libraries, tmdb: ctx.tmdb, busy: ctx.busy });
+      var said = answer(parts, s);
+      /* Until setup is finished the card above says what waits for it, and nothing here says
+         more. */
+      var unfinished = !s.finished;
+      box.querySelector('.ov-answer').hidden = unfinished;
+      box.querySelector('.conn-dot').className = 'conn-dot ' + (unfinished ? 'off' : said[0]);
+      ui.text(box.querySelector('[data-answer]'), said[1]);
+      var at = document.activeElement, held = box.contains(at);
+      var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
+      ORDER.forEach(function (name) {
+        var where = place(name, parts, s);
+        if (!where) {
+          if (rows[name]) {
+            if (open === name) shut();
+            rows[name].el.remove();
+          }
+          return;
+        }
+        var row = rows[name] = rows[name] || new setup.Row({
+          name: name, level: 4, tile: ui.tile(TILES[name] || name),
+          onPress: function () { if (open === name) shut(); else show(name); },
+        });
+        var own = OWN[name] && OWN[name](s);
+        var p = own ? { title: own[0], line: own[1], state: where === 'on' ? 'ok' : '' } : parts[name];
+        row.set({ title: p.title, line: p.line, state: p.state, bad: p.state === 'bad', act: where === 'on' || p.state ? null : ACT[name] });
+        lists[where].push(row.el);
+      });
+      CARDS.forEach(function (c) {
+        var card = cards[c[0]], into = card.querySelector('[data-rows]');
+        lists[c[0]].forEach(function (node, i) {
+          /* Moved only where it is out of place: a move takes the keyboard out of an open row. */
+          if (into.children[i] !== node) into.insertBefore(node, into.children[i] || null);
+        });
+        card.hidden = !lists[c[0]].length;
+      });
+      /* A row moved to another card lets go of the keyboard, and one that went takes it along. */
+      if (held) (box.contains(at) ? at : box.querySelector('[data-card]:not([hidden]) button.fs-item__hd')).focus({ preventScroll: true });
+      /* The line on downloading leaves out what a row left to connect now says. */
+      if (MM.settings && MM.settings.downloadingSummary) MM.settings.downloadingSummary.paint();
+      if (wanted && rows[wanted] && rows[wanted].el.parentNode) {
+        var name = wanted;
+        wanted = null;
+        show(name);
+        rows[name].hd.focus({ preventScroll: true });
+      }
+    }
+
+    function read() {
+      ctx.reload().catch(function () {
+        if (!ctx.state) ui.text(box.querySelector('[data-answer]'), NO_ANSWER);
+      });
+    }
+
+    function hide(name, put) {
+      var list = (ctx.state.hidden || []).filter(function (n) { return n !== name; });
+      if (put) list.push(name);
+      return MM.api.put('/api/settings', { overview_hidden: list }).then(ctx.reload).then(function () {
+        /* The pressed button went with its row, or with the toast: the keyboard goes to Undo,
+           and from there to the row that came back. */
+        if (!put) {
+          if (rows[name]) rows[name].hd.focus({ preventScroll: true });
+          return;
+        }
+        var told = window.UIFeedback.toast('Taken off the list', { action: { label: 'Undo', onClick: function () { return hide(name, false); } } });
+        var undo = told && told.querySelector('.ui-toast__action');
+        if (undo) undo.focus({ preventScroll: true });
+      }, function (err) { window.UIFeedback.error(MM.api.messageOf(err, NO_ANSWER)); });
+    }
+
+    ctx.hide = function (name) {
+      shut();
+      hide(name, true);
+    };
+    ctx.show = function (name) {
+      if (!rows[name]) return;
+      show(name);
+      rows[name].hd.focus({ preventScroll: true });
+    };
+    ctx.done = function (name, note) {
+      if (open === name) {
+        shut();
+        /* A button held off meanwhile leaves the keyboard on nothing, and one that Safari gave no
+           focus when clicked leaves it on the pane: it goes to the row that was open. */
+        var at = document.activeElement;
+        if (!at || at.contains(box)) rows[name].hd.focus({ preventScroll: true });
+      }
+      if (note) window.UIFeedback.toast(note, { variant: 'success' });
+      read();
+    };
+    ctx.on(draw);
+
+    document.addEventListener('mm:you-shown', function (e) {
+      var d = e.detail || {};
+      if (d.group !== 'settings') return;
+      var at = String(d.view).split('/');
+      if (at[1] && at[1] !== 'overview') return;
+      wanted = at[2] || null;
+      /* What was connected in another section shows on coming back. */
+      read();
+    });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) read(); });
+    read();
+  }
+
+  setup.overview = { answer: answer, place: place, mount: mount };
+  var box = document.querySelector('[data-ov-setup]');
+  if (box) mount(box);
+})();

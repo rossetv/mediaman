@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 from typing import Annotated, cast
 
 import bcrypt
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,16 +26,17 @@ from mediaman.domain.auth._password_hash_helpers import (
 )
 from mediaman.domain.auth.middleware import (
     LANDING_PATH,
+    get_current_admin,
     get_optional_user_from_token,
     resolve_admin_page_session,
 )
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.password_policy import password_issues
-from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 from mediaman.domain.auth.session_store import create_session, keep_signed_in, remembered_until
-from mediaman.domain.setup import code, guard
+from mediaman.domain.setup import code, guard, state
 from mediaman.domain.setup.guard import Refusal
-from mediaman.domain.setup.progress import read_progress
+from mediaman.domain.setup.progress import SOURCE_KEY, read_progress
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip, peer_is_trusted, trusted_proxies
 from mediaman.shared.audit import security_event_or_raise
@@ -42,30 +44,33 @@ from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
 from mediaman.web.models._common import _MAX_PASSWORD_LEN
+from mediaman.web.repository.settings import write_settings
 from mediaman.web.responses import respond_err, respond_ok
-from mediaman.web.routes import setup_import
+from mediaman.web.routes import setup_import, setup_libraries
+from mediaman.web.routes.setup_plex import _reauth_required
 from mediaman.web.routes.users.passwords import rules_of
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 router.include_router(setup_import.router)
+router.include_router(setup_libraries.router)
 
-#: Every step of the page, in order. ``source``, bringing a library in, is not counted by
-#: ``read_progress``, so an install set up before it was offered has nothing new left to do.
-PAGE_STEPS = (
-    "welcome",
-    "account",
-    "plex",
-    "libraries",
-    "source",
-    "apps",
-    "email",
-    "address",
-    "done",
-)
-#: The steps that make the first account, open only while there are no users.
-_FIRST_STEPS = ("welcome", "account")
+#: The addresses the page's steps once had, still in bookmarks and pages left open, each with
+#: the row it is now; "" for the steps that are no row.
+_OLD_STEPS = {
+    "welcome": "",
+    "account": "",
+    "plex": "plex",
+    "libraries": "plex",
+    "source": "library",
+    "apps": "nzbget",
+    "email": "email",
+    "address": "address",
+    "done": "",
+}
+#: The rows that are on Settings' Overview alone.
+_OVERVIEW_ONLY = ("email", "address")
 #: Long enough for the whole setup, so its saves of addresses and keys ask for no password.
 SETUP_REAUTH_SECONDS = 1800
 
@@ -82,6 +87,8 @@ _HOST_MESSAGE = (
 )
 
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+#: Held while setup is finished, so that of two presses one does it and the other finds it done.
+_finish_lock = threading.Lock()
 
 
 class _CodeBody(BaseModel):
@@ -93,6 +100,10 @@ class _AccountBody(_CodeBody):
     username: Annotated[str, Field(max_length=64)]
     password: Annotated[str, Field(max_length=_MAX_PASSWORD_LEN)]
     remember: bool = False
+
+
+class _NoBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 def _cookie_kept(request: Request) -> bool:
@@ -122,14 +133,15 @@ def _refused(why: Refusal) -> Response:
 
 def _checked_code(request: Request, typed: str) -> Response | None:
     """None when *typed* is the live code, otherwise the answer that says why not."""
-    result = code.check(typed, get_client_ip(request, quiet=True))
+    address = get_client_ip(request, quiet=True)
+    result = code.check(typed, address)
     if result == "ok":
         return None
     if result == "spent":
         return _refused("spent")
     if result == "slow":
-        return respond_err("too_many_tries", status=429)
-    return respond_err("wrong_code", status=400, tries_left=code.tries_left())
+        return respond_err("too_many_tries", status=429, retry_after=code.retry_after(address))
+    return respond_err("wrong_code", status=400, tries_left=code.tries_left(address))
 
 
 def _create_first_admin(conn: sqlite3.Connection, username: str, password: str, ip: str) -> bool:
@@ -167,8 +179,9 @@ def setup_state(request: Request) -> Response:
 
     ``refused`` says why an account cannot be made from here now (``taken``, ``away``,
     ``closed``, ``spent``), or is null when it can; opened by a name not allowed, the answer
-    is a 403 ``host`` refusal instead. ``progress`` and ``source`` (how the library step was
-    answered: ``arr``, ``plex``, ``empty``, or null) are there for an admin only.
+    is a 403 ``host`` refusal instead. An admin is also told what each part of setup has, and
+    ``source``, how the library question was answered (``arr``, ``plex``, ``plex_pending``,
+    ``empty`` or null).
     """
     conn = get_db()
     why = guard.refusal(conn, request)
@@ -182,10 +195,11 @@ def setup_state(request: Request) -> Response:
         "cookie_kept": _cookie_kept(request),
         "admin": False,
     }
-    if _signed_in_admin(request, conn) is not None:
-        data["admin"] = True
-        data["progress"] = read_progress(conn)
-        data["source"] = get_string_setting(conn, setup_import.SOURCE_KEY) or None
+    username = _signed_in_admin(request, conn)
+    if username is not None:
+        source = get_string_setting(conn, SOURCE_KEY) or None
+        data.update(state.read_state(conn, username, source))
+        data["admin"], data["source"] = True, source
     return respond_ok(data)
 
 
@@ -260,64 +274,91 @@ def setup_account(request: Request, body: _AccountBody) -> Response:
     return response
 
 
-def _render(request: Request, step: str, single: bool, status: int = 200) -> Response:
+def _read_plex_if_due(
+    request: Request, conn: sqlite3.Connection, admin: str, session_token: str | None
+) -> str | None:
+    """Start reading Plex into the library where finishing setup calls for it: the job's id."""
+    source = get_string_setting(conn, SOURCE_KEY) or None
+    if not state.reading_due(conn, source):
+        setup_import.let_waiting_moves_go()
+        return None
+    return setup_import.start_reading(request.app, admin, session_token, get_client_ip(request))
+
+
+@router.post("/api/setup/finish")
+def finish_setup(
+    request: Request,
+    body: _NoBody,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """End setup for good: ``job`` is the id of the reading of Plex this started, or null.
+
+    What is owed is written before ``setup_finished``, so a failure or a restart between the
+    two leaves setup unfinished and finishing again does the rest.
+    """
+    conn = get_db()
+    if not has_recent_reauth(conn, session_token, admin):
+        return _reauth_required()
+    with _finish_lock:
+        if read_progress(conn)["finished"]:
+            return respond_ok({"job": None})
+        job = _read_plex_if_due(request, conn, admin, session_token)
+        write_settings(
+            conn,
+            body_dict={"setup_finished": True},
+            allowed_keys=("setup_finished",),
+            secret_key=request.app.state.config.secret_key,
+            now=now_iso(),
+            audit={
+                "event": "settings.write",
+                "actor": admin,
+                "ip": get_client_ip(request),
+                "detail": {"keys": ["setup_finished"], "via": "setup"},
+            },
+        )
+    return respond_ok({"job": job})
+
+
+def _render(request: Request, status: int = 200) -> Response:
     templates = cast(Jinja2Templates, request.app.state.templates)
-    from_watch = request.query_params.get("back") == "watch"
-    return templates.TemplateResponse(
-        request,
-        "setup.html",
-        {
-            "step": step,
-            "steps": PAGE_STEPS,
-            "single": single,
-            # After setup only the move from Sonarr and Radarr can still start.
-            "move_only": read_progress(get_db())["finished"],
-            # A step on its own goes back to the page that opened it.
-            "back": ("/", "Watch") if from_watch else ("/settings/overview", "Overview"),
-        },
-        status_code=status,
-    )
+    return templates.TemplateResponse(request, "setup_list.html", {}, status_code=status)
 
 
 @router.get("/setup")
 def setup_page(request: Request) -> Response:
-    return _setup_step(request, None)
+    """With no users, the page that makes the first account; then, for an admin only, the list
+    of what mediaman needs, or Watch once setup is finished."""
+    conn = get_db()
+    if not guard.has_users(conn):
+        # The page holds nothing private; its script asks for the state, hears the refusal and
+        # says how to open mediaman instead.
+        return _render(request, 200 if guard.host_allowed(request) else 403)
+    resolved = resolve_admin_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    if read_progress(conn)["finished"]:
+        return RedirectResponse(LANDING_PATH, status_code=302)
+    return _render(request)
 
 
 @router.get("/setup/{step}")
-def setup_step_page(request: Request, step: str) -> Response:
-    if step not in PAGE_STEPS:
+def old_setup_step(request: Request, step: str) -> Response:
+    """Where an address of the earlier page leads now."""
+    if step not in _OLD_STEPS:
         raise HTTPException(status_code=404)
-    return _setup_step(request, step)
-
-
-def _setup_step(request: Request, step: str | None) -> Response:
-    """With no users, the first steps; then, for an admin only, the step asked for.
-
-    ``/setup`` itself, and the first steps once an account exists, go to the first step neither
-    done nor skipped, or to Watch once setup is finished. ``?single=1`` is one step on its own.
-    """
     conn = get_db()
     if not guard.has_users(conn):
-        if not guard.host_allowed(request):
-            # The page holds nothing private; its script asks for the state, hears the
-            # refusal and says how to open mediaman instead.
-            return _render(request, "welcome", False, status=403)
-        if step is None or step in _FIRST_STEPS:
-            return _render(request, step or "welcome", False)
         return RedirectResponse("/setup", status_code=302)
     resolved = resolve_admin_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
-    if step is None or step in _FIRST_STEPS:
-        progress = read_progress(conn)
-        if progress["finished"]:
-            return RedirectResponse(LANDING_PATH, status_code=302)
-        target = progress["next"] or "done"
-        # The library step is not in the progress, so it comes up here until it is answered.
-        if PAGE_STEPS.index(target) > PAGE_STEPS.index("source") and not get_string_setting(
-            conn, setup_import.SOURCE_KEY
-        ):
-            target = "source"
-        return RedirectResponse(f"/setup/{target}", status_code=302)
-    return _render(request, step, request.query_params.get("single") == "1")
+    row = _OLD_STEPS[step]
+    finished = read_progress(conn)["finished"]
+    if row in _OVERVIEW_ONLY or (row and finished):
+        target = f"/settings/overview/{row}"
+    elif finished:
+        target = LANDING_PATH
+    else:
+        target = f"/setup#{row}" if row else "/setup"
+    return RedirectResponse(target, status_code=302)

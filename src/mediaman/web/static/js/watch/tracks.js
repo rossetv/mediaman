@@ -26,7 +26,9 @@
  * Where the state names the title's `key` and watch/languages.js is there, a row under each column
  * leads on to another language: views pushed inside the same glass, which slide (or, with less
  * motion, only fade) and grow it by a clip of its edge. Escape goes back a view, then closes.
- * openLanguages(trigger) opens it from a page instead, over that page's `host`, at its first view.
+ * openLanguages(trigger) opens it from a page instead, over that page's `host`, at a few languages
+ * with their audio and subtitles; `changed()`, if given, is called when the title's tracks are no
+ * longer what was set.
  *
  * MM.tracks.said(...) words what changed, and a change that failed, alike for both.
  */
@@ -396,8 +398,8 @@
         busy: function (on) { if (on === undefined) return busy; busy = on; return busy; },
         byKeys: function () { return byKeys; },
         isOpen: function () { return !!box; },
-        /* Over a title's page, where nothing plays yet. */
-        onPage: function () { return !!first; },
+        /* Subtitles added, or a copy come in, with nothing to play them: the page reads again. */
+        changed: function () { if (opts.changed) opts.changed(); },
         /* A track already on the title: it only switches, as a pick in the menu does. */
         switchTo: function (change) { then(change); },
         /* Subtitles just added: they play, and the menu shows them lit. */
@@ -747,7 +749,7 @@
       close(false);
     }
 
-    var STOPS = '[data-av-close], [data-av-loud], .player-av-row[tabindex="0"], .player-av-link, .lp-more, .lp-pending, .lp-back, .lp-x, .lp-input, .lp-clear, .lp-seg-btn[tabindex="0"], .lp-opt[tabindex="0"], .lp-ver[tabindex="0"], .lp-act';
+    var STOPS = '[data-av-close], [data-av-loud], .player-av-row[tabindex="0"], .player-av-link, .lp-more, .lp-pending, .lp-back, .lp-x, .lp-input, .lp-clear, .lp-seg-btn[tabindex="0"], .lp-opt[tabindex="0"], .lp-ver[tabindex="0"], .lp-act, .lp-got:not([tabindex="-1"]), .lp-other, .lp-link';
 
     /* Keys while it is open; true where the key was its own. */
     function key(e) {
@@ -818,10 +820,10 @@
         }, ms(FADE_MS));
       },
       isOpen: function () { return !!box; },
-      /* From a title's page: Add a language, which kind first, over the page. */
+      /* From a title's page: its languages, over the page. */
       openLanguages: function (trigger, byKey) {
         if (box || !languages()) return;
-        open(trigger, byKey, function () { return languages().kindView(); });
+        open(trigger, byKey, function () { return languages().pageView(); });
       },
       close: close,
       key: key,

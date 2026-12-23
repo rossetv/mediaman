@@ -26,13 +26,18 @@ def _run(scenario: str, *args: str):
     return json.loads(result.stdout)
 
 
+#: The pages' own files the TV loads too: they are held to the same floor.
+SHARED_JS = ["js/downloads/say.js", "js/title/words.js"]
+
+
 def test_every_file_of_the_app_is_es5() -> None:
     out = _run("es5")
-    assert out == {f.name: "ES5" for f in APP_JS}
+    assert out == dict.fromkeys(_run("files"), "ES5")
+    assert set(SHARED_JS) <= set(out)
 
 
 def test_the_app_uses_nothing_an_old_tv_browser_lacks() -> None:
-    for f in APP_JS:
+    for f in [*APP_JS, *(STATIC / name for name in SHARED_JS)]:
         js = f.read_text()
         for new in (
             r"\bfetch\(",
@@ -46,8 +51,10 @@ def test_the_app_uses_nothing_an_old_tv_browser_lacks() -> None:
 def test_tv_html_loads_every_app_file_after_tv_js_with_no_inline_script_or_style() -> None:
     html = TEMPLATE.read_text()
     loaded = _run("files")
-    assert sorted(loaded) == sorted(f"js/tv/{f.name}" for f in APP_JS)
+    assert sorted(loaded) == sorted([*SHARED_JS, *(f"js/tv/{f.name}" for f in APP_JS)])
     assert loaded[:3] == ["js/tv/api.js", "js/tv/focus.js", "js/tv/shell.js"]
+    # The words are there before the screen that says them.
+    assert loaded.index(SHARED_JS[0]) < loaded.index(SHARED_JS[1]) < loaded.index("js/tv/title.js")
     files = loaded_files(html)
     assert [f for f in files if f.endswith(".js")] == ["js/tv.js", *loaded]
     sheets = ("tv", "tv-app", "tv-rows", "tv-title", "tv-search", "tv-people")

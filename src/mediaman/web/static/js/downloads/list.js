@@ -23,7 +23,7 @@
     ['looking', 'Still looking', 4], ['coming', 'Coming up', 4]];
   var BUTTONS = {
     another: ['Try another copy', 'Asking…'], smaller: ['Smaller copy', 'Asking…'],
-    resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Working it out…'],
+    make: ['', 'Deleting…'], resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Asking…'],
     use: ['Use it', 'Using it…'], stop: ['Stop', ''], forget: ['Cancel request', ''], clear: ['Clear', ''], remove: ['Remove', 'Removing…'],
     reach: ['Try again', 'Trying…']
   };
@@ -64,8 +64,16 @@
     var words = BUTTONS[act] || [];
     var now = meanwhile || words[1];
     var b = el('button', 'btn btn--sm ' + look, null, { type: 'button', 'data-act': act, 'aria-busy': busy ? 'true' : null });
-    if (busy) b.appendChild(el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }));
-    b.appendChild(document.createTextNode(busy && now ? now : label || words[0]));
+    var on = b;
+    if (act === 'room' || act === 'room-no') {
+      // Not now is never narrower than the Make room it takes the place of, whatever the font.
+      b.setAttribute('data-as', BUTTONS.room[0]);
+      on = b.appendChild(el('span', 'dlp-as'));
+    }
+    if (busy) on.appendChild(el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }));
+    var said = document.createTextNode(busy && now ? now : label || words[0]);
+    // Make room keeps its width while it asks: the ring alone is seen turning.
+    on.appendChild(busy && act === 'room' ? el('span', 'sr-only', said) : said);
     return b;
   }
 
@@ -113,12 +121,26 @@
     return 'watched in ' + month + (d.getFullYear() === new Date(Date.now()).getFullYear() ? '' : ' ' + d.getFullYear());
   }
 
-  function planOf(plan) {
+  /* "3 films", "1 season", or titles where both go. */
+  function counted(titles) {
+    var films = titles.filter(function (t) { return t.season == null; }).length;
+    var word = films === titles.length ? 'film' : films ? 'title' : 'season';
+    return titles.length + ' ' + word + (titles.length === 1 ? '' : 's');
+  }
+
+  function planOf(item, plan) {
     var n = plan.titles.length;
-    var words = n === 1 ? 'Removing this one makes enough room. Nobody has kept it.'
-      : 'Removing these ' + (COUNTS[n] || n) + ' makes enough room. Nobody has kept them.';
+    var what = n === 1 ? 'this ' + counted(plan.titles).slice(2) : 'these ' + counted(plan.titles);
+    var words = 'This deletes ' + what + ' for good (' + D.gb(plan.frees) + '). ' +
+      item.title + ' needs ' + D.gb(plan.need) + ' more, then carries on.';
     if (plan.titles.some(function (t) { return t.copy === 'unchecked'; })) {
       words += ' Not checked whether ' + (n === 1 ? 'it' : 'they') + ' can be downloaded again.';
+    }
+    var stops = plan.stops || [];
+    if (stops.length) {
+      words += (stops.length === 1 ? ' A better copy of ' : ' Better copies of ') + D.names(stops) +
+        (stops.length === 1 ? ' is still downloading. It stops first and is looked for again later.'
+          : ' are still downloading. They stop first and are looked for again later.');
     }
     var rows = plan.titles.map(function (t) {
       var name = t.season == null ? t.title : t.title + ' · ' + (t.season === 0 ? 'Specials' : 'Season ' + t.season);
@@ -128,31 +150,39 @@
         el('span', 'dlp-plan__size', D.gb(t.bytes))
       ]);
     });
-    return el('div', 'dlp-plan', [fact(words), el('ul', '', rows)]);
+    // Told to a screen reader as it comes, wherever the keyboard is.
+    return el('div', 'dlp-plan', [el('p', 'dlp-fact', words, { role: 'alert' }), el('ul', '', rows)]);
   }
+
+  // What would go to make its room, until something else is asked of the title.
+  function planFor(item, view) { return item.kept ? null : view.plans[item.key]; }
 
   /* What stands under a stuck row without opening it. */
   function helpOf(item, view) {
-    var plan = view.plans[item.key];
+    var plan = planFor(item, view);
     var busy = view.busy[item.key];
     var fix = fixOf(item);
-    var buttons = null;
+    var error = alertLine(view.errors[item.key]);
     if (plan) {
-      var n = plan.titles.length;
-      var make = button('make', 'btn--danger', busy === 'make', n === 1 ? 'Remove 1 title' : 'Remove ' + n + ' titles');
-      buttons = el('div', 'dlp-acts', [make, button('room-no', 'dlp-quiet', false, 'Not now')]);
-    } else if (item.kept) {
-      buttons = el('div', 'dlp-acts', ['use', 'remove'].filter(function (a) { return item.can.indexOf(a) >= 0; }).map(function (a) {
+      // Not now stands where Make room stood, and Delete always beyond its right edge: however far
+      // the question moves the row up or down, no tap where Make room was can reach it.
+      var buttons = el('div', 'dlp-acts dlp-acts--ask', [
+        button('room-no', 'btn--secondary', false, 'Not now'),
+        button('make', 'btn--danger', busy === 'make', 'Delete ' + counted(plan.titles))
+      ]);
+      return [error, el('div', 'dlp-ask', [planOf(item, plan), buttons],
+        { role: 'group', tabindex: '-1', 'aria-label': 'Make room for ' + item.title })];
+    }
+    if (item.kept) {
+      return [error, el('div', 'dlp-acts', ['use', 'remove'].filter(function (a) { return item.can.indexOf(a) >= 0; }).map(function (a) {
         var no = a === 'remove' && item.kept.found; // nothing is there to remove
         var b = button(a, a === 'use' ? 'btn--primary' : 'btn--secondary', busy === a, no ? 'Not this one' : '', no ? 'One moment…' : '');
         b.disabled = !!busy && busy !== a;
         b.setAttribute('aria-describedby', partId(item, 'file') + ' ' + partId(item, 'why'));
         return b;
-      }));
-    } else if (fix) {
-      buttons = el('div', 'dlp-acts', [button(fix, 'btn--primary', busy === fix)]);
+      }))];
     }
-    return [alertLine(view.errors[item.key]), plan ? planOf(plan) : null, buttons];
+    return [error, fix ? el('div', 'dlp-acts', [button(fix, 'btn--primary', busy === fix)]) : null];
   }
 
   function episodesOf(item) {
@@ -205,7 +235,7 @@
   function fillRow(row, item, view) {
     var s = D.say(item, view.outage, view.setup);
     var needs = D.holds(item);
-    var open = view.open === item.key && !view.plans[item.key];
+    var open = view.open === item.key && !planFor(item, view);
     var play = view.outage === 'unreached' || item.arriving ? '' : local(item.play);
     var part = function (name) { return row.querySelector('.dlp-row__' + name); };
     row.classList.toggle('is-needs', needs);
@@ -223,7 +253,10 @@
     });
     text(part('name'), item.title);
     text(part('sub'), s.sub);
-    [['file', needs ? D.copyOf(item, view.answered[item.key] || 0) : ''], ['why', D.why(item)]].forEach(function (said) {
+    var error = view.errors[item.key];
+    // What the last press came to is no news once another has been refused.
+    var why = error && (item.room || {}).said ? '' : D.why(item);
+    [['file', needs ? D.copyOf(item, view.answered[item.key] || 0) : ''], ['why', why]].forEach(function (said) {
       var node = part(said[0]);
       node.id = partId(item, said[0]);
       node.hidden = !said[1];
@@ -246,9 +279,13 @@
     });
     // Why a press failed is told under the row, open or shut.
     var help = part('help');
-    var error = view.errors[item.key];
     help.hidden = !needs && !error;
-    var holds = [needs && item.can, needs && item.kept, needs && view.plans[item.key], needs && view.busy[item.key], error];
+    var asked = needs && planFor(item, view) ? planFor(item, view).plan : '';
+    // From when a question stands there, or another list in it (panel.js).
+    if (asked && asked !== help._asked) help._askedAt = Date.now();
+    help._ask = !!asked && asked !== help._asked;
+    help._asked = asked;
+    var holds = [needs && item.can, needs && item.kept, needs && planFor(item, view), needs && view.busy[item.key], error];
     put(help, holds, function () { return needs ? helpOf(item, view) : [alertLine(error)]; });
     // A row that shuts keeps what it held, to fold it away.
     if (open) {
@@ -265,8 +302,8 @@
     });
     if (view.loading) return wants.concat([0, 1, 2].map(function (i) { return { k: 'skel' + i, t: 'skel' }; }));
     var items = view.items;
-    // With the list itself unread, that there is nothing on the way cannot be said.
-    if (!items.length) return view.outage ? wants : wants.concat({ k: 'none', t: 'none' });
+    // Under a note that something is out, an invitation to find something would jar.
+    if (!items.length) return wants.length ? wants : [{ k: 'none', t: 'none' }];
     // What an admin has to act on stands under Needs you, a stuck copy from the background too.
     var of = function (group) { return items.filter(function (i) { return (D.holds(i) ? 'needs' : i.group) === group; }); };
     var row = function (item) { wants.push({ k: item.key, t: 'row', item: item }); };
@@ -319,11 +356,13 @@
     } else if (want.t === 'outage') {
       var o = want.note;
       put(node, [o, view.busy.outage], function () {
-        return [el('div', 'dlp-outage', [
+        return [el('div', 'dlp-outage is-' + o.tone, [
           icon('i-triangle-exclamation'),
           el('span', 'dlp-outage__text', [el('b', '', o.title), o.line ? el('span', '', o.line) : null]),
-          o.retry ? button('reach', 'btn--secondary', view.busy.outage) : null,
-          o.link ? el('a', 'btn btn--sm btn--secondary', o.link.text, { href: o.link.href, 'data-act': 'open' }) : null
+          o.retry || o.link ? el('span', 'dlp-outage__acts', [
+            o.retry ? button('reach', 'btn--secondary', view.busy.outage) : null,
+            o.link ? el('a', 'btn btn--sm btn--secondary', o.link.text, { href: o.link.href, 'data-act': 'open' }) : null
+          ]) : null
         ], { role: 'status' })];
       });
     }
@@ -418,11 +457,17 @@
         var active = document.activeElement;
         var had = active && box.contains(active) ? { node: active, row: active.closest('[data-k]'), act: active.getAttribute('data-act') } : null;
         flow(box, wantsOf(view), view, quiet);
+        // A question just asked, or asked anew, takes the keyboard from the button that asked it.
+        var help = had && had.row && had.row.querySelector('.dlp-row__help');
+        if (help && help._ask && !had.row._gone) {
+          help.querySelector('.dlp-ask').focus({ preventScroll: true });
+          return;
+        }
         if (!had || (document.activeElement === had.node && !(had.row && had.row._gone))) return;
         // A row that was moved, or a part of one that was built anew, has dropped the keyboard.
         var row = had.row && had.row.parentNode && !had.row._gone ? had.row : null;
         // Nor is a second Enter an answer to it.
-        var act = row && row._next ? 'fold' : had.act;
+        var act = row && row._next ? 'fold' : had.act === 'room-no' ? 'room' : had.act;
         var back = had.node.isConnected && row && row.contains(had.node) ? had.node
           : row && (row.querySelector('[data-act="' + act + '"]') || row.querySelector('[data-act="fold"]'));
         (back || home).focus({ preventScroll: true });

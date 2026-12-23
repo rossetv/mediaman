@@ -97,7 +97,8 @@ def evaluate(
             Refusal(RejectionKind.BLOCKLISTED, "a download of it failed before", Reason.BLOCKLISTED)
         )
     if free_bytes is not None and free_bytes - candidate.size_bytes < MIN_FREE_AFTER_BYTES:
-        found.append(Refusal(_PROFILE, "not enough free space to import it", Reason.NO_SPACE))
+        text = "not enough free space to import it"
+        found.append(Refusal(RejectionKind.ROOM, text, Reason.NO_SPACE))
     return Verdict(candidate, tuple(found))
 
 

@@ -335,19 +335,28 @@ def _reconcile_delete_intents_in_background(started_before: str, secret_key: str
 def _run_startup_reconciliation(app: FastAPI) -> None:
     """Reconcile state stranded by a crash on a previous run.
 
-    Three idempotent, best-effort sweeps, run after the scheduler has
-    started:
+    Idempotent, best-effort steps, run after the scheduler has started:
 
-    1. In-flight manual delete operations that crashed between removing
+    1. A reading of Plex that setup still owes, on a thread of its own.
+    2. In-flight manual delete operations that crashed between removing
        the files and the local DB cleanup (started on a background
        thread).
-    2. ``download_notifications`` rows stranded at ``notified=2`` by a
+    3. ``download_notifications`` rows stranded at ``notified=2`` by a
        crashed worker.
-    3. ``user_ai_runs`` rows a previous process left open.
+    4. ``user_ai_runs`` rows a previous process left open.
 
     No failure aborts startup — the web UI must still come up so an
     operator can investigate.
     """
+    # A reading of Plex that setup owes, cut short by the restart, goes on as a job of its own.
+    try:
+        from mediaman.web.routes import setup_import
+
+        setup_import.read_at_start(app)
+    # rationale: startup must not fail for it; the Overview still offers the reading.
+    except Exception:
+        logger.exception("the owed reading of Plex did not start")
+
     # Runs off the startup path: looking for an item's files on a sleeping
     # disk can be slow and must not hold up the web UI.
     threading.Thread(
@@ -752,6 +761,8 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.watch.recommended_api import router as watch_recommended_api_router
     from mediaman.web.routes.watch.signed_image_api import router as signed_image_api_router
     from mediaman.web.routes.watch.stream_api import router as watch_stream_api_router
+    from mediaman.web.routes.watch.title_admin import router as watch_title_admin_router
+    from mediaman.web.routes.watch.title_now import router as watch_title_now_router
     from mediaman.web.routes.watch.title_preview_api import router as watch_title_preview_api_router
     from mediaman.web.routes.watch.tracks_api import router as watch_tracks_api_router
 
@@ -812,6 +823,8 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(watch_tracks_api_router)
     app.include_router(watch_languages_api_router)
     app.include_router(watch_another_copy_api_router)
+    app.include_router(watch_title_admin_router)
+    app.include_router(watch_title_now_router)
     app.include_router(watch_manage_api_router)
 
 

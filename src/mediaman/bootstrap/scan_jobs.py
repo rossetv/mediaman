@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sqlite3
 import threading
@@ -145,11 +146,15 @@ _EVICTION_WAITS_SECONDS = 600.0
 
 def _run_eviction_job(secret_key: str) -> None:
     from mediaman.domain.eviction.run import run_eviction
+    from mediaman.domain.setup.progress import setup_under_way
     from mediaman.platform.db import get_db
 
     db_conn = None
     try:
         db_conn = get_db()
+        if setup_under_way(db_conn):
+            logger.info("Eviction pass skipped: setup is not finished")
+            return
         run_eviction(db_conn, secret_key, wait_seconds=_EVICTION_WAITS_SECONDS)
     except Exception:  # rationale: the scheduler must survive a pass that fails
         logger.exception("Eviction pass failed")
@@ -205,6 +210,38 @@ def _recover_stuck_deletions_at_boot(conn: sqlite3.Connection) -> None:
             )
         else:
             logger.exception("Stuck-deletion recovery failed at startup")
+
+
+def look_at_start(conn: sqlite3.Connection, db_path: str | None) -> threading.Thread | None:
+    """Say in the log when searching waits for setup, and note which server Plex is, on a
+    thread of its own: a server that is slow or away must not hold the start."""
+    from mediaman.domain.setup import plex_server
+    from mediaman.domain.setup.progress import setup_under_way
+    from mediaman.platform.db import open_thread_connection
+    from mediaman.shared.settings_reader import get_string_setting
+
+    if setup_under_way(conn):
+        logger.warning(
+            "Setup is not finished: nothing is searched for or deleted by itself until it is."
+            " Open /setup to finish it."
+        )
+    url = get_string_setting(conn, "plex_url")
+    if not url or not db_path:
+        return None
+
+    def note() -> None:
+        found = plex_server.server_at(url)
+        if not found:
+            return
+        try:
+            with contextlib.closing(open_thread_connection(db_path)) as mine:
+                plex_server.is_known_server(mine, found)
+        except sqlite3.Error:
+            logger.warning("the Plex server could not be noted", exc_info=True)
+
+    thread = threading.Thread(target=note, name="plex-server-note", daemon=True)
+    thread.start()
+    return thread
 
 
 def _read_scheduler_config(conn: sqlite3.Connection) -> ScanSchedule:
@@ -301,6 +338,7 @@ def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
 
         _recover_stuck_deletions_at_boot(conn)
         evicts = _prepare_eviction_at_boot(conn)
+        look_at_start(conn, getattr(app.state, "db_path", None))
 
         sched_config = _read_scheduler_config(conn)
 

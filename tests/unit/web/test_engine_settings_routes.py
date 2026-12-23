@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import config_store, health_check
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory
@@ -20,7 +20,6 @@ from tests.unit.domain.engine.clients.test_checks import StubNzbget
 
 KEY = "indexer-secret-0123"
 PASSWORD = "client-secret-0123"
-OTHER_SECRET = "a-secret-key-of-another-install-0123456789"
 NOW = "2026-01-01T12:00:00+00:00"
 
 
@@ -337,67 +336,58 @@ def _library(conn, library_id, kind, root_id):
     conn.commit()
 
 
-def test_the_client_test_maps_each_category_to_its_library_folder(
+def _check(client, conn, client_id):
+    """What the check of the saved client finds."""
+    secret_key = client.app.state.config.secret_key
+    row = config_store.get_client(conn, secret_key, client_id, with_secret=True)
+    return health_check.client_check(conn, row, client_id)()
+
+
+def test_the_client_check_maps_each_category_to_its_library_folder(
     client, conn, tmp_path, monkeypatch
 ):
     _stub_nzbget(monkeypatch, tmp_path)
     _root(conn, tmp_path, "tv")
     client_id = _new_client(client, username="u", category_tv="tv-cat").json()["client"]["id"]
-    resp = client.post(f"/api/engine/clients/{client_id}/test")
-    body = resp.json()
-    assert body["ok"] is True
-    assert {r["level"] for r in body["results"]} <= {"ok", "slower"}
-    assert any("tv-cat" in r["text"] for r in body["results"])
+    results = _check(client, conn, client_id)
+    assert {r.level.value for r in results} <= {"ok", "slower"}
+    assert any("tv-cat" in r.text for r in results)
     config = _Nzbget.built[0]
     assert (config.url, config.username, config.password) == (
         "http://nzbget.lan:6789",
         "u",
         PASSWORD,
     )
-    assert PASSWORD not in resp.text
-
-
-def test_a_client_test_with_a_password_sealed_under_another_secret_asks_for_it_again(client, conn):
-    config_store.add_client(
-        conn, OTHER_SECRET, kind="nzbget", name="Old", url="http://old.example:6789", password="x1"
-    )
-    resp = client.post("/api/engine/clients/1/test")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["ok"] is False
-    assert [r["level"] for r in body["results"]] == ["problem"]
-    assert "enter it again" in body["results"][0]["text"]
+    assert not any(PASSWORD in r.text for r in results)
 
 
 def test_nzbget_keeping_no_history_is_a_problem_line(client, conn, tmp_path, monkeypatch):
     _stub_nzbget(monkeypatch, tmp_path, keep_history=0)
     _root(conn, tmp_path, "tv")
     client_id = _new_client(client, category_tv="tv-cat", enabled=False).json()["client"]["id"]
-    body = client.post(f"/api/engine/clients/{client_id}/test").json()
-    assert body["ok"] is False
-    assert any(r["level"] == "problem" and "KeepHistory" in r["text"] for r in body["results"])
+    results = _check(client, conn, client_id)
+    assert any(r.level is client_checks.Level.PROBLEM and "KeepHistory" in r.text for r in results)
 
 
 def test_a_category_missing_in_nzbget_is_a_problem_line(client, conn, tmp_path, monkeypatch):
     _stub_nzbget(monkeypatch, tmp_path, categories=("other",))
     _root(conn, tmp_path, "tv")
     client_id = _new_client(client, category_tv="tv-cat").json()["client"]["id"]
-    body = client.post(f"/api/engine/clients/{client_id}/test").json()
-    assert any(r["level"] == "problem" and "tv-cat" in r["text"] for r in body["results"])
+    results = _check(client, conn, client_id)
+    assert any(r.level is client_checks.Level.PROBLEM and "tv-cat" in r.text for r in results)
 
 
 def test_a_category_with_no_library_folder_or_no_category_at_all_is_a_problem(
-    client, tmp_path, monkeypatch
+    client, conn, tmp_path, monkeypatch
 ):
     _stub_nzbget(monkeypatch, tmp_path)
     with_category = _new_client(client, category_movie="m").json()["client"]["id"]
-    body = client.post(f"/api/engine/clients/{with_category}/test").json()
-    assert body["ok"] is False
-    assert any("library folder" in r["text"] and "movies" in r["text"] for r in body["results"])
+    results = _check(client, conn, with_category)
+    assert any("library folder" in r.text and "movies" in r.text for r in results)
     bare = _new_client(client).json()["client"]["id"]
-    body = client.post(f"/api/engine/clients/{bare}/test").json()
+    results = _check(client, conn, bare)
     assert any(
-        r["level"] == "problem" and "No library folder" in r["text"] for r in body["results"]
+        r.level is client_checks.Level.PROBLEM and "No library folder" in r.text for r in results
     )
 
 
@@ -413,13 +403,13 @@ def test_the_clients_path_mappings_are_given_to_the_check(client, conn, tmp_path
     _root(conn, tmp_path, "anime")
     client_id = _new_client(client, category_anime="ani").json()["client"]["id"]
     config_store.add_path_mapping(conn, client_id, "/downloads", "/data/dl")
-    client.post(f"/api/engine/clients/{client_id}/test")
+    _check(client, conn, client_id)
     assert seen["mappings"] == [("/downloads", "/data/dl")]
     assert list(seen["categories"]) == ["ani"]
     assert [r.rsplit("/", 1)[-1] for r in seen["categories"]["ani"]] == ["lib-anime"]
 
 
-def test_the_client_test_checks_the_default_category_of_a_kind_that_names_none(
+def test_the_client_check_checks_the_default_category_of_a_kind_that_names_none(
     client, conn, tmp_path, monkeypatch
 ):
     _root(conn, tmp_path, "movie")
@@ -440,11 +430,11 @@ def _seen_categories(client, conn, monkeypatch, tmp_path, **categories):
 
     monkeypatch.setattr(client_checks, "check_nzbget", fake)
     client_id = _new_client(client, **categories).json()["client"]["id"]
-    body = client.post(f"/api/engine/clients/{client_id}/test").json()
-    return seen, body
+    results = _check(client, conn, client_id)
+    return seen, results
 
 
-def test_the_client_test_checks_the_folder_a_library_uses_not_the_first_of_its_kind(
+def test_the_client_check_checks_the_folder_a_library_uses_not_the_first_of_its_kind(
     client, conn, tmp_path, monkeypatch
 ):
     _root(conn, tmp_path, "tv", "first-tv")
@@ -462,10 +452,10 @@ def test_an_anime_library_on_a_tv_folder_is_checked_against_that_folder(
     tv = _root(conn, tmp_path, "tv")
     _library(conn, "9", "anime", tv)
 
-    seen, body = _seen_categories(client, conn, monkeypatch, tmp_path, category_anime="ani")
+    seen, results = _seen_categories(client, conn, monkeypatch, tmp_path, category_anime="ani")
 
     assert [r.rsplit("/", 1)[-1] for r in seen["ani"]] == ["lib-tv"]
-    assert not any("library folder" in r["text"] for r in body["results"])
+    assert not any("library folder" in r.text for r in results)
 
 
 def test_kinds_sharing_a_category_have_every_one_of_their_folders_checked(

@@ -45,6 +45,7 @@ from typing import NoReturn
 
 from mediaman.config import ConfigError, load_config
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.library import on_disk
 from mediaman.domain.engine.migrate.arr_read import ArrReader, ArrReadError
 from mediaman.domain.engine.migrate.rekey import ENGINE_ON, RekeyRefused, undo_rekey
 from mediaman.domain.engine.migrate.report import MigrationReport
@@ -52,15 +53,18 @@ from mediaman.domain.engine.migrate.reroot import (
     RootMap,
     RootMapRefused,
     apply_root_map,
+    folders_to_look_at,
     parse_root_map,
     rename_kept_root_map,
 )
 from mediaman.domain.engine.migrate.service import (
     KEPT,
+    FilesMissing,
     MigrationError,
     MissingRootsError,
     NoRoomForCopy,
     SchemaTooOld,
+    apps_moved,
     compare_numbering_safely,
     dry_run_copy,
     no_pause,
@@ -156,8 +160,9 @@ def _reroot_only(db_path: Path, pairs: RootMap, *, apply: bool) -> None:
     """Rename the engine's root folders already adopted, reading no app."""
     with _open(db_path, apply=apply) as conn:
         try:
+            here, _ = on_disk.folders_and_silent(folders_to_look_at(conn, pairs))
             with write_transaction(conn):
-                moved = apply_root_map(conn, pairs)
+                moved = apply_root_map(conn, pairs, here=here)
                 rename_kept_root_map(conn, pairs)
                 if apply:
                     security_event_or_raise(
@@ -332,8 +337,14 @@ def migrate_arr_cli() -> None:
             )
         except RootMapRefused as exc:
             _fail(f"{exc} Nothing was changed.")
+        except FilesMissing as exc:
+            _write_report(report, report_path)
+            _fail(str(exc))
         except MigrationError as exc:
             _fail(str(exc))
+        except on_disk.DiskSilent as exc:
+            _write_report(report, report_path)
+            _fail(f"{exc}. Check that disk. {KEPT if args.apply else 'Nothing was changed.'}")
         except Exception as exc:  # rationale: any failure must say what was kept, then stop
             _write_report(report, report_path)
             _fail(f"{type(exc).__name__}: {exc}. {KEPT if args.apply else 'Nothing was changed.'}")
@@ -344,7 +355,7 @@ def migrate_arr_cli() -> None:
                         conn,
                         event=MOVE_APPLIED,
                         actor="cli",
-                        detail={**report.totals(), "apps": moving},
+                        detail={**report.totals(), "apps": apps_moved(conn, moving, data)},
                     )
             except sqlite3.Error as exc:
                 _write_report(report, report_path)

@@ -273,11 +273,10 @@ class SettingsUpdate(BaseModel):
     # Where Keep me signed in works: any network, the same network only, or not offered.
     keep_signed_in: Literal["anywhere", "same_network", "off"] | None = None
 
-    # The setup steps skipped for now, and whether setup was seen through to its end.
-    setup_skipped: Annotated[
-        list[Literal["apps", "email", "address"]] | None, Field(max_length=3)
+    # What of Overview's "When you like" the admin said they do not need.
+    overview_hidden: Annotated[
+        list[Literal["email", "address", "delete"]] | None, Field(max_length=3)
     ] = None
-    setup_finished: bool | None = None
 
     # Never stored or read: a settings page left open from an earlier version still sends them.
     older_tvs_enabled: bool | None = None

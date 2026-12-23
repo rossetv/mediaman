@@ -76,7 +76,7 @@ from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.scheduler import bring_library_sync_forward
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
-from mediaman.shared.settings_reader import get_string_setting
+from mediaman.shared.settings_reader import get_string_setting, plex_is_configured
 from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
@@ -285,6 +285,7 @@ class Runtime:
                 renamed_alike=lambda job: (
                     None if (client := client_for()) is None else client.renamed_alike(job)
                 ),
+                playing=self._playing,
             )
             workers = ImportWorkers(importer)
             watcher = Watcher(
@@ -382,6 +383,13 @@ class Runtime:
             reread_tmdb=lambda: self._read_tmdb(self._connect()),
         )
 
+    def _playing(self, conn: sqlite3.Connection) -> PlayingNow:
+        """What plays now. Nothing plays on a Plex that is not set up."""
+        configured = plex_is_configured(conn)
+        return playing_now(
+            conn, lambda: plex_sessions(conn, self._secret_key) if configured else []
+        )
+
     def _sweep_copies(self) -> None:
         """Remove what killed copies left before any copy runs, or, on a disk slow to answer,
         after: so only files last written before now go, never one a copy has begun since."""
@@ -422,7 +430,7 @@ class Runtime:
             ticker.queue_due(self._connect(), self._clock())
 
         def room() -> None:
-            wishes.search_again(self._connect(), self._clock())
+            wishes.search_again(self._connect(), self._clock(), runner.take_chosen)
 
         def upgrades() -> None:
             allowance.note_waiting(self._connect())
@@ -482,13 +490,10 @@ class Runtime:
                 refresh_title=refresh_title,
             )  # fmt: skip
 
-        def playing(conn: sqlite3.Connection) -> PlayingNow:
-            return playing_now(conn, lambda: plex_sessions(conn, self._secret_key))
-
         mover = Mover(
             self._connect,
             add_show=add_show,
-            playing=playing,
+            playing=self._playing,
             request_scan=scanner.request,
             clock=lambda: self._clock().isoformat(),
             should_stop=lambda: self.ticker.stopping,

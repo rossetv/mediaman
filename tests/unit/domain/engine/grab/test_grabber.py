@@ -51,7 +51,7 @@ from mediaman.domain.engine.indexers.newznab import (
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
@@ -927,6 +927,26 @@ def test_nothing_is_fetched_for_a_library_whose_disk_is_away(world, library, lef
     assert world.conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0] == 0
 
 
+def test_a_disk_that_is_only_waking_is_not_said_to_be_unconnected(world, library, monkeypatch):
+    monkeypatch.setattr(presence._looks, "read_all", lambda folders, read: dict.fromkeys(folders))
+    monkeypatch.setattr(presence._looks, "read", lambda folder, read: None)
+    now = [100.0]
+    monkeypatch.setattr(presence.time, "monotonic", lambda: now[0])
+    ctx = world.tv()
+
+    def pick() -> str:
+        with pytest.raises(LibraryAway) as refused:
+            world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="press")
+        return str(refused.value)
+
+    try:
+        assert "isn’t answering yet" in pick() and "isn’t connected" not in pick()
+        now[0] += presence.SILENT_S
+        assert "isn’t connected" in pick()
+    finally:
+        presence._silent.clear()
+
+
 def test_a_waiting_grab_is_sent_only_once_the_disk_of_its_library_is_back(world, library):
     (library / "Example Show").mkdir()
     ctx = world.tv()
@@ -1224,6 +1244,8 @@ def test_a_release_a_person_picked_is_asked_for_however_many_of_the_title_are_go
         with pytest.raises(ReleaseGone):
             g.grab(Verdict(release), ctx, origin="backlog")
     runner = SimpleNamespace(verdict_for=lambda _release, **_: (Verdict(picked), ctx))
-    engine = LiveEngine(SimpleNamespace(mode="on", grabber=g, runner=runner))  # type: ignore[arg-type]
+    engine = LiveEngine(
+        SimpleNamespace(mode="on", connect=lambda: world.conn, grabber=g, runner=runner)
+    )  # type: ignore[arg-type]
     engine.grab(object(), picked=True)  # type: ignore[arg-type]
     assert len(source.links) == 6 and len(world.client.adds) == 1

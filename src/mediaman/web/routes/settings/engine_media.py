@@ -1,5 +1,6 @@
 """Admin JSON routes for the engine's media settings: deleting quality rules, the Plex
-libraries, root folders, remote path mappings and the numbering conflicts.
+libraries, root folders, remote path mappings, the numbering conflicts and the files that are another
+show's.
 
 Every route is absent (404) while the engine gate is off. A change is checked before it is
 stored, and a refusal says in plain words what is in the way.
@@ -262,7 +263,10 @@ def add_mapping(
         return respond_err("invalid_mapping", message="A path cannot hold control characters.")
     from mediaman.domain.engine import quality_files
 
-    if not quality_files.is_folder(conn, body.local_prefix):
+    here = quality_files.is_folder(conn, body.local_prefix)
+    if here is None:
+        return respond_err("disk_silent", message=quality_files.SILENT_DISK)
+    if not here:
         return respond_err("not_a_folder", message="mediaman can’t find that folder.")
     mapping_id = config_store.add_path_mapping(
         conn, body.client_id, body.remote_prefix, body.local_prefix

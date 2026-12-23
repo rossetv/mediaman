@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from mediaman.domain.eviction.removing import hanging_rows
 from mediaman.domain.library.scanner.repository._protection import (
     cleanup_expired_show_snoozes,
     cleanup_expired_snoozes,
@@ -699,17 +700,20 @@ def audit_lost_removals(
     """Run audit_lost_removal for each row the fixed condition *where* drops.
 
     One being removed is left out while a scan runs or an eviction pass holds the lock: its
-    pass tells what it took. With none running, the pass that began the removal died.
+    pass tells what it took. With none running, the pass that began the removal died, or gave it
+    up as its disk hung.
     """
     from mediaman.domain.eviction.run import PASS_LOCK
 
     claimed = "0" if is_scan_running(conn) or PASS_LOCK.locked() else "1"
+    given_up = ",".join(map(str, hanging_rows()))
     # rationale: the interpolated fragments are fixed strings; every value is bound
     rows = conn.execute(  # nosec B608
         f"SELECT {_DELETION_COLUMNS} FROM scheduled_actions sa "
         "LEFT JOIN media_items mi ON mi.id = sa.media_item_id "
         f"WHERE sa.id IN (SELECT id FROM scheduled_actions WHERE {where}) "
-        f"  AND {_HAS_INTENT} AND (sa.delete_status IS NOT 'deleting' OR {claimed})",
+        f"  AND {_HAS_INTENT} AND (sa.delete_status IS NOT 'deleting' OR {claimed} "
+        f"  OR sa.id IN ({given_up}))",
         params,
     ).fetchall()
     for row in rows:
@@ -722,16 +726,24 @@ def delete_scheduled_action(conn: sqlite3.Connection, action_id: int) -> None:
 
 # eviction_meta key of a deletion row lined up by the evictor; its value names what the room is for.
 _EVICTION_KEY = "evicting:"
+# After that key, the one of the admin who pressed for it.
+_PRESSED_BY = ":by"
 
 
 def schedule_eviction(
-    conn: sqlite3.Connection, media_item_id: str, detail: str, now_iso: str
+    conn: sqlite3.Connection,
+    media_item_id: str,
+    detail: str,
+    now_iso: str,
+    *,
+    by: str | None = None,
 ) -> int:
     """Line up the title's removal as an eviction due now; return its row's id.
 
     An active deletion of the title, such as one an earlier eviction left part done,
     is taken rather than a second one added beside it. Its removal is booked as
-    ``evicted`` with *detail*, what the room is for. Does not commit.
+    ``evicted`` with *detail*, what the room is for, and as the doing of *by*, the admin who
+    pressed for it, where one did. Does not commit.
     """
     found = conn.execute(
         "SELECT id FROM scheduled_actions WHERE media_item_id = ? AND action = ? "
@@ -756,6 +768,11 @@ def schedule_eviction(
         "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
         (f"{_EVICTION_KEY}{action_id}", detail),
     )
+    if by is not None:
+        conn.execute(
+            "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
+            (f"{_EVICTION_KEY}{action_id}{_PRESSED_BY}", by),
+        )
     return action_id
 
 
@@ -805,9 +822,9 @@ def forget_finished_evictions(conn: sqlite3.Connection) -> None:
     )
 
 
-def _evicted_for(conn: sqlite3.Connection, action_id: int) -> str | None:
+def _noted(conn: sqlite3.Connection, action_id: int, what: str = "") -> str | None:
     row = conn.execute(
-        "SELECT value FROM eviction_meta WHERE key = ?", (f"{_EVICTION_KEY}{action_id}",)
+        "SELECT value FROM eviction_meta WHERE key = ?", (f"{_EVICTION_KEY}{action_id}{what}",)
     ).fetchone()
     return None if row is None else str(row["value"])
 
@@ -815,13 +832,13 @@ def _evicted_for(conn: sqlite3.Connection, action_id: int) -> str | None:
 def _audit_removal(
     conn: sqlite3.Connection, row: DeletionRow, label: str, space_bytes: int | None
 ) -> int:
-    evicted_for = _evicted_for(conn, row.id)
+    evicted_for, by = _noted(conn, row.id), None
     if evicted_for is not None:
-        action, detail = "evicted", evicted_for
+        action, detail, by = "evicted", evicted_for, _noted(conn, row.id, _PRESSED_BY)
     else:
         rk = row.plex_rating_key
         action, detail = "deleted", f"{label}: {row.title}" + (f" [rk:{rk}]" if rk else "")
-    audit_id = log_audit(conn, row.media_item_id, action, detail, space_bytes=space_bytes)
+    audit_id = log_audit(conn, row.media_item_id, action, detail, space_bytes=space_bytes, actor=by)
     record_deleted_media(
         conn,
         audit_id,

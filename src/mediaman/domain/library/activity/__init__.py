@@ -58,7 +58,8 @@ def _read_engine(conn: sqlite3.Connection, engine: Engine) -> _Work:
     passing = {
         p.text
         for p in health.found
-        if p.code == "folder_checking" or (p.level == "wait" and p.code != "not_moved_over")
+        if p.code in ("folder_checking", "nzbget_news_unproven")
+        or (p.level == "wait" and p.code != "not_moved_over")
     }
     care: list[dict[str, object]] = [
         {"line": p, "needs_you": not (p in passing or p.endswith((GOES_ON, ROOM_GOES_ON)))}

@@ -84,6 +84,8 @@ class Candidate:
     status: str
     reason: str | None = None
     paths: tuple[str, ...] = ()
+    #: Its latest watch by anyone, None when nobody is known to have watched it.
+    watched_at: datetime | None = None
 
     @property
     def evictable(self) -> bool:
@@ -287,17 +289,35 @@ def _paths(row: sqlite3.Row) -> list[object] | None:
     return paths
 
 
-def _within_roots(rows: Sequence[sqlite3.Row], roots: list[str]) -> set[str]:
-    """The ids of *rows* whose every path lies where mediaman may delete."""
+def _within_roots(rows: Sequence[sqlite3.Row], may: Mapping[str, bool]) -> set[str]:
+    """The ids of *rows* whose every path *may* go."""
     paths = {r["id"]: _paths(r) for r in rows}
-    may = paths_deletable(
-        (p for of_title in paths.values() for p in of_title or () if isinstance(p, str)), roots
-    )
     return {
         i
         for i, of_title in paths.items()
-        if of_title is not None and all(isinstance(p, str) and may[p] for p in of_title)
+        if of_title is not None and all(isinstance(p, str) and may.get(p) for p in of_title)
     }
+
+
+def _rows_on(conn: sqlite3.Connection, disk: LibraryDisk) -> list[sqlite3.Row]:
+    """The titles stored on *disk*."""
+    if not disk.library_ids:
+        return []
+    marks = ",".join("?" * len(disk.library_ids))
+    # rationale: only "?" placeholders are interpolated; every value is bound
+    rows = conn.execute(
+        "SELECT mi.*, (SELECT MAX(wp.credited_at) FROM watch_progress wp"  # nosec B608
+        "  WHERE wp.media_item_id = mi.id) AS credited_at"
+        f" FROM media_items mi WHERE CAST(mi.plex_library_id AS TEXT) IN ({marks})"
+        f" AND mi.unlisted = 0 AND {not_evicted('mi')}",
+        disk.library_ids,
+    ).fetchall()
+    return [r for r in rows if _on_disk(r, disk.folders)]
+
+
+def paths_on(conn: sqlite3.Connection, disk: LibraryDisk) -> list[str]:
+    """Every path ``line_for`` looks at on *disk*."""
+    return [path for row in _rows_on(conn, disk) for path in _files(row)]
 
 
 def _on_disk(row: sqlite3.Row, folders: Sequence[str]) -> bool:
@@ -376,6 +396,7 @@ def line_for(
     queue: Sequence[QueueItem] | None = (),
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,
+    may: Mapping[str, bool] | None = None,
 ) -> list[Candidate]:
     """Every tracked title on *disk*, in the order they would be evicted, each with its status.
 
@@ -383,22 +404,12 @@ def line_for(
     title as downloading, as does an engine that is not running yet while only titles that can
     come back are evicted. Titles known to play are held as playing; when Plex
     could not be read none more are, since the figures only estimate and the evictor itself
-    stops when sessions cannot be read.
+    stops when sessions cannot be read. *may* is whether mediaman may delete each of ``paths_on``,
+    read now unless given.
     """
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
-    if not disk.library_ids:
-        return []
-    marks = ",".join("?" * len(disk.library_ids))
-    # rationale: only "?" placeholders are interpolated; every value is bound
-    rows = conn.execute(
-        "SELECT mi.*, (SELECT MAX(wp.credited_at) FROM watch_progress wp"  # nosec B608
-        "  WHERE wp.media_item_id = mi.id) AS credited_at"
-        f" FROM media_items mi WHERE CAST(mi.plex_library_id AS TEXT) IN ({marks})"
-        f" AND mi.unlisted = 0 AND {not_evicted('mi')}",
-        disk.library_ids,
-    ).fetchall()
-    rows = [r for r in rows if _on_disk(r, disk.folders)]
+    rows = _rows_on(conn, disk)
     if not rows:
         return []
     unread = read_history_unread(conn)
@@ -423,7 +434,9 @@ def line_for(
             if cfg.evict_only_recoverable:
                 queue = None
     replacing = _replacing(conn)
-    within = _within_roots(rows, answering_roots(conn))
+    if may is None:
+        may = paths_deletable((p for r in rows for p in _files(r)), answering_roots(conn))
+    within = _within_roots(rows, may)
     # An untrusted disk's files are not read: its titles can go nowhere.
     linked = (
         linked_titles(
@@ -498,6 +511,7 @@ def line_for(
                 status=state,
                 reason=reason,
                 paths=_files(r),
+                watched_at=t.watched,
             )
         )
     return line

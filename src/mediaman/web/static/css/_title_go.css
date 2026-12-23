@@ -1,0 +1,51 @@
+/* A title's one button and the line under it. */
+
+/* The row wraps, so the button keeps its own width whatever stands beside it. */
+.ttl__actions:has(> .ttl-go) { display: flex; max-width: none; padding-right: 0; }
+.ttl__actions:has(> .ttl-go) > .btn.ttl-go { position: relative; isolation: isolate; overflow: hidden; flex: 0 0 236px; min-width: 0; margin: 0; padding-inline: 16px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ttl__actions:has(> .ttl-go) > .mk-title { position: relative; inset: auto; }
+.ttl__actions > .btn.ttl-round { flex: 0 0 44px; width: 44px; min-width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+.ttl__actions > .btn.ttl-round > .ico { font-size: 16px; }
+@media (max-width: 699.98px) {
+  /* The round buttons stand beside it, and with a trailer under it, beside that. */
+  .ttl__actions:has(> .ttl-go) > .btn.ttl-go { flex: 1 1 0; min-width: max-content; }
+  .ttl__actions:has(> .ttl__trailer) > .btn.ttl-go { flex: 1 1 100%; }
+  .ttl__actions:has(> .ttl-go) > .btn.ttl__trailer { flex: 1 1 0; min-width: max-content; }
+}
+
+.ttl__actions > .btn.ttl-go.is-off { opacity: 1; background: var(--s3); color: var(--t2); cursor: progress; }
+.ttl-go__fill { position: absolute; z-index: -1; inset: 0; background: var(--accent-cta); transform: scaleX(0); transform-origin: 0 50%; transition: transform var(--dur-slow) var(--ease-out); }
+.ttl-go__face { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; animation: ttl-go-face var(--dur) var(--ease-out) backwards; }
+.ttl-go__face > .ico { flex: none; font-size: 14px; }
+.ttl-go__face .btn-spinner { margin: 0; width: 14px; height: 14px; }
+.ttl-go__face > .ico.is-live { animation: loading-pulse 1.6s ease-in-out infinite; }
+.ttl-go__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ttl-go.is-stuck .ico { color: var(--warning); }
+.ttl-go.is-fresh { animation: ttl-go-pop var(--dur-slow) var(--ease-out); }
+@keyframes ttl-go-face { from { opacity: 0; transform: translateY(5px); } }
+@keyframes ttl-go-pop { 40% { transform: scale(1.04); } }
+
+/* The seasons' places while a title loads. */
+.sl--wait { display: flex; flex-direction: column; gap: 8px; }
+.sl--wait > .skel { height: 56px; border-radius: 14px; }
+
+/* Its room is kept, so a change of words moves nothing below. */
+.ttl__under.ttl-under { min-height: 42px; gap: 6px; }
+.ttl-under .ttl__status { max-width: 62ch; }
+.ttl-under .ttl-bad { color: var(--t1); }
+.ttl-under .ttl-bad > .ico { color: var(--warning); }
+.ttl-under .ttl__error { align-items: center; }
+.ttl-link { position: relative; padding: 0; font-weight: 500; color: var(--accent-text); white-space: nowrap; border-radius: var(--r-xxs); }
+.ttl-link::after { content: ""; position: absolute; inset: -12px -8px; }
+@media (hover: hover) { .ttl-link:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.ttl-link:active { opacity: .6; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ttl-go, .ttl-go__face, .ttl-go__face > .ico.is-live, .ttl-go.is-fresh { animation: none; }
+  .ttl-go__fill { transition: none; }
+}
+@media (forced-colors: active) {
+  .ttl__actions > .btn.ttl-go { border-color: ButtonText; }
+  /* A bar under the words: the patch the browser puts behind them would cover a fill. */
+  .ttl-go__fill { forced-color-adjust: none; top: auto; height: 5px; background: Highlight; }
+}

@@ -16,6 +16,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import ticker
 from mediaman.domain.engine.live.ticker import Job, Ticker
+from mediaman.domain.engine.search.runner import searches_wait
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 WAIT = 5  # seconds a thread test may wait for an event before it fails
@@ -151,6 +152,17 @@ class _Runner:
 
 @pytest.fixture
 def movies(conn):
+    """Six wanted films, in an install that can download them."""
+    conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('indexer', 'https://indexer.example.invalid', 'x', ?)",
+        (NOW.isoformat(),),
+    )
+    conn.execute(
+        "INSERT INTO engine_download_clients (kind, name, url)"
+        " VALUES ('nzbget', 'client', 'http://nzbget.example.invalid')"
+    )
+    conn.commit()
     return [
         store.add_movie(conn, tmdb_id=900 + n, title=f"Example Film {n}", now=NOW.isoformat())
         for n in range(6)
@@ -188,6 +200,32 @@ def test_a_shadow_engine_queues_only_the_newest_titles_its_budget_has_room_for(
 def test_an_engine_that_is_on_queues_every_due_search(conn, movies, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     assert ticker.queue_due(conn, NOW, budget=1) == len(movies)
+
+
+def test_nothing_is_searched_for_unasked_until_setup_is_finished(conn, movies, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('amy', 'unused', 'admin', '2026')"
+    )
+    conn.commit()
+    assert ticker.queue_due(conn, NOW) == 0
+    assert not searches_wait(conn)  # a search somebody presses still starts
+
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('setup_finished', 'true', 0, '2026')"
+    )
+    conn.commit()
+    assert ticker.queue_due(conn, NOW) == len(movies)
+
+
+@pytest.mark.parametrize("table", ["engine_indexers", "engine_download_clients"])
+def test_nothing_is_queued_while_nothing_could_be_downloaded(conn, movies, monkeypatch, table):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    conn.execute(f"DELETE FROM {table}")
+    conn.commit()
+    assert ticker.queue_due(conn, NOW) == 0
 
 
 def test_a_shadow_tick_stops_at_the_day_budget_counted_from_the_database(conn, movies, monkeypatch):

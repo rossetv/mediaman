@@ -189,6 +189,11 @@ class _World:
 @pytest.fixture
 def world(conn, monkeypatch, tmp_path):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    # Searches wait until a download client is set up.
+    conn.execute(
+        "INSERT INTO engine_download_clients (kind, name, url)"
+        " VALUES ('stand-in', 'client', 'http://client.example.invalid')"
+    )
     w = _World(conn)
     w.folder = tmp_path
     yield w
@@ -279,9 +284,10 @@ def test_a_search_by_date_the_daily_limit_cut_short_was_not_made_and_keeps_its_p
 
     assert len(indexer.asked) == 1
     progress = search_state.search_progress(world.conn, unit)
-    assert (progress.searches, progress.outcome, progress.looking) == (0, "daily_limit", True)
+    # It waits for the limit to start again, so nothing looks meanwhile.
+    assert (progress.searches, progress.outcome, progress.looking) == (0, "daily_limit", False)
     # As the Downloads list counts it.
-    assert engine._progress(world.conn, [unit]) == {unit: progress}
+    assert engine._progress(world.conn, [unit], world.runner.waited_for()) == {unit: progress}
 
 
 def test_a_good_copy_behind_a_page_of_bad_ones_is_found(world):
@@ -492,7 +498,9 @@ def test_a_release_picked_from_the_list_is_grabbed_though_reading_the_list_met_t
     assert world.status.is_blocked(indexer.id)
     slots = {s.id: s for s in world._slots}
     grabber = Grabber(client, slots, world.status, clock=world.clock)
-    engine = LiveEngine(SimpleNamespace(mode="on", grabber=grabber, runner=world.runner))
+    engine = LiveEngine(
+        SimpleNamespace(mode="on", connect=lambda: world.conn, grabber=grabber, runner=world.runner)
+    )
 
     engine.grab(pick, picked=True)
 

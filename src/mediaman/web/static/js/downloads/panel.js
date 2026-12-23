@@ -29,6 +29,7 @@
   var FRESH_MS = 5000; // a held answer younger than this is not read again while shut
   var FAIL_MAX_MS = 60000;
   var MOVED_MS = 340;
+  var ASKED_MS = 600; // a double tap on Make room must not answer what it asked
   // While the engine cannot be asked, the answer lists nothing: what was last drawn stays. A viewer
   // is told "unavailable" for any of these.
   var SILENT = { off: true, starting: true, engine: true, unavailable: true };
@@ -257,6 +258,9 @@
     var button = target.closest('[data-act]');
     if (!button) return;
     var act = button.getAttribute('data-act');
+    if (act === 'make' || act === 'room-no') {
+      if (Date.now() - (row.querySelector('.dlp-row__help')._askedAt || 0) < ASKED_MS) return;
+    }
     if (act === 'more') {
       var group = button.getAttribute('data-g');
       all[group] = !all[group];
@@ -400,6 +404,10 @@
     e.preventDefault();
     stops[at].focus();
   }, true);
+  // Something was pressed elsewhere on the page.
+  document.addEventListener('mediaman:poll:now', function (e) {
+    if (isOpen() && (e.detail || {}).by !== 'panel') ask();
+  });
   document.addEventListener('visibilitychange', function () {
     if (!isOpen()) return;
     if (document.hidden) schedule();

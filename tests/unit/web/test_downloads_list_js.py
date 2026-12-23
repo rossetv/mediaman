@@ -275,19 +275,54 @@ def test_make_room_shows_the_titles_first_and_removes_only_what_was_shown() -> N
     assert out["got"] == ["/api/downloads/movie-502/room"]
     assert out["posted"] == 0
     for words in (
-        "Removing these two makes enough room. Nobody has kept them.",
+        "This deletes these 2 titles for good (26 GB). A Winter Post needs 24 GB more, "
+        "then carries on.",
         "Not checked whether they can be downloaded again.",
         "watched in November 2025",
         "The Yellow Letters · Season 2never watched9 GB",
     ):
         assert words in out["shown"]
-    assert out["help"] == ["Remove 2 titles", "Not now"]
+    # Not now stands where Make room stood, and the keyboard is on the question.
+    assert out["help"] == ["Not now", "Delete 2 titles"]
+    assert out["focus"] == "dlp-ask"
+    assert out["stands"] == out["help"]
     assert out["afterChange"] == {
-        "help": ["Remove 1 title", "Not now"],
+        "help": ["Not now", "Delete 1 film"],
         "errors": ["The list changed. Look again before removing."],
     }
+    assert out["postedAfterChange"] == 1
     assert [body for _, body in out["sent"]] == [{"plan": "aaaa"}, {"plan": "bbbb"}]
     assert (out["after"]["when"], out["after"]["help"]) == ("Making room", [])
+
+
+def test_a_question_about_a_copy_takes_the_place_of_what_would_go_to_make_room() -> None:
+    assert _run("roomThenKept") == {
+        "before": ["Not now", "Delete 1 film"],
+        "after": ["Use it", "Remove"],
+    }
+
+
+def test_the_question_says_what_is_deleted_for_good_and_what_for() -> None:
+    out = _run("roomWords")
+    needs = "A Winter Post needs 8 GB more, then carries on."
+    assert out["film"] == [f"This deletes this film for good (9 GB). {needs}", "Delete 1 film"]
+    assert out["films"] == [
+        f"This deletes these 3 films for good (9 GB). {needs}",
+        "Delete 3 films",
+    ]
+    assert out["season"][1] == "Delete 1 season"
+    assert out["mixed"][1] == "Delete 2 titles"
+    assert out["better"][0].endswith(
+        "A better copy of Glass Orchard is still downloading. "
+        "It stops first and is looked for again later."
+    )
+    assert "better" not in out["film"][0]
+
+
+def test_a_second_refusal_takes_the_place_of_the_first() -> None:
+    out = _run("roomWords")
+    assert out["ended"] == "Nothing was removed: Plex didn’t answer."
+    assert out["again"] == {"why": "", "errors": ["Plex didn’t answer."]}
 
 
 def test_it_asks_often_only_while_something_moves_and_not_at_all_while_shut() -> None:
@@ -314,10 +349,11 @@ def test_an_outage_keeps_what_was_last_drawn_and_offers_no_play_it_cannot_keep()
 
 def test_a_note_stands_over_the_list_for_each_thing_that_stops_all_downloading() -> None:
     out = _run("stops")
-    assert len(out["said"]) == 2
+    assert len(out["said"]) == 2 and out["marked"] == [True, True]
     # What is already on its way goes on: its row is not put on hold.
     assert out["held"] != "On hold"
-    assert out["kept"] and out["bare"] == {"notes": 1, "empty": True}
+    # Over an empty list the note stands alone: no "find something" under it.
+    assert out["kept"] and out["bare"] == {"notes": 1, "empty": False}
     assert out["after"] == []
 
 
@@ -390,3 +426,10 @@ def test_escape_an_outside_press_and_a_followed_link_shut_it() -> None:
         assert ways["played"] is False, size
     # A sheet holds the page under it; a menu does not.
     assert (out["desk"]["body"], out["phone"]["body"]) == ("", "hidden")
+
+
+def test_a_press_here_or_on_a_title_s_page_is_read_by_the_other_at_once() -> None:
+    out = _run("oneMoment")
+    assert (out["shut"], out["open"]) == (0, 1), "shut, it reads as it opens"
+    # Told once it is sent, not while its Undo is up; the answer it came with is not read again.
+    assert (out["early"], out["sent"], out["readAgain"]) == ([], ["panel"], 0)

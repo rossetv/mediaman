@@ -625,3 +625,15 @@ def test_a_library_poster_in_the_strip_is_also_given_at_its_smallest_drawings(en
 
 def test_a_library_backdrop_in_the_strip_is_asked_at_the_narrower_width(engine, viewer, conn):
     assert _held_harbour(engine, viewer, conn)["art_url"] == "/api/poster/900?kind=art&w=1280"
+
+
+def test_the_strip_says_of_a_search_whether_it_runs_now(engine, viewer):
+    key = TitleKey("movie", 14)
+    engine.know_movie(14, "Quiet Orchard", year=2026)
+    engine.add_title(key)
+    engine.searched(key, times=1, looking=False)
+
+    items = _get(viewer).json()["items"]
+
+    [waiting] = [i for i in items if i["state"] == "searching"]
+    assert waiting["looking"] is False

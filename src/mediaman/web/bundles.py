@@ -100,6 +100,18 @@ def _signed_out(files: tuple[str, ...]) -> tuple[str, ...]:
 _PLAY_ON_JS = ("js/watch/another-copy.js", "js/watch/play-on.js")
 _REMOTE_JS = ("js/watch/tracks.js", "js/tv-remote.js")
 
+#: A title's own page: what both roles load, the admin's card apart.
+_TITLE_CSS = ("css/_title_go.css", "css/_title_seasons.css", "css/_title_sheet.css")
+_TITLE_JS = (
+    "js/title/words.js",
+    "js/title/now.js",
+    "js/title/go.js",
+    "js/title/seasons.js",
+    "js/title/episodes.js",
+    "js/title/sheet.js",
+    "js/title/more.js",
+)
+
 _WATCH_CSS = (
     "css/_watch_browse.css",
     "css/_watch_lead.css",
@@ -116,6 +128,7 @@ _WATCH_CSS = (
     "css/_watch_cast.css",
     "css/_watch_collection.css",
     "css/_watch_preview.css",
+    *_TITLE_CSS,
     "css/_watch_next.css",
     "css/_you.css",
 )
@@ -145,13 +158,14 @@ _WATCH_JS = (
     "js/watch/collection.js",
     "js/watch/airplay.js",
     "js/watch/languages.js",
+    *_TITLE_JS,
     "js/watch/detail.js",
     "js/watch/carry.js",
     "js/watch/preview.js",
 )
 _WATCH_ADMIN_JS = (
     "js/watch/admin.js",
-    "js/watch/manage.js",
+    "js/title/manage.js",
     "js/watch/space.js",
     "js/watch/activity.js",
 )
@@ -174,12 +188,31 @@ BUNDLES: dict[str, tuple[str, ...]] = {
         "css/_watch_list.css",
         "css/_watch_space.css",
         "css/_watch_activity.css",
-        "css/_watch_manage.css",
     ),
     # An admin loads watch-admin.js between the two, so both roles share the rest.
     "watch.js": _WATCH_JS,
     "watch-admin.js": _WATCH_ADMIN_JS,
     "watch-start.js": _WATCH_LAST_JS,
+    # The first-time setup page's own, over site.js: ui.js goes before the parts that register with it.
+    "setup.js": (
+        "js/core/reauth.js",
+        "js/password-form.js",
+        # What the parts say of downloading, and how they save it, is Downloading's own.
+        "js/downloads/say.js",
+        "js/settings/downloading/words.js",
+        "js/settings/downloading/connect.js",
+        "js/setup/state.js",
+        "js/setup/ui.js",
+        "js/setup/plex.js",
+        "js/setup/tmdb.js",
+        "js/setup/library.js",
+        "js/setup/nzbget.js",
+        "js/setup/indexer.js",
+        "js/setup/title.js",
+        "js/setup/door.js",
+        "js/setup/leave.js",
+        "js/setup/page.js",
+    ),
     # Only a page that asks for an email loads it; saving one may need the password again.
     "email-prompt.js": ("js/core/reauth.js", "js/email-prompt.js"),
     "tv.css": (
@@ -197,6 +230,8 @@ BUNDLES: dict[str, tuple[str, ...]] = {
         "js/tv/shell.js",
         "js/tv/rows.js",
         "js/tv/home.js",
+        "js/downloads/say.js",
+        "js/title/words.js",
         "js/tv/title.js",
         "js/tv/person.js",
         "js/tv/search.js",

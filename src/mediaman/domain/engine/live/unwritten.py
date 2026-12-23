@@ -324,7 +324,7 @@ def _long_paused(grab: sqlite3.Row, job: DownloadJob | None, now: datetime) -> b
 
 def _old_files(conn: sqlite3.Connection) -> dict[int, list[tuple[str, bool]]]:
     """By grab, the path of each current file of what it brings that is not its own, and whether
-    it holds an episode the grab does not bring."""
+    it holds an episode the grab does not bring; and of each file it replaced that is still to go."""
     found: dict[int, list[tuple[str, bool]]] = defaultdict(list)
     for grab, path, shared in conn.execute(
         "SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path, 0 FROM engine_grabs g"
@@ -342,8 +342,21 @@ def _old_files(conn: sqlite3.Connection) -> dict[int, list[tuple[str, bool]]]:
         " JOIN engine_episodes e ON e.id = i.episode_id"
         " JOIN engine_episode_files f ON f.id = e.file_id"
         " JOIN engine_root_folders r ON r.id = t.root_folder_id"
-        f" WHERE g.state IN ({_ACTIVE_MARKS}) AND f.imported_from_grab_id IS NOT g.id",
-        (*_ACTIVE, *_ACTIVE),
+        f" WHERE g.state IN ({_ACTIVE_MARKS}) AND f.imported_from_grab_id IS NOT g.id"
+        " UNION SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path, 0"
+        " FROM engine_grabs g JOIN engine_import_steps s ON s.grab_id = g.id AND s.step = 'recorded'"
+        " JOIN engine_movies t ON g.kind = 'movie' AND t.id = g.title_id"
+        " JOIN engine_movie_files f ON f.id = s.old_file_id AND f.id IS NOT t.file_id"
+        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        f" WHERE g.state IN ({_ACTIVE_MARKS})"
+        " UNION SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path, 0"
+        " FROM engine_grabs g JOIN engine_import_steps s ON s.grab_id = g.id AND s.step = 'recorded'"
+        " JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
+        " JOIN engine_episode_files f ON f.id = s.old_file_id"
+        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        f" WHERE g.state IN ({_ACTIVE_MARKS})"
+        " AND NOT EXISTS (SELECT 1 FROM engine_episodes o WHERE o.file_id = f.id)",
+        _ACTIVE * 4,
     ):
         if path is not None:
             found[grab].append((posixpath.normpath(path), bool(shared)))

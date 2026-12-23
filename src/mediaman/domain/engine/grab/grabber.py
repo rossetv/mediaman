@@ -127,6 +127,10 @@ class LibraryAway(WaitingFull):
     """The disk of the title's library is away: nothing is taken for it until it is back."""
 
 
+class LibraryWaking(LibraryAway):
+    """That disk has not answered yet, and may only be waking."""
+
+
 class HeldBack(GrabRefused):
     """The allowance does not let this upgrade, or right copy of another show's file, be sent now;
     *for_room* where only room is wanting."""
@@ -134,6 +138,10 @@ class HeldBack(GrabRefused):
     def __init__(self, message: str, *, for_room: bool = False) -> None:
         super().__init__(message)
         self.for_room = for_room
+
+
+class LacksRoom(GrabRefused):
+    """Only want of room keeps the release out."""
 
 
 class SendTo(Protocol):
@@ -263,8 +271,11 @@ class Grabber:
         only_way: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        ref: str | None = None,
+        still_wanted: Callable[[sqlite3.Connection], bool] | None = None,
     ) -> str:
-        """Take the verdict's release for the title of *ctx* and return the grab's ref.
+        """Take the verdict's release for the title of *ctx* and return the grab's ref, *ref* where
+        it has one already.
 
         *origin* is why it is taken: ``press``, ``rss``, ``backlog``, ``retry``, or
         ``upgrade`` (which needs *replace_existing*). With *replace_existing* it is stored
@@ -276,9 +287,12 @@ class Grabber:
         off. *picked* says the same, and that a person chose this very release; any other takes the
         place of a file only where it is surely the title's, whoever asked. One a
         person chose before counts as picked too, but for taking a file's place.
+        *still_wanted* is asked last, under the write lock the grab is stored with: where it says
+        no, as when a file was recorded since the release was judged, nothing is sent.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
-        Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
+        Raises ``Evicted``, ``GrabRefused`` (as ``LacksRoom`` where only room is wanting),
+        ``ReleaseGone`` and ``EngineUnavailable``, the
         last as ``WaitingFull`` when too many grabs already wait for the client, or as
         ``LibraryAway``.
         """
@@ -291,9 +305,12 @@ class Grabber:
         conn = self._connect()
         if ctx.evicted.intersection(slots) or _evicted(conn, unit, slots):
             raise Evicted(f"{candidate.name}: part of what it holds was evicted")
-        if not all(
-            replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
-        ):
+        refused = [
+            r
+            for r in verdict.rejections
+            if not (replace_existing and r.kind is RejectionKind.EXISTING_FILE)
+        ]
+        if any(r.kind is not RejectionKind.ROOM for r in refused):
             if found_gone(conn, unit.kind, candidate.guid):
                 raise ReleaseGone(f"{candidate.name}: {GONE}")
             if untold := _held_untold(conn, unit, candidate):
@@ -326,6 +343,8 @@ class Grabber:
         if full:
             raise WaitingFull(f"{candidate.name}: too many grabs wait for the download client")
         if folder := presence.library_away(conn, unit.kind, unit.title_id):
+            if presence.waking(folder):
+                raise LibraryWaking(presence.WAKING.format(folder=folder))
             raise LibraryAway(presence.why_away(conn, folder))
 
         asked = asked or picked or origin == "press"
@@ -340,7 +359,16 @@ class Grabber:
         fills = any(s not in ctx.standings and s not in others for s in slots)
         limited = not asked and (upgrades or bool(others))
         doubted = not picked and unsure(candidate, ctx)
-        tracking_id = uuid.uuid4().hex
+        if refused:
+            # No title goes for one in doubt, so it does not wait for that.
+            short = GrabRefused if doubted else LacksRoom
+            raise short(f"{candidate.name}: {refused[0].text}")
+        tracking_id = ref or uuid.uuid4().hex
+
+        def look_again() -> None:
+            if still_wanted is not None and not still_wanted(conn):
+                raise GrabRefused(f"{candidate.name}: what it holds is no longer wanted")
+
         quality, revision = candidate.quality, candidate.revision
         try:
             # Only these take turns: a person's grab never waits on a disk that hangs.
@@ -388,6 +416,7 @@ class Grabber:
                     picked=int(picked),
                     unsure=int(doubted),
                     client_id=target.client_id,
+                    first=look_again,
                 )
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc

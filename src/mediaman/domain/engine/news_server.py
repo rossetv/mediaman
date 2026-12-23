@@ -17,7 +17,7 @@ every article need not show in it. So a release is a dead upload when it fails s
 it was given back and an article has got through since.
 
 What is known is kept in the database: a restart in the middle neither blames a release nor
-sends more. Only the download watcher writes it.
+sends more. The download watcher writes it, and an admin's check of NZBGet (``look_again``).
 """
 
 from __future__ import annotations
@@ -58,6 +58,13 @@ NOT_SENT = "client_busy"
 #: The key in engine_meta: since when the account is at fault (None while it is not), and the
 #: grabs that failed with no article fetched since one last was.
 _KEY = "news_server"
+#: The key in engine_meta: when an article was last noted to have got through.
+_GOT = "news_server_got"
+#: The key in engine_meta: there once a fault was forgotten on an admin's word, until an article
+#: gets through.
+_UNPROVEN = "news_server_unproven"
+#: What is told of it meanwhile.
+NOT_PROVEN = "The next download will show whether NZBGet’s news server works."
 
 
 def at_fault(
@@ -99,16 +106,44 @@ def stalled(conn: sqlite3.Connection, *, now: str) -> None:
 
 def got_through(conn: sqlite3.Connection, *, now: str) -> None:
     """An article was downloaded, so the account is well."""
+    _note_got(conn, now)
+    if unproven(conn):
+        with state.own_transaction(conn):
+            conn.execute("DELETE FROM engine_meta WHERE key = ?", (_UNPROVEN,))
     down, dead = _read(conn)
     if down is None:
         if dead:
             _write(conn, None, [])
         return
     logger.info("NZBGet downloads from its news server again")
+    _send_again(conn, dead, now)
+
+
+def look_again(conn: sqlite3.Connection, *, now: str) -> None:
+    """An admin has had NZBGet checked: forget the fault and try again what it held up. No
+    article got through, so should the server still give nothing, the downloads tell so anew."""
+    down, dead = _read(conn)
+    if down is not None:
+        _send_again(conn, dead, now)
+        with state.own_transaction(conn):
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (_UNPROVEN, now)
+            )
+
+
+def unproven(conn: sqlite3.Connection) -> bool:
+    """Whether a fault was forgotten and nothing has shown since that the account works."""
+    return (
+        conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (_UNPROVEN,)).fetchone() is not None
+    )
+
+
+def _send_again(conn: sqlite3.Connection, dead: Sequence[int], now: str) -> None:
     unsent = conn.execute(
         "SELECT kind, title_id, season_number, reason FROM engine_search_jobs"
         " WHERE outcome = ? AND id IN (SELECT MAX(id) FROM engine_search_jobs"
-        " GROUP BY kind, title_id, season_number)",
+        # A copy a person chose, kept beside the searches, is none.
+        " WHERE reason != 'chosen' GROUP BY kind, title_id, season_number)",
         (NOT_SENT,),
     ).fetchall()
     _give_back(conn, None, dead, now)
@@ -164,16 +199,35 @@ def _failed(conn: sqlite3.Connection, dead: Sequence[int]) -> list[sqlite3.Row]:
 
 
 def _had_its_chance(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
-    """Whether the grab's release was set aside before, while the account was at fault. It is not
-    now, so an article has got through since."""
+    """Whether the grab's release was set aside while the account was at fault, and an article
+    has got through since: the account was well for this try."""
     return (
         conn.execute(
             "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND release_title = ?"
-            " AND state = 'failed' AND last_error = ? LIMIT 1",
-            (*_title(grab), grab["release_title"], SET_ASIDE),
+            " AND state = 'failed' AND last_error = ?"
+            " AND state_since <= (SELECT value FROM engine_meta WHERE key = ?) LIMIT 1",
+            (*_title(grab), grab["release_title"], SET_ASIDE, _GOT),
         ).fetchone()
         is not None
     )
+
+
+def _note_got(conn: sqlite3.Connection, now: str) -> None:
+    """Keep that an article got through, where a release set aside since the last one noted
+    waits to hear of it: the watcher says so at every look while something downloads."""
+    waits = conn.execute(
+        "SELECT 1 FROM engine_grabs WHERE state = 'failed' AND last_error = ? AND state_since >"
+        " COALESCE((SELECT value FROM engine_meta WHERE key = ?), '') LIMIT 1",
+        (SET_ASIDE, _GOT),
+    ).fetchone()
+    if waits is None:
+        return
+    with state.own_transaction(conn):
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (_GOT, now),
+        )
 
 
 def _give_back(conn: sqlite3.Connection, down: str | None, dead: Sequence[int], now: str) -> None:

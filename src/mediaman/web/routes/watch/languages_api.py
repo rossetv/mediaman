@@ -13,10 +13,11 @@ import logging
 import sqlite3
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,7 +25,7 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_user, is_admin
 from mediaman.domain.downloads import requested
-from mediaman.domain.downloads.space import Space
+from mediaman.domain.downloads.space import Space, is_making
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -49,7 +50,7 @@ from mediaman.domain.library.metadata.plex_stream import get_stream_manager
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItem, SubtitleFound
 from mediaman.domain.media_actions import swap as swaps
 from mediaman.domain.media_actions.releases import audio_languages, engine_copies_with
-from mediaman.domain.tv.cast.tracks import LANGUAGES, NATIVE_NAMES, Track
+from mediaman.domain.tv.cast.tracks import LANGUAGES, NATIVE_NAMES, Track, tracks_of
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
@@ -167,6 +168,27 @@ def _audio_languages(audio: list[Track]) -> list[str]:
     return codes
 
 
+def _season_tracks(
+    request: Request, conn: sqlite3.Connection, season_key: str
+) -> tuple[list[dict[str, object]], int]:
+    """The audio and subtitle languages of each episode of the season, by its key, signs and songs
+    aside, and how many more episodes it has whose tracks were not read. Raises ``PlexError``."""
+    nodes, total = open_plex(request, conn, timeout=ITEM_TIMEOUT).season_nodes(season_key)
+    read: list[dict[str, object]] = []
+    for node in nodes:
+        audio, subtitles = tracks_of(node)
+        if audio:
+            said = {t["language"] for t in subtitles if t["language"] and not t["forced"]}
+            read.append(
+                {
+                    "key": node.get("ratingKey", ""),
+                    "audio": _audio_languages(audio),
+                    "subtitles": sorted(said),
+                }
+            )
+    return read, total - len(read)
+
+
 def _have(item: PlexItem, audio: list[Track]) -> dict[str, object]:
     media = item.media
     size = int(media.part_size) if media and media.part_size.isdigit() else None
@@ -280,11 +302,20 @@ def _engine_reader(
         entries = [q for q in queue if ours(q.episodes)]
         if entries:
             held = [q for q in entries if q.status is QueueStatus.NEEDS_ATTENTION]
-            # One that waits for room on its way is not stuck.
-            if not all(q.attention == NO_ROOM and space.waits(q.key, q.title, q.ref) for q in held):
+            # One that waits for room on its way is not stuck, nor one that is fetched once there
+            # is some.
+            if not all(
+                q.attention == NO_ROOM and (q.unfetched or space.waits(q.key, q.title, q.ref))
+                for q in held
+            ):
                 return "stuck", _engine_progress(entries), None
             if held:
-                return "waiting_for_space", _engine_progress(entries), None
+                making = any(is_making(space.room(q.key, q.title, q.ref)) for q in held)
+                return (
+                    "making_room" if making else "waiting_for_space",
+                    _engine_progress(entries),
+                    None,
+                )
             if any(q.status is QueueStatus.IMPORTING for q in entries):
                 return "importing", _engine_progress(entries), None
             left = [q.seconds_left for q in entries if q.seconds_left]
@@ -412,10 +443,14 @@ def _language_list() -> list[dict[str, str]]:
 
 @router.get("/api/watch/languages/{rating_key}")
 def get_languages(
-    request: Request, rating_key: str, username: str = Depends(get_current_user)
+    request: Request,
+    rating_key: str,
+    scope: Scope | None = None,
+    username: str = Depends(get_current_user),
 ) -> Response:
     """The languages to offer for the title, the household's first, and the copies of it asked
-    for with another audio language."""
+    for with another audio language. With *scope* ``season``, of an episode, also ``episodes``:
+    what each of its season has."""
     if not _LIMITER.check(username):
         return rate_limited(refusal(_LIMITER, username))
     if not _valid_key(rating_key):
@@ -424,7 +459,14 @@ def get_languages(
     title = _title(request, conn, rating_key)
     if isinstance(title, Response):
         return title
-    item, audio, subtitles = title
+    item, audio, _ = title
+    season: dict[str, object] = {}
+    if scope == "season" and item.parent_rating_key:
+        try:
+            episodes, unread = _season_tracks(request, conn, item.parent_rating_key)
+        except PlexError as exc:
+            return plex_failure(exc)
+        season = {"episodes": episodes, "unread": unread}
     defaults = track_choices.get_defaults(conn, username)
     return respond_ok(
         {
@@ -437,6 +479,7 @@ def get_languages(
             "household_audio": track_choices.household_languages(conn, "audio"),
             "have": _have(item, audio),
             "copies": _copies(conn, username, item, audio),
+            **season,
         }
     )
 
@@ -454,7 +497,8 @@ def _found_subtitle(found: SubtitleFound) -> dict[str, object]:
 def search_subtitles(
     request: Request, rating_key: str, language: str, username: str = Depends(get_current_user)
 ) -> Response:
-    """The subtitles in *language* Plex can add to the title, best first."""
+    """The subtitles in *language* Plex can add to the title, best first, and whether it has some
+    in it already, signs and songs alone aside."""
     if not _LIMITER.check(username):
         return rate_limited(refusal(_LIMITER, username))
     if not _valid_key(rating_key):
@@ -472,7 +516,8 @@ def search_subtitles(
     except PlexError as exc:
         return plex_failure(exc)
     _keep_found((username, rating_key, "subtitle", language, ""), found)
-    return respond_ok({"found": [_found_subtitle(f) for f in found]})
+    has = any(t["language"] == language and not t["forced"] for t in title[2])
+    return respond_ok({"found": [_found_subtitle(f) for f in found], "has": has})
 
 
 @router.post("/api/watch/languages/{rating_key}/subtitles")
@@ -508,16 +553,26 @@ def add_subtitle(
     return respond_ok({"subtitle": subtitle})
 
 
-def _release_shown(release: Release, have: list[str]) -> dict[str, object]:
+def _release_shown(
+    release: Release, have: list[list[str]], *, evicts: bool, admin: bool
+) -> dict[str, object]:
+    """*have*: the audio languages of each file it takes the place of; ``loses_in`` counts those
+    that lose each. *evicts*: older titles may be removed to make room for it. Only an admin is
+    told the indexer."""
     languages = audio_languages(release)
+    loses = Counter(code for file in have for code in file if code not in languages)
     return {
         "languages": list(languages),
         "quality": release.quality,
         "size_bytes": release.size_bytes,
         "age_days": release.age_days,
-        "indexer": release.indexer,
+        "indexer": release.indexer if admin else None,
         "season_pack": release.season_pack,
-        "loses": [code for code in have if code not in languages],
+        "loses": list(loses),
+        "loses_in": dict(loses),
+        # Downloaded only once there is room for it.
+        "waits": not release.takeable(replace_existing=True),
+        "evicts": evicts,
     }
 
 
@@ -548,7 +603,18 @@ def _why_not_asked(request: Request, exc: EngineError) -> str:
     """What this person is told of a copy the engine could not be asked for."""
     # Imported where used: with downloads off no engine code is loaded.
     from mediaman.domain.engine import news_server
+    from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryWaking
 
+    if isinstance(exc, LibraryWaking):
+        return (
+            "The disk this title is on isn’t answering yet. Nothing was asked for; try again in"
+            " a minute."
+        )
+    if isinstance(exc, LibraryAway):
+        return (
+            "The disk this title is on isn’t connected. Nothing was asked for; ask again once"
+            " it’s back."
+        )
     if str(exc) != news_server.PROBLEM:
         return _ENGINE_UNREACHABLE
     if is_admin(request):
@@ -607,6 +673,13 @@ def search_copies(
     if isinstance(title, Response):
         return title
     item, audio, target, wanted = title
+    files, unread = [_audio_languages(audio)], 0
+    if wanted == "season" and item.parent_rating_key:
+        try:
+            episodes, unread = _season_tracks(request, conn, item.parent_rating_key)
+        except PlexError as exc:
+            return plex_failure(exc)
+        files = [cast("list[str]", e["audio"]) for e in episodes]
     try:
         if wanted == "movie":
             releases = engine.search_releases(target.key)
@@ -620,10 +693,16 @@ def search_copies(
         return respond_err("unreachable", status=502, message=said)
     found = engine_copies_with(releases, language)
     _keep_found((username, rating_key, "audio", language, wanted), found)
-    have = _have(item, audio)
-    languages = have["languages"]
-    assert isinstance(languages, list)
-    return respond_ok({"have": have, "found": [_release_shown(r, languages) for r in found]})
+    evicts = Space(conn, engine).may_remove(target.key)
+    admin = is_admin(request)
+    return respond_ok(
+        {
+            "have": _have(item, audio),
+            "files": len(files),
+            "unread": unread,
+            "found": [_release_shown(r, files, evicts=evicts, admin=admin) for r in found],
+        }
+    )
 
 
 def _forget_failed(conn: sqlite3.Connection, engine: Engine, item: PlexItem, language: str) -> None:
@@ -647,7 +726,8 @@ def get_copy(
     request: Request, rating_key: str, body: _GetCopy, username: str = Depends(get_current_user)
 ) -> Response:
     """Download the copy at *index* of what this person's last search found, as a new request
-    is: it replaces the file of the episode, season or movie once it is in."""
+    is: it replaces the file of the episode, season or movie once it is in. One there is no room
+    for waits for that."""
     limited = _check_rate_limits(username, request)
     if limited is not None:
         return limited
@@ -675,7 +755,7 @@ def get_copy(
         return respond_err("unreachable", status=502)
     conn.commit()
     try:
-        engine.grab(found, replace_existing=True, picked=True)
+        engine.grab(found, replace_existing=True, picked=True, waits=True)
     except ReleaseGone:
         return respond_err(
             "gone",

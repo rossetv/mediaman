@@ -2,7 +2,9 @@
 
 ``adopt_config`` comes first and needs no titles. ``adopt_blocklist`` needs the titles to be
 in the engine already, so the command runs it after ``adopt_titles``. Both can be run again:
-what is already there is left as it is, so a later edit in Settings is never overwritten.
+what is already there is left as it is, so a later edit in Settings is never overwritten. The
+one exception is a library as setup leaves it, with the profile it was given and nothing in it
+yet: it takes the app's profile and folder, and keeps the rest of what the person chose.
 
 A quality profile becomes the engine's three bounds on its own ladder: the lowest allowed
 quality, the cutoff and the highest allowed. The arrs allow any set of qualities in any
@@ -21,6 +23,7 @@ from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.release import quality as q
 from mediaman.platform.db import write_transaction
+from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.shared.settings_reader import get_setting
 
 Data = Mapping[str, Any]
@@ -61,11 +64,8 @@ def _named(names: list[str]) -> str:
 # === Root folders ===
 
 
-def _adopt_roots(
-    conn: sqlite3.Connection, data: Data, report: Report, now: str
-) -> dict[str, dict[str, int]]:
-    """Add the root folders; return each app's path -> engine root folder id."""
-    roots: dict[str, dict[str, int]] = {app: {} for app in _KIND_OF_APP}
+def _adopt_roots(conn: sqlite3.Connection, data: Data, report: Report, now: str) -> None:
+    """Add the apps' root folders."""
     series = _list(data, "sonarr_series")
     for app in _KIND_OF_APP:
         for folder in _list(data, f"{app}_rootfolders"):
@@ -86,16 +86,14 @@ def _adopt_roots(
                 "SELECT id FROM engine_root_folders WHERE path = ?", (clean,)
             ).fetchone()
             if existing is not None:
-                roots[app][clean] = existing["id"]
                 report.skipped("root folders")
                 continue
             try:
-                roots[app][clean] = store.add_root_folder(conn, kind, clean, now)
+                store.add_root_folder(conn, kind, clean, now)
             except ValueError as exc:
                 report.unresolved("root folders", f"{clean} was not added: {exc}")
                 continue
             report.adopted("root folders")
-    return roots
 
 
 # === Quality profiles ===
@@ -304,14 +302,38 @@ def _profile_of(title: dict[str, Any]) -> Any:
     return title.get("qualityProfileId", title.get("profileId"))
 
 
+def _as_setup_left_it(conn: sqlite3.Connection, library: Mapping[str, Any]) -> bool:
+    """Whether the library still has the profile setup gives a new one, and no title with a
+    file or from an app: nobody has chosen its quality, and nothing there follows it yet."""
+    kind = "movie" if library["kind"] == "movie" else "tv"
+    profile = config_store.get_profile(conn, library["profile_id"] or 0)
+    if profile is None or (profile["name"], profile["kind"]) != (DEFAULT_PROFILE_NAMES[kind], kind):
+        return False
+    held = conn.execute(
+        "SELECT 1 FROM engine_movies t WHERE t.plex_library_id = :library AND"
+        " (t.file_id IS NOT NULL OR EXISTS (SELECT 1 FROM arr_id_map m WHERE"
+        "  m.service = 'radarr' AND m.arr_kind = 'movie' AND m.engine_id = t.id))"
+        " UNION ALL SELECT 1 FROM engine_series t WHERE t.plex_library_id = :library AND"
+        " (EXISTS (SELECT 1 FROM engine_episode_files f WHERE f.series_id = t.id)"
+        "  OR EXISTS (SELECT 1 FROM arr_id_map m WHERE"
+        "  m.service = 'sonarr' AND m.arr_kind = 'series' AND m.engine_id = t.id))"
+        " LIMIT 1",
+        {"library": library["plex_library_id"]},
+    ).fetchone()
+    return held is None
+
+
 def _link_library(
     conn: sqlite3.Connection,
     library_id: str,
     data: Data,
-    roots: dict[str, dict[str, int]],
     profiles: dict[str, dict[Any, int]],
     report: Report,
+    chosen: Mapping[str, Any] | None = None,
 ) -> None:
+    """Give the library the profile and root folder most of its titles have in their app; one
+    set up already, *chosen*, keeps its kind and what is wanted of a title added to it."""
+    before = "" if chosen is None else ", so it keeps the quality it has"
     rows = conn.execute(
         "SELECT DISTINCT media_type, tmdb_id, tvdb_id FROM media_items"
         " WHERE CAST(plex_library_id AS TEXT) = ?",
@@ -320,11 +342,15 @@ def _link_library(
     label = f"Plex library {library_id}"
     if not rows:
         report.unresolved(
-            "library settings", f"{label} has no scanned titles, so it was not linked"
+            "library settings",
+            f"{label} has no scanned titles{before or ', so it was not linked'}",
         )
         return
     movies = [r for r in rows if r["media_type"] == "movie"]
-    app = "radarr" if len(movies) * 2 > len(rows) else "sonarr"
+    if chosen is not None:
+        app = "radarr" if chosen["kind"] == "movie" else "sonarr"
+    else:
+        app = "radarr" if len(movies) * 2 > len(rows) else "sonarr"
     if app == "radarr":
         known = _arr_titles(data, "radarr_movies", "tmdbId")
         matched = [known[r["tmdb_id"]] for r in movies if r["tmdb_id"] in known]
@@ -338,19 +364,35 @@ def _link_library(
             if (title := by_tvdb.get(r["tvdb_id"]) or by_tmdb.get(r["tmdb_id"])) is not None
         ]
     if not matched:
+        if chosen is not None:
+            report.skipped("library settings")
+            return
         report.unresolved(
             "library settings",
             f"{label} has no title that {_APP_NAME[app]} also has, so it was not linked",
         )
         return
-    kind: str = _KIND_OF_APP[app]
-    if app == "sonarr" and sum(t.get("seriesType") == "anime" for t in matched) * 2 > len(matched):
+    kind: str = _KIND_OF_APP[app] if chosen is None else chosen["kind"]
+    if (
+        chosen is None
+        and app == "sonarr"
+        and sum(t.get("seriesType") == "anime" for t in matched) * 2 > len(matched)
+    ):
         kind = "anime"
-    root_counts = Counter(_root_of(t, roots[app]) for t in matched)
+    # Every root folder that suits, not the app's alone: one set up before may lie inside the
+    # app's own, which was then not added.
+    roots = {
+        row["path"]: row["id"]
+        for row in conn.execute("SELECT id, path, kind FROM engine_root_folders")
+        if (row["kind"] == "movie") == (app == "radarr")
+    }
+    root_counts = Counter(_root_of(t, roots) for t in matched)
     profile_counts = Counter(_profile_of(t) for t in matched)
     root_path = root_counts.most_common(1)[0][0]
     profile_key = profile_counts.most_common(1)[0][0]
-    root_id = roots[app].get(root_path) if root_path else None
+    root_id = roots.get(root_path) if root_path else None
+    if root_id is None and chosen is not None:
+        root_id = chosen["root_folder_id"]
     profile_id = profiles[app].get(profile_key)
     if root_id is None or profile_id is None:
         # Left unlinked rather than half linked, so a later run can still link it whole.
@@ -358,7 +400,8 @@ def _link_library(
         if root_id is None and profile_id is None:
             missing = "root folder or quality profile"
         report.unresolved(
-            "library settings", f"{label} has no {missing} to link to, so it was not linked"
+            "library settings",
+            f"{label} has no {missing} to link to{before or ', so it was not linked'}",
         )
         return
     if len(root_counts) > 1 or len(profile_counts) > 1:
@@ -367,30 +410,32 @@ def _link_library(
             f"{label} holds titles with different root folders or profiles;"
             " linked to the one most use",
         )
+    default = "anime" if kind == "anime" else "standard"
+    # What the app has comes with its own wishes; this is for what only Plex has, which is
+    # followed for new episodes alone, as in a library set up by hand.
+    follow = "none" if kind == "movie" else "future"
     config_store.set_library_settings(
         conn,
         library_id,
         kind=kind,
         profile_id=profile_id,
         root_folder_id=root_id,
-        series_type_default="anime" if kind == "anime" else "standard",
+        series_type_default=default if chosen is None else chosen["series_type_default"],
+        monitor_new=follow if chosen is None else chosen["monitor_new"],
     )
     report.adopted("library settings")
 
 
 def _adopt_library_settings(
-    conn: sqlite3.Connection,
-    data: Data,
-    roots: dict[str, dict[str, int]],
-    profiles: dict[str, dict[Any, int]],
-    report: Report,
+    conn: sqlite3.Connection, data: Data, profiles: dict[str, dict[Any, int]], report: Report
 ) -> None:
     ticked = get_setting(conn, "plex_libraries", default=[])
     for library_id in [str(v) for v in ticked] if isinstance(ticked, list) else []:
-        if config_store.get_library_settings(conn, library_id) is not None:
+        chosen = config_store.get_library_settings(conn, library_id)
+        if chosen is not None and not _as_setup_left_it(conn, chosen):
             report.skipped("library settings")
             continue
-        _link_library(conn, library_id, data, roots, profiles, report)
+        _link_library(conn, library_id, data, profiles, report, chosen)
 
 
 def adopt_config(
@@ -402,9 +447,9 @@ def adopt_config(
     found from an earlier run; one the engine could not take has no entry.
     """
     with write_transaction(conn):
-        roots = _adopt_roots(conn, data, report, now)
+        _adopt_roots(conn, data, report, now)
         profiles = _adopt_profiles(conn, data, report)
-        _adopt_library_settings(conn, data, roots, profiles, report)
+        _adopt_library_settings(conn, data, profiles, report)
     return profiles
 
 

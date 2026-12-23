@@ -145,6 +145,11 @@ class World:
             " VALUES ('one', 'https://one.example.invalid', 'x', ?)",
             (ISO,),
         ).lastrowid
+        # Searches wait until a download client is set up.
+        self.conn.execute(
+            "INSERT INTO engine_download_clients (kind, name, url)"
+            " VALUES ('stand-in', 'client', 'http://client.example.invalid')"
+        )
         self.conn.commit()
         return [IndexerSlot(id=indexer.id, name="One", client=indexer)]
 

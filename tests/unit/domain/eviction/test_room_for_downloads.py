@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -555,8 +556,8 @@ def test_files_that_come_and_go_do_not_pass_for_the_space_of_what_went(world, mo
     other = world.library / "scratch.bin"
     evict = run._Pass.evict
 
-    def held_open(self, candidate, detail):
-        freed = evict(self, candidate, detail)
+    def held_open(self, candidate, detail, disk):
+        freed = evict(self, candidate, detail, disk)
         world.ghosts[world.library] += freed or 0
         return freed
 
@@ -784,8 +785,8 @@ def test_a_restart_while_a_title_went_takes_no_other_until_its_space_is_back(wor
     monkeypatch.setattr(run, "_free_now", lambda path: free)
     execute = run._Pass.execute
 
-    def killed(self, only):
-        execute(self, only)
+    def killed(self, only, disk):
+        execute(self, only, disk)
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
@@ -793,7 +794,7 @@ def test_a_restart_while_a_title_went_takes_no_other_until_its_space_is_back(wor
         with pytest.raises(KeyboardInterrupt):
             world.run_pass()
 
-    assert world.evicts() == 0
+    assert world.evicts() == 2  # the title that went, counted now
     assert sum(path.exists() for path in world.library.glob("Old */film.mkv")) == 4
 
 
@@ -1324,14 +1325,14 @@ def search(world, monkeypatch):
     conn.commit()
     runners = []
 
-    def ask(offers: int | dict[str, int]) -> str | None:
+    def ask(offers: int | dict[str, int], reason: str = "press") -> str | None:
         one = not isinstance(offers, dict)
         slot = IndexerSlot(id=1, name="one", client=_Indexer({OFFERED: offers} if one else offers))
         status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
         runner = SearchRunner([slot], status, _Grabber(world), clock=lambda: NOW)
         runner.start()
         runners.append(runner)
-        ended = runner.run_job(search_state.enqueue(conn, Unit("movie", film), "press", ISO))
+        ended = runner.run_job(search_state.enqueue(conn, Unit("movie", film), reason, ISO))
         return runner._grabber.sent if ended == "grabbed" and not one else ended
 
     yield ask
@@ -1463,8 +1464,10 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
         "limit" if why == "over the limit" else "waiting",
         "for:Glass Harbour",
     )
+    # No person waits for a search of it.
+    runner = SimpleNamespace(waited_for=frozenset)
     parts = RuntimeParts(
-        mode="on", connect=lambda: world.conn, runner=None, grabber=None, watcher=None,
+        mode="on", connect=lambda: world.conn, runner=runner, grabber=None, watcher=None,
         workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     items, *_ = engine_queue(LiveEngine(parts, clock=lambda: NOW), NOW)
@@ -1491,7 +1494,7 @@ def test_no_title_goes_for_a_release_that_may_be_another_films(world, search, un
 
 def _live(world) -> LiveEngine:
     parts = RuntimeParts(
-        mode="on", connect=lambda: world.conn, runner=None, grabber=None, watcher=None,
+        mode="on", connect=lambda: world.conn, runner=SimpleNamespace(waited_for=frozenset), grabber=None, watcher=None,
         workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     return LiveEngine(parts, clock=lambda: NOW)
@@ -2029,7 +2032,8 @@ def test_the_right_copy_of_another_shows_file_waits_for_room_and_is_fetched_once
     hunt = _Hunt(world, ["again"], indexer, _Sent(world))
     world.set_free(10 + spare)
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=None, grabber=None, watcher=None,
+        mode="on", connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
+        grabber=None, watcher=None,
         workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     engine = LiveEngine(parts, clock=lambda: world.now)
@@ -2659,9 +2663,9 @@ def test_a_restart_halfway_through_making_room_for_a_film_takes_no_title_twice(
     execute = run._Pass.execute
     began = []
 
-    def killed(self, only):
+    def killed(self, only, disk):
         began.append(only)
-        execute(self, only)
+        execute(self, only, disk)
         if len(began) == 2:
             raise KeyboardInterrupt
 
@@ -2688,7 +2692,7 @@ def test_a_restart_as_a_title_goes_waits_only_for_the_space_of_what_went(
     world.set_free(KEEP)
     assert search(6) == "no_space"
 
-    def killed(self, candidate, detail):
+    def killed(self, candidate, detail, disk):
         for path in films[:went]:
             removed.note_removal(world.conn, str(path), 2 * UNIT)
             path.unlink()
@@ -2702,7 +2706,8 @@ def test_a_restart_as_a_title_goes_waits_only_for_the_space_of_what_went(
     world.now += timedelta(minutes=11)
 
     if went:
-        assert world.evicts() == 0
+        assert world.evicts() == 2 * went  # what went, counted now
+        assert (world.library / "Old 2" / "film.mkv").exists()
         assert world.notice(str(world.library))[0] == "stopped"
     else:
         assert world.evicts() == 6
@@ -3203,10 +3208,10 @@ def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untol
     #: The disks titles went from this pass, each with the download they went for.
     went_for: set[tuple[str, str]] = set()
 
-    def evict_late(self, candidate, detail):
+    def evict_late(self, candidate, detail, disk):
         """Now and then the space of what goes is not back at once."""
         library, units = sim.library_of[Path(candidate.paths[0])]
-        freed = evict(self, candidate, detail)
+        freed = evict(self, candidate, detail, disk)
         went_for.add((str(library), detail.removeprefix("for:")))
         if freed:
             last[library] = units * UNIT

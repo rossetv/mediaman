@@ -333,6 +333,9 @@ _WRITES = {
     "mark_retrying": lambda c: state.mark_retrying(c, 1),
     "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
+    "wait_import_step": lambda c: state.wait_import_step(c, 1),
+    "cancel_waiting_import": lambda c: state.cancel_waiting_import(c, 1, NOW, error="x"),
+    "doubt_since": lambda c: state.doubt_since(c, 1, NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
     "choose_release": lambda c: state.choose_release(c, 1, 0, outcome="no_space"),
     "refuse_release": lambda c: state.refuse_release(c, 1, 0, NOW, reason="x"),
@@ -362,6 +365,8 @@ def test_every_write_of_the_state_store_is_guarded():
         "replaced_by",
         "block_reasons",
         "given_up_items",
+        "import_waits",
+        "doubted_since",
     }
     public = {
         name

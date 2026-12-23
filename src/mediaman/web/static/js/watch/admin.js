@@ -2,6 +2,9 @@
  * window.MMWatch.admin: Keep (and the TV Keep dialog), Remove keep, Delete
  * with its confirm, and the per-season Delete dialog. Needs watch/core.js and core/reauth.js.
  *
+ * A title's own page keeps and deletes without a dialog listing the seasons: keepShow and deleteSeasons, which
+ * ask, say how it went and answer {ok: true}, {cancelled: true}, or {ok: false} for what was refused.
+ *
  * Nothing here reloads the page. Each action announces itself on the
  * document as an `mm:watch-admin` event, {phase: 'busy'|'done'|'failed',
  * action: 'keep'|'unkeep'|'show'|'delete'|'changed', id, ids, showRk, keep}
@@ -220,7 +223,15 @@
     return err && err.status === 429 ? MM.api.messageOf(err, lead + why) : lead + why;
   }
 
-  function removeKeep(wrapper, mediaId) {
+  /* The shortest keep offered that lasts at least as long as *keep* had left. */
+  function noShorter(keep) {
+    var left = (endOf(keep) - Date.now()) / 864e5;
+    return Object.keys(KEEP_DAYS).filter(function (d) { return KEEP_DAYS[d] >= left; })[0] || 'forever';
+  }
+
+  /* opts.undo: say what may become of it now, with an Undo that keeps it again, never for less long
+     than it was kept. */
+  function removeKeep(wrapper, mediaId, opts) {
     var w = info(wrapper);
     var id = mediaId == null ? w.id : String(mediaId);
     if (!id || _busy[id]) return Promise.resolve(false);
@@ -237,7 +248,11 @@
       .then(function () {
         delete _busy[id];
         saved(detail, null);
-        tellKeep([id], 'Removed the keep on ' + (w.title || 'it') + '.');
+        if (opts && opts.undo && w.keep) {
+          offerUndo([id], (w.title || 'It') + ' is no longer kept. It may be evicted when its disk needs room.', function () {
+            keep({ id: id, title: w.title }, noShorter(w.keep));
+          });
+        } else tellKeep([id], 'Removed the keep on ' + (w.title || 'it') + '.');
         return true;
       }, function (err) {
         delete _busy[id];
@@ -933,6 +948,21 @@
     });
   }
 
+  /* Takes away every keep of the show *rk* as *read*: its own with those of all *seasons* as one change,
+     or, where it has none, each season's in turn. Resolves with what was not taken away, by name. */
+  function dropAllKeeps(rk, read, seasons) {
+    var sends = read.show ? [{
+      name: 'the show keep',
+      send: function () { return MM.api.post('/api/show/' + encodeURIComponent(rk) + '/remove', { read: read, drops: idsOf(seasons) }); }
+    }] : seasons.filter(function (s) { return s.kept; }).map(function (s) {
+      return { name: seasonName(s), send: function () { return unprotect(s.id, s.keep); } };
+    });
+    var out = { failed: [], changed: [], sent: sends.length };
+    return sends.reduce(function (chain, one) {
+      return chain.then(one.send).catch(function (err) { (changedMeanwhile(err) ? out.changed : out.failed).push(one.name); });
+    }, Promise.resolve()).then(function () { return out; });
+  }
+
   function removeAllKeeps() {
     /* Disabled until the requests settle, so a second click cannot resend them. */
     var removeBtn = byId('keep-dialog-remove');
@@ -968,34 +998,14 @@
       var rowDetail = { action: 'unkeep', id: state.seasonId, ids: state.ids, showRk: rk };
       state.ids.forEach(retireToast);
       emit('busy', rowDetail);
-      var allRequests = [];
-      var whole = !!rk && !!_keepDialogState.showKept;
-      if (whole) {
-        var body = { read: showAsRead(), drops: idsOf(seasons) };
-        allRequests.push({
-          send: function () { return MM.api.post('/api/show/' + encodeURIComponent(rk) + '/remove', body); },
-          name: 'the show keep'
-        });
-      } else {
-        seasons.forEach(function (s) {
-          if (s.kept) allRequests.push({ send: function () { return unprotect(s.id, s.keep); }, name: seasonName(s) });
-        });
-      }
-
-      var removeChain = before || Promise.resolve();
-      var failed = [];
-      var changed = [];
-      allRequests.forEach(function (req) {
-        removeChain = removeChain.then(req.send)
-          .catch(function (err) { (changedMeanwhile(err) ? changed : failed).push(req.name); });
-      });
-      var chain = removeChain.then(function () {
-        var missed = failed.length + changed.length;
-        if (missed) {
-          emit(changed.length || missed < allRequests.length ? 'done' : 'failed', rowDetail);
-          var said = failed.length ? ['Remove failed for: ' + failed.join(', ') + '.'] : [];
-          if (changed.length) said.push(whole ? SHOW_CHANGED : changedMessage(changed));
-          window.UIFeedback.error(state.say(said.join(' ')));
+      var read = showAsRead();
+      if (!rk) read.show = null;
+      var out = null;
+      var chain = (before || Promise.resolve()).then(function () { return dropAllKeeps(rk, read, seasons); }).then(function (o) {
+        out = o;
+        if (o.failed.length || o.changed.length) {
+          emit(o.changed.length || o.failed.length < o.sent ? 'done' : 'failed', rowDetail);
+          window.UIFeedback.error(state.say(notDropped(o, !!read.show)));
         } else {
           showKeepSaved(state, null, 'Removed the keeps on ' + (showTitle || 'the show') + '.');
         }
@@ -1005,8 +1015,260 @@
          sends only what is still kept. The focus, parked on the list, goes back
          to Remove all after a failure. */
       holdKeepWhileSaving(request, function () {
-        return failed.length || changed.length ? removeBtn : null;
+        return out.failed.length || out.changed.length ? removeBtn : null;
       }, true);
+    });
+  }
+
+  function notDropped(o, whole) {
+    var said = o.failed.length ? ['Remove failed for: ' + o.failed.join(', ') + '.'] : [];
+    if (o.changed.length) said.push(whole ? SHOW_CHANGED : changedMessage(o.changed));
+    return said.join(' ');
+  }
+
+  /* ── From a title's own page ── */
+
+  var DONE = { ok: true };
+  var CANCELLED = { cancelled: true };
+  var REFUSED = { ok: false };
+
+  function days(n) { return n === 'forever' ? n : n + ' days'; }
+
+  /* The season *id* in what the open title's page last read, or null. */
+  function onPage(id) {
+    var page = MM.title && MM.title.page;
+    var facts = page && page.facts();
+    return ((facts && facts.engine && facts.engine.seasons) || []).filter(function (s) { return String(s.id) === String(id); })[0] || null;
+  }
+
+  /* As Safari does not on a press: a question then closes back to it. */
+  function takeFocus(opener) {
+    if (opener) opener.focus({ preventScroll: true });
+  }
+
+  /* The focus after a question: back on *opener*, or on the title where that is gone. */
+  function giveBack(opener) {
+    var at = document.activeElement;
+    if (!opener || (at && at !== document.body && at !== opener)) return;
+    var to = document.documentElement.contains(opener) ? opener : byId('ttl-title');
+    if (to) to.focus({ preventScroll: true });
+  }
+
+  /* Keeps the show *rk*, its new seasons too, or, with *number*, the one season whose id *rk* is: for
+     *n* days, or 'forever'. 0 takes the keep away; of a show, every season's own goes with it, so it asks
+     first. With *n* null the person chooses, in the page's sheet. */
+  function keepShow(rk, title, n, number, opener) {
+    if (n === null || n === undefined) return MM.title.manage.keep(number, opener);
+    if (number !== null && number !== undefined) return keepOneSeason(String(rk), title, n, number);
+    var key = chainKeyFor(rk, title);
+    if (_keepChains[key]) {
+      window.UIFeedback.toast(STILL_SAVING);
+      return Promise.resolve(REFUSED);
+    }
+    takeFocus(opener);
+    var detail = { action: n ? 'show' : 'unkeep', id: '', ids: [], showRk: rk };
+    var chain = MM.api.get('/api/show/' + encodeURIComponent(rk) + '/seasons').then(function (data) {
+      var read = { show: readOf(data.show_kept), seasons: {} };
+      data.seasons.forEach(function (s) { read.seasons[s.id] = readOf(s.keep); });
+      detail.ids = idsOf(data.seasons);
+      return n ? keepWhole(rk, title, days(n), data, read, detail) : unkeepWhole(rk, title, data, read, detail, opener);
+    }).catch(function (err) {
+      var changed = changedMeanwhile(err);
+      window.UIFeedback.error(changed ? SHOW_CHANGED : failedWords('Couldn’t save keep. ', err, MM.api.messageOf(err, 'Try again.')));
+      notSaved(detail, changed);
+      return REFUSED;
+    });
+    trackKeepChain(key, chain);
+    return chain;
+  }
+
+  function keepOneSeason(id, title, n, number) {
+    var s = onPage(id);
+    var wrapper = { id: id, title: seasonName({ season_number: number }) + ' of ' + title, kept: !!(s && s.keep), keep: s && s.keep };
+    return (n ? keep(wrapper, days(n)) : removeKeep(wrapper, null, { undo: true })).then(function (ok) { return ok ? DONE : REFUSED; });
+  }
+
+  function keepWhole(rk, title, duration, data, read, detail) {
+    /* A season's own keep that lasts longer is not cut short. */
+    var seasons = data.seasons.filter(function (s) {
+      return !s.keep || (data.show_kept && isOfShow(s.keep, data.show_kept)) || !lastsLonger(s.keep, duration);
+    });
+    if (!seasons.length) {
+      window.UIFeedback.toast('Every season has a longer keep of its own.');
+      return REFUSED;
+    }
+    detail.ids.forEach(retireToast);
+    emit('busy', detail);
+    return MM.api.post('/api/show/' + encodeURIComponent(rk) + '/keep', { duration: duration, season_ids: idsOf(seasons), read: read }).then(function (got) {
+      emit('done', detail);
+      if (got.deletion_running && got.message) tellKeep(detail.ids, got.message, { duration: 8000 });
+      else tellKeep(detail.ids, keptMessage(title, duration), { variant: 'success' });
+      return DONE;
+    });
+  }
+
+  function unkeepWhole(rk, title, data, read, detail, opener) {
+    var kept = data.seasons.filter(function (s) { return s.kept; });
+    if (!data.show_kept && !kept.length) return DONE;
+    return window.UIFeedback.confirm({
+      title: 'Stop keeping ' + title + '?',
+      body: (kept.length ? (seasonNames(kept.map(function (s) { return s.season_number; })) || 'Its seasons') + (kept.length > 1 ? ' lose their own keeps' : ' loses its own keep') + ' too. ' : '') +
+        'Every season can then be evicted when its disk needs the room.',
+      confirmLabel: 'Stop keeping',
+      confirmVariant: 'danger'
+    }).then(function (ok) {
+      if (!ok) {
+        giveBack(opener);
+        return CANCELLED;
+      }
+      detail.ids.forEach(retireToast);
+      emit('busy', detail);
+      return dropAllKeeps(rk, read, data.seasons).then(function (o) {
+        var missed = o.failed.length + o.changed.length;
+        emit(!missed || o.changed.length || missed < o.sent ? 'done' : 'failed', detail);
+        if (missed) window.UIFeedback.error(notDropped(o, !!read.show));
+        else tellKeep(detail.ids, 'Removed the keeps on ' + title + '.');
+        return missed ? REFUSED : DONE;
+      });
+    });
+  }
+
+  /* "Season 1", "Season 1 and Season 3", "Specials and Seasons 1 to 4, 7 and 9": every one is named, in
+     words short enough for a question about sixty. */
+  function seasonNames(numbers) {
+    var all = numbers.filter(function (n) { return typeof n === 'number'; }).sort(function (a, b) { return a - b; });
+    var told = all.filter(function (n) { return n > 0; });
+    var runs = [];
+    told.forEach(function (n) {
+      var last = runs[runs.length - 1];
+      if (last && n === last[1] + 1) last[1] = n;
+      else runs.push([n, n]);
+    });
+    var names = told.length < 3 ? told.map(function (n) { return 'Season ' + n; })
+      : ['Seasons ' + listNames(runs.map(function (r) { return r[0] === r[1] ? String(r[0]) : r[0] + ' to ' + r[1]; }))];
+    return listNames((all[0] === 0 ? ['Specials'] : []).concat(names)) || '';
+  }
+
+  /* "350 MB", "2.6 GB", "124 GB", as the server writes a size; *about*: "26 GB", where it is only about so much. */
+  function sizeOf(bytes, about) {
+    var units = ['MB', 'GB', 'TB'];
+    var n = bytes / 1048576;
+    while (n >= 1023.5 && units.length > 1) {
+      n /= 1024;
+      units.shift();
+    }
+    var whole = n >= 100 || units[0] === 'MB' || (about && units[0] === 'GB');
+    return (whole ? Math.round(n) : n.toFixed(1).replace('.0', '')) + ' ' + units[0];
+  }
+
+  /* What a delete is asked about with: *bytes* is what the library last saw, so it is said as about so
+     much; *stays*: the numbers of the seasons still to come, which it leaves. */
+  function goesBody(bytes, many, stays) {
+    return (many ? 'They go' : 'It goes') + ' for everyone' + (bytes ? ', and about ' + sizeOf(bytes, true) + ' comes free' : '') + '. ' +
+      (stays && stays.length ? seasonNames(stays) + (stays.length > 1 ? ' are still on their way and stay. ' : ' is still on its way and stays. ') : '') + 'This can’t be undone.';
+  }
+
+  /* Deletes *seasons* ({id, number}) of the show *showRk*, after one question that names them all, by one
+     request: the password and "it is playing" are asked for the whole. What is sent are the ids the
+     question was asked for, and nothing where the page has read since that one of them is kept or is
+     no longer the season named. *all* is given where they are all there is of the show here: the
+     numbers of its seasons still on their way, which stay. With none, the show is meant, not its seasons,
+     and none that comes later is fetched. */
+  function deleteSeasons(showRk, title, seasons, opener, all, working) {
+    var whole = !!all && !all.length;
+    var ids = seasons.map(function (s) { return String(s.id); });
+    var names = seasonNames(seasons.map(function (s) { return s.number; }));
+    if (!ids.length) return Promise.resolve(CANCELLED);
+    if (_keepChains[chainKeyFor(showRk, title)] || ids.some(function (id) { return _busy[id]; })) {
+      window.UIFeedback.toast(STILL_SAVING);
+      return Promise.resolve(REFUSED);
+    }
+    var onIt = seasons.map(function (s) { return onPage(s.id); });
+    if (onIt.indexOf(null) !== -1) {
+      window.UIFeedback.toast('This title is still being read. Try again in a moment.');
+      return Promise.resolve(REFUSED);
+    }
+    var detail = { action: 'delete', id: ids[0], ids: ids, showRk: showRk };
+    function done(out) {
+      ids.forEach(function (id) { delete _busy[id]; });
+      giveBack(opener);
+      return out;
+    }
+    function changed(why) {
+      window.UIFeedback.error(why);
+      emit('done', Object.assign({}, detail, { action: 'changed' }));
+      return done(REFUSED);
+    }
+    takeFocus(opener);
+    ids.forEach(function (id) { _busy[id] = 'delete'; });
+    /* *items*: the seasons as they are shown in this question. */
+    function ask(items, again) {
+      return window.UIFeedback.confirm({
+        title: 'Delete ' + names + ' of ' + title + '?',
+        body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1, all),
+        confirmLabel: 'Delete',
+        confirmVariant: 'danger'
+      }).then(function (ok) {
+        if (!ok) return done(CANCELLED);
+        if (!stillAsNamed(seasons)) return changed(title + ' changed while this was open, so nothing was deleted.');
+        ids.forEach(retireToast);
+        emit('busy', detail);
+        if (working) working(true);
+        return postDelete(ids[0], ids.slice(1), items, whole).then(function (data) {
+          emit('done', detail);
+          core.sayDeleted(names + ' of ' + title, data);
+          return done(DONE);
+        }, function (err) {
+          if (backedOut(err)) {
+            emit('failed', detail);
+            return done(CANCELLED);
+          }
+          if (err.error !== 'plan_changed') return failed(err);
+          return readAgain(items, showRk).then(function (now) {
+            if (!now) return changed(CHANGED_SINCE + ' Look at ' + title + ' again.');
+            emit('done', Object.assign({}, detail, { action: 'changed' }));
+            if (working) working(false);
+            return ask(now, true);
+          });
+        });
+      });
+    }
+    function failed(err) {
+      var unknown = err.error === 'network_error' || (err.status >= 500 && !(err.data && err.data.message));
+      if (unknown) window.UIFeedback.error('mediaman didn’t answer, so ' + names + ' may or may not be gone. Look at what is here before you try again.');
+      // Of several, the server's words name the season they are about.
+      else core.sayNotDeleted(ids.length > 1 ? title : names + ' of ' + title, err, ids.length);
+      /* Some of it may be gone: the title is read again. */
+      emit('done', detail);
+      return done(err.error === 'already_deleted' && ids.length === 1 ? DONE : REFUSED);
+    }
+    return ask(seasons.map(function (s, i) { return { id: String(s.id), number: s.number, bytes: onIt[i].bytes || 0 }; }), false);
+  }
+
+  var CHANGED_SINCE = 'The library has changed since you were asked, so nothing was deleted.';
+
+  /* The *items* ({id, number, bytes}) as the library has them now; null where one of them is gone, is
+     kept, is another season, or cannot be read. */
+  function readAgain(items, showRk) {
+    return MM.api.get(showRk ? '/api/show/' + encodeURIComponent(showRk) + '/seasons'
+      : '/api/watch/admin/title/movie-' + encodeURIComponent(items[0].id)).then(function (data) {
+      if (!showRk) return data.actions.delete ? [{ id: items[0].id, number: null, bytes: data.size_bytes }] : null;
+      var now = items.map(function (i) {
+        var s = data.seasons.filter(function (x) { return String(x.id) === i.id; })[0];
+        return s && !s.kept && s.season_number === i.number ? { id: i.id, number: i.number, bytes: s.file_size_bytes } : null;
+      });
+      return data.show_kept || now.indexOf(null) !== -1 ? null : now;
+    }).catch(function () { return null; });
+  }
+
+  function stillAsNamed(seasons) {
+    var page = MM.title && MM.title.page;
+    var facts = page && page.facts();
+    if (!page) return true;
+    if (!facts || !facts.engine || (facts.keep && facts.keep.state !== 'none')) return false;
+    return seasons.every(function (s) {
+      var is = onPage(s.id);
+      return !!is && is.number === s.number && !is.keep;
     });
   }
 
@@ -1030,12 +1292,24 @@
     return !!err && (err.error === 'reauth_cancelled' || err.error === 'delete_declined');
   }
 
-  /* POSTs the delete of one item, after the person has confirmed it. A few deletes in a day ask for
-     the password again, and a title that plays now is deleted only after a second yes. Rejects with
-     reauth_cancelled or delete_declined (see backedOut) when either is turned down. */
-  function postDelete(mediaId) {
+  /* POSTs the delete of one item, and with it of the *others*, seasons of the same show, after the person
+     has confirmed it. A few deletes in a day ask for the password again, and a title that plays now is
+     deleted only after a second yes. Rejects with reauth_cancelled or delete_declined (see backedOut)
+     when either is turned down. *items* ({id, number, bytes}, number null for a film) are what the
+     person was shown as they were asked: with them the server deletes nothing that is no longer
+     that, and refuses with plan_changed. *whole*: of the show nothing more is wanted after. */
+  function postDelete(mediaId, others, items, whole) {
     var url = '/api/media/' + encodeURIComponent(mediaId) + '/delete';
-    function send(body) {
+    var what = {};
+    if (others && others.length) what.seasons = others;
+    if (whole) what.whole_show = true;
+    if (items) {
+      what.shown = {};
+      items.forEach(function (i) { what.shown[i.id] = { season: i.number, bytes: i.bytes }; });
+    }
+    function send(more) {
+      var body = Object.assign({}, what, more);
+      if (!Object.keys(body).length) body = undefined;
       return MM.reauth.run(function () { return MM.api.post(url, body); }, DELETE_PASSWORD);
     }
     return send().catch(function (err) {
@@ -1052,8 +1326,10 @@
     });
   }
 
-  /* opts: {kind: 'movie'|'season', size, showRk, started}, started being called once the
-     person has confirmed. Resolves true once the item is gone. */
+  /* opts: {kind: 'movie'|'season', size, showRk, started, body, number, bytes}, started being called
+     once the person has confirmed, and body the question's words in place of kind's and size's. With
+     bytes, the size they are shown, and number, a season's, it is deleted only while it still is
+     that; else they are asked anew. Resolves true once the item is gone. */
   function confirmDelete(mediaId, title, opts) {
     opts = opts || {};
     var id = mediaId == null ? '' : String(mediaId);
@@ -1063,32 +1339,43 @@
       return Promise.resolve(false);
     }
     var detail = { action: 'delete', id: id, showRk: opts.showRk || '' };
-    return window.UIFeedback.confirm({
-      title: 'Delete ' + (title || 'this item') + '?',
-      body: deleteBody(opts),
-      confirmLabel: 'Delete',
-      confirmVariant: 'danger'
-    }).then(function (ok) {
-      if (!ok || _busy[id]) return false;
-      if (opts.started) opts.started();
-      _busy[id] = 'delete';
-      retireToast(id);
-      emit('busy', detail);
-      return postDelete(id)
-        .then(function (data) {
+    function ask(items, body) {
+      return window.UIFeedback.confirm({
+        title: 'Delete ' + (title || 'this item') + '?',
+        body: body,
+        confirmLabel: 'Delete',
+        confirmVariant: 'danger'
+      }).then(function (ok) {
+        if (!ok || _busy[id]) return false;
+        if (opts.started) opts.started();
+        _busy[id] = 'delete';
+        retireToast(id);
+        emit('busy', detail);
+        return postDelete(id, null, items).then(function (data) {
           delete _busy[id];
           emit('done', detail);
           core.sayDeleted(title || 'the item', data);
           return true;
         }, function (err) {
           delete _busy[id];
-          var gone = !!err && (err.error === 'already_deleted' || err.error === 'not_in_library');
+          var code = err && err.error;
+          var gone = code === 'already_deleted' || code === 'not_in_library';
           if (gone) emit('done', detail);
-          else notSaved(detail, !!err && err.error === 'kept');
+          else notSaved(detail, ['plan_changed', 'kept', 'delete_unconfirmed'].indexOf(code) !== -1);
+          if (code === 'plan_changed') {
+            return readAgain(items, opts.showRk).then(function (now) {
+              if (now) return ask(now, CHANGED_SINCE + ' ' + goesBody(now[0].bytes));
+              window.UIFeedback.error(CHANGED_SINCE + ' Look at ' + (title || 'the item') + ' again.');
+              return false;
+            });
+          }
           if (!backedOut(err)) core.sayNotDeleted(title || 'the item', err);
           return gone;
         });
-    });
+      });
+    }
+    return ask(typeof opts.bytes === 'number' ? [{ id: id, number: typeof opts.number === 'number' ? opts.number : null, bytes: opts.bytes }] : null,
+      opts.body || deleteBody(opts));
   }
 
   /* The per-season Delete list for a grouped show. Nothing is deleted from
@@ -1096,6 +1383,7 @@
   function pickSeasonDelete(showRk, showTitle, seasons) {
     if (!_seasonDeleteModal) buildSeasonDeleteDialog();
     byId('season-delete-title').textContent = 'Delete from ' + (showTitle || 'show');
+    core.clearErrors();
     openHolding(_seasonDeleteModal);
     loadSeasonDeletes(showRk, showTitle, seasons);
   }
@@ -1147,7 +1435,7 @@
         del.addEventListener('click', function () {
           del.focus(); // Safari does not focus a button that is clicked, so a cancel would lose the place
           confirmDelete(String(s.id), title + ' — ' + name.textContent,
-            { kind: 'season', size: s.file_size, showRk: showRk, started: function () { _seasonDeleteModal.close(); } });
+            { kind: 'season', size: s.file_size, number: s.season_number, bytes: s.file_size_bytes, showRk: showRk, started: function () { _seasonDeleteModal.close(); } });
         });
         row.appendChild(del);
       }
@@ -1162,6 +1450,10 @@
     postDelete: postDelete,
     backedOut: backedOut,
     pickSeasonDelete: pickSeasonDelete,
+    keepShow: keepShow,
+    deleteSeasons: deleteSeasons,
+    goesBody: goesBody,
+    sizeOf: sizeOf,
     retireToast: retireToast
   };
 })();

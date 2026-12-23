@@ -78,6 +78,10 @@ UNWANTED = "no longer wanted"
 #: The same of a download a person dropped with nothing fetched in its place; also why a release
 #: so dropped is blocklisted, until a person wants the title again.
 STOPPED = "stopped by request"
+#: The same of a copy that waited for room, as another came in place of the file it was for.
+ANOTHER_COPY = "another copy took its place"
+#: The reason of a ``FAILED`` event of a copy that waited for room as long as one does.
+NO_ROOM_CAME = "no room for it came in time"
 #: The same of a download deleted by hand in the download client.
 DELETED_BY_HAND = "the download was deleted in the download client"
 #: The problem ``health`` names while the whole download client is paused.
@@ -193,6 +197,8 @@ class Title:
     #: Of a movie, the day it can be had at home (the cinema date when no other is known);
     #: None when unknown, and of a show.
     release_date: date | None = None
+    #: The Plex library it is in; None when that is not known.
+    library_id: str | None = None
 
 
 class TitleStatus(StrEnum):
@@ -297,6 +303,8 @@ class KeptCopy:
     #: It is a release that was only found, and not downloaded for want of room: titles go to make
     #: room for it once a person says that it is this one's.
     found: bool = False
+    #: Using it also stops a copy a person picked, downloaded and waiting only for who watches.
+    stops_pick: bool = False
 
 
 @dataclass(frozen=True)
@@ -345,6 +353,10 @@ class QueueItem:
     gave_up: bool = False
     #: Shown as importing, but it is the download client that still repairs or unpacks it.
     finishing: bool = False
+    #: Shown as importing, but it waits, as for someone to stop watching what it replaces.
+    waits: bool = False
+    #: A copy a person chose that is not fetched yet: it is once there is room for it.
+    unfetched: bool = False
     #: Of a kept download, what a person has to say of it; None where it is no other title that it
     #: may be. While searching, the first such of what is searched for.
     kept: KeptCopy | None = None
@@ -352,7 +364,7 @@ class QueueItem:
     @property
     def stoppable(self) -> bool:
         """Whether it can still be stopped: only once it is being imported it cannot."""
-        return self.status is not QueueStatus.IMPORTING or self.finishing
+        return self.status is not QueueStatus.IMPORTING or self.finishing or self.waits
 
     @property
     def progress(self) -> int:
@@ -500,6 +512,8 @@ class RejectionKind(StrEnum):
     OVERRIDE = "override"
     #: The quality profile does not take it: its quality, size, language or age.
     PROFILE = "profile"
+    #: There is no room for it now.
+    ROOM = "room"
 
 
 @dataclass(frozen=True)
@@ -529,12 +543,14 @@ class Release:
     season_pack: bool = False
     rejections: tuple[Rejection, ...] = ()
 
-    def takeable(self, *, replace_existing: bool = False) -> bool:
+    def takeable(self, *, replace_existing: bool = False, waits: bool = False) -> bool:
         """Whether ``grab`` takes it: with no rejection, or with ``replace_existing`` and
-        rejections only about the file already there."""
-        return all(
-            replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in self.rejections
-        )
+        rejections only about the file already there; with *waits*, want of room is none."""
+        passes = {
+            *([RejectionKind.EXISTING_FILE] if replace_existing else []),
+            *([RejectionKind.ROOM] if waits else []),
+        }
+        return all(r.kind in passes for r in self.rejections)
 
 
 @dataclass(frozen=True)
@@ -548,6 +564,11 @@ class MediaFile:
     #: The release it was imported from; empty where that is not known, as of a file taken
     #: over from before the engine.
     release_name: str = ""
+    #: The engine downloaded it, so ``imported_at`` is the day it arrived and not the day it was
+    #: taken over.
+    grabbed: bool = False
+    #: The indexer it was downloaded from; "" when it was not, or the indexer is gone.
+    indexer: str = ""
 
 
 @dataclass(frozen=True)
@@ -563,6 +584,8 @@ class EpisodeState:
     has_file: bool
     #: Of the file; "" without one.
     quality: str = ""
+    #: Aired, with no file, and waiting for a person's check of its number: nothing searches for it.
+    held: bool = False
 
 
 @dataclass(frozen=True)
@@ -777,8 +800,11 @@ class Engine(Protocol):
         replace_existing: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        waits: bool = False,
     ) -> str:
-        """Fetch *release* and return the download's ref.
+        """Fetch *release* and return the download's ref. With *waits*, one that only want of
+        room keeps out is taken too: room is made for it by the usual rules, or is waited for, and
+        it is listed as held for room and fetched under that ref once there is some.
 
         Pass ``replace_existing=True`` when the title or season already has files, an upgrade
         release with no rejection included: without it the download lands nothing.

@@ -42,14 +42,42 @@ const scenarios = {
     return {
       spent: notes('', ['indexer_used_up', 'indexer_limited'], true),
       causes: Object.fromEntries(['no_nzbget', 'nzbget_off', 'nzbget_down', 'nzbget_address', 'nzbget_login', 'nzbget_never',
-        'nzbget_password_unreadable', 'nzbget_no_history', 'nzbget_paused', 'nzbget_news_server', 'not_started', 'no_indexer',
-        'indexers_off', 'indexer_key', 'no_folders', 'category_missing', 'folder_missing', 'folder_slow', 'folder_unseen',
+        'nzbget_password_unreadable', 'nzbget_no_history', 'nzbget_paused', 'nzbget_news_server', 'nzbget_no_news', 'not_started', 'no_indexer',
+        'indexers_off', 'indexer_key', 'no_folders', 'category_missing', 'library_away', 'folder_missing', 'folder_slow', 'folder_unseen',
         'not_writable'].map((code) => [code, notes('', [code], true)[0]])),
       several: notes('client', ['nzbget_login', 'indexers_off', 'folder_missing'], true),
       viewer: notes('', ['indexers_off'], false),
       none: notes('', [], true),
       lost: notes('unreached', ['indexers_off'], true),
       engine: notes('engine', [], true),
+    };
+  },
+  // One whose title plays, so that Play stands where the list says its state.
+  playsAndWaits: () => [false, true].map((making) => D.say({ ...find('admin', 'movie-513'), making, copy: 'another', play: '/play', room: {} }).sub),
+  // What a yes to a copy in doubt ends.
+  yesEnds: () => [[[], false], [[1], false], [[], true], [[1], true]].map(([replaces, stopsPick]) => D.why(
+    { title: 'Example', group: 'needs', stuck: 'doubt', kept: { why: 'x', videos: 1, replaces, stops_pick: stopsPick } })),
+  filing: () => {
+    const moving = { ...find('admin', 'movie-512'), minutes: null };
+    return {
+      say: D.say(moving, 'filing'), pill: D.pill(moving, 'filing', { percent: true }),
+      notes: D.notes('filing', ['folder_missing', 'library_away'], true, NOW).map((n) => [n.title, n.line]),
+      viewer: D.notes('filing', [], false, NOW).map((n) => [n.title, n.line]),
+    };
+  },
+  failedCopy: () => {
+    const item = { ...find('admin', 'movie-503'), state: 'searching', told: 'failed', looking: false, group: 'looking' };
+    return { say: D.say(item), facts: D.facts(item) };
+  },
+  grouped: () => {
+    const of = (stops, admin) => D.notes('', stops, admin, NOW).map((n) => [n.title, n.line, n.tone]);
+    return {
+      same: of(['no_folders', 'category_missing'], true),
+      mixed: of(['indexers_off', 'folder_missing'], true),
+      unset: of(['no_indexer'], true),
+      viewer: of(['find'], false),
+      outages: Object.fromEntries(['client', 'paused', 'news_server', 'engine', 'starting', 'unreached']
+        .map((code) => [code, D.outage(code, true, NOW).tone])),
     };
   },
   made: () => {
@@ -77,13 +105,32 @@ const scenarios = {
       long: D.say({ ...find('admin', 'movie-512'), minutes: 1285 }).when,
       short: D.say({ ...find('admin', 'movie-512'), minutes: 0 }).when,
       noTime: D.say({ ...find('admin', 'movie-512'), minutes: null, percent: null }),
-      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away'].map((told) => [told, D.facts({ ...searching, told })])),
+      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away', 'unheard'].map((told) => [told, D.facts({ ...searching, told })])),
+      turn: (() => {
+        const item = { ...searching, looking: false, told: 'turn', group: 'way' };
+        return { say: D.say(item), facts: D.facts(item), viewers: D.facts({ ...item, can: [] }) };
+      })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
       maybeAnother: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'maybe_another', next_look: null })),
       unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
       triedInDoubt: { ...D.say({ ...tried, told: 'maybe_another' }), facts: D.facts({ ...tried, told: 'maybe_another' }) },
       plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
+      room: (() => {
+        const stuck = (room) => D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, gone: [], ...room } });
+        const making = (room) => { const s = D.say({ ...find('admin', 'movie-513'), making: !room.waits, room: { need: 10, togo: 10, share: 0, ...room } }); return [s.when, s.sub]; };
+        const kept = { title: 'Hollow Summer', why: 'was kept meanwhile' };
+        return {
+          kept: stuck({ said: 'stayed', kept_back: [kept], rest: true }),
+          all: stuck({ said: 'stayed', kept_back: [kept, { title: 'Marble Parade', why: 'is playing' }], rest: false }),
+          grown: stuck({ said: 'stayed', kept_back: [], rest: true }),
+          client: stuck({ said: 'client' }), late: stuck({ said: 'late' }),
+          names: making({ titles: ['Hollow Summer', 'The Lantern Year', 'Marble Parade'] }),
+          many: making({ titles: ['A', 'B', 'C', 'D', 'E', 'F'] }),
+          plex: making({ titles: ['A'], waits: 'plex' }), disk: making({ titles: ['A'], waits: 'disk' }),
+          done: making({ titles: [], togo: null, share: 100 }),
+        };
+      })(),
       nothing: D.pill(null),
       held: (() => {
         const item = { ...find('admin', 'movie-501'), percent: 38, size: { done: 1610612736, total: 4294967296 } };

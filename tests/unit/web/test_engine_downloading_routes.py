@@ -15,12 +15,12 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from mediaman.domain.engine import config_store, health_check, read_cache, state
+from mediaman.domain.engine import config_store, health_check, news_server, read_cache, state
 from mediaman.domain.engine.clients import checks, nzbget_setup
 from mediaman.domain.engine.indexers import search
 from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import engine_downloading
@@ -355,7 +355,7 @@ def test_a_library_folder_that_is_gone_or_may_not_be_deleted_from_is_told(
     (folders / "films").rmdir()
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(folders / "downloads"))
     body = _read(api)
-    assert _libraries(body)["movie"]["state"] == "folder_missing"
+    assert _libraries(body)["movie"]["state"] == "library_away"
     refused = next(p for p in body["problems"] if p["code"] == "may_not_delete")
     assert refused["kinds"] == ["movie", "tv"]
 
@@ -643,6 +643,18 @@ def test_one_indexer_that_hangs_does_not_hold_the_others(
     assert status["last_failure_reason"] == "timeout"
 
 
+def test_checking_nzbget_again_looks_at_its_news_server_afresh(api, working, conn):
+    news_server.stalled(conn, now=NOW)
+    assert "nzbget_news_server" in _codes(_read(api))
+
+    body = _check(api, what="nzbget")
+
+    # Nothing is proven yet: not the all-green state until an article has got through.
+    assert _codes(body) == ["nzbget_news_unproven"] and body["state"] != "ready"
+    news_server.got_through(conn, now=NOW)
+    assert _codes(_read(api)) == []
+
+
 def test_many_indexers_cost_one_try_of_the_limit(api, working, conn, secret_key):
     for n in range(11):
         _indexer(conn, secret_key, f"n{n}.example")
@@ -886,3 +898,23 @@ def test_switching_nzbget_needs_a_recent_password_check_and_a_client_that_is_the
     assert unproven.post(f"/api/engine/clients/{other}/use").status_code == 403
     assert api.post("/api/engine/clients/999/use").status_code == 404
     assert _enabled(conn) == [working["client"]]
+
+
+def test_a_library_whose_disk_is_away_is_told_though_its_empty_folder_is_still_there(
+    api, working, conn, folders, monkeypatch
+):
+    films = folders / "films"
+    (films / "Harbour Lights (2019)").mkdir()
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, '1')",
+            (f"library_seen:{films}",),
+        )
+    (films / "Harbour Lights (2019)").rmdir()
+    monkeypatch.setattr(presence, "SILENT_S", 0)
+
+    (told,) = [p for p in _read(api)["problems"] if p["code"] == "folder_missing"]
+
+    assert (told["what"], told["level"], told["path"]) == ("away", "stop", str(films))
+    assert told["kinds"] == ["movie"]
+    assert told["text"] == presence.why_away(conn, str(films))

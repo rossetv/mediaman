@@ -397,9 +397,7 @@ def test_with_scripts_on_the_backdrop_waits_to_be_known_for_a_wide_picture() -> 
 def test_not_set_up_links_to_plex_setup_for_admins_only() -> None:
     admin = _watch(watch_error="not_set_up", is_admin=True)
     viewer = _watch(watch_error="not_set_up", is_admin=False)
-    assert (
-        "Plex isn’t set up yet." in admin and 'href="/setup/plex?single=1&amp;back=watch"' in admin
-    )
+    assert "Plex isn’t set up yet." in admin and 'href="/setup/plex"' in admin
     assert "Plex isn’t set up yet." in viewer and "/setup" not in viewer
 
 
@@ -1185,13 +1183,20 @@ def test_an_evicted_card_writes_no_style_the_page_s_policy_would_refuse() -> Non
 @pytest.mark.parametrize(
     ("state", "pct", "said"),
     [
-        ("waiting_for_space", None, "Waiting for space"),
+        ("waiting_for_space", None, "Making room"),
         ("needs_attention", None, "Needs attention"),
         ("searching", None, "Looking for a copy"),
-        ("downloading", 100, "Importing"),
+        ("downloading", 100, "Nearly there"),
     ],
 )
 def test_a_card_the_server_draws_words_a_download_as_the_script_s_does(state, pct, said) -> None:
     badge = _grid(_evicted(state, pct)).split("watch-badge--state", 1)[1].split("</span>", 1)[0]
 
     assert badge.endswith(f"</svg>{said}")
+
+
+def test_a_card_the_server_draws_says_that_a_download_stands_still() -> None:
+    held = {**_evicted("downloading", 34), "download_says": {"text": "On hold", "icon": "i-clock"}}
+    badge = _grid(held).split("watch-badge--state", 1)[1].split("</span>", 1)[0]
+
+    assert badge.endswith("</svg>34% · On hold")

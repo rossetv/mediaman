@@ -199,7 +199,10 @@ CELLS = [
 @pytest.fixture
 def engine(fake, client, conn, tmp_path, monkeypatch) -> LiveEngine:  # noqa: F811
     runner = SimpleNamespace(
-        problems=list, press=lambda *a, **k: 1, retry_later=lambda *a, **k: None
+        problems=list,
+        press=lambda *a, **k: 1,
+        retry_later=lambda *a, **k: None,
+        waited_for=frozenset,
     )
     parts = RuntimeParts(
         mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]

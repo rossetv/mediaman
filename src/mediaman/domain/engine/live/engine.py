@@ -28,9 +28,12 @@ from mediaman.domain.engine.api import (
     EVENTS_KEPT,
     MAYBE_ANOTHER,
     NO_ROOM,
+    STOPPED,
     UNNAMED_PACKS,
+    UNWANTED,
     EngineUnavailable,
     EpisodeRef,
+    GrabRefused,
     QueueItem,
     QueueStatus,
     TitleKey,
@@ -40,6 +43,7 @@ from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.grab.grabber import LacksRoom
 from mediaman.domain.engine.importing.run import KEPT_SQL, USED, disk_is_away, is_not_placed
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import presence, store
@@ -55,7 +59,13 @@ from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_titl
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
-from mediaman.domain.engine.state import GRAB_STATES, LET_GO_SQL, TRIED_ANOTHER, own_transaction
+from mediaman.domain.engine.state import (
+    GRAB_STATES,
+    IMPORT_WAITS_SQL,
+    LET_GO_SQL,
+    TRIED_ANOTHER,
+    own_transaction,
+)
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 if TYPE_CHECKING:
@@ -191,7 +201,16 @@ class LiveEngine:
         )
         if not wanted:
             # Else asking for it again would take up the old search, counted from before.
-            _close_waiting(conn, unit_for(conn, key), seasons, now)
+            unit = unit_for(conn, key)
+            _close_waiting(conn, unit, seasons, now)
+
+            def of_seasons(wish: wishes.Wish) -> bool:
+                assert wish.chosen is not None
+                return (
+                    seasons is None or {e.season for e in wish.chosen.release.episodes} <= seasons
+                )
+
+            wishes.end_for(conn, unit, now, UNWANTED, of_seasons)
 
     def unfollow(self, key: TitleKey) -> None:
         actions.unfollow(self._conn(), self._parts.mode, key)
@@ -242,6 +261,14 @@ class LiveEngine:
             copies=copies,
             for_season=for_season,
         )
+        if not wanted:
+
+            def of_these(wish: wishes.Wish) -> bool:
+                assert wish.chosen is not None
+                return episodes.issuperset(wish.chosen.release.episodes)
+
+            conn = self._conn()
+            wishes.end_for(conn, unit_for(conn, key), self._clock(), UNWANTED, of_these)
 
     def ids_of(self, key: TitleKey) -> api.TitleIds:
         return reads.ids_of(self._conn(), key)
@@ -259,7 +286,38 @@ class LiveEngine:
         rows = conn.execute(
             f"SELECT g.* FROM engine_grabs g WHERE {reads.LIVE_SQL} ORDER BY g.id", _ACTIVE
         ).fetchall()
-        return (*self._downloads(conn, rows, jobs, speeds), *self._searching(conn))
+        return (
+            *self._downloads(conn, rows, jobs, speeds),
+            *self._unfetched(conn),
+            *self._searching(conn),
+        )
+
+    def _unfetched(self, conn: sqlite3.Connection) -> list[QueueItem]:
+        """The copies people chose that wait for room, each held for that as a download is."""
+        items = []
+        for wish in wishes.chosen(conn, self._clock()):
+            assert wish.chosen is not None
+            release = wish.chosen.release
+            items.append(
+                QueueItem(
+                    ref=wish.ref,
+                    key=wish.key,
+                    title=wish.title,
+                    status=QueueStatus.NEEDS_ATTENTION,
+                    episodes=release.episodes,
+                    episode_titles=wish.chosen.episode_titles,
+                    release_name=release.name,
+                    quality=release.quality,
+                    size_bytes=wish.size,
+                    remaining_bytes=wish.size,
+                    added_at=parse_iso_utc(wish.chosen.since),
+                    replaces_existing=True,
+                    asked=True,
+                    attention=NO_ROOM,
+                    unfetched=True,
+                )
+            )
+        return items
 
     def kept_downloads(self) -> tuple[QueueItem, ...]:
         conn = self._conn()
@@ -345,12 +403,12 @@ class LiveEngine:
         # A second client saved is nothing wrong, only something Settings can tidy.
         on = self._parts.mode == "on"
         away = presence.disconnected(conn) if on else []
-        # One folder is told of once: that its disk is away says more than that it is missing.
-        shown = [p for p in found.problems if not (p.code == "folder_missing" and p.path in away)]
-        lines = [p.text for p in shown if p.code != "nzbget_second"]
+        lines = [p.text for p in found.problems if p.code != "nzbget_second"]
         if on:
-            lines += [presence.why_away(conn, folder) for folder in away]
-            told = {*away, *(p.path for p in shown if p.code == "not_writable")}
+            # A library's folder is told of among the problems; here are the others.
+            said = {p.path for p in found.problems if p.code == "library_away"}
+            lines += [presence.why_away(conn, folder) for folder in away if folder not in said]
+            told = {*away, *(p.path for p in found.problems if p.code == "not_writable")}
             lines += [
                 presence.UNMARKED.format(folder=folder)
                 for folder in presence.unmarked(conn)
@@ -431,16 +489,26 @@ class LiveEngine:
         replace_existing: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        waits: bool = False,
     ) -> str:
         _require_on(self._parts.mode)
         grabber = self._parts.grabber
         if grabber is None:
             raise EngineUnavailable("no download client is set up")
         verdict, ctx = self._parts.runner.verdict_for(release, replace_existing=replace_existing)
-        return grabber.grab(
-            verdict, ctx, origin="press", replace_existing=replace_existing, pressed=pressed,
-            picked=picked,
-        )  # fmt: skip
+        conn, now = self._conn(), self._clock()
+        try:
+            ref = grabber.grab(
+                verdict, ctx, origin="press", replace_existing=replace_existing, pressed=pressed,
+                picked=picked,
+            )  # fmt: skip
+        except LacksRoom:
+            if not waits:
+                raise
+            return wishes.keep(conn, ctx.unit, verdict.candidate, now, picked=picked)
+        # Another copy that waits for room to take the place of the same file does so no more.
+        wishes.tidy(conn, now)
+        return ref
 
     # --- Downloads ----------------------------------------------------------------
 
@@ -471,6 +539,9 @@ class LiveEngine:
         )
 
     def cancel(self, ref: str) -> None:
+        _require_on(self._parts.mode)
+        if wishes.end(self._conn(), ref, self._clock(), "cancelled by request"):
+            return
         actions.cancel(
             self._conn(),
             self._parts.mode,
@@ -510,6 +581,13 @@ class LiveEngine:
         )
 
     def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
+        _require_on(self._parts.mode)
+        conn, now = self._conn(), self._clock()
+        if any(wish.ref == ref for wish in wishes.chosen(conn, now)):
+            if fetch_next:
+                raise GrabRefused("nothing of it is fetched yet: it waits for room")
+            wishes.end(conn, ref, now, STOPPED)
+            return None
         # The download client may be slow, so the old job is removed by the search that fetches
         # the next one, before it does. Were this process to stop first, the watcher removes it.
         removals: list[actions.Removal] = []
@@ -664,6 +742,9 @@ class LiveEngine:
                 ref = EpisodeRef(r["season_number"], r["episode_number"])
                 episodes[r["grab_id"]].append((ref, r["title"] or ""))
         titles = _titles(conn, {(g["kind"], g["title_id"]) for g in grabs})
+        waits = {
+            r[0] for r in conn.execute(f"SELECT g.id FROM engine_grabs g WHERE {IMPORT_WAITS_SQL}")
+        }
         items = []
         for g in grabs:
             found = titles.get((g["kind"], g["title_id"]))
@@ -681,6 +762,7 @@ class LiveEngine:
                     title=name,
                     status=status,
                     finishing=status is QueueStatus.IMPORTING and bool(job and job.finishing),
+                    waits=g["id"] in waits,
                     episodes=tuple(e for e, _ in held),
                     episode_titles=tuple(t for _, t in held),
                     release_name=g["release_title"],
@@ -724,7 +806,7 @@ class LiveEngine:
         if not missing:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
-        progresses = _progress(conn, list(missing))
+        progresses = _progress(conn, list(missing), self._parts.runner.waited_for())
         doubted = _in_doubt(conn)
         found_only = _in_question(conn, now)
         records = planner.attempts(conn)
@@ -761,7 +843,9 @@ class LiveEngine:
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
-                    looking=progress.looking,
+                    size_bytes=wishes.size_found(conn, unit) if progress.no_space else 0,
+                    # That a person waits for another copy outlasts a restart in the grab.
+                    looking=progress.looking or unit in another,
                     outcome="another"
                     if unit in another
                     else progress.outcome or ("failed" if failed else ""),
@@ -815,8 +899,8 @@ def _in_question(
                 EpisodeRef(*r)
                 for r in conn.execute(
                     "SELECT season_number, episode_number FROM engine_episodes"
-                    f" WHERE id IN ({_marks(wish.episode_ids)})",
-                    wish.episode_ids,
+                    f" WHERE id IN ({_marks(wish.slots)})",
+                    tuple(wish.slots),
                 )
             ]
         for slot in slots:
@@ -926,18 +1010,18 @@ def _missing(
 
 
 def _progress(
-    conn: sqlite3.Connection, units: list[Unit]
+    conn: sqlite3.Connection, units: list[Unit], waited: Collection[int]
 ) -> dict[Unit, search_state.SearchProgress]:
     """How each unit has been searched for, counted as ``search_state.search_progress`` counts
     it, in two statements for each run of units ``reads.chunks`` makes."""
     found: dict[Unit, search_state.SearchProgress] = {}
     for chunk in reads.chunks(units):
-        found.update(_progress_of(conn, chunk))
+        found.update(_progress_of(conn, chunk, waited))
     return found
 
 
 def _progress_of(
-    conn: sqlite3.Connection, units: Sequence[Unit]
+    conn: sqlite3.Connection, units: Sequence[Unit], waited: Collection[int]
 ) -> dict[Unit, search_state.SearchProgress]:
     movies = sorted({u.title_id for u in units if u.kind == "movie"})
     shows = sorted({u.title_id for u in units if u.kind == "tv"})
@@ -964,7 +1048,7 @@ def _progress_of(
     title_ids = sorted({*movies, *shows})
     jobs: dict[tuple[str, int], list[sqlite3.Row]] = defaultdict(list)
     for r in conn.execute(
-        "SELECT kind, title_id, season_number, reason, created_at, started_at, finished_at,"
+        "SELECT id, kind, title_id, season_number, reason, created_at, started_at, finished_at,"
         " outcome FROM engine_search_jobs"
         " WHERE NOT (started_at IS NULL AND finished_at IS NOT NULL)"
         f" AND title_id IN ({_marks(title_ids)})",
@@ -981,6 +1065,7 @@ def _progress_of(
         found[unit] = search_state.progress_of_jobs(
             (j for j in jobs[(unit.kind, unit.title_id)] if j["season_number"] in (season, None)),
             start,
+            waited,
         )
     return found
 

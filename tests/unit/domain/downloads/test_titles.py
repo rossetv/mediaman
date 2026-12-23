@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
@@ -179,6 +180,7 @@ def test_a_copy_that_may_be_another_titles_is_the_titles_one_row_and_asks_an_adm
     assert item["kept"] == {
         "download": ref, "file": "Ember.Coast.mkv", "videos": 1, "bytes": 4000,
         "why": "its name says Ember Coast (1998)", "replaces": [], "more": 0, "found": False,
+        "stops_pick": False,
     }  # fmt: skip
     assert item["can"][-2:] == ["use", "remove"] and item["href"]
     # Which one it is about is the question: its year is told though no other has its name.
@@ -297,7 +299,10 @@ def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck
 
     chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
 
-    assert chip == {"next": {"state": "downloading", "percent": 75, "minutes": 16}, "needs": 1}
+    assert (chip["next"], chip["needs"]) == (
+        {"state": "downloading", "percent": 75, "minutes": 16},
+        1,
+    )
 
 
 def test_what_a_person_played_is_looked_up_by_the_titles_listed(conn, people):
@@ -470,10 +475,54 @@ def test_a_search_whose_find_may_be_another_titles_says_so(outcome, server_down,
     assert row.item["told"] == told
 
 
+def test_a_search_an_indexer_left_unanswered_says_so():
+    (row,) = _gathered(_queued("searching", 1, outcome="unheard", searches=1))
+
+    assert row.item["told"] == "unheard"
+
+
 def test_a_search_no_title_makes_room_for_says_why_it_waits():
     (row,) = _gathered(_queued("searching", 1, outcome="unsure_no_space", searches=1))
 
     assert (row.item["told"], row.item["state"]) == ("unsure_no_space", "searching")
+
+
+def test_a_chosen_copy_that_waits_for_room_can_be_stopped_and_has_no_smaller_one():
+    held = _queued(
+        "needs_attention", 1, attention=NO_ROOM, replaces_existing=True, asked=True, unfetched=True
+    )
+    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
+
+    assert (row.item["copy"], row.item["stuck"]) == ("another", "room")
+    assert row.item["can"] == ["room", "stop"]
+
+
+@pytest.mark.parametrize("doubted", [True, False])
+@pytest.mark.parametrize("marked", [True, False])
+def test_make_room_is_offered_where_a_title_may_go_for_any_part(doubted, marked):
+    """Of a download that may be another title's, and of what is to replace a file, none may."""
+    held = _queued("needs_attention", 1, attention=NO_ROOM)
+    found = _queued("searching", 2, attention=NO_ROOM)
+    (row,) = _gathered(
+        held,
+        found,
+        makes_room=True,
+        doubted={held.ref} if doubted else (),
+        costs_none={found.ref} if marked else (),
+    )
+
+    assert row.item["stuck"] == "room"
+    assert ("room" in row.item["can"]) is not (doubted and marked)
+
+
+def test_a_better_copy_nobody_asked_for_that_has_no_room_only_waits():
+    """No title goes for it, so nothing is wanted of anybody."""
+    held = _queued("needs_attention", 1, attention=NO_ROOM, replaces_existing=True)
+    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
+
+    item = row.item
+    assert (item["copy"], item["group"], item["state"]) == ("better", "back", "waiting_for_space")
+    assert "stuck" not in item and "room" not in item["can"]
 
 
 def test_the_list_is_ordered_by_where_each_title_stands():
@@ -704,23 +753,51 @@ def test_a_news_server_that_gives_nothing_is_named_as_why_the_list_stands_still(
     assert titles.answer(conn, KEY, "alex", admin=True)["outage"] == "news_server"
 
 
-def test_what_stops_all_downloading_is_named_to_an_admin_and_to_a_viewer_only_as_being_so(
+def _troubled(fake, monkeypatch, *found) -> None:
+    monkeypatch.setattr(fake, "health", lambda: Health(tuple(p.text for p in found), found))
+
+
+NO_INDEXER = Problem("indexers_off", "stop", "find", "indexer", "None is on.")
+NO_FOLDER = Problem("folder_missing", "stop", "file", "folder", "A folder is gone.")
+
+
+def test_with_only_nothing_new_to_be_found_what_is_on_its_way_carries_on(
     conn, people, fake, monkeypatch
 ):
     _download(fake)
-    found = (
-        Problem("indexers_off", "stop", "find", "indexer", "None is on."),
-        Problem("folder_missing", "stop", "file", "folder", "A folder is gone."),
+    _troubled(
+        fake,
+        monkeypatch,
+        NO_INDEXER,
         Problem("indexer_key", "warn", "find", "indexer", "One refused its key."),
         Problem("no_tmdb", "setup", "find", "tmdb", "No key for TMDB."),
     )
-    monkeypatch.setattr(fake, "health", lambda: Health(tuple(p.text for p in found), found))
 
     admin = titles.answer(conn, KEY, "alex", admin=True)
     viewer = titles.answer(conn, KEY, "sam", admin=False)
 
-    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], None)
-    assert (viewer["stops"], viewer["outage"]) == (["unavailable"], None)
+    assert (admin["stops"], admin["outage"]) == (["indexers_off"], None)
+    assert (viewer["stops"], viewer["outage"]) == (["find"], None)
+    # The button in the header is told the same, to draw it in the list's own colour.
+    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+    assert (chip["outage"], chip["stops"]) == (None, ["indexers_off"])
+    chip = titles.glance(conn, KEY, "sam", admin=False)["chip"]
+    assert (chip["outage"], chip["stops"]) == (None, ["find"])
+
+
+def test_where_nothing_can_be_filed_no_time_to_go_is_told(conn, people, fake, monkeypatch):
+    fake.progress(_download(fake), 1000, bytes_per_second=1)
+    _troubled(fake, monkeypatch, NO_INDEXER, NO_FOLDER)
+
+    admin = titles.answer(conn, KEY, "alex", admin=True)
+    viewer = titles.answer(conn, KEY, "sam", admin=False)
+
+    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], "filing")
+    assert (viewer["stops"], viewer["outage"]) == ([], "filing")
+    # NZBGet goes on fetching: the share still shows, only no time until it can be watched.
+    [item] = admin["items"]
+    assert (item["state"], item["minutes"]) == ("downloading", None) and item["percent"] is not None
+    assert titles.glance(conn, KEY, "alex", admin=True)["chip"]["outage"] == "filing"
 
 
 def test_one_build_serves_every_read_until_something_is_done(conn, people, fake, monkeypatch):
@@ -786,3 +863,25 @@ def test_two_films_of_one_name_are_told_apart_by_their_years_the_kept_one_too(co
     named = {(i["state"], i["title"]) for i in _listed(conn)}
 
     assert named >= {("kept", "Ember Coast (2024)"), ("searching", "Ember Coast (1998)")}
+
+
+@pytest.mark.parametrize(("outcome", "told"), [("", "turn"), ("another", "turn")])
+def test_a_search_still_waiting_its_turn_is_not_said_to_be_looking(outcome, told):
+    (row,) = _gathered(_queued("searching", 1, searches=0, looking=False, outcome=outcome))
+
+    assert (row.item["looking"], row.item["group"], row.item["told"]) == (False, "way", told)
+
+
+def test_a_copy_that_was_found_and_failed_is_not_said_to_be_out_nowhere():
+    (row,) = _gathered(_queued("searching", 1, searches=1, looking=False, outcome="grabbed"))
+
+    assert row.item["told"] == "failed"
+
+
+def test_a_search_waiting_its_turn_is_listed_as_not_looking_on_every_page(conn, fake):
+    fake.add_title(FILM)
+    fake.searched(FILM, times=2, looking=False, outcome="none_found")
+
+    (item,) = engine_queue(fake, NOW)[0]
+
+    assert item["looking"] is False

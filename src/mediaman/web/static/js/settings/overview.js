@@ -408,17 +408,23 @@
     paintSideLine();
   }
 
-  /* Sonarr and Radarr no longer used: their saved addresses and keys go, so deleting works again. */
+  /* Sonarr and Radarr no longer used, or their move given up: their saved addresses and keys go,
+     so deleting works again. */
   function wireArrForget() {
     var card = document.querySelector('[data-arr-card]');
     var btn = card && card.querySelector('[data-arr-forget]');
     if (!btn) return;
     var msg = card.querySelector('[data-arr-msg]');
+    var moving = card.getAttribute('data-arr-card') === 'move';
     var asking = false;
     btn.addEventListener('click', function () {
       if (asking) return;
       asking = true;
-      window.UIFeedback.confirm({
+      window.UIFeedback.confirm(moving ? {
+        title: 'Give up the move and turn deleting back on?',
+        body: 'mediaman stops waiting for what Sonarr and Radarr still hold, and deletes and evicts again. What hasn\u2019t been brought in stays out. If either app still runs, it can download again what mediaman deletes.',
+        confirmLabel: 'Give up the move',
+      } : {
         title: 'Remove the Sonarr and Radarr settings?',
         body: 'If either is still running, it can download again what mediaman deletes or evicts. Their addresses and keys cannot be brought back from here.',
         confirmLabel: 'Remove their settings',
@@ -427,8 +433,8 @@
         msg.hidden = true;
         MM.reauth.run(function () { return MM.api.delete('/api/settings/arr'); }, {
           title: 'Confirm it\u2019s you',
-          descText: 'Removing saved keys needs your password.',
-          confirmLabel: 'Remove',
+          descText: moving ? 'Turning deleting back on needs your password.' : 'Removing saved keys needs your password.',
+          confirmLabel: moving ? 'Give up' : 'Remove',
         }).then(function () { card.remove(); }, function (err) {
           asking = false;
           if (err && err.error === 'reauth_cancelled') return;
@@ -448,7 +454,7 @@
 
   /* A tile says its word only for a problem; a service unset but needed is amber, as one not answering is red.
      An optional one left unset says so quietly beside a grey dot. */
-  var DOT = { ok: 'ok', warn: 'warn', off: 'warn', err: 'err', refused: 'err' };
+  var DOT = { ok: 'ok', warn: 'warn', off: 'off', err: 'err', refused: 'err' };
 
   function paintService(service, tone, word, optional) {
     var tile = document.querySelector('[data-ov-service="' + service + '"]');

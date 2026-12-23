@@ -37,7 +37,7 @@ SETTINGS_TESTS = (
     *SETUP_TESTS,
 )
 SIGN_IN_TESTS = (f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py", *SETUP_TESTS)
-TITLE_TESTS = (f"{E2E}watch/test_title_*.py", f"{E2E}watch/test_huge_season.py")
+TITLE_TESTS = (f"{E2E}watch/test_title_*.py",)
 WATCH_TESTS = (f"{E2E}watch/test_*.py",)
 
 # The bundles only one page loads; a file in any other bundle is in every page.
@@ -93,10 +93,9 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
     ((f"{W}templates/_tv_remote.html",), (f"{E2E}watch/test_remote_card.py",)),
     (
         (
-            f"{W}templates/setup.html",
-            f"{W}templates/setup/*",
-            f"{W}static/js/setup.js",
-            f"{W}static/css/_setup.css",
+            f"{W}templates/setup_list.html",
+            f"{W}static/js/setup/*",
+            f"{W}static/css/_setup*.css",
             f"{W}routes/setup*.py",
             "src/mediaman/domain/setup/*",
         ),

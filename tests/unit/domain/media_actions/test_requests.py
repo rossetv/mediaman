@@ -156,6 +156,17 @@ def test_with_no_indexer_a_viewer_is_told_an_admin_has_to_finish_setting_up(conn
     assert "no indexer is set up (Settings > Downloading)" in admin.extra["setup"]
 
 
+def test_two_things_lacking_on_one_settings_page_name_it_once(conn, users, fake):
+    conn.execute("DELETE FROM engine_indexers")
+    conn.execute("DELETE FROM engine_download_clients")
+    conn.commit()
+
+    said = _show(conn).extra["setup"]
+
+    assert "no download client is set up (Settings > Downloading)" in said
+    assert said.count("Settings > Downloading") == 1
+
+
 def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(
     conn, users, fake, monkeypatch
 ):

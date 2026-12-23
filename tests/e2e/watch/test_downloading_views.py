@@ -231,6 +231,29 @@ def test_what_is_wrong_with_an_empty_name_is_told_in_sight(
         expect(page.get_by_text("It needs a name.")).to_be_in_viewport(ratio=1)
 
 
+@pytest.mark.parametrize("width", [820, 1440])
+@pytest.mark.parametrize(
+    ("scene", "rows"), [("news", ["nzbget"]), ("refused", ["nzbget", "indexer"])]
+)
+def test_overviews_rows_say_their_fault_whole(
+    browser: Any, watch_state: WatchApp, scene: str, rows: list[str], width: int
+) -> None:
+    context = browser.new_context(viewport={"width": width, "height": 900}, reduced_motion="reduce")
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    page = context.new_page()
+    try:
+        stand_in(page, scene)
+        page.goto(f"{watch_state.url}/?you=settings/overview")
+        for row in rows:
+            line = page.locator(f'[aria-controls="fs-row-{row}"] .fs-item__s.is-bad')
+            expect(line).not_to_be_empty()
+            assert line.evaluate("el => el.scrollWidth <= el.clientWidth"), line.text_content()
+    finally:
+        capture.close(page)
+
+
 def test_a_refused_save_keeps_what_was_typed_and_returns_to_the_field(
     browser: Any, watch_state: WatchApp
 ) -> None:

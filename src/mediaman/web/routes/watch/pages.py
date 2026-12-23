@@ -1423,8 +1423,6 @@ def watch_shell(
             "watch_error": None if set_up else "not_set_up",
             "plex_unreachable": set_up and plex.error is not None,
             "is_admin": is_admin,
-            # A title's Manage dialog: an admin's, while the engine is in charge.
-            "manage": is_admin and engine_mode() == "on",
             "q": q,
             "tmdb_configured": tmdb_configured,
             "picks_on": picks_on,
@@ -1489,6 +1487,10 @@ _ENGINE_SETTINGS_SUBS = frozenset(
         ("downloading", sub)
         for sub in ("nzbget", "indexer-new", "library-movie", "library-tv", "library-anime")
     ]
+)
+#: The rows of Overview that have an address of their own.
+_OVERVIEW_ROWS = frozenset(
+    {"plex", "tmdb", "library", "nzbget", "indexer", "email", "address", "delete"}
 )
 _SETTINGS_CARDS = frozenset(
     {
@@ -1585,7 +1587,8 @@ def settings_section_valid(section: str, sub: str | None = None) -> bool:
         return engine_settings_shown()
     if section not in _SETTINGS_SECTIONS:
         return False
-    return sub is None or (section == "integrations" and sub in _SETTINGS_CARDS)
+    views = {"integrations": _SETTINGS_CARDS, "overview": _OVERVIEW_ROWS}
+    return sub is None or sub in views.get(section, ())
 
 
 def _as_of(age_s: float) -> str:

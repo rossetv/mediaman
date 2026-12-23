@@ -471,6 +471,9 @@ class _FilmState:
     def show_seasons(self, *_args):
         return None
 
+    def says(self, *_args):
+        return None
+
 
 @pytest.mark.parametrize(
     ("state", "pct", "badge"),

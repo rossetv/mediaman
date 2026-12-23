@@ -134,6 +134,7 @@ ACTION_BADGE_CLASS = {
     "import_not_upgrade": "badge-action-scanned",
     "search_stopped": "badge-action-deleted",
     "download_cancelled": "badge-action-deleted",
+    "copy_given_up": "badge-action-deleted",
     "unkept": "badge-action-unprotected",
     "unprotected": "badge-action-unprotected",
     "kept_show": "badge-action-protected",
@@ -160,6 +161,7 @@ ACTION_BADGE_CLASS = {
     "eviction_limit": "badge-action-scanned",
     "eviction_resumed": "badge-action-protected",
     "eviction_allowed": "badge-action-protected",
+    "room_asked": "badge-action-deleted",
     "deletions_called_off": "badge-action-protected",
 }
 
@@ -196,6 +198,7 @@ ACTION_LABELS = {
     "eviction_waiting": "waiting for space",
     "eviction_limit": "limit reached",
     "eviction_allowed": "allowed",
+    "room_asked": "asked to make room",
     "eviction_resumed": "checked again",
     "deletions_called_off": "called off",
     "import_retried": "blocklisted and searched again for",
@@ -205,6 +208,7 @@ ACTION_LABELS = {
     "import_not_upgrade": "skipped, not an upgrade",
     "search_stopped": "stopped searching for",
     "download_cancelled": "download cancelled",
+    "copy_given_up": "stopped waiting for room for a copy of",
 }
 
 # What a waiting deletion waits for, by the first of these its stored text has.

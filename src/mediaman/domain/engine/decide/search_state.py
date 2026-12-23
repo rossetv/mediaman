@@ -53,6 +53,9 @@ DAILY_LIMIT = "daily_limit"
 NO_SPACE = "no_space"
 #: The same of one that may be another title's, which no title goes to make room for.
 UNSURE_NO_SPACE = "unsure_no_space"
+#: How a search ends that was made as there was room at last, and that an indexer which had the
+#: release did not answer.
+UNHEARD = "unheard"
 #: How a search ends that brought nothing and showed that the release a person chose is gone.
 CHOSEN_GONE = "chosen_gone"
 #: The same of one that can be taken no more, as what it was for came another way, say.
@@ -137,7 +140,8 @@ def end_wait(conn: sqlite3.Connection, unit: Unit, outcome: str) -> None:
         conn.execute(
             "UPDATE engine_search_jobs SET outcome = ? WHERE outcome = ? AND id = (SELECT MAX(id)"
             " FROM engine_search_jobs WHERE kind = ? AND title_id = ? AND season_number IS ?"
-            " AND finished_at IS NOT NULL)",
+            # A copy a person chose, kept beside the searches, never ran.
+            " AND started_at IS NOT NULL AND finished_at IS NOT NULL)",
             (outcome, NO_SPACE, unit.kind, unit.title_id, _season_param(unit)),
         )
 
@@ -327,6 +331,8 @@ def other_copy(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> str | None:
         "SELECT j.reason, j.finished_at, j.outcome FROM engine_search_jobs j"
         f" JOIN {table} t ON t.id = j.title_id WHERE j.kind = ? AND t.tmdb_id = ?"
         " AND (j.finished_at IS NOT NULL OR j.reason = 'retry')"
+        # A copy a person chose waits by itself: it is no search.
+        " AND j.reason != 'chosen'"
         " ORDER BY j.finished_at IS NOT NULL, j.finished_at DESC, j.id DESC LIMIT 1",
         (kind, tmdb_id),
     ).fetchone()
@@ -568,7 +574,7 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
     season = _season_param(unit)
     start = _window_start(conn, unit)
     jobs = conn.execute(
-        "SELECT reason, created_at, started_at, finished_at, outcome FROM engine_search_jobs"
+        "SELECT id, reason, created_at, started_at, finished_at, outcome FROM engine_search_jobs"
         " WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
         " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)"
@@ -578,10 +584,13 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
     return progress_of_jobs(jobs, start)
 
 
-def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> SearchProgress:
+def progress_of_jobs(
+    jobs: Iterable[sqlite3.Row], start: datetime | None, waited: Collection[int] = ()
+) -> SearchProgress:
     """``SearchProgress`` of a unit's search jobs, those closed unstarted left out, counting
     those created after *start*. One the daily limits stopped counts as no search, but is told
-    as how the latest ended."""
+    as how the latest ended. One still waiting looks only where a person waits for it: a press,
+    or a job of *waited*."""
     asked, started = [], []
     ended: list[tuple[str, str]] = []
     finished: list[tuple[str, str]] = []
@@ -598,7 +607,8 @@ def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> Sea
         if ran is not None:
             started.append(ran)
         if job["finished_at"] is None:
-            looking = True
+            # Else it may wait hours for its turn, or for the daily limit to start again.
+            looking = looking or ran is not None or job["reason"] == "press" or job["id"] in waited
             retrying = retrying or job["reason"] == "retry"
         else:
             finished.append((job["finished_at"], str(job["outcome"] or "")))

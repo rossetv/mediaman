@@ -50,7 +50,7 @@ def test_a_tv_script_change_runs_the_tv_tests_only():
 
 def test_a_changed_browser_test_runs_itself_alone():
     assert select_e2e.select([f"{E2E}test_tv_long_row.py"]) == [f"{E2E}test_tv_long_row.py"]
-    got = select_e2e.select([f"{E2E}watch/test_search.py", f"{W}templates/setup.html"])
+    got = select_e2e.select([f"{E2E}watch/test_search.py", f"{W}templates/setup_list.html"])
     assert got == [SETUP, f"{E2E}watch/test_search.py"]
 
 
@@ -66,7 +66,7 @@ def test_a_route_no_row_names_runs_the_watch_tests_only():
 
 
 def test_two_areas_run_both_and_nothing_else():
-    got = select_e2e.select([f"{W}static/css/tv-rows.css", f"{W}templates/setup.html"])
+    got = select_e2e.select([f"{W}static/css/tv-rows.css", f"{W}templates/setup_list.html"])
     assert got == sorted([*TV, SETUP])
 
 
@@ -78,7 +78,7 @@ def test_two_areas_run_both_and_nothing_else():
         (f"{W}static/css/_watch_asked.css", [f"{E2E}watch/test_asked_cards.py", f"{E2E}watch/test_asked_row.py"]),
         (f"{W}static/js/watch/you.js", [f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
         (f"{W}static/js/account.js", [f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
-        (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_huge_season.py", f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_page.py"]),
+        (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_episode_rows.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_fold.py"]),
     ],
 )  # fmt: skip
 def test_a_watch_feature_runs_its_own_tests(changed, tests):

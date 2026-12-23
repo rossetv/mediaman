@@ -428,6 +428,22 @@ def test_a_smaller_copy_drops_the_held_one_only_when_there_is_one(fake, admin, s
         assert _refused(reply) == (409, "none_smaller")
 
 
+def test_a_smaller_copy_is_not_looked_for_in_place_of_one_a_person_chose(fake, admin):
+    chosen, other = EpisodeRef(1, 1), EpisodeRef(1, 2)
+    fake.add_title(SHOW, frozenset({1}))
+    fake.finish(_downloading(fake, _release(SHOW, "there", chosen)))
+    fake.hold(_downloading(fake, _release(SHOW, "held", other)), NO_ROOM)
+    fake.make_room(100)
+    fake.offer(_release(SHOW, "chosen", chosen))
+    fake.grab(_release(SHOW, "chosen", chosen), replace_existing=True, picked=True, waits=True)
+    fake.offer(_release(SHOW, "small", other, size=50))
+    fake.offer(_release(SHOW, "small too", chosen, size=50))
+
+    assert _press(admin, "tv-601", "another", smaller=True).status_code == 200
+
+    assert {name for name, _ in _queued(fake)} == {"chosen", "small"}
+
+
 def test_remove_drops_a_kept_download_with_its_folder(fake, admin):
     fake.add_title(FILM)
     ref = _downloading(fake, _release(FILM, "one"))
@@ -543,7 +559,7 @@ def test_use_it_of_a_release_only_found_picks_it_and_remove_refuses_it(fake, adm
     fake.add_title(FILM)
     ref = fake.find_in_doubt(FILM, "one", "its name could also mean another")
     row = _row(_press(admin, "movie-501", "use", download=ref), "movie-501")
-    assert row["told"] == "no_space" and "kept" not in row
+    assert (row["state"], row["stuck"]) == ("needs_attention", "room") and "kept" not in row
     assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
 
     ref = fake.find_in_doubt(FILM, "two", "")
@@ -689,7 +705,10 @@ def test_the_room_of_what_a_press_stops_is_waited_for_at_once(
     removed.save_there(conn, {"ref-1": {"/media/films": (3, 2)}, "ref-2": {"/media/films": (1, 0)}})
     conn.commit()
     runner = SimpleNamespace(
-        problems=list, press=lambda *a, **k: 1, retry_later=lambda *a, **k: None
+        problems=list,
+        press=lambda *a, **k: 1,
+        retry_later=lambda *a, **k: None,
+        waited_for=frozenset,
     )
     parts = RuntimeParts(
         mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
@@ -721,7 +740,10 @@ def others_file(fake, conn, tmp_path, monkeypatch) -> int:
     conn.execute("UPDATE engine_episode_files SET other_show_state = 'asked' WHERE id = 1")
     conn.commit()
     runner = SimpleNamespace(
-        problems=list, press=lambda *a, **k: 1, retry_later=lambda *a, **k: None
+        problems=list,
+        press=lambda *a, **k: 1,
+        retry_later=lambda *a, **k: None,
+        waited_for=frozenset,
     )
     parts = RuntimeParts(
         mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
