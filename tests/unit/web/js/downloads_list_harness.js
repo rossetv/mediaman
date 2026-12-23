@@ -486,6 +486,7 @@ const scenarios = {
     });
     Object.assign(p.server.answer.items[p.server.answer.items.length - 1], JSON.parse(change || '{}'));
     await p.open();
+    const head = p.q('[data-g="back"]').textContent;
     await p.press(p.q('[data-g="back"]'));
     await p.act('past:c0ffee', 'fold');
     const row = Object.assign(p.told('past:c0ffee'), { facts: p.row('past:c0ffee').querySelector('.dlp-row__in').textContent });
@@ -495,7 +496,7 @@ const scenarios = {
     const read = p.sent.got.length;
     p.sent.confirms[0].answer(true);
     await settle();
-    return { row, asked, posted: p.sent.posted, reread: p.sent.got.length > read };
+    return { head, row, asked, posted: p.sent.posted, reread: p.sent.got.length > read };
   },
 
   // A held copy is asked about while another part of the show is paused.

@@ -239,6 +239,11 @@ def test_the_folders_of_past_downloads_are_one_row_that_names_them_and_asks_befo
     assert out["reread"]
 
 
+def test_the_head_counts_each_old_download_among_the_leftovers() -> None:
+    # Beside the one leftover that is there already, seven old folders.
+    assert _run("past")["head"] == "In the background · 8 leftovers"
+
+
 def test_one_old_folder_is_spoken_of_as_one() -> None:
     one = {"title": "1 old download", "folders": 1, "holds": ["Old.Show.S01"]}
     facts = _unbroken(_run("past", json.dumps(one))["row"]["facts"])

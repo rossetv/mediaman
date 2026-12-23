@@ -345,7 +345,7 @@
     });
     var back = of('back');
     if (back.length) {
-      var left = back.reduce(function (n, i) { return n + (i.state === 'kept' ? i.leftovers || 1 : 0); }, 0);
+      var left = back.reduce(function (n, i) { return n + (i.state === 'kept' ? i.leftovers || i.folders || 1 : 0); }, 0);
       var words = 'In the background' + (left ? ' · ' + left + (left === 1 ? ' leftover' : ' leftovers') : '');
       wants.push({ k: 'more-back', t: 'more', g: 'back', open: !!view.all.back, words: words });
       (view.all.back ? back : back.filter(kept)).forEach(row);
