@@ -59,6 +59,7 @@ _OPEN = {
     ("POST", "/api/tv/device/app/ask"),
     ("GET", "/api/tv/device/app/ask/{run_id}"),
     ("GET", "/api/tv/device/app/title/{ref}"),
+    ("GET", "/api/tv/device/app/title/{ref}/now"),
     ("GET", "/api/tv/device/app/title/{ref}/season/{number}"),
     ("GET", "/api/tv/device/app/person/{person_id}"),
     ("POST", "/api/tv/device/app/keep"),

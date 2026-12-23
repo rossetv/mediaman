@@ -122,6 +122,17 @@ def test_a_download_under_way_takes_only_what_it_has_still_to_write(conn, monkey
     assert space.free_bytes_for(conn, Unit("tv", sid)) == 472 * GB
 
 
+def test_the_room_of_a_library_leaves_out_what_is_still_to_be_written_there(conn, monkeypatch):
+    tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    sid, eps = _show(conn, 1, tv)
+    _grab(conn, sid, eps, 30 * GB, "pack")
+
+    assert space.room_in(conn, "/media/tv") == 470 * GB
+    assert space.room_in(conn, "/media/unmounted") is None
+    _engine(monkeypatch, temp=7 * GB)
+    assert space.room_in(conn, "/media/tv") == 7 * GB
+
+
 def test_a_release_must_fit_every_disk_it_goes_through_as_often_as_it_lies_there(conn, monkeypatch):
     tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
     store.add_root_folder(conn, "movie", "/media/film", NOW)

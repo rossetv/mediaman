@@ -77,7 +77,7 @@
     poster.appendChild(core.posterTitle(item.title));
     // One on its way back from an eviction says how its download stands, as any download's card does.
     if (/^(queued|downloading|waiting_for_space)$/.test(item.download_state || '')) {
-      poster.appendChild(core.stateBadge(item.download_state, item.download_pct, false));
+      poster.appendChild(core.stateBadge(item.download_state, item.download_pct, false, item.download_says));
     }
     if (item.progress_pct) {
       var bar = el('progress', 'watch-bar');
@@ -137,7 +137,7 @@
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
-    var badge = plain ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library);
+    var badge = plain ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library, item.download_says);
     if (badge) poster.appendChild(badge);
     link.appendChild(poster);
     link.appendChild(el('span', 'watch-card__sub', kindLine(item)));

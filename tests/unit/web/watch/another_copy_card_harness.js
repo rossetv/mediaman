@@ -18,9 +18,11 @@ function page({ gets, post = 'ok' }) {
   const timers = [];
   const delays = [];
   const calls = { get: 0, post: 0 };
+  doc.dispatchEvent = () => {};
   const ctx = {
     performance,
     document: doc, Promise, Array, Object, encodeURIComponent,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     setTimeout: (fn, ms) => { timers.push(fn); delays.push(ms); return timers.length; },
     clearTimeout: (id) => { timers[id - 1] = null; },
   };

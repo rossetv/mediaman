@@ -40,6 +40,7 @@
     none_taken: 'The copies out there don’t fit its rules.',
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
+    unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
     daily_limit: 'The indexers are at their daily limit. It goes on after midnight UTC.',
     unavailable: 'No indexer answered.',
     client_busy: 'The download program was busy. It tries again by itself.',
@@ -48,15 +49,19 @@
     failed: 'The last copy failed. mediaman keeps looking by itself.',
     none_better: 'The copy you have is the best there is right now.',
     another: 'Looking for another copy.',
+    maybe_another: 'A copy was found that may be another title’s, so it was kept for you.',
     news_server: 'NZBGet gets nothing from its news server. This goes on by itself once the server answers.'
   };
   // Where a viewer is told other words than an admin.
   var VIEWERS = {
     none_taken: 'No good copy is out there yet.',
     unnamed_packs: 'No good copy is out there yet.',
+    maybe_another: 'A copy was found that may be another title’s. An admin has to look at it first.',
     library_away: 'An admin has to look at the library’s disk first. This one then goes on by itself.',
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
+
+  D.toldAs = function (word, admin) { return (!admin && VIEWERS[word]) || TOLD[word] || ''; };
 
   function known(n) { return typeof n === 'number' && isFinite(n); }
   function line() { return Array.prototype.filter.call(arguments, Boolean).join(' · '); }
@@ -180,6 +185,8 @@
     }
     switch (state) {
       case 'downloading': {
+        // Nothing comes while the news server does not answer.
+        if (item.told === 'news_server') held = true;
         var timed = !held && known(item.minutes);
         var time = timed ? duration(item.minutes) : '';
         var sub = copy ? line(copy, percent) : line(kind, some(item) || percent, who);
@@ -421,6 +428,7 @@
         : minutes < 1 ? 'As it was a moment ago.' : 'As it was ' + duration(minutes) + ' ago.', true);
     }
     if (code === 'signedout') return out('You’re signed out', 'Sign in to see downloads.', false, { href: '/login', text: 'Sign in' });
+    if (code === 'waiting') return out('Nothing is moving right now', 'You can still ask for things. They come once downloads go on.');
     if (!admin || code === 'unavailable') {
       return out('Downloads aren’t available right now', 'Nothing is lost. They go on once downloads are back.');
     }

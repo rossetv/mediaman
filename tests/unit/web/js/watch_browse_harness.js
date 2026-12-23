@@ -573,12 +573,14 @@ const scenarios = {
     const send = (detail) => (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail }));
     send({ ref: 'tmdb-movie-5', download_state: 'queued', download_pct: null });
     const queued = badgeOf(p.doc, 'tmdb-movie-5');
+    send({ ref: 'tmdb-movie-5', download_state: 'queued', download_pct: null, download_says: { text: 'Not found yet', icon: 'i-magnifying-glass' } });
+    const says = badgeOf(p.doc, 'tmdb-movie-5');
     send({ ref: 'tmdb-movie-5', download_state: 'downloading', download_pct: 42 });
     const downloading = badgeOf(p.doc, 'tmdb-movie-5');
     send({ ref: 'tmdb-movie-5', download_state: 'downloading', download_pct: 100 });
     const importing = badgeOf(p.doc, 'tmdb-movie-5');
     send({ ref: 'tmdb-movie-5', download_state: 'in_library', download_pct: null });
-    return { queued, downloading, importing, inLibrary: badgeOf(p.doc, 'tmdb-movie-5') };
+    return { queued, says, downloading, importing, inLibrary: badgeOf(p.doc, 'tmdb-movie-5') };
   },
 
   // A detail opened from a result reports its state: the pick of the same title, kind and year shows it too.
@@ -592,6 +594,18 @@ const scenarios = {
     const queued = at();
     send({ ref: 'tmdb-movie-5', download_state: 'downloading', download_pct: 42, title: same.title, kind: 'movie', year: 2024 });
     return { queued, downloading: at() };
+  },
+
+  // Two titles of one name, kind and year: a card follows the one of its own id, whatever its ref.
+  async titleChangedOfANamesake() {
+    const same = { title: 'Title tmdb-movie-5' };
+    const p = load({ items: [card('tmdb-movie-6', same), card('movie-100', { ...same, tmdb_ref: 'tmdb-movie-6' }),
+      card('movie-101', { title: 'Renamed', tmdb_ref: 'tmdb-movie-5' }), card('rec-9', { ...same, tmdb_ref: 'tmdb-movie-6' })] });
+    await settle();
+    const detail = { ref: 'rec-50', tmdb_ref: 'tmdb-movie-5', download_state: 'queued', download_pct: null,
+      title: same.title, kind: 'movie', year: 2024 };
+    (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail }));
+    return ['tmdb-movie-6', 'movie-100', 'movie-101', 'rec-9'].map((ref) => badgeOf(p.doc, ref));
   },
 
   // TMDB fails: each discover row says so with Try again, which loads them in place.

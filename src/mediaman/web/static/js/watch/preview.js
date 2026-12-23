@@ -8,7 +8,8 @@
  * reader has what is in it from the card and the title detail. Find more like this is in the
  * detail alone, which a Continue watching card, as it plays, does not open.
  * A scroll down over it opens it into the title's page, which follows the hand.
- * Needs watch/core.js, watch/keep.js, watch/card-tools.js, watch/marks.js, watch/detail.js, watch/carry.js and ratings.js.
+ * Needs watch/core.js, watch/keep.js, watch/card-tools.js, watch/marks.js, watch/spotlight.js (whose
+ * Get button it draws), watch/detail.js, watch/carry.js and ratings.js.
  */
 (function () {
   'use strict';
@@ -76,6 +77,7 @@
   var carried = null;  // the preview on its way to its title's page, or back: { p, motion, stage }
   var held = null;     // the one whose picture stays over the page it became
   var swallow = false; // the click of a press that hurried it
+  var telling = false; // this preview is saying that its title was asked for
   var stream = null;   // the scroll under way: see ownerOf
   var touch = null;    // a finger on a poster, not yet held long enough: { link, id, x, y, timer }
   var eat = false;     // the click of a finger that held, or of the tap that closed its preview
@@ -95,7 +97,7 @@
      cards. The detail covers the page's cards, not its own. */
   function covered(link) {
     return (detailOpen() && !(link && inDetail(link))) || document.documentElement.classList.contains('is-grid-moving') ||
-      !!document.querySelector('.modal-backdrop:not([hidden]), .ui-confirm-overlay, .watch-keep-menu.is-open, .ttl-facts__menu.is-open, .play-on[open], #tv-remote:not([hidden])');
+      !!document.querySelector('.modal-backdrop:not([hidden]), .ui-confirm-overlay, .watch-keep-menu.is-open, #title-sheet, .play-on[open], #tv-remote:not([hidden])');
   }
 
   /* ── What a card says ── */
@@ -799,6 +801,16 @@
     // Kept through every redraw: its menu may be open.
     p.more = p.more || moreButton();
     p.actions.appendChild(p.more);
+    underline(p);
+  }
+
+  function underline(p) {
+    var old = p.body.querySelector('.pv__line');
+    if (old) old.remove();
+    var line = p.data && watch.asking.line(p.data, 'pv__line', function (seasons) { askFor(p, seasons); });
+    if (!line) return;
+    core.toArray(line.querySelectorAll('a, button')).forEach(function (n) { n.setAttribute('tabindex', '-1'); });
+    p.actions.after(line);
   }
 
   /* ── Rate and mark ──
@@ -910,12 +922,6 @@
     return a;
   }
 
-  /* An admin is told the server's reason for a refusal; a viewer is not. */
-  var seesReasons = (function () {
-    var node = document.getElementById('watch-page-data');
-    try { return !!JSON.parse(node ? node.textContent : '{}').is_admin; } catch (e) { return false; }
-  })();
-
   /* Whether a film, or a show, can be downloaded here. */
   var canDownload = (function () {
     var node = document.getElementById('watch-page-data');
@@ -931,100 +937,69 @@
     return canDownload.movie !== false && canDownload.show !== false;
   }
 
-  /* Play or Resume, Download, or how far a download is. */
+  /* Play or Resume, or what the title's page would have in its place. */
   function primary(p) {
     var d = p.data;
     if (p.card.plays) return playLink(p.card.pct ? 'Resume' : 'Play', p.card.href);
     if (!d) {
       var held = LIBRARY_RE.test(p.card.ref) || !!posterOf(p.link).querySelector('.watch-badge--in');
       if (!held && !mayDownload(p)) return null;
-      var b = button('pv__waiting skel skel--pill', held ? p.card.pct ? 'Resume' : 'Play' : 'Download', held ? 'i-play' : 'i-download');
+      var b = button('pv__waiting skel skel--pill', held ? p.card.pct ? 'Resume' : 'Play' : 'Get this film', held ? 'i-play' : 'i-download');
       b.setAttribute('aria-disabled', 'true');
       return b;
     }
-    if (d.in_library) {
-      var href = d.play && safePath(d.play.href);
-      return href ? playLink(d.play.label.split(' ')[0], href) : null;
+    var stand = watch.asking.stand(d);
+    if (!stand || stand.mode === 'none') return null;
+    if (stand.mode === 'play') {
+      // One word, beside the round buttons: the episode is in the line above.
+      var href = safePath(stand.href);
+      return href ? playLink(stand.text.split(' ')[0], href) : null;
     }
-    if (!d.download) return null;
-    var state = stateOf(p);
-    if (state) return pill(state);
-    if (d.show_tracked) return pill('Already added');
-    var seasons = wanted(d);
-    if (seasons && !seasons.length) return pill('Ready to watch');
-    if (!d.download.request) return null;
-    // Which seasons of a longer show is chosen in its detail.
-    var many = seasons && seasons.length > 1;
-    var go = button('btn--primary', many ? 'Pick seasons' : 'Download', 'i-download');
-    go.addEventListener('click', function () { if (many) openDetail(p); else download(p); });
+    var downloads = stand.listed && (stand.mode === 'way' || stand.mode === 'stuck');
+    var go = el(downloads ? 'a' : 'button');
+    if (downloads) go.setAttribute('href', '/?dl=1');
+    else go.setAttribute('type', 'button');
+    go.setAttribute('tabindex', '-1');
+    watch.asking.dress(go, '', stand, stand.text);
+    if (stand.mode !== 'get') return go;
+    if (p.sending || d.sent) go.setAttribute('aria-disabled', 'true');
+    go.addEventListener('click', function () { askFor(p, stand.seasons); });
     return go;
   }
 
-  /* The badge on the card is newer than the reply when this page queued the title. */
-  function stateOf(p) {
-    var dl = p.data.download;
-    if (dl.state === 'needs_attention') return window.MM.downloading.label.needs_attention;
-    if (dl.state === 'waiting_for_space') return window.MM.downloading.label.waiting_for_space;
-    if (window.MM.downloading.importing(dl.state, dl.pct)) return 'Importing';
-    if (dl.state === 'downloading') return 'Downloading' + (typeof dl.pct === 'number' ? ' ' + dl.pct + '%' : '');
-    // Of a show partly there, whose card says Ready to watch too, the rest may be there to download.
-    if (dl.state === 'in_library' || (dl.state !== 'partial' && posterOf(p.link).querySelector('.watch-badge--in'))) return 'Ready to watch';
-    if (dl.state === 'queued' && p.data.evicted && p.data.evicted.step === 'searching') return window.MM.downloading.label.searching;
-    if (dl.state === 'queued' || posterOf(p.link).querySelector('.watch-badge--queued')) return 'Queued';
-    return '';
+  function unkeepCard(p) {
+    unkeep(p.card.ref);
+    if (p.card.pick) unkeep(p.card.pick);
   }
 
-  function pill(text) {
-    var b = button('watch-btn--grey pv__state', text, text === window.MM.downloading.label.needs_attention ? 'i-triangle-exclamation' : text === 'Ready to watch' || text === 'Already added' ? 'i-circle-check' : 'i-clock');
-    b.setAttribute('aria-disabled', 'true');
-    return b;
-  }
-
-  /* The seasons of a show that can be downloaded, or null when it has no choice of them. */
-  function wanted(d) {
-    if (d.kind === 'movie' || !d.seasons || !d.seasons.length || !d.download.request || !d.download.request.body) return null;
-    return d.seasons.filter(function (s) { return !s.in_library; });
-  }
-
-  function download(p) {
+  /* Ask for it, then read once how it stands. */
+  function askFor(p, seasons) {
     var d = p.data;
-    var req = d.download.request;
-    var url = safePath(req.url);
-    if (!url || p.sending) return;
-    var payload = req.body ? Object.assign({}, req.body) : undefined;
-    var seasons = wanted(d);
-    if (seasons) {
-      var numbers = seasons.map(function (s) { return s.number; });
-      payload.monitored_seasons = numbers.concat(d.seasons.filter(function (s) { return s.in_library; })
-        .map(function (s) { return s.number; }));
-      payload.search_seasons = numbers;
-    }
+    if (p.sending || d.sent) return;
     p.sending = true;
-    p.actions.querySelector('.pv__first').setAttribute('aria-disabled', 'true');
-    MM.api.post(url, payload).then(function (r) {
-      if (r && r.setup) { core.toast(r.setup, { variant: 'info', duration: 10000 }); return; }
-      core.toast(core.takenLine(r, d.title, d.download.mail), { variant: 'success' });
-      d.download.state = 'queued';
-    }, function (err) {
-      unkeep(p.card.ref);
-      if (p.card.pick) unkeep(p.card.pick);
-      var setup = err && err.data && err.data.setup;
-      if (setup && err.status === 409) { core.toast(d.title + ' was asked for already. ' + setup, { variant: 'info', duration: 10000 }); return; }
-      var already = err && err.status === 409;
-      // A 4xx but 429 is final: no try again, and a viewer is not told which service refused.
-      var final = err && err.status >= 400 && err.status < 500 && err.status !== 429;
-      var why = core.viewerRefusal(err) || (final && !seesReasons && err.status !== 403 ? 'It can’t be added right now.' : MM.api.messageOf(err, final ? '' : 'Try again.'));
-      core.toast(already ? MM.api.messageOf(err, d.title + ' has already been added.') : 'Couldn’t add ' + d.title + '.' + (why ? ' ' + why : ''), { variant: already ? 'info' : 'error', duration: setup ? 10000 : 0 });
-      if (already) d.download.state = 'queued';
+    var first = p.actions.querySelector('.pv__first');
+    if (first) {
+      first.setAttribute('aria-busy', 'true');
+      first.setAttribute('aria-disabled', 'true');
+    }
+    watch.asking.send(d, seasons).then(function (r) {
+      if (!r.asked) return unkeepCard(p);
+      if (!r.setup) {
+        telling = true;
+        document.dispatchEvent(new CustomEvent('mm:title-changed', {
+          detail: { ref: p.card.ref, download_state: 'queued', download_pct: null, title: d.title, kind: d.kind, year: d.year, tmdb_ref: cardOf(p.link).getAttribute('data-tmdb-ref') }
+        }));
+        telling = false;
+      }
+      // A preview that has shut asks nothing more.
+      if (live !== p) return unkeepCard(p);
+      return watch.asking.read(d).then(null, function () {
+        d.sent = true; // not to be pressed again on what was said before
+        unkeepCard(p);
+      });
     }).then(function () {
       p.sending = false;
-      if (d.download.state !== 'queued') {
-        actions(p);
-        return;
-      }
-      document.dispatchEvent(new CustomEvent('mm:title-changed', {
-        detail: { ref: p.card.ref, download_state: 'queued', download_pct: null, title: d.title, kind: d.kind, year: d.year }
-      }));
+      if (live === p) actions(p);
     });
   }
 
@@ -1036,8 +1011,9 @@
 
   /* A press on the picture or the words is a press on the card. */
   function pressed(p, e) {
+    if (e.target.closest('[data-dl-open]')) close(p); // Downloads opens over the page
     // A press that redrew its button has left a target that is in nothing.
-    if (e.target.closest('button, .btn') || !p.n.contains(e.target)) return;
+    if (e.target.closest('button, .btn, .ttl-link') || !p.n.contains(e.target)) return;
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // the picture is a real link
     e.preventDefault();
     p.link.click();
@@ -1932,11 +1908,13 @@
     var d = e.detail || {};
     unkeep(d.ref);
     if (flight) flight.stale = true;
-    if (!live || live.card.ref !== d.ref || !live.data || !live.data.download) return;
-    live.data.download.state = d.download_state;
-    live.data.download.pct = d.download_pct;
-    actions(live);
-    core.fadeIn(live.actions.querySelector('.pv__first') || live.actions);
+    var p = live;
+    if (telling || !p || p.card.ref !== d.ref || !p.data || !p.data.now) return;
+    watch.asking.read(p.data).then(function () {
+      if (live !== p) return;
+      actions(p);
+      core.fadeIn(p.actions.querySelector('.pv__first') || p.actions);
+    }, function () {});
   });
 
   document.addEventListener('mm:rating', function (e) {

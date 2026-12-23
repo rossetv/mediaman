@@ -10,6 +10,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
+from typing import TYPE_CHECKING
 
 from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine.api import (
@@ -34,6 +35,9 @@ from mediaman.shared.title_states import (
 )
 
 from ._view import DownloadView
+
+if TYPE_CHECKING:
+    from mediaman.domain.downloads.card_words import Says
 
 
 def season_held(season: SeasonState) -> bool:
@@ -105,6 +109,7 @@ class EngineView(DownloadView):
     # be tracked.
     _unread: set[str] = field(default_factory=set)
     _space: list[Space] = field(default_factory=list)
+    _said: list[dict[str, Says]] = field(default_factory=list)
 
     def answers_for(self, kind: str) -> bool:
         """Whether the engine answered for titles of *kind*. Before anything was read, it is
@@ -166,6 +171,17 @@ class EngineView(DownloadView):
         if status not in (ACTION_QUEUED, ACTION_DOWNLOADING):
             return status, None
         return status, found.progress or 0
+
+    def says(self, kind: str, tmdb_id: int) -> Says | None:
+        if self.title_state(kind, tmdb_id) is None:
+            return None
+        if not self._said:
+            # Imported here: what that module reads imports this one.
+            from mediaman.domain.downloads import card_words
+
+            self._said.append(card_words.of_titles(get_db()))
+        key = _key(kind, tmdb_id)
+        return self._said[0].get(f"{key.kind}-{key.tmdb_id}")
 
     def _waits_for_room(self, item: QueueItem) -> bool:
         """Whether *item* is held for want of room that is on its way: it is then told as

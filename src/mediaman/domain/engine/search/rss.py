@@ -49,6 +49,7 @@ from mediaman.domain.engine.decide.types import (
     Verdict,
 )
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
@@ -582,6 +583,7 @@ class RssLoop:
         grab: bool,
     ) -> int:
         free = free_bytes_for(conn, ctx.unit)
+        room = allowance.room_for(conn, ctx, free)
         aired = aired_ids(conn, ctx.unit, now)
         accepted: list[Candidate] = []
         verdicts: list[Verdict] = []
@@ -590,7 +592,9 @@ class RssLoop:
             try:
                 candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
                 blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
-                verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
+                verdict = evaluate(
+                    candidate, ctx, blocklisted=blocklisted, free_bytes=room(candidate)
+                )
                 verdicts.append(verdict)
                 if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
                     accepted.append(candidate)

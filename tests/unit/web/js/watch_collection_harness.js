@@ -23,7 +23,7 @@ class APIError extends Error {
 
 function film(n, over) {
   const why = (over && over.why_not) || null;
-  return Object.assign({ ref: 'tmdb-movie-' + n, kind: 'movie', title: 'Film ' + n, year: 2000 + n, poster_url: null,
+  return Object.assign({ ref: 'tmdb-movie-' + n, tmdb_ref: 'tmdb-movie-' + n, kind: 'movie', title: 'Film ' + n, year: 2000 + n, poster_url: null,
     in_library: why === 'held', library_ref: why === 'held' ? 'movie-' + (40 + n) : null, download_state: null, download_pct: null,
     release_date: (2000 + n) + '-06-14', here: n === 2, can_request: !why, why_not: why }, over);
 }
@@ -68,9 +68,10 @@ function load(reply) {
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   ['core/dom.js', 'modal-a11y.js', 'core/modal.js', 'watch/core.js', 'watch/keep.js'].forEach(run);
   ctx.MMWatch.browse = { card: (f) => build(doc, ['article', { class: 'watch-card' },
-    ['a', { class: 'watch-card__link', href: f.href || '#' }, ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, f.title], ...(f.download_state ? [['span', { class: 'watch-badge--state' }, f.download_state]] : [])]],
+    ['a', { class: 'watch-card__link', href: f.href || '#' }, ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, f.title], ...(f.download_state ? [['span', { class: 'watch-badge--state watch-badge--' + f.download_state }, ['span', {}, (f.download_says || {}).text || f.download_state]]] : [])]],
     ['div', { class: 'card-tools' }, ['button', { class: 'card-tool card-tool--eye', tabindex: '-1' }], ['button', { class: 'card-tool card-tool--thumb' }]]]) };
   ctx.MMWatch.detail = { open: (ref, o) => opened.push([ref, o && o.title]) };
+  run('title/words.js');
   run('watch/collection.js');
   const body = doc.getElementById('body');
   const into = async (ref, kind) => { ctx.MMWatch.collection.into(body, ref, kind || 'movie'); await settle(); };
@@ -254,6 +255,18 @@ const scenarios = {
     const second = ids(p);
     await p.answer(1);
     return { first, second, sent: p.posts.map((x) => [x.url, x.body]), rows: p.rows(), events: p.events, said: p.q('.coll-dialog__said').textContent, left: p.get() };
+  },
+
+  /* A film asked for before the page was loaded: its card, and the line over the row. */
+  async askedBefore() {
+    const say = async (setup) => {
+      const p = load(SAGA());
+      p.ctx.MM.title.page = { now: () => ({ setup }) };
+      await p.into('tmdb-movie-2');
+      const line = p.q('.coll__setup');
+      return [p.q('.coll .watch-badge--queued').textContent, line && line.textContent];
+    };
+    return { setup: await say('An admin has to finish.'), ready: await say('') };
   },
 
   async setup() {
@@ -600,12 +613,34 @@ const scenarios = {
     return { soon, later: p.get() };
   },
 
+  // The page has said how its film stands before the row comes: the card says the same.
+  async spoken() {
+    const p = load({ name: 'The Saga', films: [film(1), film(2, { why_not: 'requested', download_state: 'searching' }), film(3, { why_not: 'requested', download_state: 'searching' })] });
+    p.ctx.MM.title = Object.assign(p.ctx.MM.title || {}, { page: { now: () => null, says: () => ({ text: 'Not found yet', icon: 'i-magnifying-glass' }) } });
+    await p.into('tmdb-movie-2');
+    return p.cards().map((c) => { const b = c.querySelector('.watch-badge--state'); return b && b.textContent; });
+  },
+
   // One of them downloaded from its own page.
   async elsewhere() {
     const p = load(SAGA());
     await p.into('rec-9');
     p.doc.dispatchEvent({ type: 'mm:title-changed', detail: { ref: 'rec-9', download_state: 'queued', download_pct: null, title: 'Film 2', kind: 'movie', year: 2002 } });
     return { get: p.get() };
+  },
+
+  // A film of the same name and year but another id got elsewhere; then this one under another ref.
+  async namesake() {
+    const p = load(SAGA());
+    await p.into('rec-9');
+    const out = [p.get()];
+    p.told(2, { ref: 'tmdb-movie-99' });
+    out.push(p.get());
+    p.told(2, { ref: 'rec-50', tmdb_ref: 'tmdb-movie-99' });
+    out.push(p.get());
+    p.told(2, { ref: 'rec-50', tmdb_ref: 'tmdb-movie-2', title: 'Renamed' });
+    out.push(p.get());
+    return out;
   },
 
   // The title on show goes by another ref than its card.
@@ -615,7 +650,7 @@ const scenarios = {
     await p.press(p.q('.coll__get'));
     await p.press(p.go());
     await p.answer(0);
-    return { refs: p.events.map((e) => e.ref) };
+    return { refs: p.events.map((e) => e.ref), films: p.events.map((e) => e.tmdb_ref) };
   },
 };
 

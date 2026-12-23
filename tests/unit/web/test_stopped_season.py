@@ -26,8 +26,7 @@ from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_QUEUED
 from mediaman.web.routes.download.confirm import read_download_state
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.watch.asked_api import _still_wanted
-from mediaman.web.routes.watch.manage_api import _state
-from mediaman.web.routes.watch.title_seasons import fill_season_status
+from mediaman.web.routes.watch.title_seasons import season_standings
 from tests.unit.domain.engine.live.test_engine import NOW, _on_engine
 
 SHOW = TitleKey("tv", 700)
@@ -122,15 +121,17 @@ def test_every_reader_tells_a_stopped_season_as_not_on_its_way(conn, monkeypatch
     # Downloads' Coming up.
     assert from_engine._not_out(SHOW, found) is (not filed)
     # The show's page.
-    page = {
-        "title": "Example Show",
-        "seasons": [{"number": 1, "episode_count": 2, "in_library": False, "key": None}],
-        "more_seasons": [],
-        "seasons_request": None,
-    }
-    fill_season_status(page, conn, view, "amy", tmdb_id=700, tvdb_id=7000)
-    (season,) = page["seasons"]
-    assert (season["status"], season["askable"]) == ("partly_held" if filed else "not_asked", True)
+    said = season_standings(
+        conn,
+        view,
+        "amy",
+        tmdb_id=700,
+        tvdb_id=7000,
+        title="Example Show",
+        seasons=[{"number": 1, "episode_count": 2, "key": None}],
+        air_dates={},
+    )[1]
+    assert (said["status"], said["askable"]) == ("partly_held" if filed else "not_asked", True)
 
 
 @pytest.mark.parametrize("airing", [False, True])
@@ -165,18 +166,6 @@ def test_a_season_with_episodes_still_searched_for_is_not_called_stopped(conn, m
 
     assert engine_status(conn, engine, SHOW, 1)["state"] == "searching"
     assert catalog.EngineView(engine=engine).brought("tv", 700, 1) == "asked"
-
-
-def test_manage_shows_a_partly_stopped_season_as_it_is_stored(conn, monkeypatch):
-    engine = _stopped(conn, monkeypatch, filed=1, airing=False, out=3)
-
-    def shown() -> tuple[bool, list[bool]]:
-        (season,) = _state(conn, engine, engine.title_for("tv", tmdb_id=700))["seasons"]
-        return season["wanted"], [e["wanted"] for e in season["episodes"]]
-
-    assert shown() == (True, [True, False, False])
-    engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(1, 1)}), False)
-    assert shown() == (True, [False, False, False])
 
 
 @pytest.mark.parametrize("season", [1, None])

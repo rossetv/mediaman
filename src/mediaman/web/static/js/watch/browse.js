@@ -94,7 +94,7 @@
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
-    var badge = core.stateBadge(item.download_state, item.download_pct, item.in_library);
+    var badge = core.stateBadge(item.download_state, item.download_pct, item.in_library, item.download_says);
     if (badge) poster.appendChild(badge);
     // A pick made since the person's visit before.
     if (item.new && item.ai_pick) poster.appendChild(el('span', 'watch-badge rec-new', 'New'));
@@ -118,9 +118,12 @@
     return caption;
   }
 
-  /* A card of the title under another ref (a pick, a result): it prints the
-     same title, kind and year. */
+  /* A card of the title under another ref (a pick, a result): known by its ids
+     where both sides have them, else it prints the same title, kind and year. */
   function sameTitle(link, detail) {
+    var marked = link.closest('[data-tmdb-ref]');
+    var byId = core.sameById(detail, { ref: link.getAttribute('data-title-ref'), tmdb_ref: marked && marked.getAttribute('data-tmdb-ref') });
+    if (byId !== null) return byId;
     if (!detail.title || !detail.kind) return false;
     var title = link.querySelector('.watch-card__title');
     var sub = link.querySelector('.watch-card__sub');
@@ -137,7 +140,7 @@
       var poster = link.querySelector('.watch-card__poster');
       if (!poster) return;
       var old = poster.querySelector('.watch-badge--state');
-      var fresh = core.stateBadge(detail.download_state, detail.download_pct, link.hasAttribute('data-in-library'));
+      var fresh = core.stateBadge(detail.download_state, detail.download_pct, link.hasAttribute('data-in-library'), detail.download_says);
       if (old && fresh) old.replaceWith(fresh);
       else if (old) old.remove();
       else if (fresh) poster.appendChild(fresh);

@@ -5658,6 +5658,14 @@ const scenarios = {
     return { text: p.q('[data-message-text]').textContent, retry: !p.q('[data-retry]').hidden, playDisabled: p.q('[data-play]').disabled === true, focusOnBack: doc.activeElement === p.q('[data-message]').querySelector('a') };
   },
 
+  async another_title(p) {
+    p.replies[0] = { err: { status: 422, error: 'another_title' } };
+    await settle();
+    click(p.q('[data-play]'));
+    await settle();
+    return { starts: p.starts().length, text: p.q('[data-message-text]').textContent, retry: !p.q('[data-retry]').hidden };
+  },
+
   /* The volume the page starts with, and what is kept when it changes. */
   async volume(p) {
     const start = { volume: p.video.volume, muted: p.video.muted, mute: p.q('[data-mute]').getAttribute('aria-label') };

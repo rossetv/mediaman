@@ -90,7 +90,7 @@ class _ShowRead(BaseModel):
 
 class _KeepShowBody(BaseModel):
     duration: str = "forever"
-    season_ids: list[str] = Field(default_factory=list, max_length=50)
+    season_ids: list[str] = Field(default_factory=list, max_length=500)
     read: _ShowRead | None = None
 
 

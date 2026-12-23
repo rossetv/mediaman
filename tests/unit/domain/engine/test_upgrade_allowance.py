@@ -16,13 +16,14 @@ from mediaman.domain.engine.api import DiskUse, GrabRefused, Landing, TitleKey, 
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.planner import DueSearch
 from mediaman.domain.engine.decide.types import Unit, Verdict
+from mediaman.domain.engine.decide.whose import Says, Show, Whose
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import HeldBack
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import presence, store
-from mediaman.domain.engine.live import unwritten
+from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.live.reads import unasked_upgrades
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.upgrade import Standing
@@ -195,6 +196,48 @@ def test_an_upgrade_takes_neither_the_queues_room_nor_what_was_made_for_a_wanted
         _take(world, film)
     world.free["/media/movies"] = (KEEP_GB + 75) * GB
     _take(world, film)
+
+
+def _right_copy(world, n: int, size_gb: int):
+    """The copy fetched for a film whose file is another's, which counts as none."""
+    ctx, release = _film(world, n, size_gb)
+    movie = ctx.unit.title_id
+    store.add_movie_file(world.conn, movie, f"{n}.mkv", ISO, other_show_state="again")
+    return replace(ctx, standings={}, mistaken=frozenset({movie})), release
+
+
+def test_the_right_copy_of_another_films_file_is_sent_only_into_room_no_title_goes_for(world):
+    film, asked = _right_copy(world, 1, 30), _right_copy(world, 2, 30)
+    world.free["/media/movies"] = (KEEP_GB + 29) * GB
+    for only_way in (False, True):
+        with pytest.raises(GrabRefused):
+            _take(world, film, only_way=only_way)
+    world.free["/media/movies"] += GB
+    ref = _take(world, film)
+
+    # Sent, it makes way for what is wanted, and is never what a title goes for.
+    assert [r for _, r in reads.unasked_upgrades(world.conn)] == [ref]
+    world.free["/media/movies"] = 60 * GB
+    ref = _take(world, asked, asked=True)
+    assert ref not in [r for _, r in reads.unasked_upgrades(world.conn)]
+
+
+def test_only_a_persons_own_pick_is_sent_where_a_title_would_go_for_what_may_be_anothers(world):
+    ctx, release = _episode(world, 1, 30, on_disk=False)
+    other = Show("Example Show", 2019, tmdb_id=77)
+    doubted = ctx, replace(release, whose=Whose(Says.NOTHING, among=(other,)))
+    world.free["/media/movies"] = (KEEP_GB + 29) * GB
+    for origin in ("backlog", "press"):
+        with pytest.raises(GrabRefused):
+            _take(world, doubted, origin=origin)
+    ref = _take(world, doubted, origin="press", picked=True)
+    assert reads.unasked_upgrades(world.conn) == []
+
+    state.cancel_grab(world.conn, world.grab_row(ref)["id"], ISO, error="stopped")
+    world.free["/media/movies"] += GB
+    ref = _take(world, doubted, origin="press")
+    # Under way, it still makes way for what is surely wanted.
+    assert [r for _, r in reads.unasked_upgrades(world.conn)] == [ref]
 
 
 @pytest.mark.parametrize(("free_gb", "after"), [(59, "cancelled"), (60, "queued")])

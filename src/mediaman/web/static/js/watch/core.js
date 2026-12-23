@@ -26,8 +26,9 @@
   }
 
   /* The download state on a poster, or null when the title can be downloaded. *inLibrary* counts
-     as Ready where nothing is downloading or wrong with it. */
-  function stateBadge(state, pct, inLibrary) {
+     as Ready where nothing is downloading or wrong with it. *says* is what the title's own page says of
+     one on its way, {text, icon, stuck}: stuck, only an admin can put it right. */
+  function stateBadge(state, pct, inLibrary, says) {
     var look;
     var kind;
     var text;
@@ -36,7 +37,7 @@
     if (window.MM.downloading.importing(state, pct)) {
       look = 'i-arrow-down';
       kind = 'downloading';
-      text = 'Importing';
+      text = 'Nearly there';
     } else if (state === 'downloading') {
       look = 'i-arrow-down';
       kind = 'downloading';
@@ -68,6 +69,17 @@
       text = 'Ready';
     } else {
       return null;
+    }
+    // How far it got is no news of one that stands still.
+    if (says && said && /^(\d+% · )?On hold$/.test(says.text)) {
+      said = '';
+      text = pct + '% · On hold';
+    }
+    // In place for the downloader, and not listed by Plex yet, it is not ready.
+    if (says && says.text && !said && text.indexOf('% · ') < 0 && !(kind === 'in' && inLibrary)) {
+      if (kind === 'in') kind = 'queued';
+      text = says.stuck && isAdmin() ? 'Needs you' : says.text;
+      look = says.icon || look;
     }
     var badge = el('span', 'watch-badge watch-badge--state watch-badge--' + kind);
     badge.appendChild(window.MM.dom.icon(look));
@@ -127,9 +139,22 @@
     tellDelete((data && data.message) || 'Deleted ' + title + '.', 'success');
   }
 
-  function sayNotDeleted(title, err) {
-    if (err && err.error === 'already_deleted') return tellDelete(title + ' was already deleted.', 'info');
-    if (err && err.error === 'not_in_library') return tellDelete(title + ' is no longer in the library.', 'info');
+  /* What went wrong before is done with once a dialog opens, and would lie over it. */
+  function clearErrors() { window.MM.dom.qa('.ui-toast--error:not(.is-leaving)').forEach(function (node) { window.UIFeedback.dismiss(node); }); }
+
+  /* *seasons*: how many of them were to go together. */
+  function sayNotDeleted(title, err, seasons) {
+    var went = ((err && err.data && err.data.deleted) || []).length;
+    if (went) {
+      return tellDelete((went === seasons ? title + ' was deleted, but the server then reported a problem. '
+        : 'Only part of ' + title + ' was deleted: ' + went + ' of ' + seasons + ' seasons. ') + window.MM.api.messageOf(err, 'Try again.'), 'error');
+    }
+    if (err && err.error === 'already_deleted') {
+      return tellDelete(seasons > 1 ? 'Part or all of ' + title + ' was already deleted. Nothing was deleted now.' : title + ' was already deleted.', 'info');
+    }
+    if (err && err.error === 'not_in_library') {
+      return tellDelete(seasons > 1 ? 'Part or all of ' + title + ' is no longer in the library. Nothing was deleted.' : title + ' is no longer in the library.', 'info');
+    }
     if (err && err.error === 'already_deleting') return tellDelete(title + ' is being deleted.', 'info');
     var why = window.MM.api.messageOf(err, '');
     tellDelete(why ? title + ': ' + why : 'Couldn’t delete ' + title + '. Try again.', 'error');
@@ -211,6 +236,25 @@
     if (err && err.data && err.data.setup) return err.data.setup;
     if (isAdmin() || !err || !(err.status >= 500)) return null;
     return err.data && err.data.retry === false ? 'It can’t be added right now.' : 'Try again later.';
+  }
+
+  /* What asks for the film, or for the seasons *numbers* of the show (null for all of it):
+     {url, body} out of the title's answer *d* and its `now`, or null where nothing can be
+     asked. A show nobody follows yet is asked for whole with no season lists, so that later
+     seasons come too. */
+  function askRequest(d, numbers) {
+    var whole = d.download && d.download.request;
+    if (d.kind === 'movie') return (d.now.evicted && d.now.evicted.request) || whole;
+    if (!numbers) return whole || d.seasons_request;
+    var req = d.seasons_request || whole;
+    if (!req) return null;
+    var lists = { search_seasons: numbers };
+    if (!d.now.tracked) {
+      lists.monitored_seasons = numbers.concat((d.seasons || []).filter(function (s) {
+        return s.in_library && s.number && numbers.indexOf(s.number) < 0;
+      }).map(function (s) { return s.number; }));
+    }
+    return { url: req.url, body: Object.assign({}, req.body, lists) };
   }
 
   function reduceMotion() {
@@ -417,6 +461,20 @@
   var TMDB_RE = /^tmdb-(movie|tv)-[0-9]{1,18}$/;
 
   function tmdbRef(item) { return item && TMDB_RE.test(item.tmdb_ref || '') ? item.tmdb_ref : ''; }
+
+  var LIBRARY_RE = /^(movie|show)-[0-9]+$/;
+
+  function idOf(item, field, re) { return re.test(item[field] || '') ? item[field] : re.test(item.ref || '') ? item.ref : ''; }
+
+  /* Whether *a* and *b* are one title by their ids: a TMDB ref on each side, else a library
+     ref on each. Null where they share neither, which leaves it to their names. */
+  function sameById(a, b) {
+    var x = idOf(a, 'tmdb_ref', TMDB_RE), y = idOf(b, 'tmdb_ref', TMDB_RE);
+    if (x && y) return x === y;
+    x = idOf(a, 'library_ref', LIBRARY_RE);
+    y = idOf(b, 'library_ref', LIBRARY_RE);
+    return x && y ? x === y : null;
+  }
 
   function markOf(item) {
     var mark = item && item.mark_kind + '/' + item.mark_key;
@@ -828,6 +886,7 @@
     seasonsText: seasonsText,
     sheetPull: sheetPull,
     markOf: markOf,
+    sameById: sameById,
     caption: caption,
     watchedBadge: watchedBadge,
     scores: scores,
@@ -864,11 +923,13 @@
     sayNotDeleted: sayNotDeleted,
     mailLine: mailLine,
     takenLine: takenLine,
+    clearErrors: clearErrors,
     settingsUrl: SETTINGS_URL,
     toastQueuedAgain: toastQueuedAgain,
     toastQueuedAgainAsking: toastQueuedAgainAsking,
     queuedAgainOpts: queuedAgainOpts,
     viewerRefusal: viewerRefusal,
+    askRequest: askRequest,
     reduceMotion: reduceMotion,
     coarsePointer: coarsePointer,
     token: token,

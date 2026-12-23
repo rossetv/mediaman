@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from mediaman.domain.library.metadata.tmdb import vote_of
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import ACTION_DOWNLOADING, ACTION_QUEUED
+
+if TYPE_CHECKING:
+    from mediaman.domain.downloads.card_words import Says
 
 _TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/"
 _PROXY_IMAGE_BASE = "/api/watch/img/tmdb/"
@@ -53,10 +56,11 @@ def discover_card(
     library_ref: str | None,
     download_state: str | None,
     download_pct: int | None,
+    says: Says | None = None,
 ) -> dict[str, object]:
     """One card of a discover row, a TMDB search result or a recommendation."""
     path = title_path(ref, title, year=year, kind=kind)
-    return {
+    card: dict[str, object] = {
         "ref": ref,
         "kind": kind,
         "title": title,
@@ -71,6 +75,9 @@ def discover_card(
             download_pct if download_state in (ACTION_QUEUED, ACTION_DOWNLOADING) else None
         ),
     }
+    if says is not None and not (says["arriving"] and library_ref is not None):
+        card["download_says"] = says
+    return card
 
 
 def tmdb_rating(value: object) -> float | None:

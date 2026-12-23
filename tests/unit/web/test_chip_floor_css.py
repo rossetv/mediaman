@@ -133,12 +133,6 @@ FLOORS = {
         "ttl-rating--tmdb",
         "ttl-rating--meta",
     ],
-    (".dl-state:not(.dl-state--none)", "_watch_detail.css"): [
-        "dl-state",
-        "dl-state--queued",
-        "dl-state--downloading",
-        "dl-state--done",
-    ],
     (".ttl .watch-ep__state", "_watch_detail.css"): ["watch-ep__state--active"],
     (".act-tag--away", "_watch_activity.css"): ["act-tag"],
     (".hx-day__top.is-stuck", "_history.css"): ["is-pushed"],

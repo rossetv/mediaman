@@ -60,6 +60,8 @@ async function loaded(extra, answer) {
     ...extra,
   });
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  ctx.CustomEvent = ctx.CustomEvent || class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
+  ctx.document.dispatchEvent = ctx.document.dispatchEvent || (() => {});
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/another-copy.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/play-on.js'), 'utf8'), ctx);
   await settle();

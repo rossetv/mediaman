@@ -9,7 +9,11 @@ import pytest
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
-from mediaman.web.routes.watch.title_seasons import fill_season_status, missing_seasons
+from mediaman.web.routes.watch.title_seasons import (
+    fill_seasons_request,
+    missing_seasons,
+    season_standings,
+)
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -86,11 +90,18 @@ def people(conn):
     return conn
 
 
-def _fill(conn, page, view, username="amy", **ids):
-    fill_season_status(page, conn, view, username, **{"tmdb_id": 77, "tvdb_id": 5500, **ids})
-    return {
-        s["number"]: (s["status"], s["asked"], s["askable"], s["refusal"]) for s in page["seasons"]
-    }
+def _fill(conn, page, view, username="amy", tmdb_seasons=()):
+    said = season_standings(
+        conn,
+        view,
+        username,
+        tmdb_id=77,
+        tvdb_id=5500,
+        title=page["title"],
+        seasons=[*page["seasons"], *page["more_seasons"]],
+        air_dates={s["number"]: s.get("air_date") for s in tmdb_seasons},
+    )
+    return {n: (s["status"], s["asked"], s["askable"], s["refusal"]) for n, s in said.items()}
 
 
 def _delete(conn, season):
@@ -164,15 +175,15 @@ def test_a_season_the_last_scan_listed_is_held_though_the_engine_has_nothing_of_
     assert _fill(people, _page(2), _view(_sonarr_season(2)))[2][0] == status
 
 
-@pytest.mark.parametrize(
-    ("username", "askable", "refusal"), [("amy", False, "removed"), ("boss", True, None)]
-)
-def test_a_season_mediaman_deleted_is_offered_to_an_admin_alone(people, username, askable, refusal):
+@pytest.mark.parametrize(("username", "askable"), [("amy", False), ("boss", True)])
+def test_a_season_mediaman_deleted_is_told_so_and_offered_to_an_admin_alone(
+    people, username, askable
+):
     _delete(people, 2)
 
     found = _fill(people, _page(2, 3), _view(_sonarr_season(2), _sonarr_season(3)), username)
 
-    assert found[2] == ("not_asked", False, askable, refusal)
+    assert found[2] == ("not_asked", False, askable, "removed")
     assert found[3] == ("not_asked", False, True, None)
 
 
@@ -190,8 +201,10 @@ def test_a_part_of_a_season_that_is_leaving_is_offered_to_nobody(people):
 
 def test_what_asks_for_seasons_is_the_picks_own_route_or_searchs(people):
     pick, show = _page(1), _page(1)
-    _fill(people, pick, _view(), download_url="/api/watch/picks/7/download")
-    _fill(people, show, _view(_sonarr_season(1)), tmdb_id=None)
+    fill_seasons_request(
+        pick, _view(), tmdb_id=77, tvdb_id=5500, download_url="/api/watch/picks/7/download"
+    )
+    fill_seasons_request(show, _view(_sonarr_season(1)), tmdb_id=None, tvdb_id=5500)
 
     assert pick["seasons_request"] == {"url": "/api/watch/picks/7/download", "body": {}}
     assert show["seasons_request"] == {
@@ -205,33 +218,25 @@ def test_the_seasons_only_tmdb_knows_of_come_beside_plexs_and_have_a_status_too(
     tmdb = [{"number": n, "name": f"Season {n}", "episode_count": 8} for n in (1, 2, 3)]
     page["more_seasons"] = missing_seasons(page["seasons"], tmdb)
 
-    _fill(people, page, _view(_sonarr_season(1), _sonarr_season(2), _sonarr_season(3)))
+    said = _fill(people, page, _view(_sonarr_season(1), _sonarr_season(2), _sonarr_season(3)))
 
     assert [s["number"] for s in page["seasons"]] == [0, 2]
-    assert [
-        (s["number"], s["key"], s["in_library"], s["askable"]) for s in page["more_seasons"]
-    ] == [
-        (1, None, False, True),
-        (3, None, False, True),
+    assert [(s["number"], s["key"], s["in_library"]) for s in page["more_seasons"]] == [
+        (1, None, False),
+        (3, None, False),
     ]
-
-
-def test_a_page_says_when_the_states_are_still_to_come(people):
-    ready, early = _page(1), _page(1)
-    _fill(people, ready, _view())
-    _fill(people, early, catalog.DownloadView(starting=True))
-
-    assert (ready["seasons_pending"], early["seasons_pending"]) == (False, True)
+    assert (said[1][2], said[3][2]) == (True, True)
 
 
 def test_with_downloads_switched_off_there_is_no_way_to_ask(people, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     page = _page(1)
 
-    _fill(people, page, _view(answering=False))
+    said = _fill(people, page, _view(answering=False))
+    fill_seasons_request(page, _view(answering=False), tmdb_id=77, tvdb_id=5500)
 
     assert page["seasons_request"] is None
-    assert page["seasons"][0]["askable"] is False
+    assert said[1][2] is False
 
 
 @pytest.mark.parametrize("linked", ["id", "folder"])
@@ -271,3 +276,12 @@ def test_a_season_somebody_stopped_part_of_can_be_asked_for_again(people, files,
     found = _fill(people, _page(1), view)
 
     assert found[1] == (status, False, True, None)
+
+
+@pytest.mark.parametrize(
+    ("here", "beside"), [([1], [0, 2]), ([2025, 2026], [0]), ([1, 2026], [0]), ([], [0, 1, 2])]
+)
+def test_tmdbs_seasons_stand_beside_plexs_unless_plex_numbers_the_show_by_the_year(here, beside):
+    found = missing_seasons([{"number": n} for n in here], [{"number": n} for n in (0, 1, 2)])
+
+    assert [s["number"] for s in found] == beside

@@ -68,6 +68,12 @@ _NOT_SHADOWED = (
 )
 _CHUNK = 500
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
+# Of a file f, whether the engine downloaded it, and from which indexer.
+_FETCHED = "g.id IS NOT NULL AS grabbed, i.name AS indexer"
+_FETCHED_FROM = (
+    " LEFT JOIN engine_grabs g ON g.id = f.imported_from_grab_id"
+    " LEFT JOIN engine_indexers i ON i.id = g.indexer_id"
+)
 _FILES: dict[Kind, str] = {"tv": "engine_episode_files", "movie": "engine_movie_files"}
 
 
@@ -123,7 +129,7 @@ def _folder(root: str | None, relative: str | None) -> str:
 
 _TITLE_SQL = (
     "SELECT t.id, t.tmdb_id, t.title, t.year, t.profile_id, t.profile_overrides, "
-    "r.path AS root, t.path AS rel{extra} FROM {table} t "
+    "t.plex_library_id, r.path AS root, t.path AS rel{extra} FROM {table} t "
     "LEFT JOIN engine_root_folders r ON r.id = t.root_folder_id"
 )
 
@@ -139,6 +145,7 @@ def _title(kind: Kind, row: sqlite3.Row) -> Title:
         folder=_folder(row["root"], row["rel"]),
         overrides=_overrides(row["profile_id"], row["profile_overrides"]),
         release_date=None if tv else _day(row["release_date"]),
+        library_id=row["plex_library_id"],
     )
 
 
@@ -411,18 +418,19 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
 
 
 def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:
-    """The id and ref of each download on its way that only takes the place of files, be they
-    another show's, and that nobody asked for, the latest first. A file of another show that a
-    person wants replaced is asked for."""
+    """The id and ref of each download on its way that no title goes for, the latest first: one
+    nobody asked for that only takes the place of files, another show's among them, and one that
+    may itself be another title's. A file of another show's that a person wants replaced is asked
+    for."""
     return [
         (row[0], row[1])
         for row in conn.execute(
             f"SELECT g.id, g.tracking_id FROM engine_grabs g WHERE {LIVE_SQL}"
-            " AND g.origin != 'press' AND g.asked = 0 AND NOT EXISTS ("
+            " AND (g.unsure = 1 OR g.origin != 'press' AND g.asked = 0 AND NOT EXISTS ("
             "  SELECT 1 FROM engine_grab_items i LEFT JOIN engine_episodes e ON e.id = i.episode_id"
             "  LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = g.id"
             "  AND i.active = 1 AND (COALESCE(e.file_id, m.file_id) IS NULL OR e.file_id IN"
-            "   (SELECT id FROM engine_episode_files WHERE other_show_state = 'asked')))"
+            "   (SELECT id FROM engine_episode_files WHERE other_show_state = 'asked'))))"
             " ORDER BY g.id DESC",
             _ACTIVE,
         )
@@ -486,8 +494,8 @@ def files_by_id(
         if season is not None:
             raise ValueError("a movie has no seasons")
         found = conn.execute(
-            "SELECT f.* FROM engine_movies m JOIN engine_movie_files f ON f.id = m.file_id "
-            "WHERE m.id = ?",
+            f"SELECT f.*, {_FETCHED} FROM engine_movies m"
+            f" JOIN engine_movie_files f ON f.id = m.file_id{_FETCHED_FROM} WHERE m.id = ?",
             (row["id"],),
         ).fetchall()
         return {f["id"]: _file(folder, f, ()) for f in found}
@@ -501,8 +509,8 @@ def files_by_id(
     ):
         raise ValueError(f"no season {season} of {key}")
     rows = conn.execute(
-        "SELECT f.*, e.season_number, e.episode_number FROM engine_episodes e "
-        "JOIN engine_episode_files f ON f.id = e.file_id WHERE e.series_id = ?"
+        f"SELECT f.*, e.season_number, e.episode_number, {_FETCHED} FROM engine_episodes e"
+        f" JOIN engine_episode_files f ON f.id = e.file_id{_FETCHED_FROM} WHERE e.series_id = ?"
         + ("" if season is None else " AND e.season_number = ?"),
         (row["id"],) if season is None else (row["id"], season),
     ).fetchall()
@@ -522,6 +530,8 @@ def _file(folder: str, row: sqlite3.Row, episodes: tuple[EpisodeRef, ...]) -> Me
         imported_at=_when(row["added_at"]),
         episodes=episodes,
         release_name=row["release_title"] or "",
+        grabbed=bool(row["grabbed"]),
+        indexer=row["indexer"] or "",
     )
 
 
@@ -576,7 +586,7 @@ def episodes(
     rows = conn.execute(
         "SELECT e.season_number, e.episode_number, e.title, e.air_date_utc, e.file_id,"
         " t.monitored AND n.monitored AND e.monitored AND n.evicted_at IS NULL AS wanted,"
-        " n.evicted_at IS NOT NULL AS evicted, f.quality_name"
+        f" n.evicted_at IS NOT NULL AS evicted, f.quality_name, NOT ({_NOT_HELD}) AS held"
         " FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
         " JOIN engine_seasons n ON n.series_id = e.series_id"
         " AND n.season_number = e.season_number"
@@ -584,7 +594,7 @@ def episodes(
         f" WHERE e.series_id = ? AND {_NOT_SHADOWED} AND {_COUNTED}"
         + ("" if season is None else " AND e.season_number = ?")
         + " ORDER BY e.season_number, e.episode_number",
-        (series_id, _sql_time(now)) if season is None else (series_id, _sql_time(now), season),
+        (_sql_time(now), series_id, _sql_time(now), *(() if season is None else (season,))),
     ).fetchall()
     return tuple(
         EpisodeState(
@@ -595,6 +605,7 @@ def episodes(
             evicted=bool(r["evicted"]),
             has_file=r["file_id"] is not None,
             quality=(r["quality_name"] or "") if r["file_id"] is not None else "",
+            held=bool(r["wanted"] and r["held"]),
         )
         for r in rows
     )

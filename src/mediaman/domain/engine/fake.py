@@ -601,7 +601,12 @@ class FakeEngine:
         return tuple(found)
 
     def grab(
-        self, release: Release, *, replace_existing: bool = False, picked: bool = False
+        self,
+        release: Release,
+        *,
+        replace_existing: bool = False,
+        pressed: bool = False,
+        picked: bool = False,
     ) -> str:
         self._answering()
         tracked = self._tracked(release.key)
@@ -1113,6 +1118,8 @@ class FakeEngine:
                 self._now,
                 () if slot is None else (slot,),
                 release.name,
+                grabbed=True,
+                indexer=release.indexer,
             )
             self._disk.add(new.path)
             tracked.files[slot] = new

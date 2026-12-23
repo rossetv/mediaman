@@ -155,21 +155,28 @@
     return '<h3 class="yo-group__head' + (first ? ' stxf-h1' : '') + '">' + title + '</h3><div class="yo-group">' + body + '</div>';
   }
 
-  function askRow(title, sub) {
-    return row(to('doubts'), '<span class="yo-row__ico stxf-ico--ask">' + F.ico('i-circle-exclamation') + '</span>',
+  /* *asks*: it waits for the person, and is marked so; what is being done by itself is not. */
+  function askRow(title, sub, asks, attrs) {
+    return row(attrs, asks ? '<span class="yo-row__ico stxf-ico--ask">' + F.ico('i-circle-exclamation') + '</span>' : tile('grey', 'i-rotate-right'),
       '<span class="stxf-name">' + title + '</span>', '<span class="stxf-name">' + sub + '</span>', chev());
   }
 
   function doubtsRow() {
     var doubts = F.data.doubts;
     var out = '';
+    // Both rows open one view: the way back from it is to the one that did.
+    var from = doubts.episodes && (view.from !== 'titles' || !doubts.other_files) ? 'episodes' : 'titles';
+    function opens(at) { return 'data-doubts="' + at + '"' + (at === from ? ' data-you-from="settings/files/doubts"' : ''); }
     if (doubts.episodes) {
       var shows = doubts.shows;
       var names = doubts.show_count > shows.length || doubts.show_count > 3
         ? shows.slice(0, 2).join(', ') + ' and ' + (doubts.show_count - 2) + ' others' : F.join(shows);
-      out += askRow(F.plural(doubts.episodes, 'episode') + ' to check', F.esc(names));
+      out += askRow(F.plural(doubts.episodes, 'episode') + ' to check', F.esc(names), true, opens('episodes'));
     }
-    if (doubts.other_files) out += askRow(F.plural(doubts.other_files, 'file') + ' of another show', 'Two shows share a name');
+    if (doubts.other_files) {
+      var asks = doubts.files_to_check;
+      out += askRow(asks ? F.plural(asks, 'title') + ' to check' : F.plural(doubts.other_files, 'title') + ' being put right', asks ? 'Files that may be another title’s' : 'Files being replaced', asks, opens('titles'));
+    }
     return out ? '<div class="yo-group stxf-top">' + out + '</div>' : '';
   }
 
@@ -270,6 +277,10 @@
       button.setAttribute('aria-expanded', String(view.names));
       F.fold(view.body.querySelector('[data-namesf]'), view.names);
       view.html = null;
+    } else if (button.hasAttribute('data-doubts')) {
+      view.from = button.getAttribute('data-doubts');
+      paint();
+      F.open('settings/files/doubts', { titles: view.from === 'titles' });
     } else if (button.hasAttribute('data-open-new')) F.open('settings/files/new', { pid: button.getAttribute('data-open-new') });
   }
 
@@ -279,6 +290,7 @@
       view = v;
       v.all = false;
       v.names = false;
+      v.from = '';
       v.html = null;
       v.body.addEventListener('click', pressed);
       paint();

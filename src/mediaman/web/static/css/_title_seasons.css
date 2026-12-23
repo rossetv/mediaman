@@ -1,0 +1,146 @@
+/* A title's page: the list of a show's seasons, a season's mark and words, and its episodes. */
+
+.tl-seasons .ttl__sec-head { min-height: 44px; margin-bottom: 8px; }
+.sl { list-style: none; margin: 0; padding: 0; border-radius: 14px; background: var(--s2); overflow: hidden; overflow: clip; }
+.sl__s { position: relative; }
+.sl__s + .sl__s::before { content: ""; position: absolute; z-index: 1; top: 0; right: 0; left: 56px; border-top: 1px solid var(--hair); }
+.sl__row { position: relative; display: flex; align-items: center; gap: 12px; padding-right: 14px; }
+.sl__open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0 8px 14px; text-align: left; color: inherit; }
+button.sl__open::after { content: ""; position: absolute; inset: 0; transition: background-color var(--dur-fast) var(--ease-out); }
+@media (hover: hover) { button.sl__open:hover::after { background: rgb(255 255 255 / .035); } }
+button.sl__open:active::after { background: rgb(255 255 255 / .06); }
+/* Drawn inside: the list cuts off what is outside it. */
+.sl__open:focus-visible { outline-offset: -3px; border-radius: 14px; }
+/* Over the row's own press. */
+.sl__row > :is(.tl-get, .ttl-link) { position: relative; z-index: 1; }
+.sl__t { flex: 1; min-width: 0; line-height: 1.3; }
+.sl__t > b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.sl__t > b > i { font-style: normal; font-weight: 400; color: var(--t2); margin-left: 4px; }
+/* Read whole: why a season was evicted, or why a press on it did nothing. */
+.sl__t > small { display: block; margin-top: 2px; font-size: 13px; color: var(--t3); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sl__t > small.is-bad { color: var(--warning); }
+.sl__t > small.tl-err { color: var(--danger-text); }
+.is-away .sl__t > b { color: var(--t2); font-weight: 500; }
+.sl__chev { flex: none; width: 14px; font-size: 11px; color: var(--t3); transition: transform var(--dur-slow) var(--ease-push); pointer-events: none; }
+.sl__s.is-open > .sl__row > .sl__chev { transform: rotate(180deg); }
+.tl-get { min-width: 64px; padding: 0 14px; font-size: 13px; font-weight: 600; background: var(--s4); color: var(--t1); }
+.tl-get[aria-disabled="true"] { opacity: 1; cursor: progress; }
+.tl-get .btn-spinner { margin: 0 6px 0 0; }
+@media (hover: hover) { .tl-get:hover { background: var(--accent-cta); } }
+.tl-rest { position: relative; font-size: 13px; }
+/* 44px to press, whatever a button or a switch shows. */
+.tl-get::after, .tl-rest::after, .ep-range > .fpill::after { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)) 0; }
+.sl .tog::before { content: ""; position: absolute; inset: -9px -4px; }
+
+/* The mark a season or a run of them leads with. */
+.gl { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-size: 13px; color: var(--t2); }
+.gl.is-here { background: var(--s4); color: var(--t1); font-size: 12px; }
+.gl.is-off { border: 1.5px dashed color-mix(in srgb, var(--t1) 38%, transparent); color: var(--t3); }
+.gl.is-wait { background: var(--rgba-accent-bg); color: var(--accent-text); }
+.gl.is-bad { background: var(--rgba-warning-bg); color: var(--warning); font-size: 15px; }
+.gl--ring { fill: none; stroke: color-mix(in srgb, var(--t1) 20%, transparent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.gl--ring > .on { stroke: var(--t1); stroke-dasharray: 100; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset var(--dur-draw) var(--ease-out); }
+.gl--ring.is-dl > .on, .gl--ring > path { stroke: var(--accent-hi); }
+.gl--ring > path { stroke-width: 1.9; }
+
+.sl-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-slow) var(--ease-push); }
+.sl-fold > * { min-height: 0; overflow: hidden; }
+.sl-fold.is-open { grid-template-rows: 1fr; }
+/* The room over the first control is what it takes to press it: the fold cuts off what is outside. */
+.sl__in { padding: 6px 14px 12px; }
+/* What a search led to stands lit for a moment, and fades. */
+.sl__row, .ep-miss { transition: background-color var(--dur-draw) var(--ease-out); }
+.sl__s.is-found > .sl__row, .ttl .sl .watch-eprow.is-found, .sl .ep-miss.is-found { background-color: var(--rgba-accent-bg); }
+
+/* An opened season: its words, what an admin can do, its episodes. */
+.ttl .sl .ttl__season { display: block; }
+.ttl .sl .ttl__season-about { max-width: none; margin-bottom: 10px; }
+.ttl .sl .ttl__season-text { max-width: 68ch; }
+.ttl .sl .watch-episodes { padding: 0; margin: 0; }
+.ttl .sl .watch-eprow { margin-inline: -6px; grid-template-columns: minmax(0, 1fr) 96px; background: none; }
+.ttl .sl .watch-ep { --ep-num: 22px; --ep-thumb: 148px; --ep-gap: 14px; --ep-pad: 6px; padding: 8px 6px; }
+.ttl .sl .watch-ep__meta { font-size: 13px; }
+.ttl .sl .watch-ep__num { font-size: 15px; font-variant-numeric: tabular-nums; }
+.ttl .sl .watch-ep__more { margin-left: calc(6px + 22px + 148px + 2 * 14px); }
+.ttl .sl .watch-eprow:has(> :is(.watch-ep--in-progress, .watch-ep--next)) { background: rgb(255 255 255 / .05); }
+@media (hover: hover) { .ttl .sl .watch-eprow:hover { background: rgb(255 255 255 / .06); box-shadow: none; transform: none; } }
+.ep-end { grid-area: 1 / 2; display: flex; align-items: center; justify-content: flex-end; height: 99px; }
+.ep-more { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: 15px; color: var(--t3); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+@media (hover: hover) { .ep-more:hover { color: var(--t1); background: var(--s3); } }
+.ep-more:active { background: var(--s4); }
+.ep-miss { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 4px 6px 4px 0; }
+.ep-miss + .ep-miss { border-top: 1px solid var(--hair); }
+.ep-miss__n { flex: none; width: 22px; font-size: 15px; text-align: right; color: var(--t3); font-variant-numeric: tabular-nums; }
+.ep-miss__t { flex: 1; min-width: 0; line-height: 1.3; }
+.ep-miss__t > b { display: block; font-size: 15px; font-weight: 500; color: var(--t2); overflow-wrap: anywhere; }
+.ep-miss__t > b.is-un { color: var(--t3); font-weight: 400; }
+.ep-miss__t > small { font-size: 13px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.ep-range { display: flex; gap: 4px; margin: 0 -14px 8px; padding: 4px 14px; overflow-x: auto; scrollbar-width: none; }
+.ep-range > .fpill { position: relative; flex: none; min-height: 40px; background: var(--s3); font-variant-numeric: tabular-nums; }
+.ep-range > .fpill.on { background: var(--t1); color: #000; }
+.sl-fail { padding: 8px 0; font-size: 14px; color: var(--t2); }
+
+/* What an admin can do to a season. */
+.st { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; padding: 4px 0 12px; border-bottom: 1px solid var(--hair); }
+.st__f { display: inline-flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; color: var(--t2); cursor: pointer; }
+.st__acts { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.st-b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.st-b[data-bad] { color: var(--danger-text); }
+.st-b .btn-spinner { margin: 0; width: 12px; height: 12px; }
+.st > .is-wait { visibility: hidden; }
+.st__said { flex-basis: 100%; font-size: 13px; color: var(--t2); }
+
+/* A long show: find, the count, and the tiles of a folded run. */
+.sl-find { flex: 0 1 260px; }
+.sl-find input { font-size: 14px; min-height: 40px; border-color: transparent; border-radius: var(--r-pill); }
+.sl-find .hx-x { top: -2px; }
+.sl-find.has-q .hx-x { opacity: 1; visibility: visible; transform: none; }
+.sl-sum { margin: -2px 0 10px; font-size: 13px; color: var(--t3); }
+.sl-found:empty { display: none; }
+.lg-none { padding: 14px 8px; font-size: 14px; color: var(--t3); }
+.sl-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; padding: 2px 0 4px; }
+.sl-tile { height: 44px; border-radius: var(--r-md); background: var(--s2); font-size: 15px; font-variant-numeric: tabular-nums; color: var(--t1); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+@media (hover: hover) { .sl-tile:hover { background: var(--s4); } }
+.sl-tile:active { transform: scale(.94); }
+.sl-tile[aria-pressed="true"] { background: var(--t1); color: var(--bg); font-weight: 600; }
+.sl--in { margin-top: 10px; }
+.sl--in:empty { display: none; }
+
+@media (max-width: 699.98px) {
+  .sl__row { gap: 8px; padding-right: 12px; }
+  .sl__in { padding-inline: 12px; }
+  .ep-range { margin-inline: -12px; padding-inline: 12px; }
+  .tl-get, .tl-rest { min-height: 36px; }
+  .ttl .sl .watch-eprow { grid-template-columns: minmax(0, 1fr) 44px; }
+  .ttl .sl .watch-ep { --ep-num: 18px; --ep-thumb: 112px; --ep-gap: 10px; align-content: center; min-height: 92px; }
+  .ttl .sl .watch-ep__title { font-size: 14px; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .ttl .sl .watch-ep__num { font-size: 13px; }
+  .ep-end { flex-direction: column; justify-content: center; height: auto; align-self: center; }
+  .ep-end > * { height: 44px; }
+  .ttl .sl .ep-end .mk-ep { margin: 0; }
+  .ep-miss { gap: 10px; }
+  .ep-miss__n { width: 18px; font-size: 13px; }
+  .ep-miss__t > b { font-size: 14px; }
+  .st { row-gap: 4px; }
+  .st__f { min-height: 44px; }
+  .st__acts { width: 100%; margin: 0; }
+  .st__acts > .ep-more { margin-left: auto; }
+  .st-b { flex: 1 1 auto; min-height: 36px; padding-inline: 8px; white-space: nowrap; }
+  .sl-find { order: 3; flex: 1 1 100%; }
+  .sl-find input { font-size: 16px; min-height: 44px; }
+  .sl-find .hx-x { top: 0; }
+}
+@media (pointer: coarse) { .sl-find input { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) {
+  .sl__chev, .gl--ring > .on, .sl-fold, .sl__row, .ep-miss { transition: none; }
+}
+@media (forced-colors: active) {
+  .sl-tile[aria-pressed="true"], .ep-range > .fpill.on { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .gl { border: 1px solid CanvasText; }
+}
+
+/* On the narrowest phones what an episode is about goes under its picture. */
+@media (max-width: 359.98px) {
+  .ttl .sl .watch-ep { --ep-thumb: 88px; grid-template-areas: "num thumb text" ". about about"; }
+  .ttl .sl .watch-ep__more { margin-left: calc(6px + 18px + 10px); }
+}
