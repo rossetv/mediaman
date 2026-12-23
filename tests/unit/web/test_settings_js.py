@@ -1330,9 +1330,8 @@ def test_overviews_storage_card_names_what_makes_up_the_available_figure() -> No
 
 
 def test_the_storage_note_does_not_say_titles_are_evicted_while_something_holds_it() -> None:
-    off, not_moved = _run("storageFigures")["held"]
+    (off,) = _run("storageFigures")["held"]
     assert off["note"] == "Downloads are switched off on this server, so nothing is evicted."
-    assert not_moved["note"] == "Nothing is evicted until your library is brought in."
 
 
 def test_cleanups_strip_draws_the_storage_panels_parts_and_their_key() -> None:

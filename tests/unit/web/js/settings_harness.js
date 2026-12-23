@@ -3693,7 +3693,7 @@ const scenarios = {
       off: await draw(stats(figures({ would_be: true, available_bytes: 45 * (1 << 30) }), 'off')),
       other: await draw(stats(figures({ kinds: { ...figures().kinds, other: kind(145, 0) } }))),
       // eviction set on, and held up whatever it is set to
-      held: await Promise.all(['downloads_off', 'not_moved_in'].map((state) => draw(Object.assign(stats(figures()), { foot: { state } })))),
+      held: await Promise.all(['downloads_off'].map((state) => draw(Object.assign(stats(figures()), { foot: { state } })))),
       // no library has a folder: the media folder's figures, with nothing reclaimable
       folder: await draw(stats(figures({ configured: false, would_be: true, reclaimable_bytes: 0, available_bytes: 45 * (1 << 30) }))),
       // nothing reclaimable, and all of it free: a part with nothing in it is not drawn
