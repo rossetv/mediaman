@@ -280,7 +280,7 @@ def _queued(state: str, season: int, number: int = 1, **more) -> QueueItem:
 def _gathered(*queued: QueueItem, **more) -> list[titles.Row]:
     cards = [{"title": q.title, "q": (q,)} for q in queued]
     response = {"hero": None, "queue": cards, "upcoming": []}
-    return titles.gather(response, (), more.pop("tried", ()), **more)  # type: ignore[arg-type]
+    return titles.gather(response, more.pop("tried", ()), **more)  # type: ignore[arg-type]
 
 
 PARTS = [
@@ -389,21 +389,6 @@ def test_of_several_seasons_only_those_that_lack_episodes_say_they_are_missing()
     assert row.item["seasons"] == [{"n": 1, "missing": 1}, {"n": 2, "replacing": 1}]
 
 
-@pytest.mark.parametrize(("replaces", "counted"), [(True, "replacing"), (False, "missing")])
-def test_a_copy_that_waits_for_a_check_counts_what_it_would_replace_as_here(replaces, counted):
-    # Any kept copy puts its title to an admin.
-    q = _queued("needs_attention", 1, replaces_existing=replaces, kept=object())
-    q = replace(q, episodes=(EpisodeRef(1, 1), EpisodeRef(2, 1)))
-
-    rows = titles.gather(
-        {"hero": None, "queue": [], "upcoming": []},  # type: ignore[arg-type]
-        [{"title": q.title, "q": (q,)}],
-        (),
-    )
-
-    assert rows[0].item["seasons"] == [{"n": 1, counted: 1}, {"n": 2, counted: 1}]
-
-
 @pytest.mark.parametrize(
     ("asked", "keys"),
     [
@@ -487,7 +472,7 @@ def test_a_chosen_copy_no_title_goes_for_offers_no_make_room_and_only_waits():
 @pytest.mark.parametrize("doubted", [True, False])
 @pytest.mark.parametrize("marked", [True, False])
 def test_make_room_is_offered_where_a_title_may_go_for_any_part(doubted, marked):
-    """Of a download that may be another title's, and of what is to replace a file, none may."""
+    """Of a download nobody asked for, and of what is to replace a file, none may."""
     held = _queued("needs_attention", 1, attention=NO_ROOM)
     found = _queued("searching", 2, attention=NO_ROOM)
     (row,) = _gathered(
@@ -548,7 +533,7 @@ VIEWER_KEYS = {
 VIEWER_MAY = {"stuck", "told", "looking", "since", "day", "arriving", "at", "copy", "episodes"}
 
 
-@pytest.mark.parametrize("state", [s for s in STATES if s != "kept"])
+@pytest.mark.parametrize("state", STATES)
 def test_a_viewer_is_told_nothing_an_admin_alone_uses(conn, people, fake, state):
     STATES[state][0](fake)
     _ask(conn, "mia", FILM)
@@ -990,29 +975,6 @@ def test_a_show_that_lacks_episodes_too_is_not_told_as_another_copy():
     assert "copy" not in row.item
 
 
-def _leftover(ref: str, key: TitleKey = SHOW, size: int = 0) -> dict:
-    q = replace(_queued("needs_attention", 1), ref=ref, key=key, size_bytes=size)
-    return {"title": "Small Hours", "q": (q,)}
-
-
-def test_the_leftovers_of_a_title_are_one_row_that_counts_them():
-    empty = {"hero": None, "queue": [], "upcoming": []}
-    cards = [_leftover("a", size=3), _leftover("b", size=4), _leftover("c", FILM)]
-
-    rows = titles.gather(empty, cards, ())  # type: ignore[arg-type]
-
-    told = {r.item["title"] + r.item["kind"]: r for r in rows}
-    assert len(rows) == 2
-    several, one = told["Small Hoursshow"], told["Small Hoursfilm"]
-    assert (several.item["leftovers"], several.item["size"]["total"]) == (2, 7)
-    assert [q.ref for q in several.downloads] == ["a", "b"]
-    assert "leftovers" not in one.item
-
-    # A press meant for those shown finds no row once there is another.
-    more = titles.gather(empty, [*cards, _leftover("d")], ())  # type: ignore[arg-type]
-    assert several.item["key"] not in {r.item["key"] for r in more}
-
-
 def _asked_copy(fake: FakeEngine, number: int) -> str:
     """Another copy a person asked for of an episode of BUSY that is there."""
     release = _release(BUSY, f"Copy{number}", episodes=[EpisodeRef(1, number)])
@@ -1168,18 +1130,6 @@ def test_why_a_film_is_stuck_is_a_sentence(conn, people, fake):
     fake.hold(_download(fake), "it runs 54 minutes, and may be another film")
 
     assert _one(conn)["why"] == "The video runs 54 minutes, and may be another film."
-
-
-def test_two_sets_of_leftovers_never_share_a_key():
-    empty = {"hero": None, "queue": [], "upcoming": []}
-
-    def key(*refs: str) -> str:
-        (row,) = titles.gather(empty, [_leftover(ref) for ref in refs], ())  # type: ignore[arg-type]
-        return row.item["key"]
-
-    # The last and the count of both are the same.
-    assert key("a", "c") != key("b", "c")
-    assert key("a", "c") == key("a", "c")
 
 
 def test_a_show_of_many_episodes_costs_no_more_statements_than_one_of_few(conn, people, fake):
