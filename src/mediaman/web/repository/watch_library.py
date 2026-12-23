@@ -495,19 +495,30 @@ _FEW = 3
 _YEAR = re.compile(r"(?:19|20)\d\d")
 
 
-def _contain(
-    conn: sqlite3.Connection, libraries: list[str], query: str
-) -> tuple[list[LibraryMovie | LibraryShow], TitleSearch]:
-    # Every word in any order is always looked for; a typo or a plural only where few hold the phrase.
-    for typos in (False, True):
-        search = TitleSearch(conn, query, forgiving=True, typos=typos)
+_Found = tuple[list[LibraryMovie | LibraryShow], TitleSearch]
+
+
+def _contain(conn: sqlite3.Connection, libraries: list[str], queries: list[str]) -> list[_Found]:
+    """What each of *queries* finds."""
+
+    def look(query: str, *, typos: bool, swaps: bool = True) -> _Found:
+        search = TitleSearch(conn, query, forgiving=True, typos=typos, swaps=swaps)
         found: list[LibraryMovie | LibraryShow] = [
             *_movies(conn, libraries, search=search),
             *_shows(conn, libraries, search=search),
         ]
-        if sum(search.distance(i.title) != FORGIVEN for i in found) >= _FEW:
-            break
-    return found, search
+        return found, search
+
+    # Every word in any order is always looked for; a typo or a plural only where few hold the phrase.
+    held = [look(query, typos=False) for query in queries]
+    # A short word as some title has it is meant as typed: "form" is not then "From".
+    swaps = not any(found for found, _ in held)
+    return [
+        (found, search)
+        if sum(search.distance(i.title) != FORGIVEN for i in found) >= _FEW
+        else look(query, typos=True, swaps=swaps)
+        for query, (found, search) in zip(queries, held, strict=True)
+    ]
 
 
 def search_library(
@@ -520,9 +531,8 @@ def search_library(
     and the titles of that year come first."""
     words = query.split()
     year = int(words[-1]) if len(words) > 1 and _YEAR.fullmatch(words[-1]) else None
-    searches = [_contain(conn, libraries, query)]
-    if year is not None:
-        searches.append(_contain(conn, libraries, " ".join(words[:-1])))
+    queries = [query] if year is None else [query, " ".join(words[:-1])]
+    searches = _contain(conn, libraries, queries)
     found: dict[tuple[type, str], LibraryMovie | LibraryShow] = {}
     for items, _ in searches:
         for item in items:
