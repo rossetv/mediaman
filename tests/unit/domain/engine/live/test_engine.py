@@ -51,7 +51,7 @@ class _Runner:
     def waited_for(self) -> frozenset[int]:
         return frozenset(self.waited)
 
-    def press(self, unit, *, requested_by=None, anew=True) -> int:
+    def press(self, unit, *, requested_by=None, anew=True, first=frozenset()) -> int:
         self.pressed.append(unit)
         return 1
 
