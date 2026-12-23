@@ -14,6 +14,7 @@ a caller names.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -21,6 +22,7 @@ from typing import Any
 
 import requests
 
+from mediaman.domain.engine.library.store import normalise_alias
 from mediaman.domain.engine.metadata.types import (
     AltTitle,
     EpisodeInfo,
@@ -169,6 +171,15 @@ def _alt_titles(entries: Iterable[Mapping[str, Any]]) -> tuple[AltTitle, ...]:
     return tuple(found)
 
 
+def _original(title: object, original: object) -> tuple[AltTitle, ...]:
+    """The original title as another name, where it is in Latin letters and is not *title*."""
+    name = _text(original)
+    if name is None or normalise_alias(name) in ("", normalise_alias(_text(title) or "")):
+        return ()
+    latin = all(not c.isalpha() or unicodedata.name(c, "").startswith("LATIN") for c in name)
+    return (AltTitle(name, "original"),) if latin else ()
+
+
 def _dates(entries: Iterable[Mapping[str, Any]], types: frozenset[int]) -> Iterator[datetime]:
     """The release dates of *entries* of *types* that can be read."""
     for entry in entries:
@@ -275,7 +286,8 @@ class TmdbMetadataClient:
                 status=_text(show.get("status")),
                 runtime_minutes=_series_runtime(show, seasons),
                 seasons=seasons,
-                alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results")),
+                alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results"))
+                + _original(show.get("name"), show.get("original_name")),
                 by_date=show.get("type") in _BY_DATE,
                 anime=_is_anime(show),
                 whole=_is_whole(show, seasons),
@@ -392,7 +404,8 @@ class TmdbMetadataClient:
                 physical_date=_release_date(releases, _PHYSICAL_TYPES),
                 release_years=tuple(sorted({d.year for d in _dates(releases, _YEAR_TYPES)})),
                 runtime_minutes=_positive(payload.get("runtime")),
-                alt_titles=_alt_titles(dicts_in(payload.get("alternative_titles"), "titles")),
+                alt_titles=_alt_titles(dicts_in(payload.get("alternative_titles"), "titles"))
+                + _original(payload.get("title"), payload.get("original_title")),
             )
         except (ValueError, TypeError) as exc:
             raise TmdbResponseError(f"TMDB's movie {tmdb_id} was unusable: {exc}") from None

@@ -556,3 +556,24 @@ def test_some_seasons_of_a_series_are_one_call_and_those_it_lacks_are_empty():
     assert (info.tvdb_id, info.runtime_minutes) == (44, 60)
     assert [len(s.episodes) for s in info.seasons] == [1, 0]
     assert http.get.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("original", "kept"),
+    [
+        ("Les Lumières du Port", True),
+        ("The Quiet Pier", False),
+        ("the quiet pier!", False),
+        ("静かな桟橋", False),
+    ],
+)
+def test_an_original_title_in_latin_letters_that_differs_is_another_name(original, kept) -> None:
+    film, _ = _client(lambda path, params: {**_movie([]), "original_title": original})
+    route = _series_route({1: 1})
+    record = {"name": "The Quiet Pier", "original_name": original}
+    show, _ = _client(lambda path, params: {**route(path, params), **record})
+
+    for info in (film.movie(77), show.series(42)):
+        assert [a.title for a in info.alt_titles if a.source == "original"] == (
+            [original] if kept else []
+        )
