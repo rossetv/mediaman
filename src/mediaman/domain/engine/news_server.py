@@ -236,21 +236,8 @@ def _give_back(conn: sqlite3.Connection, down: str | None, dead: Sequence[int], 
     units: set[tuple[str, int, int]] = set()
     with state.own_transaction(conn):
         for grab in _failed(conn, dead):
-            # A failure and its blocklist entries are written with one time.
-            conn.execute(
-                "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ?"
-                " AND created_at = ? AND reason = ?",
-                (*_title(grab), grab["state_since"], grab["last_error"]),
-            )
-            grab_units = state.grab_units(conn, grab["id"])
-            units.update(grab_units)
-            if not grab["our_fault"] and grab["origin"] != "upgrade":
-                conn.executemany(
-                    "UPDATE engine_wanted_attempts SET failures = MAX(failures - 1, 0),"
-                    " gave_up_at = CASE WHEN failures > ? THEN gave_up_at END"
-                    " WHERE kind = ? AND title_id = ? AND season_number = ?",
-                    [(state.FAILURE_CAP, *unit) for unit in grab_units],
-                )
+            state.forget_failure(conn, grab)
+            units.update(state.grab_units(conn, grab["id"]))
             conn.execute(
                 "UPDATE engine_grabs SET our_fault = 1, last_error = ? WHERE id = ?",
                 (SET_ASIDE, grab["id"]),

@@ -126,6 +126,7 @@ from mediaman.domain.engine.importing.watching import Old, Playing, Watching
 from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision
+from mediaman.domain.engine.release.same import release_key
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner._sync_library import mark_replaced
@@ -1823,7 +1824,7 @@ def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[tuple[int, state
     return [
         (grab_id, ran)
         for grab_id, release, videos in state.kept_lengths(conn, grab.kind, grab.title_id)
-        if not failures.is_same_release(release, grab.release_title)
+        if release_key(release) != release_key(grab.release_title)
         for ran in videos
     ]
 
@@ -2071,14 +2072,18 @@ def _nothing_tells(conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ..
         row is not None
         and (
             _other_show_state(row) in (None, namesakes.TAKEN)
-            # A good file but for its language, whoever wants another in its place.
-            or row["other_show_why"] == namesakes.DUBBED
+            # A good file but for its language, until it is being replaced.
+            or (
+                row["other_show_why"] == namesakes.DUBBED
+                and _other_show_state(row) not in namesakes.NOT_THERE
+            )
         )
         for row in rows
     ):
         return None
     noun = "film" if grab.kind == "movie" else "episode"
-    return f"nothing tells it from {_likeliest(grab).label}, and the {noun} has a file"
+    likeliest = _likeliest(grab).label
+    return f"{failures.NOTHING_TELLS}{likeliest}, and the {noun}{failures.HAS_A_FILE}"
 
 
 def _likeliest(grab: GrabMatch) -> Show:

@@ -362,6 +362,7 @@ _WRITES = {
 #: transaction.
 _JOINING = {
     "count_anew": lambda c: state.count_anew(c, 1, 1, NOW),
+    "forget_failure": lambda c: state.forget_failure(c, {}),
 }
 
 
