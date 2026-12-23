@@ -27,7 +27,7 @@
     var out = { in: [], news: [], keep: [], cats: [] };
     (data.problems || []).forEach(function (p) {
       if (p.level === 'wait' || p.code === 'may_not_delete') return;
-      if (p.code === 'nzbget_no_news' || p.code === 'nzbget_news_server') out.news.push(p);
+      if (p.code === 'nzbget_no_news' || p.code.indexOf('nzbget_news_') === 0) out.news.push(p);
       else if (p.code === 'nzbget_no_history') out.keep.push(p);
       else if (p.about === 'nzbget') out.in.push(p);
       else if (p.about === 'library' || p.about === 'folder') out.cats.push(p);

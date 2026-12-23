@@ -134,7 +134,7 @@ def test_with_no_folders_to_file_into_the_first_button_leads_to_the_plex_row():
 
 def test_a_news_server_fault_stands_at_its_own_check_and_a_folder_fault_asks_for_no_login():
     out = _out()["newsFaults"]
-    for code in ("nzbget_news_server", "nzbget_no_news"):
+    for code in ("nzbget_news_server", "nzbget_no_news", "nzbget_news_unproven"):
         assert out[code] == ["ok", "bad", "ok", "ok"], code
     assert out["folder"] == ["Check its libraries"]
 

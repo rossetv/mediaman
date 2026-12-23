@@ -258,8 +258,8 @@ async function typedFolder() {
 // Neither a news server that fails nor one never entered is a fault of the sign-in.
 async function newsFaults() {
   const out = {};
-  for (const code of ['nzbget_news_server', 'nzbget_no_news']) {
-    const t = await open('nzbget', downloading([problem(code)]));
+  for (const code of ['nzbget_news_server', 'nzbget_no_news', 'nzbget_news_unproven']) {
+    const t = await open('nzbget', downloading([problem(code, code === 'nzbget_news_unproven' ? { level: 'warn' } : {})]));
     out[code] = t.checks();
   }
   const moved = await open('nzbget', downloading([problem('folder_missing', { about: 'folder', kinds: ['tv'] })]));
