@@ -80,6 +80,19 @@ def test_a_third_quick_tap_is_timed_from_the_one_that_was_heard():
     assert _out()["triple"] == [False, False, True]
 
 
+def test_what_settles_for_good_and_came_under_the_finger_waits_for_the_taps_to_stop():
+    out = _out()["settles"]
+    assert out["four"] == {"during": [False, False, False], "after": True}
+    assert out["three"] == out["between"] == {"during": [False, False], "after": True}
+    assert out["anew"] is False
+
+
+def test_only_what_settles_for_good_waits_that_long_and_no_key_does():
+    out = _out()["settles"]
+    assert out["ordinary"]["during"] == [False, False, True]
+    assert (out["key"], out["stayed"]) == (True, True)
+
+
 def test_what_only_unfolds_makes_nobody_wait_but_a_double_tap():
     out = _out()["unfolded"]
     assert out["mine"] == [False, True, True]

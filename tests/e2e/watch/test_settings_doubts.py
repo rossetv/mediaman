@@ -147,3 +147,82 @@ def test_a_folder_that_waits_is_asked_about_in_view_as_its_library_opens(
 
     yes.tap()
     question.wait_for(state="hidden")
+
+
+def _question(series_id: int, title: str) -> dict[str, Any]:
+    other = f"{title} (2024)"
+    none = {"files": 0, "downloads": 0, "bytes": 0}
+    return {
+        "file_id": series_id, "shown": "s", "series_id": series_id, "title": f"{title} (2005)",
+        "other": other, "other_in_library": True, "state": "asks", "reading": None,
+        "reason": f"13 files here may be {other}.", "files": 13, "ours": 0, "theirs": 0,
+        "untold": 13, "kept": 0, "replacing": 0, "elsewhere": 0, "seasons": [], "move": None,
+        "replace": {"theirs": none, "untold": none, "may_remove": False}, "keep": {"files": 13},
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(("gap", "taps"), [(150, 4), (200, 3), (250, 3)])
+def test_a_run_of_taps_on_keep_settles_one_show_and_a_tap_after_a_pause_the_next(
+    browser: Any, watch_state: WatchApp, gap: int, taps: int
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="390", token=watch_state.token("amy"), reduced=True
+    )
+    left = [
+        _question(31, "Salt Lantern"),
+        _question(44, "Ember Road"),
+        _question(52, "Copper Tide"),
+    ]
+    kept: list[str] = []
+
+    def said(route: Any) -> None:
+        got = route.fetch()
+        body = got.json()
+        if "doubts" in body:
+            body["doubts"] |= {"other_files": 3, "files_to_check": 3}
+        else:
+            body |= {"others": [], "shows": left, "moves": []}
+        route.fulfill(response=got, body=json.dumps(body))
+
+    def answered(route: Any) -> None:
+        kept.append(route.request.url)
+        left[:] = [q for q in left if not route.request.url.endswith(f"/{q['file_id']}")]
+        body = {"ok": True, "others": [], "shows": left, "moves": []}
+        route.fulfill(content_type="application/json", body=json.dumps(body))
+
+    context.route("**/api/engine/quality-files", said)
+    context.route("**/api/engine/numbering-review", said)
+    context.route("**/api/engine/mixed-shows/*", answered)
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/?you=settings/files")
+        page.get_by_role("button", name="3 titles to check").tap()
+        keep = page.locator(".stxl-mix [data-answer=keep]")
+        keep.first.wait_for()
+        capture.settle(page)
+        # The last card at the foot of the view: with it gone, the one above comes down to its place.
+        keep.last.evaluate(
+            "(b) => { const view = b.closest('.stx__body'); view.scrollTop = view.scrollHeight; }"
+        )
+        page.wait_for_timeout(800)  # a first press, not one made while the list is still opening
+        box = keep.last.bounding_box()
+        where = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.clock.pause_at(page.evaluate("() => Date.now() / 1000 + 1"))
+
+        page.touchscreen.tap(*where)
+        page.wait_for_function("() => document.querySelectorAll('.stxl-mix').length === 2")
+        under = keep.last.bounding_box()
+        assert under["y"] == pytest.approx(
+            box["y"], abs=2
+        )  # the next card's Keep, under the finger
+        for _ in range(taps - 1):
+            page.clock.run_for(gap)
+            page.touchscreen.tap(*where)
+        page.clock.run_for(100)
+        assert len(kept) == 1
+
+        page.clock.run_for(700)
+        with page.expect_request("**/api/engine/mixed-shows/44"):
+            page.touchscreen.tap(*where)
+    finally:
+        capture.close(page)

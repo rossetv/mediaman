@@ -92,7 +92,7 @@ def evaluate(
         *_unfit(candidate, ctx),
         *_profile(candidate, ctx),
         *_language(candidate, ctx),
-        *_group(candidate, ctx),
+        *only_picked(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
         *_wanted(candidate, ctx),
@@ -186,6 +186,21 @@ def says_not(candidate: Candidate, ctx: TitleContext) -> bool:
     id it is tagged with, and no person did."""
     whose = candidate.whose
     return bool(whose.among) and not whose.sign and not chosen(candidate, ctx)
+
+
+def _says_whose(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the release's name says that it is the title's, or a person did."""
+    if chosen(candidate, ctx):
+        return True
+    ours = candidate.whose.says is Says.OURS
+    return ours and not says_not(candidate, ctx) and not by_id_alone(candidate, ctx)
+
+
+def a_surer_may_come(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether another release may say what this one's name leaves open (``says_not``). None of a film
+    says more than its year."""
+    film = candidate.parsed.movie
+    return says_not(candidate, ctx) and not (film and film.year)
 
 
 def doubt_of(candidate: Candidate, ctx: TitleContext) -> str:
@@ -401,15 +416,18 @@ def _language(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     return [Refusal(_PROFILE, text, Reason.PROFILE)]
 
 
-def _group(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    """One that does not say whose it is, from a release group whose others were not the title's."""
+def only_picked(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    """One that does not say whose it is, where too many others of its release group, or for its
+    season, were not the title's: a person may pick it all the same."""
     group = candidate.parsed.release_group
-    if not group or not says_not(candidate, ctx):
-        return []
-    if (other := ctx.group_is_of(group)) is None:
-        return []
-    text = f"the downloads by {group} so far were of {other}"
-    return [Refusal(RejectionKind.BLOCKLISTED, text, Reason.BLOCKLISTED)]
+    text = ""
+    if group and says_not(candidate, ctx) and (other := ctx.group_is_of(group)):
+        text = f"the downloads by {group} so far were of {other}"
+    elif ctx.wary and not _says_whose(candidate, ctx):
+        held = {e.season for e in ctx.episodes if e.id in candidate.episode_ids}
+        if wary := sorted(held & ctx.wary):
+            text = f"too many downloads for season {wary[0]} were of another show"
+    return [Refusal(RejectionKind.GROUP, text, Reason.BLOCKLISTED)] if text else []
 
 
 def _raw_disc(candidate: Candidate) -> list[Refusal]:

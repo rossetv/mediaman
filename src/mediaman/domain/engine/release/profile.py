@@ -116,11 +116,11 @@ class QualityProfile:
 
     def is_foreign(self, languages: list[str], original_language: str | None) -> bool:
         """Whether a release of these languages is known to hold neither the title's original one
-        nor the preferred one."""
+        nor the preferred one, which is English where the rules name none."""
         if original_language is None:
             return False
         ours = next((same for same in _ALIKE if original_language in same), {original_language})
-        wanted = ours | ({self.preferred_language} if self.preferred_language else set())
+        wanted = {*ours, self.preferred_language or "en"}
         return not any(_has_language(languages, w, w if w in ours else None) for w in wanted)
 
     def leaves_open(self, languages: list[str], original_language: str | None = None) -> bool:

@@ -1055,7 +1055,8 @@ const scenarios = {
   },
 
   /* Keep on a card settles it for good: three quick taps on the last of two settle one of them. */
-  async threeTaps() {
+  async quickTaps() {
+    const run = async (gap, taps) => {
     let left = [aQuestion(), aQuestion({ series_id: 44, file_id: 900, title: 'Copper Tide (1998)' })];
     const kept = (id) => () => ({ ok: true, others: [], shows: (left = left.filter((q) => q.file_id !== id)), moves: [] });
     const p = await mixedPage(() => ({ shows: left }), {
@@ -1080,15 +1081,17 @@ const scenarios = {
       await settle();
     };
     await tap();
-    clock.now += 150;
-    await tap();
-    clock.now += 150;
-    await tap();
+    for (let i = 1; i < taps; i += 1) {
+      clock.now += gap;
+      await tap();
+    }
     const atOnce = posts();
-    clock.now += 600;
+    clock.now += 700;
     await tap();
     Node.prototype.getBoundingClientRect = usual;
     return { atOnce, later: posts() };
+    };
+    return { three: await run(150, 3), four: await run(150, 4), slower: await run(250, 3) };
   },
 
   /* After Move, where on the screen the move's card is, as the question stood in a view scrolled to 900. */

@@ -83,11 +83,11 @@ from mediaman.domain.engine.decide.rank import (
     rank,
 )
 from mediaman.domain.engine.decide.specs import (
+    a_surer_may_come,
     chosen,
     doubt_of,
     evaluate,
     in_doubt,
-    says_not,
     unsure,
 )
 from mediaman.domain.engine.decide.types import (
@@ -318,15 +318,25 @@ class SearchRunner:
         with self._asked_lock:
             return frozenset(self._asked_jobs)
 
-    def press(self, unit: Unit, *, requested_by: int | None = None) -> int:
+    def press(self, unit: Unit, *, requested_by: int | None = None, anew: bool = True) -> int:
         """Queue a search a person asked for, start that search at once and return its job id;
-        a search left waiting from before does not go ahead of it."""
+        a search left waiting from before does not go ahead of it. Without *anew* they did not ask
+        for the unit again, so the wrong copies it had still hold it back."""
+        if anew:
+            self._count_anew(unit)
         self._pressed.add(unit)
         job_id = search_state.enqueue(
             self._connect(), unit, "press", self._clock().isoformat(), requested_by=requested_by
         )
         self._start_now(job_id)
         return job_id
+
+    def _count_anew(self, unit: Unit) -> None:
+        """A person asks for *unit* again: the wrong copies it had do not hold it back any more."""
+        if unit.kind == "tv" and unit.season is not None:
+            conn = self._connect()
+            with state.own_transaction(conn):
+                state.count_anew(conn, unit.title_id, unit.season, self._clock().isoformat())
 
     def _start_now(self, job_id: int) -> None:
         if self._pool is not None and not searches_wait(self._connect()):
@@ -588,7 +598,7 @@ class SearchRunner:
             stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         follows = follows and asked and job["reason"] == "retry"
         enough = allowance.kept_enough(conn, unit) if follows else frozenset()
-        verdicts = self._judge(conn, hits, ctx, aired)
+        verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired), ctx)
         tried = _still_tried(verdicts, ctx, stopped, enough)
         ranked = rank(
             (v.candidate for v in tried if self._may_take(conn, v, ctx, aired, replacing)),
@@ -676,7 +686,8 @@ class SearchRunner:
                 # only way, and after them the upgrades that waited, for what is left.
                 left, held, waiting, only_way = held + waiting, [], [], True
                 continue
-            left = [c for c in left if not any(c is p for p in picks)]
+            tried = {_key(p) for p in picks}
+            left = [c for c in left if _key(c) not in tried]
             for pick in sorted(picks, key=lambda c: others.issuperset(_slots(c, ctx))):
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
@@ -797,6 +808,7 @@ class SearchRunner:
         searches kept before it asks the indexers, and start it at once. The caller waits
         for neither, since judging a long show's releases and fetching one take seconds.
         *first* runs before the search, on its thread."""
+        self._count_anew(unit)
         job_id = self._queue_retry(
             unit, self._clock(), replacing, asked=True, kept_first=True, first=first
         )
@@ -865,7 +877,7 @@ class SearchRunner:
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
         aired = aired_ids(conn, unit, now)
-        verdicts = self._judge(conn, hits, ctx, aired)
+        verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired), ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         enough = allowance.kept_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
@@ -1376,10 +1388,7 @@ class SearchRunner:
                     and self._may_take(conn, v, ctx, aired, replacing)
                     and (parts or not self._deleted(conn, v.candidate, ctx))
                 ):
-                    film = v.candidate.parsed.movie
-                    # The year is all that a name can say of which film it is.
-                    unsaid = says_not(v.candidate, ctx) and not (film and film.year)
-                    found_for = doubtful if unsaid else takes
+                    found_for = doubtful if a_surer_may_come(v.candidate, ctx) else takes
                     found_for.update(_slots(v.candidate, ctx))
             needed -= takes
             calls = more() if needed else []
@@ -1868,6 +1877,25 @@ def _end_choices(
             state.forget_chosen(conn, job["kind"], job["title_id"], posts)
             ended = ended or search_state.CHOSEN_OVER if left else search_state.CHOSEN_GONE
     return ended
+
+
+def _for_what_is_missing(verdicts: list[Verdict], ctx: TitleContext) -> list[Verdict]:
+    """*verdicts*, but one that may be another show's, and that only files there keep out, is taken
+    for the episodes without one: nothing surer may ever bring those."""
+
+    def kept_out(v: Verdict) -> bool:
+        return any(r.kind is RejectionKind.EXISTING_FILE for r in v.rejections)
+
+    found = []
+    for v in verdicts:
+        missing = tuple(e for e in v.candidate.episode_ids if e not in ctx.standings)
+        if kept_out(v) and missing and _takeable(v, replace_existing=True):
+            rest = replace(v.candidate, episode_ids=missing)
+            alone = evaluate(rest, ctx, blocklisted=False, free_bytes=None)
+            if a_surer_may_come(rest, ctx) and not kept_out(alone):
+                v = Verdict(rest)
+        found.append(v)
+    return found
 
 
 def _still_tried(

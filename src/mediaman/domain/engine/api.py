@@ -70,6 +70,9 @@ NO_ROOM = "The library disk is full"
 #: What the ``attention`` of a season still searched for says when all that was found of it are packs
 #: left out for their videos' names.
 UNNAMED_PACKS = "Only packs whose videos’ names don’t say their episodes were found"
+#: What the ``attention`` of a season still searched for says when so many copies of it were another
+#: show's that only one that says it is this show's is taken.
+ANOTHERS = "The copies found were another show’s, so only one that says it’s this show is taken"
 #: What the ``attention`` of what is still searched for says when copies of it wait for an admin.
 MAYBE_ANOTHER = "A copy was found that may be another title. An admin has to say"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
@@ -359,7 +362,8 @@ class QueueItem:
     replaces_existing: bool = False
     #: What is wrong, in plain words, when it needs attention; while searching, ``NO_ROOM`` when
     #: the last search found a release the disk has no room for, ``UNNAMED_PACKS`` when what was
-    #: found is left out for that, ``MAYBE_ANOTHER`` when what was found waits for an admin.
+    #: found is left out for that, ``ANOTHERS`` when most of it is, and ``MAYBE_ANOTHER`` when what
+    #: was found waits for an admin.
     attention: str = ""
     #: Held only while a disk is away: it goes on by itself once that is back.
     disk_away: bool = False
@@ -543,6 +547,9 @@ class RejectionKind(StrEnum):
     BLOCKLISTED = "blocklisted"
     #: The title's overrides refuse it: a refused term, or Dolby Vision.
     OVERRIDE = "override"
+    #: The downloads by its release group, or for its season, were another title's: only a person's
+    #: pick takes it.
+    GROUP = "group"
     #: The quality profile does not take it: its quality, size, language or age.
     PROFILE = "profile"
     #: There is no room for it now.
@@ -576,12 +583,16 @@ class Release:
     season_pack: bool = False
     rejections: tuple[Rejection, ...] = ()
 
-    def takeable(self, *, replace_existing: bool = False, waits: bool = False) -> bool:
+    def takeable(
+        self, *, replace_existing: bool = False, waits: bool = False, picked: bool = False
+    ) -> bool:
         """Whether ``grab`` takes it: with no rejection, or with ``replace_existing`` and
-        rejections only about the file already there; with *waits*, want of room is none."""
+        rejections only about the file already there; with *waits*, want of room is none, and
+        with *picked*, as a person chose it, nor is that others like it were another title's."""
         passes = {
             *([RejectionKind.EXISTING_FILE] if replace_existing else []),
             *([RejectionKind.ROOM] if waits else []),
+            *([RejectionKind.GROUP] if picked else []),
         }
         return all(r.kind in passes for r in self.rejections)
 

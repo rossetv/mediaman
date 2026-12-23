@@ -171,12 +171,12 @@ function open(url, opts = {}) {
     append(el);
     if (el.rel === 'preload') { preloads.push([el.href, el.as, loaded.length]); return el; }
     assets.push(el.src || el.href);
-    // A script named in opts.failOnce fails the first time it is added.
-    if (failOnce.delete(el.src)) { setImmediate(() => el.onerror()); return el; }
+    // A script named in opts.fails fails that many times as it is added.
+    if (fails[el.src] > 0) { fails[el.src] -= 1; setImmediate(() => el.onerror()); return el; }
     setImmediate(() => { if (el.src) loaded.push(el.src); if (el.onload) el.onload(); });
     return el;
   };
-  const failOnce = new Set(opts.failOnce);
+  const fails = { ...opts.fails };
   const loaded = [];
   const preloads = []; // [href, as, how many scripts had loaded]
   ['core/api.js', 'core/dom.js', 'modal-a11y.js', 'ui-feedback.js', 'watch/core.js', 'watch/address.js', 'watch/you.js']
@@ -217,6 +217,9 @@ function open(url, opts = {}) {
     },
     focused: () => { const a = doc.activeElement; return a.id || a.textContent || a.tagName; },
     title: () => $('title').textContent,
+    // What stands where a group would, when it did not come; null where nothing does.
+    lost: () => (doc.getElementById('you').classList.contains('is-lost') ? doc.querySelector('.you__lost').textContent : null),
+    retry: async () => { click(doc, doc.querySelector('[data-you-retry]')); await api.settle(); },
     // The question on show, and its answer.
     asked: () => doc.querySelector('.ui-confirm-overlay:not(.is-leaving)'),
     answer: async (yes) => {
@@ -443,10 +446,11 @@ const scenarios = {
     const p = open('/', { server: (page) => (page === '/history' ? { status: 500 } : null) });
     p.you.go('history');
     await p.settle();
-    const first = [p.at(), p.title(), p.toasts.slice()];
-    p.you.go('history');
-    await p.settle();
-    return { first, tries: p.fetched.filter((u) => u.startsWith('/history')).length };
+    const first = [p.at(), p.title(), p.lost()];
+    const tries = () => p.fetched.filter((u) => u.startsWith('/history')).length;
+    const asked = tries();
+    await p.retry();
+    return { first, asked, again: tries(), lost: p.lost() };
   },
 
   async viewerSettings() {
@@ -647,16 +651,30 @@ const scenarios = {
     return { preloads: p.preloads, assets: p.assets, loaded: p.loaded, shown: p.you.shown('profile') };
   },
 
-  // A group whose second script fails is asked for again, and its scripts then run in their order.
-  async scriptFailsThenRetried() {
+  // A file of Settings, or its fragment, that does not come once, opened by its address.
+  async comesAtTheSecondAsking() {
+    const at = '/?you=settings/integrations';
+    const run = async (opts) => {
+      const p = open(at, { wide: true, ...opts });
+      await p.settle();
+      return { at: p.at(), shown: p.you.shown('settings'), lost: p.lost(), toasts: p.toasts };
+    };
+    let asked = 0;
+    return {
+      script: await run({ fails: { '/static/js/settings.js?v=1': 1 } }),
+      fragment: await run({ server: (page) => (page === '/settings' && !asked++ ? { status: 500 } : null) }),
+    };
+  },
+
+  // One that does not come twice: the pane stays where it was opened, and Try again brings it.
+  async neverCameUntilTriedAgain() {
     const scripts = ['/static/js/a.js', '/static/js/b.js', '/static/js/c.js'];
-    const p = open('/', { failOnce: [scripts[1]], fragments: { '/account': ['div', { 'data-you-group': 'profile', 'data-styles': '', 'data-scripts': scripts.join(' ') }, view('profile', 'Profile', [])] } });
-    p.you.go('profile');
+    const p = open('/?you=settings/integrations', { wide: true, fails: { [scripts[1]]: 2 },
+      fragments: { '/settings': ['div', { 'data-you-group': 'settings', 'data-styles': '', 'data-scripts': scripts.join(' ') }, view('settings', 'Settings', [], 'wider')] } });
     await p.settle();
-    const failed = { loaded: p.loaded.slice(), shown: p.you.shown('profile'), toasts: p.toasts.length };
-    p.you.go('profile');
-    await p.settle();
-    return { failed, loaded: p.loaded, shown: p.you.shown('profile') };
+    const failed = { at: p.at(), lost: p.lost(), loaded: p.loaded.slice(), shown: p.you.shown('settings'), toasts: p.toasts.slice() };
+    await p.retry();
+    return { failed, at: p.at(), lost: p.lost(), loaded: p.loaded, shown: p.you.shown('settings'), copies: p.doc.querySelectorAll('[data-you-group]').length };
   },
 
   // A fragment that names styles or scripts from anywhere but the app's own /static/ loads none of them.
@@ -666,7 +684,7 @@ const scenarios = {
       'data-scripts': '/static/js/ok.js ' + bad.map((u) => u + '.js').join(' ') }, view('profile', 'Profile', [])] } });
     p.you.go('profile');
     await p.settle();
-    return { assets: p.assets, toasts: p.toasts };
+    return { assets: p.assets, lost: p.lost() };
   },
 
   // History is asked for with only its own keys from h.

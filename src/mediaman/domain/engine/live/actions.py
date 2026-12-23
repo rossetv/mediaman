@@ -950,12 +950,17 @@ def set_overrides(
 
 
 def unblock(
-    conn: sqlite3.Connection, mode: EngineMode, key: TitleKey, ids: frozenset[int] | None
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    key: TitleKey,
+    ids: frozenset[int] | None,
+    *,
+    now: datetime,
 ) -> int:
     """Remove these blocklist entries of the title (None: all); how many went."""
     _require_on(mode)
     row = _tracked(conn, key)
-    return state.remove_blocklist(conn, key.kind, row["id"], ids)
+    return state.remove_blocklist(conn, key.kind, row["id"], ids, now=now.isoformat())
 
 
 # === Switching on ===

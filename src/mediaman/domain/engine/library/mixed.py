@@ -135,6 +135,12 @@ def look(conn: sqlite3.Connection, line: Line) -> Mixed:
         # One that could not go anyway keeps that reason.
         stays = {**plan.stays, **dict.fromkeys(refused.goes, CLEARED), **refused.stays}
         plan = Plan(plan.goes, stays)
+        if other.series_id is not None:
+            from mediaman.domain.engine.importing import mover  # it imports this module
+
+            in_way = mover.would_refuse(conn, other.series_id, plan.goes)
+            goes = {i: at for i, at in plan.goes.items() if i not in in_way}
+            plan = Plan(goes, {**plan.stays, **in_way})
     going = [f for f in sure if plan is not None and f.row["id"] in plan.goes]
     wanted = {row["file_id"] for row in line.rows if row["wanted"]}
     return Mixed(

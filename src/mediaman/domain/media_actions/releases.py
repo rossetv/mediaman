@@ -25,11 +25,12 @@ def audio_languages(release: Release) -> tuple[str, ...]:
 def engine_copies_with(releases: Iterable[Release], language: str) -> list[Release]:
     """The releases that name *language* among their audio and that the engine takes in place
     of the file there, in the engine's own order, best first; after them those it takes once there
-    is room."""
+    is room, and those only a person's pick takes."""
     found = [
         r
         for r in releases
-        if language in audio_languages(r) and r.takeable(replace_existing=True, waits=True)
+        if language in audio_languages(r)
+        and r.takeable(replace_existing=True, waits=True, picked=True)
     ]
     return _fitting_first(found)[:COPIES_MAX]
 

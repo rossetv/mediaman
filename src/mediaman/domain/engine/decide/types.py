@@ -116,6 +116,9 @@ class TitleContext:
     #: The title that so many downloads by a release group turned out to be of that no more of the
     #: group's are taken for this one; None for any other group.
     group_is_of: Callable[[str], str | None] = lambda _group: None
+    #: The seasons for which so many downloads were another show's that only a release that says
+    #: whose it is is taken.
+    wary: frozenset[int] = frozenset()
     #: Slots whose file counts as none, as it is another title's: the right copy takes its place.
     mistaken: frozenset[int] = frozenset()
     #: Of those the ones whose file a person has replaced for its language.

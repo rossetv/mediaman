@@ -94,6 +94,14 @@ def test_the_line_says_it_could_not_check_where_downloading_cannot_be_read() -> 
     assert got["lost"][1] == "Couldn’t check NZBGet"
 
 
+def test_an_old_failure_of_nzbget_is_not_said_and_a_warning_that_passed_keeps_its_room() -> None:
+    got = _run("remembered")
+
+    assert got["stale"] == {"entry": ["Indexers and NZBGet", False, None], "line": None}
+    assert got["warned"] is not None
+    assert got["kept"] == [False, "hidden"]
+
+
 def test_with_no_answer_the_entry_stays_as_it_was_and_overview_has_no_line() -> None:
     got = _run("unread")
 

@@ -11,7 +11,7 @@ import errno
 import re
 
 from mediaman.domain.engine.api import NO_ROOM
-from mediaman.domain.engine.state import MAYBE_OTHER_SHOW, OTHER_SHOW
+from mediaman.domain.engine.state import LIKE_ANOTHERS, MAYBE_OTHER_SHOW, OTHER_SHOW
 
 _BROKEN = "The file is broken or not a video"
 _NO_ROOT = "No library folder is set for this title"
@@ -44,6 +44,7 @@ _WHOLE = {
         "mediaman restarted before NZBGet got the download"
     ),
     "the title was evicted": "The title was removed from the library",
+    LIKE_ANOTHERS: "Too many copies like it were another show’s",
 }
 
 #: By how the reason starts.

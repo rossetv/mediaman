@@ -147,6 +147,49 @@ const scenarios = {
     p.dom.placed(b);
     return [130, 130, 130].map((gap) => p.tap(b, gap));
   },
+  /* A button that settles for good, which the first of a run of taps brought under the finger:
+     *taps* in all, *gap* ms apart, and one more 700 ms after the last. */
+  settles() {
+    const brought = (name, final = true) => {
+      const p = page();
+      const [gone, next] = [p.button(70), p.button(140, name)];
+      if (final) next.setAttribute('data-final', '');
+      p.tap(gone);
+      const still = p.dom.moving();
+      gone.remove();
+      next.top = 70;
+      still();
+      return { p, next };
+    };
+    const run = (gap, taps, final) => {
+      const { p, next } = brought('Keep', final);
+      const during = [...Array(taps - 1)].map(() => p.tap(next, gap - 60));
+      return { during, after: p.tap(next, 640) };
+    };
+    const key = (() => { const { p, next } = brought('Keep'); return p.key(next, false); })();
+    // Drawn anew under the finger with the very name of the one that went.
+    const anew = (() => {
+      const p = page();
+      const old = p.button(70, 'Keep 1 file');
+      old.setAttribute('data-final', '');
+      p.tap(old);
+      const still = p.dom.moving();
+      old.remove();
+      const fresh = p.button(70, 'Keep 1 file');
+      fresh.setAttribute('data-final', '');
+      still();
+      return p.tap(fresh, 390);
+    })();
+    // One that stayed where it was takes its tap as any other.
+    const stayed = (() => {
+      const p = page();
+      const [a, b] = [p.button(0), p.button(70)];
+      b.setAttribute('data-final', '');
+      p.tap(a);
+      return p.tap(b, 90);
+    })();
+    return { four: run(150, 4), three: run(250, 3), between: run(200, 3), ordinary: run(150, 4, false), key, anew, stayed };
+  },
   /* Taps every 350 ms on what the first of them opened. */
   steady() {
     const p = page();
