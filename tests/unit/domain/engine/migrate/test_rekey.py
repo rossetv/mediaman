@@ -9,6 +9,7 @@ from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate import rekey as rekey_module
 from mediaman.domain.engine.migrate.rekey import RekeyRefused, problems, rekey, undo_rekey
+from mediaman.shared.arr_move import applying_an_import
 from tests.helpers.factories import insert_settings
 
 NOW = "2026-02-01T12:00:00+00:00"
@@ -163,14 +164,15 @@ def test_rows_holding_nothing_in_the_arr_are_carried_over_like_the_rest(conn, id
     assert [r[0] for r in held] == [films[1]]  # Radarr's 1 is the engine's second film
 
 
-def test_it_refuses_before_the_migration_has_filled_the_map(conn):
+def test_it_refuses_while_an_import_is_filling_the_map(conn):
     _apps_saved(conn)
     conn.execute(
         "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
         (NOW,),
     )
     _copy(conn, "radarr", 5)
-    [why] = problems(conn)
+    with applying_an_import():
+        [why] = problems(conn)
     # It says where the rest is brought in, which is what ends it.
     assert "Settings, Overview" in why
 

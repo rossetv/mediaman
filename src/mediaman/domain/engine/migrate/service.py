@@ -66,6 +66,7 @@ from mediaman.shared.arr_move import (
     MOVE_APPLIED,
     MOVE_STARTED,
     _moved_in,
+    applying_an_import,
     has_titles_from,
     note_missing_files,
 )
@@ -949,6 +950,7 @@ def _audit_failed_move(
         logger.exception("The audit entry for a move that stopped part-way could not be written")
 
 
+@applying_an_import()
 def apply(
     conn: sqlite3.Connection,
     secret_key: str,

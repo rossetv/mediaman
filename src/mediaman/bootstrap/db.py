@@ -20,6 +20,7 @@ from mediaman.bootstrap.data_dir import (
     remediation_for,
 )
 from mediaman.platform.storage import disk_cache
+from mediaman.shared.arr_move import ARR_SETTING_KEYS
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -60,6 +61,10 @@ def bootstrap_db(app: FastAPI, config: Config) -> None:
     logger.info("DB initialised at %s", db_path)
     if conn.execute("SELECT 1 FROM admin_users LIMIT 1").fetchone() is None:
         logger.info("No users yet: open mediaman in a browser to set it up")
+    # mediaman replaces Sonarr and Radarr, so what an older version saved of them goes.
+    with conn:
+        marks = ",".join("?" * len(ARR_SETTING_KEYS))
+        conn.execute(f"DELETE FROM settings WHERE key IN ({marks})", ARR_SETTING_KEYS)  # nosec B608
     set_connection(conn)
     app.state.config = config
     app.state.db = conn

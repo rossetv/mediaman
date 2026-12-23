@@ -6,6 +6,7 @@ import pytest
 from fastapi.templating import Jinja2Templates
 
 from mediaman.app import _TEMPLATE_DIR
+from mediaman.shared import arr_move
 from mediaman.web.routes.settings import router as settings_router
 from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
@@ -24,16 +25,15 @@ def pane(app_factory, authed_client, conn):
 
 
 @pytest.mark.parametrize(
-    ("moved_in", "held", "offered", "warned"),
-    [(False, False, True, True), (True, False, True, False), (True, True, True, True)],
-    ids=["not-moved-in", "moved-in", "moved-in-with-a-held-swap"],
+    ("applying", "held", "offered", "warned"),
+    [(True, False, True, True), (False, False, True, False), (False, True, True, True)],
+    ids=["import-being-applied", "idle", "with-a-held-swap"],
 )
 def test_the_removal_is_offered_wherever_an_app_is_saved(
-    pane, conn, moved_in, held, offered, warned
+    pane, conn, monkeypatch, applying, held, offered, warned
 ):
     insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
-    if moved_in:
-        conn.execute("INSERT INTO arr_id_map VALUES ('radarr', 'movie', 1, 1)")
+    monkeypatch.setattr(arr_move, "_applying", int(applying))
     if held:
         conn.execute(
             "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id,"

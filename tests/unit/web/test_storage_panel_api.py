@@ -24,6 +24,7 @@ from mediaman.domain.eviction.disks import disk_name, library_disks
 from mediaman.domain.eviction.line import GB, eviction_day
 from mediaman.domain.eviction.removed import CLIENT_SILENT, FILES_STAY
 from mediaman.domain.eviction.run import CLIENT_KEY
+from mediaman.shared.arr_move import applying_an_import
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
@@ -1233,16 +1234,14 @@ def test_with_downloads_off_the_panel_says_so_and_drops_what_the_last_pass_said(
 
 
 @pytest.mark.parametrize("mode", ["on", "off"])
-def test_while_the_library_is_not_moved_in_nothing_is_reclaimable_or_next_to_go(
-    conn, world, get, mode
-):
+def test_while_an_import_is_applied_nothing_is_reclaimable_or_next_to_go(conn, world, get, mode):
     _film(conn, world, "old-film", 10)
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
     conn.execute("UPDATE settings SET value = ? WHERE key = 'eviction_mode'", (mode,))
     conn.commit()
 
-    stats = get("/api/dashboard/stats")
-    lines = get("/api/dashboard/reclaimable")
+    with applying_an_import():
+        stats = get("/api/dashboard/stats")
+        lines = get("/api/dashboard/reclaimable")
 
     assert stats["storage"]["reclaimable_bytes"] == 0
     assert [d["held_by"] for d in stats["storage"]["disks"]] == ["not_moved_in"] * 2
@@ -1274,13 +1273,13 @@ def test_an_old_file_held_apart_is_named_to_the_admin_on_both_tabs(
     assert set(held[0]["tabs"]) == {"storage", "reclaimable"}
 
 
-def test_all_titles_offers_nothing_to_reclaim_and_no_order_while_not_moved_in(conn, world):
+def test_all_titles_offers_nothing_to_reclaim_and_no_order_while_an_import_is_applied(conn, world):
     _film(conn, world, "old-film", 10)
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
-    movies = watch_library.library_movies(conn, ["1"])
+    with applying_an_import():
+        movies = watch_library.library_movies(conn, ["1"])
 
-    library = all_titles.load(conn, "admin", ["1"], movies, [], admin=True)
-    said = all_titles.bar(conn, library, "", now_utc(), "next")
+        library = all_titles.load(conn, "admin", ["1"], movies, [], admin=True)
+        said = all_titles.bar(conn, library, "", now_utc(), "next")
 
     assert library.reclaimable == {}
     assert all(t.untouched_at is None for t in library.titles) and library.titles

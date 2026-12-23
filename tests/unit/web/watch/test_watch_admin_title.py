@@ -16,6 +16,7 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search import space
 from mediaman.domain.library import catalog
+from mediaman.shared import arr_move
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -280,7 +281,7 @@ def test_a_movie_eviction_could_not_take_is_not_called_reclaimable(
     elif in_the_way == "downloads off":
         monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     elif in_the_way == "not moved in":
-        insert_settings(library, radarr_url="http://radarr", radarr_api_key="k")
+        monkeypatch.setattr(arr_move, "_applying", 1)
     else:
         _track(library, "100", "900")
     library.commit()

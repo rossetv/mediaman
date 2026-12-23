@@ -1,14 +1,12 @@
-"""Whether an install's library still belongs to Sonarr and Radarr.
-
-One with their settings saved, or an import of them begun, and not everything brought into
-mediaman may still have them running, and they download again whatever is removed from disk, so
-nothing is deleted there.
-"""
+"""Imports from Sonarr and Radarr: whether one is being applied, and how far one got."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
+import threading
+from collections.abc import Iterator
 
 #: The page that brings a library in, also once setup has finished.
 MOVE_IN_PATH = "/settings/overview/library"
@@ -29,11 +27,7 @@ ARR_SETTING_KEYS = (
 )
 
 #: What a person is told where a delete is refused for it.
-MOVE_IN_FIRST = (
-    "Nothing was deleted: not everything Sonarr or Radarr holds has been brought into mediaman,"
-    " so it would download this again. An admin can bring it in, or remove their settings, under"
-    " Settings → Overview."
-)
+MOVE_IN_FIRST = "Nothing was deleted: a library is being brought in. Try again when that is done."
 
 _MISSING_KEY = "move_files_missing"
 
@@ -151,7 +145,24 @@ def moves_with_more(conn: sqlite3.Connection) -> list[str]:
     return [app for app in _TITLES if app in unfinished or missing.get(app)]
 
 
+# A count, so that of two imports the first to end does not clear it for the other.
+_applying = 0
+_applying_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def applying_an_import() -> Iterator[None]:
+    """Mark an import as being applied in this process until the block ends."""
+    global _applying
+    with _applying_lock:
+        _applying += 1
+    try:
+        yield
+    finally:
+        with _applying_lock:
+            _applying -= 1
+
+
 def library_still_in_arr(conn: sqlite3.Connection) -> bool:
-    """Whether a library was not brought in of an app still set up, or an import of one, set up
-    or not, never finished: the app may still be running."""
-    return not all(_moved_in(conn, app) for app in saved_apps(conn)) or bool(unfinished_moves(conn))
+    """Whether an import from another app is being applied in this process right now."""
+    return _applying > 0

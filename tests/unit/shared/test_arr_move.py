@@ -1,11 +1,18 @@
-"""An install still on Sonarr or Radarr deletes nothing until its library was brought in."""
+"""How far an import from another app got, and the hold on deletes while one is applied."""
 
 from __future__ import annotations
 
 import pytest
 
 from mediaman.domain.media_actions.deletion import DeleteRefused, delete_preview
-from mediaman.shared.arr_move import ARR_SETTING_KEYS, library_still_in_arr
+from mediaman.shared.arr_move import (
+    ARR_SETTING_KEYS,
+    _moved_in,
+    applying_an_import,
+    library_still_in_arr,
+    moves_with_more,
+    saved_apps,
+)
 from mediaman.shared.audit import security_event
 from tests.helpers.factories import insert_settings
 
@@ -87,18 +94,31 @@ def _gave_up(conn):
         ([_saved_both, _shows, _films, lambda c: _line(c, failed=True)], False),
     ],
 )
-def test_the_library_is_waiting_while_an_app_still_saved_was_not_brought_in(conn, steps, waiting):
+def test_an_app_still_saved_or_an_import_cut_off_is_still_to_bring_in(conn, steps, waiting):
     for step in steps:
         step(conn)
 
-    assert library_still_in_arr(conn) is waiting
+    saved_and_not_in = not all(_moved_in(conn, app) for app in saved_apps(conn))
+    assert (saved_and_not_in or bool(moves_with_more(conn))) is waiting
 
 
-def test_a_delete_by_hand_is_refused_and_says_to_bring_the_library_in(conn):
-    _saved(conn)
+def _delete(conn):
+    return delete_preview(conn, ["m1"], [], user="amy", role="admin", reauthed=True, secret_key="k")
 
-    with pytest.raises(DeleteRefused) as refused:
-        delete_preview(conn, ["m1"], [], user="amy", role="admin", reauthed=True, secret_key="k")
+
+def test_a_delete_by_hand_waits_only_while_an_import_is_being_applied(conn):
+    with applying_an_import(), pytest.raises(DeleteRefused) as refused:
+        _delete(conn)
 
     assert refused.value.error == "library_not_moved_in"
-    assert "Settings" in str(refused.value.message)
+    assert "being brought in" in str(refused.value.message)
+    assert not library_still_in_arr(conn)
+
+
+def test_of_two_imports_the_first_to_end_leaves_the_hold(conn):
+    with applying_an_import():
+        with pytest.raises(RuntimeError), applying_an_import():
+            raise RuntimeError
+        held = library_still_in_arr(conn)
+
+    assert held and not library_still_in_arr(conn)
