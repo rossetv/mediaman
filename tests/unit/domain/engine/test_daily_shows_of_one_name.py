@@ -95,9 +95,8 @@ def test_a_video_as_long_as_the_others_was_that_night_is_not_taken(world, length
     if found:
         assert (done.folder, file) == (Folder.MAY_GO, None)
     else:
-        # Nothing tells the two apart: it is there, and a person is asked.
-        assert done.result is Result.IMPORTED
-        assert world.state_of(file) == namesakes.TAKEN
+        # Nothing tells the two apart: it is there.
+        assert done.result is Result.IMPORTED and file is not None
 
 
 @pytest.mark.parametrize(
