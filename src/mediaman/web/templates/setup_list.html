@@ -7,13 +7,13 @@
 
 {# The parts' fields are Settings' own, which only app.css carries; watch.css has the posters. #}
 {% block head %}
-<link rel="stylesheet" href="/static/bundle/app.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/bundle/watch.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_error.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_password.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_setup_parts.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_setup_list.css?v={{ static_v }}">
-<script src="/static/bundle/setup.js?v={{ static_v }}" defer></script>
+<link rel="stylesheet" href="/static/bundle/app.css?v={{ asset_v('bundle/app.css') }}">
+<link rel="stylesheet" href="/static/bundle/watch.css?v={{ asset_v('bundle/watch.css') }}">
+<link rel="stylesheet" href="/static/css/_error.css?v={{ asset_v('css/_error.css') }}">
+<link rel="stylesheet" href="/static/css/_password.css?v={{ asset_v('css/_password.css') }}">
+<link rel="stylesheet" href="/static/css/_setup_parts.css?v={{ asset_v('css/_setup_parts.css') }}">
+<link rel="stylesheet" href="/static/css/_setup_list.css?v={{ asset_v('css/_setup_list.css') }}">
+<script src="/static/bundle/setup.js?v={{ asset_v('bundle/setup.js') }}" defer></script>
 {% endblock %}
 
 {% macro wordmark() %}<svg class="ico wordmark" viewBox="0 -735 4210 970" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg>{% endmacro %}
