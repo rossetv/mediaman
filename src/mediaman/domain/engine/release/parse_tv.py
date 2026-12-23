@@ -33,7 +33,7 @@ from mediaman.domain.engine.release.language import (
     names_a_language,
     reads_as_title_word,
 )
-from mediaman.domain.engine.release.parse_movie import GROUP_NOISE_RE
+from mediaman.domain.engine.release.parse_movie import GROUP_NOISE_RE, LATIN_SPELT
 from mediaman.domain.engine.release.quality_parse import is_release_tag, join_tags
 
 __all__ = ["BESIDE", "ParsedSeries", "normalize_title", "parse_series"]
@@ -602,7 +602,7 @@ def normalize_title(title: str) -> str:
         return title.strip()
     cleaned = _NORMALIZE.sub("", _PERCENT.sub("percent", title)).lower()
     decomposed = unicodedata.normalize("NFKD", cleaned)
-    return "".join(c for c in decomposed if not unicodedata.combining(c))
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).translate(LATIN_SPELT)
 
 
 def _numbers(chain: str) -> tuple[list[int], bool]:

@@ -55,6 +55,8 @@ UNSURE_NO_SPACE = "unsure_no_space"
 #: How a search ends that was made as there was room at last, and that an indexer which had the
 #: release did not answer.
 UNHEARD = "unheard"
+#: How a search ends that no indexer answered.
+UNAVAILABLE = "unavailable"
 #: How a search ends that brought nothing and showed that the release a person chose is gone.
 CHOSEN_GONE = "chosen_gone"
 #: The same of one that can be taken no more, as what it was for came another way, say.
@@ -86,6 +88,10 @@ class SearchProgress:
     no_space: bool = False
     #: The latest to finish found only packs left out for their videos' names.
     unnamed_packs: bool = False
+    #: No indexer answered the latest to finish.
+    unanswered: bool = False
+    #: The latest grab or reset of failures, from when these searches count; None before any.
+    counted_from: datetime | None = None
 
 
 def _season_param(unit: Unit) -> int | None:
@@ -123,6 +129,11 @@ def enqueue(
                 (unit.kind, unit.title_id, season, reason, priority, requested_by, now),
             )
             return int(cur.lastrowid or 0)
+        if reason == "press":
+            # When it was last asked for is read from here.
+            conn.execute(
+                "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?", (now, row["id"])
+            )
         if priority > row["priority"]:
             conn.execute(
                 "UPDATE engine_search_jobs SET reason = ?, priority = ?,"
@@ -620,4 +631,6 @@ def progress_of_jobs(
         outcome=max(ended)[1] if ended else "",
         no_space=last == NO_SPACE,
         unnamed_packs=last == UNNAMED_PACKS,
+        unanswered=last == UNAVAILABLE,
+        counted_from=start,
     )
