@@ -62,16 +62,37 @@ class HostPacer:
         self._clock = clock
         self._sleep = sleep
         self._next: dict[str, float] = {}
+        #: The turns of the automatic fetches still waiting, earliest first, for a press to move.
+        self._waiting: dict[str, list[list[float]]] = {}
         self._lock = threading.Lock()
 
-    def wait(self, host: str) -> None:
-        """Return when *host* may be fetched from; the turn is taken as it is given."""
+    def wait(self, host: str, *, pressed: bool = False) -> None:
+        """Return when *host* may be fetched from. A fetch a person *pressed* for takes the
+        next turn not yet begun, and each automatic one still waiting moves back by one."""
         with self._lock:
             now = self._clock()
-            turn = max(now, self._next.get(host, now))
-            self._next[host] = turn + self._interval
-        if turn > now:
-            self._sleep(turn - now)
+            last = max(now, self._next.get(host, now))
+            self._next[host] = last + self._interval
+            waiting = self._waiting.get(host, [])
+            ahead = [other for other in waiting if other[0] > now] if pressed else []
+            mine = [ahead[0][0] if ahead else last]
+            for other in ahead:
+                other[0] += self._interval
+            queued = not pressed and last > now
+            if queued:
+                self._waiting.setdefault(host, []).append(mine)
+        slept_to = now
+        try:
+            # Against what was slept to, not the clock: a press may have moved the turn since.
+            while (turn := mine[0]) > slept_to:
+                self._sleep(turn - slept_to)
+                slept_to = turn
+        finally:
+            if queued:
+                with self._lock:
+                    self._waiting[host].remove(mine)
+                    if not self._waiting[host]:
+                        del self._waiting[host]
 
 
 @dataclass(frozen=True)
@@ -122,7 +143,7 @@ def fetch_first(
             unavailable.append(f"{slot.name} is backing off or over its daily grab limit")
             continue
         host = _host(copy.item.link)
-        pacer.wait(host)
+        pacer.wait(host, pressed=pressed)
         try:
             nzb = cast(NzbSource, slot.client).fetch_nzb(copy.item.link)
         except (NewznabError, SafeHTTPRateLimited) as exc:
