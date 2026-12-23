@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import smtplib
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -28,6 +29,7 @@ AWAY = [Problem("nzbget_down", "stop", "get", "nzbget", "x")]
 class _Mailer:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
+        self.down: set[str] = set()
         self.refuses: set[str] = set()
         self.tried: list[str] = []
         self.during = lambda: None
@@ -35,13 +37,17 @@ class _Mailer:
     def send(self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None) -> None:
         self.during()
         self.tried.append(to)
-        if to in self.refuses:
+        if to in self.down:
             raise MailTransportError("down")
+        if to in self.refuses:
+            no_such = smtplib.SMTPRecipientsRefused({to: (550, b"5.1.1 no such user")})
+            raise MailTransportError("refused") from no_such
         self.sent.append((to, html))
 
 
 @pytest.fixture
-def conn(db_path):
+def conn(db_path, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     connection = init_db(str(db_path))
     connection.executemany(
         "INSERT INTO admin_users (username, password_hash, created_at, role, email)"
@@ -169,14 +175,27 @@ def test_nothing_is_lost_while_mail_is_not_set_up(conn, mailer, monkeypatch):
 
 
 def test_a_mail_that_fails_is_tried_again_for_that_admin_alone(conn, mailer):
-    mailer.refuses = {"eve@example.test"}
+    mailer.down = {"eve@example.test"}
     _tick(conn, 0)
     _tick(conn, 60)
     assert _to(mailer) == ["amy@example.test"]
 
-    mailer.refuses = set()
+    mailer.down = set()
     _tick(conn, 90)
     _tick(conn, 120)
+
+    assert _to(mailer) == ADMINS
+
+
+def test_a_sender_that_is_down_for_hours_still_mails_the_fire_once_it_is_up(conn, mailer):
+    mailer.down = set(ADMINS)
+    for minutes in range(0, 360, 30):
+        _tick(conn, minutes)
+    assert mailer.sent == []
+
+    mailer.down = set()
+    _tick(conn, 360)
+    _tick(conn, 390)
 
     assert _to(mailer) == ADMINS
 
@@ -235,7 +254,7 @@ def test_a_plex_fire_ends_when_plex_answers_though_health_is_never_read(
 
 
 @pytest.mark.parametrize("refused", [["eve@example.test"], ADMINS])
-def test_an_address_refused_is_tried_three_times_for_one_fire(conn, mailer, refused):
+def test_an_address_the_server_refuses_is_tried_once_for_one_fire(conn, mailer, refused):
     mailer.refuses = set(refused)
     for minutes in range(0, 600, 30):
         _tick(conn, minutes)
@@ -243,4 +262,31 @@ def test_an_address_refused_is_tried_three_times_for_one_fire(conn, mailer, refu
     _tick(conn, 660)
     _tick(conn, 720)
 
-    assert [mailer.tried.count(to) for to in ADMINS] == [3 if to in refused else 1 for to in ADMINS]
+    assert sorted(mailer.tried) == ADMINS
+
+
+@pytest.mark.parametrize(("then", "mails"), [("on", 2), ("off", 0)])
+def test_nzbget_silent_is_mailed_through_a_slow_start_but_not_once_downloads_are_off(
+    conn, mailer, monkeypatch, then, mails
+):
+    engine = SimpleNamespace(health=lambda: SimpleNamespace(found=AWAY))
+    monkeypatch.setattr(current, "_published", [engine])
+    for minutes in range(0, 480, 30):
+        if minutes == 120:
+            monkeypatch.setattr(current, "_published", [None])
+            monkeypatch.setenv("MEDIAMAN_ENGINE", then)
+        monkeypatch.setattr(time, "now_utc", lambda m=minutes: NOW + timedelta(minutes=m))
+        scheduler._look_for_silence(conn, KEY)
+
+    assert len(mailer.sent) == mails
+
+
+def test_a_fire_ends_when_downloads_are_switched_off(conn, mailer, monkeypatch):
+    _tick(conn, 0)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    _tick(conn, 30, None)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+
+    _tick(conn, 60)
+
+    assert mailer.sent == []

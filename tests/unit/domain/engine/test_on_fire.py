@@ -24,6 +24,12 @@ NOW = datetime(2026, 6, 1, 12, tzinfo=UTC)
 KEY = "k" * 64
 PLEX = {"plex_url": "http://plex.test:32400", "plex_token": "tok"}
 
+
+@pytest.fixture(autouse=True)
+def _downloads_on(monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+
+
 _OK = IndexerFacts(1, "Alpha", in_use=True, key_unreadable=False, worked=True)
 
 
@@ -116,6 +122,26 @@ def test_the_hours_do_not_go_on_where_health_could_not_be_read_nor_are_they_lost
     on_fire.look(conn, KEY, None, NOW + timedelta(hours=1))
 
     assert on_fire.call(conn, _AWAY, NOW + timedelta(hours=3)) is not None
+
+
+def test_what_was_silent_is_forgotten_once_downloads_are_off_but_plex_is_not(conn, monkeypatch):
+    def ping(self) -> None:
+        raise on_fire.PlexError("no answer")
+
+    monkeypatch.setattr(on_fire.PlexWatch, "ping", ping)
+    insert_settings(conn, **PLEX)
+    down = _found(
+        nzbget=NzbgetFacts("silent", worked=True),
+        indexers=(_indexer(1, failure="silent"),),
+        libraries=(LibraryFacts("tv", "/shows", "folder_missing", "/shows"),),
+    )
+    on_fire.look(conn, KEY, down, NOW)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    told = on_fire.call(conn, None, NOW + timedelta(hours=5))
+
+    assert told is not None and told.text.startswith("Plex")
+    assert set(health_check.kept_json(conn, on_fire.SILENT_KEY)) == {"plex"}
 
 
 @pytest.mark.parametrize(

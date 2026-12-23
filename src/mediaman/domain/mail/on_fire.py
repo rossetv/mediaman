@@ -9,11 +9,13 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
+from mediaman.domain.downloads._notification_send import send_request_mail
 from mediaman.domain.engine import on_fire
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.health_check import kept_json
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.mail.choices import admin_addresses
-from mediaman.domain.mail.email_change import mail_template, send_logged
+from mediaman.domain.mail.email_change import mail_template
 from mediaman.domain.mail.links import site_of
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.db import write_transaction
@@ -21,13 +23,11 @@ from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import parse_iso_utc
 
 #: The key in engine_meta: by the banner's sentence, since when it has stood, when it was last
-#: seen, who has its mail and how often each address was tried.
+#: seen, and who has its mail or an address that refuses it.
 _KEY = "on_fire_mail"
 # An hour, less what the job's ticks are out by.
 _WAIT = timedelta(minutes=59)
 _SAME_FIRE = timedelta(hours=24)
-# An address the server refuses would else be tried as long as the fire lasts.
-_TRIES = 3
 
 
 def mail_on_fire(
@@ -36,7 +36,7 @@ def mail_on_fire(
     """Mail the admins what the banner says once it has stood long enough, by health's *found*."""
     fire = on_fire.call(conn, found, now)
     # With health unread only Plex's fire can be known to be out: it is asked apart.
-    unread = fire is None and found is None
+    unread = fire is None and found is None and engine_mode() == "on"
     mailer = load_mailer(conn, secret_key) if fire else None
     cause = fire.text if fire else ""
     due: list[str] = []
@@ -49,7 +49,7 @@ def mail_on_fire(
             if (seen := parse_iso_utc(f["seen"])) and now - seen < _SAME_FIRE
         }
         fires: dict[str, dict[str, Any]]
-        fires = {t: {**kept[t], "since": None} for t in recent if t != cause and kept[t]["tries"]}
+        fires = {t: {**kept[t], "since": None} for t in recent if t != cause and kept[t]["to"]}
         if unread:
             plex = on_fire.worst((), {"plex"})
             out = (
@@ -62,14 +62,12 @@ def mail_on_fire(
             was = kept.get(cause)
             if was and not was["since"] and cause not in recent:
                 was = None
-            to, tries = (was["to"], was["tries"]) if was else ([], {})
+            to = was["to"] if was else []
             since = (was and was["since"]) or now.isoformat()
             began = parse_iso_utc(since)
             if mailer and began and now - began >= _WAIT:
-                admins = dict.fromkeys(admin_addresses(conn))
-                due = [a for a in admins if a not in to and tries.get(a, 0) < _TRIES]
-            tries = tries | {a: tries.get(a, 0) + 1 for a in due}
-            fires[cause] = {"since": since, "seen": now.isoformat(), "to": to + due, "tries": tries}
+                due = [a for a in dict.fromkeys(admin_addresses(conn)) if a not in to]
+            fires[cause] = {"since": since, "seen": now.isoformat(), "to": to + due}
         _keep(conn, fires)
     if not (fire and mailer and due):
         return
@@ -81,7 +79,12 @@ def mail_on_fire(
         url=f"{site}/login?next={quote('/?you=' + fire.href[1:], safe='')}" if site else "",
         site=site,
     )
-    failed = [to for to in due if not send_logged(mailer, to, subject, html, "on_fire")]
+    failed = [
+        to
+        for to in due
+        if send_request_mail(mailer, to=to, subject=subject, html=html, stop_url="", ids=[])
+        == "again"
+    ]
     if failed:
         with write_transaction(conn):
             fires = kept_json(conn, _KEY)

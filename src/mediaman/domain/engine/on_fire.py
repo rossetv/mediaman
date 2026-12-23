@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.health_check import kept_json
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexNotConfigured, PlexWatch
@@ -164,8 +165,10 @@ def _long(since: dict[str, datetime], what: str, now: datetime) -> bool:
 def _note(
     conn: sqlite3.Connection, found: tuple[Problem, ...] | None, now: datetime
 ) -> dict[str, datetime]:
-    if found is None:
+    if found is None and engine_mode() == "on":
         return _keep(conn, {}, now)
+    # With downloads switched off nobody is called about what they need.
+    found = found or ()
     return _keep(
         conn,
         {
