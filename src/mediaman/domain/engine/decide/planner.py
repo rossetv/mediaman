@@ -14,8 +14,8 @@ When a missing unit is searched:
   minutes up to a day (a movie with no release date is searched this way from when it is
   wanted);
 - weekly, a week after it aired, came out, was asked for (added, pressed, or another copy
-  asked of it) or was last grabbed or had its failures reset, on a weekday and hour of the
-  title's own;
+  asked of it), a download of it failed, or it was last grabbed or had its failures reset,
+  on a weekday and hour of the title's own;
 - weekly, once its failed downloads have reached the cap and it gave up;
 - weekly while a movie's release date is still to come, and again on that date.
 
@@ -210,8 +210,8 @@ def next_search_at(
         due = now if last_searched_at is None else last_searched_at + backoff(searches)
     to_come = out_at is not None and out_at > now
     if unit is not None and last_searched_at is not None and not (to_come or unanswered):
-        since = (last_aired, out_at, asked_at, counted_from)
-        started = max((t for t in since if t is not None), default=None)
+        starts = (last_aired, out_at, asked_at, counted_from)
+        started = max((t for t in starts if t is not None), default=None)
         # By when it is due, not by now, so that the time shown ahead is the one that comes.
         if started is not None and due - started >= DAILY_FOR:
             due = _weekly_slot(unit, last_searched_at + BACKOFF_MAX)
@@ -230,9 +230,9 @@ def _weekly_slot(unit: Unit, earliest: datetime) -> datetime:
 
 
 def asked_times(conn: sqlite3.Connection) -> Callable[[Unit], datetime | None]:
-    """When a person last asked for each unit: its title added, pressed for, or another copy
-    asked of one of its downloads. The searches and grabs that follow by themselves do not count,
-    so a title whose every copy fails still settles."""
+    """When each unit last came to be wanted: its title added, pressed for, another copy asked
+    of one of its downloads, or one of them failed. Automatic searches do not count, and a title
+    whose every copy fails still settles, as it gives up."""
     times: dict[tuple[str, int, int | None], datetime] = {}
     for kind, title_id, season, at in conn.execute(
         "SELECT 'movie', id, NULL, added_at FROM engine_movies"
@@ -242,7 +242,7 @@ def asked_times(conn: sqlite3.Connection) -> Callable[[Unit], datetime | None]:
         " UNION ALL SELECT g.kind, g.title_id, e.season_number, g.state_since FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        " WHERE g.state = 'cancelled' AND g.last_error LIKE ?",
+        " WHERE g.state = 'failed' OR g.state = 'cancelled' AND g.last_error LIKE ?",
         (f"{TRIED_ANOTHER}%",),
     ):
         if (when := parse_iso_utc(at)) is not None:

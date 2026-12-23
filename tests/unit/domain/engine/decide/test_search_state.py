@@ -189,7 +189,10 @@ def test_progress_starts_again_after_a_grab_or_a_reset(conn, movies):
     _ran(conn, unit, T2, T2)
     assert search_state.search_progress(conn, unit).searches == 1
     state.reset_attempts(conn, "movie", movies[0], T3)
-    assert search_state.search_progress(conn, unit) == search_state.SearchProgress()
+    reset = datetime.fromisoformat(T3)
+    assert search_state.search_progress(conn, unit) == search_state.SearchProgress(
+        counted_from=reset
+    )
 
 
 def test_a_search_a_stopped_process_left_running_is_queued_again_in_its_old_place(conn, movies):
