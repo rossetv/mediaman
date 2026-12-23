@@ -10,7 +10,7 @@ import contextlib
 import os
 import posixpath
 import sqlite3
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from enum import Enum, StrEnum, auto
 from typing import NamedTuple
 
@@ -30,6 +30,8 @@ class Kept(StrEnum):
     SILENT = "silent"
     #: Something of it is being put in place, replaced or deleted.
     BUSY = "busy"
+    #: It was forbidden while the disk was looked at.
+    FORBIDDEN = "forbidden"
 
 
 #: Episodes; None stands for a film.
@@ -64,9 +66,11 @@ def let_go(
     key: TitleKey,
     episodes: Collection[EpisodeRef] = (),
     playable: Collection[EpisodeRef] = (),
+    forbidden: Callable[[], bool] = lambda: False,
 ) -> Looked | Kept:
     """Hold no longer the film's file, or those of *episodes*, that are truly gone. A file with
-    any of the *playable* episodes stays."""
+    any of the *playable* episodes stays. *forbidden* is asked once nothing is waited for any
+    more, as the look may take seconds."""
     files = _files(conn, key, episodes)
     stay = {i for i, f in files.items() if set(f.episodes) & set(playable)}
     back = _refs(files.pop(i) for i in stay)
@@ -85,6 +89,8 @@ def let_go(
     renamed = _refs(f for f in files.values() if found.get(f.path) is _At.RENAMED)
     if lost and _is_busy(conn, key, title["id"], lost):
         return Kept.BUSY
+    if lost and forbidden():
+        return Kept.FORBIDDEN
     kind = "movie" if key.kind == "movie" else "episode"
     freed: _Refs = frozenset()
     for file_id, file in lost.items():
@@ -133,9 +139,9 @@ def _find(
     """Where each of *files* is, by path, or why its disk says nothing of any."""
     root = title["root"]
     folder = posixpath.join(root, title["path"])
-    sizes = {f.path: f.size_bytes for f in files}
+    by_path = {f.path: f for f in files}
     known = {f.path for f in reads.files_by_id(conn, key).values()}
-    seen = on_disk.look_at_all([root], lambda _: _look(root, folder, sizes, known), seconds).get(
+    seen = on_disk.look_at_all([root], lambda _: _look(root, folder, by_path, known), seconds).get(
         root
     )
     if seen is None:
@@ -161,6 +167,12 @@ def is_evicted(conn: sqlite3.Connection, key: TitleKey, episodes: Collection[Epi
     return title is not None and store.is_evicted(
         conn, episode_ids=_episode_ids(conn, title, episodes)
     )
+
+
+def has_any(conn: sqlite3.Connection, key: TitleKey, episodes: Collection[EpisodeRef]) -> bool:
+    """Whether the show has any of *episodes*."""
+    title = _title_id(conn, key)
+    return title is not None and bool(_episode_ids(conn, title, episodes))
 
 
 def _title_id(conn: sqlite3.Connection, key: TitleKey) -> int | None:
@@ -201,18 +213,25 @@ def _files(
 
 
 def _look(
-    root: str, folder: str, sizes: Mapping[str, int], known: Collection[str]
+    root: str, folder: str, files: Mapping[str, MediaFile], known: Collection[str]
 ) -> tuple[presence.Look, dict[str, _At]]:
-    """Where the files are, given by path with their recorded size (0 where nobody knows it), of
-    the title in *folder*, which records those *known*. Raises OSError for a disk that fails."""
-    found = {path: _at(path, root, folder) for path in sizes}
+    """Where *files*, by path, of the title in *folder* are, which records those *known*. Raises
+    OSError for a disk that fails."""
+    found = {path: _at(path, root, folder) for path in files}
     if _At.GONE in found.values():
         strays = _unrecorded(folder, known)
-        for path, size in sizes.items():
-            if found[path] is _At.GONE and (size in strays or (strays and not size)):
+        for path, file in files.items():
+            if found[path] is _At.GONE and any(_may_be(file, *stray) for stray in strays):
                 found[path] = _At.RENAMED
     # Last, so that a disk that went away meanwhile is seen to have.
     return presence.look(root), found
+
+
+def _may_be(file: MediaFile, path: str, size: int) -> bool:
+    """Whether the video at *path* may be the lost *file*: renamed, it has its size, of which 0 is
+    one nobody knows, and converted to another container its place and name."""
+    converted = os.path.splitext(path)[0] == os.path.splitext(file.path)[0]
+    return converted or file.size_bytes in (size, 0)
 
 
 def _at(path: str, root: str, folder: str) -> _At:
@@ -230,7 +249,8 @@ def _can_tell(path: str, root: str, folder: str) -> bool:
     # A link leads to another disk, whose mount point stays when it is gone.
     if not os.path.realpath(path).startswith(os.path.realpath(root).rstrip("/") + "/"):
         return False
-    # So may a folder between the library and the title be such a mount point.
+    # So may a folder between the library and the title be such a mount point: neither its age
+    # nor what else is in it tells one from a folder whose last title was deleted.
     between = os.path.dirname(folder)
     while len(between) > len(root):
         if not presence.look(between).holds:
@@ -246,21 +266,21 @@ def _can_tell(path: str, root: str, folder: str) -> bool:
     return True
 
 
-def _unrecorded(folder: str, known: Collection[str]) -> set[int]:
-    """The sizes of the videos in the title's folder that the engine has no record of."""
+def _unrecorded(folder: str, known: Collection[str]) -> list[tuple[str, int]]:
+    """The videos in the title's folder that the engine has no record of, with their sizes."""
 
     def failed(exc: OSError) -> None:
         if not isinstance(exc, FileNotFoundError):
             raise exc
 
-    sizes = set()
+    found = []
     for at, _below, names in os.walk(folder, onerror=failed):
         for name in names:
             path = os.path.join(at, name)
             if os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS and path not in known:
                 with contextlib.suppress(FileNotFoundError):  # a link that leads nowhere
-                    sizes.add(os.stat(path).st_size)
-    return sizes
+                    found.append((path, os.stat(path).st_size))
+    return found
 
 
 def _is_busy(

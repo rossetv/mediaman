@@ -66,6 +66,10 @@ def test_the_keyboard_opens_a_preview_and_moves_down_into_its_buttons_and_back()
     }
 
 
+def test_get_pressed_by_the_keyboard_leaves_the_focus_on_its_card() -> None:
+    assert _run("getByKey") == {"pressed": "Get this film", "at": True, "open": False}
+
+
 def test_on_a_touch_screen_a_tap_opens_the_title_and_nothing_grows() -> None:
     assert _run("touch") == {"open": False, "opened": "pick-1"}
 

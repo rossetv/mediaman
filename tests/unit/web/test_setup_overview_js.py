@@ -53,10 +53,43 @@ def test_once_nzbget_answers_the_row_is_ticked_where_it_stands():
     assert "nzbget" in seen["on"]
 
 
-def test_a_fault_the_server_knows_of_has_its_card_from_the_first_draw():
+def test_while_nzbget_is_asked_its_row_stands_under_connected_and_claims_no_old_fault():
     seen = _out()["knownFault"]
 
-    assert seen["left"] == ["nzbget"] and seen["mark"] == "bad"
+    assert seen["left"] == [] and "nzbget" in seen["on"]
+    assert (seen["answer"], seen["line"], seen["mark"]) == (
+        "Checking NZBGet…",
+        "Checking NZBGet",
+        "now",
+    )
+
+
+def test_an_old_fault_is_not_claimed_beside_one_the_database_knows():
+    seen = _out()["knownFaultBesideFolders"]
+
+    assert seen["line"] == "Waiting for Plex’s folders"
+    assert "NZBGet isn’t answering" not in seen["answer"]
+
+
+def test_a_fault_still_there_is_said_where_its_row_stands():
+    seen = _out()["stillDown"]
+
+    assert seen["left"] == [] and "nzbget" in seen["on"] and seen["mark"] == "bad"
+    assert seen["answer"] == "Downloads wait: NZBGet isn’t answering"
+
+
+def test_a_fault_that_has_passed_leaves_the_row_ticked_under_connected():
+    seen = _out()["recovered"]
+
+    assert seen["left"] == [] and "nzbget" in seen["on"] and seen["mark"] == "ok"
+    assert seen["answer"] == "Ready. Ask for anything."
+
+
+def test_an_old_fault_is_not_claimed_where_downloading_cannot_be_read():
+    seen = _out()["knownFaultUnread"]
+
+    assert seen["answer"] == "Couldn’t check just now."
+    assert (seen["line"], seen["mark"], seen["left"]) == ("Through NZBGet", "wait", [])
 
 
 def test_a_fault_learned_while_open_is_said_in_place_and_has_its_card_at_the_next_opening():
@@ -78,6 +111,8 @@ def test_a_state_that_cannot_be_read_claims_nothing_and_offers_to_try_again():
     assert seen["failed"]["answer"] == "Couldn’t check just now."
     assert (seen["failed"]["retry"], seen["failed"]["ticks"]) == ("Try again", 0)
     assert seen["failed"]["line"] == "Through NZBGet"
+    # A blank ring stands where each tick was.
+    assert (seen["failed"]["blank"], seen["failed"]["arrows"]) == (5, 0)
     assert seen["again"]["answer"] == "Ready. Ask for anything."
     assert seen["again"]["retry"] is None and seen["again"]["ticks"] == 5
 
@@ -86,7 +121,7 @@ def test_downloading_that_cannot_be_read_claims_nothing_either():
     seen = _out()["downloadingUnread"]
 
     assert seen["answer"] == "Couldn’t check just now."
-    assert (seen["retry"], seen["ticks"], seen["mark"]) == ("Try again", 0, "")
+    assert (seen["retry"], seen["ticks"], seen["mark"]) == ("Try again", 0, "wait")
     assert seen["marked"] is True
 
 

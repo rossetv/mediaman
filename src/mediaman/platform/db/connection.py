@@ -48,6 +48,39 @@ def _configure_connection(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA mmap_size=268435456")
 
 
+#: How long a note made in passing waits for another writer, in ms.
+_PASSING_WAIT_MS = 100
+# The notes whose last write failed: each is logged once until one is kept.
+_unkept: set[str] = set()
+
+
+def note_in_passing(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """Keep *value* under *key* of ``engine_meta`` for a later read, from inside one that answers
+    something else: written only where it differs, waiting a moment at most for another writer,
+    and never failing the caller. A write that fails is logged once until one succeeds, and is
+    tried again at the next call.
+    """
+    try:
+        row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
+        if row is not None and row[0] == value:
+            return
+        (wait,) = conn.execute("PRAGMA busy_timeout").fetchone()
+        conn.execute(f"PRAGMA busy_timeout={_PASSING_WAIT_MS}")
+        try:
+            with write_transaction(conn):
+                conn.execute(
+                    "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, value)
+                )
+        finally:
+            conn.execute(f"PRAGMA busy_timeout={int(wait)}")
+    except sqlite3.Error:
+        if key not in _unkept:
+            _unkept.add(key)
+            logger.warning("db.note_not_kept key=%s", key, exc_info=True)
+    else:
+        _unkept.discard(key)
+
+
 @contextlib.contextmanager
 def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
     """One write transaction, or a part of the one the caller has open."""
