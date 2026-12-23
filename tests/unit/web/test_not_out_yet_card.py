@@ -40,10 +40,10 @@ PAGE = Path(__file__).parent / "js" / "title_words_harness.js"
 
 @pytest.mark.parametrize(
     ("key", "home", "named"),
-    [(FILM, False, "In cinemas from "), (FILM, True, "At home from "), (SHOW, False, "Out ")],
+    [(FILM, False, "Cinema "), (FILM, True, "Home "), (SHOW, False, "Out ")],
     ids=["film", "film-at-home", "show"],
 )
-def test_the_card_of_a_title_not_out_yet_says_when_as_its_page_does(
+def test_the_card_of_a_title_not_out_yet_says_when_in_the_short_words_of_its_page(
     conn, fake, tmdb, pages, monkeypatch, key, home, named
 ):
     # Until setup is finished every page says that nothing is looked for yet.
@@ -67,5 +67,7 @@ def test_the_card_of_a_title_not_out_yet_says_when_as_its_page_does(
 
     says = catalog.download_view().says(key.kind, key.tmdb_id)
 
-    assert says is not None and says["text"] == json.loads(ran.stdout)[0]["text"]
+    stand = json.loads(ran.stdout)[0]
+    assert says is not None and says["text"] == stand.get("badge", stand["text"])
+    assert says["text"].startswith(named)
     assert says["text"].startswith(named + str(day.day))

@@ -1,5 +1,6 @@
 """What a card says of its title while something brings it: what the button of the title's own page
-says (``static/js/downloads/say.js`` and ``title/words.js``), but for how far it is."""
+says (``static/js/downloads/say.js`` and ``title/words.js``), but for how far it is and, of a film
+not out yet, in fewer words."""
 
 from __future__ import annotations
 
@@ -46,15 +47,16 @@ def _search_words(item: titles.Item) -> str:
 
 
 def _out(day: str | None, *, film: bool, at_home: bool) -> str:
-    """When a title comes out, as its own page says it: a film's day is named, "At home from
-    1 June" or "In cinemas from 1 June"; a show's is "Out 25 Dec"."""
+    """When a title comes out, in the few words a poster has room for: "Home 1 Jun" or "Cinema
+    1 Jun" of a film, "Out 25 Dec" of a show."""
     if day is None:
         return "Not out yet"
-    said = format_day_month(datetime.fromisoformat(day), long_month=film)
+    said = format_day_month(datetime.fromisoformat(day))
     said = said.removesuffix(f" {now_utc().year}")
     if not film:
         return f"Out {said.replace(' ', chr(0xA0), 1)}"
-    return f"{'At home' if at_home else 'In cinemas'} from {said}"
+    # The date never breaks, so a narrow poster takes two lines at most.
+    return f"{'Home' if at_home else 'Cinema'} {said.replace(' ', chr(0xA0))}"
 
 
 def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | None:

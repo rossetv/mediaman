@@ -1180,5 +1180,9 @@ def test_a_pick_on_its_way_is_told_with_its_tmdb_title() -> None:
     assert _run("eventOfAPickNamesItsTitle") == [["rec-5", "tmdb-movie-78"]]
 
 
+def test_the_cards_of_a_film_not_out_yet_hear_its_day_in_few_words() -> None:
+    assert _run("aFilmNotOutTellsCards") == ["Home 15\xa0Jan\xa02031"]
+
+
 def test_the_cards_of_a_title_plex_keeps_from_playing_hear_so() -> None:
     assert _run("aHeldFileTellsCards") == [["in_library", "Needs you"]]
