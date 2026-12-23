@@ -10,8 +10,10 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.downloads import strip
 from mediaman.domain.engine.library import store
 from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.web.routes import settings as settings_routes
 from mediaman.web.routes.dashboard import _data as dashboard_data
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
@@ -106,6 +108,27 @@ def test_the_pane_still_opens_when_the_state_of_setup_cannot_be_read(admin, monk
     assert _state(response.text) is None
 
 
+@pytest.mark.parametrize(
+    ("outage", "age_s", "state", "answered_at", "well"),
+    [
+        ("", 600, "ok", "2026-01-01T00:00:00+00:00", True),
+        ("A library folder is away.", 600, "ok", "2026-01-01T00:00:00+00:00", False),
+        ("", 7200, "ok", "2026-01-01T00:00:00+00:00", False),
+        ("", 600, "nzbget_down", "2026-01-01T00:00:00+00:00", False),
+        ("", 600, "ok", None, False),
+        (None, 0, "ok", "2026-01-01T00:00:00+00:00", False),
+    ],
+)
+def test_downloads_are_told_as_well_only_where_they_lately_were(
+    monkeypatch, outage, age_s, state, answered_at, well
+):
+    last = None if outage is None else strip.Answer(strip.Strip(outage=outage), age_s)
+    monkeypatch.setattr(strip.shared, "newest", lambda: last)
+    known = {"nzbget": {"enabled": True, "state": state, "answered_at": answered_at}}
+
+    assert settings_routes._downloads_well(known) is well
+
+
 def test_the_pane_waits_on_no_disk(admin, monkeypatch, conn, tmp_path):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     store.add_root_folder(conn, "movie", str(tmp_path), _NOW)
@@ -126,7 +149,6 @@ def _storage_card(html: str) -> str:
 
 
 def test_with_no_storage_set_up_the_pane_comes_with_the_small_card(admin, monkeypatch):
-    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
 
     card = _storage_card(admin.get("/settings?pane=1").text)
 
@@ -140,9 +162,7 @@ def test_a_media_folder_read_before_a_restart_still_gets_the_whole_card(
 ):
     disk = {"total_bytes": 100, "used_bytes": 40, "free_bytes": 60}
     monkeypatch.setattr(dashboard_data, "get_aggregate_disk_usage", lambda _path: disk)
-    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
     dashboard_data.space_stats(conn, secret_key)
-    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})  # a restart
 
     card = _storage_card(admin.get("/settings?pane=1").text)
 
@@ -169,7 +189,6 @@ def test_the_storage_figures_are_answered_where_the_note_of_them_cannot_be_writt
 ):
     disk = {"total_bytes": 100, "used_bytes": 40, "free_bytes": 60}
     monkeypatch.setattr(dashboard_data, "get_aggregate_disk_usage", lambda _path: disk)
-    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
     conn.execute("PRAGMA query_only = ON")
     try:
         stats = dashboard_data.space_stats(conn, secret_key)
@@ -180,10 +199,8 @@ def test_the_storage_figures_are_answered_where_the_note_of_them_cannot_be_writt
 
 
 def test_library_folders_or_a_media_folder_once_read_get_the_whole_card(admin, monkeypatch, conn):
-    read = {dashboard_data._get_media_path(): (0.0, {"total_bytes": 1})}
-    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", read)
+    dashboard_data._keep_media_read(conn, dashboard_data._get_media_path())
     media = _storage_card(admin.get("/settings?pane=1").text)
-    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
     folders = json.dumps({"1": {"path": "/media/films"}})
     insert_settings(conn, plex_libraries=json.dumps(["1"]), disk_thresholds=folders)
     libraries = _storage_card(admin.get("/settings?pane=1").text)

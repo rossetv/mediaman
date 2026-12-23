@@ -154,6 +154,7 @@
   function mount(box) {
     var ctx = setup.context('overview');
     var rows = {}, cards = {}, open = null, wanted = null;
+    var well = box.hasAttribute('data-downloads-well');
     /* Where each row has stood since the section was come to, and whether it has been left since. */
     var stood = {}, gone = false;
 
@@ -211,6 +212,8 @@
       tell('tmdb', ctx.tmdb);
       tell('plex', ctx.libraries);
       var s = ctx.state, lost = !!ctx.lost, downloading = ctx.downloading;
+      /* Until NZBGet has answered, it is shown as it last was, where all was well. */
+      if (well && !lost && downloading && downloading.checking) downloading = Object.assign({}, downloading, { checking: false });
       /* Past asking: nothing says it is being checked, and what NZBGet was only last heard to fail
          at is not claimed. */
       if (lost && downloading && downloading.checking) {
