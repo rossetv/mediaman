@@ -12,5 +12,6 @@ const window = {
   fetch: () => Promise.resolve({ status, ok: false, statusText: 'Unprocessable', json: () => Promise.resolve(body) }),
   addEventListener() {},
 };
+require('./fake_reach')(window);
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), Object.assign(window, { window, console }));
 window.MM.api.post('/api/x', {}).catch((err) => process.stdout.write(JSON.stringify(window.MM.api.messageOf(err, 'FALLBACK'))));

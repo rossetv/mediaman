@@ -4,21 +4,15 @@ where it says."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.arriving import MANY, row, stand_in
 
 pytestmark = pytest.mark.e2e
-
-# A full list, answered to the panel in the app's stead: its rows link to titles.
-_LIST = json.loads(
-    (Path(__file__).parents[2] / "unit/web/js/downloads_fixtures.json").read_text(encoding="utf-8")
-)["admin"]
 
 _PANEL_OPEN = "() => MM.downloads.panel.isOpen()"
 _PANEL_SHUT = "() => !MM.downloads.panel.isOpen()"
@@ -27,7 +21,7 @@ _PANEL_SHUT = "() => !MM.downloads.panel.isOpen()"
 def _open(browser: Any, app: WatchApp, viewport: str) -> Any:
     """A page that came to the home page from All titles, so that leaving it can be told."""
     context = capture.new_context(browser, app.url, viewport=viewport, token=app.token("amy"))
-    context.route("**/api/downloads", lambda r: r.fulfill(json=_LIST))
+    stand_in(context, MANY)
     page = context.new_page()
     page.goto(f"{app.url}/settings")
     capture.settle(page)
@@ -75,10 +69,7 @@ def test_a_link_in_the_panel_leads_where_it_says_and_back_returns(
             page.goto(f"{watch_state.url}{path}")
             capture.settle(page)
         _show(page)
-        link = page.locator('.dlp a[href="/movie/salt-lamp-501"]')
-        if not link.is_visible():
-            page.locator(".dlp-row", has_text="Salt Lamp").locator('[data-act="fold"]').click()
-        link.click()
+        page.click('.dlp a[href="/movie/salt-lamp-501"]')
         page.wait_for_url("**/movie/salt-lamp-501")
         page.wait_for_function(_PANEL_SHUT)
         page.go_back()
@@ -92,6 +83,29 @@ def test_a_link_in_the_panel_leads_where_it_says_and_back_returns(
         capture.close(page)
 
 
+def test_a_link_that_came_with_the_first_answer_opens_at_the_first_press(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280")
+    late: list[Any] = []
+    try:
+        page.route("**/api/downloads/strip", late.append)
+        with page.expect_request("**/api/downloads/strip"):
+            page.goto(f"{watch_state.url}/")
+        # With no rows yet it says that nothing is downloading, and has a button of its own.
+        _show(page)
+        page.locator(".dlp-empty").wait_for()
+        body = late[0].fetch().json()
+        late[0].fulfill(json={**body, "arriving": [row(501, "Salt Lamp")]})
+        page.unroute("**/api/downloads/strip")
+
+        page.click('.dlp a[href="/movie/salt-lamp-501"]')
+
+        page.wait_for_url("**/movie/salt-lamp-501")
+    finally:
+        capture.close(page)
+
+
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_forward_returns_to_the_title_a_link_in_the_panel_led_to(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -99,10 +113,7 @@ def test_forward_returns_to_the_title_a_link_in_the_panel_led_to(
     page = _open(browser, watch_state, viewport)
     try:
         _show(page)
-        link = page.locator('.dlp a[href="/movie/salt-lamp-501"]')
-        if not link.is_visible():
-            page.locator(".dlp-row", has_text="Salt Lamp").locator('[data-act="fold"]').click()
-        link.click()
+        page.click('.dlp a[href="/movie/salt-lamp-501"]')
         page.wait_for_url("**/movie/salt-lamp-501")
         page.go_back()
         page.wait_for_url(f"{watch_state.url}/")

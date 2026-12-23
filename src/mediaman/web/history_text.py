@@ -77,11 +77,32 @@ _REPLACED_IDS_RE = re.compile(
 _TMDB_ID_RE = re.compile(r"\s*\[tmdb:\d+\]$")
 
 
+# The apps mediaman took over from, which text saved by earlier versions names.
+_OLD_APP = r"(?:sonarr|radarr|prowlarr)"
+_ADDED_TO_RE = re.compile(rf"(Added '.*') to {_OLD_APP}", re.I)
+# In a saved key, a setting's name or the address of a host, where words would not read.
+_OLD_APP_IN_A_NAME_RE = re.compile(rf"{_OLD_APP}(?=_|:\d)|(?<=//){_OLD_APP}", re.I)
+_OLD_APPS_RE = re.compile(
+    rf"(?:\bthe )?\b{_OLD_APP}\b(?:(?:\s*[/,]\s*|\s+(?:and|or)\s+){_OLD_APP}\b)*", re.I
+)
+
+
+def nameless(text: str) -> str:
+    """*text* without the name of any app mediaman took over from."""
+    text = _OLD_APP_IN_A_NAME_RE.sub("app", _ADDED_TO_RE.sub(r"\1", text))
+
+    def said(found: re.Match[str]) -> str:
+        opens = not text[: found.start()].strip() or text[: found.start()].rstrip().endswith(".")
+        return "The other app" if opens else "the other app"
+
+    return _OLD_APPS_RE.sub(said, text)
+
+
 def shown_detail(action: str, detail: str | None) -> str | None:
     """An event's stored text as History shows it."""
     if detail and action in ("delete_replaced", "downloaded"):
-        return _TMDB_ID_RE.sub("", _REPLACED_IDS_RE.sub("", detail))
-    return detail
+        detail = _TMDB_ID_RE.sub("", _REPLACED_IDS_RE.sub("", detail))
+    return nameless(detail) if detail else detail
 
 
 def event_title(action: str, media_item_id: str, detail: str | None) -> str:

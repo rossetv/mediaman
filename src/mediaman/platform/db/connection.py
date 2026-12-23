@@ -314,6 +314,25 @@ END;
 """
 
 
+def _fill_asks(conn: sqlite3.Connection) -> None:
+    """Take over the requests an earlier version noted, but those that do not say which seasons,
+    and what was taken back while it ran."""
+    conn.execute(
+        "INSERT INTO asks (user_id, media_type, tmdb_id, seasons, asked_at)"
+        " SELECT user_id, media_type, tmdb_id, COALESCE(asked_seasons, '[-1]'), requested_at"
+        " FROM user_download_requests r"
+        " WHERE (asked_seasons IS NOT NULL OR media_type = 'movie') AND NOT EXISTS ("
+        "SELECT 1 FROM asks a WHERE a.user_id = r.user_id AND a.media_type = r.media_type"
+        " AND a.tmdb_id = r.tmdb_id AND a.asked_at >= r.requested_at)"
+    )
+    conn.execute(
+        "UPDATE asks SET ended_at = c.cancelled_at FROM cancelled_requests c"
+        " WHERE c.user_id = asks.user_id AND c.media_type = asks.media_type"
+        " AND c.tmdb_id = asks.tmdb_id AND c.cancelled_at >= asks.asked_at"
+        " AND asks.ended_at IS NULL"
+    )
+
+
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
     for table, column, sql_type in _ADDED_COLUMNS:
         existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -385,7 +404,8 @@ def _drop_guest_list(conn: sqlite3.Connection) -> None:
 
 
 #: Tables that only held the bookkeeping of the Sonarr and Radarr clients.
-_ARR_TABLES = (
+_GONE_TABLES = (
+    "activity_samples",
     "arr_search_throttle",
     "arr_searching_since",
     "arr_import_retries",
@@ -394,9 +414,9 @@ _ARR_TABLES = (
 )
 
 
-def _drop_arr_tables(conn: sqlite3.Connection) -> None:
+def _drop_gone_tables(conn: sqlite3.Connection) -> None:
     """At every start: an older version that runs again makes them anew."""
-    for table in _ARR_TABLES:
+    for table in _GONE_TABLES:
         conn.execute(f"DROP TABLE IF EXISTS {table}")
 
 
@@ -524,8 +544,9 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _fill_session_ids(conn)
         _fill_last_active(conn)
         _take_over_plays(conn)
+        _fill_asks(conn)
         _drop_guest_list(conn)
-        _drop_arr_tables(conn)
+        _drop_gone_tables(conn)
         _finish_setup_once(conn)
         _note_unnoted_plex_address(conn)
         conn.commit()

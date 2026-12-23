@@ -133,7 +133,9 @@ def test_the_file_goes_once_the_right_copy_is_in_and_its_subtitles_stay(show):
     )
 
 
-def test_a_copy_that_may_be_another_shows_never_takes_the_place_of_a_file_being_replaced(show):
+def test_a_copy_that_may_be_another_shows_is_not_looked_for_but_goes_in_for_a_file_being_replaced(
+    show,
+):
     show.add_newer()
     show.lengths(23, 23)  # both shows run alike: a length tells nothing
     show.tagged(1)
@@ -142,19 +144,18 @@ def test_a_copy_that_may_be_another_shows_never_takes_the_place_of_a_file_being_
     silent = "Harbour.Lights.S01E01.1080p.WEB-DL.x264-GRP"
     assert show.search(silent) == []
     done, _ = show.download(silent, "a.mkv", minutes=23, there=23)
-    assert done.result is not Result.IMPORTED
-    assert store.get_episode(show.conn, show.eps[0])["file_id"] == file
-    assert [w.split("|")[0] for w in _videos(show.folder(show.old))] == ["old"]
+    assert done.result is Result.IMPORTED
+    assert store.get_episode(show.conn, show.eps[0])["file_id"] != file
 
 
-def test_a_file_replaced_for_its_language_counts_as_a_good_one_until_then(show):
-    """Nothing in doubt takes the place of a good file; of one that is another show's it may."""
+@pytest.mark.parametrize("why", [namesakes.DUBBED, namesakes.LACKS])
+def test_a_file_counts_as_none_once_it_is_being_replaced_whatever_for(show, why):
     show.tagged(1)
     [file] = _marked(show)
-    namesakes.replace_wrong(show.conn)
     show.download("x", episodes=[show.eps[0]], tracking="later")
     assert find_grab(show.conn, _tracking("later")).filled == {show.eps[0]}
-    show.set(file, other_show_why=namesakes.LACKS)
+    namesakes.replace_wrong(show.conn)
+    show.set(file, other_show_why=why)
     assert find_grab(show.conn, _tracking("later")).filled == frozenset()
 
 

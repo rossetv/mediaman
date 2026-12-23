@@ -78,10 +78,12 @@ async function page(view, data, answers, realHome) {
     'GET /api/engine/quality-files': Object.assign({ profiles: [], libraries: [], roots: [], mappings: [], client: null }, data),
     'GET /api/engine/libraries': { libraries: [], plex_available: true },
   }, answers);
-  const call = (method) => (url, raw) => {
+  const call = (method) => (url, raw, how) => {
     // What waits for its toast is written out as it was pressed.
-    const body = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (body !== undefined || method !== 'GET') calls.push([method, url].concat(body === undefined ? [] : [body]));
+    let body = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    // A delete takes no body: its options come second.
+    if (method === 'DELETE') { how = body; body = undefined; }
+    if (body !== undefined || method !== 'GET') calls.push([method, url].concat(body === undefined ? [] : [body], how && how.keepalive ? 'keepalive' : []));
     const answer = all[method + ' ' + url];
     const got = typeof answer === 'function' ? answer(body) : answer || {};
     return got instanceof Error ? Promise.reject(got) : Promise.resolve(JSON.parse(JSON.stringify(got)));
@@ -98,10 +100,6 @@ async function page(view, data, answers, realHome) {
       constructor(fn) { this.fn = fn; }
       observe(node) { node.observer = this.fn; }
       disconnect() {}
-    },
-    fetch: (url, how) => {
-      calls.push([how.method, url].concat(how.body ? [JSON.parse(how.body)] : [], 'keepalive'));
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(all[how.method + ' ' + url] || { ok: true, left: [] }) });
     },
     UIFeedback: {
       toast: (message, how) => {
@@ -126,6 +124,7 @@ async function page(view, data, answers, realHome) {
     MMWatch: { core: { tint: () => '2' } },
   };
   ctx.window = ctx;
+  ctx.AbortController = AbortController;
   vm.createContext(ctx);
   ['core/dom.js', ...SCRIPTS].forEach((file) => {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });

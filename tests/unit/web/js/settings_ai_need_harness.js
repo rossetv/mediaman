@@ -14,6 +14,7 @@ const REFUSED = ['p', {}, 'OpenAI refused the key. Check it in the ', ['a', { hr
 // The page as served: *need* is what the server found the switch lacks ('', 'key' or 'refused').
 async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {
   const doc = makeDocument();
+  doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   const add = (spec) => doc.body.appendChild(build(doc, spec));
   add(['input', { id: 'openai_api_key' }]).value = key;
   const sw = add(['span', { class: 'tog', role: 'switch', 'data-toggle': '', 'data-target': 'suggestions_enabled', 'aria-checked': String(on) }]);
@@ -32,6 +33,7 @@ async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {
   const p = { doc, sw, input, card };
   const ctx = {
     document: doc, console, Promise,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     setTimeout: () => 0, clearTimeout: () => {},
     matchMedia: () => ({ matches: false }),
     UIFeedback: { toast() {}, success() {}, error() {} },

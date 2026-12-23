@@ -82,10 +82,7 @@ class _Home:
         self.asked += 1
         if not self.plex_answers:
             raise OSError("no answer")
-        return [
-            PlexSession("mia", "A TV", "tv", "", False, True, 0.0, key, "s1", "show")
-            for key in self.watched
-        ] + self.sessions
+        return [PlexSession(key, "s1", "show") for key in self.watched] + self.sessions
 
     def playing_keys(self):
         return self.own
@@ -205,7 +202,7 @@ def test_an_old_file_someone_began_to_watch_as_it_was_replaced_is_asked_about_un
 
 def _session(**kw):
     kw = {"media": "episode", "name": "Example Show", "season": 1, "number": 1, **kw}
-    return PlexSession("mia", "A TV", "tv", "", False, True, 0.0, "unlisted", **kw)
+    return PlexSession("unlisted", **kw)
 
 
 @pytest.mark.parametrize(

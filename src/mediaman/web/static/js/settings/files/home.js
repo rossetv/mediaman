@@ -211,8 +211,7 @@
 
   function paint() {
     if (!view || !view.body.isConnected) return;
-    var out = F.head(view, F.data.trial ? 'On trial: you can change the rules, and nothing is downloaded yet.'
-      : 'How good a copy must be, and where it goes.') +
+    var out = F.head(view, 'How good a copy must be, and where it goes.') +
       libraries() + (ids().length ? singles() + files() : '');
     if (out === view.html) return;
     var held = view.body.contains(document.activeElement) && document.activeElement.id;

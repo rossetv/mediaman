@@ -164,11 +164,11 @@ def test_the_list_says_how_many_services_are_not_answering_or_how_many_are_conne
     # without, are only not set up.
     out = _run("listLine")
     assert out["down"]["text"].replace("\u00a0", " ") == (
-        "2 services need attention · 1 connected · 3 not set up"
+        "2 services need attention · 1 connected · 2 not set up"
     )
     assert out["down"]["bad"] is True
     assert out["up"]["text"].replace("\u00a0", " ") == (
-        "Email not set up · 2 connected · 3 not set up"
+        "Email not set up · 2 connected · 2 not set up"
     )
     assert out["up"]["bad"] is True
 
@@ -183,7 +183,7 @@ def test_a_refused_key_reads_as_refused_and_is_counted_apart_from_not_answering(
         assert "answering" not in first[svc]["label"].lower()
     # the list's line is the shared summary, which counts every service needing attention
     assert first["line"].replace("\u00a0", " ") == (
-        "4 services need attention · 0 connected · 2 not set up"
+        "4 services need attention · 0 connected · 1 not set up"
     )
     assert first["badge"] == "3"
     assert first["aria"].startswith("Integrations, 4\u00a0services\u00a0need\u00a0attention")
@@ -567,6 +567,35 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
         "none": "3 selected",
         "oneGone": "2 of 3 selected",
     }
+
+
+def test_services_show_how_they_last_answered_and_are_tested_one_by_one_when_due() -> None:
+    out = _run("keptThenTested")
+    assert out["first"] == {
+        "ai": "Not answering",
+        "omdb": "Connected",
+        "tmdb": "Connected 2 days ago",
+        "plex": "Testing…",
+    }
+    assert out["one"] == ["tmdb"]
+    # The one that failed comes last, and the one answered lately is left alone.
+    assert out["order"] == ["tmdb", "plex", "openai"]
+    assert (out["then"]["tmdb"], out["then"]["plex"]) == ("Connected", "Connected")
+
+
+def test_a_failed_service_is_tested_each_minute_while_someone_looks_until_it_answers() -> None:
+    out = _run("keptThenTested")
+    assert out["unseen"] == 3
+    assert out["again"] == ["openai"]
+    assert (out["healed"], out["left"]) == ("Connected", 0)
+
+
+def test_the_libraries_and_disks_are_read_only_once_their_section_is_shown() -> None:
+    out = _run("librariesOnShow")
+    assert (out["before"], out["after"]) == (0, ["/api/plex/libraries"])
+    # What a save sends does not wait for them.
+    assert out["kept"] == {"libs": ["1"], "disk": {"1": {"path": "/tv"}}}
+    assert not out["changes"]
 
 
 def test_two_libraries_on_one_folder_ask_the_disk_once() -> None:
@@ -1072,19 +1101,19 @@ def test_a_save_checks_again_only_the_services_it_changed() -> None:
     out = _run("recheck")
     failed = ["err", "Not answering"]
     assert out["written"] == [
-        ["docker?auto=1", "tmdb?auto=1"],
+        ["tmdb?auto=1", "omdb?auto=1"],
         ["ok", "Connected"],
         failed,
         failed,
     ]
     assert out["elsewhere"] == out["refused"] == []
-    # Docker is optional, so its pill left unset is the quiet one.
+    # OMDb is optional, so its pill left unset is the quiet one.
     assert out["emptied"] == [[], ["is-spare", "Not set up"]]
 
 
 def test_only_checks_nobody_pressed_are_marked_automatic() -> None:
     out = _run("recheck")
-    assert out["atLoad"] == ["plex?auto=1", "docker?auto=1", "tmdb?auto=1"]
+    assert out["atLoad"] == ["tmdb?auto=1", "omdb?auto=1", "plex?auto=1"]
     assert out["pressed"] == ["plex"]
 
 
@@ -1301,9 +1330,8 @@ def test_overviews_storage_card_names_what_makes_up_the_available_figure() -> No
 
 
 def test_the_storage_note_does_not_say_titles_are_evicted_while_something_holds_it() -> None:
-    off, not_moved = _run("storageFigures")["held"]
+    (off,) = _run("storageFigures")["held"]
     assert off["note"] == "Downloads are switched off on this server, so nothing is evicted."
-    assert not_moved["note"] == "Nothing is evicted until your library is brought in."
 
 
 def test_cleanups_strip_draws_the_storage_panels_parts_and_their_key() -> None:
@@ -1773,11 +1801,3 @@ def test_a_user_row_shows_the_address_and_which_emails_they_get() -> None:
         ["d@x.example", ["Emails off"], "Change email"],
         ["No email", [], "Add email"],
     ]
-
-
-def test_giving_up_a_move_is_asked_first_and_says_deleting_comes_back_on() -> None:
-    asked = _run("forgetAsked")
-
-    title, body = asked["move"]
-    assert "deleting" in title and "deletes and evicts again" in body
-    assert asked["left"][0] == "Remove the Sonarr and Radarr settings?"

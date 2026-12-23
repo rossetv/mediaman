@@ -44,7 +44,7 @@ def test_many_seasons_are_asked_about_first_and_a_no_sends_nothing() -> None:
     assert out["no"]["asked"][0]["title"] == "Get 7 seasons?"
     # An admin alone is told what they take.
     assert "GB" not in out["no"]["asked"][0]["body"]
-    assert out["yes"]["asked"][0]["body"].endswith("Usually 7 to 20 GB. 410 GB is free.")
+    assert out["yes"]["asked"][0]["body"].endswith("Usually 7 to 20 GB. 410 GB is spare.")
 
 
 def test_a_refused_ask_says_why_under_the_button_and_one_sent_twice_says_nothing() -> None:

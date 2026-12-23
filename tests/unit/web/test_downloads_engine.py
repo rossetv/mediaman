@@ -17,7 +17,6 @@ from mediaman.domain.engine.api import Asks, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
-from mediaman.domain.media_actions.jobs import forget_built
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import router as strip_router
@@ -157,17 +156,8 @@ def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, c
     assert open_rows.fetchone()[0] == 1
 
 
-@pytest.mark.parametrize(
-    ("finished", "row"),
-    [
-        (None, ("way", "searching", "another", "another")),
-        (NOW.isoformat(), ("back", "tried", "none_better", None)),
-    ],
-    ids=["still-searching", "none-found"],
-)
-def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
-    fake, admin, conn, finished, row
-):
+@pytest.mark.parametrize("finished", [None, NOW.isoformat()], ids=["still-searching", "none-found"])
+def test_on_a_replacement_has_a_row_only_while_it_is_looked_for(fake, admin, conn, finished):
     movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=NOW.isoformat())
     store.add_movie_file(conn, movie, "Ember Coast.mkv", NOW.isoformat())
     grab = state.begin_grab(
@@ -182,9 +172,9 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
     )
     conn.commit()
 
-    (card,) = _rows(admin)
+    cards = [(c["group"], c["state"], c["told"], c["copy"]) for c in _rows(admin)]
 
-    assert (card["group"], card["state"], card.get("told"), card.get("copy")) == row
+    assert cards == ([] if finished else [("way", "searching", "another", "another")])
 
 
 def test_a_find_the_librarys_absent_disk_holds_up_is_told_as_such(fake, admin):
@@ -218,52 +208,15 @@ def test_a_find_the_news_server_holds_up_is_told_as_such_and_is_not_over(fake, a
         fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
         fake.add_title(FILM)
         fake.searched(FILM, outcome="client_busy")
-    (busy,) = _rows(admin)
-    assert busy.get("told") == "client_busy"
+    if not held:
+        (busy,) = _rows(admin)
+        assert busy.get("told") == "client_busy"
 
     news_server.stalled(conn, now=stamp)
     titles.reset()
     (card,) = _rows(admin)
 
-    assert (card["state"], card["told"], "clear" in card["can"]) == (
-        "searching",
-        "news_server",
-        False,
-    )
-
-
-def test_on_a_replacements_row_lasts_as_long_as_the_episode_it_was_for_has_a_file(
-    fake, admin, conn
-):
-    stamp = NOW.isoformat()
-    series = store.add_series(conn, tmdb_id=901, title="Harbour Lights", now=stamp)
-    first, second = (store.add_episode(conn, series, 1, n) for n in (1, 2))
-    file = store.add_episode_file(conn, first, "S01E01.mkv", stamp)
-    grabbed = {"kind": "tv", "title_id": series, "origin": "upgrade", "now": stamp}
-    retried = state.begin_grab(
-        conn, tracking_id="t1", release_title="t1", episode_ids=[first], **grabbed
-    )
-    later = state.begin_grab(
-        conn, tracking_id="t2", release_title="t2", episode_ids=[second], **grabbed
-    )
-    state.set_grab_state(conn, retried, "cancelled", stamp, error=state.TRIED_ANOTHER)
-    state.set_grab_state(conn, later, "cancelled", stamp, error="cancelled by request")
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
-        " created_at, finished_at, outcome) VALUES ('tv', ?, 1, 'retry', 1, ?, ?, 'none_taken')",
-        (series, stamp, stamp),
-    )
-    conn.commit()
-
-    def rows() -> list[str]:
-        forget_built()
-        return [c["title"] for c in _rows(admin)]
-
-    assert rows() == ["Harbour Lights"]
-    conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE id = ?", (first,))
-    store.remove_file(conn, "episode", file)
-    conn.commit()
-    assert rows() == []
+    assert (card["state"], card["told"]) == ("searching", "news_server")
 
 
 class _InlinePool:

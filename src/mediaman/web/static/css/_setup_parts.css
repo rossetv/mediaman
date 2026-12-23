@@ -56,17 +56,11 @@
 .fs-tile--plex { --c: var(--brand-plex); }
 .fs-tile--tmdb { --c: var(--brand-tmdb); }
 .fs-tile--nzbget { --c: var(--brand-nzbget); }
-.fs-tile--sonarr { --c: var(--brand-sonarr); }
-.fs-tile--radarr { --c: var(--brand-radarr); }
 .fs-tile--email { --c: var(--brand-email); }
 .fs-tile--indexer { --c: var(--success); }
 .fs-tile--address { --c: var(--accent-hi); }
 .fs-tile--delete { --c: var(--t2); }
 .fs-tile--off { --c: var(--warning); }
-.fs-pair { position: relative; flex: none; display: block; width: 34px; height: 34px; }
-.fs-pair > .fs-tile { position: absolute; width: 21px; height: 21px; border-radius: 6px; }
-.fs-pair > .fs-tile:last-child { right: 0; bottom: 0; box-shadow: 0 0 0 2px var(--s2); }
-.fs-pair .fs-logo { width: 12px; height: 12px; }
 .fs-mark { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: calc(13rem / 17); font-weight: 700; line-height: 1; }
 .fs-mark.is-ok { color: var(--color-on-success); background: var(--success); }
 .fs-mark.is-bad { color: var(--color-on-warning); background: var(--warning); }
@@ -143,12 +137,12 @@
 .fs-how__f > .fs-fld { flex: 1; }
 .fs-how--tight { gap: 8px; }
 
-/* The two old apps side by side where there is room */
+/* The address and key of each app, side by side where there is room */
 .fs-apps { display: grid; gap: 14px; container-type: inline-size; }
 .fs-app { min-width: 0; border: 0; padding: 14px; border-radius: 14px; background: var(--s2); display: grid; gap: 12px 14px; }
-.fs-app__h { display: flex; align-items: center; gap: 10px; font-size: calc(15rem / 17); font-weight: 600; }
-.fs-app__h .fs-tile { width: 28px; height: 28px; border-radius: 8px; }
-.fs-app__h .fs-logo { width: 16px; height: 16px; }
+.fs-app__h { font-size: calc(15rem / 17); font-weight: 600; }
+.fs-app[hidden], .fs-add[hidden] { display: none; }
+.fs-add { justify-self: start; }
 @container (min-width: 460px) {
   .fs-app { grid-template-columns: 1fr 1fr; align-items: start; }
   .fs-app__h { grid-column: 1 / -1; }
@@ -185,9 +179,6 @@
 .fs-cat { display: grid; grid-template-columns: calc(78rem / 17) minmax(0, 1fr); gap: 6px 12px; align-items: center; width: 100%; }
 .fs-cat > b { grid-column: 1 / -1; margin-top: 4px; }
 .fs-cat > span { font-size: calc(13rem / 17); color: var(--t3); }
-.fs-left { padding: 8px 0; font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); overflow-wrap: anywhere; }
-.fs-left b { display: block; font-size: calc(14rem / 17); font-weight: 500; color: var(--t1); }
-.fs-all { min-height: 44px; margin-top: 4px; }
 
 /* A line to copy */
 .fs-where { display: grid; gap: 8px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); }

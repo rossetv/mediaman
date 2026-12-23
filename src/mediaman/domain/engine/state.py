@@ -566,7 +566,7 @@ def kept_lengths(
 
 def free_lengths(conn: sqlite3.Connection, grab_ids: Collection[int]) -> None:
     """Take the releases of these downloads off the blocklist, where nothing but their lengths spoke
-    against them."""
+    against them: each once, so one fetched again and refused again stays blocked."""
     # Imported here: it writes through this module.
     from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 
@@ -575,7 +575,10 @@ def free_lengths(conn: sqlite3.Connection, grab_ids: Collection[int]) -> None:
         conn.execute(
             "DELETE FROM engine_blocklist AS b WHERE b.reason LIKE ? AND EXISTS ("
             "SELECT 1 FROM engine_grabs g WHERE g.kind = b.kind AND g.title_id = b.title_id"
-            f" AND g.release_title = b.release_title AND g.id IN ({marks}))",
+            f" AND g.release_title = b.release_title AND g.id IN ({marks})"
+            " AND NOT EXISTS (SELECT 1 FROM engine_grabs o WHERE o.id != g.id AND o.kind = g.kind"
+            "  AND o.title_id = g.title_id AND o.release_title = g.release_title"
+            "  AND o.ran IS NOT NULL))",
             (f"{NOTHING_TO_IMPORT}%", *grab_ids),
         )
 
@@ -654,10 +657,11 @@ def fail_release(
     error: str,
     blocklist: Iterable[Mapping[str, Any]] = (),
     ours: bool = False,
+    counted: bool = True,
 ) -> list[int] | None:
     """Fail the grab for its release's fault, blocklist *blocklist* and count one failure for
     each season (-1 for a movie) the grab was for, all in one transaction. With *ours* the
-    fault is ours and no failure is counted.
+    fault is ours and no failure is counted; nor is one without *counted*.
 
     Each entry of *blocklist* holds ``release_title`` and may hold ``guid``, ``indexer_id``,
     ``published_at`` and ``size_bytes``; one whose guid is listed already is skipped. A
@@ -704,7 +708,7 @@ def fail_release(
                     now,
                 ),
             )
-        if ours or row["origin"] == "upgrade":
+        if ours or not counted or row["origin"] == "upgrade":
             return []
         return [
             season
@@ -713,6 +717,31 @@ def fail_release(
                 conn, kind, title_id, season, now, None, grab_id=grab_id, reason=error
             )
         ]
+
+
+def forget_failure(conn: sqlite3.Connection, grab: sqlite3.Row) -> None:
+    """Take the release of the failed *grab* off the blocklist and no longer count its failure, where
+    one was counted and nothing has set the count back since. Lands with the caller's change, so
+    only inside its transaction."""
+    if not conn.in_transaction:
+        raise OpenTransactionError(
+            "forget a failure inside the transaction of what follows from it"
+        )
+    # A failure and its blocklist entries are written with one time.
+    conn.execute(
+        "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ?"
+        " AND created_at = ? AND reason = ?",
+        (grab["kind"], grab["title_id"], grab["state_since"], grab["last_error"]),
+    )
+    if grab["our_fault"] or grab["origin"] == "upgrade":
+        return
+    conn.executemany(
+        "UPDATE engine_wanted_attempts SET failures = MAX(failures - 1, 0),"
+        " gave_up_at = CASE WHEN failures > ? THEN gave_up_at END"
+        " WHERE kind = ? AND title_id = ? AND season_number = ?"
+        " AND COALESCE(reset_at, '') <= ?",
+        [(FAILURE_CAP, *unit, grab["state_since"]) for unit in grab_units(conn, grab["id"])],
+    )
 
 
 def _measure_its_files(conn: sqlite3.Connection, grab_id: int) -> None:
@@ -1382,23 +1411,32 @@ def count_anew(conn: sqlite3.Connection, series_id: int, season: int, now: str) 
     conn.execute(_COUNT_ANEW_SQL, (series_id, season, now))
 
 
-def wrong_copies(
-    conn: sqlite3.Connection, series_id: int | None = None
-) -> dict[tuple[int, int], int]:
-    """How many downloads for each season, by its show's id and its number, were another show's, or
-    may be, since a person last asked for it; of one show, or of all."""
-    rows = conn.execute(
-        f"SELECT g.title_id, e.season_number, COUNT(DISTINCT g.id){_BLOCKED_SQL}"
+def wrong_copies(conn: sqlite3.Connection, series_id: int) -> dict[int, list[str]]:
+    """When each download for an episode of the show that was another show's, or may be, was refused,
+    by the episode's id: those since a person last asked for its season, oldest first."""
+    found: dict[int, list[str]] = {}
+    for episode, at in conn.execute(
+        f"SELECT i.episode_id, MIN(b.created_at) AS at{_BLOCKED_SQL}"
         " LEFT JOIN engine_meta m"
         " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
-        f" WHERE b.kind = 'tv' AND (? IS NULL OR b.title_id = ?) AND {_WRONG_SQL}"
+        f" WHERE b.kind = 'tv' AND b.title_id = ? AND {_WRONG_SQL}"
         f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
         # Not one a person said is the show's.
         " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
-        " GROUP BY g.title_id, e.season_number",
-        (series_id, series_id),
+        " GROUP BY i.episode_id, g.id ORDER BY at",
+        (series_id,),
+    ):
+        found.setdefault(episode, []).append(at)
+    return found
+
+
+def asked_anew(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
+    """When a person last asked for each season of the show, by its number (``count_anew``)."""
+    start = f"wrong_from:{series_id}:"
+    rows = conn.execute(
+        "SELECT key, value FROM engine_meta WHERE substr(key, 1, ?) = ?", (len(start), start)
     )
-    return {(row[0], row[1]): row[2] for row in rows}
+    return {int(key.removeprefix(start)): value for key, value in rows}
 
 
 def reset_attempts(

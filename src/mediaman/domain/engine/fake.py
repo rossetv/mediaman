@@ -105,6 +105,7 @@ class _Search:
     looking: bool = False
     outcome: str = ""
     due: datetime | None = None
+    sought: bool = False
 
 
 @dataclass
@@ -240,6 +241,7 @@ class FakeEngine:
                 search.looking, search.last = False, self._now
                 if unit in unfound:
                     search.count += 1
+                    search.sought = True
 
     def progress(self, ref: str, remaining_bytes: int, *, bytes_per_second: int = 0) -> None:
         grab = self._download(ref)
@@ -414,6 +416,14 @@ class FakeEngine:
         ]
         return next((t for t in named if t in held), next(iter(held or named), None))
 
+    def titles_for(
+        self, asks: Sequence[tuple[Kind, int | None, int | None, str | None]]
+    ) -> tuple[Title | None, ...]:
+        return tuple(
+            self.title_for(kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
+            for kind, tmdb_id, tvdb_id, path in asks
+        )
+
     def queue(self) -> tuple[QueueItem, ...]:
         items = self._items(self._grabs)
         for key, tracked in self._titles.items():
@@ -439,6 +449,7 @@ class FakeEngine:
                         looking=search.looking if search else False,
                         outcome=search.outcome if search else "",
                         next_search_at=search.due if search else None,
+                        sought=search.sought if search else False,
                         gave_up=self._failures.get((key, unit), 0) >= FAILURE_CAP,
                         attention=NO_ROOM if search and search.outcome == "no_space" else "",
                     )
@@ -454,10 +465,12 @@ class FakeEngine:
         times: int = 1,
         looking: bool = False,
         due: datetime | None = None,
+        sought: bool = False,
     ) -> None:
-        """A film, or a season, has been searched for *times* times."""
+        """A film, or a season, has been searched for *times* times; *sought* when one of them before
+        the last had ended with nothing."""
         self._tracked(key).searches[season] = _Search(
-            self._now, times, self._now if times else None, looking, outcome, due
+            self._now, times, self._now if times else None, looking, outcome, due, sought
         )
 
     def _items(self, grabs: Mapping[str, _Grab]) -> list[QueueItem]:

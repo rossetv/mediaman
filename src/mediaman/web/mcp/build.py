@@ -24,7 +24,9 @@ class _RoleServer(MCPServer):
 def build_app() -> Starlette:
     """The streamable-HTTP app for every registered tool, stateless and answering in JSON."""
     load_all()
-    server = _RoleServer(name="mediaman")
+    # The tools never change while mediaman runs, so no client is offered a stream that would
+    # tell it so: each would stay open for minutes with nothing to say, and hold up a stop.
+    server = _RoleServer(name="mediaman", subscriptions=False)
     for spec in registry.TOOLS.values():
         server.add_tool(
             spec.handler,

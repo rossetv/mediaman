@@ -9,7 +9,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.j
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const SCRIPTS = ['core/api.js', 'core/dom.js', 'settings/views.js'].concat(
-  ['words', 'core', 'fix', 'run', 'home', 'connect', 'indexer', 'nzbget', 'library'].map((n) => 'settings/downloading/' + n + '.js'),
+  ['words', 'core', 'fix', 'home', 'connect', 'indexer', 'nzbget', 'library'].map((n) => 'settings/downloading/' + n + '.js'),
 );
 
 /* Enough of innerHTML for what the views write: tags, attributes and text. */
@@ -80,7 +80,7 @@ function problem(code, more) {
 function body(more) {
   return Object.assign({
     ok: true, mode: 'on', state: 'ready', now: NOW, today: '2026-12-22', email: true, problems: [], indexers: [INDEXER],
-    nzbget: CLIENT, second: null, libraries: [LIBRARY], held: [], run: null, last_run: null, suggest: null,
+    nzbget: CLIENT, libraries: [LIBRARY],
   }, more);
 }
 
@@ -135,6 +135,7 @@ async function page(view, first, answer = () => undefined) {
     settings: {},
   };
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   SCRIPTS.forEach((s) => vm.runInContext(fs.readFileSync(path.join(JS, s), 'utf8'), ctx, { filename: s }));
   const D = ctx.MM.settings.downloading;
   D.init();
@@ -409,13 +410,39 @@ const scenarios = {
     return { other, order, password: p.writes().slice(order.length), left: p.field('key').value, asked: p.seen.asked };
   },
 
-  async second() {
-    const data = body({ nzbget: Object.assign({}, CLIENT, { under_way: 2 }), second: { id: 3, url: 'http://old.test:6789' } });
+  // The name offered as the address is typed, until one is typed over it.
+  async named() {
+    const p = await page(ADD, body());
+    const names = [];
+    const typed = async (f, value) => { await p.type(f, value); names.push(p.field('name').value); };
+    await typed('url', 'https://api.lantern.test');
+    await typed('url', 'https://example.test');
+    await typed('name', 'Mine');
+    await typed('url', 'https://lantern.test');
+    await typed('name', '');
+    await typed('url', 'https://harbour.test');
+    return names;
+  },
+
+  async unnamed() {
+    const row = Object.assign({}, INDEXER, { name: 'Mine' });
+    const p = await page(INDEXER_PAGE, body({ indexers: [row] }), (method) => (method === 'PUT' ? { ok: true, indexer: {} } : undefined));
+    await p.type('name', '');
+    await p.save();
+    return p.writes();
+  },
+
+  async share() {
+    const said = async (limit) => (await page(INDEXER_PAGE,
+      body({ indexers: [Object.assign({}, INDEXER, { daily_query_limit: limit })] }))).text().indexOf('is kept for what people ask for') !== -1;
+    return [await said(1000), await said(null)];
+  },
+
+  async removing() {
+    const data = body({ nzbget: Object.assign({}, CLIENT, { under_way: 2 }) });
     const p = await page(NZBGET, data, (method) => (method === 'DELETE' ? { ok: true } : undefined));
-    await p.press('[data-act="spare-use"]');
-    const swap = { said: p.$('[data-second] [data-why]').textContent, writes: p.writes().length };
     await p.press('[data-act="remove"]');
-    return { swap, confirm: p.seen.confirms[0], writes: p.writes(), steps: p.seen.steps };
+    return { confirm: p.seen.confirms[0], writes: p.writes(), steps: p.seen.steps };
   },
 
   async missing() {

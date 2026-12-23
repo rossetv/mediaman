@@ -106,15 +106,15 @@ def problems(conn: sqlite3.Connection) -> list[str]:
             f" and {len(names) - _NAMED} more" if len(names) > _NAMED else ""
         )
         found.append(
-            f"{len(names)} swaps for another copy hold a download through Radarr or Sonarr, or"
+            f"{len(names)} swaps for another copy hold a download through another app, or"
             f" the old file ({shown}). They cannot be cancelled: go back to the previous version"
             " of mediaman, run it with MEDIAMAN_ENGINE not set to on until they finish, then"
             " upgrade"
         )
     if _has_rows(conn) and library_still_in_arr(conn):
         found.append(
-            "not everything in Sonarr and Radarr has been brought into mediaman. Bring the rest"
-            " in under Settings, Overview, or remove their saved addresses and keys there"
+            "not everything in your other apps has been brought into mediaman. Bring the rest"
+            " in under Settings, Overview, "
         )
     return found
 
@@ -228,7 +228,7 @@ class Unkeyed:
     downloads: list[str] = field(default_factory=list)
 
 
-ENGINE_ON = "the engine is switched on; set MEDIAMAN_ENGINE to shadow or off and restart first"
+ENGINE_ON = "the engine is switched on; set MEDIAMAN_ENGINE to off and restart first"
 
 
 def undo_rekey(conn: sqlite3.Connection, *, refuse_on: bool = True) -> Unkeyed:

@@ -10,7 +10,7 @@ const { makeDocument, click, settle } = require('../js/fake_dom.js');
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
 /* *gets*: what each ask of the swap's state answers, in turn (the last for ever). */
-function page({ gets, noTracks = false }) {
+function page({ gets, noTracks = false, posted = { step: 'looking', tried: true } }) {
   const doc = makeDocument();
   doc.hidden = false;
   const opener = doc.body.appendChild(doc.createElement('button'));
@@ -42,7 +42,7 @@ function page({ gets, noTracks = false }) {
       log.push('asked');
       return Promise.resolve(gets[Math.min(state++, gets.length - 1)]);
     },
-    post() { log.push('sent'); return Promise.resolve({ step: 'looking', tried: true }); },
+    post() { log.push('sent'); return Promise.resolve(posted); },
     messageOf: (err, fallback) => fallback,
   };
   ctx.MM.tracks = {
@@ -98,45 +98,58 @@ function page({ gets, noTracks = false }) {
 const at = (step, more) => ({ step, reason: null, tried: !!step, ...more });
 
 const scenarios = {
+  /* One press on the row gets another copy; the sheet shut, it is not asked after any more. */
   async poor() {
     const p = page({ gets: [at(null), at('downloading')] });
     await p.open();
     const subs = p.subs();
     p.press(p.rows()[1]);
-    const offer = p.words();
-    p.tap(p.button());
-    const tooSoon = p.log.filter((x) => x === 'sent').length;
-    p.wait();
-    const button = p.button();
-    p.press(button);
-    p.press(button);
     await settle();
-    const running = p.steps();
+    const said = p.words();
+    p.press(p.rows()[1] || p.pane);
     const sent = p.log.filter((x) => x === 'sent').length;
     p.shut();
     const before = p.log.filter((x) => x === 'asked').length;
     await p.tick();
     await p.tick();
-    return { subs, offer, tooSoon, sent, running, askedAfterShut: p.log.filter((x) => x === 'asked').length - before };
+    return { subs, said, sent, askedAfterShut: p.log.filter((x) => x === 'asked').length - before };
   },
 
+  /* The swap ends while the sheet is open, and the copy it brought is pressed as no good either. */
   async done() {
-    const p = page({ gets: [at('done'), at('done'), at('looking')] });
+    const p = page({ gets: [at(null), at('looking'), at('done', { reason: 'The new copy is in.' })] });
     await p.open();
     p.press(p.rows()[1]);
-    const said = p.words();
-    p.wait();
-    p.press(p.button());
     await settle();
-    const before = p.log.filter((x) => x === 'asked').length;
     await p.tick();
-    return { said, sent: p.log.filter((x) => x === 'sent').length, followed: p.log.filter((x) => x === 'asked').length - before, running: p.steps() };
+    const said = p.words();
+    const [play, other] = p.pane.querySelectorAll('.lp-wide');
+    const out = { said, play: [play.textContent, play.getAttribute('href'), play.className], other: other.textContent };
+    p.wait();
+    p.press(other);
+    await settle();
+    return { ...out, sent: p.log.filter((x) => x === 'sent').length, then: p.words() };
   },
 
-  async spent() {
-    const p = page({ gets: [at('done', { spent: true })] });
+  /* An earlier swap that is over, however it ended, is no answer to a new press. */
+  async again() {
+    const said = {};
+    for (const step of ['done', 'waiting', 'limit']) {
+      const p = page({ gets: [at(step, { spent: step === 'limit' })] });
+      await p.open();
+      p.press(p.rows()[1]);
+      await settle();
+      said[step] = [p.words(), p.log.filter((x) => x === 'sent').length];
+    }
+    return said;
+  },
+
+  /* What the press itself was answered, where there is nothing to get. */
+  async none() {
+    const p = page({ gets: [at(null)], posted: at('limit', { reason: 'It was replaced twice.' }) });
     await p.open();
     p.press(p.rows()[1]);
+    await settle();
     return { said: p.words(), pressable: !!p.button() };
   },
 

@@ -9,6 +9,7 @@ from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate import rekey as rekey_module
 from mediaman.domain.engine.migrate.rekey import RekeyRefused, problems, rekey, undo_rekey
+from mediaman.shared.arr_move import applying_an_import
 from tests.helpers.factories import insert_settings
 
 NOW = "2026-02-01T12:00:00+00:00"
@@ -163,14 +164,15 @@ def test_rows_holding_nothing_in_the_arr_are_carried_over_like_the_rest(conn, id
     assert [r[0] for r in held] == [films[1]]  # Radarr's 1 is the engine's second film
 
 
-def test_it_refuses_before_the_migration_has_filled_the_map(conn):
+def test_it_refuses_while_an_import_is_filling_the_map(conn):
     _apps_saved(conn)
     conn.execute(
         "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
         (NOW,),
     )
     _copy(conn, "radarr", 5)
-    [why] = problems(conn)
+    with applying_an_import():
+        [why] = problems(conn)
     # It says where the rest is brought in, which is what ends it.
     assert "Settings, Overview" in why
 
@@ -300,7 +302,7 @@ def _rekeyed(conn):
 
 
 def test_undoing_the_rekey_gives_back_the_arr_ids_and_lets_it_run_again(conn, ids, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     films, *_ = ids
     _copy(conn, "radarr", films[0])
     _copy(conn, "radarr", films[1])
@@ -385,7 +387,7 @@ def test_the_undo_names_each_engine_download_still_going_for_a_swap_it_lets_go(
 
 
 def test_undoing_before_any_rekey_changes_nothing(conn, ids, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     films, *_ = ids
     _copy(conn, "radarr", films[0])
 
@@ -399,7 +401,7 @@ def test_a_swapped_title_still_to_be_marked_does_not_hold_up_the_undo(conn, ids,
     rekey(conn, now=NOW)
     conn.execute("INSERT INTO title_swap_marks (rating_key, mark_pending) VALUES ('rk-1', 1)")
     conn.commit()
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
 
     undo_rekey(conn)
 
@@ -454,7 +456,7 @@ def test_a_refused_undo_keeps_the_engine_counted_as_switched_on(conn, ids, monke
 def test_a_row_of_a_title_the_engine_added_never_turns_into_an_arr_id_over_two_rollbacks(
     conn, ids, monkeypatch
 ):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     rekey(conn, now=NOW)
     added = store.add_movie(conn, tmdb_id=13, title="Film 13", now=NOW)
     _copy(conn, "radarr", added)
@@ -470,7 +472,7 @@ def test_a_row_of_a_title_the_engine_added_never_turns_into_an_arr_id_over_two_r
 def test_an_episode_sonarr_made_again_under_a_new_id_turns_back_into_the_old_one(
     conn, ids, monkeypatch
 ):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     _films, _show, eps, _ = ids
     _swap(conn, "rk-1", "sonarr", 70, episode_id=702, episode_ids="701,702")
     id_map.record(conn, "sonarr", "episode", 752, eps[1])

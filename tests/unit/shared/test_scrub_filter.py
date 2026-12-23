@@ -6,6 +6,7 @@ import io
 import logging
 import logging.config
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -39,6 +40,19 @@ record = logging.LogRecord("t", logging.INFO, "", 0, "%s", (sys.stdin.read(),), 
 start = time.perf_counter()
 AccessLogFilter().filter(record)
 print(time.perf_counter() - start)
+"""
+# Logging as a real start sets it up: ours, then uvicorn with no config, then the MCP server's build.
+_LOG_AS_STARTED = """
+import logging
+import uvicorn
+from mediaman.shared.scrub_filter import install_root_filter
+from mediaman.web.mcp.build import build_app
+install_root_filter(secrets=["tok-start-7e2a"])
+uvicorn.Config(None, log_config=None, access_log=False)
+build_app()
+for name in ("mediaman.x", "apscheduler.scheduler", "somelib", "uvicorn.error"):
+    logging.getLogger(name).info("note tok-start-7e2a")
+    logging.getLogger(name).warning("alarm tok-start-7e2a")
 """
 # The source tree this test imports, so the child process times the same code.
 _SRC = str(Path(scrub_filter.__file__).parents[2])
@@ -330,6 +344,76 @@ class TestPercentRArgs:
         assert record.getMessage() == "using Client(token='***REDACTED***')"
 
 
+class TestNamedCredentials:
+    """Values hidden by what they are called, with no secret registered."""
+
+    @pytest.mark.parametrize(
+        ("line", "shown"),
+        [
+            ("GET /a?apikey=Zq7,x}&n=1", "GET /a?apikey=***&n=1"),
+            ("GET /a?api_key=Zq7 (Caused by", "GET /a?api_key=*** (Caused by"),
+            ("/a?n=1&r=Zq7&sig=Zq8", "/a?n=1&r=***&sig=***"),
+            ("/a?back=%3Ftoken%3DZq7", "/a?back=%3Ftoken%3D***"),
+            ("X-Plex-Token=Zq7", "X-Plex-Token=***"),
+            ("X-Plex-Token: Zq7", "X-Plex-Token: ***"),
+            ("login password='Zq 7'", "login password='***'"),
+            ("{'X-Api-Key': 'Zq7', 'n': 1}", "{'X-Api-Key': '***', 'n': 1}"),
+            ("Authorization: Bearer Zq7", "Authorization: Bearer ***"),
+            ("{'Authorization': 'Basic Zq7=='}", "{'Authorization': 'Basic ***'}"),
+            ("http://bob:Zq@7@host.invalid/x", "http://***@host.invalid/x"),
+        ],
+    )
+    def test_the_value_is_hidden_and_the_name_left(self, line: str, shown: str) -> None:
+        record = _make_record("%s", args=(line,))
+        f = ScrubFilter(secrets=[], replacement="***")
+        f.filter(record)
+        f.filter(record)  # A line passes the filter once for each handler.
+        assert record.getMessage() == shown
+
+    def test_a_name_in_the_message_and_its_value_in_an_argument(self) -> None:
+        record = _make_record("%d tries, token=%s", args=(3, "Zq7"))
+        record.color_message = "%d tries, token=%s"
+        ScrubFilter(secrets=[], replacement="***").filter(record)
+        assert record.getMessage() == "3 tries, token=***"
+        assert not hasattr(record, "color_message")
+
+    def test_a_line_with_nothing_to_hide_is_left_as_it_came(self) -> None:
+        line = "bad token: expired, key=%s, 4 tokens: %d, see http://host.invalid/a@2x"
+        record = _make_record(line, args=("title", 2))
+        ScrubFilter(secrets=[]).filter(record)
+        assert (record.msg, record.args) == (line, ("title", 2))
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Invalid character(s) in header value: 'Zq7 madeup'",
+            "Illegal header value b'Zq7madeup\\'s'",
+        ],
+    )
+    def test_a_value_quoted_from_a_header_is_hidden(self, said: str) -> None:
+        try:
+            raise ValueError(said)
+        except ValueError:
+            failed = sys.exc_info()
+        for msg, args in ((said, None), ("failed: %s", (ValueError(said),))):
+            record = _make_record(msg, args)
+            record.exc_info = failed
+            ScrubFilter(secrets=[]).filter(record)
+            written = logging.Formatter().format(record)
+            assert "Zq7" not in written
+            assert written.count("***REDACTED***") == 2  # The line and its traceback.
+
+    def test_a_librarys_traceback_is_scrubbed(self, server_logs, capsys) -> None:
+        try:
+            raise ValueError("no answer from http://host.invalid/a?apikey=Zq7madeup")
+        except ValueError:
+            logging.getLogger("apscheduler.executors.default").exception("Job raised")
+        err = capsys.readouterr().err
+        assert "Job raised" in err
+        assert "/a?apikey=***REDACTED***" in err
+        assert "Zq7madeup" not in err
+
+
 @pytest.fixture
 def server_logs():
     """Apply uvicorn's own log config and yield its (stdout, stderr) buffers.
@@ -580,3 +664,25 @@ class TestServerLogs:
     def test_apscheduler_info_stays_silent(self, server_logs, capsys) -> None:
         logging.getLogger("apscheduler.scheduler").info("Added job marker 9e1")
         assert "marker 9e1" not in capsys.readouterr().err
+
+
+def test_each_line_is_written_once_and_scrubbed_after_a_real_start() -> None:
+    # A child process: pytest's own handlers on the root logger would hide a basicConfig call.
+    run = subprocess.run(
+        [sys.executable, "-c", _LOG_AS_STARTED],
+        env={**os.environ, "PYTHONPATH": _SRC},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    lines = [re.sub(r"^[\d-]+ [\d:,]+ ", "", line) for line in run.stderr.splitlines()]
+    assert run.stdout == ""
+    assert lines == [
+        "INFO mediaman.x: note ***REDACTED***",
+        "WARNING mediaman.x: alarm ***REDACTED***",
+        "WARNING apscheduler.scheduler: alarm ***REDACTED***",
+        "WARNING somelib: alarm ***REDACTED***",
+        "INFO uvicorn.error: note ***REDACTED***",
+        "WARNING uvicorn.error: alarm ***REDACTED***",
+    ]

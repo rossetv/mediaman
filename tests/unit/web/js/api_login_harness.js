@@ -11,6 +11,7 @@ const window = {
   fetch: () => Promise.resolve({ status: 401, ok: false, json: () => Promise.resolve({}) }),
   addEventListener() {},
 };
+require('./fake_reach')(window);
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), Object.assign(window, { window, console }));
 window.MM.api.get('/api/x').catch(() => {});
 setImmediate(() => process.stdout.write(JSON.stringify({ href: location.href })));

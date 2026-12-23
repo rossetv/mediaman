@@ -23,6 +23,7 @@ from mediaman.domain.engine.config_store import add_client, add_indexer
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library.store import add_movie
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.domain.media_actions import requests as svc
 from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.shared.audit import log_audit
@@ -101,7 +102,7 @@ def _wanted(engine: FakeEngine) -> set[int]:
 
 @pytest.mark.parametrize(
     ("mode", "said"),
-    [("off", current.DOWNLOADS_OFF), ("shadow", current.DOWNLOADS_OFF), ("on", current.STARTING)],
+    [("off", current.DOWNLOADS_OFF), ("on", current.STARTING)],
 )
 def test_an_ask_that_cannot_be_made_says_why_notes_nothing_and_may_be_sent_again(
     conn, users, monkeypatch, mode, said
@@ -714,7 +715,7 @@ def test_asking_for_what_is_here_but_for_a_held_episode_says_so(
             _arrive(fake, SHOW, EpisodeRef(season, 1))
     _held_for_review(monkeypatch, fake, 1)
     message = _show(conn, picks, user="guest").message
-    assert "1 episode is still missing and waits for a check" in message
+    assert "1 episode is still missing" in message
     assert "already" not in message
 
 
@@ -723,7 +724,7 @@ def test_a_fresh_copy_of_a_season_with_a_held_episode_says_so(conn, users, fake,
     _arrive(fake, SHOW, EpisodeRef(1, 1))
     _held_for_review(monkeypatch, fake, 1)
     result = _again(conn, tvdb_id=9701, season_number=1)
-    assert "1 episode is still missing and waits for a check" in result.message
+    assert "1 episode is still missing" in result.message
 
 
 # --- an ask a read did not see to its end ----------------------------------------------------
@@ -845,21 +846,26 @@ def test_a_second_asker_is_not_lost_when_the_first_asks_read_then_fails(
     assert _to_be_mailed(conn) == [("guest", None)]
 
 
-def test_an_ask_cut_short_long_ago_is_not_tried_and_its_person_is_told(
+def test_an_ask_not_taken_for_an_hour_tells_its_person_once_and_one_long_ago_is_not_tried(
     conn, users, fake, cut_short, monkeypatch
 ):
     mailer = MagicMock()
     monkeypatch.setattr("mediaman.domain.mail.provider.load_mailer", lambda _conn, _key: mailer)
     cut_short("tv", SHOW.tmdb_id, "Salt Road", [2, 3])
     conn.execute("UPDATE admin_users SET email = 'guest@example.com' WHERE username = 'guest'")
+    conn.commit()
+    asked = conn.execute("SELECT created_at FROM download_notifications").fetchone()[0]
+    later = datetime.fromisoformat(asked).timestamp() + 3601
+    for _ in range(2):
+        send_request_updates(conn, _KEY, [], now=later)
+    (mail,) = mailer.send.call_args_list
+    assert mail.kwargs["to"] == "guest@example.com"
+    assert mail.kwargs["subject"] == "Still looking: Salt Road"
+
     conn.execute("UPDATE download_notifications SET created_at = '2020-01-01T12:00:00+00:00'")
     conn.commit()
     _sync(conn)
     assert _status(fake, SHOW) is None
-    send_request_updates(conn, _KEY, [], now=NOW.timestamp())
-    (mail,) = mailer.send.call_args_list
-    assert mail.kwargs["to"] == "guest@example.com"
-    assert mail.kwargs["subject"].startswith("Couldn’t find") and "2" in mail.kwargs["subject"]
 
 
 @pytest.mark.parametrize(
@@ -883,3 +889,124 @@ def test_a_missing_special_is_waited_for_only_where_the_specials_are_asked_for(
     result = _show(conn, picks, user="guest")
 
     assert (result.outcome, "setup" in result.extra) == ("already_there", told)
+
+
+# The number Plex files Salt Road under, which is not the engine's.
+PLEX_SHOW = TitleKey("tv", 777)
+
+
+def _plex_files_it_as_777(conn, fake, *, tvdb_id: int | None = 9701, removed: bool = False):
+    fake.know_show(PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
+    if removed:
+        audit_id = log_audit(conn, "80", "evicted", "keep_free:/media/tv")
+        record_deleted_media(
+            conn, audit_id, media_type="tv_season", tmdb_id=PLEX_SHOW.tmdb_id, tvdb_id=tvdb_id,
+            season_number=2, title="Salt Road",
+        )  # fmt: skip
+    else:
+        insert_media_item(
+            conn, id="81", title="Season 1", show_title="Salt Road",
+            media_type="tv_season", season_number=1,
+        )  # fmt: skip
+        conn.execute(
+            "UPDATE media_items SET tmdb_id = ?, tvdb_id = ? WHERE id = '81'",
+            (PLEX_SHOW.tmdb_id, tvdb_id),
+        )
+    conn.commit()
+
+
+def _ask_plex_s(conn, **kw):
+    return _add(conn, kind="tv", tmdb_id=PLEX_SHOW.tmdb_id, title="Salt Road", **kw)
+
+
+@pytest.mark.parametrize(
+    ("picks", "via", "removed"),
+    [
+        (None, "web", False),
+        (SeasonPicks(monitored_seasons=[2], search_seasons=[2]), "web", True),
+        (None, "mcp", True),
+    ],
+    ids=["from the show page", "a season downloaded again", "without the page"],
+)
+def test_a_show_plex_files_under_another_number_is_asked_of_the_series_the_engine_holds(
+    conn, users, fake, picks, via, removed
+):
+    fake.add_title(SHOW, frozenset({1}))
+    _plex_files_it_as_777(conn, fake, removed=removed)
+
+    result = _ask_plex_s(conn, seasons=picks, via=via)
+
+    assert result.ok
+    assert set(fake.states([SHOW, PLEX_SHOW])) == {SHOW}
+    assert 2 in _wanted(fake)
+    for table in ("user_download_requests", "download_notifications"):
+        noted = {r["tmdb_id"] for r in conn.execute(f"SELECT tmdb_id FROM {table}")}
+        assert noted == {SHOW.tmdb_id}, table
+
+
+@pytest.mark.parametrize(
+    ("held", "tvdb_id"),
+    [(False, 9701), (True, None)],
+    ids=["the engine holds no such show", "no TVDB id is known"],
+)
+def test_a_show_nothing_ties_to_a_held_series_is_added_under_its_own_number(
+    conn, users, fake, held, tvdb_id
+):
+    if held:
+        fake.add_title(SHOW, frozenset({1}))
+    _plex_files_it_as_777(conn, fake, tvdb_id=tvdb_id)
+
+    assert _ask_plex_s(conn).started
+    assert PLEX_SHOW in fake.states([PLEX_SHOW])
+
+
+@pytest.mark.parametrize(
+    "matches",
+    [
+        [(SHOW.tmdb_id, 9701), (PLEX_SHOW.tmdb_id, None)],
+        [(PLEX_SHOW.tmdb_id, None), (None, 9701)],
+    ],
+    ids=["matched afresh with no TVDB id", "matched afresh with no TMDB id"],
+)
+def test_numbers_of_two_plex_matches_never_send_an_ask_to_another_show(conn, users, fake, matches):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.know_show(PLEX_SHOW.tmdb_id, "Tin Harbour", tvdb_id=9702, seasons={1: [PAST], 2: [PAST]})
+    for tmdb_id, tvdb_id in matches:
+        item = {"plex_rating_key": "81", "title": "Season 1", "season_number": 1}
+        item |= {"tmdb_id": tmdb_id, "tvdb_id": tvdb_id}
+        upsert_media_item(
+            conn, item=item, library_id="1", media_type="tv_season", import_date=None
+        )  # fmt: skip
+    conn.commit()
+
+    result = _ask_plex_s(conn, seasons=SeasonPicks(monitored_seasons=[2], search_seasons=[2]))
+
+    assert result.ok
+    assert 2 in {s.number for s in fake.states([PLEX_SHOW])[PLEX_SHOW].seasons if s.wanted}
+    assert 2 not in _wanted(fake)
+    for table in ("user_download_requests", "download_notifications"):
+        noted = {r["tmdb_id"] for r in conn.execute(f"SELECT tmdb_id FROM {table}")}
+        assert noted == {PLEX_SHOW.tmdb_id}, table
+
+
+def test_a_show_is_not_added_while_the_engine_cannot_say_whether_it_holds_it(
+    conn, users, fake, monkeypatch
+):
+    fake.add_title(SHOW, frozenset({1}))
+    _plex_files_it_as_777(conn, fake)
+
+    answered = fake.title_for
+
+    def missed_once(kind, **ids):
+        monkeypatch.setattr(fake, "title_for", answered)
+        raise EngineUnavailable("no answer")
+
+    monkeypatch.setattr(fake, "title_for", missed_once)
+
+    result = _ask_plex_s(conn, user="guest")
+
+    assert (result.ok, result.status, result.reason) == (False, 503, "unanswered")
+    assert set(fake.states([SHOW, PLEX_SHOW])) == {SHOW}
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
+    assert _ask_plex_s(conn, user="guest").ok
+    assert set(fake.states([SHOW, PLEX_SHOW])) == {SHOW}

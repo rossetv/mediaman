@@ -50,117 +50,34 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 @media (min-width: 700px) { html.has-dlp body .ui-toast-host { right: auto; left: max(24px, env(safe-area-inset-left, 0px)); align-items: flex-start; } }
 @media (max-width: 699.98px) { html.has-dlp body .ui-toast-host { top: auto; bottom: max(12px, env(safe-area-inset-bottom, 0px)); justify-content: flex-end; } }
 
-.dlp-head { padding: 16px 12px 6px; font-size: calc(13rem / 17); font-weight: 600; line-height: 1.3; color: var(--t3); }
-.dlp-head:first-child { padding-top: 4px; }
-.dlp-more > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px 0 70px; border-radius: 14px; font-size: calc(14rem / 17); color: var(--accent-text); text-align: left; }
-.dlp-more .ico { font-size: 10px; transition: transform var(--dur) var(--ease-out); }
-.dlp-more [aria-expanded="true"] .ico { transform: rotate(180deg); }
-.dlp-more--back > button { padding: 0 14px 0 12px; font-size: calc(13rem / 17); font-weight: 600; color: var(--t3); }
-.dlp-more--back .ico { margin-left: auto; }
-.dlp-more > button:focus-visible { outline-offset: -2px; border-radius: 14px; }
-@media (hover: hover) { .dlp-more > button:hover { background: var(--s2); } }
-
-/* A row */
-.dlp-row { position: relative; border-radius: 14px; transition: background-color var(--dur) var(--ease-out); }
-.dlp-row.is-needs, .dlp-row.is-open { background: var(--s2); }
-.dlp-row.is-needs + .dlp-row.is-needs { margin-top: 8px; }
-.dlp-row.is-travelling { z-index: 2; animation: dlp-travel var(--dur-draw) var(--ease-out); }
-@keyframes dlp-travel { 0%, 70% { background-color: var(--g-tip); } }
-.dlp-row__top { display: flex; align-items: center; }
-.dlp-row__main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; min-height: 78px; padding: 6px 12px; border-radius: 14px; color: var(--t1); text-align: left; }
-.dlp-row__main:focus-visible { outline-offset: -2px; border-radius: 14px; }
-@media (hover: hover) { .dlp-row:not(.is-open, .is-needs) .dlp-row__top:hover { background: var(--s2); border-radius: 14px; } }
-.dlp-row__art { flex: none; }
-.dlp-poster { display: block; width: 44px; height: 66px; overflow: hidden; border-radius: var(--r-xs); }
-.dlp-poster img, .dlp-plan__poster img { width: 100%; height: 100%; object-fit: cover; }
-.dlp-poster img[data-broken], .dlp-plan__poster img[data-broken] { opacity: 0; }
+/* A row: its poster is grey and fills with colour from its foot, as on the home page. */
+.dlp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 6px 8px 6px 12px; border-radius: 14px; }
+.dlp-row.is-travelling { z-index: 2; }
+.dlp-row__main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; }
+.dlp-row__art { position: relative; flex: none; width: 52px; height: 78px; }
+.dlp-poster { position: absolute; inset: 0; overflow: hidden; border-radius: var(--r-xs); }
+.dlp-poster img { width: 100%; height: 100%; object-fit: cover; }
+.dlp-poster img[data-broken] { opacity: 0; }
+.dlp-poster.is-grey { filter: grayscale(.85) brightness(.5) contrast(.95); }
+.dlp-poster.is-colour { clip-path: inset(calc(100% - var(--fill, 0) * 1%) 0 0); transition: clip-path calc(var(--dur-slow) * 2) var(--ease-out); }
 .dlp-row__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.dlp-row__name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; font-size: calc(15rem / 17); font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
-.dlp-row__sub { font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
-.dlp-row__file { font-size: calc(12rem / 17); line-height: 1.4; color: var(--t3); overflow-wrap: anywhere; }
-.dlp-row__why { margin-top: 2px; font-size: calc(14rem / 17); line-height: 1.4; overflow-wrap: anywhere; }
-.dlp-row__bar { position: relative; display: block; height: 4px; margin-top: 5px; overflow: hidden; border-radius: var(--r-xxs); background: var(--s4); }
-.dlp-row__bar i { position: absolute; inset: 0; border-radius: inherit; background: var(--accent); transform-origin: 0 50%; transition: transform var(--dur-draw) var(--ease-out); }
-.dlp-row__bar.is-live::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--t1) 55%, transparent) 50%, transparent 80%); transform: translateX(-100%); animation: skel-sweep 1.4s ease-in-out infinite; }
-.dlp-row__when { flex: none; min-width: 76px; max-width: 104px; font-size: calc(14rem / 17); font-weight: 600; line-height: 1.25; text-align: right; font-variant-numeric: tabular-nums; }
-.dlp-row__when.is-soft { font-weight: 400; color: var(--t2); }
-.dlp-row__when.is-live { animation: dlp-breathe 2.4s ease-in-out infinite; }
-@keyframes dlp-breathe { 50% { opacity: .55; } }
-.dlp-play { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 76px; min-height: 34px; margin: 6px 12px 6px 0; padding: 4px 12px; white-space: nowrap; border-radius: var(--r-pill); background: var(--t1); color: var(--bg); font-size: calc(14rem / 17); font-weight: 600; transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
-.dlp-play::after { content: ""; position: absolute; inset: -6px 0; }
-.dlp-play .ico { font-size: 11px; }
-.dlp-play:active { transform: scale(.96); }
-.dlp-play:focus-visible { border-radius: var(--r-pill); }
-@media (hover: hover) { .dlp-play:hover { background: color-mix(in srgb, var(--t1) 85%, transparent); } }
-/* Where large text leaves no room for a whole word beside Play, Play goes under. */
-.dlp-row.can-play .dlp-row__top { flex-wrap: wrap; }
-.dlp-row.can-play .dlp-row__main { flex-basis: auto; width: min-content; }
-.dlp-row.can-play .dlp-row__go { margin-left: auto; }
-.dlp-row.is-needs .dlp-row__top { align-items: flex-start; }
-.dlp-row.is-needs .dlp-row__main { align-items: flex-start; min-height: 0; padding: 12px 12px 8px; }
-.dlp-row.is-needs .dlp-play { margin-top: 12px; }
-/* A question has the row's whole width: only the title gives way to Play. */
-.dlp-row.is-asking.can-play .dlp-row__top { position: relative; }
-.dlp-row.is-asking.can-play .dlp-row__main { width: 100%; }
-.dlp-row.is-asking.can-play .dlp-row__go { position: absolute; top: 0; right: 0; }
-.dlp-row.is-asking.can-play :is(.dlp-row__name, .dlp-row__sub) { padding-right: 92px; }
-.dlp-row__help { display: flex; flex-direction: column; gap: 10px; padding: 3px 12px 14px 70px; }
-.dlp-row__fold { display: grid; grid-template-rows: 0fr; visibility: hidden; opacity: 0; transition: grid-template-rows var(--dur-slow) var(--ease-push), opacity var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-slow); }
-.dlp-row.is-open .dlp-row__fold { grid-template-rows: 1fr; visibility: visible; opacity: 1; transition: grid-template-rows var(--dur-slow) var(--ease-push), opacity var(--dur) var(--ease-out), visibility 0s; }
-.dlp-row__fold > div { min-height: 0; overflow: hidden; }
-.dlp-row__in { display: flex; flex-direction: column; gap: 14px; padding: 2px 12px 14px 70px; }
-.dlp-row.is-needs .dlp-row__in { padding-top: 0; }
-.dlp-row__in:empty { display: none; }
-
-/* What an opened or a stuck row holds */
-.dlp-fact { font-size: calc(13rem / 17); line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; white-space: pre-line; text-wrap: pretty; }
-.dlp-error { font-size: calc(13rem / 17); color: var(--danger-text); animation: fade-in var(--dur) var(--ease-out); }
-.dlp-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.dlp-acts .btn { min-height: 34px; padding: 0 14px; font-size: calc(13rem / 17); }
-.dlp-acts .btn[aria-busy="true"] { cursor: progress; }
-.dlp-quiet { background: transparent; color: var(--t2); }
-.dlp-acts .dlp-quiet { padding: 0 10px; }
-.dlp-acts .dlp-quiet:last-child { margin-right: -10px; margin-left: auto; }
-@media (hover: hover) { .dlp-quiet:hover { background: var(--s2); color: var(--t1); } }
-.dlp-acts .btn[data-as] { display: inline-grid; flex: none; grid-template-rows: 1fr 0; row-gap: 0; }
-.dlp-acts .btn[data-as]::before { content: attr(data-as); grid-row: 2; height: 0; overflow: hidden; visibility: hidden; }
-.dlp-as { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
-/* Delete stays beside Not now, never on a line of its own under it: a long name breaks inside. */
-.dlp-acts--ask { flex-wrap: nowrap; }
-.dlp-acts--ask [data-act="make"] { min-width: 0; padding: 4px 12px; line-height: 1.2; white-space: normal; }
-.dlp-outage .btn { flex: none; min-height: 34px; padding: 0 14px; font-size: calc(13rem / 17); }
-@media (max-width: 699.98px), (pointer: coarse) {
-  .dlp-acts .btn, .dlp-outage .btn { position: relative; min-height: 38px; font-size: calc(14rem / 17); }
-  .dlp-acts .btn::after, .dlp-outage .btn::after { content: ""; position: absolute; inset: -3px 0; }
+.dlp-row__name { font-size: calc(15rem / 17); font-weight: 600; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.dlp-row__name a { color: var(--t1); }
+.dlp-row__when { font-size: calc(14rem / 17); line-height: 1.35; color: var(--t1); font-variant-numeric: tabular-nums; }
+.dlp-row__sub { font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.dlp-cancel { position: relative; flex: none; min-height: 34px; padding: 0 12px; background: transparent; color: var(--t2); font-size: calc(13rem / 17); }
+.dlp-cancel::after { content: ""; position: absolute; inset: -5px 0; }
+@media (hover: hover) {
+  .dlp-row__name a:hover { text-decoration: underline; }
+  .dlp-cancel:hover { background: var(--s3); color: var(--t1); }
 }
-.dlp-seasons { list-style: none; font-size: calc(13rem / 17); }
-.dlp-seasons li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--hair); }
-.dlp-seasons li:first-child { border-top: 0; }
-.dlp-seasons b { font-weight: 500; }
-.dlp-seasons span { color: var(--t3); }
-/* The room around it is for the ring it takes with the keyboard. */
-.dlp-ask { display: flex; flex-direction: column; gap: 12px; margin: -8px; padding: 8px; border-radius: var(--r-sm); }
-.dlp-plan ul { list-style: none; margin-top: 10px; }
-.dlp-plan li { display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: calc(14rem / 17); }
-.dlp-plan__poster { flex: none; display: block; width: 28px; height: 42px; overflow: hidden; border-radius: var(--r-xxs); }
-.dlp-plan__text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.dlp-plan__text b { display: block; font-weight: 500; }
-.dlp-plan__text small { display: block; font-size: calc(12.5rem / 17); color: var(--t3); }
-.dlp-plan__size { font-size: calc(13rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
-
-/* Episodes: a number each; a ready one plays */
-.dlp-eps { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 6px; }
-.dlp-ep { display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--r-sm); font-size: calc(14rem / 17); font-weight: 600; font-variant-numeric: tabular-nums; }
-.dlp-ep.is-ready { background: var(--t1); color: var(--bg); transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
-.dlp-ep.is-ready:active { transform: scale(.94); }
-.dlp-ep.is-ready:focus-visible { border-radius: var(--r-sm); }
-@media (hover: hover) { .dlp-ep.is-ready:hover { background: color-mix(in srgb, var(--t1) 82%, transparent); } }
-.dlp-ep.is-waiting { box-shadow: inset 0 0 0 1px var(--hair-strong); color: var(--t3); }
-.dlp-ep.is-moving { overflow: hidden; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 62%, var(--scrim)) var(--dlp-done, 0%), var(--rgba-accent-bg) 0); color: var(--t1); }
-@media (max-width: 699.98px), (pointer: coarse) {
-  .dlp-eps { grid-template-columns: repeat(auto-fill, 44px); }
-  .dlp-ep { width: 44px; height: 44px; }
-}
+/* What is still looked for, under what arrives: its presses stand under its words. */
+.dlp-still { padding: 18px 12px 4px; }
+.dlp-still:first-child { padding-top: 6px; }
+.dlp-still h3 { font-size: calc(14rem / 17); font-weight: 600; color: var(--t2); }
+.is-looked .dlp-row__main { align-items: flex-start; }
+.dlp-row__acts { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 0 0 -12px; }
+.dlp-error { flex-basis: 100%; padding: 4px 0 4px 66px; font-size: calc(13rem / 17); color: var(--danger-text); }
 
 /* Out of order, nothing, and not read yet */
 .dlp-outage { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 6px; padding: 12px 12px 12px 14px; border-radius: 14px; background: var(--s2); font-size: calc(14rem / 17); line-height: 1.4; }
@@ -170,23 +87,19 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 /* Where the words would be squeezed, the buttons go under them. */
 .dlp-outage__text { flex: 1 1 12em; min-width: 0; }
 .dlp-outage__acts { display: flex; gap: 8px; margin-left: auto; }
+.dlp-outage .btn { flex: none; min-height: 34px; padding: 0 14px; font-size: calc(13rem / 17); }
 .dlp-outage__text b { display: block; font-weight: 600; }
 .dlp-outage__text span { display: block; font-size: calc(13rem / 17); color: var(--t2); text-wrap: balance; }
 .dlp-empty { padding: 34px 24px 40px; text-align: center; }
 .dlp-empty > .ico { font-size: 26px; color: var(--t3); }
 .dlp-empty h3 { margin: 14px 0 6px; font-size: 1rem; font-weight: 600; }
 .dlp-empty p { margin-bottom: 18px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); text-wrap: balance; }
-.dlp-skel { display: flex; align-items: center; gap: 14px; min-height: 78px; padding: 6px 12px; }
+.dlp-skel { display: flex; align-items: center; gap: 14px; min-height: 90px; padding: 6px 12px; }
 .dlp-skel .skel { background: var(--s3); }
-.dlp-skel > .skel { flex: none; width: 44px; height: 66px; border-radius: var(--r-xs); }
+.dlp-skel > .skel { flex: none; width: 52px; height: 78px; border-radius: var(--r-xs); }
 .dlp-skel > span:last-child { flex: 1; display: grid; gap: 9px; }
 .dlp-skel .skel--line { width: 58%; }
 .dlp-skel .skel--line + .skel--line { width: 34%; }
-
-/* A season to stop looking for: the label's target is the whole row. */
-.dlp-picks { margin-bottom: 18px; }
-.dlp-picks .keep-season-item { position: relative; min-height: 52px; }
-.dlp-picks label::after { content: ""; position: absolute; inset: 0; }
 
 @media (max-width: 699.98px) {
   .dlp { z-index: var(--z-modal-backdrop); }
@@ -223,15 +136,5 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
   /* Shut, it is gone at once, not drawn on over the page until a fade that does not play ends. */
   .dlp:not(.is-open),
   .dlp:not(.is-open) * { transition: none; }
-  .dlp-row__when.is-live { animation: none; }
-  .dlp-row__bar.is-live::after { display: none; }
-}
-@media (forced-colors: active) {
-  .dlp-row.is-needs { border: 1px solid CanvasText; }
-  .dlp-row__bar { border: 1px solid CanvasText; }
-  .dlp-row__bar i { background: Highlight; }
-  .dlp-play { border: 1px solid ButtonText; }
-  .dlp-ep { border: 1px solid CanvasText; }
-  .dlp-ep.is-ready { border-width: 3px; }
-  .dlp-ep.is-moving { border: 3px dashed Highlight; }
+  .dlp-poster.is-colour { transition: none; }
 }

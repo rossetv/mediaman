@@ -272,7 +272,7 @@ class TestPosterEndpointAuth:
         if stub_cache:
             cache_dir = tmp_path / "poster_cache"
             cache_dir.mkdir(parents=True, exist_ok=True)
-            safe_name = hashlib.sha256(b"12345").hexdigest()
+            safe_name = hashlib.sha256(b"12345:w600").hexdigest()
             (cache_dir / f"{safe_name}.jpg").write_bytes(b"fake-jpg")
 
         # Reset the module-level cache dir so the new data_dir wins.
@@ -654,7 +654,7 @@ class TestPosterPublicRateLimit:
         # Pre-seed the cache so the response is a fast 200.
         cache_dir = tmp_path / "poster_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = _hashlib.sha256(b"12345").hexdigest()
+        safe_name = _hashlib.sha256(b"12345:w600").hexdigest()
         (cache_dir / f"{safe_name}.jpg").write_bytes(b"fake-jpg")
 
         from mediaman.web.routes.poster import cache as cache_mod
@@ -795,7 +795,7 @@ class TestPosterCacheSidecarMime:
         client, _ = self._setup(tmp_path)
         cache_dir = tmp_path / "poster_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = _hashlib.sha256(b"55512").hexdigest()
+        safe_name = _hashlib.sha256(b"55512:w600").hexdigest()
         (cache_dir / f"{safe_name}.jpg").write_bytes(b"fake")
 
         signed = sign_poster_url("55512", self._KEY)
@@ -813,7 +813,7 @@ class TestPosterCacheSidecarMime:
         client, _ = self._setup(tmp_path)
         cache_dir = tmp_path / "poster_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = _hashlib.sha256(b"55513").hexdigest()
+        safe_name = _hashlib.sha256(b"55513:w600").hexdigest()
         cached = cache_dir / f"{safe_name}.jpg"
         cached.write_bytes(b"fake")
         cached.with_suffix(".jpg.mime").write_text("text/html", encoding="ascii")
@@ -979,7 +979,7 @@ class TestOversizedPlexPoster:
         return TestClient(app)
 
     @staticmethod
-    def _plex(*, transcode_ok: bool, original_ok: bool = False):
+    def _plex(*, transcode_ok: bool, original_ok: bool = False, refusal: int = 500):
         """Stub client: the original is over the cap; the transcoder answers as told."""
         from unittest.mock import MagicMock
 
@@ -991,7 +991,7 @@ class TestOversizedPlexPoster:
             calls.append((url, kwargs))
             if "/photo/:/transcode" in url:
                 if not transcode_ok:
-                    raise SafeHTTPError(500, "transcoder busy", url)
+                    raise SafeHTTPError(refusal, "transcoder busy", url)
                 body = b"small-card"
             elif original_ok:
                 body = b"original"
@@ -1066,7 +1066,7 @@ class TestOversizedPlexPoster:
         from unittest.mock import patch
 
         client = self._app(tmp_path)
-        stub, calls = self._plex(transcode_ok=False)
+        stub, calls = self._plex(transcode_ok=False, refusal=400)
         with patch("mediaman.web.routes.poster.fetch.monotonic", return_value=1000.0):
             assert self._fetch(client, stub).status_code == 404
             first = len(calls)

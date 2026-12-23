@@ -44,8 +44,9 @@ def _opened(
     page.on("request", lambda r: _HOME_ONLY.search(r.url) and asked.append(r.url))
     held: list[Any] = []
     page.route(answer, lambda route: held.append(route))
-    # WebKit asks for the pictures of the row of what was asked for even while they are hidden.
-    page.route("**/api/watch/asked", lambda route: route.abort())
+    # WebKit asks for the pictures of the row of what was asked for even while they are hidden. An
+    # error is an answer: none at all would have the other reads wait until mediaman is back.
+    page.route("**/api/watch/asked", lambda route: route.fulfill(status=500, json={"ok": False}))
     page.goto(f"{app.url}{at}", wait_until=until)
     # The request is told of before its route has it, so what is held is waited for itself.
     deadline = time.monotonic() + 30

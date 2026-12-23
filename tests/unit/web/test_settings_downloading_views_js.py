@@ -111,6 +111,18 @@ def test_an_added_indexer_that_does_not_work_opens_with_its_fix(seen) -> None:
     assert refused["fix"] is True
 
 
+def test_the_name_offered_follows_the_address_until_one_is_typed(seen) -> None:
+    assert seen["named"] == ["Lantern", "Example 2", "Mine", "Mine", "", "Harbour"]
+
+
+def test_a_name_emptied_is_saved_as_the_one_from_the_address(seen) -> None:
+    assert seen["unnamed"] == [["PUT", "/api/engine/indexers/1", {"name": "Example"}]]
+
+
+def test_the_share_kept_for_presses_is_said_only_where_there_is_a_limit(seen) -> None:
+    assert seen["share"] == [True, False]
+
+
 def test_removing_an_indexer_asks_first_and_goes_back(seen) -> None:
     remove = seen["remove"]
     assert remove["confirm"].startswith("Remove Example?")
@@ -148,14 +160,11 @@ def test_nzbget_sends_only_what_changed_and_checks_after_a_new_password(seen) ->
     assert "Save the new password?" in settings["asked"]
 
 
-def test_downloads_under_way_refuse_a_swap_and_are_told_before_a_removal(seen) -> None:
-    second = seen["second"]
-    assert "2 downloads are under way" in second["swap"]["said"]
-    assert second["swap"]["writes"] == 0
-    assert "2 downloads there are no longer followed" in second["confirm"]
-    assert "old.test:6789, stays saved" in second["confirm"]
-    assert second["writes"] == [["DELETE", "/api/engine/clients/2"]]
-    assert second["steps"] == ["up"]
+def test_downloads_under_way_are_told_before_nzbget_is_removed(seen) -> None:
+    removing = seen["removing"]
+    assert "2 downloads there are no longer followed" in removing["confirm"]
+    assert removing["writes"] == [["DELETE", "/api/engine/clients/2"]]
+    assert removing["steps"] == ["up"]
 
 
 def test_adding_a_category_says_what_it_does_first_and_shows_a_refusal_in_place(seen) -> None:

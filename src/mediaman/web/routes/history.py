@@ -6,28 +6,20 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, tzinfo
-from typing import Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
-from starlette.responses import Response
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import (
-    get_current_admin,
     get_current_user,
-    resolve_page_session,
 )
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.eviction.playing import own_plays
 from mediaman.domain.library.personal import history, pages
-from mediaman.domain.library.plex_link import sync
 from mediaman.domain.library.scanner.repository.audit import (
     AuditRow,
-    count_audit_rows,
-    fetch_security_audit_rows,
 )
 from mediaman.platform.db import get_db
 from mediaman.shared.format import format_bytes, title_from_audit_detail
@@ -55,11 +47,9 @@ from mediaman.web.routes._history_view import (
     eviction_object,
     own_item,
     play_item,
-    shown_name,
     split_security_body,
     with_who,
 )
-from mediaman.web.routes.watch.pages import watch_shell
 
 logger = logging.getLogger(__name__)
 
@@ -84,36 +74,6 @@ ACTION_TYPES = [
     "security",
     *repo.GROUPS,
 ]
-
-# The groups offered, by name. The other filters above stay for old links.
-_GROUP_LABELS = {
-    repo.PLAYS: "Plays",
-    "downloads": "Downloads",
-    "keeps": "Keeps",
-    "evictions": "Evictions",
-    "deletions": "Deletions",
-    "sign_ins": "Sign-ins",
-    "people": "People",
-    "settings": "Settings",
-    "scans": "Scans",
-    "newsletter": "Weekly email",
-}
-
-_FILTER_NAMES = ("q", "user", "action", "title", "since", "until")
-
-# The group that lights for an old link's filter; "security" spans several.
-_GROUP_COVERING = {
-    "scheduled": "deletions",
-    ACTION_SNOOZED: "keeps",
-    "kept": "keeps",
-    "deleted": "deletions",
-    "delete_failed": "deletions",
-    "downloaded": "downloads",
-    "re_downloaded": "downloads",
-    "unkept": "keeps",
-    "kept_show": "keeps",
-    "removed_show_keep": "keeps",
-}
 
 ACTION_BADGE_CLASS = {
     "scanned": "badge-action-scanned",
@@ -365,13 +325,6 @@ def _build_item(
     }
 
 
-def _fetch_security_events(
-    conn: sqlite3.Connection, page: int, per_page: int
-) -> tuple[list[dict[str, object]], int]:
-    rows = fetch_security_audit_rows(conn, page=page, per_page=per_page)
-    return [_build_item(r) for r in rows], count_audit_rows(conn, "security")
-
-
 def _filters(
     viewer: repo.Viewer, *, q: str, user: str, action: str, title: str, since: str, until: str
 ) -> repo.Filters:
@@ -389,15 +342,6 @@ def _filters(
 def _avatars(conn: sqlite3.Connection, viewer: repo.Viewer) -> dict[str, str | None]:
     """The avatar of each account *viewer* may see, by name."""
     return {name: avatar_url(conn, name) for name in repo.account_names(conn, viewer)}
-
-
-def _person(who: repo.Who, avatars: dict[str, str | None]) -> dict[str, object]:
-    return {
-        "value": who.value,
-        "username": shown_name(who),
-        "kind": who.kind,
-        "avatar": avatars.get(who.name) if who.kind == "account" else None,
-    }
 
 
 def _keep_free_gb(conn: sqlite3.Connection, entries: Sequence[repo.Entry]) -> int | None:
@@ -493,66 +437,6 @@ def _items(
     return items
 
 
-@router.get("/history", response_class=HTMLResponse)
-def history_page(request: Request) -> Response:
-    resolved = resolve_page_session(request)
-    if isinstance(resolved, RedirectResponse):
-        return resolved
-    username, conn = resolved
-    viewer = repo.viewer_for(conn, username)
-    if viewer is None:
-        return RedirectResponse("/login", status_code=302)
-
-    params = request.query_params
-    if params.get("pane") != "1" or request.headers.get("sec-fetch-mode") == "navigate":
-        return watch_shell(request, username, conn)
-    sync.read_when_opened(conn, request.app.state, username)
-    filters = _filters(viewer, **{k: params.get(k, "") for k in _FILTER_NAMES})
-    try:
-        page = min(max(1, int(params.get("page", 1))), _PAGE_MAX)
-    except ValueError:
-        page = 1
-
-    per_page = _PER_PAGE_DEFAULT
-    event = params.get("event", "")
-    listing = history(conn, viewer, page=page, per_page=per_page, filters=filters, event=event)
-    total_pages = pages(listing.total, per_page)
-
-    avatars = _avatars(conn, viewer)
-    action = filters.action
-    templates = cast(Jinja2Templates, request.app.state.templates)
-    response = templates.TemplateResponse(
-        request,
-        "panes/_history.html",
-        {
-            "username": username,
-            "is_admin": viewer.is_admin,
-            "items": _items(conn, viewer, listing.entries),
-            "people": [_person(who, avatars) for who in repo.people(conn, viewer)],
-            "open_id": listing.open_id,
-            "action_types": [
-                (name, label)
-                for name, label in _GROUP_LABELS.items()
-                if viewer.is_admin or name in repo.OWN_GROUPS
-            ],
-            "filters": {k: params.get(k, "") for k in ("since", "until")}
-            | {"q": filters.q, "user": filters.user, "action": action, "title": filters.title},
-            "action_filter": action,
-            "pill_on": _GROUP_COVERING.get(action, action),
-            "filter_label": _GROUP_LABELS.get(
-                action, ACTION_LABELS.get(action, action.replace("_", " "))
-            ),
-            "page": listing.page,
-            "per_page": per_page,
-            "total": listing.total,
-            "total_pages": total_pages,
-            "next_cursor": listing.next_cursor,
-        },
-    )
-    response.headers["Cache-Control"] = "no-store, private"
-    return response
-
-
 @router.get("/api/history")
 def api_history(
     q: str = "",
@@ -562,13 +446,12 @@ def api_history(
     since: str = "",
     until: str = "",
     cursor: str = "",
-    event: str = "",
     page: int = Query(default=1, ge=1, le=_PAGE_MAX),
     per_page: int = Query(default=_PER_PAGE_DEFAULT, ge=1, le=_PER_PAGE_MAX),
     username: str = Depends(get_current_user),
 ) -> JSONResponse:
-    """What this person may see, newest first: by *page*, the page of *event*, or what follows
-    *cursor*, where nothing is counted."""
+    """What this person may see, newest first: by *page*, or what follows *cursor*, where
+    nothing is counted."""
     conn = get_db()
     viewer = repo.viewer_for(conn, username)
     if viewer is None:
@@ -580,15 +463,14 @@ def api_history(
         except repo.BadCursor:
             return respond_err("bad_cursor", status=400)
         entries, next_cursor = after.entries, after.next_cursor
-        place: dict[str, object] = dict.fromkeys(("page", "total", "total_pages", "open_id"))
+        place: dict[str, object] = dict.fromkeys(("page", "total", "total_pages"))
     else:
-        listing = history(conn, viewer, page=page, per_page=per_page, filters=filters, event=event)
+        listing = history(conn, viewer, page=page, per_page=per_page, filters=filters)
         entries, next_cursor = listing.entries, listing.next_cursor
         place = {
             "page": listing.page,
             "total": listing.total,
             "total_pages": pages(listing.total, per_page),
-            "open_id": listing.open_id,
         }
     return JSONResponse(
         {
@@ -596,63 +478,5 @@ def api_history(
             "per_page": per_page,
             "next_cursor": next_cursor,
             **place,
-        }
-    )
-
-
-@router.get("/api/history/menu")
-def api_history_menu(
-    menu: Literal["user", "action", "title"],
-    find: str = "",
-    q: str = "",
-    user: str = "",
-    action: str = "",
-    title: str = "",
-    since: str = "",
-    until: str = "",
-    username: str = Depends(get_current_user),
-) -> JSONResponse:
-    """The choices of one filter's menu, each with how many rows it would show while the other
-    filters stay as they are. *find* narrows the titles."""
-    conn = get_db()
-    viewer = repo.viewer_for(conn, username)
-    if viewer is None:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    filters = _filters(viewer, q=q, user=user, action=action, title=title, since=since, until=until)
-    if menu == "user":
-        avatars = _avatars(conn, viewer)
-        options: list[dict[str, object]] = [
-            {**_person(who, avatars), "count": n}
-            for who, n in repo.user_counts(conn, viewer, filters)
-        ]
-    elif menu == "action":
-        options = [
-            {"value": name, "label": _GROUP_LABELS[name], "count": n}
-            for name, n in repo.action_counts(conn, viewer, filters).items()
-        ]
-    else:
-        options = [
-            {"value": t.title, "label": t.title, "count": t.count}
-            for t in repo.title_counts(conn, viewer, filters, find)
-        ]
-    more = menu == "title" and len(options) == repo.TITLES_MAX
-    return JSONResponse({"menu": menu, "options": options, "more": more})
-
-
-@router.get("/api/security-events")
-def api_security_events(
-    page: int = Query(default=1, ge=1, le=_PAGE_MAX),
-    per_page: int = Query(default=_PER_PAGE_DEFAULT, ge=1, le=_PER_PAGE_MAX),
-    _admin: str = Depends(get_current_admin),
-) -> JSONResponse:
-    conn = get_db()
-    items, total = _fetch_security_events(conn, page, per_page)
-    return JSONResponse(
-        {
-            "items": items,
-            "page": page,
-            "per_page": per_page,
-            "total": total,
-            "total_pages": pages(total, per_page),
         }
     )

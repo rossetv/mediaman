@@ -95,6 +95,7 @@ function load(state, facts) {
   const run = (f) => new Function(...names, 'MM', fs.readFileSync(path.join(JS, f), 'utf8'))(...names.map((n) => (n === 'Date' ? Clock : win[n])), win.MM);
   run('core/dom.js');
   win.MMWatch.core.el = win.MM.dom.el;
+  require('./fake_reach')(Object.assign(Object.create(win), { window: win, setTimeout: win.setTimeout }));
   ['core/api.js', 'core/modal.js', 'modal-a11y.js', 'ui-feedback.js', 'core/reauth.js', 'watch/core.js', 'watch/admin.js'].forEach(run);
   const late = [];
   win.MM.later = (message, what, undo) => new Promise((resolve) => { late.push({ message, what, undo, resolve }); });
@@ -162,10 +163,29 @@ const scenarios = {
     await p.answer(true);
     return { kept: kept.hasAttribute('disabled'), all, go, question, focus, before, sent: p.writes(), toasts: p.toasts(), open: !!p.sheet(), refreshed: p.page.refreshed };
   },
+  async oneKeptSeason() {
+    const p = show();
+    p.page.f = showFacts([season(1, FOREVER)]);
+    p.page.f.engine.stays = [];
+    p.page.changed();
+    const row = p.row('delete').textContent;
+    await p.press(p.row('delete'));
+    return { row, title: p.sheet().querySelector('.tl-sheet__name').textContent, question: p.question(), sent: p.writes() };
+  },
+  async oneSeason() {
+    const p = show();
+    p.page.f = showFacts([season(1)]);
+    p.page.f.engine.stays = [];
+    await p.press(p.row('delete'));
+    const question = p.question();
+    const open = !!p.sheet();
+    await p.answer(true);
+    return { question, open, sent: p.writes() };
+  },
   async sizes() {
     const size = show().win.MMWatch.admin.sizeOf;
     const MB = 1048576;
-    return [350 * MB, 1023.9 * MB, 2.63 * 1024 * MB, 26 * 1024 * MB, 124.4 * 1024 * MB, 1300 * 1024 * MB].map((n) => [size(n), size(n, true)]);
+    return [350 * MB, 1023.9 * MB, 2.63 * 1024 * MB, 26 * 1024 * MB, 124.4 * 1024 * MB, 1300 * 1024 * MB].map(size);
   },
   async everyOneNamed() {
     const p = show();
@@ -316,9 +336,9 @@ const scenarios = {
       await p.tick(key);
       const label = p.row('go', p.sheet()).textContent;
       await p.press(p.row('go', p.sheet()));
-      const question = p.question()[1];
+      const [title, question] = p.question();
       await p.answer(true);
-      return { label, question, sent: p.writes().map(([, body]) => body.whole_show || false), told: p.writes().map(([, body]) => body.ends_following || false) };
+      return { label, title, question, sent: p.writes().map(([, body]) => body.whole_show || false), told: p.writes().map(([, body]) => body.ends_following || false) };
     };
     /* The server refuses the first yes: season 3 was asked for while the question stood. */
     const since = set({ follows: true });
@@ -564,23 +584,12 @@ const scenarios = {
     click(p.doc, one());
     return { waiting, unread: one().textContent, tried: p.page.refreshed };
   },
-  // Look for what is missing, where all that is waited for is already coming.
-  async lookComing() {
-    const p = load('ttl_here_show', showFacts());
-    Object.assign(p.page.n.seasons[1], { have: 3, part: { state: 'downloading', percent: 40, looking: false } });
-    p.page.changed();
-    click(p.doc, p.row('look'));
-    const atOnce = p.row('look').textContent;
-    await settle();
-    return { atOnce, sent: p.writes().length, after: p.row('look').textContent };
-  },
   async notTracked() {
     const p = film();
-    Object.assign(p.page.f.engine, { files: 0, refused: 0, library_profile: 'Not set', profiles: [] });
+    Object.assign(p.page.f.engine, { files: 0, library_profile: 'Not set', profiles: [] });
     p.page.changed();
     const texts = p.host.querySelectorAll('.adm-card .adm-row').map((r) => r.tagName + ' ' + r.textContent);
-    await p.press(p.row('quality'));
-    return { texts, sum: p.host.querySelector('.adm-one').textContent, pick: p.row('pick-null', p.sheet()).textContent };
+    return { texts, sum: p.host.querySelector('.adm-one').textContent };
   },
   async changedUnderTheQuestion() {
     const out = {};
@@ -738,39 +747,9 @@ const scenarios = {
     p.page.changed();
     return { first, again: go(), asked: !!p.question() };
   },
-  async allow() {
-    const p = show();
-    const one = FIXTURES.refused.items[0];
-    p.replies['GET /api/watch/manage/show-1234/refused'] = [[200, { items: [one, { ...one, id: 18, season: null, episodes: [], release: 'Harbour.Lights.1080p-EXAMPLE' }, { ...one, id: 19, episodes: [], quality: '' }] }]];
-    await p.press(p.row('refused'));
-    const names = p.sheet().querySelectorAll('.rf__t b').map((b) => b.textContent);
-    const unknown = p.row('refused-19', p.sheet()).querySelector('small').textContent;
-    await p.press(p.row('allow-17', p.sheet()));
-    const left = p.sheet().querySelectorAll('.rf__t b').length;
-    await p.press(p.row('allow-all', p.sheet()));
-    return { names, unknown, left, focus: p.focus(), sent: p.writes().map((c) => c[1]), text: p.sheet().querySelector('.tl-view').textContent };
-  },
-  async look() {
+  async toCome() {
     const p = load('ttl_lost', filmToCome());
-    p.replies['POST /api/watch/manage/tmdb-movie-501/search'] = [[200, { ok: true, searching: false }]];
-    const key = p.page.ref();
-    p.replies['POST /api/watch/manage/' + key + '/search'] = [[200, { ok: true, searching: false }]];
-    const rows = p.host.querySelectorAll('.adm-card [data-k]').map((b) => b.getAttribute('data-k'));
-    click(p.doc, p.row('look'));
-    const looking = p.row('look').textContent;
-    click(p.doc, p.row('look'));
-    await settle();
-    return { rows, looking, sent: p.writes().length, said: p.row('look').textContent, refreshed: p.page.refreshed };
-  },
-  async stopLooking() {
-    const p = load('ttl_lost', filmToCome());
-    click(p.doc, p.row('fetch'));
-    const off = p.row('fetch').getAttribute('aria-checked');
-    click(p.doc, p.row('fetch'));
-    const late = p.late.map((l) => l.what);
-    p.doc.activeElement = p.doc.body;
-    p.late[0].undo();
-    return { focus: p.focus(), off, late, undone: p.row('fetch').getAttribute('aria-checked'), sent: p.writes() };
+    return p.host.querySelectorAll('.adm-card [data-k]').map((b) => b.getAttribute('data-k'));
   },
   async files() {
     const p = show();
@@ -781,12 +760,11 @@ const scenarios = {
     const list = p.sheet().querySelector('.adm-row').textContent;
     await p.press(p.row('file-0', p.sheet()));
     const facts = p.sheet().querySelectorAll('dd').map((d) => d.textContent);
-    const raw = p.sheet().querySelector('code').textContent;
     const more = p.win.MM.title.manage;
     const one = more.file(3, 7);
     void one.sub;
     await settle();
-    return { seasons, list, facts, raw, none: [more.file(9, 1), more.file(3, 8).sub], sub: one.sub, asked: p.calls.length };
+    return { seasons, list, facts, none: [more.file(9, 1), more.file(3, 8).sub], sub: one.sub, asked: p.calls.length };
   },
   async sheet() {
     const p = show();
@@ -805,11 +783,11 @@ const scenarios = {
   },
   async redraw() {
     const p = show();
-    p.row('refused').focus();
-    p.page.f.engine.refused = 2;
+    p.row('files').focus();
+    p.page.f.size = '9.5 GB';
     p.page.changed();
     const kept = [p.focus(), p.doc.activeElement.textContent];
-    p.page.f.engine.refused = 0;
+    p.page.f.engine.files = 0;
     p.page.changed();
     return { kept, gone: p.focus() };
   },

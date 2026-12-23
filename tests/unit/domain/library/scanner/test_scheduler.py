@@ -66,7 +66,6 @@ def test_start_scheduler_registers_fixed_background_jobs(mock_cls):
 
     job_ids = [c.kwargs.get("id") for c in mock_instance.add_job.call_args_list]
     assert "fill_title_meta" in job_ids
-    assert "activity_sample" in job_ids
 
 
 @patch("apscheduler.schedulers.background.BackgroundScheduler")
@@ -518,7 +517,6 @@ def test_the_jobs_that_run_every_minute_have_an_executor_the_long_jobs_cannot_fi
 
     assert {i for i, name in executors.items() if name == "fast"} == {
         "eviction",
-        "activity_sample",
         "fill_title_meta",
     }
     assert scheduler._lookup_executor("fast")._pool._max_workers == 2
@@ -651,30 +649,6 @@ def test_no_picks_are_asked_for_where_no_scheduler_runs(monkeypatch):
 
     monkeypatch.setattr(scheduler, "_scheduler", None)
     assert scheduler.make_picks_soon() is False
-
-
-def test_the_activity_history_is_sampled_every_minute_and_every_step_while_the_tab_is_open(
-    monkeypatch,
-):
-    from mediaman.domain.library import activity
-    from mediaman.domain.library.activity import history
-
-    monkeypatch.setattr(activity, "_watched_until", 0.0)
-    start_scheduler(scan_fn=lambda: None, secret_key="test")
-    idle = _live_job().trigger.interval.total_seconds()
-
-    _sched_module.watch_activity()
-    watched = _live_job().trigger.interval.total_seconds()
-
-    monkeypatch.setattr(activity, "_watched_until", 0.0)  # the tab was closed a while ago
-    _sched_module._follow_activity_cadence()
-    closed = _live_job().trigger.interval.total_seconds()
-
-    assert (idle, watched, closed) == (history.IDLE_STEP, history.STEP, history.IDLE_STEP)
-
-
-def _live_job():
-    return _sched_module._scheduler.get_job("activity_sample")
 
 
 @patch("apscheduler.schedulers.background.BackgroundScheduler")

@@ -88,7 +88,7 @@ def _page(said: Sequence[str] = ()) -> JSONResponse:
         root["unmarked"] = root["path"] in unwritable
         # There or not, it is not the library: its disk is away.
         root["away"] = root["path"] in away and not root["unmarked"]
-    return respond_ok({"trial": engine_mode() == "shadow", "said": said, **page})
+    return respond_ok({"said": said, **page})
 
 
 @router.get("/quality-files")
@@ -153,8 +153,6 @@ def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSON
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
-    if engine_mode() != "on":
-        return respond_err("trial", status=409, message="Nothing is downloaded on trial.")
     conn = get_db()
     path = next((r["path"] for r in store.list_root_folders(conn) if r["id"] == root_id), None)
     if path is None:

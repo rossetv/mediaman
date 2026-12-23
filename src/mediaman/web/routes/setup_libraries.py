@@ -7,10 +7,12 @@ at its start.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from typing import TYPE_CHECKING, Annotated, Any
 
+import requests
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
@@ -18,7 +20,7 @@ from starlette.responses import Response
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.library.metadata.build import plex_connector
-from mediaman.domain.library.plex_link.bounded import PLEX_LIBRARIES
+from mediaman.domain.library.plex_link.bounded import PLEX_LIBRARIES, TookTooLong
 from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import get_db
@@ -26,6 +28,7 @@ from mediaman.platform.rate_limit import get_client_ip
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes import setup_import
+from mediaman.web.routes.settings.testers import keep_answer, plex_failure, settings_mark
 from mediaman.web.routes.setup_plex import _reauth_required
 
 if TYPE_CHECKING:
@@ -83,7 +86,8 @@ def _read_plex(
     conn: sqlite3.Connection, secret_key: str, *, counts: bool
 ) -> tuple[str, str, list[PlexLibrarySection]] | Response:
     """The Plex server's id, name and libraries, or the answer that says why not. Whether it is
-    the server the kept libraries are of is noted."""
+    the server the kept libraries are of is noted, and so is why Plex could not be read."""
+    mark = settings_mark(conn, "plex", secret_key)
     try:
         connect = plex_connector(conn, secret_key)
         if connect is None:
@@ -98,12 +102,23 @@ def _read_plex(
     # rationale: Plex's client raises many types, and their text can hold the token.
     except Exception as exc:
         logger.warning("setup_libraries.plex_unread error=%s", type(exc).__name__)
-        return _unread()
+        failure = _why(exc)
+        if failure is not None:
+            keep_answer(conn, "plex", failure, mark=mark)
+        return _unread(refused=failure is not None and failure["error"] == "auth_failed")
     plex_server.is_known_server(conn, server_id)
     return server_id, name, sections
 
 
-def _unread() -> Response:
+def _why(exc: Exception) -> dict[str, Any] | None:
+    """What *exc* says of Plex, as a test of it answers; None where Plex is not at fault."""
+    failure = plex_failure(requests.Timeout() if isinstance(exc, TookTooLong) else exc)
+    return None if failure is None else json.loads(bytes(failure.body))
+
+
+def _unread(*, refused: bool = False) -> Response:
+    if refused:
+        return respond_err("plex_refused", status=502, message="Plex refused the token.")
     return respond_err(
         "plex_unread",
         status=502,
@@ -116,18 +131,22 @@ def list_libraries(request: Request, counts: bool = False) -> Response:
     """Each film and show library Plex lists. *counts* asks Plex once more for each library.
 
     ``other_server`` says these are another server's than what is saved, which stays as it is
-    until the person saves.
+    until the person saves. Reading them shows that Plex works, so it is kept as a test of it.
     """
     from mediaman.domain.setup import adopt_run
 
     conn = get_db()
-    read = _read_plex(conn, request.app.state.config.secret_key, counts=counts)
+    secret_key = request.app.state.config.secret_key
+    mark = settings_mark(conn, "plex", secret_key)
+    read = _read_plex(conn, secret_key, counts=counts)
     if isinstance(read, Response):
         return read
     _, server, sections = read
     other = plex_server.is_another(conn)
     answer = {"other_server": True} if other else {}
     libraries = adopt_run.library_choices(conn, sections, kept=not other)
+    on = [{k: lib[k] for k in ("name", "on", "seen")} for lib in libraries if lib["on"]]
+    keep_answer(conn, "plex", {"ok": True, "name": server, "libraries": on}, mark=mark)
     return respond_ok({"server": server, "libraries": libraries, **answer})
 
 

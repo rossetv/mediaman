@@ -1,0 +1,24 @@
+{# Activity over Watch: done facts alone, by day. activity.js brings it up to date each time it is shown. #}
+{% import "_components.html" as c %}
+{% set icons = {
+  "came_in": "i-arrow-down", "replaced": "i-rotate-right", "not_got": "i-xmark", "asked": "i-plus",
+  "another": "i-plus", "cancelled": "i-xmark", "removed": "i-trash-can", "kept": "i-lock",
+  "watched": "i-play", "started": "i-play",
+} %}
+
+<div data-you-group="history" data-styles="" data-scripts="/static/js/activity.js?v={{ static_v }}">
+<div class="you-view" data-view="history" data-title="Activity" data-wide>
+  <div class="ac" data-activity>
+    {% for day in days %}
+    <h3 class="yo-group__head">{{ day.name }}</h3>
+    <ul class="yo-group">
+      {% for line in day.lines %}
+      <li class="yo-row ac-row"><span class="yo-row__ico ac-ico--{{ line.what }}">{{ c.icon(icons[line.what]) }}</span><span class="ac-say"><span>{{ line.before }} <b>{{ line.title }}</b> {{ line.after }}</span>{% if line.more %}<span class="ac-more">{{ line.more }}</span>{% endif %}</span><time class="ac-at" datetime="{{ line.at.isoformat() }}">{{ line.at.strftime("%H:%M") }}</time></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    {{ c.empty("Nothing in the last 30 days", sub=("What comes in, is replaced or is removed is told here." if is_admin else "What you watch and ask for is told here.")) }}
+    {% endfor %}
+  </div>
+</div>
+</div>

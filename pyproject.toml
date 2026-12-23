@@ -14,7 +14,7 @@ license = { text = "GPL-3.0-or-later" }
 authors = [
     { name = "Vilmar Rosset", email = "3482026+rossetv@users.noreply.github.com" },
 ]
-keywords = ["plex", "sonarr", "radarr", "nzbget", "media-management", "self-hosted"]
+keywords = ["plex", "nzbget", "media-management", "self-hosted"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
@@ -94,7 +94,7 @@ mediaman = "mediaman.main:cli_main"
 mediaman-create-user = "mediaman.cli.accounts:create_user_cli"
 mediaman-unlock-user = "mediaman.cli.accounts:unlock_user_cli"
 mediaman-rotate-key = "mediaman.cli.rotate_key:rotate_key_cli"
-mediaman-migrate-arr = "mediaman.cli.migrate_arr:migrate_arr_cli"
+mediaman-import = "mediaman.cli.migrate_arr:migrate_arr_cli"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -119,9 +119,11 @@ markers = [
     "integration: Integration tests (module boundaries)",
     "e2e: /tv in real browsers (tests/e2e); run with -m e2e once Playwright's browsers are installed",
     "frames: a browser test that judges motion frame by frame; CI runs these nightly, -m 'e2e and not frames' leaves them out",
+    "nzbget: the app beside a real NZBGet in a container (tests/nzbget); CI runs them, -m nzbget needs Docker, ffmpeg and 7z",
 ]
-# The e2e tests need browsers, so a plain run leaves them out; `-m e2e` runs them.
-addopts = "-q --tb=short --strict-markers --strict-config -m 'not e2e'"
+# The e2e tests need browsers and the nzbget ones Docker, so a plain run leaves them out; `-m e2e`
+# and `-m nzbget` run them.
+addopts = "-q --tb=short --strict-markers --strict-config -m 'not e2e and not nzbget'"
 filterwarnings = [
     "error",
     # Third-party deprecations we cannot fix upstream:

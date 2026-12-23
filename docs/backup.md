@@ -43,9 +43,11 @@ There are no version numbers. Each build is tagged with its date (`2026.12.19`) 
     image: ghcr.io/rossetv/mediaman:sha-<commit>
 ```
 
-## Coming from a version that used Sonarr and Radarr
+If a library folder still holds a hidden `.mediaman-deleted` folder, delete it yourself: older builds leave it there.
+
+## Coming from a version that downloaded through other apps
 
 1. Let any "another copy" swap finish before you update.
-2. [Bring your library in](downloads.md#moving-from-sonarr-or-radarr) under Settings → Overview. Until then mediaman deletes and evicts nothing.
-3. Add the [NZBGet categories](downloads.md#1-set-up-nzbget).
-4. Stop Sonarr and Radarr, and remove their settings under Settings → Overview.
+2. Add the [NZBGet categories](downloads.md#1-set-up-nzbget).
+3. Stop those apps, so they do not download again what mediaman deletes.
+4. If their library was never brought in, bring it in [from the command line](downloads.md#coming-from-another-app).

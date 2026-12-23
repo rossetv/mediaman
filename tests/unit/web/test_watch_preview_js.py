@@ -293,11 +293,11 @@ def test_the_button_and_its_line_say_what_the_titles_page_does() -> None:
         "looking": ["Looking for a copy", None, "/?dl=1"],
         "downloading": ["34% · 12 min left", None, "/?dl=1"],
         "held": ["Play", None, "/watch/play/1"],
-        "stuck": ["Delayed", "An admin has to sort this one out.", "/?dl=1"],
+        "stuck": ["Getting it", None, "/?dl=1"],
         "partly": ["Get Season 2", "Season 2 is out, but not here yet. Get it", None],
         "off": [None, "This isn’t in the library yet.", None],
     }
-    assert out["admin stuck"][0] == "Needs you"
+    assert out["admin stuck"] == out["stuck"]
     assert out["admin off"] == [None, "Not here, and downloading is switched off. Turn it on", None]
 
 
@@ -600,7 +600,7 @@ def test_a_mark_is_in_the_open_preview_and_in_a_reply_on_its_way() -> None:
 
 
 def test_a_title_asked_for_while_its_reply_is_on_the_way_is_read_again() -> None:
-    assert _run("queuedOnItsWay") == "Up next"
+    assert _run("queuedOnItsWay") == "Getting it"
 
 
 def test_closing_folds_to_the_card_as_it_settles_not_as_it_is_lifted() -> None:

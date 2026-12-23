@@ -2,9 +2,8 @@
 the runtime built from saved settings.
 
 Reads go to ``reads`` and ``events``, writes to ``actions``, searches to the search runner.
-Short of ``on`` nothing a person asks for is changed: every write raises ``EngineUnavailable``,
-and in shadow there is no grabber, watcher or import worker to reach. A download's ref is its
-tracking id; what is still searched for has a ref of its own, which no download call takes.
+Short of ``on`` nothing a person asks for is changed: every write raises ``EngineUnavailable``.
+A download's ref is its tracking id; what is still searched for has a ref of its own, which no download call takes.
 
 Live progress comes from the watcher's last read of the download client, never from a call of
 its own, so a page view costs the client nothing; a download's speed is how far it got
@@ -13,6 +12,7 @@ between the watcher's last two reads.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
 import sqlite3
@@ -23,14 +23,14 @@ from datetime import UTC, date, datetime
 from functools import partial
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import api, config_store, failures
+from mediaman.domain.engine import api, config_store, state
 from mediaman.domain.engine.api import (
-    ANOTHERS,
     EVENTS_KEPT,
     NO_ROOM,
     STOPPED,
     UNNAMED_PACKS,
     UNWANTED,
+    AlreadyImporting,
     EngineUnavailable,
     EpisodeRef,
     GrabRefused,
@@ -44,9 +44,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import LacksRoom
-from mediaman.domain.engine.importing.run import (
-    disk_is_away,
-)
+from mediaman.domain.engine.importing.run import Ending, disk_is_away, ending
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import asking, presence, store
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
@@ -92,6 +90,18 @@ _LOOKED = (
     search_state.UNNAMED_PACKS,
     search_state.CHOSEN_GONE,
     search_state.CHOSEN_OVER,
+)
+
+#: The outcomes of a search that an indexer answered and that brought nothing to take. Unlike
+#: ``_LOOKED``, which spares a press the same search, a copy found but not fetched is none.
+_CAME_TO_NOTHING = frozenset(
+    {
+        "none_found",
+        "none_taken",
+        search_state.UNNAMED_PACKS,
+        search_state.CHOSEN_GONE,
+        search_state.CHOSEN_OVER,
+    }
 )
 
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
@@ -232,6 +242,11 @@ class LiveEngine:
         path: str | None = None,
     ) -> api.Title | None:
         return reads.title_for(self._conn(), kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
+
+    def titles_for(
+        self, asks: Sequence[tuple[api.Kind, int | None, int | None, str | None]]
+    ) -> tuple[api.Title | None, ...]:
+        return reads.titles_for(self._conn(), asks)
 
     def episodes(self, key: TitleKey, season: int | None = None) -> tuple[api.EpisodeState, ...]:
         return reads.episodes(self._conn(), key, self._clock(), season)
@@ -465,14 +480,34 @@ class LiveEngine:
         title = unit_for(conn, key)
         for season in seasons or ():
             unit_for(conn, key, season)  # refuses a season the show does not have
+        self._end_waits(conn, title, seasons)
         units = [
             u
             for u in sorted(_missing(conn, self._clock(), title), key=lambda u: u.season or 0)
             if seasons is None or u.season in seasons
         ]
         for unit in units:
+            if unit.kind == "movie":  # a press begins a season's count anew itself
+                state.reset_attempts(conn, "movie", unit.title_id, self._clock().isoformat())
             self._parts.runner.press(unit)
         return bool(units)
+
+    def _end_waits(
+        self, conn: sqlite3.Connection, title: Unit, seasons: frozenset[int] | None
+    ) -> None:
+        """Stop the title's held downloads that would only be fetched again: a person asks now. One
+        that brings another copy goes on, as nothing is missing without it."""
+        for grab in conn.execute(
+            "SELECT id, tracking_id, last_error FROM engine_grabs WHERE state = 'held'"
+            " AND origin != 'upgrade' AND kind = ? AND title_id = ?",
+            (title.kind, title.title_id),
+        ).fetchall():
+            its = {season for _, _, season in state.grab_units(conn, grab["id"])}
+            if ending(str(grab["last_error"])) is Ending.AGAIN and (
+                seasons is None or its & seasons
+            ):
+                with contextlib.suppress(AlreadyImporting):
+                    self.cancel(grab["tracking_id"])
 
     def search_releases(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
@@ -802,11 +837,10 @@ class LiveEngine:
         if not missing:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
-        progresses = _progress(conn, list(missing), self._parts.runner.waited_for())
+        progresses, in_vain = _progress(conn, list(missing), self._parts.runner.waited_for())
         # One looked for with room for it says how that search ended.
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
-        wary = failures.seasons_with_wrong_copies(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         waiting = asking.titles(conn) if self._parts.mode == "on" else {}
         items = []
@@ -838,8 +872,6 @@ class LiveEngine:
                     last_searched_at=progress.last_searched_at,
                     attention=NO_ROOM
                     if no_space
-                    else ANOTHERS
-                    if (unit.title_id, unit.season) in wary and unit.kind == "tv"
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
@@ -851,6 +883,7 @@ class LiveEngine:
                     # That a person waits for another copy outlasts a restart in the grab.
                     looking=(progress.looking or unit in another) and asks is None,
                     asks=asks,
+                    sought=unit in in_vain or failed,
                     outcome="another"
                     if unit in another
                     else progress.outcome or ("failed" if failed else ""),
@@ -995,18 +1028,22 @@ def _missing(
 
 def _progress(
     conn: sqlite3.Connection, units: list[Unit], waited: Collection[int]
-) -> dict[Unit, search_state.SearchProgress]:
+) -> tuple[dict[Unit, search_state.SearchProgress], set[Unit]]:
     """How each unit has been searched for, counted as ``search_state.search_progress`` counts
-    it, in two statements for each run of units ``reads.chunks`` makes."""
+    it, in two statements for each run of units ``reads.chunks`` makes; and those of the units a
+    search of which has really ended with nothing, whatever became of the later ones."""
     found: dict[Unit, search_state.SearchProgress] = {}
+    in_vain: set[Unit] = set()
     for chunk in reads.chunks(units):
-        found.update(_progress_of(conn, chunk, waited))
-    return found
+        progresses, vain = _progress_of(conn, chunk, waited)
+        found.update(progresses)
+        in_vain |= vain
+    return found, in_vain
 
 
 def _progress_of(
     conn: sqlite3.Connection, units: Sequence[Unit], waited: Collection[int]
-) -> dict[Unit, search_state.SearchProgress]:
+) -> tuple[dict[Unit, search_state.SearchProgress], set[Unit]]:
     movies = sorted({u.title_id for u in units if u.kind == "movie"})
     shows = sorted({u.title_id for u in units if u.kind == "tv"})
     # The latest grab or failure reset of each movie and season, from when searches count.
@@ -1040,18 +1077,23 @@ def _progress_of(
     ):
         jobs[(r["kind"], r["title_id"])].append(r)
     found = {}
+    in_vain = set()
     for unit in units:
         season = unit.season if unit.kind == "tv" else None
         start = max(
             (at for s, at in starts[(unit.kind, unit.title_id)] if season in (None, s)),
             default=None,
         )
-        found[unit] = search_state.progress_of_jobs(
-            (j for j in jobs[(unit.kind, unit.title_id)] if j["season_number"] in (season, None)),
-            start,
-            waited,
-        )
-    return found
+        its = [j for j in jobs[(unit.kind, unit.title_id)] if j["season_number"] in (season, None)]
+        found[unit] = search_state.progress_of_jobs(its, start, waited)
+        if any(
+            j["outcome"] in _CAME_TO_NOTHING
+            and (made := parse_iso_utc(j["created_at"])) is not None
+            and (start is None or made > start)
+            for j in its
+        ):
+            in_vain.add(unit)
+    return found, in_vain
 
 
 def _close_waiting(

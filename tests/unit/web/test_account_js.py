@@ -642,20 +642,6 @@ def test_no_save_or_refusal_in_the_pane_scrolls_the_window() -> None:
     assert out["revealed"] > 0
 
 
-def test_the_history_tile_says_the_latest_event_before_a_sign_in_or_nothing_yet() -> None:
-    out = _run("tiles")
-    play, line = out["play"]
-    assert play["history"] == [line, False]
-    assert out["none"]["history"] == ["Nothing yet", False]
-    assert out["fine"]["history"] == ["You downloaded Weapons\u00a0·\u00a0" + out["day"], False]
-    own, clock = out["own"]
-    # a sign-in is said only when nothing else happened
-    assert own["history"] == ["Signed in\u00a0·\u00a0" + clock, False]
-    assert out["someone"]["history"][0].startswith("Signed in by rosa\u00a0·\u00a0")
-    # a label that is no verb follows the title
-    assert out["noVerb"]["history"][0].startswith("Big Hero 6: delete failed\u00a0·\u00a0")
-
-
 def test_the_settings_tile_says_how_settings_last_found_the_services_set_up() -> None:
     out = _run("tiles")
     # a rate-limited check is neither working nor down
@@ -693,7 +679,7 @@ def test_a_service_not_known_to_answer_never_reads_as_everything_connected() -> 
     assert out["testing"]["settings"] == neutral
 
 
-def test_opening_the_hub_checks_no_service_and_asks_history_again_each_time() -> None:
+def test_opening_the_hub_checks_no_service_and_asks_setup_again_each_time() -> None:
     out = _run("tiles")
     for case in ("play", "down", "fine", "none", "own"):
         asked = (out[case][0] if case in ("play", "own") else out[case])["asked"]

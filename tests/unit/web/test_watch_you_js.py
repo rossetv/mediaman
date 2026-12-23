@@ -87,7 +87,7 @@ def test_old_hashes_become_the_panes_places_and_unknown_places_are_profile() -> 
         "card": "/settings/integrations/ai",
         "plex": "/profile/plex",
         "unknown": "/profile",
-        "history": "/history?action=plays",
+        "history": "/history",
         "viewer": "/search?q=dune",
     }
 
@@ -96,9 +96,9 @@ def test_an_old_page_loaded_directly_opens_the_pane_and_the_address_becomes_the_
     out = _run("oldPagesLoadedDirectly")
     assert out == {
         "card": ["/settings/integrations/ai", "/settings/integrations/ai"],
-        "docker": ["/settings/integrations/docker", "/settings/integrations/docker"],
+        "docker": ["/settings/integrations", "/settings/integrations"],
         "account": ["/profile", "/profile"],
-        "history": ["/history?action=plays", "/history?action=plays"],
+        "history": ["/history", "/history"],
         "viewer": ["/", "/"],
     }
 
@@ -159,16 +159,14 @@ def test_the_old_email_address_is_rewritten_to_notification_settings_in_place() 
 def test_a_redirect_to_login_is_followed_with_the_pane_as_next_and_its_hash_kept() -> None:
     assert _run("loginRedirect") == {
         "plain": ["/login?out=expired&next=%2Fsettings%2Flibraries"],
-        "hash": [
-            "/login?out=expired&next=%2Fmovie%2F1%3Fyou%3Dsettings%252Flibraries%26h%3Dq%253Dx"
-        ],
+        "hash": ["/login?out=expired&next=%2Fmovie%2F1%3Fyou%3Dsettings%252Flibraries"],
     }
 
 
 def test_a_group_that_did_not_load_says_so_where_it_was_opened_and_is_tried_again() -> None:
     out = _run("didNotLoad")
 
-    assert out["first"] == ["/history", "History", "That did not load.Try again"]
+    assert out["first"] == ["/history", "Activity", "That did not load.Try again"]
     # Asked for twice by itself, then twice more at Try again.
     assert (out["asked"], out["again"]) == (2, 4)
     assert out["lost"] is not None
@@ -189,17 +187,17 @@ def test_a_viewer_at_settings_gets_no_pane_and_nothing_is_fetched() -> None:
 
 def test_each_group_and_each_asset_loads_once_styles_then_scripts_in_order() -> None:
     out = _run("assetsOnce")
-    assert out["fetched"] == ["/account?pane=1", "/history?pane=1&action=plays"]
+    assert out["fetched"] == ["/account?pane=1", "/history?pane=1"]
     assert out["assets"] == [
         "/static/css/password.css?v=1",
         "/static/js/reauth.js?v=1",
         "/static/js/account.js?v=1",
-        "/static/js/history.js?v=1",
+        "/static/js/activity.js?v=1",
     ]
     assert out["loaded"] == [
         "/static/js/reauth.js?v=1",
         "/static/js/account.js?v=1",
-        "/static/js/history.js?v=1",
+        "/static/js/activity.js?v=1",
     ]
 
 
@@ -236,12 +234,6 @@ def test_with_reduced_motion_the_pane_is_put_away_at_once() -> None:
     assert 260 in out["full"]
     # a zero wait is not a timer worth listing; neither fade length is left
     assert 260 not in out["calm"] and 160 not in out["calm"]
-
-
-def test_history_s_filters_go_in_h_with_only_its_own_keys() -> None:
-    out = _run("historyAddress")
-    assert out["pushed"] == ["/history?q=dune+2&action=plays", 3, "dune 2"]
-    assert out["replaced"] == ["/history?page=2", 3]
 
 
 def test_a_form_no_script_took_is_kept_from_posting_to_watch() -> None:
@@ -290,7 +282,7 @@ def test_with_nothing_unsaved_up_and_the_close_button_still_work() -> None:
 def test_forward_to_a_group_still_loading_shows_it_once_when_it_comes() -> None:
     out = _run("forwardWhileLoading")
     assert out["waiting"] == ["/history", True, True]
-    assert out["came"] == ["History", False]
+    assert out["came"] == ["Activity", False]
     assert out["told"] == ["hidden history history", "shown history history"]
     assert out["fetched"] == ["/history?pane=1"]
 
@@ -309,10 +301,6 @@ def test_a_fragment_s_styles_and_scripts_load_only_from_the_app_s_own_static_fil
     assert out["lost"] is not None
 
 
-def test_history_is_fetched_with_only_its_own_keys_from_the_address() -> None:
-    assert _run("historyKeys") == ["/history?pane=1&action=plays"]
-
-
 def test_profile_is_fetched_ahead_only_on_intent_and_history_and_settings_once_the_hub_shows() -> (
     None
 ):
@@ -323,8 +311,8 @@ def test_profile_is_fetched_ahead_only_on_intent_and_history_and_settings_once_t
     assert admin["idle"] == []
     assert admin["opened"] == ["Profile", 1]
     assert admin["hub"] == ["/account?pane=1", "/history?pane=1", "/settings?pane=1"]
-    # History asked for with other filters than it was fetched ahead with is fetched afresh
-    assert (admin["filtered"], admin["title"]) == (["/history?pane=1&action=plays"], "History")
+    # an old link with a filter opens what was fetched ahead
+    assert (admin["filtered"], admin["title"]) == ([], "Activity")
     assert viewer["hub"] == ["/account?pane=1", "/history?pane=1"]
     assert admin["toasts"] == viewer["toasts"] == []
 
@@ -352,7 +340,7 @@ def test_a_step_to_a_group_on_its_way_slides_the_old_view_out_and_puts_the_focus
         "hubDir": -1,
         "hubInert": True,
     }
-    assert (out["came"], out["title"]) == (["history"], "History")
+    assert (out["came"], out["title"]) == (["history"], "Activity")
 
 
 def test_stepping_back_to_a_view_that_is_in_ends_the_wait_for_the_group_left_behind() -> None:
@@ -463,7 +451,7 @@ def test_stepping_between_a_narrow_and_a_wide_view_moves_the_panel_s_edge_and_ne
     assert into["hub"] == [["translateX(0px)", "translateX(-440px)"]]
     assert into["title"] == [["330px", "110px"]] and into["old"] == [["330px", "110px"]]
     assert into["after"] == [False, 0]
-    assert full["at"] == "/history?action=plays"
+    assert full["at"] == "/history"
 
 
 def test_settings_opens_wider_than_history_and_the_edge_moves_all_the_way_from_the_hub() -> None:
@@ -530,7 +518,7 @@ def test_the_page_is_not_marked_while_another_group_loads_or_after_it_fails() ->
         "form": True,
         "waiting": False,
         "failed": False,
-        "title": "History",
+        "title": "Activity",
     }
 
 

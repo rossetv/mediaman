@@ -108,7 +108,6 @@ def test_a_first_save_sets_up_libraries_without_leaving_spare_rules(api, conn, t
     assert len(rules) == 3 and len(page["roots"]) == 3
     assert [saved[i]["takes_requests"] for i in "123"] == [True, True, False]
     assert (tmp_path / "tv" / ".mediaman-root").exists()
-    assert page["trial"] is False
 
 
 def test_a_save_refused_at_its_second_change_stores_nothing(api, conn, tmp_path):

@@ -362,6 +362,7 @@ _WRITES = {
 #: transaction.
 _JOINING = {
     "count_anew": lambda c: state.count_anew(c, 1, 1, NOW),
+    "forget_failure": lambda c: state.forget_failure(c, {}),
 }
 
 
@@ -383,6 +384,7 @@ def test_every_write_of_the_state_store_is_guarded():
         "import_waits",
         "doubted_since",
         "wrong_copies",
+        "asked_anew",
     }
     public = {
         name

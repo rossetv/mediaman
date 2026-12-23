@@ -19,6 +19,7 @@ The bootstrap helpers themselves live under mediaman.bootstrap:
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import gzip
 import hashlib
@@ -48,6 +49,7 @@ from starlette.responses import Response
 from starlette.staticfiles import NotModifiedResponse
 from starlette.types import Scope
 
+from mediaman.bootstrap import stall_watch
 from mediaman.bootstrap.data_dir import DataDirNotWritableError
 from mediaman.bootstrap.db import bootstrap_db
 from mediaman.bootstrap.engine import STOP_SECONDS, start_engine
@@ -337,7 +339,8 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
 
     Idempotent, best-effort steps, run after the scheduler has started:
 
-    1. A reading of Plex that setup still owes, on a thread of its own.
+    1. With setup finished, the episodes an import left out are wanted again. Then a reading of
+       Plex that setup still owes, on a thread of its own.
     2. In-flight manual delete operations that crashed between removing
        the files and the local DB cleanup (started on a background
        thread).
@@ -352,6 +355,8 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     try:
         from mediaman.web.routes import setup_import
 
+        # Here, not in a thread: it is done before the engine first decides what to look for.
+        setup_import.look_again_if_no_import_can_follow(app.state.db)
         setup_import.read_at_start(app)
     # rationale: startup must not fail for it; the Overview still offers the reading.
     except Exception:
@@ -676,8 +681,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     stop_engine = start_engine(app, config)
 
     stop_stream_reaper: Callable[[], None] = _no_stop
+    stop_stall_watch: Callable[[], None] = _no_stop
     mcp_stack = None
     try:
+        stop_stall_watch = stall_watch.start(asyncio.get_running_loop())
         stop_stream_reaper = _start_watch_streams(config.secret_key)
 
         mcp_stack = await start_mcp(app)
@@ -694,6 +701,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logger.exception("the Watch stream reaper failed to stop")
         await _stop_parts(stop_engine, mcp_stack)
+        stop_stall_watch()
         _shutdown(app, scheduler_started)
 
 
@@ -715,7 +723,6 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.download import router as download_router
     from mediaman.web.routes.downloads import router as downloads_router
     from mediaman.web.routes.downloads_act import router as downloads_act_router
-    from mediaman.web.routes.downloads_room import router as downloads_room_router
     from mediaman.web.routes.downloads_strip import router as downloads_strip_router
     from mediaman.web.routes.force_password_change import router as force_pw_router
     from mediaman.web.routes.history import router as history_router
@@ -773,7 +780,6 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(download_router)
     app.include_router(downloads_router)
     app.include_router(downloads_act_router)
-    app.include_router(downloads_room_router)
     app.include_router(downloads_strip_router)
     app.include_router(history_router)
     app.include_router(keep_router)

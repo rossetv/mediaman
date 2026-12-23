@@ -70,29 +70,17 @@ def _library(conn: sqlite3.Connection, source: str | None, finished: bool) -> di
     from mediaman.domain.setup import adopt_run
 
     apps = [app for app in _APPS if arr_move._moved_in(conn, app)]
-    more = arr_move.moves_with_more(conn)
     # A move that brought no app's library in has answered nothing.
     if source == "arr" and not apps:
         source = None
-    (came,) = conn.execute(
-        "SELECT COUNT(*) FROM arr_id_map WHERE arr_kind IN ('series', 'movie')"
-    ).fetchone()
-    if source == "plex_pending":
-        state = "reading"
-    elif came and not apps:
-        state = "partly"
-    else:
-        state = source or ("arr" if apps else "ask")
+    state = "reading" if source == "plex_pending" else source or ("arr" if apps else "ask")
     return {
         "state": state,
-        # Setup offers the move until it ends; after it, an install that kept the apps'
-        # settings, and one whose move may bring more.
-        "open": not finished or arr_move.arr_is_configured(conn) or bool(more),
-        "more": more,
+        # An import from another app is part of first-time setup alone.
+        "open": not finished,
         # Files the last reading of Plex did not find, which another may.
         "unfound": adopt_plex.files_not_found(conn),
         "apps": apps,
-        "came": came,
         # Whether mediaman has a file of any film or show.
         "held": adopt_plex.holds_files(conn),
         # Libraries turned on since the last reading of Plex.
@@ -111,7 +99,7 @@ def reading_due(conn: sqlite3.Connection, source: str | None) -> bool:
     if _plex(conn)["state"] != "ok":
         return False
     library = _library(conn, source, finished=False)
-    if library["state"] in ("ask", "partly", "reading"):
+    if library["state"] in ("ask", "reading"):
         return True
     if library["state"] == "empty":
         return False
@@ -146,23 +134,6 @@ def _first(conn: sqlite3.Connection, username: str) -> dict[str, Any] | None:
                 "poster_url": catalog.tmdb_image_url(told.get("poster_url"), "w342"),
             }
     return None
-
-
-def _old(conn: sqlite3.Connection) -> dict[str, Any] | None:
-    """What Sonarr and Radarr still hold up, while their settings are saved."""
-    apps = arr_move.saved_apps(conn)
-    if not apps:
-        return None
-    waiting = [app for app in apps if not arr_move._moved_in(conn, app)]
-    if waiting:
-        return {"state": "in", "apps": waiting, "title": None}
-    # Imported here: an install that never had the apps loads none of the engine for this.
-    from mediaman.domain.engine.migrate import rekey
-
-    if rekey.blocked(conn):
-        held = rekey._holding(conn)
-        return {"state": "swap", "apps": apps, "title": held[0] if held else None}
-    return {"state": "left", "apps": apps, "title": None}
 
 
 def _email(conn: sqlite3.Connection) -> str | None:
@@ -233,7 +204,6 @@ def read_state(conn: sqlite3.Connection, username: str, source: str | None) -> d
             {"movie" if kind == "movie" else "tv" for kind, _ in _folders(conn).values()}
         ),
         "first": _first(conn, username),
-        "old": _old(conn),
         "email": _email(conn),
         "address": get_string_setting(conn, "base_url") or None,
         "delete": _delete(conn),

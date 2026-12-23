@@ -12,13 +12,16 @@ import logging
 import os
 import sqlite3
 import sys
+import threading
 from pathlib import Path
+from types import TracebackType
 
 from mediaman.app import create_app
 from mediaman.bootstrap.validators import enforce_single_worker, sanitise_trusted_proxies
 from mediaman.config import ConfigError, load_config
 from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
 from mediaman.platform.db.engine_schema import EngineSchemaChangedError
+from mediaman.shared.scrub_filter import install_root_filter
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +44,8 @@ def cli_main() -> None:
     enforce_single_worker()
 
     import uvicorn
+
+    _set_up_logging()
 
     try:
         config = load_config()
@@ -93,6 +98,7 @@ def cli_main() -> None:
             server_header=False,
             date_header=False,
             access_log=False,
+            log_config=None,
             timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
         )
     else:
@@ -105,8 +111,55 @@ def cli_main() -> None:
             server_header=False,
             date_header=False,
             access_log=False,
+            log_config=None,
             timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
         )
+
+
+def _set_up_logging() -> None:
+    """Give every line the process logs its time and level, with credentials hidden.
+
+    Called before the config is read, whose warnings are otherwise printed bare.
+    """
+    install_root_filter()
+    # The config is read here and again as the app starts.
+    logging.getLogger("mediaman.config").addFilter(_SaidOnce())
+    logging.captureWarnings(True)
+    sys.excepthook = _log_unhandled
+    threading.excepthook = _log_unhandled_in_thread
+
+
+class _SaidOnce(logging.Filter):
+    """Drop a line already logged."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._said: set[str] = set()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        line = record.getMessage()
+        if line in self._said:
+            return False
+        self._said.add(line)
+        return True
+
+
+def _log_unhandled(
+    kind: type[BaseException], error: BaseException, trace: TracebackType | None
+) -> None:
+    logger.critical("Unhandled error", exc_info=(kind, error, trace))
+
+
+def _log_unhandled_in_thread(args: threading.ExceptHookArgs) -> None:
+    # A thread that ends itself is not an error, as the default hook has it.
+    if args.exc_type is SystemExit or args.exc_value is None:
+        return
+    name = args.thread.name if args.thread else "unknown"
+    logger.error(
+        "Unhandled error in thread %s",
+        name,
+        exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+    )
 
 
 def _resolve_bind_host() -> str:

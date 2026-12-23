@@ -377,3 +377,37 @@ def test_a_wider_copy_served_for_a_width_is_not_kept_in_place_of_the_sized_one(c
 
     assert "no-cache" in stand_in.headers["cache-control"]
     assert "no-cache" not in sized.headers["cache-control"]
+
+
+def test_the_widest_narrower_copy_stands_in_only_until_plex_is_back(client, asked, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(disk_cache.time, "monotonic", lambda: now[0])
+    client.get("/api/watch/thumb/511?w=100")
+    card = client.get("/api/watch/thumb/511?w=300").content
+    working = pages.PlexWatch()
+    fetch_image = working.fetch_image
+
+    def down(_path):
+        raise PlexUnavailable("Plex could not be reached")
+
+    working.fetch_image = down
+
+    away = client.get("/api/watch/thumb/511?w=600")
+    working.fetch_image = fetch_image
+    now[0] += browse_api._THUMB_OUTAGE_HOLD_S + 1
+    back = client.get("/api/watch/thumb/511?w=600")
+
+    assert (away.status_code, away.content) == (200, card)
+    assert "no-cache" in away.headers["cache-control"]
+    assert back.content != card
+    assert _width(asked[-1]) == "600"
+
+
+def test_a_narrower_copy_does_not_stand_in_while_plex_is_only_busy(client, asked, monkeypatch):
+    client.get("/api/watch/thumb/511?w=100")
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(browse_api, "_PLEX_READS", full)
+    monkeypatch.setattr(browse_api, "_PLEX_READ_WAIT_S", 0.01)
+
+    assert client.get("/api/watch/thumb/511?w=600").status_code == 503

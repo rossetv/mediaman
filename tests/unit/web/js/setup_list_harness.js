@@ -35,7 +35,7 @@ function state() {
   out.jobs = [job('arr', 'running', 640, 1326), job('arr', 'ready'), job('plex', 'running', 1, 3), job('scan', 'running', 1, 3)]
     .map((j) => { const p = of(waiting, null, j).library; return [p.state, p.line]; });
   // Jobs that ended without bringing anything more: how the row reads, and whether it opens by itself.
-  const partly = STATE.library_partly;
+  const partly = STATE.tmdb_connected;
   out.ended = ['cancelled', 'expired', 'failed'].map((code) => {
     const parts = of(partly, downloading([problem('nzbget_down', 'stop', 'nzbget')]), { job: { kind: 'arr', state: 'failed', error: { code } }, elsewhere: null });
     return [parts.library.state, parts.library.line, MM.setup.next(parts, partly)];
@@ -44,34 +44,32 @@ function state() {
     .map((check) => { const p = of(waiting, null, null, { tmdb: check }).tmdb; return [p.state, p.ok]; });
   const keyed = { ...problem('indexer_key', 'stop', 'indexer', 'It is tried again later.'), id: 1, name: 'Example Indexer' };
   out.refusedKey = of(ready, downloading([keyed])).indexer.line;
-  out.plexUnasked = of(waiting, null).plex.line;
+  out.unasked = ['plex', 'tmdb'].map((name) => { const p = of(waiting, null)[name]; return [p.state, p.line]; });
   const plex = of(waiting, null, null, { libraries: FIXTURES.libraries.folder_not_seen }).plex;
   out.plex = [plex.title, plex.line];
   out.losses = {
     nothing: MM.setup.losses(of(STATE.nothing_connected, null), STATE.nothing_connected, null).length,
-    saved: MM.setup.losses(of(STATE.library_old_apps_saved, null), STATE.library_old_apps_saved, null),
     moved: MM.setup.losses(of(STATE.ready_for_a_title, null), STATE.ready_for_a_title, null),
   };
   // A reading that found none of the files is still owed.
-  const lost = { ...ready, library: { ...ready.library, state: 'reading', apps: [], came: 0, unfound: 12 } };
+  const lost = { ...ready, library: { ...ready.library, state: 'reading', apps: [], unfound: 12 } };
   const lostParts = of(lost, null);
   out.lostFiles = { row: [lostParts.library.state, lostParts.library.line], heading: MM.setup.heading(lostParts, lost), next: MM.setup.next(lostParts, lost) };
   // A reading that owes nothing and brought in nothing: the files it looked for, or none to look for.
   out.readNothing = [3, 0].map((unfound) => {
-    const s = { ...ready, library: { ...ready.library, state: 'plex', apps: [], came: 0, unfound, held: false } };
+    const s = { ...ready, library: { ...ready.library, state: 'plex', apps: [], unfound, held: false } };
     const p = of(s, null);
     return [p.library.state, p.library.line, MM.setup.heading(p, s)[0]];
   });
   const stopped = of(ready, null, { job: { kind: 'plex', state: 'failed', error: { code: 'plex_unread' } }, elsewhere: null });
   out.stoppedHeading = MM.setup.heading(stopped, ready)[0];
-  // What finishing says of Sonarr and Radarr, by how the library question stands.
+  // What finishing says of another app, by how the library question stands.
   const move = (library, job) => {
-    const s = { ...STATE.tmdb_connected, old: null, library: { open: true, apps: [], came: 0, unfound: 0, ...library } };
-    return MM.setup.losses(of(s, null, job), s, job || null).filter((line) => line.includes('Sonarr')).length;
+    const s = { ...STATE.tmdb_connected, library: { open: true, apps: [], unfound: 0, ...library } };
+    return MM.setup.losses(of(s, null, job), s, job || null).filter((line) => line.includes('another app')).length;
   };
   out.moveLost = {
     unanswered: move({ state: 'ask' }),
-    stoppedHalfway: move({ state: 'partly', came: 40 }),
     readFromPlex: move({ state: 'plex' }),
     readStillOwed: move({ state: 'reading' }),
     nothingBroughtIn: move({ state: 'empty' }),
@@ -129,6 +127,7 @@ const realApi = (server) => [
       return Promise.resolve({ ok: true, status: 200, redirected: false, json: () => Promise.resolve(body) });
     };
   },
+  (win) => require('./fake_reach')(win),
   'core/api.js',
 ];
 

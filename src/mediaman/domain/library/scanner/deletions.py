@@ -117,8 +117,9 @@ class DeletionResult(TypedDict):
     reclaimed_bytes: int
 
 
-def _folder_limit(row: DeletionRow, path: str) -> str:
-    """Return the highest folder a bare-folder walk from tracked file *path* may remove.
+def folder_limit(path: str, season: int | None) -> str:
+    """Return the highest folder a bare-folder walk from tracked file *path* may remove, *season*
+    being its number, None for a film's.
 
     A film's own folder; for a season, the series folder above a season
     folder, or the folder holding the episodes when it is not plainly a
@@ -130,9 +131,8 @@ def _folder_limit(row: DeletionRow, path: str) -> str:
     folder = os.path.dirname(path)
     parent = os.path.dirname(folder)
     if (
-        row.media_type != "movie"
-        and row.season_number is not None
-        and season_of_folder(folder) == row.season_number
+        season is not None
+        and season_of_folder(folder) == season
         and season_of_folder(parent) is None
     ):
         return parent
@@ -929,15 +929,14 @@ class DeletionExecutor:
         ``deleting`` until recovery can tell what went.
 
         A live pass removes each title's files once the engine has forgotten them; while
-        downloads are switched off, the engine is not running yet, or Sonarr or Radarr still
-        holds the library, it deletes nothing.
+        downloads are switched off, the engine is not running yet, or a library is being
+        brought in, it deletes nothing.
         """
         now = now_utc()
         if not self._dry_run:
             if library_still_in_arr(self._conn):
                 logger.warning(
-                    "engine.delete.library_not_moved_in — Sonarr or Radarr is set up and its "
-                    "library was never brought in; deleting nothing"
+                    "engine.delete.import_running — a library is being brought in; deleting nothing"
                 )
                 return {"deleted": 0, "reclaimed_bytes": 0}
             try:
@@ -1505,7 +1504,8 @@ class DeletionExecutor:
         owned = [(done, file) for done in closing for file in tracked_paths(done) or []]
         limits: dict[str, str] = {}
         for done, file in owned:
-            folder, limit = str(Path(file).parent), _folder_limit(done, file)
+            season = None if done.media_type == "movie" else done.season_number
+            folder, limit = str(Path(file).parent), folder_limit(file, season)
             # Files sharing a folder walk only as far as the lowest limit allows.
             if folder not in limits or len(Path(limit).parts) > len(Path(limits[folder]).parts):
                 limits[folder] = limit
