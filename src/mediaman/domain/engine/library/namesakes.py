@@ -206,7 +206,6 @@ def numbers_of(episodes: Iterable[sqlite3.Row]) -> tuple[Episode, ...]:
             scene_season=e["scene_season"],
             scene_number=e["scene_episode"],
             scene_absolute=e["scene_absolute"],
-            title=e["title"],
         )
         for e in episodes
     )

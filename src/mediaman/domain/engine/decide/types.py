@@ -49,6 +49,8 @@ class Episode:
     asked_days: tuple[date, ...] = ()
     #: What the guide calls it; None where not loaded.
     title: str | None = None
+    #: The year it aired; None where not known or not loaded.
+    year: int | None = None
 
 
 @dataclass(frozen=True)

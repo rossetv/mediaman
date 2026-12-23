@@ -142,7 +142,7 @@ def special_named(
 ) -> ParsedSeries | None:
     """A release that names a special by its title and gives no number."""
     specials = [e for e in episodes if e.season == 0]
-    found = named_by_title(name, names, [e.title for e in specials])
+    found = named_by_title(name, names, [(e.title, e.year) for e in specials])
     if found is None:
         return None
     show, at = found

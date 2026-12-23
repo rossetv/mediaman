@@ -68,6 +68,10 @@ _PART = re.compile(
 #: A name that ends in the release group alone after its numbers.
 _GROUP_ONLY = re.compile(r"\s*-[^\W_]+\s*")
 _LEFT_OUT = frozenset({"a", "an", "the", "and", "of", "or"})
+#: What may stand with "special" before a special's own title.
+_SPECIAL_WORDS = frozenset(
+    {"special", "christmas", "xmas", "holiday", "halloween", "easter", "new", "years", "eve"}
+)
 #: Titles that many shows give an episode, which say nothing of whose it is.
 _COMMON_TITLE = re.compile(
     r"(?:(?:(?:season|series)(?: \d+)?|grand|semi|quarter|mid|live|christmas|holiday|halloween|easter"
@@ -357,11 +361,6 @@ def places_in(
     return places
 
 
-def known_title(title: str | None) -> bool:
-    """Whether a guide's *title* is one, and not what stands for it until it has one."""
-    return not _is_stand_in(title)
-
-
 def titled(text: str, titles: Sequence[str | None]) -> int | None:
     """Which of *titles* the words *text*, after an episode's numbers, give; None where none or
     several do."""
@@ -370,26 +369,38 @@ def titled(text: str, titles: Sequence[str | None]) -> int | None:
 
 
 def named_by_title(
-    name: str, shows: Iterable[str], titles: Sequence[str | None]
+    name: str, shows: Iterable[str], titles: Sequence[tuple[str | None, int | None]]
 ) -> tuple[str, int] | None:
-    """For a *name* with no number: the show's name as it has it, and which of *titles* it gives
-    after that, with nothing between but years or words for a special. A title of one word is
-    too little to go by."""
+    """For a *name* with no number: the show's name as it has it, and which of *titles*, each with
+    the year it aired, it gives after that. Before the title only years and the words for a special
+    may stand, a year said must be that one, and a title many shows give needs it said. A title of
+    one word is too little to go by."""
     words = _words(name)
     keys = [
-        _title_keys(t) if known_title(t) and len(_words(t or "")) > 1 else set() for t in titles
+        set() if _is_stand_in(t) or len(_words(t or "")) < 2 else _title_keys(t) for t, _ in titles
     ]
     for show in shows:
         lead = [f for _, f in _words(show)]
         if not lead or [f for _, f in words[: len(lead)]] != lead:
             continue
+        # Those that tell an episode, then those that many shows give.
+        found: tuple[set[int], set[int]] = (set(), set())
         for start in range(len(lead), len(words)):
             between = [f for _, f in words[len(lead) : start]]
-            if "special" not in between and not all(map(_YEAR.fullmatch, between)):
+            years = {int(f) for f in between if _YEAR.fullmatch(f)}
+            other = [f for f in between if not _YEAR.fullmatch(f)]
+            if other and ("special" not in other or not _SPECIAL_WORDS.issuperset(other)):
                 continue
-            ends = [_titled(words, start, k) for k in keys]
-            if (end := max(ends, default=0)) and ends.count(end) == 1:
-                return " ".join(raw for raw, _ in words[: len(lead)]), ends.index(end)
+            for at, known in enumerate(keys):
+                if not (end := _titled(words, start, known)):
+                    continue
+                after = words[end][1] if end < len(words) else ""
+                said = years | ({int(after)} if _YEAR.fullmatch(after) else set())
+                common = _common(" ".join(raw for raw, _ in words[start:end]))
+                if titles[at][1] in said if said else not common:
+                    found[common].add(at)
+        if len(which := found[0] or found[1]) == 1:
+            return " ".join(raw for raw, _ in words[: len(lead)]), which.pop()
     return None
 
 
