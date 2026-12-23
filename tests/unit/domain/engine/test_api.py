@@ -23,7 +23,8 @@ from typing import Protocol
 
 import pytest
 
-from mediaman.domain.engine import config_store, failures, read_cache, state
+from mediaman.domain.downloads import titles
+from mediaman.domain.engine import config_store, current, failures, read_cache, state
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     EVENTS_KEPT,
@@ -1171,6 +1172,37 @@ def test_removing_a_kept_download_drops_it_with_its_folder_and_nothing_else(worl
         ).fetchone()
     with pytest.raises(UnknownDownload):
         engine.remove_kept(kept)
+
+
+@pytest.mark.parametrize("world", [_live], indirect=True, ids=["live"])
+def test_a_download_left_over_by_a_second_copy_is_removed_from_downloads_alone(world, monkeypatch):
+    engine, driver = world
+    engine.add_title(SHOW)
+    driver.offer(_pack(1, [1], "a"))
+    driver.offer(_pack(1, [1], "b"))
+    driver.run_searches()
+    [first] = [q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING]
+    driver.fail_unplaced(first)
+    assert len(failures.held_problems(driver.conn)) == 1
+    [second] = [q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING]
+
+    driver.finish(second)
+
+    # Nothing waits for a fix, and an admin still finds what is left, calmly, to remove it.
+    assert failures.held_problems(driver.conn) == ()
+    monkeypatch.setattr(current, "_published", [engine])
+    body = titles.answer(driver.conn, "a" * 64, "admin", admin=True)
+    [left] = [item for item in body["items"] if item["state"] == "kept"]
+    assert (left["group"], left["can"], "stuck" in left) == ("back", ["remove"], False)
+
+    library = driver.disk()
+    beside = driver.client.downloads / "somebody-elses"
+    beside.mkdir()
+    (beside / "video.mkv").write_bytes(b"video")
+    assert engine.remove_kept(first) is True
+    assert not list(driver.client.downloads.rglob("*.iso"))
+    assert driver.disk() == library != frozenset()
+    assert (beside / "video.mkv").exists()
 
 
 def test_evicting_a_title_drops_its_kept_download_too(world):
