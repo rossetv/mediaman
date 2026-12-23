@@ -4,6 +4,7 @@ pictures and rows of the home behind it, which come once the pane is drawn or sh
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -36,8 +37,12 @@ def _opened(
     page.on("request", lambda r: _HOME_ONLY.search(r.url) and asked.append(r.url))
     held: list[Any] = []
     page.route(_PANE, lambda route: held.append(route))
-    with page.expect_request(_PANE):
-        page.goto(f"{app.url}{at}")
+    page.goto(f"{app.url}{at}")
+    # The request is told of before its route has it, so what is held is waited for itself.
+    deadline = time.monotonic() + 30
+    while not held:
+        assert time.monotonic() < deadline, "the pane was never asked for"
+        page.wait_for_timeout(20)
     return page, asked, held
 
 

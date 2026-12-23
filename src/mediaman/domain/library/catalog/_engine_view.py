@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import stat
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -96,36 +98,67 @@ def _how_many(here: int, aired: int) -> str:
     return f"{here} of {aired} episodes {'is' if here == 1 else 'are'} ready"
 
 
+#: How long a title's own page waits for a disk, and all the looks of a page of cards take.
+_PAGE_SECONDS, _CARD_SECONDS = 2.0, 1.0
+
+
+def _files_there(files: list[str]) -> set[str]:
+    """Those of *files* that are there. Raises OSError where the disk cannot say."""
+    there = set()
+    for path in files:
+        try:
+            if stat.S_ISREG(os.stat(path).st_mode):
+                there.add(path)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+    return there
+
+
 def why_unplayed(
-    conn: sqlite3.Connection, kind: str, tmdb_id: int, files: list[str]
+    conn: sqlite3.Connection,
+    kind: str,
+    tmdb_id: int,
+    files: list[str],
+    *,
+    seconds: float = _PAGE_SECONDS,
 ) -> dict[str, str]:
     """Why Plex plays none of *files*, one or more of the title's (``movie`` or ``tv``), by path:
-    ``unset`` (no Plex), ``away`` (its disk), ``lost`` (the file) or ``unlisted`` (not listed
-    yet). A file on a disk that gives no answer soon is not seen."""
+    ``unset`` (no Plex), ``away`` (its disk), ``lost`` (the file), ``unlisted`` (not listed yet)
+    or ``unknown``: the disk gave no answer in *seconds*; with none left it is not asked."""
     if not plex_is_configured(conn):
         return dict.fromkeys(files, "unset")
     # Imported where used: an app that starts with downloads off loads no engine code.
     from mediaman.domain.engine.library import on_disk, presence
 
     folder = os.path.dirname(files[0])
-    looked = on_disk.look_at_all(
-        [folder], lambda _: set(filter(os.path.isfile, files)), seconds=2.0
-    )
-    seen = looked.get(folder) or set()
+    seen = None
+    if seconds > 0:
+        looked = on_disk.look_at_all([folder], lambda _: _files_there(files), seconds=seconds)
+        seen = looked.get(folder)
+    if seen is None:
+        return dict.fromkeys(files, "unknown")
     unseen = "lost"
     if len(seen) < len(files):
         table = "engine_movies" if kind == "movie" else "engine_series"
         # rationale: the table name is one of the two constants above; the id is a parameter
         row = conn.execute(f"SELECT id FROM {table} WHERE tmdb_id = ?", (tmdb_id,))  # nosec B608
         found = row.fetchone()
-        if found is not None and presence.library_away(conn, kind, found["id"]) is not None:
-            unseen = "away"
+        away = None if found is None else presence.library_away(conn, kind, found["id"])
+        if away is not None:
+            unseen = "unknown" if presence.waking(away) else "away"
     return {path: "unlisted" if path in seen else unseen for path in files}
 
 
-def why_title_unplayed(conn: sqlite3.Connection, kind: str, tmdb_id: int, files: list[str]) -> str:
+def why_title_unplayed(
+    conn: sqlite3.Connection,
+    kind: str,
+    tmdb_id: int,
+    files: list[str],
+    *,
+    seconds: float = _PAGE_SECONDS,
+) -> str:
     """``why_unplayed`` of the title as a whole: ``unlisted`` where any file of it is seen."""
-    found = set(why_unplayed(conn, kind, tmdb_id, files).values())
+    found = set(why_unplayed(conn, kind, tmdb_id, files, seconds=seconds).values())
     return "unlisted" if "unlisted" in found else found.pop()
 
 
@@ -147,6 +180,8 @@ class EngineView(DownloadView):
     _space: list[Space] = field(default_factory=list)
     _said: list[dict[str, Says]] = field(default_factory=list)
     _wrong: list[set[tuple[str, int]]] = field(default_factory=list)
+    # The time each look at a disk for a card took: a page's cards share ``_CARD_SECONDS``.
+    _looked: list[float] = field(default_factory=list)
 
     def answers_for(self, kind: str) -> bool:
         """Whether the engine answered for titles of *kind*. Before anything was read, it is
@@ -246,7 +281,13 @@ class EngineView(DownloadView):
             files = [f.path for f in self.engine.files_of(key)]
         except (EngineError, sqlite3.Error):
             return None
-        return why_title_unplayed(get_db(), key.kind, key.tmdb_id, files) if files else None
+        if not files:
+            return None
+        began = time.monotonic()
+        left = _CARD_SECONDS - sum(self._looked)
+        why = why_title_unplayed(get_db(), key.kind, key.tmdb_id, files, seconds=left)
+        self._looked.append(time.monotonic() - began)
+        return why
 
     def _taken_for_another(self, key: TitleKey) -> bool:
         """Whether Plex lists a file of the title as another's."""

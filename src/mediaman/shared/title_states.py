@@ -25,6 +25,8 @@ UNPLAYED: Final = {
     "away": "Disk isn’t connected",
     "lost": "File can’t be found",
     "misfiled": "Filed as another show",
+    # The disk has not answered, so nothing is said of the file.
+    "unknown": "Can’t play yet",
 }
 
 

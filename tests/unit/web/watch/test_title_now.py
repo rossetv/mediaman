@@ -27,7 +27,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
@@ -1169,3 +1169,18 @@ def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, con
     assert "filed as another show" in _now(client, "tmdb-tv-601", "mia")["plex"]["note"]
     # The page it is filed on plays, so the one wrong episode is not said of the whole show.
     assert theirs["plex"] is None
+
+
+def test_a_disk_that_gives_no_answer_is_not_said_to_have_lost_the_file(
+    client, fake, conn, tmp_path, monkeypatch
+):
+    _on_disk(conn, fake, tmp_path)
+    insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
+    monkeypatch.setattr(on_disk, "look_at_all", lambda *_a, **_k: {})
+
+    viewer = _film(client, "mia")
+
+    assert viewer["plex"] == {
+        "note": "It’s here, but its disk hasn’t answered yet, so it can’t be played just now.",
+        "badge": "Can’t play yet",
+    }
