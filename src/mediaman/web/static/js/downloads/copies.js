@@ -74,7 +74,17 @@
     return numbers.length ? (numbers.length > 1 ? 'Episodes ' : 'Episode ') + D.numbers(numbers) : '';
   }
 
-  function has(c, code) { return c.why_not.some(function (w) { return w.code === code; }); }
+  /* One button's worth of reasons: a code, told apart where the server words two of its kinds. */
+  function kind(w) { return w.short ? w.code + ' ' + w.short : w.code; }
+
+  function has(c, wanted) { return c.why_not.some(function (w) { return kind(w) === wanted; }); }
+
+  /* For a server that sends no short word; "size" is too large or too small. */
+  var SHORT = { size: 'Wrong size', dolby_vision: 'Dolby Vision' };
+
+  function label(r) {
+    return r.short || (Object.prototype.hasOwnProperty.call(SHORT, r.code) ? SHORT[r.code] : cap(reason(r.text)));
+  }
 
   /* ── One copy ── */
 
@@ -161,8 +171,9 @@
     var by = {};
     copies.forEach(function (c) {
       c.why_not.forEach(function (w) {
-        if (!Object.prototype.hasOwnProperty.call(by, w.code)) found.push(by[w.code] = { code: w.code, text: w.text, count: 0 });
-        by[w.code].count += 1;
+        var key = kind(w);
+        if (!Object.prototype.hasOwnProperty.call(by, key)) found.push(by[key] = { key: key, code: w.code, text: w.text, short: w.short, count: 0 });
+        by[key].count += 1;
       });
     });
     return found.sort(function (a, b) { return b.count - a.count; });
@@ -189,11 +200,11 @@
     var pics = ['2160p', '1080p', '720p', '576p', '480p'].filter(function (p) {
       return pane.answer.copies.some(function (c) { return c.picture === p; });
     });
-    var pills = [{ code: '', text: 'All' }].concat(counts).map(function (r) {
-      var on = pane.why === r.code;
-      return button('fpill' + (on ? ' on' : ''), r.code ? cap(reason(r.text)) + ' ' + r.count : r.text, function (e) {
+    var pills = [{ key: '' }].concat(counts).map(function (r) {
+      var on = pane.why === r.key;
+      return button('fpill' + (on ? ' on' : ''), r.key ? label(r) + ' ' + r.count : 'All', function (e) {
         var pressed = e.currentTarget;
-        pane.why = r.code;
+        pane.why = r.key;
         Array.prototype.forEach.call(pressed.parentNode.children, function (other) {
           other.classList.toggle('on', other === pressed);
           other.setAttribute('aria-pressed', String(other === pressed));

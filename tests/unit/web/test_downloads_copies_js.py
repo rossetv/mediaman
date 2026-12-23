@@ -35,13 +35,25 @@ def test_the_list_is_summed_up_and_can_be_filtered_by_what_is_in_the_way() -> No
     assert told["sum"] == [
         "9 copies, 2 fit your rules. For most of the others: larger than the maximum size."
     ]
-    assert told["pills"] == ["All", "Larger than the maximum size 5", "Not in English 2"]
+    assert told["pills"] == ["All", "Wrong size 5", "Not in English 2"]
     assert told["all"] == ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"]
     assert told["filtered"] == ["c7", "c8"]
     assert told["notes"] == [
         "Not every source could be asked. Beacon didn’t answer.",
         "3 more copies are not listed.",
     ]
+
+
+def test_a_reason_s_button_is_a_short_word_and_two_of_one_code_stay_apart() -> None:
+    told = _run("labels")
+    assert told["pills"] == [
+        "All",
+        "Too large 3",
+        "Too small 2",
+        "Dolby Vision 2",
+        "Something new 1",
+    ]
+    assert told["small"] == ["c4", "c5"]
 
 
 def test_only_a_copy_that_can_be_chosen_has_a_press_and_names_are_text() -> None:

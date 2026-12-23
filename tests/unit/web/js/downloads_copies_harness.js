@@ -98,6 +98,22 @@ const scenarios = {
     return out;
   },
 
+  // The buttons' words: the server's short one, else the pane's own for a code it knows, else the reason.
+  async labels() {
+    const p = page();
+    const large = { ...BIG, short: 'Too large' };
+    const small = { code: 'size', text: 'smaller than the minimum size', short: 'Too small' };
+    p.server.get = () => found([
+      not(1, [large]), not(2, [large]), not(3, [large]), not(4, [small]), not(5, [small]),
+      not(6, [why('dolby_vision', 'Dolby Vision is not allowed')]), not(7, [why('dolby_vision', 'Dolby Vision is not allowed')]),
+      not(8, [why('new_rule', 'it is something new')]), copy(9),
+    ]);
+    await p.open();
+    const pills = p.words('.fpill');
+    await p.press(p.byWords('.fpill', 'Too small'));
+    return { pills, small: p.all('.cp').map((li) => li.getAttribute('data-id')) };
+  },
+
   async choose() {
     const p = page();
     p.server.get = () => found([copy(1)], { season: 2, episode: 5 });

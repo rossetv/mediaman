@@ -17,7 +17,7 @@
 .cp-none .btn { margin-top: 14px; }
 
 .cp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
-.cp-pills { display: flex; flex: 1 1 18rem; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 24px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.cp-pills { display: flex; flex: 1 1 10rem; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 24px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
 .cp-pills .fpill { flex: none; min-height: 44px; font-variant-numeric: tabular-nums; }
 .cp-pills .fpill:focus-visible { outline-offset: -3px; }
 .cp-tools .cp-pic { flex: none; width: auto; max-width: 100%; min-height: 44px; padding-left: 16px; border-radius: var(--r-pill); }
