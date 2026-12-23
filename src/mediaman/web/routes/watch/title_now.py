@@ -470,6 +470,8 @@ def _part(part: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
             said.update(title=part["title"], kept=part["kept"])
     elif said["stuck"]:
         said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk", "doubt") else "admin"
+    if "asks" in part:
+        said["asks"] = part["asks"] if admin else {**part["asks"], "page": ""}
     return said
 
 

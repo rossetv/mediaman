@@ -1,4 +1,5 @@
-"""Admin JSON routes of the Quality & Files page: one read and one save.
+"""Admin JSON routes of the Quality & Files page: one read, one save, and a person's word
+that the disk of an empty library folder is connected.
 
 Every route is absent (404) while the engine gate is off.
 """
@@ -74,8 +75,16 @@ class _Save(BaseModel):
 
 def _page() -> JSONResponse:
     from mediaman.domain.engine import quality_files
+    from mediaman.domain.engine.library import presence
 
-    return respond_ok({"trial": engine_mode() == "shadow", **quality_files.read(get_db())})
+    conn = get_db()
+    page = quality_files.read(conn)
+    asks = set(presence.waiting(conn)) if engine_mode() == "on" else set()
+    for root in page["roots"]:
+        root["asks"] = root["path"] in asks
+        root["unmarked"] = root["asks"] and presence.is_unmarked(conn, root["path"])
+        root["warning"] = presence.warning(conn, root["path"]) if root["asks"] else ""
+    return respond_ok({"trial": engine_mode() == "shadow", **page})
 
 
 @router.get("/quality-files")
@@ -110,9 +119,38 @@ def save_quality_files(
         added = quality_files.save(conn, profiles, libraries, names=names, now=now_iso())
     except quality_files.Refused as exc:
         return respond_err(exc.code, status=exc.status, message=exc.message, **exc.extra)
-    if engine_mode() == "on":
-        from mediaman.domain.engine.importing.run import mark_root
+    if added:
+        # Here, as setup's routes import the settings ones.
+        from mediaman.web.routes import setup_import
 
-        for path in added:
-            mark_root(path)
+        setup_import.mark_roots(conn)
     return _page()
+
+
+@router.post("/roots/{root_id}/connected")
+def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
+    """A person's yes to "This folder is empty. Is its disk connected?"."""
+    from mediaman.domain.engine import quality_files
+    from mediaman.domain.engine.importing.run import mark_root
+    from mediaman.domain.engine.library import presence, store
+
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
+    if engine_mode() != "on":
+        return respond_err("trial", status=409, message="Nothing is downloaded on trial.")
+    conn = get_db()
+    path = next((r["path"] for r in store.list_root_folders(conn) if r["id"] == root_id), None)
+    if path is None:
+        return respond_err("not_found", status=404, message="This folder is gone.")
+    if path in presence.waiting(conn):
+        marked = presence.say_connected(conn, path, mark_root)
+        if marked is None:
+            return respond_err("disk_silent", status=409, message=quality_files.SILENT_DISK)
+        if not marked:
+            message = presence.SAID_UNMARKED.format(folder=path)
+            return respond_err("cannot_write", status=409, message=message)
+    elif path in presence.away(conn):  # gone, or silent, since the page asked
+        message = presence.why_away(conn, path)
+        return respond_err("not_found_on_disk", status=409, message=message)
+    return respond_ok()

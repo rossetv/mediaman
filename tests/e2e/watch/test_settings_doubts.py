@@ -1,5 +1,6 @@
-"""Settings' files that may be another title's on a phone, Chromium and WebKit: where the list opens,
-and that what is asked next, and what went wrong, is seen whole. The server's list is made up here."""
+"""Settings' Quality & Files on a phone, Chromium and WebKit: where the files that may be another
+title's open, that what is asked next, and what went wrong, is seen whole, and that the question of
+an empty folder is in view. What the server says of them is made up here."""
 
 from __future__ import annotations
 
@@ -99,3 +100,41 @@ def test_why_an_answer_failed_is_seen_at_the_foot_of_the_list(
         "(p) => p.getBoundingClientRect().bottom <= innerHeight", arg=said.element_handle(), timeout=2000
     )  # fmt: skip
     page.context.close()
+
+
+def test_a_folder_that_waits_is_asked_about_in_view_as_its_library_opens(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = browser.new_context(
+        viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, reduced_motion="reduce"
+    )  # fmt: skip
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    waits = [True]
+
+    def with_question(route: Any) -> None:
+        got = route.fetch()
+        body = got.json()
+        for root in body["roots"]:
+            root["asks"] = waits[0] and "1" in root["libraries"]
+        route.fulfill(response=got, body=json.dumps(body))
+
+    def answered(route: Any) -> None:
+        waits[0] = False
+        route.fulfill(content_type="application/json", body='{"ok": true}')
+
+    context.route("**/api/engine/quality-files", with_question)
+    context.route("**/api/engine/roots/*/connected", answered)
+    page = context.new_page()
+    page.goto(f"{watch_state.url}/?you=settings/files/library-1")
+    question = page.get_by_text("Is its disk connected?")
+    question.wait_for()
+    capture.settle(page)
+
+    yes = page.get_by_role("button", name="Yes, it is")
+    box = yes.bounding_box()
+    assert box["y"] + box["height"] < 844  # without scrolling
+
+    yes.tap()
+    question.wait_for(state="hidden")
