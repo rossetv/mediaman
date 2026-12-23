@@ -610,19 +610,24 @@ def test_after_a_day_away_a_limited_feed_is_read_on_until_it_meets_what_it_knew(
     assert world.jobs() == []
 
 
-def test_catching_up_early_in_a_day_leaves_the_feed_its_reads_for_the_rest_of_it(
-    world, small_pages, monkeypatch
+@pytest.mark.parametrize("hour", [12.5, 23])
+def test_after_a_day_away_a_limited_feed_reads_an_eighth_of_its_part_at_any_hour(
+    world, small_pages, monkeypatch, hour
 ):
     monkeypatch.setattr(rss, "MAX_PAGES", 10)
     feed = _Indexer(_old_post())
     loop, clock = _limited_loop(world, feed, 100)
     loop.poll()
-    clock[0] = NOW + timedelta(hours=13)  # an hour into the next day
+    # From 12:00, half an hour or so into the next day and late in it.
+    clock[0] = NOW + timedelta(hours=hour)
     feed.items = _filler(feed.id, rss.PAGE_SIZE * 20, at=clock[0])
+    feed.asked.clear()
 
     loop.poll()
 
-    assert len(feed.asked) <= 3
+    # A quarter of a hundred is the feed's: an eighth of that is three pages, and late in the
+    # day the even spread has room for more.
+    assert len(feed.asked) == (3 if hour < 13 else 10)
 
 
 class _RealClient(NewznabClient):

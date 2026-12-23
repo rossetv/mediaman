@@ -23,8 +23,8 @@ that part lasts a day, so the polls never use it up and leave the feed unread un
 each of them a query, rests it that many times as long, though never for more pages than an
 hour's part covers, so the rest is never over an hour (longer only where that part is under one
 query an hour) and a long one cannot bring a backlog that keeps it long. A read takes as many
-pages as the hour's part covers, or what the time since the last one has saved up, as far as the
-day's even spread has room.
+pages as the hour's part covers, or what the time since the last one has saved up: an eighth of
+the part at any hour, and more as far as the day's even spread has room.
 The thread is built with the loop and started only by ``start``.
 """
 
@@ -480,9 +480,10 @@ class RssLoop:
             part = feed_part(slot.daily_query_limit)
             day = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
             saved = (now - last) / timedelta(days=1) * part
-            # Not ahead of the day's even spread, or catching up stops the feed before midnight.
+            # Little ahead of the day's even spread, or catching up stops the feed before
+            # midnight.
             spare = (now - day) / timedelta(days=1) * part - fed_today(conn, slot, self._status)
-            most = max(most, min(MAX_PAGES, int(min(saved, spare))))
+            most = max(most, min(MAX_PAGES, int(min(saved, max(spare, part // 8)))))
         cursor = _load_cursor(conn, slot.id)
         # Posts shift down the feed while it is paged, so one can come twice.
         items: dict[str, NewznabItem] = {}
