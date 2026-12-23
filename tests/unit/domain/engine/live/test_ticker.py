@@ -282,6 +282,18 @@ def test_no_other_title_is_tried_while_a_download_is_on_its_way_that_will_tell(
     assert ticker.queue_due(conn, NOW) == 1
 
 
+def test_what_waited_its_turn_behind_its_titles_downloads_is_no_search_that_was_made(
+    conn, movies, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    for number in range(3):
+        _filed_or_not(conn, 960 + number, "downloading", "held")
+    for _ in range(8):
+        job = state.open_search_job(conn, "movie", movies[0], "backlog", NOW.isoformat())
+        state.finish_search_job(conn, job, search_state.IN_LINE, NOW.isoformat())
+    assert ticker.queue_due(conn, NOW + timedelta(hours=1)) == 1
+
+
 def test_a_tick_runs_at_most_its_cap_and_stops_when_nothing_waits_or_it_is_told_to(
     conn, movies, monkeypatch
 ):
