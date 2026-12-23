@@ -25,6 +25,10 @@
   var now = null; // the pane that is open
 
   function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  /* A reason without its "it is", as it reads in a list of them. */
+  function reason(text) {
+    return text.replace(/^it (is|contains|was) /, function (all, verb) { return verb === 'contains' ? 'contains ' : ''; });
+  }
   function picture(p) { return p === '2160p' ? '4K' : p; }
   function plural(n, one, many) { return n === 1 ? one : n + ' ' + many; }
   function button(className, content, onClick, attrs) {
@@ -93,7 +97,7 @@
       el('span', 'cp__what', what),
       el('span', 'cp__gb', c.size_bytes == null ? '' : D.gb(c.size_bytes)),
       el('span', 'cp__facts', facts(c)),
-      c.why_not.length ? el('span', 'cp__why', c.why_not.map(function (w) { return cap(w.text); }).join('. ')) : null,
+      c.why_not.length ? el('span', 'cp__why', c.why_not.map(function (w) { return cap(reason(w.text)); }).join('. ')) : null,
       c.ref ? el('span', 'cp__now', 'This is the one on its way') : null,
       name
     ], function () { toggle(pane, c.id); }, { 'aria-expanded': String(open), 'aria-controls': id, 'data-f': c.id });
@@ -146,7 +150,7 @@
     var rest = copies.filter(function (c) { return !c.fits && c.can_choose; });
     var top = reasons(rest)[0];
     if (copies.length > FEW && top) {
-      words += ' For ' + (top.count > rest.length / 2 ? 'most' : 'many') + ' of the others: ' + top.text + '.';
+      words += ' For ' + (top.count > rest.length / 2 ? 'most' : 'many') + ' of the others: ' + reason(top.text) + '.';
     }
     return words;
   }
@@ -187,7 +191,7 @@
     });
     var pills = [{ code: '', text: 'All' }].concat(counts).map(function (r) {
       var on = pane.why === r.code;
-      return button('fpill' + (on ? ' on' : ''), r.code ? cap(r.text) + ' ' + r.count : r.text, function (e) {
+      return button('fpill' + (on ? ' on' : ''), r.code ? cap(reason(r.text)) + ' ' + r.count : r.text, function (e) {
         var pressed = e.currentTarget;
         pane.why = r.code;
         Array.prototype.forEach.call(pressed.parentNode.children, function (other) {

@@ -17,7 +17,7 @@
 .cp-none .btn { margin-top: 14px; }
 
 .cp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
-.cp-pills { display: flex; flex: 1 1 10rem; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 24px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.cp-pills { display: flex; flex: 1 1 18rem; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 24px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
 .cp-pills .fpill { flex: none; min-height: 44px; font-variant-numeric: tabular-nums; }
 .cp-pills .fpill:focus-visible { outline-offset: -3px; }
 .cp-tools .cp-pic { flex: none; width: auto; max-width: 100%; min-height: 44px; padding-left: 16px; border-radius: var(--r-pill); }
@@ -32,7 +32,7 @@
 .cp__row > * { grid-column: 1 / -1; }
 .cp__row > .cp__what { grid-column: 1; font-size: calc(15rem / 17); line-height: 1.35; }
 .cp__what > b { font-weight: 700; }
-.cp__row > .cp__gb { grid-column: 2; font-size: calc(15rem / 17); line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; }
+.cp__row > .cp__gb { grid-column: 2; font-size: calc(15rem / 17); line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cp__facts, .cp__why, .cp__now { font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); }
 .cp__why { color: var(--g-warning-text); }
 .cp__now { color: var(--accent-text); }
@@ -63,15 +63,16 @@
 @media (max-width: 699.98px) {
   .cp__acts .btn { align-self: stretch; min-height: 44px; }
 }
-@container (min-width: 620px) {
-  .cp__row { grid-template-columns: 200px minmax(0, 1fr) 70px; align-items: baseline; }
+/* In rem, so that large text keeps the narrow layout for longer. */
+@container (min-width: 36.5rem) {
+  .cp__row { grid-template-columns: calc(200rem / 17) minmax(0, 1fr) calc(70rem / 17); align-items: baseline; }
   .cp__row > .cp__what { grid-column: 1; grid-row: 1; }
   .cp__row > .cp__facts { grid-column: 2; grid-row: 1; }
   .cp__row > .cp__gb { grid-column: 3; grid-row: 1; text-align: right; }
   .cp__row > :is(.cp__name, .cp__why, .cp__now) { grid-column: 2 / -1; }
-  .cp__more { padding-left: 226px; }
+  .cp__more { padding-left: calc(226rem / 17); }
   /* The filters stay at the top of the host's box, over its side padding. */
-  .cp-tools { position: sticky; top: 0; z-index: 2; margin-inline: -20px; padding: 8px 20px; background: var(--g-opaque); }
+  .cp-tools { position: sticky; top: -4px; z-index: 2; margin-inline: -20px; padding: 8px 20px; background: var(--g-opaque); }
   .cp__row, .cp__acts .btn { scroll-margin-top: 64px; }
 }
 @media (forced-colors: active) {
