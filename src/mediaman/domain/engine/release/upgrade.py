@@ -8,7 +8,7 @@ A wrong answer here loses or churns a good file, so the rules are narrow: a repl
 ever a strictly better quality below the cutoff, a higher revision (of the same quality once the
 cutoff is met), or at equal quality and revision a better language score while the file is below
 the cutoff or scores below zero, and only where the language also ranks better as releases are
-ranked (``Standing.sound``). And a file in the preferred language is never traded for one
+ranked (``Standing.heard``). And a file in the preferred language is never traded for one
 that is not, however good its picture; one that may be in it, never for one known not to be.
 Nor is any file traded for a copy whose language suits the home less.
 """
@@ -40,6 +40,13 @@ class Standing:
     language_open: bool = False
     #: ``QualityProfile.sound`` of its languages, as releases are ranked by: smaller is better.
     sound: int = 0
+    #: ``QualityProfile.is_third`` of them, which ranks releases of one ``sound``.
+    third: bool = False
+
+    @property
+    def heard(self) -> tuple[int, bool]:
+        """How its languages rank, smaller is better."""
+        return self.sound, self.third
 
 
 def gives_up_language(current: Standing, score: int) -> bool:
@@ -66,7 +73,7 @@ def is_upgrade(
     candidate_rank = profile.rank(candidate.quality)
     if current_rank is None or current.quality == q.UNKNOWN or candidate_rank is None:
         return False
-    if gives_up_language(current, candidate.score) or candidate.sound > current.sound:
+    if gives_up_language(current, candidate.score) or candidate.heard > current.heard:
         return False
     # With upgrades off the profile's minimum is the cutoff: a file below it still climbs to it.
     cutoff_rank = profile.cutoff_rank if profile.upgrades_allowed else profile.min_rank
@@ -82,7 +89,7 @@ def is_upgrade(
         current.sound == 2 and candidate.score == current.score == 0
     )
     # Language alone never gives up a file that may hold the preferred one.
-    if current.language_open or not gains or candidate.sound >= current.sound:
+    if current.language_open or not gains or candidate.heard >= current.heard:
         return False
     # At the cutoff only a file that scores below zero (the wrong language) is worth replacing.
     return below_cutoff or (profile.upgrades_allowed and current.score < 0)

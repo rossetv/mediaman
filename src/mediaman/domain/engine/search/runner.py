@@ -996,7 +996,10 @@ class SearchRunner:
         offered = ctx.merged.rank(candidate.quality)
         languages = list(candidate.languages)
         score = ctx.merged.language_score(languages, ctx.original_language)
-        sound = ctx.merged.sound(languages, ctx.original_language)
+        heard = (
+            ctx.merged.sound(languages, ctx.original_language),
+            ctx.merged.is_third(languages, ctx.original_language),
+        )
         kept = {}
         for slot, file in ctx.standings.items():
             there = None if file.quality == UNKNOWN else ctx.merged.rank(file.quality)
@@ -1006,7 +1009,7 @@ class SearchRunner:
                 or there is None
                 or offered < there
                 or gives_up_language(file, score)
-                or (offered == there and (candidate.revision < file.revision or sound > file.sound))
+                or (offered == there and (candidate.revision < file.revision or heard > file.heard))
             ):
                 kept[slot] = file
         if len(kept) == len(ctx.standings):

@@ -554,6 +554,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         revision=candidate.revision,
         score=ctx.merged.language_score(list(candidate.languages), ctx.original_language),
         sound=ctx.merged.sound(list(candidate.languages), ctx.original_language),
+        third=ctx.merged.is_third(list(candidate.languages), ctx.original_language),
         release_group=candidate.parsed.release_group,
     )
     only_alone = "" if chosen(candidate, ctx) else awkward(candidate, ctx)
@@ -581,7 +582,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
         sure = not _cannot_tell(candidate, ctx)
         # A poor copy in a better language is still worth more than the file.
-        barred = wrong_colours or (only_alone if offered.sound >= current.sound else "")
+        barred = wrong_colours or (only_alone if offered.heard >= current.heard else "")
         if better and not stopped and not own and not barred and sure:
             continue
         text = "it is no better than the file already there"

@@ -531,8 +531,9 @@ def test_another_copy_asked_for_is_had_even_where_only_a_poor_one_is_left(home, 
         ("ja", None, '["en"]', "", False),
         ("ja", None, "[]", "", False),
         ("en", None, '["de"]', "GERMAN.", True),
+        (None, "en", '["de"]', "GERMAN.", True),
     ],
-    ids=["english kept", "nothing stored", "german replaced"],
+    ids=["english kept", "nothing stored", "german replaced", "no original"],
 )
 def test_a_file_at_the_installed_cutoff_goes_for_its_language_only_where_that_is_foreign(
     home, original, asked, stored, file, sent

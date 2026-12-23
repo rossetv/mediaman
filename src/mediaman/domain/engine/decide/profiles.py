@@ -167,6 +167,7 @@ def file_standing(
         ),
         score=profile.language_score(languages, original_language),
         sound=profile.file_sound(languages, original_language),
+        third=profile.is_third(languages, original_language),
         release_group=file_row["release_group"],
         release_name=file_row["release_title"],
         language_open=profile.leaves_open(languages, original_language),
