@@ -55,6 +55,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadNoAnswerError,
     DownloadRefusedError,
 )
+from mediaman.domain.engine.config_store import download_kind
 from mediaman.domain.engine.decide.specs import chosen, in_doubt, unsure
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
@@ -480,7 +481,7 @@ class Grabber:
             grab_id,
             tracking_id,
             served.name,
-            target.categories[_kind(ctx)],
+            target.categories[download_kind(conn, _kind(ctx))],
             priority,
             self._clock(),
             fetched.nzb,
