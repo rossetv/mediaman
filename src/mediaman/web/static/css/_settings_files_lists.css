@@ -69,8 +69,7 @@
 
 /* A show whose files are partly another's: the one question, and the moves. */
 .setg-pg .setg-card.stxl-mix { padding: 0 16px; }
-.stxl-mix:focus { outline: 0; }
-.stxl-mix:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -3px; }
+.stxl-mix:focus-visible { outline-offset: -3px; }
 [data-mixed]:not(:empty) + [data-filelist]:not(:empty) { margin-top: 22px; }
 .stxl-count { margin: 0; padding: 0; list-style: none; }
 .stxl-count li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--hair); font-size: 15px; line-height: 1.35; }
