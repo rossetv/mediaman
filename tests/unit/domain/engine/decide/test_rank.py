@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from mediaman.domain.engine.decide import rank as rank_module
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, merge_twins, rank
@@ -99,7 +101,7 @@ def test_the_preferred_language_beats_a_better_indexer_and_dolby_vision_breaks_a
     assert _order([english, german], ctx) == [german.name, english.name]
 
     plain = _cand("Example.Show.S01E02.1080p.WEB-DL-GRP", priority=1)
-    dv = _cand("Example.Show.S01E02.1080p.DV.WEB-DL-GRP", priority=50)
+    dv = _cand("Example.Show.S01E02.1080p.DV.HDR.WEB-DL-GRP", priority=50)
     assert dv.dolby_vision
     assert _order([plain, dv]) == [dv.name, plain.name]
 
@@ -284,3 +286,96 @@ def test_releases_of_different_names_are_never_compared_for_twins(monkeypatch) -
 
     assert merge_twins(candidates) == candidates
     assert compared == []
+
+
+# --- Language -------------------------------------------------------------
+
+
+def _best_first(tags: list[str], original: str, size: str = "1080p", **rules) -> list[str]:
+    """The tags of *tags* in the order their copies are taken, the first given the best indexer."""
+    profile = PROFILE.merged(rules)
+    ctx = _ctx(profile=profile, merged=profile, original_language=original)
+    named = {f"Example.Show.S01E02.{t}{size}.WEB-DL-GRP": t for t in tags}
+    copies = [_cand(name, priority=i + 1, ctx=ctx) for i, name in enumerate(named)]
+    return [named[c.name] for c in rank(copies, ctx, now=NOW)]
+
+
+def test_the_original_beats_a_dub_where_no_language_is_named() -> None:
+    assert _best_first(["GERMAN.", ""], "en") == ["", "GERMAN."]
+
+
+def test_the_named_language_beats_the_original_however_good_the_picture() -> None:
+    profile = PROFILE.merged({"preferred_language": "en"})
+    ctx = _ctx(profile=profile, merged=profile, original_language="ja")
+    english = _cand("Example.Show.S01E02.ENGLISH.720p.WEB-DL-GRP", ctx=ctx)
+    japanese = _cand("Example.Show.S01E02.1080p.WEB-DL-GRP", ctx=ctx)
+    assert _order([japanese, english], ctx) == [english.name, japanese.name]
+
+
+@pytest.mark.parametrize("original", ["fr", "ja"])
+def test_with_both_asked_for_the_picture_decides_between_the_two(original) -> None:
+    own = {"fr": "FRENCH.", "ja": "JAPANESE."}[original]
+    profile = PROFILE.merged({"preferred_language": "en", "prefer_original_language": True})
+    ctx = _ctx(profile=profile, merged=profile, original_language=original)
+    for better, worse in ((own, "ENGLISH."), ("ENGLISH.", own)):
+        high = _cand(f"Example.Show.S01E02.{better}1080p.WEB-DL-GRP", priority=50, ctx=ctx)
+        low = _cand(f"Example.Show.S01E02.{worse}720p.WEB-DL-GRP", priority=1, ctx=ctx)
+        assert _order([low, high], ctx) == [high.name, low.name]
+
+
+@pytest.mark.parametrize("original", ["fr", "ja"])
+def test_with_both_asked_for_a_copy_holding_both_goes_first_then_english(original) -> None:
+    own = {"fr": "FRENCH.", "ja": "JAPANESE."}[original]
+    both = f"{own}ENGLISH."
+    order = _best_first(
+        ["", "ENGLISH.", both],
+        original,
+        preferred_language="en",
+        prefer_original_language=True,
+    )
+    assert order == [both, "ENGLISH.", ""]
+
+
+@pytest.mark.parametrize("rules", [{}, {"preferred_language": "en"}], ids=["none", "english"])
+def test_a_plain_copy_goes_before_a_multi_one(rules) -> None:
+    assert _best_first(["MULTi.", ""], "en", **rules) == ["", "MULTi."]
+
+
+def test_dolby_vision_breaks_no_tie_where_it_is_not_allowed() -> None:
+    profile = PROFILE.merged({"dolby_vision_allowed": False})
+    ctx = _ctx(profile=profile, merged=profile)
+    plain = _cand("Example.Show.S01E02.1080p.WEB-DL-GRP", priority=1, ctx=ctx)
+    dv = _cand("Example.Show.S01E02.1080p.DV.WEB-DL-GRP", priority=50, ctx=ctx)
+    assert _order([dv, plain], ctx) == [plain.name, dv.name]
+
+
+@pytest.mark.parametrize(
+    ("poor", "size"),
+    [("THIN", 250 * MB), ("VOSTFR", 2000 * MB)],
+    ids=["thin", "french subtitles"],
+)
+def test_a_poor_copy_goes_after_a_plain_one_of_a_lower_quality(poor, size) -> None:
+    ctx = _ctx(runtime_minutes=40)
+    plain = _cand("Example.Show.S01E02.720p.WEB-DL-GRP", size=1000 * MB, ctx=ctx)
+    other = _cand(f"Example.Show.S01E02.{poor}.1080p.WEB-DL-GRP", size=size, ctx=ctx)
+    assert _order([other, plain], ctx) == [plain.name, other.name]
+
+
+@pytest.mark.parametrize(
+    ("tags", "before_plain"),
+    [("DV.HDR.WEB-DL", True), ("DV.BluRay", True), ("DV.WEB-DL", False)],
+    ids=["with hdr", "on a disc", "alone on the web"],
+)
+def test_dolby_vision_goes_first_only_with_a_picture_behind_it(tags, before_plain) -> None:
+    plain = "BluRay" if "BluRay" in tags else "WEB-DL"
+    dv = _cand(f"Example.Show.S01E02.1080p.{tags}-GRP", priority=50)
+    # The better indexer would put the plain copy first where the picture did not tell.
+    other = _cand(f"Example.Show.S01E02.1080p.{plain}-GRP", priority=1 if before_plain else 99)
+    assert (_order([other, dv])[0] == dv.name) is before_plain
+
+
+def test_a_raw_anime_copy_goes_after_a_subtitled_one_of_a_lower_quality() -> None:
+    ctx = _ctx(series_type="anime", episodes=(Episode(102, 1, 2, absolute=2),))
+    raw = _cand("[Someone-Raws] Example Show - 02 [1080p][WEB-DL]", ctx=ctx)
+    subbed = _cand("[Someone] Example Show - 02 [720p][WEB-DL]", ctx=ctx)
+    assert _order([raw, subbed], ctx) == [subbed.name, raw.name]

@@ -171,19 +171,19 @@ def test_a_dub_the_title_or_its_rules_want_is_taken(duel, wants):
 def test_english_is_foreign_to_no_show_whose_rules_name_no_language(duel):
     duel.conn.execute("UPDATE engine_series SET original_language = 'ja'")
     duel.conn.commit()
-    assert duel.search(_name(1, said="ENGLISH")) != []
+    assert duel.search(_name(1, said="ENGLISH")) == []
     assert duel.search(_name(1, said="DANISH")) == []
     duel.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'de'")
     duel.conn.commit()
     assert duel.search(_name(1, said="ENGLISH")) == []
 
 
-def test_a_dub_of_a_show_with_a_name_of_its_own_is_taken_as_ever(duel):
+def test_a_dub_of_a_show_with_a_name_of_its_own_is_refused_too(duel):
     alone, _ = duel.show("Quiet Garden", 913, 2015, 45, ("One",), "2015-02-21")
     duel.conn.execute("UPDATE engine_series SET original_language = 'en'")
     duel.conn.commit()
     duel.unit, duel.tags = Unit("tv", alone, 1), {}
-    assert duel.search("Quiet.Garden.S01E01.DANISH.1080p.WEB-DL.H.264-GRP") != []
+    assert duel.search("Quiet.Garden.S01E01.DANISH.1080p.WEB-DL.H.264-GRP") == []
 
 
 def test_the_word_of_a_language_in_an_episodes_title_makes_no_dub_of_it(duel):
