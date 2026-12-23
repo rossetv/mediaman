@@ -15,6 +15,7 @@ from mediaman.domain.engine.clients.nzbget_setup import (
     SetupNotDone,
     incoming_dest,
     known_names,
+    make_incoming,
     pause_again,
     set_right,
 )
@@ -198,7 +199,8 @@ class StandInNzbget:
             self.status["DownloadPaused"] = False
             return self._reply(b"true")
         if method == "testdiskspeed":
-            self.tested.append(json.loads(body)["params"][0])
+            path = re.search(rb'"params": *\[ *"((?:\\.|[^"\\])*)"', body)[1]
+            self.tested.append(_decode(path).decode(errors="replace"))
             why = self.why_not(self.tested[-1])
             if not why:
                 return self._reply(b'{"SizeMB": 9, "DurationMS": 1000}')
@@ -1089,13 +1091,6 @@ def client_id(database):
             [(f"/dat/films/{DEEP}", f"/media/films/{DEEP}"), ("/data/films", "/media/films")],
             "/data/tv",
         ),
-        (
-            [
-                ("/dat/tv/.mediaman-incoming", "/media/tv/.mediaman-incoming"),
-                ("/data/tv", "/media/tv"),
-            ],
-            "/data/tv",
-        ),
         ([("/data/tv", "/old/tv"), ("/data/tv", "/media/tv")], "/data/tv"),
     ],
 )
@@ -1110,6 +1105,31 @@ def test_a_category_folder_is_named_as_nzbget_sees_it_or_not_at_all(
 
     dest = incoming_dest("/media/tv", "mm-tv", names)
     assert dest == (None if named is None else f"{named}/.mediaman-incoming/mm-tv")
+
+
+def test_two_incoming_folders_in_one_library_each_keep_their_name(database, client_id):
+    for name in ("mm-tv", "mm-anime"):
+        config_store.add_path_mapping(
+            database, client_id, f"/dl/{name}", f"/media/tv/.mediaman-incoming/{name}"
+        )
+
+    mapper = PathMapper(known_names(database, client_id).pairs)
+
+    for name in ("mm-tv", "mm-anime"):
+        assert mapper.map(f"/dl/{name}/x") == f"/media/tv/.mediaman-incoming/{name}/x"
+
+
+def test_a_folder_that_cannot_have_the_group_above_it_is_left_for_nzbget_to_make(
+    database, tmp_path, monkeypatch
+):
+    def refuse(*_args):
+        raise PermissionError
+
+    monkeypatch.setattr(nzbget_setup.os, "chown", refuse)
+
+    assert make_incoming(database, f"{tmp_path}/.mediaman-incoming/mm-tv") == (True, False)
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_wider_name_told_later_leaves_a_narrower_one_as_it_is(database, client_id):

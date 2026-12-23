@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 from dataclasses import replace
@@ -436,7 +437,7 @@ def test_an_nzbget_without_our_folder_is_not_given_it_and_a_person_is_asked_its_
     for _ in range(3):
         _look()
 
-    assert len(nzbget.tested) == 1  # one question for both
+    assert len(nzbget.tested) == 2  # and one question for both
     assert b"mm-" not in nzbget.file and b"RenameAfterUnpack=no\n" in nzbget.file
     [told] = nzbget_right.told([MISSING], "on")
     assert (told.level, told.what, told.path) == ("stop", "nzbget_blind", f"{tmp_path}/films")
@@ -472,6 +473,64 @@ def test_nzbget_tests_no_disk_that_is_nearly_full_nor_while_it_is_busy(conn, nzb
 
     assert nzbget.tested == []
     assert b"mm-tv" in nzbget.file
+
+
+def test_a_library_with_an_accent_in_its_name_is_found_by_nzbget(conn, nzbget, tmp_path):
+    (tmp_path / "Séries").mkdir()
+    conn.execute("UPDATE engine_root_folders SET path = ?", (f"{tmp_path}/Séries",))
+    conn.commit()
+    nzbget.why_not = lambda folder: "" if os.path.isdir(folder) else NOT_THERE
+
+    _look()
+
+    assert nzbget_right.holds() is None
+    assert f"DestDir={tmp_path}/Séries/.mediaman-incoming/mm-tv\n".encode() in nzbget.file
+
+
+def test_a_category_added_by_hand_and_not_loaded_needs_the_restart_alone(conn, nzbget):
+    nzbget.file = CONFIG + b"\nCategory2.Name=mm-tv\nCategory2.DestDir=/srv/tv\n"
+    nzbget.why_not = lambda _folder: NOT_THERE
+
+    _look()
+
+    assert (nzbget.tested, _changes(nzbget)) == ([], ["reload"])
+    assert nzbget_right.holds() is None
+
+
+def test_a_disk_silent_while_the_folder_is_made_ends_the_look(conn, nzbget, monkeypatch):
+    with monkeypatch.context() as silent:
+        silent.setattr(nzbget_setup, "make_incoming", lambda *_args: (None, False))
+        _look()
+    assert (nzbget.tested, _changes(nzbget)) == ([], [])
+
+    _look()
+
+    assert _changes(nzbget) == ["saveconfig", "reload"]
+
+
+@pytest.mark.parametrize("why", [NOT_THERE, "Permission denied"])
+def test_a_folder_nzbget_cannot_use_is_asked_about_again_ever_more_seldom(conn, nzbget, clock, why):
+    nzbget.why_not = lambda _folder: why
+    for _ in range(100):
+        _look()
+        clock.sleep(5)
+    assert len(nzbget.tested) == 5
+
+    nzbget.why_not = lambda _folder: ""
+    clock.sleep(500)
+    _look()
+
+    assert b"mm-tv" in nzbget.file
+
+
+def test_a_library_nzbget_does_not_see_stops_no_other(conn, nzbget, tmp_path):
+    _library(conn, tmp_path, "movie", "films")
+    nzbget.why_not = lambda folder: NOT_THERE if "/films/" in folder else ""
+
+    _look()
+
+    assert b"mm-tv" in nzbget.file and b"mm-movies" not in nzbget.file
+    assert (_stood(), nzbget_right.holds()) == ("nzbget_blind", None)
 
 
 def test_a_home_that_downloads_is_not_held_by_a_folder_nzbget_does_not_have(conn, nzbget, tmp_path):

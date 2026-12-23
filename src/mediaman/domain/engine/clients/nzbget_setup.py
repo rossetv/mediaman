@@ -147,31 +147,35 @@ class Names(NamedTuple):
 
 
 def known_names(conn: sqlite3.Connection, client_id: int) -> Names:
-    """What a person told, the newest first and in the place of any older word on the same folder,
-    and what follows from it for a library in the very folder a told one is in. Worked out at each
-    read, so that a name corrected or taken back leaves nothing behind."""
+    """What a person told, the newest first and in the place of any older word on the very same
+    path, and what follows from it for a library in the very folder a told one is in. Worked out at
+    each read, so that a name corrected or taken back leaves nothing behind."""
     told: list[tuple[str, str]] = []
-    libraries: dict[str, str] = {}
+    libraries: list[tuple[str, str]] = []
     for m in reversed(config_store.list_path_mappings(conn, client_id)):
         theirs, ours = m["remote_prefix"].rstrip("/"), m["local_prefix"].rstrip("/")
-        # Told of the incoming folder in a library, it is as good as told of the library.
-        library, incoming, rest = ours.partition(f"/{INCOMING}")
-        named = theirs.removesuffix(incoming + rest)
-        if library in libraries or named in libraries.values():
+        if any(theirs == t or ours == o for t, o in told):
             continue
         told.append((theirs, ours))
-        libraries[library] = named
+        # Told of the incoming folder in a library, it is as good as told of the library.
+        library, incoming, rest = ours.partition(f"/{INCOMING}")
+        if theirs.endswith(incoming + rest):
+            libraries.append((library, theirs.removesuffix(incoming + rest)))
     if not told:
         return Names([])
     roots = [root["path"].rstrip("/") for root in list_root_folders(conn)]
     folders = [folder for folder in roots if not _covered(folder, told)]
     # Without the links in them, which could lead to another disk.
-    real = _real.read_all([*folders, *libraries], os.path.realpath) if folders else {}
+    real = (
+        _real.read_all([*folders, *(library for library, _ in libraries)], os.path.realpath)
+        if folders
+        else {}
+    )
     mapper = PathMapper(told)
     follows = []
     for folder in folders:
         at = real[folder]
-        for library, named in libraries.items():
+        for library, named in libraries:
             above, _, called = named.rpartition("/")
             beside = real[library]
             if at is None or beside is None or not above or called != os.path.basename(library):
@@ -230,8 +234,12 @@ def make_incoming(conn: sqlite3.Connection, path: str) -> tuple[bool | None, boo
         for folder in missing:
             folder.mkdir(exist_ok=True)
             parent = folder.parent.stat()
-            with contextlib.suppress(OSError):
+            try:
                 os.chown(folder, -1, parent.st_gid)
+            except OSError:
+                # NZBGet, of the other group, could not write there: it may make its own.
+                folder.rmdir()
+                return True, False
             # After the group: a change of group drops the setgid bit. NZBGet often runs as
             # another user, and mediaman keeps its own access.
             with contextlib.suppress(OSError):
@@ -247,7 +255,7 @@ def sees(client: NzbgetClient, folder: str) -> Literal["yes", "no", "shut", "unk
     is asked only while nothing is under way, else SetupNotDone is raised."""
     _check_idle(client)
     try:
-        client.call("testdiskspeed", [folder, 0, 1, 1])
+        client.call("testdiskspeed", body=_body("testdiskspeed", [folder, 0, 1, 1]))
     except DownloadClientError as exc:
         if "No such file or directory" in str(exc):
             return "no"
@@ -542,13 +550,16 @@ def _new_lines(options: list[Option], wanted: Mapping[str, str]) -> list[Option]
     return lines
 
 
+def _body(method: str, params: list[object]) -> bytes:
+    """A call as UTF-8: NZBGet keeps one byte of a "\\u00e9"."""
+    return json.dumps({"method": method, "params": params}, ensure_ascii=False).encode()
+
+
 def _save(client: NzbgetClient, options: list[Option]) -> None:
     """Raises DownloadClientError unless NZBGet says it wrote the file."""
     entries = [{"Name": name, "Value": value} for name, value in options]
-    # NZBGet keeps one byte of a "\u00e9", so text goes as UTF-8, and it reads the two
-    # fields of an entry by position: Name, then Value.
-    body = json.dumps({"method": "saveconfig", "params": [entries]}, ensure_ascii=False)
-    if client.call("saveconfig", body=body.encode()) is not True:
+    # It reads the two fields of an entry by position: Name, then Value.
+    if client.call("saveconfig", body=_body("saveconfig", [entries])) is not True:
         raise DownloadRefusedError("NZBGet did not run saveconfig")
 
 

@@ -14,6 +14,7 @@ needed, as what comes could not be filed (``holds``). Each look works that out f
 from __future__ import annotations
 
 import logging
+import math
 import shutil
 import sqlite3
 import threading
@@ -92,8 +93,8 @@ _stand: _Stand | None = None
 _wait: tuple[float, float] = (0.0, 0.0)
 #: What NZBGet lacked when it was last restarted for it, and how often that has not helped.
 _vain: tuple[object, int] = (None, 0)
-#: What NZBGet said of each folder it was to be given, asked once for each.
-_seen: dict[str, str] = {}
+#: What NZBGet said of each folder it was to be given, until when that counts, and the pause.
+_seen: dict[str, tuple[str, float, float]] = {}
 #: The room a disk needs for NZBGet's test of it, which writes as much as it can in a second.
 _ROOM_FOR_TEST = 5 * 1024**3
 #: What was last done, and when.
@@ -190,14 +191,22 @@ def _asks(
     conn: sqlite3.Connection, client: NzbgetClient, folder: str, category: str, named: str
 ) -> str:
     """What NZBGet says of the folder of *category* in the library *folder*, which it calls
-    *named*. "unknown" where it is not asked: mediaman has to make the folder first, and the disk
-    needs room for the test."""
-    if named not in _seen:
-        here = nzbget_setup.incoming_dest(folder, category, []) or ""
-        made = nzbget_setup.make_incoming(conn, here)[1]
-        room = made and shutil.disk_usage(here).free > _ROOM_FOR_TEST
-        _seen[named] = nzbget_setup.sees(client, named) if room else "unknown"
-    return _seen[named]
+    *named*; "" when the disk does not answer. "unknown" where it is not asked: mediaman has to
+    make the folder first, and the disk needs room for the test. What it cannot use it is asked
+    again ever more seldom."""
+    now = time.monotonic()
+    said, until, pause = _seen.get(named, ("", 0.0, 0.0))
+    if said and now < until:
+        return said
+    here = nzbget_setup.incoming_dest(folder, category, []) or ""
+    there, made = nzbget_setup.make_incoming(conn, here)
+    if there is None:
+        return ""
+    room = made and shutil.disk_usage(here).free > _ROOM_FOR_TEST
+    said = nzbget_setup.sees(client, named) if room else "unknown"
+    pause = min(max(pause * 2, _AGAIN_S), _LONGEST_S)
+    _seen[named] = (said, now + pause if said in ("no", "shut") else math.inf, pause)
+    return said
 
 
 def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
@@ -276,9 +285,11 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
         )
     blind = None
     try:
-        for name in [n for n in todo if n in (*runs.missing, *runs.moved)]:
+        for name in [n for n in todo if n in (*file.missing, *file.moved)]:
             folder = folders[name.lower()][1]
-            answer = "no" if blind else _asks(conn, client, folder, name, todo[name])
+            answer = _asks(conn, client, folder, name, todo[name])
+            if not answer:
+                return False
             if answer == "no":
                 blind = blind or folder
                 left = (_BLIND, f"NZBGet does not see {blind} under that name.")
