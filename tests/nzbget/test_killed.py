@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from tests.nzbget.rig import Rig
+from tests.nzbget.rig import Rig, wait_until
 from tests.nzbget.usenet import Post, larger, video
 
 pytestmark = pytest.mark.nzbget
@@ -42,11 +44,10 @@ def _is_whole(rig: Rig, library: Path, title: str, name: str, film: bytes) -> No
     """The title is in, once, by the disk, the database, NZBGet and the page."""
     rig.shows(title, "ready", 90)
     rig.nothing_left(name)
-    assert list(rig.library(library).items()) and [
-        v for at, v in rig.library(library).items() if at.startswith(title)
-    ] == [film]
-    assert len(_files_of(library, title)) == 1
-    assert rig.app.recorded(title)
+    held = [v for at, v in rig.library(library).items() if at.startswith(title)]
+    assert held == [film]
+    [(path, size)] = _files_of(library, title).items()
+    assert rig.app.recorded(title) == [(os.path.basename(path), size)]
     assert rig.usenet.fetched[name] == 1
 
 
@@ -107,3 +108,68 @@ def test_killed_before_the_job_is_cleared_from_nzbget(rig: Rig):
     rig.app.start()
 
     _is_whole(rig, rig.films, "Amber Turnip", name, video(90, "gold"))
+
+
+def _with_a_first_copy(rig: Rig, tmdb_id: int, title: str) -> tuple[Path, str]:
+    """A film that is in, and a better copy of it for the indexer to post; where its file is."""
+    ids = rig.usenet.film(tmdb_id, title, 2012, 90)
+    stem = title.replace(" ", ".")
+    first, better = f"{stem}.2012.720p.WEB-DL.x264-MADEUP", f"{stem}.2012.1080p.BluRay.x264-MADEUP"
+    rig.usenet.post(Post(first, ids, {f"{first}.mkv": video(90, "gray")}))
+    rig.get_film(tmdb_id, title)
+    rig.shows(title, "ready")
+    rig.nothing_left(first)
+    [path] = _files_of(rig.films, title)
+    return Path(path), better
+
+
+def _post_better(rig: Rig, tmdb_id: int, name: str) -> None:
+    ids = {"imdbid": f"tt{tmdb_id:07d}"}
+    rig.usenet.post(Post(name, ids, {f"{name}.mkv": _better()}, posted=datetime.now(UTC)))
+
+
+def _better() -> bytes:
+    return larger(video(90, "white"), 5000)
+
+
+def _is_replaced(rig: Rig, title: str, name: str) -> None:
+    wait_until(
+        "the better copy alone",
+        lambda: list(_files_of(rig.films, title).values()) == [len(_better())],
+        90,
+    )
+    _is_whole(rig, rig.films, title, name, _better())
+
+
+@pytest.mark.parametrize("nth", [1, 2])
+def test_killed_as_a_better_copy_takes_the_name_of_the_first(rig: Rig, nth: int):
+    """Killed at the *nth* rename of or to the film's own name, just before it is done."""
+    title = f"Woolly Kettle {nth}"
+    path, better = _with_a_first_copy(rig, 123 + nth, title)
+    renames = "rename,renameat,renameat2,link,linkat"
+    rig.app.stop()
+    rig.app.start(
+        under=["strace", "-f", "--seccomp-bpf", "-qq", "-o", "/dev/null", "-P", str(path), "-e", f"trace={renames}",
+               "-e", f"inject={renames}:signal=KILL:when={nth}"],
+    )  # fmt: skip
+    _post_better(rig, 123 + nth, better)
+    try:
+        rig.app.process.wait(60)
+    except subprocess.TimeoutExpired:
+        assert nth > 1, "the better copy took the name with no rename"
+        pytest.skip("it takes the name in one step")
+    print("left when killed:", _files_of(rig.films, title))
+    rig.app.start()
+
+    _is_replaced(rig, title, better)
+
+
+def test_killed_after_a_better_copy_took_the_name_of_the_first(rig: Rig):
+    path, better = _with_a_first_copy(rig, 126, "Linen Compass")
+    _post_better(rig, 126, better)
+
+    _kill_once(rig, lambda: path.exists() and path.stat().st_size == len(_better()))
+    print("recorded when killed:", rig.app.recorded("Linen Compass"))
+    rig.app.start()
+
+    _is_replaced(rig, "Linen Compass", better)

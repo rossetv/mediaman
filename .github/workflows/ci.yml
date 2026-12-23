@@ -262,7 +262,7 @@ jobs:
           pip install -e ".[dev]"
           sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo timeout 180 apt-get update
-          sudo timeout 240 apt-get install -y --no-install-recommends ffmpeg p7zip-full par2
+          sudo timeout 240 apt-get install -y --no-install-recommends ffmpeg p7zip-full par2 strace
 
       - name: Run tests
         run: pytest tests/nzbget -m nzbget -v --durations=10

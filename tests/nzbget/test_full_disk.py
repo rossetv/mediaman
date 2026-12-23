@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import shutil
-from collections.abc import Iterator
-from contextlib import contextmanager
-
 import pytest
 
 from tests.nzbget.rig import Rig, wait_until
@@ -15,23 +10,11 @@ from tests.nzbget.usenet import Post, packed, video
 pytestmark = pytest.mark.nzbget
 
 
-@contextmanager
-def full(rig: Rig) -> Iterator[None]:
-    """The films' disk with nothing free but a few pages."""
-    ballast = rig.films / "ballast"
-    with ballast.open("wb") as file:
-        os.posix_fallocate(file.fileno(), 0, shutil.disk_usage(rig.films).free - 16384)
-    try:
-        yield
-    finally:
-        ballast.unlink(missing_ok=True)
-
-
 def test_a_film_asked_for_with_the_disk_full_comes_once_there_is_room(rig: Rig):
     ids = rig.usenet.film(131, "Silent Button", 2011, 90)
     name = "Silent.Button.2011.1080p.BluRay.x264-MADEUP"
     rig.usenet.post(Post(name, ids, {f"{name}.mkv": video(90, "lime")}))
-    with full(rig):
+    with rig.full(rig.films):
         rig.get_film(131, "Silent Button")
         rig.shows("Silent Button", "waiting_for_space")
 
@@ -48,7 +31,7 @@ def test_a_film_whose_disk_fills_as_it_is_unpacked_goes_on_once_there_is_room(ri
     rig.nzbget.hold.touch()
     rig.get_film(132, "Hollow Spoon")
     wait_until("it to unpack", lambda: (rig.nzbget.queue(name) or {}).get("Status") == "UNPACKING")
-    with full(rig):
+    with rig.full(rig.films):
         rig.nzbget.hold.unlink()
         wait_until("NZBGet to be done", lambda: rig.nzbget.history(name))
         rig.shows("Hollow Spoon", "waiting_for_space")

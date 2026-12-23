@@ -93,3 +93,22 @@ def test_a_download_with_missing_articles_fails_and_the_next_release_is_fetched(
     wait_until("the good copy", lambda: in_library(rig, video(90, "olive")), 90)
     rig.nothing_left(bad)
     assert rig.usenet.fetched == rig.usenet.fetched | {bad: 1, good: 1}
+
+
+def test_a_download_nzbget_was_stopped_in_the_middle_of_unpacking_is_not_fetched_again(rig: Rig):
+    ids = rig.usenet.film(105, "Rusty Almanac", 2015, 90)
+    name = "Rusty.Almanac.2015.1080p.BluRay.x264-MADEUP"
+    film = video(90, "beige")
+    rig.usenet.post(Post(name, ids, {f"{name}.7z": packed({f"{name}.mkv": film})}))
+    rig.nzbget.hold.touch()
+    rig.get_film(105, "Rusty Almanac")
+    wait_until("it to unpack", lambda: (rig.nzbget.queue(name) or {}).get("Status") == "UNPACKING")
+
+    rig.nzbget.stop()
+    rig.nzbget.hold.unlink()
+    rig.nzbget.start()
+
+    rig.shows("Rusty Almanac", "ready")
+    assert in_library(rig, film)
+    rig.nothing_left(name)
+    assert rig.usenet.fetched[name] == 1

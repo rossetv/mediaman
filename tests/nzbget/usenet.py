@@ -59,6 +59,17 @@ def packed(files: dict[str, bytes]) -> bytes:
         return Path(folder, "release.7z").read_bytes()
 
 
+def with_repair_files(name: str, content: bytes) -> dict[str, bytes]:
+    """The file and its par2 files, of which NZBGet fetches the larger ones only at need."""
+    with tempfile.TemporaryDirectory() as folder:
+        Path(folder, name).write_bytes(content)
+        subprocess.run(
+            ["par2", "create", "-q", "-q", "-r30", "-n3", "-s20000", f"{name}.par2", name],
+            cwd=folder, check=True, stdout=subprocess.DEVNULL,
+        )  # fmt: skip
+        return {p.name: p.read_bytes() for p in sorted(Path(folder).iterdir())}
+
+
 @dataclass
 class Post:
     """One release on the news server and at the indexer."""
@@ -153,7 +164,7 @@ def _parts(content: bytes) -> int:
     return -(-len(content) // ARTICLE_BYTES)
 
 
-def _nzb(number: int, post: Post) -> bytes:
+def nzb(number: int, post: Post) -> bytes:
     files = "".join(
         f'<file poster="nobody" date="{int(post.posted.timestamp())}" subject='
         + quoteattr(f'[{f}/{len(post.files)}] - "{name}" yEnc (1/{_parts(content)})')
@@ -249,7 +260,7 @@ class _Web(BaseHTTPRequestHandler):
                 self._send(200, b'<error code="300" description="No such item"/>')
                 return
             usenet.fetched[usenet.posts[number].name] += 1
-            self._send(200, _nzb(number, usenet.posts[number]))
+            self._send(200, nzb(number, usenet.posts[number]))
         else:
             self._send(200, _feed(usenet, query))
 
@@ -271,13 +282,14 @@ _CAPS = b"""<caps><searching><search available="yes" supportedParams="q"/>
 
 
 def _feed(usenet: Usenet, query: dict[str, str]) -> bytes:
-    """What was posted for the ids of *query*, or, asked for nothing, all of it."""
+    """What was posted for the ids or with the words of *query*, or, asked for nothing, all of it."""
     items = []
     asked = {k: query[k].removeprefix("tt").lstrip("0") for k in ("imdbid", "tvdbid") if k in query}
     for number, post in sorted(usenet.posts.items(), reverse=True):
         own = {k: v.removeprefix("tt").lstrip("0") for k, v in post.ids.items()}
         by_season = "season" in query and post.ids.get("season", query["season"]) != query["season"]
-        if number < 0 or "q" in query or not asked.items() <= own.items() or by_season:
+        words = set(query.get("q", "").lower().split()) <= set(post.name.lower().split("."))
+        if number < 0 or not words or not asked.items() <= own.items() or by_season:
             continue
         category = 5040 if "tvdbid" in post.ids else 2040
         attrs = {"category": category, "size": post.bytes(), **post.ids}

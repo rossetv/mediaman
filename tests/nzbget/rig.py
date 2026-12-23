@@ -12,12 +12,13 @@ import http.client
 import json
 import os
 import secrets
+import shutil
 import socket
 import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -165,6 +166,15 @@ class Nzbget:
     def go_on(self) -> None:
         _docker("unpause", self.name)
 
+    def configure(self, **options: str) -> None:
+        """Start it over with these settings."""
+        self.stop()
+        file = self.config / "nzbget.conf"
+        kept = [n for n in file.read_text().splitlines() if n.partition("=")[0] not in options]
+        lines = [*kept, *(f"{name}={value}" for name, value in options.items())]
+        file.write_text("\n".join(lines) + "\n")
+        self.start()
+
     def close(self) -> None:
         print(_docker("logs", "--tail", "40", self.name, check=False))
         _docker("rm", "-f", self.name, check=False)
@@ -224,10 +234,11 @@ class Mediaman:
         conn.close()
         return session
 
-    def start(self, *how: str) -> None:
+    def start(self, *how: str, under: Sequence[str] = ()) -> None:
+        """Start it, *under* another command where given."""
         with self.log.open("ab") as log:
             self.process = subprocess.Popen(
-                [sys.executable, "-m", "tests.nzbget.app", self.usenet.url, *how],
+                [*under, sys.executable, "-m", "tests.nzbget.app", self.usenet.url, *how],
                 env=self.environment, stdout=log, stderr=log,
             )  # fmt: skip
 
@@ -248,18 +259,17 @@ class Mediaman:
         self.process.kill()
         self.process.wait(30)
 
-    def recorded(self, title: str) -> bool:
-        """Whether the database has a file of the film or of an episode of the show."""
+    def recorded(self, title: str) -> list[tuple[str, int]]:
+        """The name and size of each file the database has of the film or show."""
         with contextlib.closing(sqlite3.connect(self.data / "mediaman.db", timeout=30)) as conn:
-            return bool(
-                conn.execute(
-                    "SELECT (SELECT COUNT(*) FROM engine_movie_files f JOIN engine_movies t"
-                    " ON t.id = f.movie_id WHERE t.title = :title)"
-                    " + (SELECT COUNT(*) FROM engine_episode_files f JOIN engine_series t"
-                    " ON t.id = f.series_id WHERE t.title = :title)",
-                    {"title": title},
-                ).fetchone()[0]
-            )
+            rows = conn.execute(
+                "SELECT f.relative_path, f.size_bytes FROM engine_movie_files f"
+                " JOIN engine_movies t ON t.id = f.movie_id WHERE t.title = :title"
+                " UNION ALL SELECT f.relative_path, f.size_bytes FROM engine_episode_files f"
+                " JOIN engine_series t ON t.id = f.series_id WHERE t.title = :title",
+                {"title": title},
+            ).fetchall()
+        return [(path.rpartition("/")[2], size) for path, size in rows]
 
     def get(self, path: str) -> tuple[int, dict[str, Any]]:
         return self._ask("GET", path, None)
@@ -284,9 +294,10 @@ class Rig:
         self.films, self.tv = folder / "films", folder / "tv"
         for made in (self.films, self.tv, folder / "downloads"):
             made.mkdir()
-        # The films have a small disk of their own, which a test can fill. The shows' downloads
-        # have another, so that a show is copied into its library and a film only renamed.
-        self.disks = [self.films, self.tv / ".mediaman-incoming"]
+        # The films and what NZBGet still fetches each have a small disk of their own, which a test
+        # can fill. The shows' downloads have another, so that a show is copied into its library
+        # and a film only renamed.
+        self.disks = [self.films, folder / "downloads", self.tv / ".mediaman-incoming"]
         for disk in self.disks:
             disk.mkdir(exist_ok=True)
             options = f"size={DISK_BYTES},uid={os.getuid()},gid={os.getgid()},mode=755"
@@ -373,6 +384,17 @@ class Rig:
             raise AssertionError(f"{exc}; it stands at {last[0]}") from None
 
     # --- what is on disk ---
+
+    @contextlib.contextmanager
+    def full(self, disk: Path) -> Iterator[None]:
+        """That disk with nothing free but a few pages."""
+        ballast = disk / "ballast"
+        with ballast.open("wb") as file:
+            os.posix_fallocate(file.fileno(), 0, shutil.disk_usage(disk).free - 16384)
+        try:
+            yield
+        finally:
+            ballast.unlink(missing_ok=True)
 
     def library(self, folder: Path) -> dict[str, bytes]:
         """Each video in a library, the downloads in it left out, by its path there."""

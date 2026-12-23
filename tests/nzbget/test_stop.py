@@ -65,3 +65,34 @@ def test_another_copy_of_a_film_takes_its_place_and_the_first_does_not_come_back
     assert held() == [other]
     assert [rig.usenet.fetched[name] for name in names] == [1, 1]
     rig.nothing_left(names[1])
+
+
+@pytest.mark.xfail(reason="the first copy comes back once the second is refused", strict=True)
+def test_two_copies_refused_one_after_the_other_never_come_back(rig: Rig):
+    ids = rig.usenet.film(114, "Cedar Whistle", 2013, 90)
+    copies = {}
+    for source, colour in (("BluRay", "khaki"), ("WEB-DL", "plum"), ("WEBRip", "coral")):
+        name = f"Cedar.Whistle.2013.1080p.{source}.x264-MADEUP"
+        copies[name] = video(90, colour)
+        rig.usenet.post(Post(name, ids, {f"{name}.mkv": copies[name]}))
+    rig.get_film(114, "Cedar Whistle")
+    rig.shows("Cedar Whistle", "ready")
+    seen = []
+    for _ in range(3):
+        [now] = [v for at, v in rig.library(rig.films).items() if at.startswith("Cedar Whistle")]
+        assert now not in seen
+        seen.append(now)
+        if len(seen) == 3:
+            break
+        rig.ok(rig.app.post("/api/watch/another-copy/114"))
+
+        def replaced(old: bytes = now) -> bool:
+            held = [v for at, v in rig.library(rig.films).items() if at.startswith("Cedar Whistle")]
+            return len(held) == 1 and held != [old]
+
+        wait_until("another copy", replaced)
+        wait_until(
+            "the swap to end",
+            lambda: rig.app.get("/api/watch/another-copy/114")[1].get("step") == "done",
+        )
+    assert max(rig.usenet.fetched[name] for name in copies) == 1
