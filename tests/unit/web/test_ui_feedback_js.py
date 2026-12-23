@@ -29,6 +29,10 @@ def test_dismissing_answers_every_confirm_still_open_and_no_other() -> None:
     ]
 
 
+def test_back_answers_a_confirm_no_and_a_yes_waits_for_the_history_to_step_back() -> None:
+    assert _run("back") == {"back": [False, 0], "yesBeforeTheStep": None, "yes": [True, 0]}
+
+
 def test_a_confirm_is_named_by_its_title_and_described_by_its_body() -> None:
     assert _run("named") == {"body": ["Delete it?", "For good."], "none": ["Delete it?", None]}
 
