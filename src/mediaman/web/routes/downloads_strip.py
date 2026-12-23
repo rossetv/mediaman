@@ -171,9 +171,8 @@ def _with_titles(
         return []
     index = library_of(conn, secret_key)
     view = catalog.download_view()
-    titled = [
-        _with_title(item, index, view, shown=n < strip.MAX_ITEMS) for n, item in enumerate(items)
-    ]
+    first = set(list(dict.fromkeys(map(strip.title_of, items)))[: strip.MAX_ITEMS])
+    titled = [_with_title(item, index, view, shown=strip.title_of(item) in first) for item in items]
     return mark_playable(conn, titled, index, view)
 
 

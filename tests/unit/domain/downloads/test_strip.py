@@ -160,6 +160,17 @@ def test_a_long_list_is_cut_and_still_counted():
     assert out["summary"]["total"] == strip.MAX_ITEMS + 5
 
 
+def test_a_show_with_many_downloads_pushes_no_other_title_out():
+    show = [
+        StripItem(f"s#{n}", "Lantern Row", "show", "downloading", n, tmdb_id=7)
+        for n in range(strip.MAX_ITEMS + 5)
+    ]
+    done = StripItem("s", "Lantern Row", "show", "ready", 100, tmdb_id=7, ready_seconds=60)
+    film = StripItem("f", "Ember Coast", "movie", "queued", tmdb_id=7)
+    items = payload(Answer(Strip((done, *show, film)), 0.0))["items"]
+    assert [i["key"] for i in items] == ["s", "s#0", "f"]
+
+
 def test_the_pill_s_share_weighs_each_download_by_its_size_and_counts_every_one():
     big = _one(_raw("engine:Big#1", progress=90, size_total="9.0 GB", minutes_left=5))
     small = _one(_raw("engine:Small#2", progress=10, size_total="1.0 GB", minutes_left=40))

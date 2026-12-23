@@ -81,7 +81,10 @@ VIEWER = {
         "copy", "evicted", "airs", "seasons", "plex",
     },
     # "making" only picks between "Making room" and "Waiting for space", as a viewer's cards say.
-    "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck", "making"},
+    "item": ITEM
+    | {
+        "since", "day", "arriving", "at", "copy", "episodes", "stuck", "making", "left", "coming",
+    },
     "season": {
         "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
         "unlisted", "sought", "airs", "evicted", "part", "coming",
@@ -498,6 +501,47 @@ def test_a_season_all_there_is_not_on_its_way_for_an_episode_yet_to_air_or_a_new
 
     season = _seasons(client)[3]
     assert (season["status"], season["part"], season["coming"]) == ("held", None, [])
+
+
+def _came_by_another_way(fake, *numbers: tuple[int, int]) -> None:
+    """Files of these episodes, while the downloads of them go on."""
+    for number in numbers:
+        there = fake._start(_release(SHOW, "other", number), replace_existing=False)
+        fake._import(fake._grabs.pop(there))
+
+
+def test_a_season_all_there_is_not_on_its_way_though_its_episodes_download_again(client, fake):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    for n in (1, 2, 3, 4):
+        _grab(fake, SHOW, f"s1e{n}", (1, n))
+    _grab(fake, SHOW, "both", (2, 1))
+    _came_by_another_way(fake, *((1, n) for n in (1, 2, 3, 4)))
+
+    seasons = _seasons(client)
+
+    assert (seasons[1]["status"], seasons[1]["part"], seasons[1]["coming"]) == ("held", None, [])
+    assert seasons[2]["part"]["state"] == "queued"
+
+
+def test_every_episode_of_a_long_season_that_comes_by_itself_is_counted(client, fake):
+    fake.know_show(SHOW.tmdb_id, "Harbour Lights", tvdb_id=9601, seasons={1: [PAST] * 14})
+    fake.add_title(SHOW, frozenset({1}))
+    for n in range(1, 13):
+        _grab(fake, SHOW, f"s1e{n}", (1, n))
+
+    assert len(_seasons(client)[1]["coming"]) == 12
+
+
+def test_a_season_partly_there_counts_as_coming_only_the_episodes_it_lacks(client, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    for n in (1, 2, 3, 4):
+        _grab(fake, SHOW, f"s1e{n}", (1, n))
+    _came_by_another_way(fake, (1, 1), (1, 2))
+
+    season = _seasons(client)[1]
+
+    assert (season["status"], season["have"]) == ("partly_held", 2)
+    assert [e["n"] for e in season["coming"]] == [3, 4]
 
 
 def test_a_show_not_followed_yet_lists_what_tmdb_last_said(client, fake):

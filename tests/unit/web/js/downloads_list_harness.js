@@ -476,6 +476,18 @@ const scenarios = {
     };
   },
 
+  // Seven leftovers of one title in one row.
+  async leftovers() {
+    const p = page({ answer: changed(answers.admin, 'kept:ab12', { size: { done: null, total: 0 }, leftovers: 7 }) });
+    await p.open();
+    const head = p.q('[data-g="back"]').textContent;
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('kept:ab12', 'fold');
+    const press = p.row('kept:ab12').querySelector('[data-act="remove"]').textContent;
+    await p.act('kept:ab12', 'remove');
+    return { head, press, asked: p.sent.confirms[0].words };
+  },
+
   async remove() {
     const p = page();
     await p.open();

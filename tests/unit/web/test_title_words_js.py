@@ -437,6 +437,25 @@ def test_how_far_the_next_of_several_episodes_is_is_not_said_of_the_season() -> 
     assert row["text"] == "41% · 12 min left"
 
 
+def test_the_season_told_of_stays_while_another_one_s_episode_is_put_in_its_place() -> None:
+    d, now = _one_coming({"state": "downloading", "percent": 41})
+    now["seasons"].append({**now["seasons"][1], "number": 5, "part": {
+        **now["seasons"][1]["part"], "state": "almost_ready",
+    }})  # fmt: skip
+    (line,) = _ask(["line", d, now, True])
+    assert line["text"].startswith("Season 3 is on its way")
+
+
+def test_the_bar_of_a_season_is_the_season_s_and_not_that_of_its_next_episode() -> None:
+    part = {"state": "downloading", "percent": 80, "minutes": 1}
+    d, now = _one_coming(part, [{"n": 1, "percent": 80}, {"n": 2, "percent": 0}])
+    season = {**now["seasons"][1], "all": 4, "out": 4}
+    before = _ask(["season", season, True, now])[0]["pct"]
+    landed = {**season, "status": "partly_held", "have": 1, "coming": [{"n": 2, "percent": 0}]}
+    after = _ask(["season", landed, True, now])[0]["pct"]
+    assert (before, after) == (20, 25)
+
+
 def test_a_film_that_stands_still_for_the_news_server_says_so() -> None:
     item = {**TITLES["ttl_coming"]["now"]["item"], "told": "news_server"}
     assert _line("ttl_coming", item=item).startswith("NZBGet gets nothing from its news server.")

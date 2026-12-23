@@ -107,7 +107,8 @@
     var href = local(item.href);
     // Those of a copy that is asked about stand under the question.
     if (can('remove') && !item.kept) {
-      add('remove', 'btn--danger', item.size && item.size.total ? 'Remove ' + D.gb(item.size.total) : '');
+      var size = D.leftoverSize(item);
+      add('remove', 'btn--danger', size ? 'Remove ' + size : item.leftovers ? 'Remove all ' + item.leftovers : '');
     }
     if (can('room')) add('room', 'btn--secondary', item.kept ? 'Make room for ' + D.roomFor(item) : '');
     if (can('look')) add('look', 'btn--secondary', '', item.looking);
@@ -215,7 +216,8 @@
         el('span', 'sr-only', e.name + ', ' + (moving ? 'downloading' : 'waiting')),
         el('span', '', String(e.n), { 'aria-hidden': 'true' })
       ], { title: e.name });
-      if (moving && typeof item.percent === 'number') node.style.setProperty('--dlp-done', Math.round(item.percent / 4) * 4 + '%');
+      // Of several downloads the percent is of all, and of no episode by itself.
+      if (moving && typeof item.percent === 'number' && item.coming === undefined) node.style.setProperty('--dlp-done', Math.round(item.percent / 4) * 4 + '%');
       return node;
     });
     return [grid.length ? el('div', 'dlp-eps', grid, { role: 'group', 'aria-label': 'Episodes' }) : null, fact(eps.note)];
@@ -342,7 +344,7 @@
     });
     var back = of('back');
     if (back.length) {
-      var left = back.filter(function (i) { return i.state === 'kept'; }).length;
+      var left = back.reduce(function (n, i) { return n + (i.state === 'kept' ? i.leftovers || 1 : 0); }, 0);
       var words = 'In the background' + (left ? ' · ' + left + (left === 1 ? ' leftover' : ' leftovers') : '');
       wants.push({ k: 'more-back', t: 'more', g: 'back', open: !!view.all.back, words: words });
       (view.all.back ? back : back.filter(kept)).forEach(row);

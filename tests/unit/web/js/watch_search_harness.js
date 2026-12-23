@@ -2104,6 +2104,8 @@ const scenarios = {
       item(14, 'Orchard Halted', 'almost_ready', { group: 'way', state: 'almost_ready', outage: 'paused' }),
       // In place, and only for Plex to list.
       item(15, 'Orchard Unlisted', 'ready', { group: 'way', state: 'almost_ready', arriving: true }, { line: 'In your library soon' }),
+      // Two downloads of a show of which Downloads' own row is not told.
+      ...['r::16', 'r::16#1'].map((key) => item(16, 'Orchard Row', 'almost_ready', null, { key, kind: 'show', tmdb_ref: 'tmdb-tv-16' })),
       // A second download of the first title: Downloads has one row of it.
       item(1, 'Orchard Coming In', 'queued', { group: 'way', state: 'downloading', percent: 42, minutes: 14 }, { key: 'r::10' }),
     ];
