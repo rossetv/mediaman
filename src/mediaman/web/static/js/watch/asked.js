@@ -31,7 +31,7 @@
   var FILL_MS = 750; // past the colour's run to the top
   var SETTLE_MS = 900; // a card just marked shows its mark before it goes
   // What a card asked for may change without being drawn anew.
-  var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'play'];
+  var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'play', 'says'];
   var anchor = core.byId('watch-asked');
 
   var section = null;
@@ -109,7 +109,8 @@
     }
     // Of several seasons coming, one's count would pass for the show's.
     if (v.play) return [v.several ? 'Some ready' : v.ready > 0 && v.ready < v.of ? v.ready + ' of ' + v.of + ' ready' : 'Ready to watch'];
-    if (v.unsure) return [outage ? 'On hold' : 'On its way'];
+    // The strip does not list it: the row's own answer says how it stands, and nothing is guessed.
+    if (v.unsure) return [outage ? 'On hold' : SHORT[item.says] || item.says || 'Looking'];
     var text = window.MM.downloads.pill(v, outage).text;
     return [SHORT[text] || text];
   }

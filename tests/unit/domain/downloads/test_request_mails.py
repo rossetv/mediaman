@@ -90,18 +90,13 @@ def _titles(monkeypatch, conn, kind, *news, **kwargs):
         ("ready", [News(_show(), (0,))], "Ready: Salt Road, specials"),
         (
             "ready",
-            [News(_show(), (2,), "6 of 8 episodes are ready")],
+            [News(_show(), (2,), (6, 8))],
             "6 of 8 episodes ready: Salt Road, season 2",
-        ),
-        (
-            "ready",
-            [News(_show(), (2,), "1 episode is still missing and waits for a check")],
-            "Ready: Salt Road, season 2",
         ),
         ("looking", [News(_show(), (1,))], "Still looking: Salt Road, season 1"),
         (
             "looking",
-            [News(_show(), (1,), "5 of 6 episodes are ready")],
+            [News(_show(), (1,), (5, 6))],
             "Still looking: Salt Road, season 1",
         ),
         ("looking", [News(_film()), News(_show(), (1,))], "Still looking: Paper Lanterns and 1 more"),
@@ -261,7 +256,7 @@ def test_still_looking_promises_a_mail_only_where_one_will_come(conn, choice, us
 
 
 def test_titles_some_of_which_are_partly_here_are_not_said_to_be_unavailable(conn):
-    part = News(_show(), (1,), "5 of 6 episodes are ready")
+    part = News(_show(), (1,), (5, 6))
 
     mixed = html_to_text(_mail(conn, "looking", News(_film()), part)[1])
     none = html_to_text(_mail(conn, "looking", News(_film()), News(_show()))[1])
@@ -272,33 +267,12 @@ def test_titles_some_of_which_are_partly_here_are_not_said_to_be_unavailable(con
 
 class TestFacts:
     @pytest.mark.parametrize(
-        ("note", "ready", "waits"),
-        [
-            ("6 of 8 episodes are ready", "6 of 8 episodes are ready", ""),
-            (
-                "6 of 8 episodes are ready; 2 episodes are still missing and wait for a check",
-                "6 of 8 episodes are ready",
-                "2 episodes are still missing",
-            ),
-            (
-                "1 episode is still missing and waits for a check",
-                "",
-                "1 episode is still missing",
-            ),
-        ],
-    )
-    def test_the_headline_is_the_ready_part_alone(self, conn, monkeypatch, note, ready, waits):
-        news = News(_show(), (2,), note)
-        (title,) = _titles(monkeypatch, conn, "ready", news)["titles"]
-        assert (title.note, title.waits) == (ready, waits)
-
-    @pytest.mark.parametrize(
         ("news", "facts"),
         [
             (News(_film()), "Film · 2024 · 1 h 48 min"),
             (News(_film(title="N" * 35)), "1 h 48 min"),
             (News(_show(tmdb_id=42), (3,), episodes=8), "Season 3 · 8 episodes · 2024"),
-            (News(_show(tmdb_id=42), (3,), "6 of 8 episodes are ready", 6), "Season 3"),
+            (News(_show(tmdb_id=42), (3,), (6, 8), 6), "Season 3"),
         ],
     )
     def test_the_line_under_the_news(self, conn, monkeypatch, news, facts):
@@ -357,13 +331,13 @@ def test_seasons_are_named_as_a_person_would():
 
 
 def test_a_note_on_one_season_is_not_said_of_another():
-    part = News(_show(), (2,), "6 of 8 episodes are ready", 6)
+    part = News(_show(), (2,), (6, 8), 6)
 
     apart = by_title([part, News(_show(), (1,), episodes=8), News(_show(), (3,), episodes=4)])
 
-    assert [(n.seasons, n.note, n.episodes) for n in apart] == [
-        ((2,), "6 of 8 episodes are ready", 6),
-        ((1, 3), "", 12),
+    assert [(n.seasons, n.part, n.episodes) for n in apart] == [
+        ((2,), (6, 8), 6),
+        ((1, 3), None, 12),
     ]
 
 

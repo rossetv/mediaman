@@ -932,9 +932,8 @@ CREATE TABLE IF NOT EXISTS user_download_requests (
 CREATE INDEX IF NOT EXISTS idx_user_download_requests_title
     ON user_download_requests(media_type, tmdb_id);
 
--- Each ask of a person's, kept when the request above is forgotten, to tell what came of it.
--- seasons: of a show those asked for, as a JSON list, -1 for the whole of it; empty for an ask of
--- another copy. ended_at: when the request was done or taken back; what comes after is not its.
+-- Each ask of a person's, kept when the request above is forgotten, to tell what came of it until
+-- they took it back. seasons: those of a show, as a JSON list, -1 for the whole of it.
 CREATE TABLE IF NOT EXISTS asks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,

@@ -40,7 +40,6 @@ def _title(name: str = "Paper Lanterns", site: str = SITE, **more: object) -> di
         "kind": "movie",
         "season_label": "",
         "note": "",
-        "waits": "",
         "facts": "Film · 2024 · 1 h 48 min",
         "score": "IMDb 7.4 · Rotten Tomatoes 91%",
         "description": "A lamp maker’s daughter sets out to light the valley.",
@@ -375,19 +374,6 @@ def test_a_part_of_a_season_leads_with_how_much_of_it_is_here() -> None:
         "Salt Road",
         "Season 2",
     ]
-
-
-def test_what_waits_beside_the_ready_part_is_in_the_small_line() -> None:
-    wait = "1 episode is still missing and waits for a check"
-    part = _title("Salt Road", note="6 of 8 episodes are ready", waits=wait, facts="Season 2")
-
-    assert _lines(_request("download_ready.html", part))[:3] == [
-        "6 of 8 episodes are ready",
-        "Salt Road",
-        f"Season 2 · {wait}",
-    ]
-    wall = _request("download_ready.html", {**part, "season_label": "Season 2"}, _title("B"))
-    assert f"Season 2 · 6 of 8 episodes are ready · {wait}" in _lines(wall)
 
 
 def test_what_cannot_start_straight_away_is_opened_not_played() -> None:

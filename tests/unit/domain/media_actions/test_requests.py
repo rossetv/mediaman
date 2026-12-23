@@ -714,7 +714,7 @@ def test_asking_for_what_is_here_but_for_a_held_episode_says_so(
             _arrive(fake, SHOW, EpisodeRef(season, 1))
     _held_for_review(monkeypatch, fake, 1)
     message = _show(conn, picks, user="guest").message
-    assert "1 episode is still missing and waits for a check" in message
+    assert "1 episode is still missing" in message
     assert "already" not in message
 
 
@@ -723,7 +723,7 @@ def test_a_fresh_copy_of_a_season_with_a_held_episode_says_so(conn, users, fake,
     _arrive(fake, SHOW, EpisodeRef(1, 1))
     _held_for_review(monkeypatch, fake, 1)
     result = _again(conn, tvdb_id=9701, season_number=1)
-    assert "1 episode is still missing and waits for a check" in result.message
+    assert "1 episode is still missing" in result.message
 
 
 # --- an ask a read did not see to its end ----------------------------------------------------
