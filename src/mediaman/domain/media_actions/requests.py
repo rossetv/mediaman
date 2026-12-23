@@ -213,6 +213,13 @@ def _release_download(
         _download_dedup.pop((username, tmdb_id, media_type, seasons_token), None)
 
 
+def forget_asked(kind: str, tmdb_id: int) -> None:
+    """The title has been cancelled: whoever asks for it next is no second press of the same ask."""
+    with _download_dedup_lock:
+        for key in [k for k in _download_dedup if k[1:3] == (tmdb_id, kind)]:
+            del _download_dedup[key]
+
+
 def check_limits(user: str, client_ip: str | None = None) -> AddResult | None:
     """The refusal for a person (and, when given, an address) over the download limits, or None."""
     if not DOWNLOAD_ADMIN_LIMITER.check(user):

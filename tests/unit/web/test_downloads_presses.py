@@ -63,6 +63,7 @@ def fake(monkeypatch):
         forget_built()
         reset()
         reset_used_tokens()
+        media_requests._reset_download_dedup_for_tests()
         submit._DOWNLOAD_LIMITER_POST.reset()
         downloads_act._done.clear()
         for limiter in (downloads_act._ITEM_ACTION_LIMITER, downloads_act._FORGET_LIMITER):
@@ -557,6 +558,40 @@ def _wants(conn) -> list[int]:
 
 
 # --- Cancel request -------------------------------------------------------------------------
+
+
+def _get(page: TestClient, key: str) -> int:
+    kind, tmdb_id = key.split("-")
+    ask = {"media_type": kind, "tmdb_id": int(tmdb_id), "title": "Asked"}
+    if kind == "tv":
+        ask["search_seasons"] = [1]
+    return page.post("/api/search/download", json=ask).status_code
+
+
+@pytest.mark.parametrize(
+    ("name", "key", "by"),
+    [
+        ("sam", "movie-501", "forget"), ("sam", "tv-601", "forget"),
+        ("alex", "movie-501", "stop"), ("alex", "tv-601", "stop"),
+        ("alex", "movie-501", "the title's page"),
+    ],
+)  # fmt: skip
+def test_what_was_just_asked_for_and_cancelled_can_be_asked_for_again_at_once(
+    fake, page, conn, name, key, by
+):
+    person = page(name)
+    assert _get(person, key) == 200
+    # Two quick presses of Get are one.
+    assert _get(person, key) == 429
+
+    if by == "the title's page":
+        off = person.post(f"/api/watch/manage/tmdb-{key}/wanted", json={"wanted": False})
+        assert off.status_code == 200, off.text
+    else:
+        _keys(_press(person, key, by, **({"seasons": [1]} if key == "tv-601" else {})))
+
+    assert _get(person, key) == 200
+    assert int(key.split("-")[1]) in [r.tmdb_id for r in asked.requests_of(conn, name)]
 
 
 def _asked(conn, name: str, *, started: bool) -> None:

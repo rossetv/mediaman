@@ -41,6 +41,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
 from mediaman.domain.engine.current import engine as running_engine
+from mediaman.domain.media_actions.requests import forget_asked
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tmdb_id_of
@@ -415,6 +416,7 @@ def cancel_item(
         else:
             engine.set_wanted(key, False, None if whole else frozenset(chosen))
         close_stopped(conn, engine, key)
+        forget_asked(key.kind, key.tmdb_id)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:
@@ -438,6 +440,7 @@ def stopped_by_a_person(
     from mediaman.domain.media_actions import swap as swaps
 
     close_stopped(conn, engine, key)
+    forget_asked(key.kind, key.tmdb_id)
     # As the engine says it, never by what has left its queue: that may have been imported.
     for event in engine.events(kinds={EventKind.CANCELLED}, since=since):
         if event.key == key:
@@ -674,6 +677,7 @@ def stop_title(
             engine.set_wanted(key, False)
             stopped = row.downloads
         close_stopped(conn, engine, key)
+        forget_asked(key.kind, key.tmdb_id)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:
@@ -822,6 +826,7 @@ def cancel_request(
         # One held only as a mail notice does not say.
         again = {"search_seasons": sorted(named or {e.season for e in listed})}
     started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc(), every)
+    forget_asked(key.kind, key.tmdb_id)
     if started != frozenset() and not too_late:
         try:
             _stop_started(conn, row, started)
