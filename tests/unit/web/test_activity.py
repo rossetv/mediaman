@@ -132,6 +132,16 @@ def test_a_season_that_came_an_episode_at_a_time_is_one_line_a_day(people):
     ]
 
 
+@pytest.mark.parametrize("name", ["root", "ana"])
+def test_a_whole_season_replaced_is_said_to_be_though_it_came_in_long_ago(people, name):
+    season = [[1, n] for n in range(1, 9)]
+    _event(people, "imported", "Night Ferry", hours=24 * 40, tmdb_id=9, episodes=season)
+    _ask(people, "ana", hours=24)
+    _event(people, "imported", "Night Ferry", hours=2, tmdb_id=9, episodes=season, replaced=True)
+
+    assert _came(people, name) == [("replaced the old one", "Season 1, episodes 1 to 8")]
+
+
 def test_the_days_are_those_of_the_home_s_time_zone(people):
     _event(people, "imported", "Glass Harbour", hours=14)  # 01:00 UTC
 

@@ -153,15 +153,21 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
     asks = None if viewer.is_admin else _asks(conn, viewer)
     if asks is not None and not asks:
         return
-    start = since if asks is None else min(since, *(ask.at for of in asks.values() for ask in of))
-    # When each episode, or film, was last told to have come in; 0 is no season or episode.
+    # Each episode, or film, that has come in, by all the events kept; 0 is no season or episode.
+    here: set[tuple[str, int, int, int]] = set()
+    # When what one asked for was last told to have come in.
     told: dict[tuple[str, int, int, int], datetime] = {}
-    for event in read_events(conn, since=start, kinds=_ENDS):
+    for event in read_events(conn, kinds=_ENDS):
         parts = {(ref.season, ref.number) for ref in event.episodes}
         if not parts:
             of = _SEARCH_SEASON.search(event.ref)
             parts = {(int(of[1]) if of else 0, 0)}
         film = event.key.kind == "movie"
+        keys = {(event.key.kind, event.key.tmdb_id, *part) for part in parts}
+        # A pack that replaced one file brought others, unless each was here.
+        better = event.replaced and (len(parts) == 1 or keys <= here)
+        if event.kind is EventKind.IMPORTED:
+            here |= keys
         if asks is not None:
             own = [
                 ask
@@ -172,15 +178,12 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             parts = {p for p in parts if film or any(ask.names(p[0]) for ask in own)}
             if not own:
                 continue
-        keys = {(event.key.kind, event.key.tmdb_id, *part) for part in parts}
-        if asks is not None and event.replaced:
+            keys = {(event.key.kind, event.key.tmdb_id, *part) for part in parts}
             asked = max(ask.at for ask in own)
-            if all(key in told and told[key] >= asked for key in keys):
+            if event.replaced and all(key in told and told[key] >= asked for key in keys):
                 continue
-        # A pack that replaced one file brought others, unless each was here.
-        better = event.replaced and (len(parts) == 1 or keys <= told.keys())
-        if event.kind is EventKind.IMPORTED:
-            told.update(dict.fromkeys(keys, event.at))
+            if event.kind is EventKind.IMPORTED:
+                told.update(dict.fromkeys(keys, event.at))
         if event.at >= since:
             seasons: dict[int, frozenset[int]] = {}
             for season, number in () if film else sorted(parts):
