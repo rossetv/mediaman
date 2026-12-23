@@ -303,6 +303,20 @@ function page(phone) {
   return { doc, ui: ctx.UIFeedback, win: ctx };
 }
 
+/* A message closed by either of its buttons, reached from a button of the page's. */
+function focusBack() {
+  return ['.ui-toast__close', '.ui-toast__action'].map((button) => {
+    const { doc, ui } = page();
+    const was = doc.body.appendChild(build(doc, ['button', {}]));
+    const toast = ui.toast('Near the limit', { action: { label: 'View', onClick() {} }, close() {} });
+    const pressed = toast.querySelector(button);
+    pressed.focus();
+    fire(doc, pressed, 'focusin', { relatedTarget: was });
+    fire(doc, pressed, 'click');
+    return doc.activeElement === was;
+  });
+}
+
 /* Toasts while something is full screen, and as that begins and ends. */
 function fullscreen() {
   const { doc, ui } = page();
@@ -676,5 +690,5 @@ function sheetUnderToast() {
   return { byBack, byButton: { at } };
 }
 
-const scenarios = { sheetUnderToast, read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, back, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+const scenarios = { sheetUnderToast, read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, back, focusBack, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));
