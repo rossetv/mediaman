@@ -312,9 +312,12 @@ def look_again_if_no_import_can_follow(conn: sqlite3.Connection) -> None:
     is being applied, which may yet find them."""
     from mediaman.domain.engine.migrate.adopt_titles import want_left_out
 
-    if read_progress(conn)["finished"] and not library_still_in_arr(conn):
-        with write_transaction(conn):
-            want_left_out(conn)
+    try:
+        if read_progress(conn)["finished"] and not library_still_in_arr(conn):
+            with write_transaction(conn):
+                want_left_out(conn)
+    except Exception as exc:  # rationale: the import or setup that is ending keeps its own result.
+        logger.warning("setup_import.left_out_not_wanted error=%s", type(exc).__name__)
 
 
 def _a_disk_may_mend(exc: Exception) -> bool:
