@@ -366,7 +366,7 @@ def test_adding_a_tracked_show_again_presses_nothing_on_its_way_or_not_out_yet(c
         ("backlog", 0.1, None, None, True),  # one nobody asked for runs: it becomes theirs
         ("press", 0.1, 0.1, "none_found", False),  # a person's has just looked
         ("press", 1, 1, "none_found", True),  # that was a while ago
-        ("press", 0.1, 0.1, search_state.ALL_LEFT_OUT, False),  # it has just looked
+        ("press", 0.1, 0.1, search_state.ALL_LEFT_OUT, True),  # asked again, it is looked at again
         ("press", 0.1, 0.1, "grabbed", True),  # what it took is missing again: cancelled
         ("press", 0.1, 0.1, "unavailable", True),  # it could not look
         ("backlog", None, None, None, True),  # one waiting its turn goes ahead
