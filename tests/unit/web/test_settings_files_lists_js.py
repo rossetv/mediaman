@@ -307,7 +307,7 @@ def test_an_answer_that_has_nothing_to_act_on_is_left_out() -> None:
 
     nameless, doubtful, reading = got["offered"]
     assert nameless == []
-    assert doubtful == ["replace all", "keep all"]
+    assert doubtful == ["keep all", "keep untold", "replace untold"]
     assert reading == []
     # Nothing is wanted, so nothing is downloaded, deleted or given a size.
     assert "deleted" not in got["words"][0]
@@ -481,3 +481,11 @@ def test_an_empty_folder_that_waits_for_a_yes_is_said_in_the_list_and_not_as_und
     assert got["unmarked"] == {
         "warn": "mediaman can’t write to the films folder. Check its permissions."
     }
+
+
+def test_one_replace_never_covers_files_nobody_can_tell() -> None:
+    got = _run("mixedDoubtfulOnly")
+
+    assert got["offered"] == ["keep all", "keep untold", "replace untold"]
+    assert got["title"] == "Replace 3 files that may be Harbour Lights (2024)?"
+    assert got["sent"] == {"answer": "replace", "of": "untold", "shown": "digest"}

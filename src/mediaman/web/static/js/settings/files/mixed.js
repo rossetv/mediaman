@@ -191,24 +191,15 @@
     ];
   }
 
-  /* Which files the main Replace covers: the other show's, or the doubtful ones where there are
-     none; '' where it would fetch nothing, and so replace nothing. */
-  function mainOf(q) {
-    var replace = q.replace;
-    if (!replace) return '';
-    if (replace.theirs.files) return replace.theirs.downloads ? 'theirs' : '';
-    return replace.all.downloads ? 'all' : '';
-  }
-
   /* Whose files a replacement of *of* deletes. */
   function goes(q, of) { return (of === 'theirs' ? ' of ' : ' that may be ') + other(q); }
 
+  /* The main Replace: of the other show's files alone, and only where it would fetch something. */
   function replaceAnswer(q, busy, error) {
-    var of = mainOf(q);
-    if (!of) return '';
-    var group = q.replace[of];
+    var group = q.replace && q.replace.theirs;
+    if (!group || !group.downloads) return '';
     return answerHtml('Replace them with ' + q.title, replaceLines(q, group),
-      button('data-answer="replace" data-of="' + of + '" data-k="replace"', 'Replace ' + files(group.downloads), 'secondary', busy), errorHtml(error, 'replace'));
+      button('data-answer="replace" data-of="theirs" data-k="replace"', 'Replace ' + files(group.downloads), 'secondary', busy), errorHtml(error, 'replace'));
   }
 
   function keepAnswer(q, busy, error) {
@@ -220,11 +211,11 @@
       button('data-answer="keep" data-of="all" data-k="keep"', 'Keep ' + files(n), 'ghost', busy), errorHtml(error, 'keep'));
   }
 
-  /* The doubtful ones on their own, where the other show's are answered apart. Their number is
-     not said again: the counts have that of all that can't be told, which may be more. */
+  /* The doubtful ones on their own: no other answer replaces them. Their number is not said
+     again: the counts have that of all that can't be told, which may be more. */
   function untoldHtml(q, waiting, error) {
-    var group = q.replace.theirs.files && q.replace.untold;
-    if (!group || !group.files) return '';
+    var group = q.replace.untold;
+    if (!group.files) return '';
     var n = group.files;
     var them = one(n, 'it', 'them');
     var which = n === q.untold ? one(n, 'The file', 'The files') + ' mediaman can’t tell' : one(n, 'One', 'Some') + ' of the files mediaman can’t tell';
@@ -455,7 +446,6 @@
         var kept = of === 'untold' ? q.replace.untold.files : q.keep.files;
         return send(files(kept) + ' of ' + q.title + ' ' + one(kept, 'is', 'are') + ' kept.');
       }
-      // Where there are none of the other show's, all that is asked about is in doubt.
       var group = q.replace[of];
       window.UIFeedback.confirm({
         title: 'Replace ' + files(group.downloads) + goes(q, of) + '?',

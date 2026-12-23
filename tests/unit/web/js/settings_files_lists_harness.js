@@ -205,7 +205,7 @@ function aQuestion(more) {
     state: 'asks', reading: null, reason: 'Some files here are Harbour Lights (2024).', files: 51, ours: 24, theirs: 24, untold: 3, kept: 0, replacing: 0,
     seasons: [{ season: 1, name: 'Season 1', files: 13, ours: 9, theirs: 3, untold: 1, kept: 0, replacing: 0, ours_which: '1–9', theirs_which: '10–12', untold_which: '13', why: [] }],
     move: { files: 22, bytes: 41e9, adds_show: true, copies: 0, stays: [{ reason: 'no_episode', files: 2, text: 'The other show has no such episode.' }] },
-    replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, all: { files: 25, downloads: 25, bytes: 18.8e9 }, may_remove: true },
+    replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, may_remove: true },
     keep: { files: 25 },
   }, more);
 }
@@ -706,13 +706,13 @@ const scenarios = {
   async mixedLeftOut() {
     const none = aQuestion({
       other: null, move: null, untold: 0,
-      replace: { theirs: { files: 2, downloads: 0, bytes: 0 }, untold: { files: 0, downloads: 0, bytes: 0 }, all: { files: 2, downloads: 0, bytes: 0 }, may_remove: false },
+      replace: { theirs: { files: 2, downloads: 0, bytes: 0 }, untold: { files: 0, downloads: 0, bytes: 0 }, may_remove: false },
       keep: { files: 0 },
     });
     const doubtfulOnly = aQuestion({
       file_id: 813, series_id: 32, move: null,
       theirs: 0,
-      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 0 }, all: { files: 1, downloads: 1, bytes: 0 }, may_remove: false },
+      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 0 }, may_remove: false },
     });
     const reading = aQuestion({ file_id: 814, series_id: 33, state: 'reading', reading: { read: 4, of: 9 }, seasons: [], move: null, replace: null, keep: null });
     const p = await mixedPage(() => ({ shows: [none, doubtfulOnly, reading] }), {});
@@ -727,7 +727,7 @@ const scenarios = {
   /* None of the other show's files is of a wanted episode; one doubtful file is. */
   async mixedUnwanted() {
     const p = await mixedPage(() => ({ shows: [aQuestion({
-      replace: { theirs: { files: 24, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, all: { files: 25, downloads: 1, bytes: 8e8 }, may_remove: true },
+      replace: { theirs: { files: 24, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, may_remove: true },
     })] }), {});
     return p.top().querySelectorAll('[data-answer]').map((b) => b.getAttribute('data-answer') + ' ' + (b.getAttribute('data-of') || ''));
   },
@@ -767,7 +767,7 @@ const scenarios = {
       ours_which: '1', theirs_which: '', untold_which: '2', why: [] });
     const p = await mixedPage(() => ({ shows: [aQuestion({
       untold: 15, seasons: Array.from({ length: 23 }, (_, i) => season((i + 1) % 23)),
-      replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 7, downloads: 7, bytes: 8e8 }, all: { files: 31, downloads: 31, bytes: 18.8e9 }, may_remove: true },
+      replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 7, downloads: 7, bytes: 8e8 }, may_remove: true },
     })] }), {});
     const card = p.top().querySelector('[data-mix]');
     return {
@@ -885,7 +885,7 @@ const scenarios = {
   /* Only some of the other show's episodes are wanted. */
   async mixedPartial() {
     const p = await mixedPage(() => ({ shows: [aQuestion({
-      replace: { theirs: { files: 24, downloads: 14, bytes: 9e9 }, untold: { files: 0, downloads: 0, bytes: 0 }, all: { files: 24, downloads: 14, bytes: 9e9 }, may_remove: false },
+      replace: { theirs: { files: 24, downloads: 14, bytes: 9e9 }, untold: { files: 0, downloads: 0, bytes: 0 }, may_remove: false },
     })] }), {
       'POST /api/engine/mixed-shows/812': { ok: true, others: [], shows: [], moves: [] },
     });
@@ -909,6 +909,22 @@ const scenarios = {
       season: card.querySelector('.stxl-season').textContent,
     });
     return { renumbered: read(renumbered), plain: read(plain) };
+  },
+
+  /* Nothing is surely the other show's: the doubtful files are answered by their own row alone. */
+  async mixedDoubtfulOnly() {
+    const p = await mixedPage(() => ({ shows: [aQuestion({
+      theirs: 0, move: null,
+      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 3, downloads: 3, bytes: 3e9 }, may_remove: false },
+      keep: { files: 3 },
+    })] }), {
+      'POST /api/engine/mixed-shows/812': { ok: true, others: [], shows: [], moves: [] },
+    });
+    const asked = [];
+    p.feedback.confirm = (how) => { asked.push(how); return Promise.resolve(true); };
+    const offered = p.top().querySelectorAll('[data-answer]').map((b) => b.getAttribute('data-answer') + ' ' + b.getAttribute('data-of'));
+    await p.press(p.top().querySelector('[data-k="replace-untold"]'));
+    return { offered, title: asked[0].title, sent: p.calls[p.calls.length - 1][2] };
   },
 
   async mixedMoved() {
