@@ -42,6 +42,7 @@ from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.media_actions.swap import held_apart
 from mediaman.domain.setup import plex_server
+from mediaman.platform.db.connection import write_transaction
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
 from mediaman.shared.arr_move import library_still_in_arr
@@ -296,6 +297,25 @@ def _cached_disk_usage(base_path: str) -> dict[str, int]:
     return fresh
 
 
+#: The media folder whose figures were last read, so that a restart does not forget there are any.
+_MEDIA_READ = "media_root_read"
+
+
+def _keep_media_read(conn: sqlite3.Connection, path: str) -> None:
+    """Note that the media folder *path* was read, or, with "" that it could not be."""
+    if path == _media_read(conn):
+        return
+    with write_transaction(conn):
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (_MEDIA_READ, path)
+        )
+
+
+def _media_read(conn: sqlite3.Connection) -> str:
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_MEDIA_READ,)).fetchone()
+    return "" if row is None else str(row[0])
+
+
 def storage_shape(conn: sqlite3.Connection) -> str:
     """Which drawing ``space_stats`` will come to, as far as can be told with no disk waited for:
     of the ``libraries``' folders, of the ``whole`` media folder, once that has been read, or
@@ -303,7 +323,8 @@ def storage_shape(conn: sqlite3.Connection) -> str:
     """
     if has_library_folders(conn):
         return "libraries"
-    return "whole" if _get_media_path() in _disk_usage_cache else "bare"
+    path = _get_media_path()
+    return "whole" if path in _disk_usage_cache or _media_read(conn) == path else "bare"
 
 
 def _media_root_figures(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -318,6 +339,7 @@ def _media_root_figures(conn: sqlite3.Connection) -> dict[str, Any]:
     except (OSError, KeyError):
         total = used = free = 0
         readable = False
+    _keep_media_read(conn, _get_media_path() if readable else "")
     sizes = fetch_media_type_sizes(conn)
     held = {
         "movie": sizes.get("movie", 0),

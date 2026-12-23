@@ -135,6 +135,20 @@ def test_with_no_storage_set_up_the_pane_comes_with_the_small_card(admin, monkey
     assert "chip-dot--loading" not in card
 
 
+def test_a_media_folder_read_before_a_restart_still_gets_the_whole_card(
+    admin, monkeypatch, conn, secret_key
+):
+    disk = {"total_bytes": 100, "used_bytes": 40, "free_bytes": 60}
+    monkeypatch.setattr(dashboard_data, "get_aggregate_disk_usage", lambda _path: disk)
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
+    dashboard_data.space_stats(conn, secret_key)
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})  # a restart
+
+    card = _storage_card(admin.get("/settings?pane=1").text)
+
+    assert "chip-dot--loading" in card and "Whole media folder" in card
+
+
 def test_library_folders_or_a_media_folder_once_read_get_the_whole_card(admin, monkeypatch, conn):
     read = {dashboard_data._get_media_path(): (0.0, {"total_bytes": 1})}
     monkeypatch.setattr(dashboard_data, "_disk_usage_cache", read)
