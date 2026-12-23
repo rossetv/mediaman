@@ -592,7 +592,8 @@ class LiveEngine:
         _require_on(self._parts.mode)
         wish = wishes.answer(self._conn(), ref, self._clock(), use=use)
         if not use:
-            self._parts.runner.press(wish.unit)
+            # A no is one wrong copy more, not a wish to try as many again.
+            self._parts.runner.press(wish.unit, anew=False)
 
     def remove_kept(self, ref: str) -> bool:
         return actions.remove_kept(

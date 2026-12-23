@@ -4,6 +4,7 @@ one's. The British one gets its own, and still gets what does not say whose it i
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterable
 from datetime import timedelta
@@ -19,6 +20,9 @@ from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Result, not_placed_reason
 from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.live import actions
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.engine.search import wishes
 
 from .test_shows_of_one_name import ISO, NOW, world  # noqa: F401
 
@@ -588,6 +592,50 @@ def test_a_person_who_asks_again_lifts_it(duel):
         time.sleep(0.01)
     assert grabber.names == [silent]
     assert duel.search(silent) == [silent]
+
+
+@pytest.mark.parametrize("wrong", [7, 8])
+def test_an_admin_who_says_no_to_copies_neither_lifts_it_nor_adds_to_it(duel, wrong):
+    for _ in _held(duel, 1, 2):
+        pass
+    for n in range(wrong - 2):
+        _fails(duel, n, MAYBE)
+    found = _name(3, what="720p.WEB-DL.H.264-FOUND")
+    job = search_state.enqueue(duel.conn, duel.unit, "backlog", ISO)
+    duel.conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?,"
+        " outcome = 'unsure_no_space'",
+        (ISO, ISO),
+    )
+    duel.conn.commit()
+    lacked = json.dumps([{"kind": "room", "reason": "no_space", "text": ""}])
+    parsed = {"unsure": True, "episode_ids": [duel.eps[2]]}
+    release = {"guid": f"guid-{found}", "release_title": found, "size_bytes": 5, "rank": 0}
+    later = (NOW + timedelta(days=1)).isoformat()
+    state.record_candidates(
+        duel.conn, job, [release | {"rejection": lacked, "parsed": parsed}], later
+    )
+    silent = _name(4, what=GOOD)
+    runner, grabber = duel.runner(silent)
+    parts = RuntimeParts(
+        mode="on", connect=lambda: duel.conn, runner=runner, grabber=None, watcher=None,
+        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    engine = LiveEngine(parts, clock=lambda: NOW + timedelta(minutes=1))
+    [asked] = wishes.in_question(duel.conn, NOW)
+
+    engine.answer_found(asked.ref, use=False)
+    for ref in ("held-1", "held-2"):
+        engine.remove_kept(ref)
+
+    until = time.monotonic() + 5
+    ended = "SELECT outcome FROM engine_search_jobs WHERE reason = 'press' AND finished_at NOTNULL"
+    while not (done := duel.conn.execute(ended).fetchall()) and time.monotonic() < until:
+        time.sleep(0.01)
+    assert done, "the search it starts has ended"
+    taken = [] if wrong == 8 else [silent]
+    assert grabber.names == taken
+    assert duel.search(silent) == taken
 
 
 def test_what_a_season_waits_for_in_doubt_is_stopped_with_its_eighth_wrong_copy(duel):

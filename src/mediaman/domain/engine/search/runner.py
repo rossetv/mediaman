@@ -318,10 +318,12 @@ class SearchRunner:
         with self._asked_lock:
             return frozenset(self._asked_jobs)
 
-    def press(self, unit: Unit, *, requested_by: int | None = None) -> int:
+    def press(self, unit: Unit, *, requested_by: int | None = None, anew: bool = True) -> int:
         """Queue a search a person asked for, start that search at once and return its job id;
-        a search left waiting from before does not go ahead of it."""
-        self._count_anew(unit)
+        a search left waiting from before does not go ahead of it. Without *anew* they did not ask
+        for the unit again, so the wrong copies it had still hold it back."""
+        if anew:
+            self._count_anew(unit)
         self._pressed.add(unit)
         job_id = search_state.enqueue(
             self._connect(), unit, "press", self._clock().isoformat(), requested_by=requested_by
