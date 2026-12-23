@@ -503,6 +503,24 @@ const scenarios = {
     return out;
   },
 
+  /* What a reading of Plex is told to have taken in, left out and still to read. */
+  async plexRead() {
+    const out = {};
+    const read = async (name, summary, state = 'library_from_plex', held = true) => {
+      const job = { job: { id: 'j1', kind: 'plex', state: 'done', phase: '', done: 0, total: 0, error: null, summary: { series: 0, movies: 0, skipped: [], skipped_total: 0, owed: [], owed_total: 0, ...summary } }, elsewhere: null };
+      const t = await open('library', { state, job, over: { library: { ...fixtures.state[state].library, held, unfound: 0, unread: 0 } } });
+      out[name] = t.words();
+    };
+    const lost = (n) => ({ skipped: named(n, 'Plex has no TMDB id for it'), skipped_total: n });
+    await read('all', { movies: 28, series: 2 });
+    await read('some', { movies: 28, ...lost(10) });
+    await read('everything', lost(10), 'library_from_plex', false);
+    await read('library', { movies: 3, skipped: [...named(1, 'no file in a folder of its own under the root folder'), { title: 'Attic films', reason: 'no root folder is set for it' }], skipped_total: 2 });
+    await read('owed', { movies: 28, owed: named(1, 'TMDB could not be read for it'), owed_total: 1 }, 'overview_read_still_owed');
+    await read('noneRead', { owed: named(1, 'Plex could not list it'), owed_total: 1 }, 'overview_read_still_owed', false);
+    return out;
+  },
+
   async focusOfALongResult() {
     const partial = named(8, '1 file was left out');
     const t = await cameTo('arr', 'library_one_app', { partial, partial_total: 8 });
