@@ -227,6 +227,24 @@ def test_what_else_of_the_title_moves_or_is_stuck_keeps_its_say(conn, people, fa
     assert item["stuck"] == "other" and "kept" not in item and "use" not in item["can"]
 
 
+def test_a_kept_copy_is_asked_about_while_a_picked_one_waits_for_room(conn, people, fake):
+    """Both can be answered now: whose the kept copy is, and what goes for the picked one."""
+    ref = _asks(fake)
+    fake.make_room(0)
+    picked = _release(FILM, "Picked")
+    fake.offer(picked)
+    waits = fake.grab(picked, replace_existing=True, picked=True, waits=True)
+
+    item = _one(conn)
+    assert (item["group"], item["stuck"], item["kept"]["download"]) == ("needs", "doubt", ref)
+    assert {"room", "use", "remove"} <= set(item["can"])
+
+    fake.remove_kept(ref)
+    titles.forget_built()
+    item = _one(conn)
+    assert item["stuck"] == "room" and "room" in item["can"] and waits
+
+
 def test_what_is_still_being_unpacked_reads_almost_ready_and_can_be_stopped(conn, people, fake):
     fake.unpacking(_download(fake))
 

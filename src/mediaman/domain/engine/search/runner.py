@@ -106,7 +106,6 @@ from mediaman.domain.engine.indexers.search import (
     search_calls,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library.namesakes import waits_for_another
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
 from mediaman.domain.engine.search import turned_down, wishes
@@ -1602,8 +1601,7 @@ def _end_choices(
 ) -> str:
     """End each choice of a release a person made for the job's unit that this search, by what the
     indexers *asked* answered, showed to be gone or to be taken no more; how the search ended then,
-    or "". One stands while any post of it may still be had, or the file it takes the place of stays
-    until another disk is back."""
+    or "". One stands while any post of it may still be had."""
     there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
     offered = {_hit_key(h) for h in found.hits}
     said = {
@@ -1617,9 +1615,7 @@ def _end_choices(
     ended = ""
     for one in state.chosen_releases(conn, job["kind"], job["title_id"]):
         posts = one["copies"]
-        if one["season"] != job["season_number"] or waits_for_another(
-            conn, job["kind"], job["title_id"], one["episodes"]
-        ):
+        if one["season"] != job["season_number"]:
             continue
         left = [
             (indexer, guid)

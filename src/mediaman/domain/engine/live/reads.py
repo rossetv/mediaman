@@ -449,7 +449,10 @@ def kept_copy(conn: sqlite3.Connection, grab: sqlite3.Row) -> KeptCopy | None:
 
 def _stops_pick(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
     """Whether a yes to the kept *grab* ends a picked copy, as ``actions.use_kept`` ends what is
-    on its way for no more than it holds and only waits."""
+    on its way for no more than it holds and only waits, or one that waits to be fetched."""
+    # Imported here: that module reads this one.
+    from mediaman.domain.engine.search import wishes
+
     slots = state.grab_slots(conn, grab["id"])
     rows = conn.execute(
         "SELECT g.id FROM engine_grabs g WHERE g.picked AND NOT g.used AND g.kind = ?"
@@ -457,7 +460,9 @@ def _stops_pick(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
         " WHERE i.grab_id = g.id AND i.active = 1)",
         (grab["kind"],),
     )
-    return any(state.grab_slots(conn, row["id"]) <= slots for row in rows)
+    if any(state.grab_slots(conn, row["id"]) <= slots for row in rows):
+        return True
+    return wishes.ends_a_pick(conn, grab["kind"], slots)
 
 
 def _is_wanted(conn: sqlite3.Connection, grab_id: int) -> bool:

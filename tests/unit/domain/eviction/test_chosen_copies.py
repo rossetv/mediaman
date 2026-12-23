@@ -29,8 +29,8 @@ from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.grab.grabber import GONE
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.newznab import NewznabError
-from mediaman.domain.engine.library import namesakes, store
-from mediaman.domain.engine.live import actions
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
@@ -594,38 +594,17 @@ def test_an_admins_yes_ends_only_once_every_post_of_the_release_is_seen_gone(two
     assert state.titles_chosen_for(conn) == []
 
 
-def test_an_admins_yes_stands_while_the_disk_of_the_show_whose_file_is_there_is_away(
-    world,  # noqa: F811
-    search,  # noqa: F811
-    tmp_path,
-):
-    """Its release would take the place of a file that is another show's, which stays until then."""
-    conn, away = world.conn, tmp_path / "away"
-    (away / "Quiet Engines (2024)").mkdir(parents=True)
-    with _Hunt(world, ["replace", ""], _Episodes({"S01": 14}), _Sent(world)) as hunt:
-        other = store.add_series(conn, tmdb_id=901, title="Quiet Engines", year=2024, now=ISO)
-        root = store.add_root_folder(conn, "tv", str(away), ISO)
-        store.set_title_path(conn, "series", other, root, "Quiet Engines (2024)")
-        namesakes.link(conn)
-        [show] = namesakes.namesakes(conn, hunt.unit.title_id)
-        conn.execute("UPDATE engine_episode_files SET other_show = ?", (show.label,))
-        conn.commit()
-        world.set_free(13)
-        assert hunt.search() == "unsure_no_space"
-        (asked,) = wishes.in_question(conn, world.now)
-        wishes.answer(conn, asked.ref, world.now, use=True)
-        world.set_free(30)
-
-        away.rename(tmp_path / "elsewhere")
-        assert hunt.search() == "grab_failed"
-        assert state.titles_chosen_for(conn) == [("tv", hunt.unit.title_id)]
-
-        (tmp_path / "elsewhere").rename(away)
-        assert hunt.search() == "grabbed"
-
-
-def test_with_eviction_off_a_release_in_doubt_does_not_pass_for_one_room_can_be_made_for(two, home):  # noqa: F811
+def test_with_eviction_off_a_release_in_doubt_gets_its_room_by_a_yes_and_then_a_press(two, home):  # noqa: F811
     assert two.hunt.search() == "unsure_no_space"
+    with pytest.raises(press.Refused):
+        show(home, FILM, searched=True)
+    _yes(two)
+    shown = show(home, FILM, searched=True)
+    assert home.evicts() == 0
+    press.place(home.conn, shown, by="sam", now=home.now)
+    home.run_pass()
+    assert gone(home) == set(names(shown)) != set()
+    assert two.hunt.search() == "grabbed"
 
 
 def test_a_yes_that_ends_leaves_the_copy_chosen_for_another_episode_waiting(world, search):  # noqa: F811
@@ -668,6 +647,43 @@ def test_a_yes_that_ends_leaves_the_copy_chosen_for_another_episode_waiting(worl
         }
 
 
+@pytest.mark.parametrize("kept_for", [0, 1])
+def test_a_picked_season_is_said_to_stop_only_for_an_episode_whose_file_it_replaces(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    kept_for,
+):
+    conn = world.conn
+    with _Hunt(world, ["", ""], _Episodes({"S01": 14}), _Sent(world)) as hunt:
+        show_id = hunt.unit.title_id
+        episodes = [e["id"] for e in store.list_episodes(conn, show_id)]
+        store.record_episode_file(conn, (episodes[0],), "1.mkv", ISO, size_bytes=UNIT)
+        world.listed(world.library / "Quiet Engines" / "1.mkv", 1)
+        grab = state.begin_grab(
+            conn, tracking_id="kept", kind="tv", title_id=show_id, release_title="Kept",
+            origin="upgrade" if kept_for == 0 else "press", now=ISO,
+            episode_ids=[episodes[kept_for]],
+        )  # fmt: skip
+        conn.execute("UPDATE engine_grabs SET state = 'failed' WHERE id = ?", (grab,))
+        conn.execute("UPDATE engine_grab_items SET active = 0")
+        conn.commit()
+        assert state.hold_failed_grab(
+            conn, grab, ISO, error=not_placed_reason(UNIT, "it may be another show's"),
+            in_doubt=True, kept_file=json.dumps({"file": "a.mkv", "videos": 1, "bytes": UNIT}),
+        )  # fmt: skip
+        world.set_free(11)
+        engine = _live(world, hunt)
+        [pack] = engine.search_releases(TitleKey("tv", 900), 1)
+        picked = engine.grab(pack, replace_existing=True, picked=True, waits=True)
+        kept = reads.kept_copy(conn, state.get_grab(conn, grab))
+
+        engine.use_kept("kept", replace=kept.replaces)
+        wishes.tidy(conn, world.now)
+
+        ended = picked not in [q.ref for q in engine.queue()]
+        assert (kept.stops_pick, ended) == ((True, True) if kept_for == 0 else (False, False))
+
+
 def test_the_copy_an_admin_picked_waits_no_longer_once_they_say_to_use_one_kept_in_doubt(chosen):
     world, conn = chosen.world, chosen.world.conn  # noqa: F811
     grab = state.begin_grab(
@@ -681,7 +697,10 @@ def test_the_copy_an_admin_picked_waits_no_longer_once_they_say_to_use_one_kept_
         conn, grab, ISO, error=not_placed_reason(UNIT, "it may be another film's"), in_doubt=True,
         kept_file=json.dumps({"file": "a.mkv", "videos": 1, "bytes": UNIT}),
     )  # fmt: skip
+    assert not reads.kept_copy(conn, state.get_grab(conn, grab)).stops_pick
     picked = chosen.pick()
+    # The question says that a yes ends the wait for it.
+    assert reads.kept_copy(conn, state.get_grab(conn, grab)).stops_pick
     there = store.get_movie(conn, chosen.film)["file_id"]
 
     chosen.engine().use_kept("kept", replace=[there])

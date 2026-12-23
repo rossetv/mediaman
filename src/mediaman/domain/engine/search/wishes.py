@@ -47,7 +47,6 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search.context import aired_ids
 from mediaman.domain.engine.search.space import Rooms, free_bytes_for, has_room, needed
-from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.shared.audit import log_audit
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
@@ -271,6 +270,20 @@ def _is_over(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> str:
     if not files.keys() <= there.keys():
         return "the file it was to replace is gone"
     return NO_ROOM_CAME if kept["until"] <= now.isoformat() else ""
+
+
+def ends_a_pick(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> bool:
+    """Whether a download of the episodes *slots*, or of the film, would end the wait for room of a
+    copy a person picked, as that then has one on its way for a file it was to replace."""
+    for row in conn.execute(_CHOSEN).fetchall():
+        kept = json.loads(row["parsed"])
+        if (
+            row["kind"] == kind
+            and kept["picked"]
+            and not set(map(int, kept["files"])).isdisjoint(slots)
+        ):
+            return True
+    return False
 
 
 def _files_there(
@@ -536,8 +549,6 @@ def _missing(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> sqlit
 def in_question(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
     """Of those that wait, the ones only a person's word that they are the title's makes room for. Not
     one that holds an episode with a file: a word on it would not have it take that file's place."""
-    if read_eviction_config(conn).mode != "on":
-        return []  # nothing goes for any of them
     return [
         wish
         for wish in waiting(conn, now)

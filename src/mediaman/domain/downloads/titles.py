@@ -637,10 +637,17 @@ def _with_year(engine: Engine, row: Row) -> str:
 
 def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem]) -> Row:
     """*row* with the first of *waits*, or else of the releases found for it, put to an admin, unless
-    something else of it is stuck: that comes first."""
+    something else of it is stuck: that comes first, but for a picked copy that only waits for room
+    to be fetched, which could take days."""
     if not waits:
         waits = [q for q in row.searches if q.kept is not None and q.kept.found]
-    if not waits or "stuck" in row.item:
+    if not waits or (
+        "stuck" in row.item
+        and any(
+            p.stuck and not (p.stuck == "room" and p.download and p.download.unfetched)
+            for p in row.parts
+        )
+    ):
         return row
     # The one just chosen would seem to be what the next question is about.
     if any(q.status is QueueStatus.IMPORTING and not q.finishing for q in row.downloads):
@@ -649,6 +656,7 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem]) -> Row:
     assert first is not None  # _doubted gives no other
     item = cast(Item, dict(row.item))
     item["group"], item["stuck"], item["title"] = "needs", "doubt", _with_year(engine, row)
+    item.pop("part", None)  # that was of the picked copy
     if item["state"] not in _MOVES:
         item["state"], item["percent"] = "needs_attention", None
     item["can"] = [*item["can"], *(["use"] if first.videos else []), "remove"]  # type: ignore[list-item]

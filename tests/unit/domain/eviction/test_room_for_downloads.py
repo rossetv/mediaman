@@ -1607,11 +1607,15 @@ def test_a_choice_that_cannot_be_taken_any_more_ends_with_a_word(world, in_doubt
     assert state.titles_chosen_for(world.conn) == []
 
 
-def test_with_eviction_off_nobody_is_asked_as_nothing_would_go(world, in_doubt, monkeypatch):
-    monkeypatch.setattr(
-        wishes, "read_eviction_config", lambda conn: EvictionConfig("off", KEEP, 8, True, False)
-    )
-    assert _asks(world) is None
+def test_with_eviction_off_a_person_is_asked_too_and_a_yes_alone_removes_nothing(world, in_doubt):
+    world.conn.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
+    world.conn.commit()
+    asked = _asks(world)
+    assert asked.file == OFFERED
+
+    wishes.answer(world.conn, asked.ref, NOW, use=True)
+
+    assert _asks(world) is None and world.evicts() == 0
 
 
 @pytest.mark.parametrize(
