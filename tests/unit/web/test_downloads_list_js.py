@@ -62,14 +62,14 @@ def test_a_title_looked_for_says_in_one_line_how_that_stands_and_when_it_looks_a
         name: out[name]["when"] for name in out if name not in ("keys", "chip", "alone", "quiet")
     }
     assert said == {
-        "found": "No copy found yet. Looks again at 00:00.",
+        "found": "Not available yet. Looks again at 00:00.",
         "never": "Looking for a copy",
         "spent": "Looking for a copy. Looks again at 00:00.",
-        "past": "No copy found yet",
+        "past": "Not available yet",
         "looking": "Looking for a copy",
         "room": "There’s no room for it yet. It goes on once there is.",
-        "show": "No copy found yet. Looks again at 00:00.",
-        "viewer": "No copy found yet. Looks again at 00:00.",
+        "show": "Not available yet. Looks again at 00:00.",
+        "viewer": "Not available yet. Looks again at 00:00.",
         "setup": "Not looking yet. Add an indexer in Settings and it starts looking.",
     }
     assert out["found"]["sub"] == "Film · since Tuesday"
@@ -87,7 +87,7 @@ def test_look_now_is_said_at_once_and_never_claimed_with_no_searches_left() -> N
     )
     assert out["sent"] == [["/api/downloads/movie-5/look", {}]]
     told = ["Searches are used up until 00:00. It goes on by itself."]
-    stands = "No copy found yet. Looks again at 00:00."
+    stands = "Not available yet. Looks again at 00:00."
     assert out["late"] == [told, stands]
     assert out["spent"] == [told, [], stands]
 

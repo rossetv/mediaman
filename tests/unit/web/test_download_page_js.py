@@ -254,7 +254,7 @@ def test_one_button_goes_from_get_it_to_play(run: dict) -> None:
     assert said == {
         "searching": ("Looking for a copy", "scaleX(0)", "Looking for a copy"),
         "queued": ("Getting it", "scaleX(0)", "Getting it"),
-        "notFound": ("No copy found yet", "scaleX(0)", "No copy found yet"),
+        "notFound": ("Not available yet", "scaleX(0)", "Not available yet"),
         "downloading": ("5 min left", "scaleX(0.34)", "Downloading"),
         "later": ("Downloading", "scaleX(0.8)", "Downloading"),
         "unanswered": ("Downloading", "scaleX(0.8)", "Downloading"),
@@ -303,7 +303,7 @@ def test_a_folder_that_waits_is_said_as_the_other_places_say_it(
 def test_a_title_that_is_not_coming_soon_says_when_it_might(states: dict) -> None:
     assert states["coming"]["pill"].replace("\xa0", " ").startswith("Out 12 Jan")
     assert "Expected on Tuesday 12 January" in states["coming"]["line"]
-    assert states["gaveUp"]["pill"] == "No copy found yet"
+    assert states["gaveUp"]["pill"] == "Not available yet"
     assert "once a week" in states["gaveUp"]["line"]
     assert states["room"]["pill"] == "Making room"
 

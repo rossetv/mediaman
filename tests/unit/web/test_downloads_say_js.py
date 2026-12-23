@@ -39,9 +39,9 @@ def test_every_state_answers_when_it_can_be_watched() -> None:
         "movie-514": "Getting it",
         "movie-515": "Looking",
         "movie-505": "Looking",
-        "movie-503": "No copy found yet",
-        "tv-605": "No copy found yet",
-        "movie-516": "No copy found yet",
+        "movie-503": "Not available yet",
+        "tv-605": "Not available yet",
+        "movie-516": "Not available yet",
         "tv-604": "10\u00a0Mar",
         "movie-517": "2\u00a0Apr",
         "movie-508:better": "26 min",
@@ -263,7 +263,7 @@ def test_the_pill_goes_from_get_it_to_play() -> None:
         "/watch/play/5511?resume=1",
     )
     assert pills["movie-505"]["text"] == "Looking for a copy"
-    assert pills["movie-503"]["text"] == "No copy found yet"
+    assert pills["movie-503"]["text"] == "Not available yet"
     assert pills["tv-604"]["text"] == "Out 10\u00a0Mar"
     assert pills["movie-501"]["text"] == "Getting it"
 
@@ -301,7 +301,7 @@ def test_the_pill_says_the_percent_too_where_it_is_asked_to() -> None:
     assert made["percent"] == [
         "63% · 12 min left",
         "Getting it",
-        "No copy found yet",
+        "Not available yet",
         "Play",
         "Play",
     ]
@@ -378,7 +378,7 @@ def test_a_title_no_search_of_which_has_ended_is_still_looked_for() -> None:
     assert not any(w in str(out["viewer"]) for w in ("ndexer", "earches", "NZBGet"))
     assert out["admin"]["client_busy"]["facts"].startswith("NZBGet isn’t ready for it yet.")
     # It was searched for once, and only waits for more searches.
-    assert out["before"] == "No copy found yet"
+    assert out["before"] == "Not available yet"
 
 
 def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -> None:
@@ -457,7 +457,7 @@ def test_a_failed_copy_waiting_its_turn_says_it_failed_and_that_another_is_looke
             out["facts"] if isinstance(out["facts"], str) else " ".join(out["facts"]),
         ]
     )
-    assert out["say"]["when"] == "No copy found yet"
+    assert out["say"]["when"] == "Not available yet"
     assert "failed" in said and "turn comes" in said
 
 

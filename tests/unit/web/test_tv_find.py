@@ -32,11 +32,11 @@ def test_the_list_holds_what_was_asked_for_and_is_one_press_from_either_side_of_
         "Lanterns [Play]",
         "# On the way",
         "Kites [12 min left]",
-        "Post [No copy found yet]",
+        "Post [Not available yet]",
         "# Not out yet",
         "Orbit [In cinemas from 14 March]",
         "# Not found",
-        "Moon [No copy found yet]",
+        "Moon [Not available yet]",
     ]
     assert (out["focused"], out["left"], out["back"], out["right"]) == (
         "A",
@@ -77,7 +77,7 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024", "Waiting for space", 100],
         ["Film · 2024", "!Getting it", 100],
         ["Film · 2024", "Looking for a copy", 100],
-        ["Film · 2024", "No copy found yet", 100],
+        ["Film · 2024", "Not available yet", 100],
         ["Film · 2024", "At home from 14 March", 100],
         ["Film · 2024", "Not out yet", 100],
     ]

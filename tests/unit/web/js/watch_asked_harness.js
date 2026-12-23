@@ -204,7 +204,7 @@ const scenarios = {
   },
   // Of what the strip does not list the row's own answer says how it stands.
   async unlisted() {
-    const says = ['Looking for a copy', 'No copy found yet', 'On hold', null];
+    const says = ['Looking for a copy', 'Not available yet', 'On hold', null];
     const t = load({ items: says.map((words, i) => item(20 + i, 'queued', { says: words })) });
     await settle();
     return t.lines();
