@@ -1,0 +1,88 @@
+"""The real mediaman, for a test to drive over HTTP beside a real NZBGet.
+
+Run as ``python -m tests.nzbget.app <TMDB stand-in's address>`` with mediaman's own environment
+variables. Only TMDB is answered by a stand-in, and no other name is looked up, so nothing leaves
+this machine. What mediaman does every few minutes it does every few seconds, so that a test need
+not wait, and a fetch that goes on without end shows.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import socket
+import sys
+from datetime import timedelta
+from urllib.parse import urlsplit
+
+TMDB = "api.themoviedb.org"
+
+
+def _stay_here(stand_in: str) -> None:
+    look_up = socket.getaddrinfo
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else str(host)
+        if name == TMDB:
+            name = "93.184.215.14"  # never connected to: the stand-in answers
+        elif not name.startswith("127.") and name != "localhost":
+            raise socket.gaierror(f"{name} is not looked up in a test")
+        return look_up(name, port, *args, **kwargs)
+
+    # Before mediaman is imported: it keeps the resolver it finds.
+    socket.getaddrinfo = getaddrinfo
+    from mediaman.platform.http.client import _core
+
+    dispatch = _core._dispatch
+
+    def answered_here(caller, method, url, **kwargs):
+        parts = urlsplit(url)
+        if parts.hostname == TMDB:
+            url = f"{stand_in}{parts.path}"
+        return dispatch(caller, method, url, **kwargs)
+
+    _core._dispatch = answered_here
+
+
+def _hurry() -> None:
+    from mediaman.domain.engine.decide import planner
+    from mediaman.domain.engine.live import runtime
+    from mediaman.domain.engine.search import rss
+    from mediaman.domain.library.scanner import scheduler
+    from mediaman.domain.media_actions import swap
+
+    runtime.SEARCH_EVERY_S = 2.0
+    runtime.QUEUE_EVERY_S = 5.0
+    rss.clamp_interval = lambda _minutes: 5 / 60
+    planner.CUTOFF_PER_HOUR = 1000
+    # Plex is read again at once, not a minute after an import.
+    scheduler._SYNC_AHEAD_EVERY = timedelta(seconds=4)
+    swap._DOWNLOAD_EVERY_S = swap._PLEX_EVERY_S = 2.0
+    runtime.show_what_was_asked_for = lambda *_: scheduler.bring_library_sync_forward()
+
+
+def _die_before_clearing() -> None:
+    """End as killed just before a finished job's history entry is deleted in NZBGet."""
+
+    def heard(event: str, args: tuple) -> None:
+        if event != "http.client.send" or not isinstance(args[1], bytes):
+            return
+        if b"HistoryFinalDelete" in args[1]:
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    sys.addaudithook(heard)
+
+
+def main() -> None:
+    _stay_here(sys.argv[1])
+    _hurry()
+    if sys.argv[2:] == ["die-before-clearing"]:
+        _die_before_clearing()
+    from mediaman.main import cli_main
+
+    del sys.argv[1:]
+    cli_main()
+
+
+if __name__ == "__main__":
+    main()

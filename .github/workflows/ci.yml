@@ -237,6 +237,36 @@ jobs:
       shards: ${{ needs.changes.outputs.shards }}
       tests: ${{ needs.changes.outputs.tests != 'all' && needs.changes.outputs.tests || '' }}
 
+  nzbget:
+    name: Real NZBGet
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    # The app beside a real NZBGet in a container, with made-up videos on a news server of the
+    # tests' own: every other test has a stand-in for NZBGet, whose answers are always good.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install --require-hashes -r requirements.lock
+          pip install -e ".[dev]"
+          sudo rm -f /etc/apt/sources.list.d/microsoft*
+          sudo timeout 180 apt-get update
+          sudo timeout 240 apt-get install -y --no-install-recommends ffmpeg p7zip-full par2
+
+      - name: Run tests
+        run: pytest tests/nzbget -m nzbget -v --durations=10
+
   lint:
     name: Lint (ruff)
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
