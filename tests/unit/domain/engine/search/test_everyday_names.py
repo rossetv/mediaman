@@ -59,6 +59,15 @@ def test_a_film_posted_without_its_stroked_letters_is_taken_for_it(home):
     assert home.client.sent == [release]
 
 
+def test_a_film_with_a_dotless_i_and_a_barred_h_is_found_in_plain_letters(home):
+    release = "Yildiz.Hal.2019.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+
+    home.press(home.film("Yıldız Ħal"))
+
+    assert home.client.sent == [release]
+
+
 def test_a_show_posted_without_its_stroked_letters_is_taken_for_it(home):
     release = "Brodhosten.S01E01.1080p.WEB-DL.H264-GRP"
     _literal(home, release)
