@@ -640,7 +640,7 @@ def _against_the_file(
 ) -> Iterator[tuple[Reason, str]]:
     """Why the release does not take the place of the file at *slot*, the weightiest first."""
     lesser = f"{only_alone}, so it does not replace the file there"
-    untold = "it may be another title, which nothing in it would tell"
+    untold = "it may be a different film or show, and there would be no way to tell"
     current = ctx.standings.get(slot)
     if current is None:
         if _is_of_the_file(candidate, ctx, slot):
@@ -655,7 +655,7 @@ def _against_the_file(
     if current.left_alone:
         yield Reason.FILE_KEPT, "a person keeps the file there"
     if slot in ctx.stopped:
-        yield Reason.COPY_STOPPED, "a person stopped another copy of the file already there"
+        yield Reason.COPY_STOPPED, "a better copy was stopped before, so the file there stays"
     if name_key(current.release_name or "") == name_key(candidate.name):
         yield Reason.SAME_RELEASE, "it is the release the file already there came from"
     if not is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type):
