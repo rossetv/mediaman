@@ -41,12 +41,17 @@ MINUTE = timedelta(minutes=1)
 REFUSED = f"{state.MAYBE_OTHER_SHOW}nothing tells it from Harbour Lights (2024), and the episode has a file"
 
 
+def _size(name) -> int:
+    # A season pack at one episode's size is passed over as too small for how long it runs.
+    return (4 if ".S01." in name else 1) * 2 * 1024**3
+
+
 class _Indexer:
     def __init__(self, indexer_id, posts) -> None:
         self.items = [
             NewznabItem(
                 title=name, guid=f"post-{n}", link="https://dl.example.invalid/get",
-                size=2 * 1024**3 + n * 1024**2, pubdate=NOW - timedelta(hours=3 + n),
+                size=_size(name) + n * 1024**2, pubdate=NOW - timedelta(hours=3 + n),
                 indexer_id=indexer_id, categories=(5040,), grabs=None, tvdbid=None, imdbid=None,
                 tmdbid=None, tvmazeid=None,
             )

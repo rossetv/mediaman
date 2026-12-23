@@ -124,7 +124,9 @@ def test_sync_now_counts_what_failed(synced: int, start: str) -> None:
     out = _cards("sync", json.dumps({"ok": True, "synced": synced, "errors": 3, "removed": 0}))
     assert out["shown"] == "3 failed"
     assert out["said"][0][0] == "error"
-    assert out["said"][0][1].startswith(start) and "3 failed" in out["said"][0][1]
+    assert out["said"][0][1] == (
+        f"{start}. 3 items failed and stay as they were. Press Sync now again."
+    )
 
 
 # The cards' headers and buttons

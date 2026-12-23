@@ -21,6 +21,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import presence, wanted
 from mediaman.domain.engine.state import (
+    GAVE_UP_SQL,
     SEARCH_REASONS,
     TRIED_ANOTHER,
     own_transaction,
@@ -54,6 +55,13 @@ DAILY_LIMIT = "daily_limit"
 IN_LINE = "in_line"
 #: So many downloads of one title are on their way at a time.
 AT_ONCE = 4
+#: A row of ``engine_grabs`` named g whose import waits for a disk or a viewer: none of its files
+#: is on its way in, and one is still to go in or to take an old file's place.
+_IMPORT_STANDS_SQL = (
+    "g.state = 'importing' AND EXISTS (SELECT 1 FROM engine_import_steps s WHERE s.grab_id = g.id"
+    " AND s.step IN ('planned', 'recorded', 'old_removed')) AND NOT EXISTS (SELECT 1"
+    " FROM engine_import_steps s WHERE s.grab_id = g.id AND s.step IN ('transferring', 'verified'))"
+)
 #: How a search ends that found a release only want of room kept out.
 NO_SPACE = "no_space"
 #: The same of one that may be another title's, which no title goes to make room for.
@@ -71,6 +79,8 @@ CHOSEN_OVER = "chosen_over"
 _OWED_KEY = "owed_searches"
 #: What the ``engine_meta`` keys of the backlog's last ask by a name start with, one a unit.
 _BY_NAME = "by_name:"
+#: The same of a person's last press for a unit: a search it finds waiting keeps its own time.
+_PRESSED = "pressed:"
 #: How a search ends that found, of what is missing, only packs left out for their videos' names.
 UNNAMED_PACKS = "unnamed_packs"
 #: A search whose find is all of release groups that are left out, told as one that took none.
@@ -141,15 +151,10 @@ def enqueue(
             )
             return int(cur.lastrowid or 0)
         if reason == "retry":  # what it is for waits for nothing
-            if row["outcome"] == IN_LINE:  # what was imported since is counted from here
-                conn.execute(
-                    "UPDATE engine_search_jobs SET created_at = MAX(created_at, ?) WHERE id = ?",
-                    (now, row["id"]),
-                )
             conn.execute("UPDATE engine_search_jobs SET outcome = NULL WHERE id = ?", (row["id"],))
         if priority > row["priority"]:
             # When it was last asked for is read from here. A press that waits keeps its place,
-            # and a retry the moment what has come or been stopped since is counted from.
+            # and a retry its time, as it is no new asking for what a person stopped.
             if reason == "press" and row["reason"] != "retry":
                 conn.execute(
                     "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?", (now, row["id"])
@@ -160,6 +165,73 @@ def enqueue(
                 (reason, priority, requested_by, row["id"]),
             )
         return int(row["id"])
+
+
+def _pressed_key(unit: Unit) -> str:
+    return f"{_PRESSED}{unit.kind}:{unit.title_id}:{_season_param(unit)}"
+
+
+def note_press(conn: sqlite3.Connection, unit: Unit, now: str) -> None:
+    """Keep that a person pressed for *unit* at *now*."""
+    with own_transaction(conn):
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (_pressed_key(unit), now),
+        )
+
+
+def asked_at(conn: sqlite3.Connection, unit: Unit) -> str:
+    """When *unit* was last pressed for or a search of it planned; when its title was added if
+    neither is known."""
+    table = "engine_movies" if unit.kind == "movie" else "engine_series"
+    row = conn.execute(
+        "SELECT MAX(at) FROM (SELECT created_at AS at FROM engine_search_jobs WHERE kind = ?"  # nosec B608
+        " AND title_id = ? AND (season_number IS ? OR season_number IS NULL)"
+        " AND reason NOT IN ('retry', 'chosen')"
+        # A download deleted in the client is written down as a search of the backlog.
+        " AND COALESCE(outcome, '') != 'deleted_by_hand'"
+        " UNION ALL SELECT value FROM engine_meta WHERE key = ?"
+        f" UNION ALL SELECT added_at FROM {table} WHERE id = ?)",
+        (unit.kind, unit.title_id, _season_param(unit), _pressed_key(unit), unit.title_id),
+    ).fetchone()
+    return str(row[0] or "")
+
+
+def gave_up_at(conn: sqlite3.Connection, unit: Unit) -> str | None:
+    """When the season, or film, gave up; None where it has not, or was pressed for since."""
+    row = conn.execute(
+        "SELECT a.gave_up_at FROM engine_wanted_attempts a WHERE a.kind = ? AND a.title_id = ?"  # nosec B608
+        f" AND a.season_number = ? AND {GAVE_UP_SQL} AND a.gave_up_at >"
+        " COALESCE((SELECT value FROM engine_meta WHERE key = ?), '')",
+        (
+            unit.kind,
+            unit.title_id,
+            -1 if unit.kind == "movie" else unit.season,
+            _pressed_key(unit),
+        ),
+    ).fetchone()
+    return None if row is None else str(row[0])
+
+
+def _end_given_up(conn: sqlite3.Connection, now: str) -> None:
+    """Close each search that stood in line when its season gave up: nothing more of it is
+    fetched from the line. The planner's weekly look for it is asked later, and runs."""
+    lined = conn.execute(
+        "SELECT id, kind, title_id, season_number, created_at FROM engine_search_jobs"
+        " WHERE outcome = ? AND started_at IS NULL AND finished_at IS NULL",
+        (IN_LINE,),
+    ).fetchall()
+    over = [
+        (now, HELD_BACK, job["id"])
+        for job in lined
+        if job["created_at"] <= (gave_up_at(conn, _unit(job)) or "")
+    ]
+    if over:
+        with own_transaction(conn):
+            conn.executemany(
+                "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?", over
+            )
 
 
 def mark_in_line(conn: sqlite3.Connection, job_ids: Collection[int]) -> None:
@@ -255,22 +327,25 @@ def held_for_library(conn: sqlite3.Connection) -> list[int]:
 
 def full_titles(conn: sqlite3.Connection) -> set[tuple[str, int]]:
     """The titles so many of whose downloads are on their way, or not yet judged, that the rest
-    waits. Not one held: a disk or a viewer it waits for must not stop the others."""
+    waits. Not one held, nor one whose import waits: a disk or a viewer it waits for must not stop
+    the others."""
     return {
         (row[0], row[1])
         for row in conn.execute(
-            "SELECT kind, title_id FROM engine_grabs"
+            "SELECT kind, title_id FROM engine_grabs g"  # nosec B608
             " WHERE state IN ('sending', 'queued', 'downloading', 'completed', 'importing')"
-            " GROUP BY kind, title_id HAVING COUNT(*) >= ?",
+            f" AND NOT ({_IMPORT_STANDS_SQL}) GROUP BY kind, title_id HAVING COUNT(*) >= ?",
             (AT_ONCE,),
         )
     }
 
 
-def held(conn: sqlite3.Connection, ahead: Collection[int] = ()) -> list[int]:
+def held(conn: sqlite3.Connection, now: str, ahead: Collection[int] = ()) -> list[int]:
     """The waiting searches not to run yet: ``held_for_library``, and those of titles enough of
     which is on its way, which are marked as in line. Not those for a next or another copy, nor
-    those of *ahead*. The sweep's is closed unrun by ``claim_next``."""
+    those of *ahead*. The sweep's is closed unrun by ``claim_next``, and one in line for a season
+    that gave up is closed here."""
+    _end_given_up(conn, now)
     full = full_titles(conn)
     in_line = []
     if full:
@@ -312,7 +387,7 @@ def claim_next(
     at = datetime.fromisoformat(now)
     # Before the transaction: they read disks.
     passed_over = _passed_over(conn, at)
-    waits = held(conn, ahead)
+    waits = held(conn, now, ahead)
     full = full_titles(conn)
     with own_transaction(conn):
         while True:
@@ -560,8 +635,8 @@ def queue_owed(
 ) -> Unit | None:
     """Queue the backlog's search any of *indexers* has owed the longest and return its unit;
     None when they owe none. What is no longer *missing* is owed nothing. One for a library whose
-    disk is away stays owed until it is back."""
-    away = presence.titles_away(conn)  # before the transaction: it reads disks
+    disk is away, or a title enough of which is on its way, stays owed until it is not."""
+    away = presence.titles_away(conn) | full_titles(conn)  # before the transaction: it reads disks
     with own_transaction(conn):
         before = _owed(conn)
         owed = [o for o in before if o[1] in missing]
@@ -612,14 +687,14 @@ def note_by_name(conn: sqlite3.Connection, unit: Unit, now: str, *, other: bool)
 
 def backlog_waits(conn: sqlite3.Connection, indexer_id: int) -> bool:
     """Whether a search of the backlog waits for the indexer's turn, and not for the disk of its
-    library."""
+    library or for room among its title's downloads."""
     waiting = conn.execute(
         "SELECT kind, title_id FROM engine_search_jobs WHERE reason = 'backlog'"
         " AND started_at IS NULL AND finished_at IS NULL"
     ).fetchall()
     titles = {(job["kind"], job["title_id"]) for job in waiting}
     titles |= {(unit.kind, unit.title_id) for i, unit, _ in _owed(conn) if i == indexer_id}
-    return bool(titles and titles - presence.titles_away(conn))
+    return bool(titles and titles - presence.titles_away(conn) - full_titles(conn))
 
 
 def failed_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
@@ -629,11 +704,12 @@ def failed_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
 
 
 def stopped_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
-    """The episodes (or the film) of the unit's title whose last download a person stopped: here,
-    or by deleting it in the download client."""
+    """The episodes (or the film) of the unit's title whose last download a person stopped, here
+    or by deleting it in the download client, since the unit was last pressed or planned for."""
     by_them = (STOPPED, DELETED_BY_HAND, "cancelled by request")
     marks = ", ".join("?" for _ in by_them)
-    return _last_ended(conn, unit, f"g.state = 'cancelled' AND g.last_error IN ({marks})", by_them)
+    so = f"g.state = 'cancelled' AND g.last_error IN ({marks}) AND g.state_since >= ?"
+    return _last_ended(conn, unit, so, (*by_them, asked_at(conn, unit)))
 
 
 def _last_ended(

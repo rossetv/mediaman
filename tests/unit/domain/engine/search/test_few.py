@@ -321,6 +321,78 @@ def test_a_download_not_yet_filed_keeps_its_place_and_one_held_does_not(home):
     assert len(home.client.sent) == 8
 
 
+@pytest.mark.parametrize(
+    ("steps", "freed"),
+    [(("planned",), 4), (("recorded", "planned"), 4), (("transferring", "planned"), 0)],
+    ids=["waits to go in", "waits to delete the old file", "being copied"],
+)
+def test_an_import_that_waits_for_a_viewer_holds_no_place(home, steps, freed):
+    home.indexer(*_season(1, 12))
+    show = home.show(episodes=_episodes((1, 12)))
+    home.press(Unit("tv", show, 1))
+    now = home.now.isoformat()
+    for (grab,) in home.conn.execute("SELECT id FROM engine_grabs").fetchall():
+        for to in ("downloading", "completed", "importing"):
+            state.set_grab_state(home.conn, grab, to, now)
+        for n, step in enumerate(steps):
+            made = state.begin_import_step(home.conn, grab, f"{grab}-{n}.mkv", now)
+            home.conn.execute("UPDATE engine_import_steps SET step = ? WHERE id = ?", (step, made))
+            home.conn.commit()
+
+    home.run_waiting()
+
+    assert len(home.client.sent) == 4 + freed
+
+
+def _all_fail(home) -> None:
+    for _ in range(100):
+        if not _under_way(home):
+            return
+        _failed(home, _under_way(home)[0])
+    raise AssertionError("still fetching after 100 failures")
+
+
+@pytest.mark.parametrize("pressed", [True, False], ids=["pressed", "by itself"])
+def test_a_season_that_gave_up_has_nothing_more_sent_from_the_line(home, pressed):
+    indexer = home.indexer(*_season(1, 30))
+    show = home.show(episodes=_episodes((1, 30)))
+    unit = Unit("tv", show, 1)
+    _hold(home)
+    if pressed:
+        home.parts[0].run_job(home.parts[0].press(unit))
+    else:
+        home.search_due()
+
+    _all_fail(home)
+    # A search for each failed episode that had no other copy, until the season gave up: the
+    # place of the failure that made it give up is not filled.
+    assert len(home.client.sent) == 11
+    assert indexer.searched <= state.FAILURE_CAP
+
+    searched = indexer.searched
+    home.now += timedelta(days=8)
+    assert home.search_due() == 1  # the weekly look still comes
+    _all_fail(home)
+    assert (len(home.client.sent), indexer.searched - searched) == (15, 1)
+
+    home.now += timedelta(minutes=1)
+    home.parts[0].run_job(home.parts[0].press(unit))
+    _all_fail(home)
+    assert (len(home.client.sent), indexer.searched - searched) == (30, 2)
+
+
+def test_a_season_with_two_copies_of_each_stops_once_it_gave_up(home):
+    indexer = home.indexer(*_season(1, 20, gb=2.0), *_season(1, 20, "BRAVO", gb=1.8))
+    show = home.show(episodes=_episodes((1, 20)))
+    _hold(home)
+    home.parts[0].run_job(home.parts[0].press(Unit("tv", show, 1)))
+
+    _all_fail(home)
+
+    assert len(home.client.sent) <= 4 + state.FAILURE_CAP
+    assert indexer.searched <= state.FAILURE_CAP
+
+
 # --- What a person asked for is not held --------------------------------------
 
 
@@ -419,6 +491,55 @@ def test_a_pressed_episodes_second_copy_goes_before_the_rest_of_its_season(home)
     assert _places(home.client.sent) == ["S01E07", "S01E01", "S01E02", "S01E03"]
 
 
+def test_a_failed_download_with_no_copy_in_hand_is_searched_for_though_others_wait(home):
+    indexer = home.indexer(*_season(1, 8))
+    home.show(episodes=_episodes((1, 8)))
+    home.search_due()
+    _hold(home)
+    indexer.posts.append(_copy(1, 2, "BRAVO"))
+
+    _failed(home, home.client.sent[1])
+
+    assert _copy(1, 2, "BRAVO").name in home.client.sent
+
+
+def test_another_copy_posted_since_is_searched_for_though_others_wait(home):
+    indexer = home.indexer(*_season(1, 8))
+    show = home.show(episodes=_episodes((1, 8)))
+    unit = Unit("tv", show, 1)
+    home.press(unit)
+    _hold(home)
+    indexer.posts.append(_copy(1, 2, "BRAVO"))
+    grab = _latest_grab(home, home.client.sent[1])["id"]
+    row, now = state.get_grab(home.conn, grab), home.now.isoformat()
+    state.add_blocklist(
+        home.conn, "tv", show, row["release_title"], now, guid=row["guid"],
+        indexer_id=row["indexer_id"], reason=state.TRIED_ANOTHER,
+    )  # fmt: skip
+    state.set_grab_state(home.conn, grab, "cancelled", now, error=state.TRIED_ANOTHER)
+
+    home.parts[0].retry_later(unit, frozenset())
+    home.run_waiting()
+
+    assert _copy(1, 2, "BRAVO").name in home.client.sent
+
+
+def test_a_pressed_episode_not_among_the_finds_is_searched_for(home, monkeypatch):
+    indexer = home.indexer(*_season(1, 8))
+    show = home.show(episodes=_episodes((1, 12)))
+    unit = Unit("tv", show, 1)
+    home.press(unit)
+    _hold(home)
+    indexer.posts.append(_copy(1, 11, "BRAVO"))
+    with monkeypatch.context() as patch:
+        patch.setattr(home, "run_waiting", lambda: None)
+        home.arrive()  # its place is free until the next tick
+
+    home.parts[0].run_job(home.parts[0].press(unit, first=frozenset({EpisodeRef(1, 11)})))
+
+    assert _copy(1, 11, "BRAVO").name in home.client.sent
+
+
 def test_the_feed_sends_four_and_queues_a_search_for_the_rest(home):
     indexer = home.indexer(post("Filler.S01E01.1080p.WEB-DL.x264-ALPHA", hours=5))
     show = home.show(episodes=_episodes((1, 8)), aired=NOW)
@@ -489,6 +610,21 @@ def test_a_stopped_show_has_nothing_more_fetched(home):
     assert len(home.client.sent) == 4
 
 
+def test_a_full_title_does_not_take_the_turn_an_indexer_owes_the_others(home):
+    indexer = home.indexer(*_season(1, 6), daily_query_limit=1000)
+    long = home.show(episodes=_episodes((1, 6), (2, 1)))
+    other = home.show("Other Show", episodes=((1, 1),))
+    home.press(Unit("tv", long, 1))
+    for minute, unit in enumerate((Unit("tv", long, 2), Unit("tv", other, 1))):
+        at = (home.now + timedelta(minutes=minute)).isoformat()
+        search_state.note_turns(home.conn, unit, at, asked=(), missed=(indexer.id,))
+
+    home.run_waiting()
+
+    assert search_state.search_progress(home.conn, Unit("tv", other, 1)).searches == 1
+    assert not search_state.backlog_waits(home.conn, indexer.id)  # nothing that will ask waits
+
+
 # --- What a person stopped ---------------------------------------------------
 
 
@@ -513,6 +649,21 @@ def _restart(home) -> None:
     home.close()
     home._parts = None
     _hold(home)
+
+
+def _failed(home, name: str) -> None:
+    """The latest download of *name* comes to nothing."""
+    home.now += timedelta(minutes=5)
+    grab = _latest_grab(home, name)["id"]
+    state.set_grab_state(home.conn, grab, "downloading", home.now.isoformat())
+    failures.release_failed(
+        home.conn,
+        grab,
+        "the download failed",
+        now=home.now.isoformat(),
+        next_release=lambda unit: home.parts[0].retry_next(unit, asked=False),
+    )
+    home.run_waiting()
 
 
 @pytest.mark.parametrize("stop", [_deleted_in_the_client, _cancelled])
@@ -542,20 +693,23 @@ def test_a_stopped_download_is_not_sent_again_from_the_line(home, stop, restarte
     assert _places(home.client.sent[8:]) == ["S01E01"]
 
 
-def test_a_new_press_takes_a_stopped_episode_at_once_though_the_title_is_full(home):
-    home.indexer(*_season(1, 8))
-    show = home.show(episodes=_episodes((1, 8)))
+def test_stopped_episodes_wait_their_turn_when_their_season_is_pressed_again(home):
+    home.indexer(*_season(1, 12))
+    show = home.show(episodes=_episodes((1, 12)))
     unit = Unit("tv", show, 1)
     home.press(unit)
-    _deleted_in_the_client(home, home.client.sent[0])
-    home.run_waiting()
-    assert len(_under_way(home)) == 4
     _hold(home)
+    for name in list(home.client.sent[:3]):
+        _deleted_in_the_client(home, name)
+        home.run_waiting()
 
     home.now += timedelta(minutes=1)
     home.parts[0].run_job(home.parts[0].press(unit))
+    assert len(_under_way(home)) == 4
 
-    assert _places(home.client.sent[5:]) == ["S01E01"]
+    _restart(home)
+    assert _all_arrive(home) == 4
+    assert _files(home) == 12
 
 
 def test_a_stopped_season_pack_is_not_sent_again_from_the_line(home):
@@ -600,6 +754,40 @@ def test_a_failure_after_a_stop_does_not_bring_the_stopped_one_back(home):
     home.fail()  # its own next copy follows, and the freed place is not the stopped one's
 
     assert "S01E01" not in _places(home.client.sent[4:])
+
+
+def test_a_stopped_episode_stays_away_though_others_are_stopped_and_fail_later(home):
+    home.indexer(*_season(1, 12))
+    show = home.show(episodes=_episodes((1, 12)))
+    home.press(Unit("tv", show, 1))
+    _hold(home)
+    for name in list(home.client.sent[:2]):
+        _deleted_in_the_client(home, name)
+        home.run_waiting()
+    _restart(home)
+
+    _failed(home, _under_way(home)[0])
+    _all_arrive(home)
+
+    again = {"S01E01", "S01E02"}.intersection(_places(home.client.sent[2:]))
+    assert (again, _files(home)) == (set(), 9)
+
+
+@pytest.mark.parametrize("single", [False, True], ids=["no other copy", "a copy of its own"])
+def test_a_release_holding_a_stopped_episode_still_brings_what_nothing_else_has(home, single):
+    indexer = home.indexer(_copy(1, 1, "ALPHA"), *_season(1, 6)[2:])
+    show = home.show(episodes=_episodes((1, 6)))
+    home.press(Unit("tv", show, 1))
+    _hold(home)
+    double = post("Example.Show.S01E01E02.1080p.WEB-DL.x264-ALPHA", gb=3, hours=300)
+    indexer.posts += [double, _copy(1, 2, "BRAVO")] if single else [double]
+
+    _deleted_in_the_client(home, home.client.sent[0])
+    _restart(home)
+    home.run_waiting()
+    _all_arrive(home)
+
+    assert (double.name in home.client.sent, _files(home)) == (not single, 5 if single else 6)
 
 
 # --- A release group whose posts are dead --------------------------------------
