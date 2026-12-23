@@ -696,6 +696,25 @@ def test_a_disk_that_misses_one_read_raises_no_alarm(conn, disk):
     assert _audits(conn, "eviction_resumed") == []
 
 
+def test_a_title_whose_disk_misses_the_read_after_it_went_counts_once(conn, disk, monkeypatch):
+    film = _movie(conn, disk, "film", days_untouched=300)
+    missed: list[str] = []
+
+    def free(folder):
+        if not os.path.exists(film) and not missed:
+            missed.append(folder)
+            return None
+        return disk.free(folder)
+
+    monkeypatch.setattr(run, "_free_now", free)
+
+    _pass(conn)
+    _pass(conn, now=NOW + timedelta(minutes=1))
+
+    assert missed and not os.path.exists(film)
+    assert conn.execute("SELECT evicted_bytes FROM eviction_days").fetchone()[0] == 10 * GB
+
+
 def test_a_disk_that_misses_its_read_before_an_eviction_raises_no_alarm(conn, disk, monkeypatch):
     _movie(conn, disk, "film", days_untouched=900)
     reads = iter([15 * GB, None])

@@ -781,7 +781,7 @@ def test_a_restart_while_a_title_went_takes_no_other_until_its_space_is_back(wor
         with pytest.raises(KeyboardInterrupt):
             world.run_pass()
 
-    assert world.evicts() == 0
+    assert world.evicts() == 2  # the title that went, counted now
     assert sum(path.exists() for path in world.library.glob("Old */film.mkv")) == 4
 
 
@@ -1930,7 +1930,8 @@ def test_a_restart_as_a_title_goes_waits_only_for_the_space_of_what_went(
     world.now += timedelta(minutes=11)
 
     if went:
-        assert world.evicts() == 0
+        assert world.evicts() == 2 * went  # what went, counted now
+        assert (world.library / "Old 2" / "film.mkv").exists()
         assert world.notice(str(world.library))[0] == "stopped"
     else:
         assert world.evicts() == 6

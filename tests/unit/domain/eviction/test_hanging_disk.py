@@ -3,6 +3,7 @@ title is told once, by what is on the disk."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -22,6 +23,8 @@ from mediaman.domain.eviction.disks import NO_ANSWER
 from mediaman.domain.eviction.incoming import IncomingReport
 from mediaman.domain.eviction.line import GB
 from mediaman.domain.library.scanner.deletions import recover_stuck_deletions
+from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, delete_confirm
+from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import deletion, disk_reads
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -310,3 +313,138 @@ def test_a_keep_that_runs_out_while_the_removal_hangs_leaves_word_of_it(world):
         "SELECT detail FROM audit_log WHERE action = 'delete_incomplete' AND media_item_id = 'first'"
     ).fetchall()
     assert len(said) == 1 and "cut off" in said[0][0]
+
+
+def _person_deletes(world, db_path, title: str) -> threading.Thread:
+    """A person deletes *title* in a request of its own, which hangs on its first file."""
+
+    def request():
+        conn = open_thread_connection(str(db_path))
+        with contextlib.suppress(DeleteRefused):
+            delete_confirm(
+                conn,
+                DeletePlan((title,), None),
+                user="ann",
+                role="admin",
+                via="web",
+                reauthed=True,
+                even_if_playing=True,
+                secret_key="x",
+            )
+        conn.close()
+
+    thread = threading.Thread(target=request, name="disk-removal", daemon=True)
+    thread.start()
+    until = time.monotonic() + 3
+    while world.hung.isdisjoint(world.unlinks) and time.monotonic() < until:
+        time.sleep(0.01)
+    assert not world.hung.isdisjoint(world.unlinks)
+    return thread
+
+
+def test_a_persons_delete_that_hangs_costs_no_title_on_its_disk(world, db_path, monkeypatch):
+    [first], second = _hang_on_disk_one(world)
+    monkeypatch.setattr(removing, "ANSWERS_WITHIN", 30)
+    _person_deletes(world, db_path, "first")
+
+    world.run_pass()
+    world.run_pass()
+
+    # It may be a quick one yet: nobody is told of the disk, and nothing goes beside it.
+    assert [path for path in world.unlinks if world.disk_of(path) == "one"] == [first]
+    assert world.notice("one") is None
+    assert [title for title, _ in world.evicted()] == ["other"]
+
+    monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.2)
+    time.sleep(0.25)
+    world.run_pass()
+    world.run_pass(minutes=3 * 24 * 60)
+    assert world.notice("one") == ("untrusted", NO_ANSWER)
+
+    # Its space is not there yet once the file went.
+    world.answer()
+    world.run_pass()
+    assert not os.path.exists(first) and os.path.exists(second)
+
+
+def test_a_persons_delete_that_failed_holds_its_disk_no_longer(world, db_path):
+    [first], _ = _hang_on_disk_one(world)
+    _person_deletes(world, db_path, "first")
+    world.answer(fails=True)
+
+    world.run_pass()
+
+    assert ("first", 10 * GB) in world.evicted() and not os.path.exists(first)
+
+
+@pytest.fixture
+def silent(monkeypatch):
+    """Make the disk silent of the files put in here, though it tells of everything else; the
+    threads that waited for it."""
+    files: set[str] = set()
+    waited: list[threading.Thread] = []
+    answers, lstat = threading.Event(), os.lstat
+
+    def look(path, **kw):
+        if str(path) in files and not answers.is_set():
+            waited.append(threading.current_thread())
+            answers.wait(3)
+        return lstat(path, **kw)
+
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    monkeypatch.setattr(os, "lstat", look)
+    yield files, waited
+    answers.set()
+
+
+def test_a_pass_after_a_restart_waits_for_no_file_the_disk_is_silent_of(world, silent):
+    [first], second = _hang_on_disk_one(world)
+    world.run_pass()
+    removing._running.clear()
+    # Plex cannot read it either.
+    world.conn.execute("UPDATE media_items SET unlisted = 1 WHERE id = 'first'")
+    world.conn.commit()
+    files, waited = silent
+    files.add(first)
+
+    world.run_pass()
+    world.run_pass()
+
+    assert waited and threading.main_thread() not in waited
+    assert os.path.exists(second)
+    assert world.rows() == [("first", "deleting")]
+    assert world.notice("one") == ("untrusted", NO_ANSWER)
+
+
+def test_a_disk_silent_of_one_title_loses_no_other_in_its_place(world, silent):
+    first, second = world.film("one", "first", days=300), world.film("one", "second", days=200)
+    world.film("two", "other", days=300)
+    files, waited = silent
+    files.update(first)
+
+    world.run_pass()
+    world.run_pass()
+
+    assert waited and threading.main_thread() not in waited
+    assert all(map(os.path.exists, second))
+    assert [title for title, _ in world.evicted()] == ["other"]
+    assert world.notice("one") == ("untrusted", NO_ANSWER)
+
+
+def test_a_title_that_went_as_mediaman_stopped_counts_against_today(world, monkeypatch):
+    [first], second = _hang_on_disk_one(world)
+    world.hung.clear()
+
+    def stops(path, **kw):
+        _unlink(path, **kw)
+        raise SystemExit
+
+    with monkeypatch.context() as patch:
+        patch.setattr(deletion.os, "unlink", stops)
+        with pytest.raises(SystemExit):
+            world.run_pass()
+
+    world.run_pass()
+
+    assert not os.path.exists(first) and os.path.exists(second)
+    assert world.counted_today()["one"] == 10 * GB

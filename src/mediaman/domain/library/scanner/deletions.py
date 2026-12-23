@@ -265,12 +265,14 @@ def _can_be_told(row: DeletionRow) -> bool:
     return _stuck_reads.read(min(map(os.path.dirname, paths)), read) is not None
 
 
-def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> list[DeletionRow]:
+def recover_stuck_deletions(
+    conn: sqlite3.Connection, *, book: bool = True, silent: list[str] | None = None
+) -> list[DeletionRow]:
     """Reconcile ``scheduled_actions`` rows left in the ``deleting`` state.
 
     Runs at the start of each eviction pass, of a live ``DeletionExecutor.execute`` (never under
     dry-run) and at scheduler startup. A row whose disk does not answer is left for
-    a later run. Per row, by what is on disk:
+    a later run, and its title's path added to *silent*. Per row, by what is on disk:
 
     * No tracked files recorded, or any file it had to remove still present: reset
       to ``pending`` so a later pass retries.
@@ -301,7 +303,12 @@ def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> l
     hung mount never holds the write lock. Returns the rows booked as deleted.
     """
     booked: list[DeletionRow] = []
-    rows = [row for row in repository.fetch_stuck_deletions(conn) if _can_be_told(row)]
+    rows = []
+    for row in repository.fetch_stuck_deletions(conn):
+        if _can_be_told(row):
+            rows.append(row)
+        elif silent is not None and row.file_path:
+            silent.append(row.file_path)
     if not rows:
         return booked
     # Read the allowlist once so the file-absent branch can confirm the

@@ -1,16 +1,22 @@
 """Removals that a disk that hangs part-way cannot hold the evictor with.
 
-Each runs on a thread of its own, at most one for each disk. It asks before each file goes, and
+Each of the evictor's runs on a thread of its own, at most one for each disk. It asks before each file goes, and
 is waited for ``ANSWERS_WITHIN`` between two of its files. After that it is left to itself: the
 file it hangs on may still go once the disk answers, but no other. Until it ends its disk counts
 as one that does not answer, and what it did is then told by what is on the disk, as after a crash.
+
+A person's delete runs on the thread of its request, and is ``entered`` here, so that the evictor
+removes nothing beside it and its disk counts as silent too once it gets no further.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import threading
-from collections.abc import Callable, Collection
+import time
+from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -86,8 +92,39 @@ class _Removal[T]:
         return self._result[0]
 
 
+class _Entered:
+    """A delete on a thread of its own caller."""
+
+    rows: frozenset[int] = frozenset()
+
+    def __init__(self, folders: Collection[str]) -> None:
+        self.folders = frozenset(folders)
+        self._heard = time.monotonic()
+
+    def got_on(self) -> None:
+        self._heard = time.monotonic()
+
+    @property
+    def left(self) -> bool:
+        return time.monotonic() - self._heard >= ANSWERS_WITHIN
+
+
 _lock = threading.Lock()
-_running: set[_Removal[Any]] = set()
+_running: set[_Removal[Any] | _Entered] = set()
+
+
+@contextmanager
+def entered(folders: Collection[str]) -> Iterator[Callable[[], None]]:
+    """Have a delete on the disk of *folders*, made on this thread, known while the block runs;
+    it calls what it is given each time it gets on."""
+    delete = _Entered(folders)
+    with _lock:
+        _running.add(delete)
+    try:
+        yield delete.got_on
+    finally:
+        with _lock:
+            _running.discard(delete)
 
 
 def remove[T](
@@ -98,7 +135,7 @@ def remove[T](
     *folders* are those of its disk and *rows* the ids of the deletions it carries out.
 
     Raises:
-        DiskHangs: when it does not get on in time, or an earlier one on the disk has not ended.
+        DiskHangs: when it does not get on in time, or another on the disk has not ended.
     """
     removal = _Removal[T](folders, rows)
     with _lock:
@@ -115,7 +152,29 @@ def remove[T](
     return removal.wait(note)
 
 
-def _left() -> list[_Removal[Any]]:
+def can_be_read(paths: Iterable[str], folders: Collection[str]) -> bool:
+    """Whether the disk of *folders* tells of each file at *paths*, however many, with no wait of
+    ``ANSWERS_WITHIN`` for any."""
+
+    def look(ask: Note) -> None:
+        for path in paths:
+            ask(path, 0)
+            os.path.lexists(path)
+
+    try:
+        remove(look, lambda *_: None, folders=folders, rows=())
+    except DiskHangs:
+        return False
+    return True
+
+
+def busy_folders() -> frozenset[str]:
+    """The library folders of the disks a removal runs on now, hanging or not."""
+    with _lock:
+        return frozenset().union(*(one.folders for one in _running))
+
+
+def _left() -> list[_Removal[Any] | _Entered]:
     with _lock:
         return [one for one in _running if one.left]
 

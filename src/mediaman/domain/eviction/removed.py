@@ -197,6 +197,8 @@ class Watch(NamedTuple):
     going: Sequence[str] = ()
     #: Whether the disk hung as they went, so that when they did is not known.
     hung: bool = False
+    #: Whether what went of them counts against the day's limit already.
+    counted: bool = False
 
     def went(self, noted: Iterable[Removal]) -> list[Removal]:
         """Which of the files being removed are gone, by those *noted*."""

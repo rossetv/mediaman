@@ -300,6 +300,27 @@ def _within_roots(rows: Sequence[sqlite3.Row], roots: list[str]) -> set[str]:
     }
 
 
+def _rows_on(conn: sqlite3.Connection, disk: LibraryDisk) -> list[sqlite3.Row]:
+    """The titles stored on *disk*."""
+    if not disk.library_ids:
+        return []
+    marks = ",".join("?" * len(disk.library_ids))
+    # rationale: only "?" placeholders are interpolated; every value is bound
+    rows = conn.execute(
+        "SELECT mi.*, (SELECT MAX(wp.credited_at) FROM watch_progress wp"  # nosec B608
+        "  WHERE wp.media_item_id = mi.id) AS credited_at"
+        f" FROM media_items mi WHERE CAST(mi.plex_library_id AS TEXT) IN ({marks})"
+        f" AND mi.unlisted = 0 AND {not_evicted('mi')}",
+        disk.library_ids,
+    ).fetchall()
+    return [r for r in rows if _on_disk(r, disk.folders)]
+
+
+def paths_on(conn: sqlite3.Connection, disk: LibraryDisk) -> list[str]:
+    """Every path ``line_for`` looks at on *disk*."""
+    return [path for row in _rows_on(conn, disk) for path in _files(row)]
+
+
 def _on_disk(row: sqlite3.Row, folders: Sequence[str]) -> bool:
     """Whether the title's folder lies in one of the disk's library folders.
 
@@ -387,18 +408,7 @@ def line_for(
     """
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
-    if not disk.library_ids:
-        return []
-    marks = ",".join("?" * len(disk.library_ids))
-    # rationale: only "?" placeholders are interpolated; every value is bound
-    rows = conn.execute(
-        "SELECT mi.*, (SELECT MAX(wp.credited_at) FROM watch_progress wp"  # nosec B608
-        "  WHERE wp.media_item_id = mi.id) AS credited_at"
-        f" FROM media_items mi WHERE CAST(mi.plex_library_id AS TEXT) IN ({marks})"
-        f" AND mi.unlisted = 0 AND {not_evicted('mi')}",
-        disk.library_ids,
-    ).fetchall()
-    rows = [r for r in rows if _on_disk(r, disk.folders)]
+    rows = _rows_on(conn, disk)
     if not rows:
         return []
     unread = read_history_unread(conn)
