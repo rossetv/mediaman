@@ -90,8 +90,6 @@ def test_a_folder_that_takes_no_writing_or_is_away_is_said_in_the_list() -> None
         "warn": "mediaman can’t write to the films folder. Check its permissions."
     }
     assert got["nav"].startswith("Can’t write to /media/films")
-    assert got["readOnly"] == got["shut"]
-    assert got["readOnlyNav"] == got["nav"]
     assert got["away"] == {"bad": "/media/films isn’t connected"}
     assert got["awayNav"] == "/media/films isn’t connected"
 
@@ -149,39 +147,33 @@ def test_a_folder_that_takes_no_writing_is_said_under_its_row_and_brought_into_s
     assert got["inSight"] == ["stxf-note is-warn"]
 
 
-def test_a_folder_that_takes_no_writing_is_called_used_only_once_the_read_has_it_so() -> None:
+def test_trying_again_says_the_servers_reason_and_draws_what_a_new_read_finds() -> None:
     got = _run("folderUnwritable")
 
-    assert got["refused"] == ["mediaman still can’t write to /media/shut."]
-    assert got["still"] == {
-        "errors": [
-            "mediaman still doesn’t use /media/shut. If it can be written now, choose it again."
-        ],
-        "told": 0,
-    }
-    assert got["tried"]["state"] == "" and len(got["tried"]["told"]) == 1
+    assert got["still"]["errors"] == ["It can’t be written to."] and not got["still"]["told"]
+    assert "can’t write to this folder" in got["still"]["state"]
+    assert got["away"]["errors"] == ["It isn’t connected."] and not got["away"]["told"]
+    assert "isn’t connected" in got["away"]["state"] and got["away"]["choose"] == 1
+    assert got["tried"] == {"errors": [], "told": ["mediaman uses /media/shut now."], "state": ""}
 
 
 def test_a_saved_folder_that_takes_no_writing_is_confirmed_only_by_choosing_it_again() -> None:
     got = _run("folderMended")
 
-    # Trying again confirms nothing, and does not claim to know it still can't be written to.
     assert got["tried"] == {
         "urls": ["/api/engine/roots/5/connected"],
-        "errors": [
-            "mediaman still doesn’t use /media/shut. If it can be written now, choose it again."
-        ],
-        "choose": 1,
+        "errors": ["It can’t be written to."],
     }
+    assert got["shut"] == ["It still can’t be written to."]
     assert got["sent"] == [{"plex_library_id": "1", "root_folder_id": 5}]
     assert got["told"] == ["mediaman uses /media/shut again."] and got["state"] == ""
 
 
-def test_a_note_a_save_brings_has_no_button_to_press_in_vain_and_comes_into_sight() -> None:
-    got = _run("folderUnwritable")["readOnly"]
+def test_a_note_a_save_brings_comes_into_sight() -> None:
+    got = _run("folderUnwritable")["saved"]
 
-    assert "can’t write to this folder" in got["state"] and "still plays" in got["state"]
-    assert got["buttons"] == 0 and got["inSight"] == ["stxf-note is-warn"]
+    assert "can’t write to this folder" in got["state"]
+    assert got["inSight"] == ["stxf-note is-warn"]
 
 
 def test_a_folder_pair_saved_with_a_note_says_it_and_is_not_marked_as_found() -> None:

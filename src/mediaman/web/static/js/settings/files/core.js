@@ -197,7 +197,7 @@
     var sub = document.querySelector('.setg-pg .stx-link[data-sec="files"] .stx-link__sub');
     if (!sub || !F.data) return;
     var lost = F.data.roots.filter(function (r) { return r.exists === false && r.libraries.length; })[0];
-    var shut = F.data.roots.filter(function (r) { return (r.asks || r.unwritable) && r.libraries.length; })[0];
+    var shut = F.data.roots.filter(function (r) { return r.unmarked && r.libraries.length; })[0];
     var away = F.data.roots.filter(function (r) { return r.away && r.libraries.length; })[0];
     var unset = !F.saved.libraries.length && F.plex && F.plex.libraries.length;
     sub.textContent = lost ? lost.path + ' can’t be found'
@@ -262,7 +262,7 @@
   /* The lines of a save's answer that add to what the page shows: one about a folder that has a
      note here says what the note says, and sends the person to this page. */
   function news(answer) {
-    var noted = answer.roots.filter(function (r) { return r.away || r.asks || r.unwritable; });
+    var noted = answer.roots.filter(function (r) { return r.away || r.unmarked; });
     return (answer.said || []).filter(function (line) {
       return !noted.some(function (r) {
         return line.indexOf('folder ' + r.path + ' ') !== -1 || line.indexOf('folder ' + r.path + ',') !== -1;
@@ -337,7 +337,7 @@
       var root = answer.roots.filter(function (r) { return r.id === was.root_folder_id; })[0];
       var said = news(answer);
       if (root && root.away) window.UIFeedback.error(root.path + ' still isn’t connected');
-      else if (root && (root.asks || root.unwritable)) window.UIFeedback.error('mediaman still can’t write to ' + root.path + '.');
+      else if (root && root.unmarked) window.UIFeedback.error(answer.said.join(' '));
       else if (root && root.exists) window.UIFeedback.success(['mediaman uses ' + root.path + ' again.'].concat(said).join(' '));
       else if (said.length) window.UIFeedback.toast(said.join(' '));
       return false; // nothing of the draft was stored

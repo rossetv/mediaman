@@ -84,9 +84,7 @@ def _page(said: Sequence[str] = ()) -> JSONResponse:
     away = set(presence.disconnected(conn)) if on else set()
     unwritable = set(presence.unwritable(conn)) if on else set()
     for root in page["roots"]:
-        # mediaman could not write there as it was chosen: the page's button tries once more.
-        root["asks"] = on and presence.is_unmarked(conn, root["path"])
-        # So is one that takes no writing now, though what it holds plays all the same.
+        # mediaman can't write there, as it was chosen or now; what it holds plays all the same.
         root["unmarked"] = root["path"] in unwritable
         # There or not, it is not the library: its disk is away.
         root["away"] = root["path"] in away and not root["unmarked"]

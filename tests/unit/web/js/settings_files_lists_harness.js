@@ -176,16 +176,20 @@ const scenarios = {
     return { groups: p.text('h3'), nav: p.nav() };
   },
 
+  // The folder note of each library, drawn from a read the server really answered with.
+  async served() {
+    const read = JSON.parse(process.argv[3]);
+    const p = await page('settings/files', {}, { 'GET /api/engine/quality-files': read });
+    return Object.fromEntries(read.libraries.map((l) => [l.plex_library_id,
+      p.F.folderBlock(l.plex_library_id, false).el.querySelector('[data-state]').textContent]));
+  },
+
   /* What is said of a library whose folder takes no writing, or whose disk is away. */
   async folderShut() {
-    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, asks: true, unwritable: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
+    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, unmarked: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
     const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }], roots: [root] });
     const out = { shut: p.F.libs.trouble('1'), nav: p.nav() };
-    Object.assign(p.F.data.roots[0], { asks: false });
-    out.readOnly = p.F.libs.trouble('1');
-    p.F.nav();
-    out.readOnlyNav = p.nav();
-    Object.assign(p.F.data.roots[0], { unwritable: false, away: true });
+    Object.assign(p.F.data.roots[0], { unmarked: false, away: true });
     out.away = p.F.libs.trouble('1');
     p.F.nav();
     out.awayNav = p.nav();
@@ -198,7 +202,7 @@ const scenarios = {
     let answers = 0;
     const films = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [],
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4, monitor_new: 'all' }],
-      roots: [{ id: 4, kind: 'movie', path: '/media/films', exists: true, away, asks: false, unwritable: false, deletable: 'yes',
+      roots: [{ id: 4, kind: 'movie', path: '/media/films', exists: true, away, unmarked: false, deletable: 'yes',
         free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 }] });
     const p = await page('settings/files', {}, {
       'GET /api/engine/quality-files': films,
@@ -245,7 +249,7 @@ const scenarios = {
 
   // No folder to name once more: one that is gone, and one picked and not saved.
   async folderNoChoice() {
-    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: true, asks: false, unwritable: false,
+    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: true, unmarked: false,
       deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
     const p = await page('settings/files', { found: [], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }],
       roots: [root(4, '/media/gone', { exists: false }), root(5, '/media/films')] }, {});
@@ -257,24 +261,26 @@ const scenarios = {
     return { gone, picked: seen() };
   },
 
-  // A folder that takes no writing: picked, tried again, and one that only says so.
+  // A folder that takes no writing: picked, then tried again with each thing that can be found.
   async folderUnwritable() {
-    let asks = true;
-    let unwritable = true;
+    let unmarked = true;
+    let away = false;
     let tries = 0;
     let saved = 4;
-    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: false, asks: false,
-      unwritable: false, deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
+    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: false, unmarked: false,
+      deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
     const read = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [],
-      roots: [root(4, '/media/films'), root(5, '/media/shut', { asks, unwritable })],
+      roots: [root(4, '/media/films'), root(5, '/media/shut', { unmarked, away })],
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: saved }] });
+    const refusal = (message) => new APIError('cannot_use', 'no', 409, null, { message });
     const p = await page('settings/files', {}, {
       'GET /api/engine/quality-files': read,
-      // Refused, then taken and still shut, then writable.
+      // Still shut, then gone away, then writable.
       'POST /api/engine/roots/5/connected': () => {
         tries += 1;
-        if (tries === 1) return new APIError('cannot_use', 'no', 409, null, { message: 'Choose it in Settings.' });
-        if (tries === 3) asks = unwritable = false;
+        if (tries === 1) return refusal('It can’t be written to.');
+        if (tries === 2) { unmarked = false; away = true; return refusal('It isn’t connected.'); }
+        unmarked = away = false;
         return { ok: true };
       },
     });
@@ -282,6 +288,7 @@ const scenarios = {
     await p.go('settings/files/library-1');
     const state = () => p.top().querySelector('[data-state]').textContent;
     const retry = () => p.press(p.top().querySelector('[data-retry]'));
+    const said = () => ({ errors: p.errors.splice(0), told: p.toasts.splice(0).map((t) => t.message) });
     scrolled.length = 0;
     await p.press(p.top().querySelectorAll('.yo-pick-row')[1]);
     await settle();
@@ -291,40 +298,52 @@ const scenarios = {
       underTheRow: box.indexOf(about) === box.indexOf(p.top().querySelector('.stxf-pick')) + 1 };
     saved = 5;
     await retry();
-    out.refused = p.errors.splice(0);
+    out.still = Object.assign(said(), { state: state() });
     await retry();
-    out.still = { errors: p.errors.splice(0), told: p.toasts.length };
+    out.away = Object.assign(said(), { state: state(), choose: p.count('[data-choose]') });
+    unmarked = true;
+    away = false;
+    await p.F.reload();
+    view().sync();
     await retry();
-    out.tried = { state: state(), told: p.toasts.map((t) => t.message) };
+    out.tried = Object.assign(said(), { state: state() });
     scrolled.length = 0;
-    unwritable = true;
+    unmarked = true;
     p.F.data = Object.assign(read(), { said: [] });
     view().sync('saved');
-    out.readOnly = { state: state(), buttons: p.count('[data-retry]'), inSight: scrolled.splice(0) };
+    out.saved = { state: state(), inSight: scrolled.splice(0) };
     return out;
   },
 
-  // A saved folder that took no writing when chosen, mended since: the server, with files recorded
-  // in it, tries nothing and goes on saying it asks.
+  // A saved folder that took no writing when chosen, with files recorded in it: trying again writes
+  // nothing. Choosing it again is refused while it is still shut, and taken once mended.
   async folderMended() {
-    let asks = true;
+    let unmarked = true;
+    let saves = 0;
     const read = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [], said: [],
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 5 }],
-      roots: [{ id: 5, kind: 'movie', path: '/media/shut', exists: true, away: false, asks, unwritable: asks, deletable: 'yes',
+      roots: [{ id: 5, kind: 'movie', path: '/media/shut', exists: true, away: false, unmarked, deletable: 'yes',
         free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 2 }] });
     const p = await page('settings/files', {}, {
       'GET /api/engine/quality-files': read,
-      'POST /api/engine/roots/5/connected': () => new APIError('cannot_use', 'no', 409, null, { message: 'Choose it in Settings.' }),
-      'POST /api/engine/quality-files': () => { asks = false; return read(); },
+      'POST /api/engine/roots/5/connected': () => new APIError('cannot_use', 'no', 409, null, { message: 'It can’t be written to.' }),
+      'POST /api/engine/quality-files': () => {
+        saves += 1;
+        unmarked = saves === 1;
+        return Object.assign(read(), { said: unmarked ? ['It still can’t be written to.'] : [] });
+      },
     });
     folderView(p);
     await p.go('settings/files/library-1');
     const posts = () => p.calls.filter((c) => c[0] === 'POST');
+    const choose = () => p.press(p.top().querySelector('[data-choose]'));
     await p.press(p.top().querySelector('[data-retry]'));
-    const tried = { urls: posts().map((c) => c[1]), errors: p.errors.splice(0), choose: p.count('[data-choose]') };
-    await p.press(p.top().querySelector('[data-choose]'));
-    return { tried, sent: posts().pop()[2].libraries, told: p.toasts.map((t) => t.message),
-      state: p.top().querySelector('[data-state]').textContent };
+    const out = { tried: { urls: posts().map((c) => c[1]), errors: p.errors.splice(0) } };
+    await choose();
+    out.shut = p.errors.splice(0);
+    await choose();
+    return Object.assign(out, { sent: posts().pop()[2].libraries, told: p.toasts.map((t) => t.message),
+      state: p.top().querySelector('[data-state]').textContent });
   },
 
   /* ── The rules card ── */

@@ -3,7 +3,10 @@ rules that are in use."""
 
 from __future__ import annotations
 
+import json
+import subprocess
 import threading
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -477,7 +480,7 @@ def test_an_empty_folder_saved_is_used_at_once_with_a_sentence_and_no_question(a
 
     [root] = saved["roots"]
     assert (films / presence.MARKER).is_file() and presence.away(conn) == []
-    assert not (root["asks"] or root["away"])
+    assert not (root["unmarked"] or root["away"])
     assert len(saved["said"]) == 1 and str(films) in saved["said"][0]
 
 
@@ -532,7 +535,7 @@ def test_a_folder_that_takes_no_writing_is_told_so_and_tried_again(
     films, saved = _empty_library(api, tmp_path)
     [root] = saved["roots"]
     assert saved["said"] == [presence.UNMARKED.format(folder=films)]
-    assert root["asks"] and root["unmarked"] and not root["away"]
+    assert root["unmarked"] and not root["away"]
 
     url = f"/api/engine/roots/{root['id']}/connected"
     refused = api.post(url)
@@ -609,6 +612,37 @@ def test_a_library_that_takes_no_writing_is_told_as_that_by_the_page_and_a_press
         pressed = api.post(f"/api/engine/roots/{root['id']}/connected")
     finally:
         films.chmod(0o755)
-    assert (root["unmarked"], root["away"], root["asks"]) == (True, False, False)
+    assert (root["unmarked"], root["away"]) == (True, False)
     assert pressed.status_code == 409 and "connected" not in pressed.json()["message"]
     assert api.post(f"/api/engine/roots/{root['id']}/connected").status_code == 200
+
+
+def test_the_page_draws_each_folders_note_from_what_the_server_sends(
+    api, conn, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    shut, gone, well = (tmp_path / name for name in ("shut", "gone", "well"))
+    for folder in (shut, gone, well):
+        folder.mkdir()
+    libraries = [_setup("1", "movie", shut), _setup("2", "tv", gone), _setup("3", "tv", well)]
+    assert api.post(URL, json={"libraries": libraries}).status_code == 200
+    (shut / "Film").mkdir()
+    _emptied(conn, gone)
+    shut.chmod(0o555)
+    if run.os.access(shut, run.os.W_OK):
+        pytest.skip("root may write anywhere")
+    try:
+        sent = api.get(URL).text
+    finally:
+        shut.chmod(0o755)
+
+    harness = Path(__file__).parent / "js" / "settings_files_lists_harness.js"
+    drawn = subprocess.run(
+        ["node", str(harness), "served", sent], capture_output=True, text=True, timeout=30
+    )
+
+    assert drawn.returncode == 0, drawn.stderr
+    notes = json.loads(drawn.stdout)
+    assert "can’t write to this folder" in notes["1"]
+    assert "isn’t connected" in notes["2"]
+    assert notes["3"] == "", json.loads(sent)["roots"]

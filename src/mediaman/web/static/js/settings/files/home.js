@@ -84,7 +84,7 @@
     var root = at.root;
     if (!root) return null;
     if (root.exists === false) return { bad: root.path + ' can’t be found' };
-    if (root.asks || root.unwritable) {
+    if (root.unmarked) {
       return { warn: 'mediaman can’t write to the ' + ({ movie: 'films', anime: 'anime' }[entry.kind] || 'TV') + ' folder. Check its permissions.' };
     }
     if (root.away) return { bad: root.path + ' isn’t connected' };
