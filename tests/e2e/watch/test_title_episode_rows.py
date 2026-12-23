@@ -1,6 +1,6 @@
 """A title's page on a narrow and a wide screen: an episode's More stands clear of its text, and
-under it, and follows a turn of the phone; Back closes what is over the page before it leaves it,
-and the Trailer button holds its words."""
+under it, and follows a turn of the phone; Back steps out of what is over the page, a view at a
+time, before it leaves it, and the Trailer button holds its words."""
 
 from __future__ import annotations
 
@@ -71,6 +71,10 @@ def page(browser: Any, watch_app: WatchApp) -> Iterator[Any]:
     page.route("**/api/watch/title/*", _patched)
     page.route("**/api/watch/title/*/season/*", _patched)
     page.route("**/api/watch/tracks/*", lambda route: route.fulfill(json={"remembered": False}))
+    page.route(
+        "**/api/watch/languages/**",
+        lambda route: route.fulfill(json={"languages": [], "copies": []}),
+    )
     page.goto(f"{watch_app.url}/")
     page.goto(f"{watch_app.url}/show/little-hours-3015")
     page.wait_for_selector(".sl__s.is-open .watch-eprow .ep-more")
@@ -128,7 +132,7 @@ def test_an_opened_description_stays_whole_through_a_turn(page: Any) -> None:
 
 
 def _menu(page: Any) -> None:
-    page.locator(".sl__s.is-open .ep-more").first.click()
+    page.locator(".sl__s.is-open .watch-eprow .ep-more").first.click()
     page.wait_for_selector("#title-sheet")
 
 
@@ -159,14 +163,6 @@ def test_back_closes_an_episodes_menu_and_stays_on_the_title(
     _back(page)
     assert page.locator("#title-sheet").count() == 0
 
-    # So does the chooser the menu opens in its own place.
-    _menu(page)
-    page.locator('#title-sheet [data-k="lang"]').click()
-    page.wait_for_selector(".lp-x")
-    _back(page)
-    page.wait_for_selector(".lp-x", state="detached")
-    assert _on_the_title(page)
-
 
 @pytest.mark.parametrize("way", ["escape", "outside", "choice"])
 def test_a_menu_closed_on_the_page_leaves_no_step_behind(
@@ -179,14 +175,90 @@ def test_a_menu_closed_on_the_page_leaves_no_step_behind(
         page.mouse.click(10, 10)
     else:
         page.locator('#title-sheet [data-k="lang"]').click()
-        page.wait_for_selector(".lp-x")
-        page.keyboard.press("Escape")
+        page.locator(".lp-x").click()
         page.wait_for_selector(".lp-x", state="detached")
     page.wait_for_selector("#title-sheet", state="detached")
     page.wait_for_timeout(500)
 
     _back(page)
     page.wait_for_url(f"{watch_app.url}/")
+
+
+def _shown(page: Any) -> str | None:
+    """The name of the menu's view on show, or None with no menu."""
+    if not page.locator("#title-sheet").count():
+        return None
+    return str(page.locator("#title-sheet .tl-sheet__name").inner_text())
+
+
+def _step_back(page: Any, way: str) -> None:
+    if way == "back":
+        _back(page)
+        return
+    if way == "escape":
+        page.keyboard.press("Escape")
+    else:
+        page.locator("#title-sheet .play-on__back").click()
+    page.wait_for_timeout(500)
+
+
+@pytest.mark.parametrize("way", ["back", "escape", "arrow"])
+def test_a_step_out_of_a_view_returns_to_the_menu(page: Any, watch_app: WatchApp, way: str) -> None:
+    _menu(page)
+    menu = _shown(page)
+    page.locator('#title-sheet [data-k="file"]').click()
+    page.wait_for_timeout(500)
+    assert _shown(page) != menu
+
+    _step_back(page, way)
+    assert _shown(page) == menu
+    _back(page)
+    assert _shown(page) is None
+    assert _on_the_title(page)
+
+    _back(page)
+    page.wait_for_url(f"{watch_app.url}/")
+
+
+@pytest.mark.parametrize("way", ["back", "escape"])
+def test_a_step_out_of_the_languages_goes_a_view_at_a_time(
+    page: Any, watch_app: WatchApp, way: str
+) -> None:
+    _menu(page)
+    menu = _shown(page)
+    page.locator('#title-sheet [data-k="lang"]').click()
+    page.locator(".lp-other").click()
+    page.wait_for_selector(".lp-back")
+
+    _step_back(page, way)
+    page.wait_for_selector(".lp-back", state="detached")
+    assert page.locator(".lp-x").is_visible()
+    _step_back(page, way)
+    page.wait_for_selector(".lp-x", state="detached")
+    assert _shown(page) == menu
+
+    _back(page)
+    assert _shown(page) is None
+    _back(page)
+    page.wait_for_url(f"{watch_app.url}/")
+
+
+def test_forward_brings_back_no_menu_and_back_still_closes_the_next(
+    page: Any, watch_app: WatchApp
+) -> None:
+    _menu(page)
+    page.locator('#title-sheet [data-k="file"]').click()
+    _back(page)
+    _back(page)
+    page.evaluate("() => history.forward()")
+    page.wait_for_timeout(500)
+    assert _shown(page) is None
+    assert _on_the_title(page)
+
+    _menu(page)
+    _back(page)
+    assert _shown(page) is None
+    assert _on_the_title(page)
 
 
 @pytest.mark.parametrize("width", [360, 390])

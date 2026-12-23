@@ -93,7 +93,7 @@
     box.style.setProperty('--lp-top', top + 'px');
   }
 
-  function langs(item, opener, byKey) {
+  function langs(item, opener, byKey, from) {
     var m = of(item);
     function show() {
       if (!m.data) return;
@@ -109,8 +109,8 @@
       }
       m.by = opener;
       m.chooser.set(state(m));
-      m.chooser.openLanguages(opener, byKey);
-      if (m.chooser.isOpen()) T.sheet.holdBack(function () { m.chooser.close(true); });
+      m.chooser.openLanguages(opener, byKey, from);
+      if (m.chooser.isOpen()) T.sheet.holdBack(m.chooser.back);
     }
     if (m.data) show();
     else read(m).then(show);
@@ -277,7 +277,7 @@
         list.appendChild(row('i-captions', 'Languages and subtitles', item.season && !m.failed ? 'For all its episodes' : said(m), 'lang', function (b, e) {
           /* The chooser takes the sheet's place, and hands the focus back to what opened the sheet. */
           T.sheet.close();
-          langs(item, opener, e.detail === 0);
+          langs(item, opener, e.detail === 0, function () { open(item, opener); });
         }));
         node.appendChild(list);
         if (item.season) return;

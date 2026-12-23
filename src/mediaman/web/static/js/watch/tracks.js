@@ -155,6 +155,7 @@
     var held = false;          // a change is under way: the control goes on saying what played
     var seen;
     var fresh = null;          // subtitles just added: {id, language}, lit in the menu
+    var under = null;          // called by a step back out of the first view, once it has closed
     var byKeys = false;
 
     var triggers = opts.wraps.map(function (wrap) {
@@ -681,7 +682,12 @@
     }
     function back() {
       if (!box) return;
-      if (stack.length < 2) { close(true); return; }
+      if (stack.length < 2) {
+        var out = under;
+        close(true);
+        if (out) out();
+        return;
+      }
       if (stack[stack.length - 1].gone) stack[stack.length - 1].gone();
       stack.pop();
       var prev = stack[stack.length - 1];
@@ -820,12 +826,15 @@
         }, ms(FADE_MS));
       },
       isOpen: function () { return !!box; },
-      /* From a title's page: its languages, over the page. */
-      openLanguages: function (trigger, byKey) {
+      /* From a title's page: its languages, over the page. A step back out of them calls *from*,
+         where they were opened from something to go back to. */
+      openLanguages: function (trigger, byKey, from) {
         if (box || !languages()) return;
+        under = from;
         open(trigger, byKey, function () { return languages().pageView(); });
       },
       close: close,
+      back: back,
       key: key,
     };
   }

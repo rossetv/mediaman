@@ -6,8 +6,9 @@
  *                        the focus back on the way out
  *   pop()                a step back, from the first one out
  *   close()
- *   holdBack(shut)       Back calls shut() in place of leaving the page: for what the sheet is, or
- *                        opens in its own place. letBack() once it has closed by any other way
+ *   holdBack(step)       Back calls step() in place of leaving the page, and again for as long as
+ *                        step() leaves something open: for what the sheet is, or opens in its own
+ *                        place. letBack() once it has closed by any other way
  *   render()             draws the view on show again, as below
  *   top()                the view on show, or null
  *   redraw(node, draw)   draws *node* again, by draw(fresh node): only what differs is replaced, and
@@ -39,9 +40,9 @@
   var stack = [];
   var opener = null;
 
-  /* Back closes what is over the page: an entry of the history, the page's own over again, so
+  /* Back steps out of what is over the page: an entry of the history, the page's own over again, so
      that everything else the address says stays as it is. */
-  var shutter = null;    // closes what the entry stands for
+  var shutter = null;    // one step out of what the entry stands for
   var stepping = false;  // the step back off it is asked for and not yet made
 
   function held() { return !!(global.history.state && global.history.state.mmSheet); }
@@ -68,8 +69,9 @@
     }
     if (!shutter || held()) return;
     // Back with a question open takes the question away, and only that.
-    if (global.UIFeedback && global.UIFeedback.dismissConfirm && global.UIFeedback.dismissConfirm()) holdBack(shutter);
-    else shutter();
+    if (!(global.UIFeedback && global.UIFeedback.dismissConfirm && global.UIFeedback.dismissConfirm())) shutter();
+    // What is still open keeps Back.
+    if (shutter) holdBack(shutter);
   });
   // Left over from before a reload: nothing is open.
   if (held()) global.history.replaceState(mark(false), '');
@@ -155,9 +157,9 @@
     drag(parts.box);
     render();
     place();
-    global.ModalA11y.register(ID, function () { close(); });
+    global.ModalA11y.register(ID, pop); // Escape
     global.ModalA11y.onOpened(ID);
-    holdBack(function () { close(); });
+    holdBack(pop);
   }
 
   /* Under what opened it, or over it where there is more room; it grows away from it. */
