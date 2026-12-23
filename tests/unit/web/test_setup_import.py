@@ -171,7 +171,19 @@ def _holding(client: TestClient, monkeypatch) -> setup_import._Job:
         raise service.MissingRootsError([("/srv/tv", "sonarr")])
 
     monkeypatch.setattr(service, "apply", apply)
-    return _until(_job(_start_arr(client)), "failed")
+    # A held move still has to look whether setup has finished: finishing before that lets it go.
+    looked = threading.Event()
+    real_look = setup_import._setup_finished
+
+    def look(db_path):
+        finished = real_look(db_path)
+        looked.set()
+        return finished
+
+    monkeypatch.setattr(setup_import, "_setup_finished", look)
+    job_id = _start_arr(client)
+    assert looked.wait(5)
+    return _until(_job(job_id), "failed")
 
 
 def test_another_session_is_told_the_job_expired_just_as_for_an_unknown_id(client_for, monkeypatch):
