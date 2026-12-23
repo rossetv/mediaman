@@ -169,6 +169,7 @@ def test_the_move_is_named_as_lost_only_while_there_is_one_to_lose():
         "readStillOwed": 0,
         "nothingBroughtIn": 0,
         "beingRead": 0,
+        "beingBroughtOver": 0,
     }
 
 

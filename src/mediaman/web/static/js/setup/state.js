@@ -273,14 +273,12 @@
       lines.push('Nothing can be downloaded until ' + downloads.map(function (x) { return x[1]; }).join(' and ') +
         (downloads.length > 1 ? ' are' : ' is') + ' connected. Settings keeps the list.');
     }
-    /* Their saved settings keep the move open afterwards, and an app already brought in is in.
-       Reading Plex instead answers the question, unless a move had already brought titles. */
+    /* A reading of Plex or an import under way answers the question, and goes on. */
     var j = job && job.job;
-    var unanswered = s.library.state === 'ask' && !(j && j.kind === 'plex' && j.state === 'running');
+    var unanswered = s.library.state === 'ask' && !(j && j.kind !== 'scan' && (j.state === 'running' || j.state === 'applying'));
     if (s.library.open && unanswered) {
       lines.push('Bringing your library over from another app is only possible before you finish.');
     }
-    if (job && job.job && job.job.state === 'ready') lines.push('What you looked at to bring over is dropped.');
     var asks = (s.asks || []).map(function (a) { return a.path; });
     if (asks.length) {
       lines.push('Nothing is downloaded into ' + asks.join(' or ') + ' until you say the disk is connected. Settings keeps the question, under Quality & Files.');

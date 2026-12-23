@@ -89,6 +89,7 @@ function state() {
     readStillOwed: move({ state: 'reading' }),
     nothingBroughtIn: move({ state: 'empty' }),
     beingRead: move({ state: 'ask' }, { job: { kind: 'plex', state: 'running' }, elsewhere: null }),
+    beingBroughtOver: move({ state: 'ask' }, { job: { kind: 'arr', state: 'applying' }, elsewhere: null }),
   };
   return out;
 }
