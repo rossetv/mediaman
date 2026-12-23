@@ -600,6 +600,21 @@ const scenarios = {
     return { got: p.sent.got.filter((u) => u.endsWith('/room')), shown, help, focus, stands, posted, afterChange, postedAfterChange, sent: p.sent.posted, after: p.told('movie-502') };
   },
 
+  /* What would go is on the page as the title comes to ask about a copy instead. */
+  async roomThenKept() {
+    const p = page();
+    await p.open();
+    p.server.room = { ok: true, plan: 'aaaa', disk: 'Films', need: 1, frees: 1, titles: [
+      { id: '1', title: 'Marble Parade', season: null, bytes: 1, poster_url: '', watched_at: null, copy: 'found' },
+    ] };
+    await p.act('movie-502', 'room');
+    const before = p.told('movie-502').help;
+    const kept = { download: 'ref-1', file: 'A.mkv', videos: 1, bytes: 1, why: 'x', replaces: [], more: 0, found: false };
+    p.server.answer = changed(answers.admin, 'movie-502', { stuck: 'doubt', why: '', room: undefined, can: ['stop', 'use', 'remove'], kept });
+    await p.advance(31000);
+    return { before, after: p.told('movie-502').help };
+  },
+
   async roomWords() {
     const p = page();
     await p.open();

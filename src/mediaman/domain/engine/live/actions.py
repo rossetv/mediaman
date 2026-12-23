@@ -293,10 +293,16 @@ def use_kept(
         f" AND COALESCE(i.movie_id, i.episode_id) IN ({marks})",
         (row["id"], row["kind"], *slots),
     ).fetchall()
-    # One that a person chose before is theirs, though its disk may be away and nothing begun.
-    if any(other["state"] == "importing" or other["used"] for other in others):
-        raise AlreadyImporting(f"another copy than {ref} is being imported")
     stop = [o["id"] for o in others if state.grab_slots(conn, o["id"]) <= slots]
+
+    def stays(other: sqlite3.Row) -> bool:
+        # One that a person chose before is theirs, though its disk may be away and nothing begun.
+        # One that only waits for who watches the file there can still be stopped.
+        goes = other["id"] in stop and state.import_waits(conn, other["id"])
+        return bool(other["used"]) or (other["state"] == "importing" and not goes)
+
+    if any(map(stays, others)):
+        raise AlreadyImporting(f"another copy than {ref} is being imported")
     if _stop_grabs(conn, stop, now.isoformat(), STOPPED, client=client, mapper=mapper):
         raise AlreadyImporting(f"another copy than {ref} is being imported")
     if not state.use_kept(conn, row["id"], now.isoformat(), why=USED, replace=replace):

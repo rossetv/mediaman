@@ -154,9 +154,12 @@
     return el('div', 'dlp-plan', [el('p', 'dlp-fact', words, { role: 'alert' }), el('ul', '', rows)]);
   }
 
+  // What would go to make its room, until something else is asked of the title.
+  function planFor(item, view) { return item.kept ? null : view.plans[item.key]; }
+
   /* What stands under a stuck row without opening it. */
   function helpOf(item, view) {
-    var plan = view.plans[item.key];
+    var plan = planFor(item, view);
     var busy = view.busy[item.key];
     var fix = fixOf(item);
     var error = alertLine(view.errors[item.key]);
@@ -232,7 +235,7 @@
   function fillRow(row, item, view) {
     var s = D.say(item, view.outage, view.setup);
     var needs = D.holds(item);
-    var open = view.open === item.key && !view.plans[item.key];
+    var open = view.open === item.key && !planFor(item, view);
     var play = view.outage === 'unreached' || item.arriving ? '' : local(item.play);
     var part = function (name) { return row.querySelector('.dlp-row__' + name); };
     row.classList.toggle('is-needs', needs);
@@ -277,12 +280,12 @@
     // Why a press failed is told under the row, open or shut.
     var help = part('help');
     help.hidden = !needs && !error;
-    var asked = needs && view.plans[item.key] ? view.plans[item.key].plan : '';
+    var asked = needs && planFor(item, view) ? planFor(item, view).plan : '';
     // From when a question stands there, or another list in it (panel.js).
     if (asked && asked !== help._asked) help._askedAt = Date.now();
     help._ask = !!asked && asked !== help._asked;
     help._asked = asked;
-    var holds = [needs && item.can, needs && item.kept, needs && view.plans[item.key], needs && view.busy[item.key], error];
+    var holds = [needs && item.can, needs && item.kept, needs && planFor(item, view), needs && view.busy[item.key], error];
     put(help, holds, function () { return needs ? helpOf(item, view) : [alertLine(error)]; });
     // A row that shuts keeps what it held, to fold it away.
     if (open) {

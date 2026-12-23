@@ -140,7 +140,8 @@ def end_wait(conn: sqlite3.Connection, unit: Unit, outcome: str) -> None:
         conn.execute(
             "UPDATE engine_search_jobs SET outcome = ? WHERE outcome = ? AND id = (SELECT MAX(id)"
             " FROM engine_search_jobs WHERE kind = ? AND title_id = ? AND season_number IS ?"
-            " AND finished_at IS NOT NULL)",
+            # A copy a person chose, kept beside the searches, never ran.
+            " AND started_at IS NOT NULL AND finished_at IS NOT NULL)",
             (outcome, NO_SPACE, unit.kind, unit.title_id, _season_param(unit)),
         )
 

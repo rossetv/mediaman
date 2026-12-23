@@ -1487,6 +1487,13 @@ class Importer:
             _move_grab(conn, grab.grab_id, "importing", self._clock(), None)
             return ImportResult(Result.WATCHED, grab.grab_id, flagged=tuple(flagged))
         self._waiting.pop(grab.grab_id, None)
+        if (
+            held
+            and grab.used
+            and _new_files(conn, grab, [e for ids in items.values() for e in ids])
+        ):
+            state.ask_again(conn, grab.grab_id, self._clock())
+            return ImportResult(Result.HELD, grab.grab_id, held)
         return self._settle(conn, grab, flagged, held=held, stopped=stopped, waiting=waiting)
 
     def _judged_again(

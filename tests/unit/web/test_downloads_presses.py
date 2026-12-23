@@ -559,7 +559,7 @@ def test_use_it_of_a_release_only_found_picks_it_and_remove_refuses_it(fake, adm
     fake.add_title(FILM)
     ref = fake.find_in_doubt(FILM, "one", "its name could also mean another")
     row = _row(_press(admin, "movie-501", "use", download=ref), "movie-501")
-    assert row["told"] == "no_space" and "kept" not in row
+    assert (row["state"], row["stuck"]) == ("needs_attention", "room") and "kept" not in row
     assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
 
     ref = fake.find_in_doubt(FILM, "two", "")

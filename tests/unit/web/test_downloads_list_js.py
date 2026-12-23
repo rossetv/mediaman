@@ -295,6 +295,13 @@ def test_make_room_shows_the_titles_first_and_removes_only_what_was_shown() -> N
     assert (out["after"]["when"], out["after"]["help"]) == ("Making room", [])
 
 
+def test_a_question_about_a_copy_takes_the_place_of_what_would_go_to_make_room() -> None:
+    assert _run("roomThenKept") == {
+        "before": ["Not now", "Delete 1 film"],
+        "after": ["Use it", "Remove"],
+    }
+
+
 def test_the_question_says_what_is_deleted_for_good_and_what_for() -> None:
     out = _run("roomWords")
     needs = "A Winter Post needs 8 GB more, then carries on."

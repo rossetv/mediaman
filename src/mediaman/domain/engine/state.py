@@ -479,7 +479,10 @@ def use_kept(
     with own_transaction(conn):
         moved = conn.execute(
             "UPDATE engine_grabs AS g SET last_error = ?, state_since = ?, updated_at = ?,"
-            " picked = 1, asked = 1, used = 1, kept_file = json_set(COALESCE(kept_file, '{}'),"
+            # Room is made for it as for any a person picked, and a wait it had before is over.
+            " picked = 1, asked = 1, used = 1, unsure = 0, doubted_since = NULL,"
+            " size_bytes = COALESCE(size_bytes, json_extract(kept_file, '$.bytes')),"
+            " kept_file = json_set(COALESCE(kept_file, '{}'),"
             "  '$.held_as', last_error, '$.replaces', json(?))"
             f" WHERE g.id = ? AND g.in_doubt = 1 AND {KEPT_SQL}",
             (why, now, now, json.dumps(sorted(replace)), grab_id),

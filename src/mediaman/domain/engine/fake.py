@@ -490,7 +490,11 @@ class FakeEngine:
                         outcome=search.outcome if search else "",
                         next_search_at=search.due if search else None,
                         gave_up=self._failures.get((key, unit), 0) >= FAILURE_CAP,
-                        attention="" if kept is None else MAYBE_ANOTHER,
+                        attention=NO_ROOM
+                        if search and search.outcome == "no_space"
+                        else ""
+                        if kept is None
+                        else MAYBE_ANOTHER,
                         kept=kept or (search.asks if search else None),
                     )
                 )
