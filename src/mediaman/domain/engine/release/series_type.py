@@ -8,15 +8,6 @@ from typing import Any, Literal
 from mediaman.domain.engine.metadata.types import SeriesInfo
 
 SeriesType = Literal["standard", "anime"]
-SERIES_TYPES: tuple[SeriesType, ...] = ("standard", "anime")
-
-
-def resolve_series_type(title_override: str | None, library_default: str) -> SeriesType:
-    """The per-title choice when set, else the library's default; anything unknown is standard."""
-    for value in (title_override, library_default):
-        if value in SERIES_TYPES:
-            return value
-    return "standard"
 
 
 def library_type(library: Mapping[str, Any] | None) -> SeriesType:

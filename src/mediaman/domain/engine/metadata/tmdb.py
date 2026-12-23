@@ -19,7 +19,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -51,8 +51,6 @@ _APPEND_LIMIT = 20
 #: A series with hundreds of episodes answers a season batch with several MiB.
 _MAX_BYTES = 20 * 1024 * 1024
 _CONNECT_TIMEOUT_S = 5.0
-#: TMDB serves 100 changed ids a page; a fortnight is a few hundred pages at most.
-_MAX_CHANGE_PAGES = 1000
 
 # TMDB's release_dates types: 1 premiere, 2 limited theatrical, 3 theatrical, 4 digital,
 # 5 physical, 6 television.
@@ -537,29 +535,6 @@ class TmdbMetadataClient:
             if show_id and episode_id and season is not None and number:
                 episodes.append(FoundEpisode(show_id, episode_id, season, number))
         return FindResult(series_tmdb_id=series, episodes=tuple(episodes))
-
-    def changed_ids(self, kind: str, start: date, end: date) -> tuple[int, ...]:
-        """The ids of every series (kind "tv") or movie (kind "movie") that changed from
-        *start* to *end*; TMDB keeps this to two weeks. Reads every page."""
-        if kind not in ("tv", "movie"):
-            raise ValueError(f"kind must be 'tv' or 'movie': {kind!r}")
-        found: list[int] = []
-        page, pages = 1, 1
-        while page <= pages:
-            if page > _MAX_CHANGE_PAGES:
-                raise TmdbResponseError("TMDB's list of changes ran past the page limit")
-            payload = self._get(
-                f"/{kind}/changes",
-                {"start_date": start.isoformat(), "end_date": end.isoformat(), "page": page},
-            )
-            pages = _int(payload.get("total_pages")) or 1
-            found.extend(
-                found_id
-                for entry in dicts_in(payload, "results")
-                if (found_id := _positive(entry.get("id"))) is not None
-            )
-            page += 1
-        return tuple(found)
 
     def _seasons(self, tmdb_id: int, numbers: list[int]) -> tuple[SeasonInfo, ...]:
         payloads: dict[int, Mapping[str, Any]] = {}

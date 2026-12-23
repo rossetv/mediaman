@@ -8,6 +8,7 @@ run on the test's thread at the test's clock."""
 
 from __future__ import annotations
 
+import inspect
 import itertools
 import os
 import re
@@ -50,7 +51,6 @@ from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, Job
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetSettings
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing import cleanup
@@ -71,6 +71,7 @@ from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.engine.state import FAILURE_CAP
 from mediaman.platform.db import init_db
 from mediaman.platform.db.connection import open_thread_connection
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -1624,3 +1625,17 @@ def test_a_season_stopped_with_nothing_more_to_come_stays_wanted_and_is_not_acti
     state = engine.states([SHOW])[SHOW]
     found = next(s for s in state.seasons if s.number == season)
     assert (found.wanted, found.active, found.missing, state.status) == (True, active, 0, status)
+
+
+def _public(engine: type) -> dict[str, list[str] | None]:
+    """The parameter names of each public method of *engine*; None for a property."""
+    return {
+        name: None if isinstance(found, property) else list(inspect.signature(found).parameters)
+        for name, found in vars(engine).items()
+        if not name.startswith("_") and (isinstance(found, property) or callable(found))
+    }
+
+
+def test_the_stand_in_engine_has_every_method_the_contract_names():
+    stand_in = _public(FakeEngine)
+    assert {name: stand_in.get(name, "missing") for name in _public(Engine)} == _public(Engine)

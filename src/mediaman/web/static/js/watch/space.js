@@ -1365,8 +1365,6 @@
       head: newer ? 'mediaman kept the old cop' + (one ? 'y' : 'ies') + ' of ' + whose + ' apart.' : 'mediaman holds the only copy of ' + whose + '.',
       rest: newer
         ? ' A newer copy is in the library, so ' + (one ? 'it wasn’t' : 'they weren’t') + ' put back. Delete ' + (one ? 'it' : 'them') + ' if you don’t need ' + (one ? 'it' : 'them') + ': ' + paths
-        : kind === 'held_waiting'
-          ? ' A swap for another copy hasn’t finished, so ' + (one ? 'it isn’t' : 'they aren’t') + ' back in the library yet. ' + (one ? 'It is' : 'They are') + ' at ' + paths
           : ' It couldn’t put ' + (one ? 'it' : 'them') + ' back in the library. Move ' + (one ? 'it' : 'each') + ' back by hand from ' + paths };
   }
 
@@ -1438,7 +1436,6 @@
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
           rest: n.detail ? ' ' + n.detail : '' };
       case 'held_file':
-      case 'held_waiting':
       case 'held_newer':
         return heldNotice(n.kind, n.files || []);
       case 'downloads_off':

@@ -12,12 +12,12 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import downloads_act
 from mediaman.web.routes.watch import manage_api
 from tests.helpers.factories import insert_admin_user
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.node_batch import run_node
 
 JS = Path(__file__).parents[1] / "js"

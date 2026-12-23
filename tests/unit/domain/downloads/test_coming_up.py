@@ -9,7 +9,7 @@ import pytest
 from mediaman.domain.downloads import coming_up
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
+from tests.helpers.fake_engine import FakeEngine
 
 TODAY = date(2026, 11, 30)
 

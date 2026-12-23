@@ -36,18 +36,17 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
 from mediaman.domain.engine.library import plex_folders, plex_paths, store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
-from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.eviction.removed import removals
 from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
 from mediaman.web.history_text import shown_detail
 from mediaman.web.repository.asked import requests_of
 from tests.helpers.factories import insert_settings
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.engine.grab.test_grabber import World
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
@@ -171,13 +170,10 @@ def _world(monkeypatch, conn, tmp_path):
     conn.commit()
 
 
-def switch_on(monkeypatch, conn, engine, *, ready: bool = True) -> None:
-    """The engine on and published; *ready* once the rows kept from before it are moved over."""
+def switch_on(monkeypatch, engine) -> None:
+    """The engine on and published."""
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(current, "_published", [engine])
-    if ready:
-        conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, ?)", (REKEYED_KEY, "x"))
-        conn.commit()
 
 
 def press(
@@ -203,7 +199,7 @@ def press(
 
 def pressed_film(monkeypatch, conn, plex, fake, engine=None, *, dolby_vision=True) -> None:
     """The engine on, and a swap of the film pressed; Plex playing its file."""
-    switch_on(monkeypatch, conn, engine or fake)
+    switch_on(monkeypatch, engine or fake)
     plex.files["401"] = lambda: file_of(fake, FILM)
     press(conn, arr_id=fake.ids_of(FILM).title, dolby_vision=dolby_vision)
 
@@ -262,7 +258,7 @@ def test_a_copy_of_an_episode_takes_only_a_release_of_just_the_episodes_its_file
     monkeypatch, conn, plex
 ):
     fake = show_engine()
-    switch_on(monkeypatch, conn, fake)
+    switch_on(monkeypatch, fake)
     plex.files["201"] = lambda: file_of(fake, SHOW, EpisodeRef(1, 7))
     ids = fake.ids_of(SHOW)
     press(
@@ -498,7 +494,7 @@ def test_a_row_that_names_another_engine_title_is_closed_and_nothing_is_grabbed(
     monkeypatch, conn, plex
 ):
     fake = film_engine()
-    switch_on(monkeypatch, conn, fake)
+    switch_on(monkeypatch, fake)
     plex.files["401"] = lambda: file_of(fake, FILM)
     press(conn, arr_id=fake.ids_of(FILM).title + 100)
 
@@ -510,19 +506,8 @@ def test_a_row_that_names_another_engine_title_is_closed_and_nothing_is_grabbed(
 
 @pytest.mark.parametrize("mode", ["on", "off"], ids=["starting", "downloads off"])
 def test_while_the_engine_starts_or_downloads_are_off_no_swap_moves(monkeypatch, conn, mode):
-    switch_on(monkeypatch, conn, None)
+    switch_on(monkeypatch, None)
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-    press(conn)
-
-    swap.run(conn, "secret", "401")
-    swap.look_again(conn, "secret")
-
-    assert swap.load(conn, "401").step == "looking"
-
-
-def test_until_the_rows_are_moved_to_the_engines_ids_no_swap_moves(monkeypatch, conn):
-    # Before the move the row's 55 is Radarr's id, which names another title to the engine.
-    switch_on(monkeypatch, conn, _Boom(), ready=False)
     press(conn)
 
     swap.run(conn, "secret", "401")
@@ -968,7 +953,7 @@ def test_two_episodes_of_one_file_pressed_apart_have_it_grabbed_and_replaced_onc
 ):
     fake = show_engine()
     one = _OneFile(fake)
-    switch_on(monkeypatch, conn, one)
+    switch_on(monkeypatch, one)
     ids = fake.ids_of(SHOW)
     for key, number in (("201", 7), ("202", 8)):
         plex.files[key] = lambda: file_of(one, SHOW, EpisodeRef(1, 7))
@@ -1007,7 +992,7 @@ def test_no_copy_found_waits_and_the_daily_look_swaps_one_in_without_a_new_press
 
 
 def test_the_daily_look_carries_swaps_on_one_at_a_time_in_its_own_thread(monkeypatch, conn):
-    switch_on(monkeypatch, conn, _Boom())
+    switch_on(monkeypatch, _Boom())
     press(conn, "401")
     press(conn, "402", arr_id=56)
     ran = []
@@ -1039,7 +1024,8 @@ def test_the_daily_look_hands_a_grabbed_copy_to_its_follower_and_searches_the_ne
         " tmdb_id, added_at, file_path, file_size_bytes) VALUES ('402', 'Other', 'movie', 1,"
         " '402', 604, datetime('now'), '/o', 1)"
     )
-    switch_on(monkeypatch, conn, fake)
+    conn.commit()
+    switch_on(monkeypatch, fake)
     films = (("401", FILM, "Film.2020"), ("402", OTHER_FILM, "Other.2021"))
     for key, film, _ in films:
         plex.files[key] = lambda film=film: file_of(fake, film)
@@ -1085,7 +1071,7 @@ def test_a_copy_the_daily_look_grabs_for_someone_idle_leaves_them_idle(monkeypat
 @pytest.fixture
 def old(monkeypatch, conn, tmp_path) -> Path:
     """A film's file in the library, with the engine on: settling a link asks it nothing."""
-    switch_on(monkeypatch, conn, _Boom())
+    switch_on(monkeypatch, _Boom())
     path = tmp_path / "library" / "movies" / "Film" / "Film.2160p.DV.mkv"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"old picture")

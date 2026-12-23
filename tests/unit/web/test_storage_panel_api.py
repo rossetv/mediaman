@@ -1322,14 +1322,8 @@ def test_with_downloads_off_the_panel_says_so_and_drops_what_the_last_pass_said(
     assert stats["storage"]["reclaimable_bytes"] == 0
 
 
-@pytest.mark.parametrize(
-    ("step", "kind"), [("not_in_arr", "held_file"), ("looking", "held_waiting")]
-)
-def test_an_old_file_held_apart_is_named_to_the_admin_on_both_tabs(
-    conn, world, get, monkeypatch, step, kind
-):
-    # Its swap may still go on: the engine has not taken the unfinished ones over yet.
-    monkeypatch.setattr("mediaman.domain.media_actions.swap.engine_ready", lambda _conn: False)
+@pytest.mark.parametrize("step", ["not_in_arr", "looking"])
+def test_an_old_file_held_apart_is_named_to_the_admin_on_both_tabs(conn, world, get, step):
     link = world.root / "held.mkv"
     link.write_bytes(b"only copy")
     conn.execute(
@@ -1340,7 +1334,7 @@ def test_an_old_file_held_apart_is_named_to_the_admin_on_both_tabs(
     )
     conn.commit()
 
-    held = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == kind]
+    held = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "held_file"]
 
     assert [n["files"] for n in held] == [[{"title": "A Film", "path": str(link)}]]
     assert set(held[0]["tabs"]) == {"storage", "reclaimable"}

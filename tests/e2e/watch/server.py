@@ -17,7 +17,7 @@ Seams, all in this process and none in the app:
   from the state, so /media/movies and /media/tv need not exist; and as nothing is ever
   removed, a title's path is checked against the delete folders by name alone.
 - downloads: the app runs with the engine on. The real one is never started:
-  ``engine.fake.FakeEngine``, filled by the state, is published in its place.
+  ``tests.helpers.fake_engine.FakeEngine``, filled by the state, is published in its place.
 - setup: in the ``fresh`` states there is no account, and the setup code is fixed
   (``states.SETUP_CODE``); plex.tv, the Sonarr and Radarr a library is brought in from,
   NZBGet at nzbget.test:6789 and an SMTP server at smtp.test are fakes too.

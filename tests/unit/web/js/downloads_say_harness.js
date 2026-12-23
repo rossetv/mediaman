@@ -176,7 +176,6 @@ const scenarios = {
       })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
-      anothers: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'anothers', next_look: null })),
       unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
       nothing: D.pill(null),
       held: (() => {

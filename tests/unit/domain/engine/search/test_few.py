@@ -17,11 +17,12 @@ from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import actions
 from mediaman.domain.engine.live import engine as live_engine
 from mediaman.domain.engine.search import few, runner
 from mediaman.domain.engine.search.context import load_context
+from tests.helpers.import_steps import begin_step
 
 from .everyday_home import NOW, Home, _file, post
 
@@ -331,7 +332,7 @@ def test_an_import_that_waits_for_a_viewer_holds_no_place(home, steps, freed):
         for to in ("downloading", "completed", "importing"):
             state.set_grab_state(home.conn, grab, to, now)
         for n, step in enumerate(steps):
-            made = state.begin_import_step(home.conn, grab, f"{grab}-{n}.mkv", now)
+            made = begin_step(home.conn, grab, f"{grab}-{n}.mkv", now)
             home.conn.execute("UPDATE engine_import_steps SET step = ? WHERE id = ?", (step, made))
             home.conn.commit()
 
@@ -799,3 +800,41 @@ def test_a_release_holding_a_stopped_episode_still_brings_what_nothing_else_has(
     _all_arrive(home)
 
     assert (double.name in home.client.sent, _files(home)) == (not single, 5 if single else 6)
+
+
+def test_downloads_that_stand_out_a_wait_with_nothing_blamed_hold_no_place(home):
+    """What ended so twice may stand in the client for days before it ends again."""
+    home.indexer(*_season(1, 6))
+    show = home.show(episodes=_episodes((1, 6)))
+    home.press(Unit("tv", show, 1))
+    for _ in range(2):
+        for (grab,) in home.conn.execute(
+            "SELECT id FROM engine_grabs WHERE state = 'queued' ORDER BY id LIMIT 4"
+        ).fetchall():
+            home.now += timedelta(minutes=31)
+            now = home.now.isoformat()
+            failures.blameless(home.conn, grab, failures.STOOD_STILL, now=now)
+            home.run_waiting()
+
+    assert {"S01E05", "S01E06"} <= set(_places(home.client.sent))
+
+
+def test_a_file_whose_replacement_waits_for_a_place_keeps_its_turn(home):
+    """Five files of a show are replaced at a time, and four of its downloads are sent."""
+    home.indexer(*_season(1, 5))
+    here = {n: f"Example.Show.S01E{n:02d}.1080p.WEB-DL.x264-WRONG" for n in range(1, 6)}
+    show = home.show(episodes=_episodes((1, 5)), have=here)
+    home.conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
+    home.conn.commit()
+    assert namesakes.replace_wrong(home.conn, home.now.isoformat()) == 5
+    home.now += timedelta(minutes=1)
+    home.run_waiting()
+    assert len(home.client.sent) == 4
+
+    home.now += timedelta(minutes=1)
+    namesakes.replace_wrong(home.conn, home.now.isoformat())
+    waits = [turn for turn in namesakes.turns(home.conn, show).values() if turn.since is None]
+    _all_arrive(home)
+
+    assert waits == []
+    assert _places(home.client.sent) == [f"S01E{n:02d}" for n in range(1, 6)]

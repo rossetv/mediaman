@@ -7,6 +7,7 @@ import pytest
 from mediaman.domain.engine import config_store, state
 from mediaman.domain.engine.library import store
 from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.import_steps import begin_step
 
 NOW = "2026-01-01T12:00:00+00:00"
 LATER = "2026-02-01T12:00:00+00:00"
@@ -794,7 +795,7 @@ def test_a_file_an_open_import_step_replaces_cannot_be_removed(conn, series):
     ep = store.add_episode(conn, series, 1, 1)
     old = store.add_episode_file(conn, ep, "old.mkv", NOW)
     gid = _grab(conn, [ep])
-    step = state.begin_import_step(conn, gid, "/in/new.mkv", NOW, old_file_id=old)
+    step = begin_step(conn, gid, "/in/new.mkv", NOW, old_file_id=old)
     store.add_episode_file(conn, ep, "new.mkv", NOW)
     for next_step in ("transferring", "verified", "recorded"):
         state.advance_import_step(conn, step, next_step, NOW)
@@ -810,7 +811,7 @@ def test_an_open_movie_import_step_does_not_hold_an_episode_file_of_the_same_id(
     old = store.add_episode_file(conn, ep, "old.mkv", NOW)
     store.add_episode_file(conn, ep, "new.mkv", NOW)
     mid = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
-    state.begin_import_step(conn, _grab(conn, movie=mid), "/in/m.mkv", NOW, old_file_id=old)
+    begin_step(conn, _grab(conn, movie=mid), "/in/m.mkv", NOW, old_file_id=old)
     store.remove_file(conn, "episode", old)
     assert store.get_episode_file(conn, old) is None
 

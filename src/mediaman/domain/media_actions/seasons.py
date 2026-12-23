@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -224,7 +224,7 @@ def add_to_engine_show(
                 result = refusal
                 started.discard(number)
         results[number] = result
-    answer = _answer(title, results, {n: s.held for n, s in seasons.items()})
+    answer = _answer(title, results)
     return replace(answer, started=frozenset(started))
 
 
@@ -364,25 +364,14 @@ def _sentences(results: dict[int, Result]) -> list[str]:
     return said
 
 
-def _answer(
-    title: str, results: dict[int, Result], held: Mapping[int, int] | None = None
-) -> SeasonAnswer:
-    """*held* counts, by season, the episodes that wait for a check."""
+def _answer(title: str, results: dict[int, Result]) -> SeasonAnswer:
     found = set(results.values())
     said = []
     if "asked" in found:
         added = [n for n, result in results.items() if result == "asked"]
         names, verb = _names(added), "is" if len(added) == 1 else "are"
         said.append(f"{names[0].upper()}{names[1:]} of '{title}' {verb} asked for.")
-    waiting = {n: (held or {}).get(n, 0) for n, result in results.items() if result == "held"}
-    said += [
-        f"Season {n} is here, but {watch_catalog.waiting_note(count)}."
-        for n, count in waiting.items()
-        if count
-    ]
-    message = " ".join(
-        [*said, *_sentences({n: r for n, r in results.items() if not waiting.get(n)})]
-    )
+    message = " ".join([*said, *_sentences(results)])
     told: dict[str, object] = {
         "seasons": [{"number": n, "result": result} for n, result in results.items()]
     }

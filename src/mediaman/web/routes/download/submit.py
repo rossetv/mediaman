@@ -39,7 +39,6 @@ from mediaman.domain.media_actions.requests import (
     add_show_to_engine,
     being_read,
     engine_refusal,
-    held_note,
     keep_if_read_fails,
     leaving_film_refusal,
     noted_while_read,
@@ -196,8 +195,6 @@ class _AlreadyThere(Exception):
         self.releases_link = releases_link
         #: The seasons of a whole show that stayed out, and why.
         self.kept_out = ""
-        #: What of a title that is here is missing all the same, "" where nothing is.
-        self.waiting = ""
         #: Why one that is here cannot be played, where the library does not list it.
         self.unplayable: dict[str, str] | None = None
 
@@ -344,8 +341,6 @@ def _submit_to_engine(
             tvdb_id=tvdb_id,
             fetched=fetched,
         )
-        if there.state == ACTION_IN_LIBRARY and tracked is not None:
-            there.waiting = held_note(engine, tracked.key, season_number)
         return there
 
     if tracked is not None:
@@ -570,13 +565,10 @@ def _answer_already_there(
     if there.unplayable:
         extra["unplayable"] = there.unplayable
     said = f"'{title}' has already been added"
-    if there.waiting:
-        said = f"'{title}' is here, but {there.waiting}."
     if season_number is not None:
-        said = already_there(season_number, title, there.waiting)
-    waits = f"{there.waiting}." if there.waiting else ""
-    if missing := " ".join(filter(None, (there.kept_out, waits))):
-        extra["kept_out"] = missing
+        said = already_there(season_number, title)
+    if there.kept_out:
+        extra["kept_out"] = there.kept_out
     if there.kept_out:
         said = with_note(said, there.kept_out)
     if note:

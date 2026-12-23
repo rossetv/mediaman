@@ -40,7 +40,6 @@
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
-    anothers: 'The copies found so far were of another show. It goes on looking.',
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
@@ -61,7 +60,6 @@
   // Where a viewer is told other words than an admin.
   var VIEWERS = {
     none_taken: 'No good copy is out there yet.',
-    anothers: 'No good copy is out there yet.',
     unnamed_packs: 'No good copy is out there yet.',
     daily_limit: LATER,
     unavailable: LATER,
@@ -230,7 +228,7 @@
         : waitsFor(row) ? waitsFor(row)
         : stopped ? 'On hold'
         : told === 'no_space' || told === 'unsure_no_space' ? NO_ROOM
-        : told === 'news_server' || told === 'library_away' || (told === 'anothers' && admin && !row.looking) ? D.toldAs(told, admin) + (told === 'anothers' && next ? ' ' + next : '')
+        : told === 'news_server' || told === 'library_away' ? D.toldAs(told, admin)
         : next ? word + '. ' + next : word,
       sub: line(row.kind === 'film' ? 'Film' : names.length > 3 ? names.length + ' seasons' : names.join(', ') || 'Show',
         row.since ? 'since ' + since(row.since) : '', askers({ who: row.who }))

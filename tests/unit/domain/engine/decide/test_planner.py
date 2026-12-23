@@ -12,8 +12,8 @@ from mediaman.domain.engine import current, state
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.planner import DueSearch, next_search_at
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store, wanted
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)

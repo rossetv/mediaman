@@ -25,7 +25,6 @@ from mediaman.domain.engine.api import (
     RejectionKind,
     ReleaseGone,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
 from mediaman.domain.engine.library import store
 from mediaman.domain.eviction.disks import LibraryDisk
@@ -38,10 +37,10 @@ from mediaman.domain.library.metadata.plex_watch import (
     SubtitleFound,
 )
 from mediaman.domain.media_actions import requests as download
-from mediaman.domain.media_actions import swap
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.repository import language_copies
 from mediaman.web.routes.watch import languages_api, tracks_api
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.media_actions.test_swap import (
     NOW,
     SHOW,
@@ -127,7 +126,7 @@ def app(app_factory, conn, monkeypatch, engine, manager):
         " VALUES ('210', 'Show', 'anime_season', 1, 1, '210', 700, datetime('now'), '/m', 1)"
     )
     conn.commit()
-    switch_on(monkeypatch, conn, engine)
+    switch_on(monkeypatch, engine)
     for limiter in ("_LIMITER", "_COPY_SEARCH_LIMITER"):
         monkeypatch.setattr(languages_api, limiter, RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(tracks_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
@@ -898,18 +897,6 @@ def test_without_an_engine_running_no_copy_is_searched_and_the_refusal_says_why(
     assert resp.status_code == 503 and resp.json()["message"] == said
     assert _ask(alice).status_code == 503
     assert _copies(alice) == []
-
-
-def test_until_the_copies_are_moved_to_the_engines_ids_no_copy_is_searched(
-    alice, conn, monkeypatch
-):
-    conn.execute("DELETE FROM engine_meta WHERE key = 'arr_rekeyed_at'")
-    conn.commit()
-    monkeypatch.setattr(current, "_published", [_Boom()])
-
-    resp = _search(alice)
-
-    assert resp.status_code == 409 and resp.json()["message"] == swap.NOT_READY
 
 
 def test_with_downloads_off_a_copy_asked_long_ago_is_still_given_up_on_a_view(

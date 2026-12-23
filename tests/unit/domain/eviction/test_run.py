@@ -15,7 +15,6 @@ from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine import api as engine_api
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
@@ -25,6 +24,7 @@ from mediaman.domain.eviction.line import GB
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.shared.arr_move import applying_an_import
 from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.fake_plex import SERVER, FakePlex
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)

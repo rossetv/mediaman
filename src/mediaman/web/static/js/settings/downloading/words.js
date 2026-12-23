@@ -508,10 +508,6 @@
           todo: 'Add ' + paths + ' to MEDIAMAN_DELETE_ROOTS where mediaman is set up on your server, then restart it.',
           acts: [check('all', 'Check again')]
         });
-    },
-    not_moved_over: function (p) {
-      return alone('Not everything came over', p.text,
-        { brief: p.text, to: null });
     }
   };
 

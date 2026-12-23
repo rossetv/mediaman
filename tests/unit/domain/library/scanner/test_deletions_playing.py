@@ -8,13 +8,13 @@ from datetime import UTC, datetime
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import playing
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.shared.time import now_iso
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture(autouse=True)

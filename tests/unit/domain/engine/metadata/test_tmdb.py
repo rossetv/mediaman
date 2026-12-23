@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -376,25 +375,6 @@ def test_find_by_tvdb_id_returns_the_series_and_the_episodes_it_matches() -> Non
 def test_find_by_tvdb_id_with_no_match_is_empty_not_an_error() -> None:
     found = _client(lambda p, q: {"tv_results": [], "tv_episode_results": []})[0].find_by_tvdb(1)
     assert (found.series_tmdb_id, found.episodes) == (None, ())
-
-
-def test_changed_ids_reads_every_page_and_sends_the_dates() -> None:
-    pages = {
-        1: {"results": [{"id": 3}, {"id": 4}], "total_pages": 2},
-        2: {"results": [{"id": 9, "adult": False}], "total_pages": 2},
-    }
-    client, http = _client(lambda path, params: pages[params["page"]])
-
-    assert client.changed_ids("tv", date(2026, 12, 1), date(2026, 12, 3)) == (3, 4, 9)
-    first = http.get.call_args_list[0]
-    assert first.args[0] == "/tv/changes"
-    assert first.kwargs["params"]["start_date"] == "2026-12-01"
-    assert first.kwargs["params"]["end_date"] == "2026-12-03"
-
-
-def test_changed_ids_refuses_a_kind_it_does_not_know() -> None:
-    with pytest.raises(ValueError):
-        _client(lambda p, q: {})[0].changed_ids("person", date(2026, 12, 1), date(2026, 12, 2))
 
 
 @pytest.mark.parametrize(

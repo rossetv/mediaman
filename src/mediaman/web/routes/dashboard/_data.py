@@ -84,7 +84,6 @@ _NOTICE_TABS = {
     "off": _BOTH_TABS,
     "downloads_off": _BOTH_TABS,
     "held_file": _BOTH_TABS,
-    "held_waiting": _BOTH_TABS,
     "held_newer": _BOTH_TABS,
 }
 
@@ -494,7 +493,6 @@ def _notices(
     held = held_apart(conn)
     for why, kind in (
         ("failed", "held_file"),
-        ("waiting", "held_waiting"),
         ("newer", "held_newer"),
     ):
         if files := [{"title": t, "path": p} for t, p, said in held if said == why]:

@@ -14,14 +14,11 @@ import pytest
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import (
-    ClientCategory,
     DownloadJob,
-    DownloadNoAnswerError,
     JobStatus,
 )
-from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.failures import UNREAD_RUNTIME
-from mediaman.domain.engine.importing import sample, select
+from mediaman.domain.engine.importing import run, sample, select
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -30,7 +27,6 @@ from mediaman.domain.engine.importing.run import (
     Result,
     aside_path,
     mark_root,
-    stop_for_eviction,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
@@ -40,6 +36,7 @@ from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.eviction.removed import removals
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
 from tests.helpers.factories import insert_media_item
+from tests.helpers.import_steps import begin_step
 
 NOW = "2026-01-01T12:00:00+00:00"
 RELEASE = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -207,6 +204,53 @@ def test_a_video_cut_short_as_it_was_moved_to_a_full_disk_replaces_nothing(
     _grab(conn, [eps[0]], tracking="trk-2")
     assert importer.import_job(_job(tracking="trk-2"), str(job)).result is Result.FAILED
     assert conn.execute(blocked).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("lost", ["its disk", "the library's disk", "a bad sector"])
+def test_a_disk_lost_as_a_video_is_read_blames_no_release(conn, lib, show, monkeypatch, lost):
+    root, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    if lost == "the library's disk":
+        job = root.parent / "downloads" / "Example.Show.S01E01"
+        shutil.move(root / ".mediaman-incoming" / "mm-tv" / "Example.Show.S01E01", job)
+
+    def read(path):
+        if lost == "a bad sector":
+            monkeypatch.setattr(run, "read_parts", _no_answer)
+        elif not root.with_name("unplugged").exists():
+            root.rename(root.with_name("unplugged"))
+            root.mkdir()
+        return None
+
+    done = _importer(conn, minutes=50, read=read).import_job(_job(), str(job))
+
+    assert done.result is Result.HELD
+    how = "waits" if lost != "a bad sector" else "again"
+    assert run.ending(state.get_grab(conn, gid)["last_error"]) == how
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def _no_answer(path):
+    raise OSError(errno.EIO, "Input/output error", str(path))
+
+
+@pytest.mark.parametrize("unread", [1, 9], ids=["once", "each time"])
+def test_a_video_that_cannot_be_read_is_read_once_more_before_its_release_is_blamed(
+    conn, lib, show, unread
+):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    says = [None] * unread + [3000.0] * 9
+
+    importer = _importer(conn, minutes=50, read=lambda _p: says.pop(0))
+    done = importer.import_job(_job(), str(job))
+
+    assert done.result is (Result.IMPORTED if unread == 1 else Result.FAILED)
+    assert state.get_grab(conn, gid)["last_error"] == (None if unread == 1 else UNREAD_RUNTIME)
 
 
 def test_a_copy_put_back_is_waited_for_like_any_deleted_file(conn, lib, show, monkeypatch):
@@ -947,110 +991,6 @@ def test_a_title_the_library_sync_does_not_hold_is_marked_for_nothing(conn, lib,
     assert _marked(conn) == {}
 
 
-class _Client:
-    def __init__(self, queued=(), finished=(), down=False):
-        self.queued, self.finished, self.down = list(queued), list(finished), down
-        self.removed: list[str] = []
-
-    def queue(self):
-        if self.down:
-            raise DownloadNoAnswerError("no answer")
-        return self.queued
-
-    def history(self):
-        return self.finished
-
-    def categories(self):
-        return [ClientCategory("mm-tv", "/downloads/.mediaman-incoming/mm-tv")]
-
-    def remove(self, job):
-        self.removed.append(job.tracking_id)
-
-
-def _client_job(tracking, in_history, path=None):
-    return DownloadJob(
-        client_id="9", tracking_id=tracking, name="job", status=JobStatus.COMPLETED,
-        category="mm-tv", total_bytes=0, remaining_bytes=0, in_history=in_history,
-        output_path=path,
-    )  # fmt: skip
-
-
-def _mapper(root):
-    return PathMapper([("/downloads", str(root))])
-
-
-def test_stopping_for_an_eviction_removes_the_jobs_and_folders_of_the_grabs_it_cancels(
-    conn, lib, show
-):
-    root, job = lib
-    _, eps = show
-    _video(job / f"{RELEASE}.mkv")
-    done = _grab(conn, [eps[0]], tracking="a")
-    queued = state.begin_grab(
-        conn, tracking_id="b", kind="tv", title_id=show[0], release_title=RELEASE,
-        origin="press", now=NOW, episode_ids=[eps[1]],
-    )  # fmt: skip
-    state.set_grab_state(conn, queued, "queued", NOW)
-    client = _Client(
-        queued=[_client_job("b", False)],
-        finished=[_client_job("a", True, f"/downloads/.mediaman-incoming/mm-tv/{job.name}")],
-    )
-    left = stop_for_eviction(conn, [done, queued], NOW, client=client, mapper=_mapper(root))
-    assert left == []
-    assert [state.get_grab(conn, g)["state"] for g in (done, queued)] == ["cancelled"] * 2
-    assert sorted(client.removed) == ["a", "b"]
-    assert not job.exists()
-
-
-def test_stopping_for_an_eviction_leaves_a_grab_being_imported_and_cancels_one_being_sent(
-    conn, lib, show
-):
-    root, job = lib
-    _, eps = show
-    _video(job / f"{RELEASE}.mkv")
-    importing = _grab(conn, [eps[0]], tracking="a")
-    state.set_grab_state(conn, importing, "importing", NOW)
-    sending = state.begin_grab(
-        conn, tracking_id="b", kind="tv", title_id=show[0], release_title=RELEASE,
-        origin="press", now=NOW, episode_ids=[eps[1]],
-    )  # fmt: skip
-    client = _Client(
-        queued=[_client_job("b", False)],
-        finished=[_client_job("a", True, f"/downloads/.mediaman-incoming/mm-tv/{job.name}")],
-    )
-    left = stop_for_eviction(conn, [importing, sending], NOW, client=client, mapper=_mapper(root))
-    assert left == [importing]
-    assert state.get_grab(conn, importing)["state"] == "importing"
-    assert state.get_grab(conn, sending)["state"] == "cancelled"
-    assert client.removed == ["b"] and (job / f"{RELEASE}.mkv").exists()
-
-
-def test_stopping_for_an_eviction_keeps_the_folder_of_a_grab_whose_import_is_open(conn, lib, show):
-    root, job = lib
-    _, eps = show
-    _video(job / f"{RELEASE}.mkv")
-    gid = _grab(conn, [eps[0]], tracking="a")
-    state.begin_import_step(conn, gid, str(job / f"{RELEASE}.mkv"), NOW, target_path="/x.mkv")
-    state.set_grab_state(conn, gid, "held", NOW)
-    client = _Client(
-        finished=[_client_job("a", True, f"/downloads/.mediaman-incoming/mm-tv/{job.name}")]
-    )
-    assert stop_for_eviction(conn, [gid], NOW, client=client, mapper=_mapper(root)) == []
-    assert state.get_grab(conn, gid)["state"] == "cancelled"
-    assert client.removed == [] and (job / f"{RELEASE}.mkv").exists()
-
-
-def test_stopping_for_an_eviction_cancels_the_grabs_when_the_client_does_not_answer(
-    conn, lib, show
-):
-    root, _ = lib
-    _, eps = show
-    gid = _grab(conn, [eps[0]], tracking="a")
-    left = stop_for_eviction(conn, [gid], NOW, client=_Client(down=True), mapper=_mapper(root))
-    assert left == []
-    assert state.get_grab(conn, gid)["state"] == "cancelled"
-
-
 def test_a_short_file_of_a_title_whose_runtime_is_not_known_is_imported(conn, lib, show):
     _, job = lib
     _, eps = show
@@ -1196,7 +1136,7 @@ def _left_aside(conn, root, eps, step_reached):
     aside = aside_path(target)
     os.rename(target, aside)
     gid = _grab(conn, [eps[0]])
-    step = state.begin_import_step(
+    step = begin_step(
         conn, gid, "/downloads/x.mkv", NOW, temp_path=aside, target_path=target, old_file_id=old
     )
     path = ["failed"] if step_reached == "failed" else ["transferring", "verified", "recorded"]
@@ -1591,7 +1531,7 @@ def test_a_download_that_failed_part_way_through_its_import_has_its_open_step_cl
     gid = _grab(conn, [eps[0]])
     state.set_grab_state(conn, gid, "importing", NOW)
     target = root / "Example Show" / "Season 1" / "new.mkv"
-    step = state.begin_import_step(conn, gid, str(source), NOW, target_path=str(target))
+    step = begin_step(conn, gid, str(source), NOW, target_path=str(target))
     state.advance_import_step(conn, step, "transferring", NOW)
     target.parent.mkdir(parents=True, exist_ok=True)
     source.rename(target)

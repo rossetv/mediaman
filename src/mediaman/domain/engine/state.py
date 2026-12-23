@@ -564,23 +564,23 @@ def kept_lengths(
     ]
 
 
-def free_lengths(conn: sqlite3.Connection, grab_ids: Collection[int]) -> None:
-    """Take the releases of these downloads off the blocklist, where nothing but their lengths spoke
-    against them: each once, so one fetched again and refused again stays blocked."""
+def free_length(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Take the release of this download off the blocklist, where nothing but its length spoke
+    against it: once, so one fetched again and refused again stays blocked. False where it stays."""
     # Imported here: it writes through this module.
     from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 
-    marks = ", ".join("?" for _ in grab_ids)
     with own_transaction(conn):
-        conn.execute(
+        freed = conn.execute(
             "DELETE FROM engine_blocklist AS b WHERE b.reason LIKE ? AND EXISTS ("
             "SELECT 1 FROM engine_grabs g WHERE g.kind = b.kind AND g.title_id = b.title_id"
-            f" AND g.release_title = b.release_title AND g.id IN ({marks})"
+            " AND g.release_title = b.release_title AND g.id = ?"
             " AND NOT EXISTS (SELECT 1 FROM engine_grabs o WHERE o.id != g.id AND o.kind = g.kind"
             "  AND o.title_id = g.title_id AND o.release_title = g.release_title"
             "  AND o.ran IS NOT NULL))",
-            (f"{NOTHING_TO_IMPORT}%", *grab_ids),
+            (f"{NOTHING_TO_IMPORT}%", grab_id),
         )
+    return freed.rowcount > 0
 
 
 def fail_kept(conn: sqlite3.Connection, now: str) -> int:
@@ -879,26 +879,6 @@ def doubted_since(conn: sqlite3.Connection, grab_id: int) -> str | None:
 def doubt_since(conn: sqlite3.Connection, grab_id: int, since: str | None) -> None:
     with own_transaction(conn):
         conn.execute("UPDATE engine_grabs SET doubted_since = ? WHERE id = ?", (since, grab_id))
-
-
-def begin_import_step(
-    conn: sqlite3.Connection,
-    grab_id: int,
-    source_path: str,
-    now: str,
-    *,
-    temp_path: str | None = None,
-    target_path: str | None = None,
-    old_file_id: int | None = None,
-) -> int:
-    """Record the plan for one import, before any file is touched."""
-    with own_transaction(conn):
-        cur = conn.execute(
-            "INSERT INTO engine_import_steps (grab_id, source_path, temp_path, target_path,"
-            " old_file_id, step, updated_at) VALUES (?, ?, ?, ?, ?, 'planned', ?)",
-            (grab_id, source_path, temp_path, target_path, old_file_id, now),
-        )
-    return int(cur.lastrowid or 0)
 
 
 def wait_import_step(conn: sqlite3.Connection, step_id: int) -> None:

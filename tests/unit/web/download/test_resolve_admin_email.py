@@ -13,7 +13,6 @@ from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.auth.password_hash import get_user_email as _resolve_admin_email
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -22,6 +21,7 @@ from mediaman.web.routes.search import (
     _DOWNLOAD_IP_LIMITER,
     _download_dedup,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture

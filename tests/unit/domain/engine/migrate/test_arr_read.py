@@ -15,7 +15,6 @@ from mediaman.domain.engine.migrate.arr_read import (
     ArrReader,
     ArrReadError,
     MovieFilesByMovie,
-    movie_file_ids,
 )
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.http.client import (
@@ -372,11 +371,6 @@ class TestArrReader:
     def test_an_address_without_a_scheme_is_refused(self):
         with pytest.raises(ArrReadError, match="http"):
             ArrReader("Radarr", "radarr.test:7878", KEY)
-
-    def test_movie_file_ids_come_from_either_field_and_skip_movies_without_one(self):
-        movies = [{"movieFileId": 4}, {"movieFile": {"id": 5}}, {"movieFileId": 0}, {}]
-
-        assert list(movie_file_ids(movies)) == [4, 5]
 
 
 def test_movie_files_are_read_a_page_of_movies_at_a_time_in_the_order_asked():

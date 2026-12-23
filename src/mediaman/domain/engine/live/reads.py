@@ -711,7 +711,7 @@ def blocklist(conn: sqlite3.Connection, key: TitleKey) -> tuple[BlockedRelease, 
 
 
 def ids_of(conn: sqlite3.Connection, key: TitleKey) -> TitleIds:
-    """The title's own row id, its episodes' and its files', as migrate.rekey writes them.
+    """The title's own row id, its episodes' and its files', as ``TitleIds`` says.
     Raises UnknownTitle."""
     title_id = _title_id(conn, key)
     found: dict[EpisodeRef, int] = {}

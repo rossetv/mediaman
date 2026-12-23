@@ -9,7 +9,6 @@ from unittest.mock import patch
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import browse
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions import deletion
@@ -21,6 +20,7 @@ from mediaman.web.routes.library_api import delete, redownload
 from mediaman.web.routes.recommended import api as recommended
 from mediaman.web.routes.search import detail
 from mediaman.web.routes.search import download as search_download
+from tests.helpers.fake_engine import FakeEngine
 
 _WAIT = "That’s a lot at once. Wait a minute, then try again."
 
