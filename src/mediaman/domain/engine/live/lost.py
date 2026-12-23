@@ -104,20 +104,14 @@ def let_go(
     return Looked(freed, back, renamed)
 
 
-def gone(
-    conn: sqlite3.Connection,
-    key: TitleKey,
-    episodes: Collection[EpisodeRef] = (),
-    *,
-    seconds: float = _PAGE_SECONDS,
-) -> _Refs:
+def gone(conn: sqlite3.Connection, key: TitleKey, episodes: Collection[EpisodeRef] = ()) -> _Refs:
     """The film (None), or those of *episodes*, whose file is seen to be gone from a disk that
     can be read, as ``let_go`` would find it. Nothing is changed, and a disk that is away or
     silent says that none is."""
     files, title = _files(conn, key, episodes), _title(conn, key)
     if not files or title is None:
         return frozenset()
-    found = _find(conn, key, title, files.values(), seconds)
+    found = _find(conn, key, title, files.values(), _PAGE_SECONDS)
     if isinstance(found, Kept):
         return frozenset()
     return _refs(f for f in files.values() if found[f.path] is _At.GONE)

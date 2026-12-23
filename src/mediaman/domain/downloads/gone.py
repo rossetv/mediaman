@@ -1,9 +1,10 @@
 """A title that has just arrived and whose file is gone again is simply not here.
 
 Plex has nothing to list of it, so it would be told as nearly there for ever, and asking for it
-again would be answered as done already. So it is let go of, as a press for it again would do,
-and every page then says what the engine says. A disk that is away, silent or bare is no
-deletion, and nothing that Plex lists is looked at.
+again would be answered as done already. So a job that runs behind lets go of it, as a press
+for it again would, and every page then says what the engine says: nothing a page reads asks a
+disk for this, or writes. What is let go is wanted by nobody until somebody asks for it again.
+A disk that is away, silent or bare is no deletion, and nothing that Plex lists is looked at.
 """
 
 from __future__ import annotations
@@ -12,33 +13,41 @@ import logging
 import sqlite3
 import time
 from collections.abc import Sequence
+from datetime import timedelta
 
 from mediaman.domain.downloads.notifications import close_stopped
 from mediaman.domain.engine.api import (
     Engine,
-    EngineError,
+    EngineUnavailable,
     EpisodeRef,
     Event,
+    EventKind,
     TitleKey,
+    TitleState,
     TitleStatus,
 )
+from mediaman.domain.engine.current import engine as running_engine
 from mediaman.domain.library import catalog
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
 
 logger = logging.getLogger(__name__)
 
-# How often the disk of one title is asked, however often the list is built.
-_AGAIN_S = 10.0
-# A list is built while a page waits: a disk that answers does so far within this.
-_WAIT_S = 0.5
+# How far back what has landed is looked at.
+_LANDED_FOR = timedelta(days=7)
+# How long a file must have been gone before it is let go: one that is being moved or replaced,
+# or a share that hiccups, is back by the next look. A little under the minute between two
+# looks, which are not a minute apart to the millisecond.
+_APART_S = 55.0
 
-_looked: dict[tuple[TitleKey, frozenset[EpisodeRef]], float] = {}
+# When each file the last run found gone was first found so, by its title and episode (None for
+# a film). A restart starts anew.
+_seen: dict[tuple[TitleKey, EpisodeRef | None], float] = {}
 
 
 def reset() -> None:
-    """Forget what was looked at lately."""
-    _looked.clear()
+    """Forget what was found gone."""
+    _seen.clear()
 
 
 def _unlisted(
@@ -74,47 +83,71 @@ def _unlisted(
     return found
 
 
-def let_go_lost(conn: sqlite3.Connection, engine: Engine, landed: Sequence[Event]) -> None:
-    """Let go of what *landed* lately whose file is seen to be gone, and close the asks of what
-    is then neither here nor to come, so that no mail says it is ready and it can be asked for
-    anew."""
+def _has_file(state: TitleState) -> bool:
+    if state.key.kind == "movie":
+        return state.status is TitleStatus.IN_LIBRARY
+    return any(season.with_file for season in state.seasons)
+
+
+def let_go_lost(conn: sqlite3.Connection) -> None:
+    """Let go of what landed lately whose file has been found gone twice, a minute apart, on a
+    disk that answered both times, and close the asks of what is then neither here nor to come,
+    so that no mail says it is ready and it can be asked for anew."""
+    try:
+        engine = running_engine()
+    except EngineUnavailable:
+        return
+    since = now_utc() - _LANDED_FOR
+    unlisted = _unlisted(conn, engine.events(kinds={EventKind.IMPORTED}, since=since))
+    states = engine.states(unlisted) if unlisted else {}
+    # What this run does not find gone, for whatever reason, starts anew.
+    before = dict(_seen)
+    _seen.clear()
+    for key, episodes in unlisted.items():
+        state = states.get(key)
+        # Only of what the engine still holds a file of can one be gone.
+        if state is None or not _has_file(state):
+            continue
+        try:
+            _look(conn, engine, key, episodes, before)
+        except Exception:  # rationale: a fault with one title must leave the others alone
+            logger.exception("downloads.gone_look_failed kind=%s tmdb=%s", key.kind, key.tmdb_id)
+
+
+def _look(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    key: TitleKey,
+    episodes: frozenset[EpisodeRef],
+    before: dict[tuple[TitleKey, EpisodeRef | None], float],
+) -> None:
+    """One look at the files of *key*, of *episodes* for a show."""
     # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.downloads.titles import forget_built
     from mediaman.domain.engine.live import lost
     from mediaman.domain.media_actions.requests import forget_asked
 
+    gone = lost.gone(conn, key, episodes)
     now = time.monotonic()
-    unlisted = _unlisted(conn, landed)
-    states = engine.states(unlisted) if unlisted else {}
-    for key, episodes in unlisted.items():
-        # Only of what the engine still holds a file of can one be gone.
-        state = states.get(key)
-        if state is None or not (
-            state.status is TitleStatus.IN_LIBRARY
-            if key.kind == "movie"
-            else any(season.with_file for season in state.seasons)
-        ):
-            continue
-        if now - _looked.get((key, episodes), -_AGAIN_S) < _AGAIN_S:
-            continue
-        _looked[key, episodes] = now
-        try:
-            gone = lost.gone(conn, key, episodes, seconds=_WAIT_S)
-        except EngineError:  # dropped meanwhile: it must not take the whole list with it
-            continue
-        if not gone:
-            continue
-        looked = lost.let_go(conn, key, [e for e in gone if e])
-        if isinstance(looked, lost.Kept) or not looked.gone:
-            continue
-        logger.info("downloads.arrived_file_gone kind=%s tmdb=%s", key.kind, key.tmdb_id)
-        seasons = {e.season for e in looked.gone if e}
-        close_stopped(conn, engine, key, None, seasons or None)
-        state = engine.states([key]).get(key)
-        if state is None or state.status in (TitleStatus.IN_LIBRARY, TitleStatus.NOT_WANTED):
-            with conn:
-                conn.execute(
-                    "UPDATE user_download_requests SET done_at = ?"
-                    " WHERE media_type = ? AND tmdb_id = ? AND done_at IS NULL",
-                    (now_utc().isoformat(), key.kind, key.tmdb_id),
-                )
-        forget_asked(key.kind, key.tmdb_id)
+    for ref in gone:
+        _seen[key, ref] = before.get((key, ref), now)
+    ripe = [ref for ref in gone if now - _seen[key, ref] >= _APART_S]
+    if not ripe:
+        return
+    looked = lost.let_go(conn, key, [e for e in ripe if e])
+    if isinstance(looked, lost.Kept) or not looked.gone:
+        return
+    logger.info("downloads.arrived_file_gone kind=%s tmdb=%s", key.kind, key.tmdb_id)
+    for ref in looked.gone:
+        _seen.pop((key, ref), None)
+    close_stopped(conn, engine, key, None, {e.season for e in looked.gone if e} or None)
+    state = engine.states([key]).get(key)
+    if state is None or state.status in (TitleStatus.IN_LIBRARY, TitleStatus.NOT_WANTED):
+        with conn:
+            conn.execute(
+                "UPDATE user_download_requests SET done_at = ?"
+                " WHERE media_type = ? AND tmdb_id = ? AND done_at IS NULL",
+                (now_utc().isoformat(), key.kind, key.tmdb_id),
+            )
+    forget_asked(key.kind, key.tmdb_id)
+    forget_built()

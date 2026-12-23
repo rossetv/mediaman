@@ -18,7 +18,6 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
 
-from mediaman.domain.downloads import gone
 from mediaman.domain.downloads.queue import (
     DownloadsResponse,
     build_downloads_response,
@@ -1411,7 +1410,6 @@ def _gathered(conn: sqlite3.Connection) -> Built:
         engine = current.engine()
         landed = engine.events(kinds={EventKind.IMPORTED}, since=now - _LANDED_FOR)
         arrived = [event for event in landed if event.at >= now - READY_FOR]
-        gone.let_go_lost(conn, engine, landed)
         short = _short(response)
         rows = gather(
             response,
@@ -1494,7 +1492,6 @@ def reset() -> None:
     """Drop the held build."""
     global _held
     _held = None
-    gone.reset()
 
 
 # --- what one person is told -------------------------------------------------------------------

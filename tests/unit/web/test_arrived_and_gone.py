@@ -8,15 +8,18 @@ from __future__ import annotations
 import json
 import shutil
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import requested, titles
+from mediaman.domain.downloads import gone, requested, titles
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.importing.run import mark_root
-from mediaman.domain.engine.library import presence
+from mediaman.domain.engine.library import presence, wanted
+from mediaman.domain.engine.live import lost
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import downloads_strip
@@ -78,6 +81,22 @@ def _arrived(conn, key: TitleKey, ago: timedelta, *episodes: int) -> None:
     conn.commit()
 
 
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    """The job's clock, which a test moves on."""
+    gone.reset()
+    at = [1000.0]
+    monkeypatch.setattr(gone, "time", SimpleNamespace(monotonic=lambda: at[0]))
+    return at
+
+
+def _looks(conn, clock, times: int = 2) -> None:
+    """The job's runs, a minute apart."""
+    for _ in range(times):
+        gone.let_go_lost(conn)
+        clock[0] += 60
+
+
 def _told(web) -> dict:
     """What mia is told now, by the pages' own addresses."""
     titles.reset()
@@ -108,10 +127,13 @@ def _get(web, key: TitleKey) -> dict:
 
 
 @pytest.mark.parametrize("ago", [AT_ONCE, A_DAY_ON], ids=["at once", "after a day"])
-def test_a_film_deleted_after_it_arrived_is_not_here_and_can_be_asked_anew(conn, home, web, ago):
+def test_a_film_deleted_after_it_arrived_is_not_here_and_can_be_asked_anew(
+    conn, home, web, clock, ago
+):
     _arrived(conn, QUARRY, ago)
     before = _told(web)
     home.film.unlink()
+    _looks(conn, clock)
 
     after = _told(web)
 
@@ -127,9 +149,10 @@ def test_a_film_deleted_after_it_arrived_is_not_here_and_can_be_asked_anew(conn,
 
 
 @pytest.mark.parametrize("ago", [AT_ONCE, A_DAY_ON], ids=["at once", "after a day"])
-def test_a_season_deleted_after_it_arrived_is_not_here(conn, home, web, ago):
+def test_a_season_deleted_after_it_arrived_is_not_here(conn, home, web, clock, ago):
     _arrived(conn, HARBOUR, ago, 1, 2, 3, 4, 5)
     shutil.rmtree(home.episode(1).parent)
+    _looks(conn, clock)
 
     after = _told(web)
 
@@ -140,21 +163,21 @@ def test_a_season_deleted_after_it_arrived_is_not_here(conn, home, web, ago):
     assert (season["have"], season["part"]) == (0, None)
 
 
-def test_of_a_season_only_the_episode_that_is_gone_is_let_go(conn, home, web):
+def test_of_a_season_only_the_episode_that_is_gone_is_let_go(conn, home, web, clock):
     _arrived(conn, HARBOUR, A_DAY_ON, 1, 2, 3, 4, 5)
     home.episode(2).unlink()
-
-    _told(web)
+    _looks(conn, clock)
 
     assert home.held() == [1, 3, 4, 5]
     missing = web().get(f"{SHOW}/season/1").json()["missing"]
     assert [e["number"] for e in missing if e.get("state") == "stopped"] == [2]
 
 
-def test_a_disk_that_is_away_is_no_deletion(conn, home, web):
+def test_a_disk_that_is_away_is_no_deletion(conn, home, web, clock):
     presence.note_seen(conn, mark_root)
     _arrived(conn, QUARRY, AT_ONCE)
     home.films.rename(home.films.with_name("unplugged"))
+    _looks(conn, clock)
 
     after = _told(web)
 
@@ -178,8 +201,110 @@ def test_what_is_there_and_plex_still_does_not_list_stops_being_nearly_there(con
     assert titles.season(conn, "0" * 64, found, "tv-601", 1) is None
 
 
-def test_a_title_the_engine_no_longer_tracks_does_not_take_the_list_with_it(conn, home, web):
+def test_a_title_the_engine_no_longer_tracks_does_not_take_the_list_with_it(conn, home, web, clock):
     _arrived(conn, QUARRY, AT_ONCE)
     _arrived(conn, TitleKey("movie", 999), AT_ONCE)
+    _looks(conn, clock)
 
     assert _told(web)["rows"] == ["movie-501"]
+
+
+def test_reading_the_list_asks_no_disk_and_lets_nothing_go(conn, home, web, monkeypatch):
+    _arrived(conn, QUARRY, AT_ONCE)
+    home.film.unlink()
+    for name in ("gone", "let_go"):
+        monkeypatch.setattr(lost, name, lambda *_a, **_k: pytest.fail("a page asked the disk"))
+
+    for _ in range(2):
+        after = _told(web)
+
+    assert after["rows"] == ["movie-501"]
+    assert home.film_stands() == (True, False)
+
+
+def test_one_look_is_not_enough_nor_two_close_together(conn, home, web, clock):
+    _arrived(conn, QUARRY, AT_ONCE)
+    home.film.unlink()
+
+    gone.let_go_lost(conn)
+    clock[0] += 10
+    gone.let_go_lost(conn)
+
+    assert home.film_stands() == (True, False)
+    clock[0] += 50
+    gone.let_go_lost(conn)
+    assert home.film_stands() == (False, False)
+
+
+@pytest.mark.parametrize("why", ["away", "back"])
+def test_a_second_look_that_does_not_find_it_gone_starts_anew(conn, home, web, clock, why):
+    presence.note_seen(conn, mark_root)
+    _arrived(conn, QUARRY, AT_ONCE)
+    home.film.unlink()
+    spare = home.films.with_name("unplugged")
+    _looks(conn, clock, times=1)
+    if why == "away":
+        home.films.rename(spare)
+    else:
+        home.film.write_bytes(b"v" * 9)
+    _looks(conn, clock, times=1)
+    if why == "away":
+        spare.rename(home.films)
+    else:
+        home.film.unlink()
+
+    _looks(conn, clock, times=1)
+
+    assert home.film_stands() == (True, False)
+
+
+def test_a_sighting_from_before_a_run_that_did_not_look_counts_for_nothing(conn, home, web, clock):
+    _arrived(conn, QUARRY, AT_ONCE)
+    home.film.unlink()
+    landed = conn.execute("SELECT at FROM engine_events").fetchone()[0]
+    _looks(conn, clock, times=1)
+    conn.execute("UPDATE engine_events SET at = ?", ("2020-01-01T00:00:00+00:00",))
+    _looks(conn, clock, times=1)
+    conn.execute("UPDATE engine_events SET at = ?", (landed,))
+
+    _looks(conn, clock, times=1)
+
+    assert home.film_stands() == (True, False)
+
+
+def test_a_file_being_replaced_is_left_alone(conn, home, web, clock):
+    _arrived(conn, QUARRY, AT_ONCE)
+    state.begin_grab(
+        conn, tracking_id="t", kind="movie", title_id=home.film_id, release_title="Quarry.2024",
+        origin="press", now=now_utc().isoformat(), movie_id=home.film_id,
+    )  # fmt: skip
+    home.film.unlink()
+
+    _looks(conn, clock)
+
+    assert home.film_stands()[0] is True
+
+
+def test_what_is_let_go_of_a_followed_season_is_not_fetched_again(conn, home, web, clock):
+    _arrived(conn, HARBOUR, AT_ONCE, 1, 2, 3, 4, 5)
+    home.episode(2).unlink()
+
+    _looks(conn, clock)
+    home.list_episodes(6)  # the guide adds one
+
+    sought = [r["episode_number"] for r in wanted.wanted_episodes(conn, lambda *_: False)]
+    assert sought == [6]
+
+
+def test_the_minutes_job_looks(conn, monkeypatch):
+    from mediaman.bootstrap import scan_jobs
+    from mediaman.domain.eviction import run
+
+    looked = []
+    monkeypatch.setattr(gone, "let_go_lost", looked.append)
+    monkeypatch.setattr(run, "run_eviction", lambda *_a, **_k: None)
+    monkeypatch.setattr("mediaman.domain.setup.progress.setup_under_way", lambda _c: False)
+
+    scan_jobs._run_eviction_job("k")
+
+    assert len(looked) == 1

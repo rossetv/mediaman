@@ -155,11 +155,23 @@ def _run_eviction_job(secret_key: str) -> None:
         if setup_under_way(db_conn):
             logger.info("Eviction pass skipped: setup is not finished")
             return
+        _let_go_of_lost(db_conn)
         run_eviction(db_conn, secret_key, wait_seconds=_EVICTION_WAITS_SECONDS)
     except Exception:  # rationale: the scheduler must survive a pass that fails
         logger.exception("Eviction pass failed")
         if db_conn is not None:
             _rollback_quietly(db_conn)
+
+
+def _let_go_of_lost(conn: sqlite3.Connection) -> None:
+    """What landed lately and is gone again is let go: looked at with each minute's pass."""
+    from mediaman.domain.downloads import gone
+
+    try:
+        gone.let_go_lost(conn)
+    except Exception:  # rationale: the eviction pass after it must still run
+        logger.exception("Looking for files that are gone failed")
+        _rollback_quietly(conn)
 
 
 def _prepare_eviction_at_boot(conn: sqlite3.Connection) -> bool:
