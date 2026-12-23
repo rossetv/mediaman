@@ -98,6 +98,7 @@
 .setg-pg .set-now__key[hidden] { display: none; }
 .setg-pg .set-now__key > span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .setg-pg .set-now.is-loading { opacity: .6; }
+.setg-pg .set-now.is-loading :is(.set-now__key, .set-now__hold) { visibility: hidden; }
 /* Columns set by the card's width alone, so the figures arriving never re-wrap the legend. */
 .setg-pg .ov-storage .chips {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 8px 20px;

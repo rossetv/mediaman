@@ -158,14 +158,13 @@ const scenarios = {
     return out;
   },
 
-  // The overview's services, and the section list's Integrations line, after each service has
+  // The overview's services, what the list would say of them, and its Integrations line, after each service has
   // answered as `arg.tones` says, or as the page's own checks answer for the saved `arg.settings`.
   async overview(arg) {
     const p = load(['overview.js', 'integrations.js']);
     const services = ['plex', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
       ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
-      ['p', { id: 'ov-services-sum' }, 'Checking services…'],
       ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s },
         ['a', { class: 'ov-svc', href: '#intg-' + s },
           ['span', { class: 'glyph' }], ['span', { class: 'nm' }, s],
@@ -193,7 +192,7 @@ const scenarios = {
       };
     });
     return {
-      summary: p.doc.getElementById('ov-services-sum').textContent,
+      summary: p.ctx.MM.settings.integrations.summary().text,
       list: grid.querySelector('.stx-link__sub').textContent,
       tiles,
     };
@@ -212,6 +211,24 @@ const scenarios = {
     const set = p.ctx.MM.settings.integrations.setConnStatus;
     Object.keys(arg).forEach((s) => set(s, arg[s], arg[s] === 'ok' ? 'Connected' : 'Something went wrong'));
     return page.querySelector('.stx-link__sub').textContent;
+  },
+
+  // The list's Integrations line and its spoken name as each service answers in turn, then as
+  // one is asked again.
+  async oneChange() {
+    const p = load(['integrations.js']);
+    const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
+      ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
+      ...['plex', 'docker', 'email', 'ai', 'tmdb', 'omdb'].map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
+    const link = page.querySelector('.stx-link');
+    const seen = [];
+    const set = (s, tone) => {
+      p.ctx.MM.settings.integrations.setConnStatus(s, tone, tone === 'ok' ? 'Connected' : 'Something went wrong');
+      seen.push([page.querySelector('.stx-link__sub').textContent.replace(/\u00a0/g, ' '), (link.getAttribute('aria-label') || '').replace(/\u00a0/g, ' ')]);
+    };
+    set('plex', 'err'); set('docker', 'ok'); set('email', 'ok'); set('ai', 'ok'); set('tmdb', 'err'); set('omdb', 'ok');
+    set('plex', 'untested');
+    return seen;
   },
 
   // The open card's Save, as drawn for a card with edits and one without, and what pressing it does.
