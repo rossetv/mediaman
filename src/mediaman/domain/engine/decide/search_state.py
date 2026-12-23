@@ -88,7 +88,7 @@ class SearchProgress:
     no_space: bool = False
     #: The latest to finish found only packs left out for their videos' names.
     unnamed_packs: bool = False
-    #: No indexer answered the latest to finish.
+    #: The latest to finish got no answer: from any indexer, or for the release it found.
     unanswered: bool = False
     #: The latest grab or reset of failures, from when these searches count; None before any.
     counted_from: datetime | None = None
@@ -632,6 +632,6 @@ def progress_of_jobs(
         outcome=max(ended)[1] if ended else "",
         no_space=last == NO_SPACE,
         unnamed_packs=last == UNNAMED_PACKS,
-        unanswered=last == UNAVAILABLE,
+        unanswered=last in (UNAVAILABLE, "not_fetched"),
         counted_from=start,
     )
