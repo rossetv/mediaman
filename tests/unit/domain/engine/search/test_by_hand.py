@@ -27,6 +27,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.types import Refusal, Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.run import Importer
+from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -45,6 +46,7 @@ from tests.unit.domain.engine.search.test_few import (
     _episodes,
     _fail,
     _hold,
+    _latest_grab,
     _places,
     _play_out,
     _season,
@@ -709,3 +711,79 @@ def test_the_stand_in_refuses_a_pack_that_would_bring_nothing():
     assert (listed.can_choose, listed.takes) == (False, ())
     with pytest.raises(GrabRefused):
         fake.choose(key, listed.id, 1)
+
+
+def _ends(home, name: str, reason: str, *, blamed: bool, look: bool = True) -> None:
+    home.now += timedelta(minutes=1)
+    grab, at = _latest_grab(home, name)["id"], home.now.isoformat()
+    state.set_grab_state(home.conn, grab, "downloading", at)
+    if blamed:
+        failures.release_failed(home.conn, grab, reason, now=at)
+    else:
+        failures.blameless(home.conn, grab, reason, now=at)
+    home.run_waiting()
+    if look:
+        _look(home)
+
+
+@pytest.mark.parametrize("blamed", [True, False], ids=["a full disk", "a stall"])
+def test_a_chosen_copy_that_ended_through_no_fault_of_its_own_is_fetched_again(home, blamed):
+    key = _film(home)
+    home.indexer(post(LARGE), post(WEB))
+    live = _live(home)
+    (listed,) = [r for r in live.offers(key).releases if r.name == LARGE]
+    live.choose(key, listed.id)
+
+    reason = failures.CUT_SHORT if blamed else failures.STOOD_STILL
+    _ends(home, LARGE, reason, blamed=blamed)
+    assert home.client.sent == [LARGE, LARGE]
+    assert "failed" not in " ".join(before for before, _, _ in _activity(home))
+    _ends(home, LARGE, reason, blamed=blamed)
+
+    # Cut short twice it was posted so: the search goes on without it.
+    assert home.client.sent == [LARGE, LARGE, WEB if blamed else LARGE]
+
+
+def test_a_choice_that_could_not_be_fetched_at_first_is_still_the_choice(home):
+    key = _film(home)
+    indexer = home.indexer(post(LARGE), post(WEB))
+    live = _live(home)
+    (listed,) = [r for r in live.offers(key).releases if r.name == LARGE]
+    live.choose(key, listed.id)
+    _ends(home, LARGE, failures.STOOD_STILL, blamed=False, look=False)
+    indexer.nzb_error = NewznabIndexerError("no answer")
+    _look(home)
+    indexer.nzb_error = None
+    home.now += timedelta(hours=1)
+    _look(home)
+    assert home.client.sent == [LARGE, LARGE]
+
+    _ends(home, LARGE, failures.STOOD_STILL, blamed=False)
+
+    assert home.client.sent == [LARGE, LARGE, LARGE]
+
+
+@pytest.mark.parametrize(
+    ("mark", "pack"), [(None, "1080p.WEB-DL"), ("asked", "480p.WEB-DL")], ids=["good", "wrong"]
+)
+def test_a_pack_chosen_for_a_season_leaves_a_file_whose_number_the_guide_dropped(home, mark, pack):
+    have = {n: f"Example.Show.S01E0{n}.720p.HDTV.H.264-GRP" for n in (1, 2, 3)}
+    series = home.show(episodes=((1, 1), (1, 2), (1, 3)), have=have)
+    home.conn.execute(
+        "UPDATE engine_episodes SET gone_from_source_at = ? WHERE episode_number = 3",
+        (NOW.isoformat(),),
+    )
+    home.conn.execute(
+        "UPDATE engine_episode_files SET other_show_state = ? WHERE id ="
+        " (SELECT file_id FROM engine_episodes WHERE episode_number = 3)",
+        (mark,),
+    )
+    home.conn.commit()
+    home.indexer(post(f"Example.Show.S01.{pack}.H.264-GRP", gb=3))
+    key = _key(home, "tv", series)
+    live = _live(home)
+    (listed,) = live.offers(key, 1).releases
+
+    choice = live.choose(key, listed.id, 1)
+
+    assert [e.number for e in listed.takes] == [e.number for e in choice.takes] == [1, 2]

@@ -32,6 +32,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import NamedTuple
@@ -390,6 +391,8 @@ def blameless(
         return
     if not cannot_file(conn):
         grab_next(conn, grab_id, now=now, next_release=next_release)
+    else:
+        _choose_again(conn, grab_id, now)
 
 
 def skipped(
@@ -451,12 +454,39 @@ def grab_next(
     conn: sqlite3.Connection, grab_id: int, *, now: str, next_release: NextRelease | None
 ) -> None:
     """Have the next release grabbed for each season, or the movie, of a failed grab that has
-    not given up."""
+    not given up; the same one where a person chose it by hand and nothing speaks against it."""
+    if _choose_again(conn, grab_id, now):
+        return
     for kind, title_id, season in state.grab_units(conn, grab_id):
         if _given_up(conn, kind, title_id, season):
             continue  # searched weekly only, by the planner
         unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
         _next(conn, unit, now, next_release)
+
+
+def _choose_again(conn: sqlite3.Connection, grab_id: int, now: str) -> bool:
+    """Whether the failed grab is of a copy a person chose by hand, over rules that keep a search
+    from taking it again, and it is to be fetched once more, as its release is not blocked."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.search import wishes
+
+    grab = state.get_grab(conn, grab_id)
+    if grab is None or grab["guid"] is None or grab["indexer_id"] is None:
+        return False
+    kind, title_id, name = grab["kind"], grab["title_id"], grab["release_title"]
+    own = {"guid": grab["guid"], "indexer_id": grab["indexer_id"], "title_id": title_id}
+    if not wishes.is_by_hand(conn, grab["tracking_id"]) or state.is_blocklisted(
+        conn, kind, name, **own
+    ):
+        return False
+    copy, *others = (_candidate(entry, kind) for entry in _blocklist_entries(conn, grab))
+    held = tuple(sorted(state.grab_slots(conn, grab_id))) if kind == "tv" else ()
+    seasons = {season for _, _, season in state.grab_units(conn, grab_id)}
+    unit = Unit(kind, title_id, min(seasons) if kind == "tv" and len(seasons) == 1 else None)
+    return wishes.choose_again(
+        conn, unit, replace(copy, episode_ids=held, fallbacks=tuple(others)), grab["tracking_id"],
+        datetime.fromisoformat(now),
+    )  # fmt: skip
 
 
 def hold(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bool:
