@@ -3301,7 +3301,7 @@ def test_a_segment_too_big_to_level_that_did_not_say_so_plays_unlevelled_whole(
     assert len(said) == 1
 
 
-def test_a_segment_is_held_once_while_it_is_levelled_and_sent_in_pieces(
+def test_a_segment_is_held_once_while_it_is_levelled_and_sent_whole(
     levelling, leveller, plex, monkeypatch
 ):
     piece, pieces = plex_stream._SEGMENT_CHUNK_BYTES, 32
@@ -3321,8 +3321,86 @@ def test_a_segment_is_held_once_while_it_is_levelled_and_sent_in_pieces(
     sent = list(segment.chunks)
 
     assert held[0] < piece * pieces * 1.5
-    assert max(map(len, sent)) == piece
-    assert b"".join(sent) == b"levelled " + b"".join(bytes([i]) * piece for i in range(pieces))
+    assert len(sent) == 1
+    # Compared outside the assertion: pytest would spell out how megabytes differ.
+    same = sent[0] == b"levelled " + b"".join(bytes([i]) * piece for i in range(pieces))
+    assert same
+
+
+def _held_after(leave) -> int:
+    """The memory still taken once *leave* is over, while what it gives back is kept."""
+    tracemalloc.start()
+    try:
+        kept = leave()
+        held = tracemalloc.get_traced_memory()[0]
+        del kept
+        return held
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_whole_segment_is_let_go_of_though_what_was_sent_is_still_referred_to(
+    levelling, leveller, plex, monkeypatch
+):
+    stream_id = _start(levelling, level=True)
+    levelling.playlist(stream_id, "alice")
+    answer = _Chunked([], length=8 << 20)
+    answer.chunks = (bytes(1 << 18) for _ in range(32))
+    _segments_are(plex, monkeypatch, answer)
+
+    def leave_half_way():
+        segment = levelling.segment(SegmentRead(stream_id, "alice"), "00000.ts")
+        sent = next(segment.chunks)
+        assert len(sent) > 8 << 20
+        segment.close()
+        segment.drop()
+        leveller.calls.clear()
+        # Kept, as the frames of a cancelled send keep it until the cycle collector runs.
+        return sent
+
+    assert _held_after(leave_half_way) < 1 << 20
+
+
+def test_a_segment_can_be_dropped_while_the_server_still_sends_its_end(levelling):
+    stream_id = _start(levelling, level=True)
+    levelling.playlist(stream_id, "alice")
+    segment = levelling.segment(SegmentRead(stream_id, "alice"), "00000.ts")
+
+    with memoryview(next(segment.chunks)) as sending:
+        segment.drop()
+
+        assert sending == b"levelled segment 00000.ts"
+
+
+@pytest.mark.parametrize("levelled", [True, False], ids=["while levelled", "while Plex sends"])
+def test_a_client_that_leaves_before_the_first_byte_leaves_nothing_of_the_segment_in_memory(
+    levelling, leveller, plex, monkeypatch, levelled
+):
+    stream_id = _start(levelling, level=True)
+    levelling.playlist(stream_id, "alice")
+    read = SegmentRead(stream_id, "alice")
+    answer = _Chunked([], length=8 << 20)
+
+    def chunks():
+        for _ in range(32):
+            yield bytes(1 << 18)
+        if not levelled:
+            read.cancel()
+            yield b"more"
+
+    answer.chunks = chunks()
+    _segments_are(plex, monkeypatch, answer)
+    leveller.on_level = lambda *_: read.cancel()
+    leveller.fails = True
+
+    def leave():
+        with pytest.raises(StreamGone) as gone:
+            levelling.segment(read, "00000.ts")
+        leveller.calls.clear()
+        # Kept, as a cycle keeps it until the cycle collector runs.
+        return gone
+
+    assert _held_after(leave) < 1 << 20
 
 
 def test_a_levelled_originals_room_is_held_until_its_segment_is_sent(levelling, plex, monkeypatch):

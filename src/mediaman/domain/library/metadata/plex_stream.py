@@ -33,6 +33,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import traceback
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -642,23 +643,32 @@ class Segment:
     length: int | None
     #: Gives back the room it holds; run once it has been sent or given up.
     close: Callable[[], None] = lambda: None
-    #: Lets go of a body held in memory, which ``chunks`` then ends without; run only once the
+    #: Lets go of a body held in memory, which ``chunks`` can then not give; run only once the
     #: answer is over, as a send that was cancelled leaves a cycle that would hold the body.
     drop: Callable[[], None] = lambda: None
 
 
-def _in_pieces(body: bytes) -> tuple[Iterator[bytes], Callable[[], None]]:
-    """*body* a piece at a time, and what lets go of it: handed over whole, the server copies what
-    it cannot send at once."""
-    held = [body]
+def _whole(body: bytes) -> tuple[Iterator[bytes], Callable[[], None]]:
+    """*body* in one piece, and what lets go of it."""
+    # A view can let go of the body while the cycle a cancelled send leaves still holds the view.
+    view = memoryview(body)
 
-    def pieces() -> Iterator[bytes]:
-        at = 0
-        while held and at < len(held[0]):
-            yield held[0][at : at + _SEGMENT_CHUNK_BYTES]
-            at += _SEGMENT_CHUNK_BYTES
+    def drop() -> None:
+        # The server may still be sending the end of it, and lets go of it itself.
+        with contextlib.suppress(BufferError):
+            view.release()
 
-    return pieces(), held.clear
+    # The server takes a view as it does bytes.
+    return iter([cast("bytes", view)]), drop
+
+
+def _clear_frames(exc: BaseException) -> None:
+    """Let go of what the calls *exc* came through held: its traceback keeps them for as long as
+    it lives, which may be until the cycle collector runs."""
+    link: BaseException | None = exc
+    while link is not None:
+        traceback.clear_frames(link.__traceback__)
+        link = link.__context__
 
 
 def _length(response: requests.Response) -> int | None:
@@ -1233,6 +1243,7 @@ class StreamManager:
             self._unlevelled(stream, "no_room")
             return passed_on()
         release = _once(self._levelled_originals.release if big else lambda: None)
+        held = io.BytesIO()
         try:
             chunks, declared = opened()
             cap = LEVELLED_SEGMENT_MAX_BYTES if big else _SEGMENT_MAX_BYTES
@@ -1240,7 +1251,6 @@ class StreamManager:
                 release()
                 self._unlevelled(stream, "too_big")
                 return Segment(chunks, content_type, declared)
-            held = io.BytesIO()
             for chunk in chunks:
                 if held.tell() + len(chunk) > cap:
                     # What came so far goes first, then the rest as Plex sends it.
@@ -1253,11 +1263,13 @@ class StreamManager:
                 held.write(chunk)
             # getvalue hands over the buffer itself, so the segment is held once.
             body = self._level(stream, read, int(name[:-3]), held.getvalue())
-        except BaseException:
+        except BaseException as exc:
             release()
+            held.close()
+            _clear_frames(exc)
             raise
-        pieces, drop = _in_pieces(body)
-        return Segment(pieces, content_type, len(body), release, drop)
+        whole, drop = _whole(body)
+        return Segment(whole, content_type, len(body), release, drop)
 
     def _unlevelled(self, stream: _Stream, kind: str) -> None:
         """Say once of *stream* that a segment of it plays unlevelled, and why."""
