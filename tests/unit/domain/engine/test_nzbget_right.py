@@ -571,6 +571,15 @@ def test_a_library_nzbget_does_not_see_stops_no_other(conn, nzbget, tmp_path):
     assert (_stood(), nzbget_right.holds()) == ("nzbget_blind", None)
 
 
+def test_a_new_nzbget_is_sent_nothing_while_its_disks_are_tested(conn, nzbget):
+    held = []
+    nzbget.why_not = lambda _folder: held.append(nzbget_right.holds()) or ""
+
+    _look()
+
+    assert held and all(held)
+
+
 def test_a_home_that_downloads_is_not_held_by_a_folder_nzbget_does_not_have(conn, nzbget, tmp_path):
     _look()
     _library(conn, tmp_path, "movie", "films")

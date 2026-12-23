@@ -294,6 +294,8 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
             "nzbget_refused",
             f"mediaman cannot write {todo.pop(name)} into NZBGet's settings. Add {name} by hand.",
         )
+    if before is None and (todo or lacks.renaming):
+        tell("setting")  # before the disk tests, which take a second each
     blind = None
     try:
         for name in [n for n in todo if n in (*file.missing, *file.moved)]:
@@ -330,8 +332,6 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
     elif _vain[1] >= (2 if any(file) else 1):
         tell("refused", "nzbget_in_vain", _IN_VAIN)
         return False
-    if before is None:
-        tell("setting")
     try:
         did = nzbget_setup.set_right(
             client, todo, lambda: tell("setting", holds=True), move=move, whose=whose
