@@ -311,11 +311,11 @@ def test_seasons_are_named_as_a_person_would():
 def test_a_note_on_one_season_is_not_said_of_another():
     part = News(_show(), (2,), "6 of 8 episodes are ready", 6)
 
-    apart = by_title([News(_show(), (1,), episodes=8), part, News(_show(), (3,), episodes=4)])
+    apart = by_title([part, News(_show(), (1,), episodes=8), News(_show(), (3,), episodes=4)])
 
     assert [(n.seasons, n.note, n.episodes) for n in apart] == [
-        ((1, 3), "", 12),
         ((2,), "6 of 8 episodes are ready", 6),
+        ((1, 3), "", 12),
     ]
 
 
