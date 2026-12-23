@@ -48,6 +48,7 @@ from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search.context import aired_ids
 from mediaman.domain.engine.search.space import Rooms, free_bytes_for, has_room, needed
 from mediaman.shared.audit import log_audit
+from mediaman.shared.time import parse_iso_utc
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
 #: day, when the daily eviction limit begins again.
@@ -183,18 +184,24 @@ def said_yes(
 ) -> list[Wish]:
     """The releases a person said are their title's that are still to be fetched, by what was kept
     of each as they said so. One that a search looked for where it was, and did not see, waits for
-    nothing until another sees it again."""
+    nothing until another sees it again, nor does one that nothing was heard of for long."""
     found: list[Wish] = []
     there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
     for kind, title_id in state.titles_chosen_for(conn):
         for one in state.chosen_releases(conn, kind, title_id):
             kept = one.get("wish")
             # A word on it does not have it take the place of a file that came since.
-            if kept is None or one.get("unseen"):
+            seen = parse_iso_utc(one.get("seen"))
+            if kept is None or (seen is not None and now - seen >= state.CHOICE_LASTS):
                 continue
             if kind == "tv" and _own_files(conn, one["episodes"]):
                 continue
-            posts = [post for post in kept["posts"] if post["indexer_id"] in there]
+            missing = one.get("missing") or [None] * len(kept["posts"])
+            posts = [
+                post
+                for post, since in zip(kept["posts"], missing, strict=True)
+                if post["indexer_id"] in there and since is None
+            ]
             row = {
                 "id": 0,
                 "rank": 0,
@@ -828,15 +835,7 @@ class RoomNow(NamedTuple):
 def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> RoomNow:
     """What the releases bring that the last search of the unit before *job_id* found and only room
     kept out, and that there is room for by now: titles may have gone for them. Nothing once a
-    search since could have had them, which one that an indexer with them did not answer cannot. And
-    what a release brings that a person chose before it was kept how such a one was found, room or
-    no room: only by asking every way does a search tell whether that is still there."""
-    slots = frozenset(
-        slot
-        for one in state.chosen_releases(conn, unit.kind, unit.title_id)
-        if one["season"] == unit.season and not any(one.get("ways") or ())
-        for slot in one["episodes"] or [unit.title_id]
-    )
+    search since could have had them, which one that an indexer with them did not answer cannot."""
     marks = ", ".join("?" for _ in _CUT_SHORT)
     last = conn.execute(
         # rationale: only "?" placeholders are interpolated; every value is bound
@@ -846,7 +845,7 @@ def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> RoomNow:
         (unit.kind, unit.title_id, unit.season, job_id, *_CUT_SHORT),
     ).fetchone()
     if last is None or last["outcome"] != search_state.NO_SPACE:
-        return RoomNow(slots)
+        return RoomNow()
     found = conn.execute(
         "SELECT size_bytes, parsed, indexer_id FROM engine_release_candidates c"
         " WHERE search_job_id = ?"
@@ -856,8 +855,7 @@ def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> RoomNow:
     free = free_bytes_for(conn, unit) if found else None
     fits = [row for row in found if has_room(free, row["size_bytes"] or 0)]
     return RoomNow(
-        slots
-        | frozenset(
+        frozenset(
             slot
             for row in fits
             for slot in json.loads(row["parsed"] or "{}").get("episode_ids") or [unit.title_id]

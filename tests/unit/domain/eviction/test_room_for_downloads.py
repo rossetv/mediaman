@@ -1342,7 +1342,7 @@ def search(world, monkeypatch):
         one = not isinstance(offers, dict)
         slot = IndexerSlot(id=1, name="one", client=_Indexer({OFFERED: offers} if one else offers))
         status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
-        runner = SearchRunner([slot], status, _Grabber(world), clock=lambda: NOW)
+        runner = SearchRunner([slot], status, _Grabber(world), clock=lambda: world.now)
         runner.start()
         runners.append(runner)
         ended = runner.run_job(search_state.enqueue(conn, Unit("movie", film), reason, ISO))
@@ -1591,6 +1591,8 @@ def test_a_chosen_release_that_is_gone_is_told_of_once_and_no_other_counts_as_ch
     world, in_doubt
 ):
     wishes.answer(world.conn, _asks(world).ref, NOW, use=True)
+    assert in_doubt({}) == "none_found"
+    world.now += timedelta(hours=6)
     assert in_doubt({}) == "chosen_gone"
     assert in_doubt({}) == "none_found"
     assert in_doubt({BETTER: LARGE}) == "unsure_no_space"

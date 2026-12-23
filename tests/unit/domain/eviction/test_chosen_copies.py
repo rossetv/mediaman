@@ -4,6 +4,7 @@ files."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -25,12 +26,19 @@ from mediaman.domain.engine.api import (
     GrabRefused,
     QueueStatus,
     TitleKey,
+    UnknownDownload,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import GONE
 from mediaman.domain.engine.importing.run import not_placed_reason
-from mediaman.domain.engine.indexers.newznab import NewznabError, NewznabIndexerError
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabError,
+    NewznabIndexerError,
+    NewznabPage,
+    NewznabRateLimitedError,
+)
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -812,7 +820,7 @@ def _others_alone(had: _Episodes, a_page: int):
 
 
 @pytest.mark.parametrize("since", ["its show has an id", "the other episode came"])
-def test_a_choice_ends_with_the_first_search_that_asks_as_it_was_found_and_reads_it_gone(
+def test_a_choice_ends_as_a_second_search_that_asks_as_it_was_found_reads_it_gone(
     world,  # noqa: F811
     search,  # noqa: F811
     since,
@@ -839,7 +847,193 @@ def test_a_choice_ends_with_the_first_search_that_asks_as_it_was_found_and_reads
 
         assert hunt.search() == "no_space" and state.titles_chosen_for(conn) != []
         had.offered = {}
-        assert hunt.search() == "chosen_gone" and world.engine.wishes() == ()
+        for hours in (0, 5):
+            world.now += timedelta(hours=hours)
+            assert hunt.search() == "none_found" and state.titles_chosen_for(conn) != []
+            assert world.engine.wishes() == (), "no room is claimed for it meanwhile"
+        world.now += timedelta(hours=1)
+        assert hunt.search() == "chosen_gone" and state.titles_chosen_for(conn) == []
+
+
+def _yes_to_it(world, hunt):  # noqa: F811
+    """The release in doubt found for *hunt*'s show is said to be the show's."""
+    assert hunt.search() == "unsure_no_space"
+    (asked,) = wishes.in_question(world.conn, world.now)
+    wishes.answer(world.conn, asked.ref, world.now, use=True)
+    return asked
+
+
+@pytest.mark.parametrize("answer", ["empty", "none of the posts it says it has"])
+def test_a_faulty_answer_ends_no_choice_that_is_still_offered(world, search, answer):  # noqa: F811
+    conn, had = world.conn, _Episodes({"S01E01": 12})
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        _yes_to_it(world, hunt)
+        as_ever = had.search
+
+        def faulty(*_, **__):
+            page = NewznabPage()
+            page.hollow = answer != "empty"
+            return page
+
+        # An answer that contradicts itself tells nothing, however often it comes.
+        for faults in (1, 1) if answer == "empty" else (5,):
+            had.search = faulty
+            for _ in range(faults):
+                world.now += timedelta(days=1)
+                assert hunt.search() == "none_found"
+            had.search = as_ever
+            world.now += timedelta(days=1)
+            assert hunt.search() == "no_space"
+        assert state.titles_chosen_for(conn) != []
+
+
+@pytest.mark.parametrize("one_goes_first", [True, False])
+def test_a_choice_of_two_posts_found_before_it_was_kept_how_claims_no_room_once_both_are_gone(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    one_goes_first,
+):
+    conn, had = world.conn, _Episodes({"S01E01": 12})
+    one = had.search
+
+    def two(kind, **how):
+        found = one(kind, **how)
+        return [*found, *(replace(post, guid=f"{post.guid}b") for post in found)]
+
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        had.search = two
+        assert hunt.search() == "unsure_no_space"
+        conn.execute("UPDATE engine_release_candidates SET parsed = json_remove(parsed, '$.ways')")
+        conn.commit()
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        if one_goes_first:
+            had.search = one
+            world.now += timedelta(hours=9)
+            assert hunt.search() == "no_space"
+        had.offered = {}
+        ended = []
+        for _ in range(16):
+            world.now += timedelta(days=1)
+            ended.append(hunt.search())
+            assert world.engine.wishes() == ()
+        assert "chosen_gone" in ended and state.titles_chosen_for(conn) == []
+
+
+@pytest.mark.parametrize("same", [True, False], ids=["the same upload", "another upload"])
+def test_a_yes_holds_for_a_post_of_the_same_upload_that_is_found_only_later(world, search, same):  # noqa: F811
+    conn, had = world.conn, _Episodes({"S01E01": 12})
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        asked = _yes_to_it(world, hunt)
+        first = had.search
+        later = timedelta(seconds=30) if same else timedelta(days=1)
+        had.search = lambda kind, **how: [
+            replace(post, guid="elsewhere", pubdate=post.pubdate - later)
+            for post in first(kind, **how)
+        ]
+        world.now += timedelta(days=1)
+
+        assert hunt.search() == ("no_space" if same else "unsure_no_space")
+        refs = [landing.ref for landing, _ in world.engine.wishes()]
+        assert refs == ([asked.ref] if same else [])
+        assert len(wishes.in_question(conn, world.now)) == (0 if same else 1)
+
+
+def test_an_indexer_that_asks_for_a_rest_is_not_asked_again_in_the_same_search(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    conn, had = world.conn, _Hidden("Quiet Engines", "S01E01", page=False)
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        _another_quiet_engines(conn)
+        had.posted = True
+        world.set_free(10)
+        while hunt.search() != "unsure_no_space":
+            world.now += timedelta(hours=3)
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        as_ever, by_name = had.search, []
+
+        def rests(kind, *, ids=None, **how):
+            if ids is None:
+                by_name.append(how)
+                raise NewznabRateLimitedError("slow down", 500)
+            return as_ever(kind, ids=ids, **how)
+
+        had.search = rests
+        for _ in range(4):
+            world.now += timedelta(days=2)
+            before = len(by_name)
+            hunt.search("press")
+            assert len(by_name) <= before + 1
+        assert by_name and state.titles_chosen_for(conn) != []
+
+
+def test_a_season_of_choices_costs_a_search_few_queries_and_each_has_its_turn(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    conn, last = world.conn, 12
+    had = _Episodes({f"S01E{n:02}": 12 for n in range(1, last + 1)})
+    each, asked = had.search, []
+
+    def by_episode(kind, *, episode=None, offset=0, **how):
+        asked.append(episode)
+        if episode is None:
+            return _others_alone(had, 100)(kind, offset=offset)
+        return [post for post in each(kind) if post.guid == f"S01E{int(episode):02}"]
+
+    had.search = by_episode
+    with _Hunt(world, [""] * last, had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        title = hunt.unit.title_id
+
+        def costs() -> int:
+            before = len(asked)
+            world.now += timedelta(hours=7)
+            hunt.search()
+            return len(asked) - before
+
+        without = max(costs() for _ in range(4))
+        for _ in range(40):
+            for one in wishes.in_question(conn, world.now):
+                with contextlib.suppress(UnknownDownload):
+                    wishes.answer(conn, one.ref, world.now, use=True)
+            costs()
+        assert len(state.chosen_releases(conn, "tv", title)) == last
+        assert max(costs() for _ in range(6)) <= without + 6
+        # One not asked for is not missed, and all are found out in time.
+        had.offered = {}
+        costs()
+        assert len(state.chosen_releases(conn, "tv", title)) == last
+        for _ in range(12):
+            costs()
+        assert state.titles_chosen_for(conn) == []
+
+
+def test_a_choice_made_of_a_whole_show_is_told_of_by_the_search_of_its_season(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    conn, had = world.conn, _Episodes({"S01E01": 12})
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        season, hunt.unit = hunt.unit, Unit("tv", hunt.unit.title_id)
+        _yes_to_it(world, hunt)
+        hunt.unit, had.offered = season, {}
+        hunt.search()
+        assert world.engine.wishes() == ()
+        world.now += timedelta(days=1)
+        assert hunt.search() == "chosen_gone" and state.titles_chosen_for(conn) == []
 
 
 @pytest.mark.parametrize("page", [False, True], ids=["by its name", "on a later page"])
@@ -883,6 +1077,8 @@ def test_a_choice_outlasts_an_indexer_that_tells_nothing_for_weeks(world, search
             hunt.runner.set_indexers([replace(first, daily_query_limit=0), second])
         for _ in range(20):
             world.now += timedelta(days=1)
+            if how == "at its daily limit":  # which counts from the day's first query
+                hunt.runner._status.begin_query(first.id)
             hunt.search()
         assert state.titles_chosen_for(conn) != []
 
@@ -1017,6 +1213,9 @@ def test_an_admins_yes_ends_only_once_every_post_of_the_release_is_seen_gone(two
     else:
         offers.clear()
         runner.set_indexers([first, second])
+        two.hunt.search()
+        assert state.titles_chosen_for(conn) != [], "one search alone tells it"
+        two.world.now += timedelta(hours=6)
     assert two.hunt.search() == "chosen_gone"
     assert state.titles_chosen_for(conn) == []
 

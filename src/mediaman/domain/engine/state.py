@@ -1067,14 +1067,18 @@ def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: s
 _CHOSEN = "chosen:"
 #: Searches further apart than this, as while mediaman was off, tell nothing of the time between.
 UNWATCHED = timedelta(days=8)
+#: How long a release a person chose is looked for that no search sees any more, and none can tell
+#: to be gone; and how long room is kept wanted for one that nothing at all is heard of.
+CHOICE_LASTS = timedelta(days=14)
 
 
 def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
     """The releases a person said are the title's, each as its ``season`` (of the search that found
     it), the ``episodes`` it holds, ``copies``, the (indexer id, guid) of each post of it,
     ``ways``, of each the queries that brought it, and ``wish``, all it takes to wait for its room
-    whatever later searches find; one an earlier version kept lacks the last two. ``looked`` and
-    ``unseen`` are kept by ``look_for_chosen``."""
+    whatever later searches find; one an earlier version kept lacks the last two. ``looked``,
+    ``missing``, since when each post is, ``gone``, whether it is, ``seen``, when a search last saw
+    one, and ``told``, when one last told of them all, are kept by ``look_for_chosen``."""
     row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
     return [
         {**one, "copies": [(i, g) for i, g in one["copies"]]}
@@ -1124,6 +1128,27 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
         conn.execute("UPDATE engine_search_jobs SET outcome = ? WHERE id = ?", (outcome, job_id))
 
 
+def add_post(
+    conn: sqlite3.Connection, kind: str, title_id: int, ref: str, post: Mapping[str, Any], way: str
+) -> None:
+    """The chosen release that waits as *ref* has another *post* too, which the query *way* brought."""
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        for one in chosen:
+            if one.get("wish", {}).get("ref") != ref:
+                continue
+            had = len(one["copies"])
+            for part, first, its in (
+                ("ways", [], [way]),
+                ("missing", None, None),
+                ("gone", False, False),
+            ):
+                one[part] = [*(one.get(part) or [first] * had), its]
+            one["copies"].append((post["indexer_id"], post["guid"]))
+            one["wish"]["posts"].append({k: post[k] for k in _POST})
+        _set_chosen(conn, kind, title_id, chosen)
+
+
 def look_for_chosen(
     conn: sqlite3.Connection,
     kind: str,
@@ -1131,33 +1156,45 @@ def look_for_chosen(
     posts: Sequence[tuple[int | None, str]],
     now: datetime,
     *,
-    seen: Sequence[Sequence[str]],
-    tells: bool,
-) -> timedelta:
-    """How long the choice of *posts* has not been seen, with the search made *now*: *seen* holds the
-    queries that brought each post, which are kept as further ways to it, and *tells* whether one
-    that brought none shows that it is not there. The time before a search that does not tell, or
-    that came long after the one before, does not count."""
-    of, unseen = set(posts), timedelta(0)
+    seen: Sequence[Sequence[str]] = (),
+    missed: Sequence[timedelta | None] = (),
+) -> list[bool]:
+    """Which of *posts*, of one choice, are gone, by the search made *now*: *seen* holds the queries
+    that brought each, which are kept as further ways to it. *missed* is None for each the search
+    does not tell of, and else how long one has to be missing to be gone. The time before a search
+    that told nothing, or that came long after the one before, does not count."""
+    of, gone = set(posts), [False] * len(posts)
     with own_transaction(conn):
         chosen = chosen_releases(conn, kind, title_id)
         for one in chosen:
             if of != set(one["copies"]):
                 continue
-            since, looked = parse_iso_utc(one.get("unseen")), parse_iso_utc(one.get("looked"))
-            gap = now - looked if looked else timedelta(0)
-            if any(seen):
-                since = None
-                had = one.get("ways") or [[]] * len(posts)
-                one["ways"] = [sorted({*a, *b}) for a, b in zip(had, seen, strict=True)]
-            elif since is None:
-                since = now if tells else None
-            elif not tells or not timedelta(0) <= gap <= UNWATCHED:
-                since += max(gap, timedelta(0))
-            unseen = now - since if since else timedelta(0)
-            one |= {"looked": now.isoformat(), "unseen": since.isoformat() if since else None}
+            looked = parse_iso_utc(one.get("looked"))
+            gap = max(now - looked, timedelta(0)) if looked else timedelta(0)
+            since = [parse_iso_utc(at) for at in one.get("missing") or [None] * len(posts)]
+            ways, gone = one.get("ways") or [[] for _ in posts], one.get("gone") or gone
+            for n, at in enumerate(since):
+                enough = missed[n] if missed else None
+                if seen and seen[n]:
+                    since[n], gone[n], ways[n] = None, False, sorted({*ways[n], *seen[n]})
+                elif at is None:
+                    since[n] = None if enough is None else now
+                elif enough is None or gap > UNWATCHED:
+                    since[n] = at + gap
+                else:
+                    gone[n] = gone[n] or now - at >= enough
+            one |= {
+                "looked": now.isoformat(),
+                "ways": ways,
+                "missing": [at.isoformat() if at else None for at in since],
+                "gone": gone,
+            }
+            if any(seen) or not one.get("seen"):
+                one["seen"] = now.isoformat()
+            if any(seen) or (missed and None not in missed):
+                one["told"] = now.isoformat()
         _set_chosen(conn, kind, title_id, chosen)
-    return unseen
+    return gone
 
 
 def put_off_chosen(

@@ -131,6 +131,8 @@ class IndexerOutcome:
     by_id: bool = False
     #: ``SearchRequest.way`` of the query, where it was answered.
     way: str = ""
+    #: It says there are posts there and gives none: that tells nothing.
+    hollow: bool = False
 
 
 @dataclass(frozen=True)
@@ -349,8 +351,9 @@ def _settle(
         _guarded(status.record_success, None, slot.id)
     hits[call] = [SearchHit(item, slot.id, slot.priority, request.way) for item in items]
     if isinstance(items, NewznabPage):
-        next_offset, by_id = items.next_offset, items.by_id
+        next_offset, by_id, hollow = items.next_offset, items.by_id, items.hollow
     else:
+        hollow = False
         full = len(items) >= request.limit
         next_offset, by_id = request.offset + len(items) if full else None, bool(request.ids)
     return IndexerOutcome(
@@ -362,4 +365,5 @@ def _settle(
         next_offset=next_offset,
         by_id=by_id,
         way=request.way,
+        hollow=hollow,
     )

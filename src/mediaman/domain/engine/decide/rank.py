@@ -120,13 +120,16 @@ def _first_for_missing(
 
 def _twins(a: Candidate, b: Candidate) -> bool:
     """Whether two releases of the same name are one post."""
-    larger = max(a.size_bytes, b.size_bytes)
-    if abs(a.size_bytes - b.size_bytes) > larger * TWIN_SIZE_TOLERANCE:
+    return are_one_upload((a.size_bytes, a.published_at), (b.size_bytes, b.published_at))
+
+
+def are_one_upload(a: tuple[int, str | None], b: tuple[int, str | None]) -> bool:
+    """Whether two posts of one name, each its size and when it was posted, are one upload."""
+    (size_a, at_a), (size_b, at_b) = a, b
+    if abs(size_a - size_b) > max(size_a, size_b) * TWIN_SIZE_TOLERANCE or not (at_a and at_b):
         return False
-    when_a, when_b = _posted(a), _posted(b)
-    if when_a is None or when_b is None:
-        return False
-    return abs((when_a - when_b).total_seconds()) <= TWIN_WINDOW_SECONDS
+    apart = datetime.fromisoformat(at_a) - datetime.fromisoformat(at_b)
+    return abs(apart.total_seconds()) <= TWIN_WINDOW_SECONDS
 
 
 def _merge(group: list[Candidate]) -> Candidate:
