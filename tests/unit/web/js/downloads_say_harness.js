@@ -43,13 +43,36 @@ const scenarios = {
       spent: notes('', ['indexer_used_up', 'indexer_limited'], true),
       causes: Object.fromEntries(['no_nzbget', 'nzbget_off', 'nzbget_down', 'nzbget_address', 'nzbget_login', 'nzbget_never',
         'nzbget_password_unreadable', 'nzbget_no_history', 'nzbget_paused', 'nzbget_news_server', 'nzbget_no_news', 'not_started', 'no_indexer',
-        'indexers_off', 'indexer_key', 'no_folders', 'category_missing', 'folder_missing', 'folder_slow', 'folder_unseen',
+        'indexers_off', 'indexer_key', 'no_folders', 'category_missing', 'library_away', 'folder_missing', 'folder_slow', 'folder_unseen',
         'not_writable'].map((code) => [code, notes('', [code], true)[0]])),
       several: notes('client', ['nzbget_login', 'indexers_off', 'folder_missing'], true),
       viewer: notes('', ['indexers_off'], false),
       none: notes('', [], true),
       lost: notes('unreached', ['indexers_off'], true),
       engine: notes('engine', [], true),
+    };
+  },
+  filing: () => {
+    const moving = { ...find('admin', 'movie-512'), minutes: null };
+    return {
+      say: D.say(moving, 'filing'), pill: D.pill(moving, 'filing', { percent: true }),
+      notes: D.notes('filing', ['folder_missing', 'library_away'], true, NOW).map((n) => [n.title, n.line]),
+      viewer: D.notes('filing', [], false, NOW).map((n) => [n.title, n.line]),
+    };
+  },
+  failedCopy: () => {
+    const item = { ...find('admin', 'movie-503'), state: 'searching', told: 'failed', looking: false, group: 'looking' };
+    return { say: D.say(item), facts: D.facts(item) };
+  },
+  grouped: () => {
+    const of = (stops, admin) => D.notes('', stops, admin, NOW).map((n) => [n.title, n.line, n.tone]);
+    return {
+      same: of(['no_folders', 'category_missing'], true),
+      mixed: of(['indexers_off', 'folder_missing'], true),
+      unset: of(['no_indexer'], true),
+      viewer: of(['find'], false),
+      outages: Object.fromEntries(['client', 'paused', 'news_server', 'engine', 'starting', 'unreached']
+        .map((code) => [code, D.outage(code, true, NOW).tone])),
     };
   },
   made: () => {
@@ -78,6 +101,10 @@ const scenarios = {
       short: D.say({ ...find('admin', 'movie-512'), minutes: 0 }).when,
       noTime: D.say({ ...find('admin', 'movie-512'), minutes: null, percent: null }),
       told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away'].map((told) => [told, D.facts({ ...searching, told })])),
+      turn: (() => {
+        const item = { ...searching, looking: false, told: 'turn', group: 'way' };
+        return { say: D.say(item), facts: D.facts(item), viewers: D.facts({ ...item, can: [] }) };
+      })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
       maybeAnother: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'maybe_another', next_look: null })),

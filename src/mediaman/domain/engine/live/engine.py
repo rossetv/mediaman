@@ -339,12 +339,12 @@ class LiveEngine:
         # A second client saved is nothing wrong, only something Settings can tidy.
         on = self._parts.mode == "on"
         away = presence.disconnected(conn) if on else []
-        # One folder is told of once: that its disk is away says more than that it is missing.
-        shown = [p for p in found.problems if not (p.code == "folder_missing" and p.path in away)]
-        lines = [p.text for p in shown if p.code != "nzbget_second"]
+        lines = [p.text for p in found.problems if p.code != "nzbget_second"]
         if on:
-            lines += [presence.why_away(conn, folder) for folder in away]
-            told = {*away, *(p.path for p in shown if p.code == "not_writable")}
+            # A library's folder is told of among the problems; here are the others.
+            said = {p.path for p in found.problems if p.code == "library_away"}
+            lines += [presence.why_away(conn, folder) for folder in away if folder not in said]
+            told = {*away, *(p.path for p in found.problems if p.code == "not_writable")}
             lines += [
                 presence.UNMARKED.format(folder=folder)
                 for folder in presence.unmarked(conn)
@@ -694,7 +694,7 @@ class LiveEngine:
         if not missing:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
-        progresses = _progress(conn, list(missing))
+        progresses = _progress(conn, list(missing), self._parts.runner.waited_for())
         doubted = _in_doubt(conn)
         records = planner.attempts(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
@@ -728,7 +728,8 @@ class LiveEngine:
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
-                    looking=progress.looking,
+                    # That a person waits for another copy outlasts a restart in the grab.
+                    looking=progress.looking or unit in another,
                     outcome="another"
                     if unit in another
                     else progress.outcome or ("failed" if failed else ""),
@@ -868,18 +869,18 @@ def _missing(
 
 
 def _progress(
-    conn: sqlite3.Connection, units: list[Unit]
+    conn: sqlite3.Connection, units: list[Unit], waited: Collection[int]
 ) -> dict[Unit, search_state.SearchProgress]:
     """How each unit has been searched for, counted as ``search_state.search_progress`` counts
     it, in two statements for each run of units ``reads.chunks`` makes."""
     found: dict[Unit, search_state.SearchProgress] = {}
     for chunk in reads.chunks(units):
-        found.update(_progress_of(conn, chunk))
+        found.update(_progress_of(conn, chunk, waited))
     return found
 
 
 def _progress_of(
-    conn: sqlite3.Connection, units: Sequence[Unit]
+    conn: sqlite3.Connection, units: Sequence[Unit], waited: Collection[int]
 ) -> dict[Unit, search_state.SearchProgress]:
     movies = sorted({u.title_id for u in units if u.kind == "movie"})
     shows = sorted({u.title_id for u in units if u.kind == "tv"})
@@ -906,7 +907,7 @@ def _progress_of(
     title_ids = sorted({*movies, *shows})
     jobs: dict[tuple[str, int], list[sqlite3.Row]] = defaultdict(list)
     for r in conn.execute(
-        "SELECT kind, title_id, season_number, reason, created_at, started_at, finished_at,"
+        "SELECT id, kind, title_id, season_number, reason, created_at, started_at, finished_at,"
         " outcome FROM engine_search_jobs"
         " WHERE NOT (started_at IS NULL AND finished_at IS NOT NULL)"
         f" AND title_id IN ({_marks(title_ids)})",
@@ -923,6 +924,7 @@ def _progress_of(
         found[unit] = search_state.progress_of_jobs(
             (j for j in jobs[(unit.kind, unit.title_id)] if j["season_number"] in (season, None)),
             start,
+            waited,
         )
     return found
 

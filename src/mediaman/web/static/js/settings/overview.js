@@ -454,7 +454,7 @@
 
   /* A tile says its word only for a problem; a service unset but needed is amber, as one not answering is red.
      An optional one left unset says so quietly beside a grey dot. */
-  var DOT = { ok: 'ok', warn: 'warn', off: 'warn', err: 'err', refused: 'err' };
+  var DOT = { ok: 'ok', warn: 'warn', off: 'off', err: 'err', refused: 'err' };
 
   function paintService(service, tone, word, optional) {
     var tile = document.querySelector('[data-ov-service="' + service + '"]');

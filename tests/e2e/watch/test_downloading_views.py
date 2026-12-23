@@ -231,6 +231,29 @@ def test_what_is_wrong_with_an_empty_name_is_told_in_sight(
         expect(page.get_by_text("It needs a name.")).to_be_in_viewport(ratio=1)
 
 
+@pytest.mark.parametrize("width", [820, 1440])
+@pytest.mark.parametrize(
+    ("scene", "tiles"), [("news", ["nzbget"]), ("refused", ["nzbget", "indexers"])]
+)
+def test_overviews_tiles_say_their_word_whole(
+    browser: Any, watch_state: WatchApp, scene: str, tiles: list[str], width: int
+) -> None:
+    context = browser.new_context(viewport={"width": width, "height": 900}, reduced_motion="reduce")
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    page = context.new_page()
+    try:
+        stand_in(page, scene)
+        page.goto(f"{watch_state.url}/?you=settings/overview")
+        for tile in tiles:
+            word = page.locator(f'[data-ov-service="{tile}"] [data-ov-word]')
+            expect(word).not_to_be_empty()
+            assert word.evaluate("el => el.scrollWidth <= el.clientWidth"), word.text_content()
+    finally:
+        capture.close(page)
+
+
 def test_a_refused_save_keeps_what_was_typed_and_returns_to_the_field(
     browser: Any, watch_state: WatchApp
 ) -> None:

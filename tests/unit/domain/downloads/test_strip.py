@@ -306,3 +306,8 @@ def test_only_an_admin_is_told_the_disk_a_download_waits_for():
     viewer = payload(answer, admin=False)["items"][0]
     assert (admin["space"], admin["attention_hint"]) == ("waiting", "40 GB on /media")
     assert (viewer["space"], viewer["attention_hint"]) == ("waiting", "")
+
+
+@pytest.mark.parametrize(("over", "looking"), [({}, True), ({"looking": False}, False)])
+def test_a_searched_title_says_whether_a_search_runs(over, looking):
+    assert _one(_raw(state="searching", **over)).looking is looking

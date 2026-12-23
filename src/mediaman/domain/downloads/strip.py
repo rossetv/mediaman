@@ -98,6 +98,8 @@ class StripItem:
     seasons: tuple[int, ...] = ()
     #: Of one downloading: how many bytes it is in all; None when not known.
     bytes_total: int | None = None
+    #: Of one searched for: whether a search of it runs, or a person waits for one.
+    looking: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +197,7 @@ def _current(item: Mapping[str, object]) -> StripItem:
         attention_hint=_text(item.get("attention_hint")),
         seasons=_seasons_of(item),
         bytes_total=_bytes_of(item.get("size_total")) if state == "downloading" else None,
+        looking=item.get("looking") is not False,
     )
 
 
@@ -313,6 +316,7 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
         "minutes_left": item.minutes_left,
         "line": item.line,
         "held": item.held,
+        "looking": item.looking,
         "ready_seconds": item.ready_seconds,
         "playable": item.playable,
         "ref": item.ref,

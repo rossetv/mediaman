@@ -563,3 +563,43 @@ def test_a_season_with_one_episode_downloading_says_that_it_is_one() -> None:
     assert whole["text"] == "71% · 4 min left"
     held = now["seasons"][2]
     assert "episode 3, 71%" in _line("ttl_mixed", seasons=[held, one])
+
+
+#: A search that only waits its turn, as the server tells of one never made and of one made before.
+_UNMADE = {"state": "searching", "looking": False, "told": "turn"}
+_MADE = {"state": "searching", "looking": False, "told": None}
+
+
+@pytest.mark.parametrize(
+    ("waits", "said"), [(_UNMADE, "Not looked for yet"), (_MADE, "Not found yet")]
+)
+def test_a_search_that_only_waits_is_not_said_to_be_looking_on_any_part_of_the_page(waits, said):
+    film = {**TITLES["ttl_lost"]["now"]["item"], **waits, "group": "looking"}
+    _, now = _title("ttl_mixed")
+    season = {s["number"]: s for s in now["seasons"]}[5]
+    season["part"] = {**season["part"], **waits}
+    missing = {"number": 1, "day": "2026-01-02", "state": "looking", "title": "One"}
+
+    button = _stand("ttl_lost", item=film)["text"]
+    line = _line("ttl_lost", item=film)
+    row, run, episode = _ask(
+        ["season", season, True, now], ["run", [season], now], ["episode", missing, season, now]
+    )
+
+    assert button == said
+    for words in (line, row["text"], run["text"], episode):
+        assert "Looking" not in words
+    assert "Looked 20 min ago." in line and "Next look in 4 h." in line
+    assert episode == "Wanted"
+
+
+def test_a_copy_that_only_waits_its_turn_is_not_said_to_be_looked_for_now():
+    _, now = _title("ttl_mixed")
+    season = {s["number"]: s for s in now["seasons"]}[2]
+    copy_ = {"copy": "better", "season": 2, "episode": None, "state": "searching", "looking": False}
+
+    [said] = _ask(["copyOf", season, True, {**now, "copy": copy_}])
+    [asked] = _ask(["copyOf", season, True, {**now, "copy": {**copy_, "looking": True}}])
+
+    assert "Looking" not in said and "turn" in said
+    assert asked.startswith("Looking for a better copy")

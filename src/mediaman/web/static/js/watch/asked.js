@@ -426,7 +426,7 @@
   function heard(strip) {
     if (strip.lost) return; // what it said last stays
     own = byKey(strip.own || []);
-    outage = strip.outage || null;
+    outage = (strip.chip && strip.chip.outage) || strip.outage || null;
     var of = Object.keys(own).sort().map(function (key) { return key + ':' + (own[key].state === 'ready'); }).join();
     var changed = heardOf !== null && of !== heardOf;
     heardOf = of;

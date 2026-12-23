@@ -2085,3 +2085,18 @@ def test_another_copy_a_person_wants_is_sent_in_the_place_of_the_file_there(worl
 
     assert runner.retry_next(Unit("tv", world.series, 1), frozenset(world.episodes)) == "grabbed"
     assert [name for name, *_ in client.adds] == [PACK]
+
+
+def test_a_search_for_another_copy_a_person_asked_for_is_waited_for_until_it_has_run(
+    world, monkeypatch
+):
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    # Held before it runs: once it does, nobody waits for it any longer.
+    release, run = threading.Event(), runner._run
+    monkeypatch.setattr(runner, "_run", lambda *args: release.wait(10) and run(*args))
+
+    runner.retry_later(Unit("tv", world.series, 1))
+    (job,) = runner.waited_for()
+
+    assert world.job(job)["reason"] == "retry"
+    release.set()

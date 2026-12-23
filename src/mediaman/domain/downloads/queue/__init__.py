@@ -40,8 +40,9 @@ VIEWER_OUTAGE = "Downloads aren’t available"
 # What the queue names as not answering while the engine cannot be read.
 ENGINE_NAME = "the download engine"
 ENGINE_DOWN = "Can’t reach the download engine"
-# Of the engine's problems, those that leave nothing downloading, by their codes.
-_CLIENT_DOWN = frozenset(
+# Of the engine's problems, those that keep what is downloading from arriving, by their codes:
+# the client is out, or nothing can be filed.
+_HOLDING = frozenset(
     {
         "no_nzbget",
         "nzbget_off",
@@ -54,6 +55,28 @@ _CLIENT_DOWN = frozenset(
         "nzbget_paused",
         "nzbget_news_server",
         "nzbget_no_news",
+        "not_started",
+        "no_folders",
+        "category_missing",
+        "folder_unseen",
+        "not_writable",
+        "folder_missing",
+        "folder_slow",
+        "library_away",
+    }
+)
+
+# Of those, the ones under which the client still fetches: what comes cannot be filed.
+_FILING = frozenset(
+    {
+        "nzbget_no_history",
+        "no_folders",
+        "category_missing",
+        "folder_unseen",
+        "not_writable",
+        "folder_missing",
+        "folder_slow",
+        "library_away",
     }
 )
 
@@ -68,6 +91,8 @@ class DownloadsResponse(TypedDict):
     outage: str
     #: The codes of the engine's problems that stop all downloading.
     stops: list[str]
+    #: Downloads are still fetched, and nothing of them can be filed.
+    unfiled: bool
     #: The speed over everything that downloads, in bytes a second; 0 when not known.
     rate: NotRequired[int]
     #: The failed downloads kept for a video nobody could place; on an admin's page alone.
@@ -112,13 +137,17 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     recent: list[dict[str, object]] = []
     rate, outage, unreachable = 0, why, [ENGINE_NAME] if engine is None else []
     stops: list[str] = []
+    unfiled = False
     if engine is not None:
         try:
             items, upcoming, recent, rate = engine_queue(engine, now_utc())
             found = engine.health().found
-            outage = " ".join(p.text for p in found if p.code in _CLIENT_DOWN)
+            stopping = [p for p in found if p.level in ("stop", "setup")]
+            holding = [p for p in stopping if p.code in _HOLDING]
+            outage = " ".join(p.text for p in holding)
+            unfiled = bool(holding) and all(p.code in _FILING for p in holding)
             # A missing TMDB key stops only asking for new titles.
-            stops = [p.code for p in found if p.level in ("stop", "setup") and p.code != "no_tmdb"]
+            stops = [p.code for p in stopping if p.code != "no_tmdb"]
         except EngineError:
             logger.warning("Failed to read the download engine's queue", exc_info=True)
             return _engine_response(None, ENGINE_DOWN)
@@ -136,6 +165,7 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
         "unreachable": unreachable,
         "outage": outage,
         "stops": stops,
+        "unfiled": unfiled,
         "rate": rate,
     }
 

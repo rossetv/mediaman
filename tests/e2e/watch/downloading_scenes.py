@@ -205,7 +205,24 @@ def _twelve(body: dict[str, Any]) -> None:
     ]
 
 
+def _news(body: dict[str, Any]) -> None:
+    body["nzbget"]["state"] = "nzbget_news_server"
+    body["problems"] = [_problem("nzbget_news_server", "nzbget")]
+
+
+def _refused(body: dict[str, Any]) -> None:
+    body["nzbget"]["state"] = "nzbget_address"
+    body["indexers"] = body["indexers"][:1]
+    body["indexers"][0]["state"] = "indexer_address"
+    body["problems"] = [
+        _problem("nzbget_address", "nzbget", what="refused"),
+        _problem("indexer_address", "indexer", id=1, name="Example Indexer", what="refused"),
+    ]
+
+
 SCENES: dict[str, Callable[[dict[str, Any]], None]] = {
+    "news": _news,
+    "refused": _refused,
     "usual": lambda body: None,
     "expiring": _expiring,
     "second": _second,

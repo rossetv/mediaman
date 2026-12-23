@@ -68,7 +68,7 @@
     if (!p) return;
     var words = W.problem(p, data);
     var how = p.level === 'setup' ? 'Downloading isn’t ready yet'
-      : p.level === 'warn' && p.code !== 'folder_checking' ? 'Downloading works' : words.lead[1];
+      : p.level === 'warn' && ['folder_checking', 'nzbget_news_unproven'].indexOf(p.code) === -1 ? 'Downloading works' : words.lead[1];
     var more = all.length > 1 ? ' · ' + (all.length - 1) + ' more to look at' : '';
     row.querySelector('.ov-alert__i').className = 'yo-row__ico ov-alert__i is-' + p.level;
     row.querySelector('[data-title]').textContent = words.title;
@@ -85,7 +85,7 @@
       .map(function (row) { return W.indexerLine(row, data); });
     var worst = lines.filter(function (l) { return l[0] === 'bad'; })[0] || lines[0];
     if (!worst || (worst[0] !== 'bad' && worst[0] !== 'care')) return ['ok', 'Working'];
-    if (rows.length === 1) return [worst[0], worst[1].split(/[.,]/)[0]];
+    if (rows.length === 1) return [worst[0], worst[2] || worst[1].split(/[.,]/)[0]];
     return [worst[0], lines.length + ' of ' + rows.length + (lines.length === 1 ? ' needs a look' : ' need a look')];
   }
 
@@ -95,7 +95,7 @@
 
   function tiles(data, all) {
     var client = data.nzbget ? W.nzbgetLine(data) : ['off', 'Not connected'];
-    tile('nzbget', 'NZBGet', TONES[client[0]], client[0] === 'ok' ? 'Connected' : client[1].replace(/ since .*/, ''));
+    tile('nzbget', 'NZBGet', TONES[client[0]], client[0] === 'ok' ? 'Connected' : client[2] || client[1].replace(/ since .*/, ''));
     var found = indexers(data, all);
     tile('indexers', (data.indexers || []).length === 1 ? 'Indexer' : 'Indexers', TONES[found[0]], found[1]);
   }

@@ -72,6 +72,7 @@ CASES = [
     (_nzbget(paused=True, post_paused=True), "nzbget_paused", "stop", "post"),
     (_nzbget(news_server_down=True), "nzbget_news_server", "stop", None),
     (_nzbget(news=False), "nzbget_no_news", "stop", None),
+    (_nzbget(news_unproven=True), "nzbget_news_unproven", "warn", None),
     (_nzbget(renames=True), "nzbget_renames", "warn", None),
     (replace(FINE, second_client=True), "nzbget_second", "wait", None),
     (_indexer(failure="key"), "indexer_key", "stop", None),
@@ -90,6 +91,18 @@ CASES = [
     (_trouble("folder_unseen", "/downloads"), "folder_unseen", "warn", None),
     (_trouble("not_writable", "/media/films"), "not_writable", "warn", None),
     (_trouble("folder_missing", "/media/films"), "folder_missing", "warn", None),
+    (
+        replace(
+            FINE,
+            libraries=(
+                replace(MOVIES, trouble="library_away", path="/media/films", why="Gone."),
+                TV,
+            ),
+        ),
+        "library_away",
+        "warn",
+        None,
+    ),
     (_trouble("folder_slow", "/media/films"), "folder_slow", "warn", None),
     (_trouble("folder_checking", "/media/films"), "folder_checking", "warn", None),
     (
@@ -300,3 +313,16 @@ def test_the_worst_level_leads_and_decides_while_something_is_still_to_be_set_up
         ("may_not_delete", "warn"),
     ]
     assert state(facts, found) == "stop"
+
+
+@pytest.mark.parametrize("trouble", ["folder_checking", "folder_slow"])
+def test_disks_that_have_not_answered_are_each_named(trouble):
+    libraries = (
+        LibraryFacts("movie", "/media/films", trouble, "/media/films"),
+        LibraryFacts("tv", "/other/tv", trouble, "/other/tv"),
+    )
+
+    [problem] = judge(replace(FINE, libraries=libraries))
+
+    assert problem.folders == (("movie", "/media/films"), ("tv", "/other/tv"))
+    assert "/media/films" in problem.text and "/other/tv" in problem.text
