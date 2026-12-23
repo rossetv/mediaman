@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import threading
 
 import pytest
@@ -74,8 +75,7 @@ def test_an_emptied_library_is_away_without_its_marker_and_there_again_with_it(
 def test_a_marker_on_a_mount_point_does_not_pass_for_a_library_with_titles(conn, library):
     insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
     (library / presence.MARKER).touch()
-    assert presence.away(conn) == [str(library)]
-    assert presence.waiting(conn) == []  # a yes would not help: the titles are not there
+    assert presence.away(conn) == presence.waiting(conn) == [str(library)]
 
     (library / "Show").mkdir()
     assert presence.away(conn) == []
@@ -89,7 +89,8 @@ def test_a_folder_that_is_a_library_again_after_it_was_removed_may_be_new(conn, 
 
     store.add_root_folder(conn, "tv", str(library), ISO)
 
-    assert presence.away(conn) == []
+    # The mark of a yes that is no longer kept: it is asked anew.
+    assert presence.away(conn) == presence.waiting(conn) == [str(library)]
 
 
 def test_a_library_that_cannot_be_read_is_away(conn, library, monkeypatch):
@@ -181,11 +182,12 @@ def test_a_library_the_engine_has_files_in_is_not_marked_as_new_when_it_is_found
     assert presence.why_away(conn, str(library)) == presence.AWAY.format(folder=library)
 
 
-def test_an_empty_folder_with_titles_recorded_in_it_waits_for_its_disk_not_a_yes(conn, library):
+def test_an_empty_folder_with_titles_recorded_in_it_is_asked_about_and_warned(conn, library):
     insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
     presence.note_seen(conn, mark_root)
 
-    assert presence.waiting(conn) == []
+    assert presence.away(conn) == presence.waiting(conn) == [str(library)]
+    assert "Plex still lists 1 title in this folder" in presence.warning(conn, str(library))
 
 
 def test_a_question_once_open_stays_though_plex_records_titles_there(conn, library):
@@ -360,7 +362,7 @@ def test_a_disk_is_away_though_plex_names_its_titles_at_paths_of_its_own(
         (library / presence.MARKER).touch()  # left on the mount point
     presence.note_seen(conn, mark_root)
 
-    assert (presence.away(conn), presence.waiting(conn)) == ([str(library)], [])
+    assert presence.away(conn) == presence.waiting(conn) == [str(library)]
 
 
 @pytest.mark.parametrize(
@@ -416,24 +418,24 @@ def test_a_bare_mount_point_said_connected_by_mistake_stays_away_once_the_disk_w
     assert presence.away(conn) == [str(library)]
 
 
-def test_a_yes_is_as_before_where_its_own_file_cannot_be_written(conn, library, monkeypatch):
+def test_a_yes_whose_mark_cannot_be_written_is_not_taken(conn, library, monkeypatch):
     real = presence.os.open
 
     def refuse(path, *args, **kwargs):
-        if str(path).endswith(presence.CONNECTED):
+        if str(path).endswith(presence.CONNECTED) and args[0] & presence.os.O_WRONLY:
             raise PermissionError(path)
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(presence.os, "open", refuse)
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
     presence.note_seen(conn, mark_root)
 
-    assert presence.say_connected(conn, str(library), mark_root)
+    assert presence.say_connected(conn, str(library), mark_root) is False
 
     assert not (library / presence.CONNECTED).exists()
-    (library / "Show").mkdir()
-    presence.note_seen(conn, mark_root)
-    (library / "Show").rmdir()
-    assert presence.away(conn) == []
+    assert presence.away(conn) == presence.waiting(conn) == [str(library)]
+    told = presence.why_away(conn, str(library))
+    assert told == presence.SAID_UNMARKED.format(folder=library)
 
 
 def test_a_read_only_folder_takes_neither_file(conn, library):
@@ -451,3 +453,195 @@ def test_the_files_of_mediamans_own_are_not_something_a_folder_holds(library):
     (library / presence.CONNECTED).touch()
 
     assert not presence.look(str(library)).holds
+
+
+# The rows of the table at the head of the module, of a folder that is there and can be read:
+# (holds something, the yes's file, mediaman's marker, what Plex lists there) -> (away, asked).
+# "*" stands for every value.
+_THERE, _ASKED = (False, False), (True, True)
+_RULES = [
+    ((True, "*", "*", "*"), _THERE),
+    ((False, "matches", True, "*"), _THERE),
+    ((False, "matches", False, "*"), _ASKED),
+    ((False, "another", "*", "*"), _ASKED),
+    ((False, "none", "*", "some"), _ASKED),
+    ((False, "none", "*", "may"), _ASKED),
+    ((False, "none", True, "nothing"), _THERE),
+    ((False, "none", False, "nothing"), _ASKED),
+]
+_AXES = ((True, False), ("matches", "another", "none"), (True, False), ("some", "may", "nothing"))
+
+
+def _rows():
+    for wanted, outcome in _RULES:
+        axes = [axis if one == "*" else (one,) for one, axis in zip(wanted, _AXES, strict=True)]
+        for row in itertools.product(*axes):
+            yield row, outcome
+
+
+def test_the_rules_have_one_row_for_every_state():
+    assert sorted(map(str, (row for row, _ in _rows()))) == sorted(
+        map(str, itertools.product(*_AXES))
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "outcome"), list(_rows()), ids=["-".join(map(str, row)) for row, _ in _rows()]
+)
+def test_a_folder_is_away_and_asked_about_by_the_rules(conn, library, row, outcome):
+    holds, yes, marker, titles = row
+    [root] = store.list_root_folders(conn)
+    config_store.set_library_settings(conn, "1", kind="tv", root_folder_id=root["id"])
+    if yes != "none":
+        (library / presence.CONNECTED).write_text("this-yes" if yes == "matches" else "other")
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, 'yes:this-yes')",
+            (f"library_seen:{library}",),
+        )
+    if marker:
+        (library / presence.MARKER).touch()
+    if holds:
+        (library / "Show").mkdir()
+    if titles != "nothing":
+        folder = library if titles == "some" else "/data/tv"
+        insert_media_item(conn, id="p", plex_library_id=1, file_path=f"{folder}/Show/e.mkv")
+
+    presence.note_seen(conn, mark_root)
+
+    assert (str(library) in presence.away(conn), str(library) in presence.waiting(conn)) == outcome
+
+
+@pytest.mark.parametrize("titles", [False, True], ids=["nothing-listed", "listed"])
+def test_a_folder_the_engine_has_files_in_waits_for_its_disk_and_is_not_asked(
+    conn, library, titles
+):
+    [root] = store.list_root_folders(conn)
+    series = store.add_series(conn, tmdb_id=1, title="Show", now=ISO, root_folder_id=root["id"])
+    store.add_episode_file(conn, store.add_episode(conn, series, 1, 1), "e.mkv", ISO)
+    if titles:
+        insert_media_item(conn, id="p", file_path=f"{library}/Show/e.mkv")
+
+    presence.note_seen(conn, mark_root)
+
+    assert (presence.away(conn), presence.waiting(conn)) == ([str(library)], [])
+    assert "make a folder on it" in presence.why_away(conn, str(library))
+
+
+def _disk_comes(folder, disk):
+    """The disk *disk* is mounted on *folder*; what was there is returned."""
+    mount_point = folder.rename(folder.with_name(f"mount-point-{disk.name}"))
+    disk.rename(folder)
+    return mount_point
+
+
+def _disk_goes(folder, mount_point):
+    disk = folder.rename(folder.with_name(f"disk-{mount_point.name}"))
+    mount_point.rename(folder)
+    return disk
+
+
+def _lists(conn, folder):
+    insert_media_item(conn, id="t", file_path=f"{folder}/Show/s01e01.mkv")
+
+
+def test_a_wrong_yes_then_a_right_one_leaves_the_bare_mount_point_away(conn, library):
+    presence.say_connected(conn, str(library), mark_root)  # wrong: the disk is away
+    empty_disk = library.with_name("disk")
+    empty_disk.mkdir()
+    mount_point = _disk_comes(library, empty_disk)
+    presence.note_seen(conn, mark_root)
+    presence.say_connected(conn, str(library), mark_root)  # right: said of the disk
+    _lists(conn, library)
+
+    _disk_goes(library, mount_point)
+    presence.note_seen(conn, mark_root)
+
+    assert (presence.away(conn), presence.waiting(conn)) == ([str(library)], [str(library)])
+
+
+def test_a_wrong_yes_does_not_count_though_the_disk_carries_an_earlier_yes(conn, library):
+    presence.say_connected(conn, str(library), mark_root)  # an earlier yes, of the disk
+    disk = library.rename(library.with_name("disk"))
+    library.mkdir()
+    presence.say_connected(conn, str(library), mark_root)  # wrong: of the bare mount point
+    (disk / "Show").mkdir()
+    mount_point = _disk_comes(library, disk)
+    presence.note_seen(conn, mark_root)
+
+    _disk_goes(library, mount_point)
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == [str(library)]
+
+
+def test_a_database_restored_to_an_earlier_yes_asks_again(conn, library):
+    presence.say_connected(conn, str(library), mark_root)
+    key = (f"library_seen:{library}",)
+    [earlier] = conn.execute("SELECT value FROM engine_meta WHERE key = ?", key).fetchone()
+    presence.say_connected(conn, str(library), mark_root)
+    conn.execute("UPDATE engine_meta SET value = ? WHERE key = ?", (earlier, *key))
+
+    assert (presence.away(conn), presence.waiting(conn)) == ([str(library)], [str(library)])
+
+
+def test_a_yes_for_each_of_two_libraries_on_one_disk_stands(conn, library, tmp_path):
+    films = tmp_path / "films"
+    films.mkdir()
+    store.add_root_folder(conn, "movie", str(films), ISO)
+    for folder in (library, films):
+        presence.say_connected(conn, str(folder), mark_root)
+
+    presence.note_seen(conn, mark_root)
+
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
+
+
+def test_a_library_emptied_after_something_showed_on_its_mount_point_is_asked_about(conn, library):
+    presence.say_connected(conn, str(library), mark_root)  # of the disk, rightly
+    disk = library.rename(library.with_name("disk"))
+    (library / "stray").mkdir(parents=True)  # something appears on the mount point
+    presence.note_seen(conn, mark_root)
+    mount_point = _disk_comes(library, disk)
+    (library / "Show").mkdir()
+    presence.note_seen(conn, mark_root)
+
+    (library / "Show").rmdir()  # its last title is deleted
+    presence.note_seen(conn, mark_root)
+
+    assert (presence.away(conn), presence.waiting(conn)) == ([str(library)], [str(library)])
+    presence.say_connected(conn, str(library), mark_root)
+    assert presence.away(conn) == []
+    assert mount_point.is_dir()
+
+
+@pytest.mark.parametrize(
+    ("file", "titles", "away"),
+    [(None, False, False), (None, True, True), ("", False, True), ("", True, True)],
+    ids=["no-file", "no-file-listed", "empty-file", "empty-file-listed"],
+)
+def test_a_yes_kept_without_a_mark_counts_for_nothing(conn, library, file, titles, away):
+    (library / presence.MARKER).touch()
+    if file is not None:
+        (library / presence.CONNECTED).write_text(file)
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, 'confirmed')",
+        (f"library_seen:{library}",),
+    )
+    if titles:
+        _lists(conn, library)
+
+    presence.note_seen(conn, mark_root)
+
+    expected = [str(library)] if away else []
+    assert presence.away(conn) == presence.waiting(conn) == expected
+
+
+def test_a_disk_plex_lists_titles_on_is_told_of_as_away_and_still_takes_a_yes(conn, library):
+    presence.say_connected(conn, str(library), mark_root)
+    (library / "Show").mkdir()
+    presence.note_seen(conn, mark_root)
+    _lists(conn, library)
+    _unplug(library, incoming=False)
+
+    assert presence.why_away(conn, str(library)) == presence.AWAY.format(folder=library)
+    assert presence.waiting(conn) == [str(library)]
