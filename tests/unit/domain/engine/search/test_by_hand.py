@@ -64,7 +64,7 @@ OVERRULED = {
     "picture", "unknown_picture", "cinema_recording", "dolby_vision", "refused_word", "language",
     "size", "too_small", "upscaled", "not_wanted", "not_an_upgrade", "same_release",
     "copy_stopped", "file_kept", "lesser_copy", "may_be_another", "passed_over", "group_doubt",
-    "season_doubt", "dead_group",
+    "dead_group",
     "repost",
 }  # fmt: skip
 NEVER = {

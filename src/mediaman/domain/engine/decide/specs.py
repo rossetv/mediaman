@@ -235,14 +235,6 @@ def says_not(candidate: Candidate, ctx: TitleContext) -> bool:
     return bool(whose.among) and not whose.sign and not chosen(candidate, ctx)
 
 
-def _says_whose(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether the release's name says that it is the title's, or a person did."""
-    if chosen(candidate, ctx):
-        return True
-    ours = candidate.whose.says is Says.OURS
-    return ours and not says_not(candidate, ctx) and not by_id_alone(candidate, ctx)
-
-
 def a_surer_may_come(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether another release may say what this one's name leaves open (``says_not``). None of a film
     says more than its year."""
@@ -550,19 +542,13 @@ def _not_in(ctx: TitleContext) -> str:
 
 
 def only_picked(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    """One that does not say whose it is, where too many others of its release group, or for its
-    season, were not the title's: a person may pick it all the same."""
+    """One that does not say whose it is, where too many others of its release group were not the
+    title's: a person may pick it all the same."""
     group = candidate.parsed.release_group
-    found = []
     if group and says_not(candidate, ctx) and (other := ctx.group_is_of(group)):
         text = f"the downloads by {group} so far were, or may be, of {other}"
-        found.append(Refusal(RejectionKind.GROUP, text, Reason.GROUP_DOUBT))
-    if ctx.wary and not _says_whose(candidate, ctx):
-        held = {e.season for e in ctx.episodes if e.id in candidate.episode_ids}
-        if wary := sorted(held & ctx.wary):
-            text = f"too many downloads for season {wary[0]} were, or may be, of another show"
-            found.append(Refusal(RejectionKind.GROUP, text, Reason.SEASON_DOUBT))
-    return found
+        return [Refusal(RejectionKind.GROUP, text, Reason.GROUP_DOUBT)]
+    return []
 
 
 def _dead_group(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:

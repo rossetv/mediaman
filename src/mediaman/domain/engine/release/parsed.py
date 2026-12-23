@@ -156,6 +156,22 @@ def _is_extras(tail: str) -> bool:
     )
 
 
+def is_only_extra(title: str) -> bool:
+    """Whether a title is no more than a word for extras."""
+    return _EXTRAS.fullmatch(title) is not None
+
+
+def extra_beside(text: str, title: str) -> bool:
+    """Whether *text* names an extra by words *title* does not have."""
+    own = re.sub(r"[\W_]+", "", title).lower()
+    return any(re.sub(r"[\W_]+", "", tag[0]).lower() not in own for tag in _EXTRAS.finditer(text))
+
+
+def after_show(name: str, show: str) -> str:
+    """What follows the show's name in a release name; all of it where that is not found."""
+    return name[_title_end(name, show) :]
+
+
 def names_an_extra(episode: ParsedSeries, title: str) -> bool:
     """Whether the name of an *episode* says that it is an extra of it, such as its making of, by
     words its *title* does not have. With no title known, words that go on may be the title."""

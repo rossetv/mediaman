@@ -24,7 +24,7 @@ import sqlite3
 import stat
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import cache, cached_property
 from pathlib import Path
@@ -366,6 +366,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     rows = store.list_episodes(conn, row["title_id"])
     daily = series is not None and airs_daily(conn, series, rows)
     grabbed = {e["id"] for e in episodes}
+    listed = [e for e in rows if e["gone_from_source_at"] is None or e["id"] in grabbed]
     return GrabMatch(
         grab_id,
         "tv",
@@ -405,8 +406,10 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         by_date=series is not None and posted_by_date(conn, series, daily=daily),
         daily=daily,
         name=show.title if show else "",
-        show_episodes=numbers_of(
-            e for e in rows if e["gone_from_source_at"] is None or e["id"] in grabbed
+        # With its title, by which a file of a special numbered otherwise is known.
+        show_episodes=tuple(
+            replace(number, title=e["title"])
+            for number, e in zip(numbers_of(listed), listed, strict=True)
         ),
     )
 

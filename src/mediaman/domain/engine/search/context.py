@@ -551,6 +551,10 @@ def _series(
                 if aired is None
                 else aired <= now + AIRS_SOON,
                 asked_days=asked_days(row) if by_date else (),
+                title=row["title"],
+                year=int(day[:4])
+                if (day := row["aired_on"] or row["air_date_utc"] or "")[:4].isdigit()
+                else None,
             )
         )
         if not looked_for:
@@ -596,7 +600,6 @@ def _series(
         dubbed=frozenset(dubbed),
         sources=sources,
         group_is_of=_group_is_of(conn, unit.title_id),
-        wary=frozenset(s for _, s in failures.seasons_with_wrong_copies(conn, unit.title_id)),
         active=frozenset(active),
         stopped=frozenset(stopped),
         chosen_at=chosen_at,

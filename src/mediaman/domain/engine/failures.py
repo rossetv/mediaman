@@ -608,15 +608,6 @@ def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], 
     return named
 
 
-def seasons_with_wrong_copies(
-    conn: sqlite3.Connection, series_id: int | None = None
-) -> frozenset[tuple[int, int]]:
-    """The seasons that only a release that says whose it is is taken for: none, however many wrong
-    copies came. What was wrong teaches of its release group and its name (``groups_of_others``,
-    ``BadUploads``), and each episode has a bound of its own (``_shut``)."""
-    return frozenset()
-
-
 def _round(conn: sqlite3.Connection, series_id: int) -> str:
     """From when the wrong copies of the show count: ``namesakes.REST`` before its latest search, so
     that a search a week after them tries again."""
