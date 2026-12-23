@@ -45,6 +45,8 @@ class Episode:
     scene_absolute: int | None = None
     #: Aired, or airs within a day: a season pack is taken only once all of it has.
     aired: bool = True
+    #: From when it may have aired; None where not known.
+    aired_at: datetime | None = None
     #: The day it aired, or both it may have, where the show's releases are named by it.
     asked_days: tuple[date, ...] = ()
 
@@ -99,6 +101,10 @@ class TitleContext:
     #: The aliases that other titles of the library are known by too, with those titles' names.
     shared: Mapping[str, frozenset[KnownName]] = field(default_factory=dict)
     year: int | None = None
+    #: For a film, when it can be had at home; None while only a cinema date is known.
+    home_at: datetime | None = None
+    #: For a film, from when it has surely been out at home; None while not known.
+    out_at: datetime | None = None
     #: For a film, the years of its premiere and cinema dates in any country; empty while not
     #: known.
     release_years: frozenset[int] = frozenset()

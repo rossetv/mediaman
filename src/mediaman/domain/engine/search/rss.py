@@ -78,6 +78,7 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_WHERE,
 )
 from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.search import few, turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
@@ -644,8 +645,10 @@ class RssLoop:
                 )
                 verdicts.append(verdict)
                 if verdict.accepted and a_surer_may_come(candidate, ctx):
+                    unnamed = candidate.quality == UNKNOWN
+                    unsaid = "its quality" if unnamed else "whose it is"
                     logger.info(
-                        "RSS: %s is left to a search: its name does not say whose it is", item.title
+                        "RSS: %s is left to a search: its name does not say %s", item.title, unsaid
                     )
                     continue
                 # While one a person chose waits, none as much in doubt comes before it.

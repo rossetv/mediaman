@@ -102,9 +102,11 @@ _CODE_BY_TOKEN |= {s + word: code for s, code in _SHORT_CODES.items() for word i
 _TITLE_NATIONALITIES = frozenset({"brazilian", "catalan", "georgian", "irish", "persian"})
 # An anime-style name begins with its group in brackets: "[Group] Title". A web address there,
 # or "[x]-[y]-", is what a repost puts before any name.
-_ANIME_STYLE = re.compile(r"(?!\[[^\[\]]*\w\.[a-z]{2})\[[^\[\]]+\][ _]*[^ _.\d-]", re.I)
+_ANIME_STYLE = re.compile(r"(?!\[[^\[\]]*\w\.(?!moe\])[a-z]{2})\[[^\[\]]+\][ _]*[^ _.\d-]", re.I)
 # An anime file's checksum, or its episode's number in brackets: no repost adds either.
 _ANIME_MARK = re.compile(r"\[(?:[0-9A-F]{8}|\d{2}(?:v\d)?)\]", re.I)
+# What a film's name in an anime's style tags its subtitles with: no mark of an episode tells there.
+_ANIME_SUBTITLE_TAGS = frozenset({"chs", "cht", "eng"})
 # Tags that only ever mean a dubbed voice track, so they say what is heard wherever they stand.
 _VOICE_TAGS = frozenset({"truefrench", "vf", "vff", "vfq", "vfi", "vf2"})
 # What may follow the release group at the end of a name.
@@ -307,8 +309,15 @@ def _listed_as_subtitles(
         ):
             after.append(j)
             j += 1
-        if not many or len(after) > 1 or (after and bracketed[after[0]]):
+        if (
+            not many
+            or len(after) > 1
+            or (after and (bracketed[after[0]] or tokens[j - 1] == "eng"))
+        ):
             listed.update(after)
+        # "ENG.Multi-Subs" alone says the same as "MultiSubs.ENG", which no dub is tagged by.
+        if many and k and tokens[k - 1] == "eng" and not (k > 1 and tags[k - 2]):
+            listed.add(k - 1)
         # With a language behind it the word opens a list: "ITA.SPA.Sub.Ita.Eng" keeps ITA.SPA.
         if many or (k + 1 < len(tokens) and tags[k + 1] is not None):
             continue
@@ -451,8 +460,10 @@ def parse_languages(
         and "." in (text[matches[i].start() - 1 : matches[i].start()], text[matches[i].end() :][:1])
         for j, i in enumerate(keep)
     )
+    said = {t for t, tag in zip(tokens, tags, strict=True) if tag}
+    film = anime is None and _ANIME_STYLE.match(name) and said <= _ANIME_SUBTITLE_TAGS
     if (
-        _reads_as_anime(name, anime)
+        (_reads_as_anime(name, anime) or film)
         and not dotted
         and "ja" not in tags
         and not {MULTI, UNKNOWN}.intersection(found)

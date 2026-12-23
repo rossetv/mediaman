@@ -936,6 +936,19 @@ def are_independent(kind: str, one: tuple[str, int], other: tuple[str, int]) -> 
     return release_key(name) != release_key(others) and not is_same_upload(size, theirs)
 
 
+def lacked_by_packs(conn: sqlite3.Connection, episode_id: int) -> bool:
+    """Whether enough packs came without the episode (``PACKS_UNTOLD``) that no more are fetched
+    for it."""
+    rows = conn.execute(
+        "SELECT g.release_title FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " JOIN engine_episodes e ON e.id = i.episode_id WHERE e.id = ? AND e.file_id IS NULL"
+        " AND (g.state = 'imported' OR g.state = 'failed' AND g.last_error LIKE ?)",
+        (episode_id, f"{NOTHING_TO_IMPORT}%"),
+    )
+    packs = [r for r in rows if _is_pack(parse_release(r[0], "tv"))]
+    return len(packs) >= PACKS_UNTOLD
+
+
 def is_same_upload(size: int, other: int) -> bool:
     """Whether two files are so much of a size that they may be one, whoever posted them."""
     return abs(size - other) <= _SAME_UPLOAD_SIZE * max(size, other)

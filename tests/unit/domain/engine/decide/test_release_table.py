@@ -497,7 +497,9 @@ def test_a_season_pack(tags, flags, outcome):
     ],
 )
 def test_a_pack_of_one_season_is_told_from_a_pack_of_several(marker, seasons):
-    ctx = _show("Harbour Lights", _HARBOUR, season=2)
+    # One of season 1 is here, which a pack of several seasons is left for.
+    here = {101: Standing(q.WEBDL_1080P)}
+    ctx = replace(_show("Harbour Lights", _HARBOUR, season=2), standings=here)
     verdict = _verdict(f"Harbour.Lights.{marker}.1080p.BluRay-GRP", ctx)
     assert _read(verdict.candidate) == f"Harbour Lights S{seasons} full"
     several = "+" in seasons

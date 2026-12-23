@@ -89,9 +89,12 @@ from mediaman.domain.engine.decide.rank import (
     are_one_upload,
     behind,
     best_set,
+    fills_gaps,
     merge_twins,
     name_key,
     rank,
+    spares_titles,
+    uncovered,
 )
 from mediaman.domain.engine.decide.reading import scene_season
 from mediaman.domain.engine.decide.specs import (
@@ -201,7 +204,15 @@ _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
 #: Refusals for what was downloaded before, which no file there bears on.
-_SHUNNED = frozenset({Reason.BLOCKLISTED, Reason.REPOST, Reason.GROUP_DOUBT, Reason.SEASON_DOUBT})
+_SHUNNED = frozenset(
+    {
+        Reason.BLOCKLISTED,
+        Reason.REPOST,
+        Reason.LIKE_A_WRONG_ONE,
+        Reason.GROUP_DOUBT,
+        Reason.SEASON_DOUBT,
+    }
+)
 #: How a search ends that looked and found nothing it would take.
 _NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS, search_state.ALL_LEFT_OUT)
 #: Why one a person chose is not taken now and may be later.
@@ -798,7 +809,8 @@ class SearchRunner:
             stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         follows = follows and asked and job["reason"] == "retry"
         enough = allowance.failed_enough(conn, unit) if follows else frozenset()
-        verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
+        judged = self._judge(conn, hits, ctx, aired, fills=True, replacing=replacing)
+        verdicts = _for_what_is_missing(judged, ctx)
         tried = _still_tried(verdicts, ctx, stopped, enough)
         tried = self._past_stopped(conn, tried, ctx, aired, replacing, chosen)
         ranked = rank(
@@ -936,17 +948,15 @@ class SearchRunner:
         waiting: list[Candidate] = []
         only_way = False
         while True:
+            free_of = (uncovered(c, covered, ctx) for c in left)
             picks = best_set(
-                [
-                    c
-                    for c in left
-                    if not covered & set(_slots(c, ctx))
-                    and (not queued or _goes_ahead(c, ctx, soon))
-                ],
-                ctx,
+                [c for c in free_of if c and (not queued or _goes_ahead(c, ctx, soon))], ctx
             )
             # What was asked for goes first, to its last copy, before any of the rest.
             picks = [c for c in picks if not soon.isdisjoint(_slots(c, ctx))] or picks
+            # What a pack has to fill is known only once the other picks are sent, or are not.
+            gaps = {_key(c) for c in left if fills_gaps(c, ctx)}
+            picks = [c for c in picks if _key(c) not in gaps] or picks
             if not picks:
                 if not held:
                     break
@@ -966,10 +976,15 @@ class SearchRunner:
                     )
                     self._start_now(job_id)  # the person waits for it as for the press
                     return "grabbed" if grabbed else "out_of_time"
+                slots = _slots(pick, ctx)
+                if pick.season_pack and _on_its_way(self._connect(), ctx.unit, pick) is not None:
+                    if self._add_to_download(pick, ctx.unit, slots):
+                        grabbed += 1
+                        covered.update(slots)
+                    continue
                 if not has_room(free, pick.size_bytes):
                     logger.info("%s was not taken: the picks before it leave no room", pick.name)
                     continue
-                slots = _slots(pick, ctx)
                 missing = any(s not in ctx.standings for s in slots)
                 if not (only_way or missing) and any(
                     set(slots) & set(_slots(h, ctx)) for h in held
@@ -1008,7 +1023,8 @@ class SearchRunner:
                         requested_by=requested_by,
                         asked=theirs,
                         only_way=only_way and missing,
-                        spared=any(_key(c) in spared for c in (pick, *pick.fallbacks)),
+                        spared=spares_titles(pick, ctx)
+                        or any(_key(c) in spared for c in (pick, *pick.fallbacks)),
                         still_wanted=few.gate(
                             ctx.unit,
                             partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
@@ -1075,6 +1091,22 @@ class SearchRunner:
             self._queue_rest(ctx.unit, reason, requested_by, asked=asked, since=since)
             return search_state.DAILY_LIMIT
         return search_state.HELD_BACK if full else "grab_failed"
+
+    def _add_to_download(self, pack: Candidate, unit: Unit, slots: Sequence[int]) -> bool:
+        """Have the download *pack* is coming by bring *slots* too."""
+        conn = self._connect()
+        try:
+            with state.own_transaction(conn):
+                coming = _on_its_way(conn, unit, pack)
+                if coming is None:
+                    return False
+                conn.executemany(
+                    "INSERT INTO engine_grab_items (grab_id, episode_id) VALUES (?, ?)",
+                    [(coming, slot) for slot in slots],
+                )
+        except sqlite3.IntegrityError:
+            return False  # another download holds one of them by now
+        return True
 
     def retry_next(
         self, unit: Unit, replacing: frozenset[int] = frozenset(), *, asked: bool = True
@@ -1231,7 +1263,8 @@ class SearchRunner:
             hits = [h for h in hits if _hit_key(h) not in there]
         aired = aired_ids(conn, unit, now)
         hits = _of_its_season(hits, ctx)
-        verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
+        judged = self._judge(conn, hits, ctx, aired, fills=True, replacing=replacing)
+        verdicts = _for_what_is_missing(judged, ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         enough = allowance.failed_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
@@ -2181,13 +2214,15 @@ class SearchRunner:
         any_size: bool = False,
         fills: bool = False,
         every: bool = False,
+        replacing: frozenset[int] = frozenset(),
     ) -> list[Verdict]:
         """A verdict on each release, once however many queries found it. One with no guid is
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
         season pack is refused while an episode it holds has not aired. With *any_size* none is
         refused for want of room. With *fills* a season a person chose holds only the episodes with
         no file, as their word has it take no file's place, and one that no title goes for any
-        more lacks room only beside the others."""
+        more lacks room only beside the others; any other season pack may fill gaps
+        (``_for_the_gaps``), but where one of its episodes is in *replacing*."""
         free = None if any_size else free_bytes_for(conn, ctx.unit)
         spared = wishes.spared(conn, ctx.unit.kind, ctx.unit.title_id) if fills else frozenset()
         room = allowance.room_for(conn, ctx, free, spared)
@@ -2212,16 +2247,14 @@ class SearchRunner:
                         # Only now, as its size is that of the whole season.
                         filling = replace(candidate, episode_ids=empty)
                         verdict = replace(verdict, candidate=filling)
+                    elif (
+                        fills
+                        and candidate.season_pack
+                        and replacing.isdisjoint(candidate.episode_ids)
+                    ):
+                        verdict = self._for_the_gaps(conn, verdict, ctx, aired, free_left, bad)
                     if _key(candidate) in spared:
-                        verdict = replace(
-                            verdict,
-                            rejections=tuple(
-                                replace(r, reason=Reason.NO_SPARE_ROOM)
-                                if r.reason is Reason.NO_SPACE
-                                else r
-                                for r in verdict.rejections
-                            ),
-                        )
+                        verdict = _beside_the_others(verdict)
                     verdicts[_key(candidate)] = verdict
             except sqlite3.Error:
                 # The database failing is no fault of this post's.
@@ -2233,6 +2266,49 @@ class SearchRunner:
                     type(exc).__name__,
                 )
         return list(verdicts.values())
+
+    def _for_the_gaps(
+        self,
+        conn: sqlite3.Connection,
+        verdict: Verdict,
+        ctx: TitleContext,
+        aired: frozenset[int],
+        free: int | None,
+        bad: failures.BadUploads,
+    ) -> Verdict:
+        """*verdict* on a season pack, or, where only episodes it need not bring refuse it, one on
+        the pack for those that are missing alone, which leaves every file where it is."""
+        pack = verdict.candidate
+        series = pack.parsed.series
+        if series is None or series.is_multi_season:
+            return verdict
+        if all(r.kind is RejectionKind.ROOM for r in verdict.rejections):
+            return verdict
+        if _on_its_way(conn, ctx.unit, pack) is not None:
+            free = None  # nothing more would be fetched
+        out = ctx.standings.keys() | ctx.active | search_state.stopped_items(conn, ctx.unit)
+        gaps = tuple(
+            i
+            for i in pack.episode_ids
+            if i in ctx.wanted and i not in out and not failures.lacked_by_packs(conn, i)
+        )
+        others = frozenset(pack.episode_ids) - set(gaps)
+        if not gaps or not others:
+            return verdict
+        as_if = replace(
+            ctx,
+            standings={},
+            wanted=ctx.wanted | others,
+            active=ctx.active - others,
+        )
+        part = replace(pack, episode_ids=gaps)
+        if spares := spares_titles(part, ctx):
+            free = allowance.room_for(conn, ctx, free, {_key(pack)})(pack)
+        found = self._verdict(conn, pack, as_if, aired, free, bad)
+        if any(r.kind is not RejectionKind.ROOM for r in found.rejections):
+            return verdict
+        found = replace(found, candidate=part)
+        return _beside_the_others(found) if spares else found
 
     def _verdict(
         self,
@@ -2252,7 +2328,13 @@ class SearchRunner:
             theirs = replace(ctx, chosen=ctx.chosen | {_key(candidate)})
             reason = Reason.BLOCKLISTED
             if not failures.is_blocked(conn, theirs, candidate, bad):
-                reason = Reason.REPOST  # a guess, which a person's choice overrules
+                # Both are guesses, which a person's choice overrules.
+                posted_again = bad._replace(others={}, shut={}, packs={})
+                if failures.is_blocked(conn, ctx, candidate, posted_again):
+                    reason = Reason.REPOST
+                else:
+                    reason = Reason.LIKE_A_WRONG_ONE
+                    why = "it is named like a wrong copy that came, or is older than the wrong ones"
             said = tuple(
                 replace(r, text=why, reason=reason) if r.reason is Reason.BLOCKLISTED else r
                 for r in verdict.rejections
@@ -2313,6 +2395,26 @@ class SearchRunner:
             ],
             (now + kept).isoformat(),
         )
+
+
+def _on_its_way(conn: sqlite3.Connection, unit: Unit, pack: Candidate) -> int | None:
+    """The title's download of the release of *pack*, by whichever indexer, that has yet to be
+    looked through."""
+    rows = conn.execute(
+        "SELECT id, release_title FROM engine_grabs WHERE kind = ? AND title_id = ?"
+        " AND state IN ('sending', 'queued', 'downloading')",
+        (unit.kind, unit.title_id),
+    )
+    return next((int(r[0]) for r in rows if name_key(r[1]) == name_key(pack.name)), None)
+
+
+def _beside_the_others(verdict: Verdict) -> Verdict:
+    """*verdict* on a release no title goes for: what it lacks is room beside the others."""
+    said = tuple(
+        replace(r, reason=Reason.NO_SPARE_ROOM) if r.reason is Reason.NO_SPACE else r
+        for r in verdict.rejections
+    )
+    return replace(verdict, rejections=said)
 
 
 def _claim(conn: sqlite3.Connection, job_id: int, now: str) -> sqlite3.Row | None:

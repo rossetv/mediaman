@@ -30,18 +30,14 @@ MISSES = {
     case: why
     for why, cases in {
         "a German title with no language word is taken as the original": "L24",
-        "a web copy is taken days after the cinema opening": "F4",
-        "a pack that holds an episode already here is refused": "S5 S6",
-        "a pack that holds an episode not asked for is refused": "S4 S14 S15",
+        "only four of a title are fetched at a time, so the fifth episode waits": "S5",
+        "the single episodes go first and a pack fills what they leave": "S6",
+        "a double episode that holds one not asked for is refused": "S14 S15",
         "the name Complete Series is not read": "S11",
-        "a pack of several seasons is refused": "S12",
-        "a release marked with the show's country is refused as another title": "N3 N4 N5",
-        "a years-old post is taken for last night's episode": "N5+alias",
-        "another show's old post with the same title is the next pick": "N29",
+        "a release marked with the show's country is refused as another title": "N3 N4 N5 N5+alias",
         "a film name without a year is not read": "F22 N8 N19",
         "a special is not matched by its title": "N25",
         "a post named with the next episode's title is taken": "S27",
-        "untagged anime at 1080p ranks under a 720p web copy": "N17",
     }.items()
     for case in cases.split()
 }
@@ -255,6 +251,12 @@ def set_up_film(home, case):
         )
         told = [namesakes.as_kept(show, ended=False)]
     namesakes.learn_films(home.conn, unit.title_id, told, NOW.isoformat())
+    if case.get("digital") not in (None, "unknown"):
+        # As a refresh notes that the date is a home one, not the cinema's.
+        home.conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, '1')",
+            (f"home_release:{unit.title_id}",),
+        )
     if have := DISK.get(case["id"]):
         store.add_movie_file(
             home.conn, unit.title_id, f"{have[1]}.mkv", NOW.isoformat(), **file_fields(*have[1:])

@@ -412,3 +412,35 @@ def test_the_original_name_is_asked_by_after_the_folders_and_a_country_mark_neve
         store.add_alias(conn, "series", title, alias, source)
 
     assert load_context(conn, Unit("tv", title), NOW).known_as == ("Titre Exemple",)
+
+
+@pytest.mark.parametrize(
+    ("series_type", "quality"), [("anime", q.WEBDL_1080P), ("standard", q.HDTV_1080P)]
+)
+def test_an_anime_file_stored_as_a_tv_recording_from_an_untagged_name_counts_as_web(
+    conn, series_type, quality
+):
+    sid, ep = _show(conn, profile_id=_profile(conn), series_type=series_type)
+    store.add_episode_file(
+        conn, ep[1, 1], "01.mkv", ISO, quality_name="HDTV-1080p",
+        release_title="[Grp] Example Show - 01 (1080p)",
+    )  # fmt: skip
+
+    ctx = load_context(conn, Unit("tv", sid, 1), NOW)
+
+    assert ctx.standings[ep[1, 1]].quality == quality
+
+
+@pytest.mark.parametrize(("grab", "gives_way"), [(1, True), (None, False)])
+def test_only_a_file_the_engine_fetched_gives_up_an_unknown_quality(conn, grab, gives_way):
+    sid, ep = _show(conn, profile_id=_profile(conn))
+    if grab:
+        state.begin_grab(
+            conn, tracking_id="track-1", kind="tv", title_id=sid, origin="backlog", now=ISO,
+            release_title="Example.Show.S01E01-GRP", episode_ids=[ep[1, 1]],
+        )  # fmt: skip
+    store.add_episode_file(conn, ep[1, 1], "01.mkv", ISO, imported_from_grab_id=grab)
+
+    ctx = load_context(conn, Unit("tv", sid, 1), NOW)
+
+    assert ctx.standings[ep[1, 1]].unknown_gives_way is gives_way
