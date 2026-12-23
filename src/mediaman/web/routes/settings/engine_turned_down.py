@@ -34,11 +34,13 @@ def turned_down_titles() -> JSONResponse:
 
 
 def _add_looks(items: list[dict[str, object]], built: titles.Built, now: datetime) -> None:
-    """Say of each title how many minutes ago it was looked for and in how many it is next, as
-    the Downloads list has it."""
-    parts = {row.item["key"]: row.parts for row in built.rows}
+    """Say of each title how many minutes ago it was looked for, in how many it is next and
+    what its poster is, as the Downloads list has them."""
+    rows = {row.item["key"]: row for row in built.rows}
     for item in items:
-        its = parts.get(str(item["ref"]).removeprefix("tmdb-"), ())
+        row = rows.get(str(item["ref"]).removeprefix("tmdb-"))
+        its = row.parts if row else ()
+        item["poster"] = (row.item.get("poster_url") if row else None) or None
         last = max((p.last_look for p in its if p.last_look), default=None)
         due = min((p.next_look for p in its if p.next_look), default=None)
         item["looked"] = None if last is None else _minutes(now - last)

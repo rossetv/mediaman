@@ -1,0 +1,68 @@
+"""Copies not taken, run under node against a small fake DOM, over the page's real frame of views."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HARNESS = Path(__file__).parent / "js" / "settings_files_not_taken_harness.js"
+
+
+def _run(*scenario: str):
+    result = subprocess.run(
+        ["node", str(HARNESS), *scenario], capture_output=True, text=True, check=False, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("count", "row", "rows", "grouped", "searched"),
+    [
+        (0, None, 0, False, False),
+        (1, "1 title is missing because of a setting", 1, False, False),
+        (12, "12 titles are missing because of a setting", 12, True, False),
+        (300, "300 titles are missing because of a setting", 6, True, True),
+    ],
+)
+def test_the_row_and_the_view_grow_with_the_number_of_titles(
+    count, row, rows, grouped, searched
+) -> None:
+    got = _run("counted", str(count))
+
+    assert got["row"] == row
+    view = got["view"]
+    assert (view["rows"], bool(view["groups"]), view["search"], view["all"]) == (
+        rows,
+        grouped,
+        int(searched),
+        int(searched),
+    )
+    if not count:
+        assert view["line"] == "No title is missing because of a setting."
+    if searched:
+        assert (got["opened"], got["found"]) == (300, ["Film 300"])
+
+
+def test_a_press_sends_once_names_the_title_and_is_taken_back_by_undo() -> None:
+    got = _run("pressedTwice")
+
+    assert got["spoken"] == "Allow 4K for Film 1"
+    allowed = got["allowed"]
+    assert allowed["posts"] == [
+        ["allow", {"ref": "tmdb-movie-1", "rule": "hi", "quality": "WEBDL-2160p", "word": None}]
+    ]
+    assert allowed["said"] == "4K allowed for Film 1. Looking for it now."
+    assert (allowed["button"], allowed["line"][:8]) == ("Undo", "1 title ")
+    assert got["back"]["posts"] == [["undo", {"ref": "tmdb-movie-1", "made": 9}]]
+    assert (got["back"]["button"], got["back"]["line"][:8]) == ("Allow 4K", "2 titles")
+
+
+def test_a_refused_press_says_why_and_reads_the_list_again() -> None:
+    got = _run("refused")
+
+    assert got["errors"] == ["Film 1 isn’t missing any more."]
+    assert (got["reads"], got["view"]["rows"]) == (2, 0)

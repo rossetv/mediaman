@@ -1,0 +1,246 @@
+"""Letting one missing title through the setting that keeps it out, and taking that back."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mediaman.domain.downloads import titles
+from mediaman.domain.engine import config_store, current
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.platform.db import get_db
+from mediaman.shared.time import now_utc
+from mediaman.web.routes.settings import router
+
+ALLOW = "/api/engine/turned-down/allow"
+UNDO = "/api/engine/turned-down/undo"
+
+
+@pytest.fixture
+def searched():
+    return []
+
+
+@pytest.fixture
+def api(app_factory, authed_client, conn, monkeypatch, searched):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    runner = SimpleNamespace(problems=list, waited_for=frozenset, press=searched.append)
+    parts = RuntimeParts(
+        mode="on", connect=get_db, runner=runner,  # type: ignore[arg-type]
+        grabber=None, watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]),
+        slots={},
+    )  # fmt: skip
+    monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
+    titles.reset()
+    yield authed_client(app_factory(router, conn=conn), conn)
+    titles.reset()
+
+
+def _rules(conn, name, **columns) -> int:
+    values = {
+        "name": name, "kind": "movie", "min_quality": "HDTV-720p",
+        "cutoff_quality": "WEBDL-1080p", "max_quality": "Bluray-1080p", **columns,
+    }  # fmt: skip
+    return int(
+        conn.execute(
+            f"INSERT INTO engine_quality_profiles ({', '.join(values)})"
+            f" VALUES ({', '.join('?' * len(values))})",
+            tuple(values.values()),
+        ).lastrowid
+    )
+
+
+@pytest.fixture
+def library(conn):
+    """A film library "1" with plain rules; their id."""
+    profile = _rules(conn, "Example")
+    conn.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id)"
+        " VALUES ('1', 'movie', ?)",
+        (profile,),
+    )
+    return profile
+
+
+def _film(conn, quality="WEBDL-2160p", *, number=1, dv=False, name="", **fields) -> int:
+    now = now_utc()
+    film = store.add_movie(
+        conn, tmdb_id=number, title=f"Film {number}", now=now.isoformat(), plex_library_id="1",
+        **fields,
+    )  # fmt: skip
+    conn.execute(
+        "INSERT INTO turned_down VALUES ('movie', ?, -1, -1, ?, ?, 1, 100, ?, '[]', ?)",
+        (film, quality, name or f"Example.{quality}-GRP", int(dv), now.isoformat()),
+    )
+    conn.commit()
+    return film
+
+
+def _stored(conn):
+    """Every stored set of rules, and what each film points at."""
+    return (
+        config_store.list_profiles(conn),
+        [
+            tuple(r)
+            for r in conn.execute(
+                "SELECT id, profile_id, profile_overrides FROM engine_movies ORDER BY id"
+            )
+        ],
+    )
+
+
+def _press(api, rule="hi", quality="WEBDL-2160p", ref="tmdb-movie-1", word=None):
+    return api.post(ALLOW, json={"ref": ref, "rule": rule, "quality": quality, "word": word})
+
+
+def _own(conn, film) -> dict:
+    row = conn.execute("SELECT profile_id FROM engine_movies WHERE id = ?", (film,)).fetchone()
+    profile = config_store.get_profile(conn, row["profile_id"])
+    assert profile is not None
+    return profile
+
+
+def _moved(before: dict, after: dict) -> dict:
+    return {
+        k: after[k] for k in after if after[k] != before[k] and k not in ("id", "name", "page_made")
+    }
+
+
+def test_the_press_moves_one_bound_for_that_title_alone_and_looks_at_once(
+    api, conn, library, searched
+):
+    film, other = _film(conn), _film(conn, number=2)
+    plain = config_store.get_profile(conn, library)
+
+    answer = _press(api).json()
+
+    assert (answer["ok"], answer["title"], answer["looking"]) == (True, "Film 1", True)
+    assert _moved(plain, _own(conn, film)) == {"max_quality": "Bluray-2160p"}
+    assert config_store.get_profile(conn, library) == plain
+    assert (
+        conn.execute("SELECT profile_id FROM engine_movies WHERE id = ?", (other,)).fetchone()[0]
+        is None
+    )
+    assert [u.title_id for u in searched] == [film]
+
+
+def test_a_second_press_changes_nothing_and_says_so(api, conn, library, searched):
+    _film(conn)
+    _press(api)
+    stored = _stored(conn)
+
+    second = _press(api)
+
+    assert (second.status_code, second.json()["message"]) == (409, "Film 1 is allowed already.")
+    assert _stored(conn) == stored
+    assert len(searched) == 1
+
+
+def test_undo_puts_back_exactly_what_a_title_with_shared_rules_had(api, conn, library):
+    shared = _rules(conn, "Shared", min_quality="WEBDL-720p")
+    overrides = '{"refused_terms": ["cam"], "dolby_vision_allowed": false}'
+    film = _film(conn, profile_id=shared)
+    _film(conn, number=2, profile_id=shared)
+    conn.execute("UPDATE engine_movies SET profile_overrides = ? WHERE id = ?", (overrides, film))
+    conn.commit()
+    before = _stored(conn)
+
+    undo = _press(api).json()["undo"]
+    assert _moved(config_store.get_profile(conn, shared), _own(conn, film)) == {
+        "max_quality": "Bluray-2160p"
+    }
+    assert api.post(UNDO, json=undo).json()["ok"] is True
+
+    assert _stored(conn) == before
+
+
+def test_a_title_s_own_refusal_of_dolby_vision_is_lifted_and_comes_back(api, conn, library):
+    film = _film(conn, "WEBDL-1080p", dv=True)
+    conn.execute("UPDATE engine_movies SET profile_overrides = '{\"dolby_vision_allowed\": false}'")
+    conn.commit()
+    before = _stored(conn)
+
+    undo = _press(api, "dv", "WEBDL-1080p").json()["undo"]
+
+    [(_, _, overrides)] = _stored(conn)[1]
+    assert overrides is None and _own(conn, film)["dolby_vision_allowed"]
+    api.post(UNDO, json=undo)
+    assert _stored(conn) == before
+
+
+def test_only_the_refused_word_shown_is_let_through(api, conn, library):
+    conn.execute("""UPDATE engine_quality_profiles SET refused_terms = '["dubbed", "x265"]'""")
+    film = _film(conn, "WEBDL-1080p", name="Example.dubbed-GRP")
+
+    _press(api, "terms", "WEBDL-1080p", word="dubbed")
+
+    assert _own(conn, film)["refused_terms"] == ["x265"]
+
+
+def test_undo_is_refused_once_the_title_was_changed_again(api, conn, library):
+    film = _film(conn)
+    undo = _press(api).json()["undo"]
+    conn.execute("UPDATE engine_movies SET profile_id = ? WHERE id = ?", (library, film))
+    conn.commit()
+    stored = _stored(conn)
+
+    answer = api.post(UNDO, json=undo)
+
+    assert answer.status_code == 409 and "changed since" in answer.json()["message"]
+    assert _stored(conn) == stored
+
+
+@pytest.mark.parametrize(
+    ("since", "ref", "status", "words"),
+    [
+        ("", "tmdb-movie-7", 404, "That title is gone."),
+        (
+            "UPDATE engine_movies SET monitored = 0",
+            "tmdb-movie-1",
+            409,
+            "Film 1 isn’t missing any more.",
+        ),
+        (
+            "UPDATE turned_down SET quality = 'Remux-2160p', release_title = 'Example.Remux-G'",
+            "tmdb-movie-1",
+            409,
+            "Something else keeps Film 1 out now.",
+        ),
+    ],
+)
+def test_a_press_that_no_longer_fits_stores_nothing(
+    api, conn, library, searched, since, ref, status, words
+):
+    _film(conn)
+    if since:
+        conn.execute(since)
+        conn.commit()
+    stored = _stored(conn)
+
+    answer = _press(api, ref=ref)
+
+    assert (answer.status_code, answer.json()["message"]) == (status, words)
+    assert _stored(conn) == stored and searched == []
+
+
+def test_with_downloads_switched_off_the_press_says_so(api, conn, library, monkeypatch):
+    _film(conn)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    stored = _stored(conn)
+
+    answer = _press(api)
+
+    assert (answer.status_code, answer.json()["message"]) == (503, "Downloads are switched off.")
+    assert _stored(conn) == stored
+
+
+@pytest.mark.parametrize("path", [ALLOW, UNDO])
+def test_a_visitor_without_a_session_is_refused(app_factory, conn, monkeypatch, path):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+
+    assert TestClient(app_factory(router, conn=conn)).post(path, json={}).status_code == 401
