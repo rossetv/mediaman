@@ -1460,6 +1460,58 @@ def test_a_file_that_cannot_go_is_tried_once_a_look_and_holds_up_no_other(world,
     assert [p.name for p in world.tv.rglob("*")] == ["keep.txt"]
 
 
+def test_a_disk_that_renames_an_open_file_instead_of_removing_it_is_asked_once(world, monkeypatch):
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    asked = []
+
+    def unlink(path, *, dir_fd=None):
+        asked.append(path)
+        if len(asked) < 50:
+            os.rename(path, f".fuse_hidden{len(asked):08d}", src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+
+    monkeypatch.setattr(storage.os, "unlink", unlink)
+
+    press(world.conn, "glass")
+    _freed()
+
+    notes = world.conn.execute("SELECT value FROM eviction_meta WHERE key LIKE 'removed:%'")
+    assert len(asked) == 1
+    assert [json.loads(value)["bytes"] for (value,) in notes] == [100]
+
+
+def test_somebody_elses_file_in_the_folder_of_files_put_aside_stays(world):
+    theirs = world.write(world.films / ".mediaman-deleted" / "notes.txt", 5)
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+
+    press(world.conn, "glass")
+    _freed()
+
+    assert [p.name for p in world.films.rglob("*") if p.is_file()] in (
+        ["keep.txt", "notes.txt"],
+        ["notes.txt", "keep.txt"],
+    )
+    assert Path(theirs).exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may use every folder")
+@pytest.mark.parametrize("mode", [0, 0o500], ids=["not read", "not written"])
+def test_where_files_cannot_be_put_aside_they_are_removed_at_once(world, mode):
+    kept = world.films / ".mediaman-deleted"
+    kept.mkdir()
+    film = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    kept.chmod(mode)
+    try:
+        assert "deleted" in press(world.conn, "glass").lower()
+        assert not os.path.exists(film) and not os.path.exists(os.path.dirname(film))
+        kept.chmod(0o700)
+        assert os.listdir(kept) == []
+    finally:
+        if kept.exists():
+            kept.chmod(0o700)
+    _freed()
+    assert world.booked() == 1
+
+
 # --- Its folders ----------------------------------------------------------------------
 
 

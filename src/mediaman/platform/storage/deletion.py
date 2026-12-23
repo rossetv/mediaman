@@ -42,6 +42,8 @@ from mediaman.platform.storage.mounts import MountTable, same_mount
 
 #: The folder, in one that holds a library, of the files a delete put aside.
 ASIDE = ".mediaman-deleted"
+# The name a file is given there, as ``uuid4().hex`` is.
+_SET_ASIDE = re.compile(r"[0-9a-f]{32}")
 
 
 def folded(path: str) -> str:
@@ -740,8 +742,9 @@ _ONLY_A_FOLDER = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
 
 
 def set_aside(folder: str) -> dict[str, int]:
-    """The files put aside in *folder*, with the bytes each frees; none where nothing was. Raises
-    ``OSError`` when the disk cannot say."""
+    """The files put aside in *folder*, with the bytes each frees; none where nothing was. Any
+    other file there is somebody else's, or one put aside that is open and that its disk only
+    renames till it is closed. Raises ``OSError`` when the disk cannot say."""
     kept = os.path.join(folder, ASIDE)
     try:
         fd = os.open(kept, _ONLY_A_FOLDER)
@@ -754,7 +757,11 @@ def set_aside(folder: str) -> dict[str, int]:
         raise
     try:
         with os.scandir(fd) as entries:
-            found = {e.name: e.stat(follow_symlinks=False) for e in entries}
+            found = {
+                e.name: e.stat(follow_symlinks=False)
+                for e in entries
+                if _SET_ASIDE.fullmatch(e.name)
+            }
     finally:
         os.close(fd)
     return {
