@@ -501,15 +501,23 @@ def _unnamed_quality(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     """What a home that takes any quality still asks of a name that states none."""
     if candidate.quality != UNKNOWN or not _takes_unnamed(ctx.merged) or chosen(candidate, ctx):
         return []
-    if names.hints_at_cinema(candidate.parsed):
-        text, reason = "its name hints at a cinema recording", Reason.CINEMA_RECORDING
-        return [Refusal(RejectionKind.GROUP, text, reason)]
+    posted = parse_iso_utc(candidate.published_at)
+    early = posted and ctx.home_at and posted < ctx.home_at and not _reissued(ctx)
+    if early or names.hints_at_cinema(candidate.parsed):
+        text = (
+            "it was posted before the film was out at home, so is likely a cinema recording"
+            if early
+            else "its name hints at a cinema recording"
+        )
+        return [Refusal(RejectionKind.GROUP, text, Reason.CINEMA_RECORDING)]
     held = [e.aired_at for e in ctx.episodes if e.id in candidate.episode_ids]
     out = held if ctx.unit.kind == "tv" else [ctx.out_at]
     per_minute = _mb_per_minute(candidate, ctx)
     low, high = _UNNAMED_BOUNDS
     why, reason = "its name does not say the quality, and ", Reason.UNKNOWN_PICTURE
-    if not ctx.read_at or not all(at and ctx.read_at - at >= _UNNAMED_AFTER for at in out):
+    if not all(out):
+        why += "when it came out is not known"
+    elif not ctx.read_at or any(ctx.read_at - at < _UNNAMED_AFTER for at in filter(None, out)):
         why += "it is too new to take such a copy"
     elif per_minute is None:
         why += "its size cannot be checked"
@@ -675,6 +683,12 @@ def _packs(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     return found
 
 
+def _reissued(ctx: TitleContext) -> bool:
+    """Whether the home date is so long after the film's year that it is a reissue's: there have
+    been copies for ever."""
+    return bool(ctx.home_at and ctx.year and ctx.home_at.year > ctx.year + 1)
+
+
 def _too_early(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     """A post from before there could be any copy, or a name that says a source there cannot be
     yet."""
@@ -686,9 +700,7 @@ def _too_early(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     if posted and dates and all(dates) and posted < min(filter(None, dates)) - _AIR_SLACK:
         text = "it was posted before the episode aired"
         return [Refusal(RejectionKind.GROUP, text, Reason.BEFORE_AIRED)]
-    # One long after the film's year is a reissue's: there have been copies for ever.
-    reissued = ctx.home_at and ctx.year and ctx.home_at.year > ctx.year + 1
-    if not ctx.home_at or reissued or not ctx.read_at:
+    if not ctx.home_at or _reissued(ctx) or not ctx.read_at:
         return []
     quality = candidate.quality
     at_home = quality.source in (Source.DVD, Source.WEBDL, Source.WEBRIP, Source.BLURAY)

@@ -1113,3 +1113,49 @@ def test_a_home_date_far_behind_the_films_year_is_a_reissue_and_holds_nothing_ba
     ctx = _movie(home_at=POSTED + timedelta(days=40), read_at=POSTED)
 
     assert Reason.BEFORE_HOME not in _reasons(_judge(name, ctx))
+
+
+@pytest.mark.parametrize(("home_after", "early"), [(-5, False), (10, True)])
+def test_an_unnamed_copy_posted_before_the_film_was_at_home_is_likely_a_cinema_one(
+    home_after, early
+) -> None:
+    profile = MOVIE_PROFILE.merged({"min_quality": q.WORKPRINT, "cutoff": q.BLURAY_1080P})
+    home_at = POSTED + timedelta(days=home_after)
+    ctx = _movie(
+        profile=profile, merged=profile, runtime_minutes=100, home_at=home_at, out_at=home_at,
+        read_at=POSTED + timedelta(days=90), year=None,
+    )  # fmt: skip
+
+    reasons = _reasons(_judge("The.Lord.of.Things.2014-GRP", ctx, size=900 * MB))
+
+    assert reasons == ({Reason.CINEMA_RECORDING} if early else set())
+
+
+@pytest.mark.parametrize(
+    ("tags", "hinted"),
+    [
+        ("CINEMA", True),
+        ("C1NEMA.LINE", True),
+        ("TS", True),
+        ("PreDVD.XviD", True),
+        ("TS.XviD", True),
+        ("Cam.Trouble", False),
+        ("The.Cam", False),
+        ("TS.Eliot.Night", False),
+        ("The.Old.Cinema", False),
+        ("HC.Andersen", False),
+    ],
+)
+def test_a_cinema_word_in_an_unnamed_episodes_own_title_hints_at_nothing(tags, hinted) -> None:
+    verdict = _judge(f"Example.Show.S01E02.{tags}-GRP", _old(), size=400 * MB)
+
+    assert _reasons(verdict) == ({Reason.CINEMA_RECORDING} if hinted else set())
+
+
+def test_an_unnamed_film_of_no_date_is_not_called_too_new() -> None:
+    profile = MOVIE_PROFILE.merged({"min_quality": q.WORKPRINT, "cutoff": q.BLURAY_1080P})
+    ctx = _movie(profile=profile, merged=profile, runtime_minutes=100, read_at=POSTED)
+
+    ((rejection,),) = [_judge("The.Lord.of.Things.2014-GRP", ctx, size=900 * MB).rejections]
+
+    assert "not known" in rejection.text and "too new" not in rejection.text

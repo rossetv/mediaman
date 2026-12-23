@@ -22,7 +22,11 @@ from mediaman.domain.engine.release.parse_tv import (
     parse_series,
 )
 from mediaman.domain.engine.release.quality import Kind, Quality, Revision
-from mediaman.domain.engine.release.quality_parse import parse_quality, picture_flags
+from mediaman.domain.engine.release.quality_parse import (
+    is_release_tag,
+    parse_quality,
+    picture_flags,
+)
 
 
 def _tags(pattern: str) -> re.Pattern[str]:
@@ -68,7 +72,7 @@ _EXTRAS = _tags(
 # Posters put a media ending, ".nzb" or a stray dot or space behind it.
 # What a name of no stated quality may still tell of a cinema recording.
 _CINEMA_HINT = _tags(
-    r"ts|tsrip|hd-?ts|pdvd|pre-?dvd(?:rip)?|(?:hd|hq)?-?cam(?:-?rip)?|hd-?tc|workprint|korsubs?|hc"
+    r"c[i1]nema|ts|tsrip|hd-?ts|pdvd|pre-?dvd(?:rip)?|(?:hd|hq)?-?cam(?:-?rip)?|hd-?tc|workprint|korsubs?|hc"
 )
 _PROGRAM = re.compile(r"\.(?:exe|scr|lnk|bat|msi)(?:\.(?:nzb|mkv|mp4|m4v|avi)|[ .])*$", re.I)
 _WORD_BEFORE = re.compile(r"([a-z0-9]+)[-_. ]+$", re.I)
@@ -228,10 +232,24 @@ def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> Iterator[str]:
         yield PART_SEASON
 
 
+def _is_title_hint(tail: str, tag: re.Match[str]) -> bool:
+    """Whether a hint is a word of the episode's title: one that titles hold, beside another
+    word that is no tag."""
+    if tag[0].lower() not in ("cam", "cinema", "hc", "ts"):
+        return False
+    beside = (_NEXT_WORD.match(tail, tag.end()), _WORD_BEFORE.search(tail, 0, tag.start()))
+    return any(
+        word and reads_as_title_word(word[1].lower()) and not is_release_tag(word[1])
+        for word in beside
+    )
+
+
 def hints_at_cinema(release: ParsedRelease) -> bool:
     """Whether a word behind the title says a cinema recording, which the quality read may miss."""
     end = _title_end(release.name, release.title)
-    return _CINEMA_HINT.search(_after_title(release.name, end, None)) is not None
+    tail = _after_title(release.name, end, release.release_group)
+    episode = release.series is not None and not release.series.is_full_season
+    return any(not (episode and _is_title_hint(tail, tag)) for tag in _CINEMA_HINT.finditer(tail))
 
 
 def unfits_after(release: ParsedRelease, title: str) -> Iterator[str]:
