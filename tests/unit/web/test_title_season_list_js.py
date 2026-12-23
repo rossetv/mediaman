@@ -206,6 +206,17 @@ def test_a_season_s_delete_says_it_is_asking_and_takes_one_press_meanwhile():
     }
 
 
+def test_a_season_s_delete_left_behind_with_its_title_is_pressed_anew():
+    assert _run("deleteLeft") == {
+        "back": "Delete",
+        "asked": 2,
+        "label": "Asking…",
+        "dropped": 0,
+        # Another title's page gives up what was still being asked about.
+        "another": 1,
+    }
+
+
 def test_a_season_s_more_stands_for_all_its_episodes_here():
     [item] = _run("tools")["more"]
     assert item["season"] == {"name": "Season 3", "keys": ["7001"]}

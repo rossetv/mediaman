@@ -121,6 +121,19 @@
   }
 
   var STILL_SAVING = 'Still saving the last change to this title. Try again in a moment.';
+  var STILL_ASKING = 'Still asking about deleting this. Try again in a moment.';
+  var _asks = {};   // by id: the delete still being asked about, {visit, drop}
+
+  /* Whether the question about any of *ids* is still being asked about, then said. One asked in a
+     title since left is never put, and is given up here. */
+  function beingAsked(ids) {
+    ids.forEach(function (id) {
+      if (_asks[id] && _asks[id].visit !== onShow()) _asks[id].drop();
+    });
+    var held = ids.some(function (id) { return _asks[id]; });
+    if (held) window.UIFeedback.toast(STILL_ASKING);
+    return held;
+  }
   var KEEP_CHANGED = 'Its keep was changed meanwhile, so it was left as it is now.';
 
   /* The toast of each title's last keep change, taken away as a later one starts: it
@@ -1217,8 +1230,7 @@
     var ids = seasons.map(function (s) { return String(s.id); });
     var names = seasonNames(seasons.map(function (s) { return s.number; }));
     if (!ids.length) return Promise.resolve(CANCELLED);
-    // A second press while the first is asked about or sent: its button says which.
-    if (ids.some(function (id) { return _busy[id] === 'delete'; })) return Promise.resolve(CANCELLED);
+    if (beingAsked(ids)) return Promise.resolve(REFUSED);
     if (_keepChains[chainKeyFor(showRk, title)] || ids.some(function (id) { return _busy[id]; })) {
       window.UIFeedback.toast(STILL_SAVING);
       return Promise.resolve(REFUSED);
@@ -1245,17 +1257,21 @@
     takeFocus(opener);
     ids.forEach(function (id) { _busy[id] = 'delete'; });
     var dropped = false;
+    function answered() { ids.forEach(function (id) { delete _asks[id]; }); }
     /* What was pressed in is closed while the server is asked: nothing is asked then. */
     function drop() {
       dropped = true;
+      answered();
       ids.forEach(function (id) { delete _busy[id]; });
     }
     /* *items*: the seasons as they are shown in this question. */
     function ask(items, again) {
       core.clearErrors();
+      ids.forEach(function (id) { _asks[id] = { visit: visit, drop: drop }; });
       if (working) working('asking', drop);
       return engineNow().then(function (engine) {
         if (dropped) return null;
+        answered();
         if (working) working(false);
         // Never a question about a title that is closed, or over another.
         if (onShow() !== visit) return null;
@@ -1397,6 +1413,7 @@
     opts = opts || {};
     var id = mediaId == null ? '' : String(mediaId);
     if (!id) return Promise.resolve(false);
+    if (beingAsked([id])) return Promise.resolve(false);
     if (_busy[id]) {
       window.UIFeedback.toast(STILL_SAVING);
       return Promise.resolve(false);

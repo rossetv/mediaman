@@ -397,6 +397,33 @@ const scenarios = {
     await p.wait(400);
     return { busy, asked: p.calls.filter((c) => c[0] === facts).length, questions: p.doc.querySelectorAll('.ui-confirm-overlay').length };
   },
+  /* A season's own Delete is pressed and the server is slow: meanwhile the sheet asks for it, and the
+     season list of the library grid; then the title is left and opened again, and it is pressed anew. */
+  async heldElsewhere() {
+    const p = show();
+    const facts = 'GET /api/watch/admin/title/' + encodeURIComponent(p.page.d.ref);
+    let answer;
+    p.replies[facts] = [new Promise((resolve) => { answer = resolve; })];
+    const del = () => p.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', [{ id: '4401', number: 1 }], p.row('delete'));
+    const asks = () => p.calls.filter((c) => c[0] === facts).length;
+    del();
+    await p.wait(10);
+    await twoAsked(p);
+    const sheet = { toasts: p.toasts(), go: p.row('go', p.sheet()).textContent, asked: asks() };
+    p.win.MM.title.sheet.close();
+    await p.wait(400);
+    p.doc.querySelectorAll('.ui-toast').forEach((t) => t.remove());
+    p.win.MMWatch.admin.confirmDelete('4401', 'Harbour Lights', { kind: 'season' });
+    await p.wait(10);
+    const grid = { toasts: p.toasts(), question: !!p.confirm() };
+    p.page.opened = 2;
+    del();
+    await p.wait(10);
+    const again = asks();
+    answer([200, p.page.f]);
+    await p.wait(400);
+    return { sheet, grid, again, questions: p.doc.querySelectorAll('.ui-confirm-overlay').length };
+  },
   /* Seasons changed under the question, and the title is closed while they are asked about again. */
   async seasonsChangedOnceClosed() {
     const p = show();

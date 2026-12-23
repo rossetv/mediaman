@@ -604,6 +604,36 @@ const scenarios = {
     return { asking, sending, over: look(), asked };
   },
 
+  /* The title is left while a season's Delete asks the server: opened again, it is pressed anew, and
+     what the first press hears late changes nothing. Then another title is drawn. */
+  async deleteLeft() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    t.season(3).part = null;
+    const presses = [];
+    let visit = 1, dropped = 0;
+    t.window.MM.title.page.visit = () => visit;
+    t.window.MMWatch.admin.deleteSeasons = (...args) => new Promise((done) => {
+      presses.push({ done });
+      args[5]('asking', () => { dropped += 1; });
+    });
+    await t.open(3, answer([held(1)], [miss(2)]));
+    const button = () => t.row(3).querySelector('.st__acts').children.find((b) => /Delet|Asking/.test(b.textContent));
+    t.click(button());
+    visit = 2;
+    t.host.textContent = '';
+    t.draw();
+    await t.settle();
+    const back = button().textContent;
+    t.click(button());
+    presses[0].done({ ok: false });
+    await t.settle();
+    const out = { back, asked: presses.length, label: button().textContent, dropped };
+    t.state.ref = 'show-99';
+    t.draw();
+    out.another = dropped;
+    return out;
+  },
+
   /* A number finds the season of that number and the episode of the whole show; a name asks the
      server, and an answer to what is no longer typed is dropped. */
   async find() {

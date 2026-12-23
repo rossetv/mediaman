@@ -384,10 +384,14 @@ def test_a_list_drawn_again_leaves_the_focus_on_its_row(what: str, is_: object) 
     assert _run("redraw")[what] == is_
 
 
-def test_delete_says_it_is_asking_and_a_second_press_does_nothing() -> None:
+def test_delete_says_it_is_asking_and_a_second_press_asks_nothing_more() -> None:
     for name, out in _run("slowAsk").items():
         assert out["busy"] == ["Asking…", "true", "true"], name
-        assert (out["asked"], out["toasts"]) == (1, []), name
+        # The greyed button takes no press; the other way in is told what holds it.
+        assert (out["asked"], out["toasts"]) == (
+            1,
+            ["Still asking about deleting this. Try again in a moment."],
+        ), name
 
 
 def test_the_delete_question_never_opens_once_its_title_or_sheet_is_gone() -> None:
@@ -397,6 +401,20 @@ def test_the_delete_question_never_opens_once_its_title_or_sheet_is_gone() -> No
         assert (out[name]["question"], out[name]["sent"]) == (False, []), name
     # What was pressed is live again where it still stands.
     assert out["closed"]["after"].startswith("Delete 2 seasons")
+
+
+def test_a_press_on_a_delete_still_being_asked_about_elsewhere_is_answered() -> None:
+    out = _run("heldElsewhere")
+    asking = "Still asking about deleting this. Try again in a moment."
+    assert out["sheet"]["toasts"] == [asking]
+    assert (out["sheet"]["asked"], out["sheet"]["go"][:6]) == (1, "Delete")
+    assert out["grid"] == {"toasts": [asking], "question": False}
+
+
+def test_a_delete_left_behind_with_its_title_holds_nothing_up() -> None:
+    out = _run("heldElsewhere")
+    # Asked anew, and only that question is put once the server answers.
+    assert (out["again"], out["questions"]) == (2, 1)
 
 
 def test_a_delete_given_up_by_shutting_its_sheet_can_be_pressed_again_at_once() -> None:

@@ -19,7 +19,7 @@
   var fetching = {};   // the admin's switches pressed and not yet read back, by "season" or "season|episode"
   var looking = {};    // by season number: true while Look now is on its way, else whether it searched
   var had = {};        // by season number: what was on its way when Look now was pressed, said at once
-  var removing = {};   // by season number: 'asking' while its Delete asks the server, true as it is sent
+  var removing = {};   // by season number: its Delete on its way, {visit, state, drop}; state as deleteSeasons says it
   var getting = {};    // by season number: the press for lost files that is on its way, as its episodes
 
   function page() { return MM.title.page; }
@@ -35,6 +35,7 @@
     fetching = {};
     looking = {};
     had = {};
+    Object.keys(removing).forEach(function (n) { if (removing[n].drop) removing[n].drop(); });
     removing = {};
   }
 
@@ -672,7 +673,7 @@
             b.press = function () { languages(s, held, b); };
             return;
           }
-          var sent = act === 'delete' ? removing[s.number] : false;
+          var sent = act === 'delete' && removalOf(s.number) ? removing[s.number].state : false;
           var busy = sent || (act === 'look' && looking[s.number] === true);
           var face = {
             look: [busy ? 'Looking…' : 'Look now', 'i-magnifying-glass'],
@@ -719,16 +720,31 @@
     window.MMWatch.admin.keepShow(row.id, page().data().title, null, s.number, opener);
   }
 
+  /* Which opening of the title is on show. */
+  function visit() { return page().visit ? page().visit() : null; }
+
+  /* Season *number*'s Delete on its way, unless it was pressed before the title was left. */
+  function removalOf(number) {
+    var held = removing[number];
+    return held && held.visit === visit() ? held : null;
+  }
+
   function remove(s, row, opener) {
-    var mine = removing;
-    if (mine[s.number]) return;
-    function say(state) {
-      if (mine !== removing) return;
-      mine[s.number] = state;
+    var n = s.number;
+    if (removalOf(n)) return; // its button says it is asking, or deleting
+    var mine = removing[n] = { visit: visit(), state: false, drop: null };
+    function say(state, drop) {
+      if (removing[n] !== mine) return;
+      mine.state = state;
+      mine.drop = drop || null;
       kit().redraw();
     }
-    window.MMWatch.admin.deleteSeasons(page().data().library_ref.slice('show-'.length), page().data().title, [{ id: row.id, number: s.number }], opener, false, say)
-      .then(function () { say(false); });
+    window.MMWatch.admin.deleteSeasons(page().data().library_ref.slice('show-'.length), page().data().title, [{ id: row.id, number: n }], opener, false, say)
+      .then(function () {
+        if (removing[n] !== mine) return;
+        delete removing[n];
+        kit().redraw();
+      });
   }
 
   MM.title.episodes = { draw: draw, reset: reset, stale: stale, show: show, stands: stands };
