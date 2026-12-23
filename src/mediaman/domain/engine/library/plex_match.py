@@ -50,7 +50,7 @@ class Mismatch:
 
 
 def notes(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
-    """What ``plex_mend`` keeps of each film or show of Plex it looked at, by ``Mismatch.note``."""
+    """What ``plex_mend`` keeps of each film or show of Plex, by ``Mismatch.note``."""
     return {
         row[0]: json.loads(row[1])
         for row in conn.execute(
@@ -79,7 +79,6 @@ def told(found: Mismatch) -> str:
 
 def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
     mapped, to_plex = plex_paths.stored_mapper(conn), plex_paths.ToPlex(lambda: conn)
-    noted = notes(conn)
     for kind in ("tv", "movie"):
         for title in _not_in_plex(conn, kind):
             files = files_of(conn, kind, "t.id = ?", title["id"])
@@ -122,7 +121,11 @@ def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
                         is_mended=all(proven[path] for path in listed),
                         files={path: files[path] for path in listed},
                     )
-                    waits = noted.get(found.note, {}).get("state") in ("waits", "left")
+                    waits = conn.execute(
+                        "SELECT 1 FROM engine_meta WHERE key = ?"
+                        " AND json_extract(value, '$.state') IN ('waits', 'left')",
+                        (found.note,),
+                    ).fetchone()
                     yield replace(found, is_mended=False) if waits else found
 
 

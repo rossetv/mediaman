@@ -12,6 +12,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 import requests
 
+from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import plex_match, store
 from mediaman.domain.engine.library.plex_mend import mend
 from mediaman.domain.library.metadata import _plex_session
@@ -21,6 +22,7 @@ from mediaman.domain.library.scanner.repository.media_items import upsert_media_
 from mediaman.web.repository import activity
 from mediaman.web.repository.history import Viewer
 from mediaman.web.routes import history
+from tests.helpers.factories import insert_settings
 
 NOON = datetime(2026, 3, 1, 12, tzinfo=UTC)
 STAMP = NOON.isoformat()
@@ -44,13 +46,18 @@ class StandIn:
         self.matched: list[str] = []
         #: What Plex does with a match it is told of: take it, or answer and keep the old one.
         self.takes = True
+        #: What it answers, by the method and the item, instead of doing it: a status, or nothing.
+        self.refuses: dict[tuple[str, str], int | None] = {}
+        #: Its clock, and how long after a change of a match its ids come.
+        self.time = 0.0
+        self.ids_take = 2.0
         self.away_after: int | None = None
         self.asked = 0
         self.writes = 0
 
     def add(self, key: str, guid: str, *files: str, library: str = "1") -> None:
         self.items[key] = {
-            "guid": guid, "ids": CATALOGUE[guid][2], "stale": 0, "files": list(files),
+            "guid": guid, "ids": CATALOGUE[guid][2], "ids_at": 0.0, "files": list(files),
             "library": library, "viewCount": "1", "viewOffset": "90000", "typed": False,
         }  # fmt: skip
 
@@ -65,9 +72,7 @@ class StandIn:
             "Directory" if show else "Video", ratingKey=key, type="show" if show else "movie",
             guid=item["guid"], title=name, year=year,
         )  # fmt: skip
-        if item["stale"]:
-            item["stale"] -= 1
-        else:
+        if self.time >= item["ids_at"]:
             item["ids"] = CATALOGUE[item["guid"]][2]
         for i in item["ids"]:
             ET.SubElement(node, "Guid", id=i)
@@ -121,15 +126,23 @@ class StandIn:
                 there["files"] += item["files"]
                 del self.items[key]
                 return
-        item.update(guid=guid, stale=2)
+        item.update(guid=guid, ids_at=self.time + self.ids_take)
 
     def request(self, _session, method, url, params=None, **_kwargs):
         self.asked += 1
         if self.away_after is not None and self.asked > self.away_after:
             raise requests.ConnectionError("away")
         split = urlsplit(url)
-        status, root = self.answer(
-            method.upper(), split.path, dict(parse_qsl(split.query, keep_blank_values=True))
+        asked_of = (method.upper(), split.path.removeprefix("/library/metadata/").split("/")[0])
+        refused = self.refuses.get(asked_of, 200)
+        if refused is None:
+            raise requests.ReadTimeout("slow")
+        status, root = (
+            self.answer(
+                method.upper(), split.path, dict(parse_qsl(split.query, keep_blank_values=True))
+            )
+            if refused == 200
+            else (refused, None)
         )
         answer = requests.Response()
         answer.status_code = status
@@ -152,11 +165,19 @@ def plex(monkeypatch) -> StandIn:
     return standin
 
 
-def _run(conn, *, after=timedelta(0)) -> None:
-    mend(
-        conn, lambda: PlexClient("http://plex.test:32400", "token"), NOON + after,
-        sleep=lambda _seconds: None,
-    )  # fmt: skip
+@pytest.fixture
+def run(conn, plex):
+    def run(*, after=timedelta(0)) -> None:
+        def sleep(seconds: float) -> None:
+            plex.time += seconds
+
+        plex.time += 1800
+        mend(
+            conn, lambda: PlexClient("http://plex.test:32400", "token"), NOON + after,
+            sleep=sleep, clock=lambda: plex.time,
+        )  # fmt: skip
+
+    return run
 
 
 def _fetched(conn) -> None:
@@ -214,11 +235,11 @@ FACT = "Plex has this under another title."
 PROMISE = f"{FACT} mediaman is putting it right."
 
 
-def test_a_wrong_match_is_put_right_by_id_and_said_once(conn, film):
+def test_a_wrong_match_is_put_right_by_id_and_said_once(conn, film, run):
     assert _told(conn) == [PROMISE]
 
-    _run(conn)
-    _run(conn)
+    run()
+    run()
 
     assert film.matched == [OURS]
     # Told by the same key, with what was watched of it as it was.
@@ -229,7 +250,9 @@ def test_a_wrong_match_is_put_right_by_id_and_said_once(conn, film):
     assert _said(conn) == ["Plex had this film under another title of the same name. Put right."]
 
 
-def test_a_show_is_put_right_with_all_its_seasons(conn, plex):
+@pytest.fixture
+def show(conn, plex) -> StandIn:
+    """Our show, of two seasons, which Plex has under a newer one of its name."""
     root = store.add_root_folder(conn, "tv", "/tv", STAMP)
     show = store.add_series(
         conn, tmdb_id=7001, tvdb_id=9001, title="Harbour Lights", now=STAMP, year=2001,
@@ -242,10 +265,13 @@ def test_a_show_is_put_right_with_all_its_seasons(conn, plex):
     plex.add("20", OTHER_SHOW, *files, library="2")
     _synced(conn, "200", OTHER_SHOW, files[0], library="2", season="20")
     _synced(conn, "201", OTHER_SHOW, files[1], library="2", season="20")
+    return plex
 
-    _run(conn)
 
-    assert plex.matched == [SHOW]
+def test_a_show_is_put_right_with_all_its_seasons(conn, show, run):
+    run()
+
+    assert show.matched == [SHOW]
     assert _told(conn) == []
     assert _said(conn) == ["Plex had this show as Harbour Lights (2020). Put right."]
 
@@ -262,70 +288,70 @@ def test_a_show_is_put_right_with_all_its_seasons(conn, plex):
     ],
     ids=["none", "two", "two shared", "one shared", "by the second id", "a show for a film"],
 )
-def test_a_match_is_changed_only_where_an_id_leads_to_one(conn, film, found, taken):
+def test_a_match_is_changed_only_where_an_id_leads_to_one(conn, film, found, taken, run):
     film.found = found
 
-    _run(conn)
+    run()
 
     assert film.matched == taken
     assert _told(conn) == ([] if taken else [FACT])
 
 
 def test_a_title_that_could_not_be_put_right_is_tried_again_after_a_day_a_week_and_a_month(
-    conn, film
+    conn, film, run
 ):
     film.found = {}
     tried = []
     for day in range(80):
         before = film.asked
-        _run(conn, after=timedelta(days=day))
+        run(after=timedelta(days=day))
         if film.asked != before:
             tried.append(day)
 
     assert tried == [0, 1, 8, 38, 68]
 
 
-def test_a_match_plex_answers_to_but_does_not_take_changes_nothing(conn, film):
+def test_a_match_plex_answers_to_but_does_not_take_changes_nothing(conn, film, run):
     film.takes = False
 
-    _run(conn)
+    run()
 
     assert (film.items["300"]["guid"], film.matched) == (THEIRS, [OURS])
     assert (_said(conn), _told(conn)) == ([], [FACT])
 
 
-def test_a_match_that_turns_out_not_to_be_ours_is_put_back(conn, film):
+def test_a_match_that_turns_out_not_to_be_ours_is_put_back(conn, film, run):
     film.found = {"tmdb-31": [THIRD]}
 
-    _run(conn)
+    run()
 
     assert film.matched == [THIRD, THEIRS]
     assert film.items["300"]["guid"] == THEIRS
     assert (_said(conn), _told(conn)) == ([], [FACT])
 
 
-def test_a_match_with_no_year_is_put_back_too(conn, film, monkeypatch):
+def test_a_match_with_no_year_is_put_back_too(conn, film, monkeypatch, run):
     monkeypatch.setitem(CATALOGUE, THEIRS, ("Salt Road", "", ["tmdb://32"]))
     film.found = {"tmdb-31": [THIRD]}
 
-    _run(conn)
+    run()
 
     assert film.items["300"]["guid"] == THEIRS
 
 
-def test_an_item_with_a_file_that_is_not_ours_is_left_alone(conn, film):
+def test_an_item_with_a_file_that_is_not_ours_is_left_alone(conn, film, run):
     film.items["300"]["files"].append("/films/Salt Road/another.mkv")
 
-    _run(conn)
+    run()
 
     assert film.matched == []
 
 
-def test_a_file_only_plexs_word_gave_its_title_is_left_alone(conn, film):
+def test_a_file_only_plexs_word_gave_its_title_is_left_alone(conn, film, run):
     # The engine took it in as Plex had it, so the match may have been put right since.
     conn.execute("UPDATE engine_movie_files SET imported_from_grab_id = NULL")
     assert _told(conn) == [FACT]
-    _run(conn)
+    run()
     assert film.asked == 0
 
     # One an earlier app had is that app's word.
@@ -333,93 +359,101 @@ def test_a_file_only_plexs_word_gave_its_title_is_left_alone(conn, film):
         "INSERT INTO arr_id_map (service, arr_kind, arr_id, engine_id)"
         " SELECT 'radarr', 'moviefile', 5, id FROM engine_movie_files"
     )
-    _run(conn)
+    run()
     assert film.matched == [OURS]
 
 
-def test_an_item_that_would_be_merged_into_another_is_left_alone(conn, film):
+def test_an_item_that_would_be_merged_into_another_is_left_alone(conn, film, run):
     film.add("400", OURS, "/films/Salt Road 2/other.mkv")
 
-    _run(conn)
+    run()
 
     assert (film.matched, set(film.items)) == ([], {"300", "400"})
 
 
-def test_an_item_merged_all_the_same_is_let_go(conn, film, monkeypatch):
+def test_an_item_merged_all_the_same_is_let_go(conn, film, monkeypatch, run):
     film.add("400", OURS, "/films/Salt Road 2/other.mkv")
-    monkeypatch.setattr(PlexClient, "has_match", lambda *_: False)
+    monkeypatch.setattr(PlexClient, "has_match", lambda *_, **__: False)
 
-    _run(conn)
+    run()
 
     assert (set(film.items), _said(conn), plex_match.notes(conn)) == ({"400"}, [], {})
 
 
-def test_an_item_plex_no_longer_has_is_passed_over(conn, film):
+def test_an_item_plex_no_longer_has_is_passed_over(conn, film, run):
     del film.items["300"]
 
-    _run(conn)
+    run()
 
     assert (film.matched, _said(conn)) == ([], [])
 
 
 @pytest.mark.parametrize("to", [THIRD, THEIRS], ids=["a third", "the one it had"])
-def test_a_match_a_person_changes_after_ours_stays_for_good(conn, film, to):
-    _run(conn)
+def test_a_match_a_person_changes_after_ours_stays_for_good(conn, film, to, run):
+    run()
     film.person("300", to)
     _synced(conn, "300", to, FILM)
 
     for day in (1, 100, 400):
-        _run(conn, after=timedelta(days=day))
+        run(after=timedelta(days=day))
 
     assert (film.matched, film.items["300"]["guid"]) == ([OURS], to)
     assert _told(conn) == [FACT]
 
 
-def test_an_item_plex_lists_anew_is_put_right_again(conn, film):
-    _run(conn)
+def test_an_item_plex_lists_anew_is_put_right_again(conn, film, run):
+    run()
     # Its file was replaced, and Plex matched what it found by itself.
     del film.items["300"]
     conn.execute("DELETE FROM media_items")
     film.add("301", THEIRS, FILM)
     _synced(conn, "301", THEIRS, FILM)
 
-    _run(conn)
+    run()
 
     assert film.matched == [OURS, OURS]
 
 
 @pytest.mark.parametrize("since", ["the last sync", "the first look"])
-def test_a_match_a_person_changes_before_ours_is_left(conn, film, since):
+def test_a_match_a_person_changes_before_ours_is_left(conn, film, since, run):
     if since == "the first look":
         film.found = {}
-        _run(conn)
+        run()
         film.found = {"tmdb-31": [OURS]}
         _synced(conn, "300", THIRD, FILM)
     film.person("300", THIRD)
 
-    _run(conn, after=timedelta(days=2))
+    run(after=timedelta(days=2))
 
     assert film.matched == []
 
 
-def test_a_title_a_person_typed_in_plex_is_left(conn, film):
+def test_a_title_a_person_typed_in_plex_is_left(conn, film, run):
     film.items["300"]["typed"] = True
 
-    _run(conn)
+    run()
 
     assert film.matched == []
 
 
-def test_one_put_right_by_someone_else_since_the_sync_is_neither_touched_nor_claimed(conn, film):
+def test_one_put_right_by_someone_else_since_the_sync_is_neither_touched_nor_claimed(
+    conn, film, run
+):
     film.person("300", OURS)
 
-    _run(conn)
+    run()
 
     assert (film.matched, _said(conn), _told(conn)) == ([], [], [])
 
+    # It was right, so what comes after is a person's too.
+    film.person("300", THEIRS)
+    _synced(conn, "300", THEIRS, FILM)
+    run()
+    assert film.matched == []
+
 
 @pytest.mark.parametrize("kept", [True, False], ids=["ours", "not ours"])
-def test_plex_going_away_in_the_middle_is_seen_to_when_it_is_back(conn, film, kept):
+def test_plex_going_away_in_the_middle_is_seen_to_when_it_is_back(conn, film, kept, run):
     film.found = {"tmdb-31": [OURS if kept else THIRD]}
     known = film.request
 
@@ -430,39 +464,40 @@ def test_plex_going_away_in_the_middle_is_seen_to_when_it_is_back(conn, film, ke
         return answer
 
     film.request = cut
-    _run(conn)
+    run()
     assert _said(conn) == []
 
     film.away_after = 10_000
     # A sync may have stored the new match meanwhile, so that nothing looks wrong.
     guid = film.items["300"]["guid"]
     _synced(conn, "300", guid, FILM)
-    _run(conn, after=timedelta(minutes=30))
+    run(after=timedelta(minutes=30))
 
     assert film.items["300"]["guid"] == (OURS if kept else THEIRS)
     assert len(_said(conn)) == int(kept)
 
 
-def test_plex_away_from_the_start_costs_no_try(conn, film):
+def test_plex_away_from_the_start_costs_no_try(conn, film, run):
     film.away_after = 0
-    _run(conn)
+    with pytest.raises(requests.ConnectionError):
+        run()
     film.away_after = None
 
-    _run(conn, after=timedelta(minutes=30))
+    run(after=timedelta(minutes=30))
 
     assert film.matched == [OURS]
 
 
-def test_a_library_with_nothing_wrong_connects_to_no_plex(conn, film):
+def test_a_library_with_nothing_wrong_connects_to_no_plex(conn, film, run):
     _synced(conn, "300", OURS, FILM)
 
-    _run(conn)
+    run()
 
     assert film.asked == 0
 
 
-def test_activity_and_the_events_say_what_was_put_right(conn, film):
-    _run(conn)
+def test_activity_and_the_events_say_what_was_put_right(conn, film, run):
+    run()
     row = conn.execute("SELECT * FROM audit_log WHERE action = 'plex_match_mended'").fetchone()
 
     viewer = Viewer(1, "ann", STAMP, is_admin=True)
@@ -478,3 +513,235 @@ def test_activity_and_the_events_say_what_was_put_right(conn, film):
         plex_rating_key="300", space_impact="",
     )  # fmt: skip
     assert said.summary == _said(conn)[0]
+
+
+def _seen_right_then_changed(conn, film, run, to):
+    _synced(conn, "300", OURS, FILM)
+    run()
+    film.person("300", to)
+    _synced(conn, "300", to, FILM)
+
+
+@pytest.mark.parametrize("to", [THIRD, THEIRS], ids=["a third", "one of the same name"])
+def test_a_match_plex_had_right_by_itself_and_a_person_changed_stays_for_good(conn, film, run, to):
+    _seen_right_then_changed(conn, film, run, to)
+
+    for day in (0, 100, 400):
+        run(after=timedelta(days=day))
+
+    assert (film.matched, _told(conn)) == ([], [FACT])
+
+
+def test_a_show_seen_right_and_changed_by_a_person_stays(conn, show, run):
+    wrong = [tuple(r) for r in conn.execute("SELECT id, tmdb_id, tvdb_id FROM media_items")]
+    conn.execute("UPDATE media_items SET tmdb_id = 7001, tvdb_id = 9001")
+    conn.commit()
+    run()
+    conn.executemany("UPDATE media_items SET tmdb_id = ?2, tvdb_id = ?3 WHERE id = ?1", wrong)
+    conn.commit()
+
+    run()
+
+    assert (show.matched, _told(conn)) == ([], [FACT, FACT])
+
+
+def test_one_a_person_puts_right_between_two_tries_and_changes_again_stays(conn, film, run):
+    film.found = {}
+    run()
+    film.found = {"tmdb-31": [OURS]}
+    _seen_right_then_changed(conn, film, run, THEIRS)
+
+    run(after=timedelta(days=100))
+
+    assert film.matched == []
+
+
+def test_a_match_another_item_has_too_is_never_left(conn, film, run):
+    # Put back, it would merge the two.
+    film.add("400", THEIRS, "/films/Salt Road 2/other.mkv")
+
+    run()
+
+    assert (film.matched, set(film.items)) == ([], {"300", "400"})
+
+
+def test_an_old_match_another_item_got_meanwhile_is_not_put_back(conn, film, run, caplog):
+    film.found = {"tmdb-31": [THIRD]}
+    known = film._match
+
+    def match(key, guid):
+        known(key, guid)
+        film.add("400", THEIRS, "/films/Salt Road 2/other.mkv")
+
+    film._match = match
+
+    for day in (0, 100):
+        run(after=timedelta(days=day))
+
+    assert (film.matched, set(film.items)) == ([THIRD], {"300", "400"})
+    assert _said(conn) == []
+    assert "another item has its old match" in caplog.text
+
+
+def test_a_shows_wrong_tvdb_id_leads_nowhere_by_itself(conn, show, run, monkeypatch):
+    wrong = "plex://show/wrong"
+    monkeypatch.setitem(CATALOGUE, wrong, ("Harbour", "1990", ["tmdb://7009", "tvdb://9001"]))
+    show.found = {"tvdb-9001": [wrong]}
+
+    run()
+
+    assert (show.matched, _said(conn)) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [["tmdb://7001", "tvdb://9009"], ["tmdb://7009", "tvdb://9001"], ["tvdb://9001"]],
+    ids=["another tvdb id", "another tmdb id", "no tmdb id"],
+)
+def test_a_match_with_an_id_that_says_otherwise_is_put_back(conn, show, run, monkeypatch, ids):
+    monkeypatch.setitem(CATALOGUE, SHOW, ("Harbour Lights", "2001", ids))
+
+    run()
+    run()
+
+    assert (show.matched, show.items["20"]["guid"]) == ([SHOW, OTHER_SHOW], OTHER_SHOW)
+    assert _said(conn) == []
+
+
+def _more_films(conn, plex, count) -> list[str]:
+    """That many more of our films, each under another title in Plex."""
+    root = conn.execute("SELECT id FROM engine_root_folders").fetchone()[0]
+    keys = []
+    for n in range(count):
+        path, key, wrong = f"Tide {n}", f"50{n}", f"plex://movie/wrong{n}"
+        movie = store.add_movie(
+            conn, tmdb_id=500 + n, title=path, now=STAMP, year=2020, root_folder_id=root, path=path
+        )
+        store.add_movie_file(conn, movie, "it.mkv", STAMP)
+        CATALOGUE[wrong] = (f"Ebb {n}", "2020", [f"tmdb://{600 + n}"])
+        CATALOGUE[f"plex://movie/right{n}"] = (path, "2020", [f"tmdb://{500 + n}"])
+        plex.found[f"tmdb-{500 + n}"] = [f"plex://movie/right{n}"]
+        plex.add(key, wrong, f"/films/{path}/it.mkv")
+        _synced(conn, key, wrong, f"/films/{path}/it.mkv")
+        keys.append(key)
+    _fetched(conn)
+    return keys
+
+
+@pytest.fixture
+def catalogue(monkeypatch):
+    """Lets a test add to it."""
+    monkeypatch.setitem(globals(), "CATALOGUE", dict(CATALOGUE))
+
+
+@pytest.mark.parametrize("answer", [None, 500], ids=["too slow", "an error"])
+def test_titles_plex_has_trouble_with_do_not_keep_the_others_waiting(
+    conn, film, run, catalogue, answer
+):
+    # They come first, and are as many as one run takes on.
+    _more_films(conn, film, 3)
+    film.refuses = {("GET", key): answer for key in ("300", "500", "501")}
+
+    run()
+    run()
+
+    assert film.matched == ["plex://movie/right2"]
+    film.refuses = {}
+    run(after=timedelta(days=1))
+    assert set(film.matched) == {OURS, *(f"plex://movie/right{n}" for n in range(3))}
+
+
+def test_a_match_plex_refuses_to_change_is_tried_again_later_and_promises_nothing(conn, film, run):
+    film.refuses = {("PUT", "300"): 400}
+    run()
+    run()
+    assert (_told(conn), _said(conn)) == ([FACT], [])
+
+    film.refuses = {}
+    run()
+    assert film.matched == []
+    run(after=timedelta(days=1))
+    assert film.matched == [OURS]
+
+
+def test_ids_that_come_after_the_run_has_ended_are_seen_at_the_next(conn, film, run):
+    film.ids_take = 600
+    began = film.time
+
+    run()
+    assert film.time - began - 1800 <= 61
+    assert (film.matched, _said(conn)) == ([OURS], [])
+
+    run()
+    assert film.matched == [OURS]
+    assert len(_said(conn)) == 1
+
+
+def test_a_run_begins_no_other_title_once_its_time_is_up(conn, film, run, catalogue):
+    _more_films(conn, film, 1)
+    film.ids_take = 600
+
+    run()
+
+    assert len(film.matched) == 1
+
+
+def test_an_item_that_changes_while_plex_is_asked_is_not_written_to(conn, film, run):
+    known = film.answer
+
+    def answer(method, path, asked):
+        if path.endswith("/matches"):
+            film.person("300", THIRD)
+        return known(method, path, asked)
+
+    film.answer = answer
+    run()
+    _synced(conn, "300", THIRD, FILM)
+    run()
+    run(after=timedelta(days=100))
+
+    assert film.matched == []
+
+
+def test_a_film_with_two_versions_is_put_right_if_both_are_ours(conn, film, run):
+    second = FILM.replace(".mkv", " 4K.mkv")
+    film.items["300"]["files"].append(second)
+    _synced(conn, "300", THEIRS, FILM, second)
+    movie = conn.execute("SELECT id FROM engine_movies").fetchone()[0]
+    store.add_movie_file(conn, movie, "Salt Road 4K.mkv", STAMP)
+    _fetched(conn)
+
+    run()
+
+    assert (film.matched, _told(conn)) == ([OURS], [])
+
+
+def test_a_film_plex_sees_at_a_path_of_its_own_is_put_right(conn, film, run):
+    root = conn.execute("SELECT id FROM engine_root_folders").fetchone()[0]
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
+    insert_settings(conn, setup_plex_locations='{"1": ["/data/films"]}')
+    film.items["300"]["files"] = [f"/data{FILM}"]
+    _synced(conn, "300", THEIRS, FILM)
+
+    run()
+
+    assert film.matched == [OURS]
+
+
+def test_notes_of_items_plex_has_no_more_are_dropped(conn, film, run):
+    _synced(conn, "300", OURS, FILM)
+    run()
+    assert len(plex_match.notes(conn)) == 1
+    conn.execute("DELETE FROM media_items")
+    conn.commit()
+
+    run()
+
+    assert plex_match.notes(conn) == {}
+
+
+def test_what_the_wrong_match_was_is_not_kept_as_an_id_it_once_had(conn, film, run):
+    run()
+
+    row = conn.execute("SELECT tmdb_id, last_tmdb_id, last_tvdb_id FROM media_items").fetchone()
+    assert tuple(row) == (31, 31, None)

@@ -597,6 +597,30 @@ def test_wrong_matches_in_plex_are_seen_to_after_a_library_sync(
     assert len(seen) == asked
 
 
+def test_trouble_with_a_wrong_match_is_not_told_as_a_failed_sync(db_path, monkeypatch, caplog):
+    from mediaman.bootstrap import scan_jobs
+    from mediaman.platform.db import init_db
+
+    conn = init_db(str(db_path))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr("mediaman.platform.db.get_db", lambda: conn)
+    monkeypatch.setattr(
+        "mediaman.domain.library.scanner.runner.run_library_sync", lambda *a, **k: {"synced": 1}
+    )
+
+    def failing(c, *args, **kwargs):
+        c.execute("INSERT INTO engine_meta (key, value) VALUES ('x', 'y')")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("mediaman.domain.engine.library.plex_mend.mend", failing)
+
+    scan_jobs._run_library_sync_job("k")
+
+    assert "Library sync failed" not in caplog.text
+    assert "boom" in caplog.text
+    assert not conn.in_transaction
+
+
 class TestJobFailureReleasesWriteLock:
     @pytest.mark.parametrize("job_name", ["_run_library_sync_job", "_run_scheduled_scan"])
     def test_failed_job_leaves_no_open_write_transaction(self, db_path, monkeypatch, job_name):

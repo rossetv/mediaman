@@ -566,10 +566,11 @@ class PlexClient:
             g: (e.get("name") or "", e.get("year") or "") for e in found if (g := e.get("guid"))
         }
 
-    def has_match(self, library_id: str, guid: str) -> bool:
-        """Whether a film or show of the library is matched to *guid*."""
+    def has_match(self, library_id: str, guid: str, *, but: str) -> bool:
+        """Whether a film or show of the library other than *but* is matched to *guid*."""
         asked = urlencode({"guid": guid})
-        return len(self._ask(f"/library/sections/{int(library_id)}/all?{asked}")) > 0
+        found = self._ask(f"/library/sections/{int(library_id)}/all?{asked}")
+        return any(item.get("ratingKey") != but for item in found)
 
     def set_match(self, key: str, guid: str, name: str, year: str) -> None:
         """Match the film or show *key* to *guid*. Its key and what was watched of it stay, unless

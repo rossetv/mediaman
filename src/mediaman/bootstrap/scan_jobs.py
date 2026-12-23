@@ -133,7 +133,11 @@ def _mend_plex_matches(conn: sqlite3.Connection, secret_key: str) -> None:
     from mediaman.domain.library.metadata.build import build_plex_from_db
     from mediaman.shared.time import now_utc
 
-    mend(conn, lambda: build_plex_from_db(conn, secret_key), now_utc())
+    try:
+        mend(conn, lambda: build_plex_from_db(conn, secret_key), now_utc())
+    except Exception:  # rationale: the sync itself went well, and the next one tries again
+        logger.exception("Putting wrong matches right in Plex failed")
+        _rollback_quietly(conn)
 
 
 def _run_library_sync_job(secret_key: str) -> None:

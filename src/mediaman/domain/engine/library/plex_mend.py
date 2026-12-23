@@ -2,8 +2,8 @@
 
 Plex is asked by the ids of the title, never by its name, and a change counts only once Plex's own
 ids of the item name the title; else the match it had is put back. What a person did in Plex
-stands: Plex marks no match as a person's, so it is told by the match having changed since it was
-last seen, which no scan or refresh of Plex's does by itself.
+stands: Plex marks no match as a person's, so it is told by the match having been right once, or
+having changed since it was last seen, which no scan or refresh of Plex's does by itself.
 """
 
 from __future__ import annotations
@@ -18,12 +18,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-import requests
-from plexapi.exceptions import PlexApiException
-
 from mediaman.domain.engine.library import plex_match, plex_paths
 from mediaman.platform.db import write_transaction
-from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.audit import log_audit
 
 if TYPE_CHECKING:
@@ -35,8 +31,9 @@ logger = logging.getLogger(__name__)
 #: How long after the first, the second and every later try that failed the next one comes.
 _WAITS = (timedelta(days=1), timedelta(days=7), timedelta(days=30))
 _AT_ONCE = 3
-#: Plex has the new match at once, and the ids of it a second or so later.
-_LOOKS = 20
+#: How long one run may take, with its waits for the ids of a new match: Plex has the match at
+#: once, and those a second or so later.
+_SECONDS = 60.0
 
 
 @dataclass
@@ -52,13 +49,13 @@ class _Note:
     #: What it is called where it is said to be put right.
     theirs: str
     #: "waits" for the next try; "trying" from just before Plex is told until it is known what
-    #: came of it; "done"; "left" for good.
+    #: came of it; "left" for good, as is one put right or, with nothing else noted, seen right.
     state: str = "waits"
     tries: int = 0
     due: str = ""
-    #: The match Plex had, and the one it is to have: guid, name and year.
+    #: The match Plex had: guid, name and year; and the guid it is to have.
     was: list[str] | None = None
-    right: list[str] | None = None
+    right: str | None = None
 
 
 def mend(
@@ -67,36 +64,63 @@ def mend(
     now: datetime,
     *,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Put a few wrong matches right. Plex is not connected to where there are none."""
+    _remember(conn)
     due = _due(conn, now)[:_AT_ONCE]
-    if not due:
+    if not due or (plex := connect()) is None:
         return
-    try:
-        if (plex := connect()) is None:
+    until = clock() + _SECONDS
+    for key, note in due:
+        if clock() >= until:
             return
-        for key, note in due:
-            one = _Mend(conn, plex, now, sleep, key, note)
-            try:
-                one.run()
-            except PlexApiException:
-                logger.warning("Plex refused what was asked of a wrong match", exc_info=True)
-                if note.state != "trying":
-                    one.wait()
-    except (requests.RequestException, SafeHTTPError):
-        logger.warning("Plex did not answer about a wrong match; asked again at the next sync")
+        one, began = _Mend(conn, plex, now, lambda: clock() < until, sleep, key, note), note.state
+        try:
+            one.run()
+        except Exception:  # rationale: one title's trouble must not keep the others from their turn
+            logger.warning("A wrong match in Plex could not be seen to", exc_info=True)
+            if not plex.is_reachable():
+                return
+            # One Plex has just been told of is looked at again at the next sync.
+            if note.state == began:
+                one.wait(began)
+
+
+def _remember(conn: sqlite3.Connection) -> None:
+    """Leave for good each item the last sync found under its title's own ids, and drop the notes
+    of those Plex has no more."""
+    with write_transaction(conn):
+        conn.execute(
+            "INSERT INTO engine_meta (key, value)"
+            " SELECT DISTINCT ? || t.kind || ':' || t.tmdb_id || ':' || m.item,"
+            " json_object('state', 'left', 'item', m.item)"
+            " FROM (SELECT 'movie' AS kind, tmdb_id, NULL AS tvdb_id FROM engine_movies"
+            " UNION ALL SELECT 'tv', tmdb_id, tvdb_id FROM engine_series) t"
+            " JOIN (SELECT COALESCE(show_rating_key, id) AS item, tmdb_id, tvdb_id,"
+            " CASE media_type WHEN 'movie' THEN 'movie' ELSE 'tv' END AS kind FROM media_items) m"
+            " ON m.kind = t.kind AND (m.tmdb_id = t.tmdb_id OR m.tvdb_id = t.tvdb_id)"
+            " WHERE true ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+            " WHERE json_extract(value, '$.state') = 'waits'",
+            (plex_match.NOTE_PREFIX,),
+        )
+        conn.execute(
+            "DELETE FROM engine_meta WHERE key >= ?1 AND key < ?1 || '~' AND"
+            " json_extract(value, '$.item')"
+            " NOT IN (SELECT COALESCE(show_rating_key, id) FROM media_items)",
+            (plex_match.NOTE_PREFIX,),
+        )
 
 
 def _due(conn: sqlite3.Connection, now: datetime) -> list[tuple[str, _Note]]:
     """Those Plex was told of and nobody saw the end of, then those to try, the untried first."""
-    notes = {key: _Note(**kept) for key, kept in plex_match.notes(conn).items()}
-    due = {key: note for key, note in notes.items() if note.state == "trying"}
-    fresh: dict[str, _Note] = {}
+    notes = plex_match.notes(conn)
+    due = {key: _Note(**kept) for key, kept in notes.items() if kept["state"] == "trying"}
     for found in plex_match.mismatches(conn):
-        note = notes.get(found.note)
-        if note is None:
+        kept = notes.get(found.note)
+        if kept is None:
             if found.is_mended:
-                fresh[found.note] = _Note(
+                due[found.note] = _Note(
                     kind=found.kind,
                     title_id=found.title_id,
                     item=found.item,
@@ -107,13 +131,10 @@ def _due(conn: sqlite3.Connection, now: datetime) -> list[tuple[str, _Note]]:
                     if found.theirs == found.ours
                     else found.theirs,
                 )
-        elif note.state == "done" or (note.state == "waits" and note.due <= now.isoformat()):
-            due[found.note] = note
-    return [
-        *((key, note) for key, note in due.items() if note.state == "trying"),
-        *fresh.items(),
-        *((key, note) for key, note in due.items() if note.state != "trying"),
-    ]
+        elif kept["state"] != "left":
+            due[found.note] = _Note(**kept)
+    ordered = sorted(due.items(), key=lambda one: (one[1].state != "trying", one[0] in notes))
+    return [(key, note) for key, note in ordered if note.due <= now.isoformat()]
 
 
 class _Mend:
@@ -122,16 +143,20 @@ class _Mend:
         conn: sqlite3.Connection,
         plex: PlexClient,
         now: datetime,
+        has_time: Callable[[], bool],
         sleep: Callable[[float], None],
         key: str,
         note: _Note,
     ) -> None:
         self._conn, self._plex, self._now, self._sleep = conn, plex, now, sleep
-        self._key, self._note = key, note
+        self._has_time, self._key, self._note = has_time, key, note
         table = "engine_movies" if note.kind == "movie" else "engine_series"
         self._title = conn.execute(
             f"SELECT * FROM {table} WHERE id = ?", (note.title_id,)
         ).fetchone()
+        ids = dict(self._title or {})
+        #: The title's own ids as Plex writes them, by source.
+        self._ids = {s: f"{s}://{i}" for s in ("tmdb", "tvdb", "imdb") if (i := ids.get(f"{s}_id"))}
 
     def run(self) -> None:
         note, live = self._note, self._plex.read_match(self._note.item)
@@ -141,36 +166,44 @@ class _Mend:
             self._settle(live)
         elif self._is_ours(live):
             self._store(live)
+            self._keep("left")
         elif self._is_a_persons(live):
             self._keep("left")
         else:
             note.was = [live.guid, live.title, str(live.year or "")]
-            note.right = self._candidate(live) if self._holds_only_ours(live) else None
-            if note.right is None:
+            right = self._candidate(live) if self._holds_only_ours(live) else None
+            if right is None:
                 self.wait()
-                return
-            self._count_try()
-            self._keep("trying")
-            self._plex.set_match(note.item, *note.right)
-            self._settle(self._plex.read_match(note.item))
+            elif self._plex.read_match(note.item) != live:
+                self._keep("waits")
+            else:
+                note.right, note.due = right[0], ""
+                self._keep("trying")
+                self._plex.set_match(note.item, *right)
+                self._settle(self._plex.read_match(note.item), live.ids)
 
-    def wait(self) -> None:
-        self._count_try()
-        self._keep("waits")
+    def wait(self, state: str = "waits") -> None:
+        note = self._note
+        note.due = (self._now + _WAITS[min(note.tries, len(_WAITS) - 1)]).isoformat()
+        note.tries += 1
+        self._keep(state)
 
     def _is_ours(self, live: PlexMatched) -> bool:
-        schemes = ("tmdb",) if self._note.kind == "movie" else ("tmdb", "tvdb")
-        return any(
-            f"{scheme}://{self._title[f'{scheme}_id']}" in live.ids
-            for scheme in schemes
-            if self._title[f"{scheme}_id"]
-        )
+        return any(self._ids.get(source) in live.ids for source in ("tmdb", "tvdb"))
+
+    def _confirms(self, live: PlexMatched, before: frozenset[str] | None) -> bool | None:
+        """Whether the ids of a new match name the title, with none that says otherwise; None
+        while they are those of *before*, or no TMDB id is among them."""
+        known = {i.split("://", 1)[0] for i in live.ids}
+        if live.ids == before or "tmdb" not in known:
+            return None
+        return all(own in live.ids for source, own in self._ids.items() if source in known)
 
     def _is_a_persons(self, live: PlexMatched) -> bool:
-        """Whether a person had a hand in it: the match has changed since it was put right, first
-        looked at or last synced, or its title was typed in Plex."""
+        """Whether a person had a hand in it: the match has changed since it was first looked at or
+        last synced, or its title was typed in Plex."""
         note = self._note
-        if note.state == "done" or live.title_typed:
+        if live.title_typed:
             return True
         if note.was is not None:
             return live.guid != note.was[0]
@@ -185,9 +218,10 @@ class _Mend:
         return bool(listed) and all(ours.get(path) for path in listed)
 
     def _candidate(self, live: PlexMatched) -> list[str] | None:
-        """The one match Plex has for an id of the title, or that two of its ids share. None where
-        the library has an item of that match: Plex would merge the two, which cannot be undone
-        and forgets what was watched of a show."""
+        """The one match Plex has for an id of the title, or that two of its ids share; a TVDB id
+        only narrows down what the TMDB id led to. None where the library has another item of that
+        match, or of the one it has now, which may have to be put back: Plex would merge the two,
+        which cannot be undone and forgets what was watched of a show."""
         title, kind = self._title, "movie" if self._note.kind == "movie" else "show"
         terms = [f"tmdb-{title['tmdb_id']}"]
         if kind == "show" and title["tvdb_id"]:
@@ -196,42 +230,56 @@ class _Mend:
             terms.append(title["imdb_id"])
         shared: dict[str, tuple[str, str]] = {}
         for term in terms:
+            if term.startswith("tvdb-") and not shared:
+                continue
             found = {
                 guid: named
                 for guid, named in self._plex.match_candidates(self._note.item, term).items()
                 if guid.startswith(f"plex://{kind}/")
             }
-            if len(found) > 1 and shared:
+            if shared:
                 found = {guid: found[guid] for guid in found.keys() & shared.keys()}
             if len(found) == 1:
                 [(guid, named)] = found.items()
-                if guid == live.guid or self._plex.has_match(self._note.library, guid):
+                if guid == live.guid or self._is_anothers(guid) or self._is_anothers(live.guid):
                     return None
                 return [guid, *named]
             shared = found or shared
         return None
 
-    def _settle(self, live: PlexMatched | None) -> None:
-        """See what came of the match Plex was told of; put the old one back if it is not ours."""
+    def _is_anothers(self, guid: str) -> bool:
+        return self._plex.has_match(self._note.library, guid, but=self._note.item)
+
+    def _settle(self, live: PlexMatched | None, before: frozenset[str] | None = None) -> None:
+        """See what came of the match Plex was told of; put the old one back if it is not ours.
+        *before* are the ids of the old one, where Plex was told only just now."""
         note = self._note
         assert note.was is not None
-        assert note.right is not None
-        for _ in range(_LOOKS):
-            if live is None or live.guid != note.right[0] or self._is_ours(live):
-                break
-            self._sleep(1)
-            live = self._plex.read_match(note.item)
-        if live is not None and live.guid == note.right[0]:
-            if self._is_ours(live):
+        while live is not None and live.guid == note.right:
+            confirmed = self._confirms(live, before)
+            if confirmed:
                 self._done(live)
+                return
+            if confirmed is None and self._has_time():
+                self._sleep(1)
+                live = self._plex.read_match(note.item)
+                continue
+            if confirmed is None and before is not None:
+                return  # the next run judges it by the ids it has by then
+            if self._is_anothers(note.was[0]):
+                logger.warning("Plex item %s stays: another item has its old match", note.item)
+                self._keep("left")
                 return
             self._plex.set_match(note.item, *note.was)
             live = self._plex.read_match(note.item)
+            break
         if live is None:
             self._forget()
         elif live.guid == note.was[0]:
-            self._keep("waits")
-        elif live.guid != note.right[0]:
+            self.wait()
+        elif live.guid == note.right:
+            self.wait("trying")
+        else:
             self._keep("left")
 
     def _done(self, live: PlexMatched) -> None:
@@ -240,7 +288,7 @@ class _Mend:
         how = "under" if note.theirs.startswith("another title") else "as"
         with write_transaction(self._conn):
             self._store(live)
-            self._keep("done")
+            self._keep("left")
             log_audit(
                 self._conn,
                 note.media_id,
@@ -253,23 +301,18 @@ class _Mend:
         ids = dict(i.split("://", 1) for i in live.ids if "://" in i)
         with write_transaction(self._conn):
             self._conn.execute(
-                "UPDATE media_items SET title = ?, year = ?, tmdb_id = ?, tvdb_id = ?,"
-                " show_title = CASE WHEN show_title IS NULL THEN NULL ELSE ? END"
-                " WHERE COALESCE(show_rating_key, id) = ?",
-                (
-                    live.title,
-                    live.year,
-                    ids.get("tmdb"),
-                    ids.get("tvdb") if self._note.kind == "tv" else None,
-                    live.title,
-                    self._note.item,
-                ),
+                "UPDATE media_items SET title = :title, year = :year, tmdb_id = :tmdb,"
+                " tvdb_id = :tvdb, last_tmdb_id = :tmdb, last_tvdb_id = :tvdb,"
+                " show_title = CASE WHEN show_title IS NULL THEN NULL ELSE :title END"
+                " WHERE COALESCE(show_rating_key, id) = :item",
+                {
+                    "title": live.title,
+                    "year": live.year,
+                    "tmdb": ids.get("tmdb"),
+                    "tvdb": ids.get("tvdb") if self._note.kind == "tv" else None,
+                    "item": self._note.item,
+                },
             )
-
-    def _count_try(self) -> None:
-        note = self._note
-        note.due = (self._now + _WAITS[min(note.tries, len(_WAITS) - 1)]).isoformat()
-        note.tries += 1
 
     def _keep(self, state: str) -> None:
         self._note.state = state
