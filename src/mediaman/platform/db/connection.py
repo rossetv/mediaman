@@ -249,6 +249,8 @@ _ADDED_COLUMNS = (
     ("engine_movie_files", "other_show_why", "TEXT"),
     # How long the file runs, read once where that may tell two shows of one name apart.
     ("engine_episode_files", "length_seconds", "REAL"),
+    # The size and the time of the last change of the file whose length that is.
+    ("engine_episode_files", "length_stamp", "TEXT"),
     # The night the episode aired where it was shown, an ISO date and as its releases are named;
     # air_date_utc may be on the day after. NULL when that night is unsure.
     ("engine_episodes", "aired_on", "TEXT"),

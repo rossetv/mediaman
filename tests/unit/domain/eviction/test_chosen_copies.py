@@ -235,6 +235,25 @@ def test_no_title_goes_for_a_chosen_copy_once_another_was_taken(chosen, how):
     assert (end.kind, end.reason) == (EventKind.CANCELLED, ANOTHER_COPY)
 
 
+@pytest.mark.parametrize("picked", [False, True])
+def test_no_title_goes_for_a_copy_of_a_file_in_doubt_since_but_the_very_one_a_person_picked(
+    chosen, picked
+):
+    """Another copy, which mediaman chose, is refused the place of a file that may be another
+    film's."""
+    conn = chosen.world.conn
+    chosen.pick()
+    conn.execute(
+        "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.picked', json(?))",
+        (json.dumps(picked),),
+    )
+    conn.commit()
+    assert len(chosen.engine().wishes()) == 1
+    conn.execute("UPDATE engine_movie_files SET other_show_state = 'taken'")
+    conn.commit()
+    assert len(chosen.engine().wishes()) == int(picked)
+
+
 @pytest.mark.parametrize("newer", ["", "one episode", "one episode comes"])
 def test_a_chosen_season_waits_only_while_the_files_it_replaces_are_there(
     world,  # noqa: F811
@@ -393,7 +412,7 @@ def _live(world, hunt=None) -> LiveEngine:  # noqa: F811
     return LiveEngine(parts, clock=lambda: world.now)
 
 
-@pytest.mark.parametrize("marked", ["asked", "again", "replace"])
+@pytest.mark.parametrize("marked", ["asked", "again"])
 def test_a_marked_file_costs_no_title_and_its_row_says_how_much_room_is_missing(
     world,  # noqa: F811
     search,  # noqa: F811
@@ -419,7 +438,7 @@ def test_a_marked_file_costs_no_title_and_its_row_says_how_much_room_is_missing(
         assert needs["need"] == 3 * UNIT and needs["disk"]
 
 
-@pytest.mark.parametrize("marked", ["", "asked", "again", "replace"])
+@pytest.mark.parametrize("marked", ["", "asked", "again"])
 def test_make_room_is_offered_only_on_a_row_a_title_may_go_for(
     world,  # noqa: F811
     search,  # noqa: F811

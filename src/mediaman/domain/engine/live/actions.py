@@ -14,9 +14,9 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import (
@@ -628,6 +628,25 @@ def add_title(
     return Added(title, outcome, _is_followed(conn, key) and not followed)
 
 
+def add_beside(
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    tmdb_id: int,
+    series_id: int,
+    *,
+    now: datetime,
+    sources: RefreshSources,
+    refresh_title: RefreshTitle,
+) -> None:
+    """Track a show in the library and folder of the show *series_id*, with nothing of it wanted."""
+    _require_on(mode)
+    key = TitleKey("tv", tmdb_id)
+    beside = conn.execute("SELECT * FROM engine_series WHERE id = ?", (series_id,)).fetchone()
+    if beside is not None and _find(conn, key) is None:
+        anime = beside["series_type"] == "anime"
+        _create(conn, key, frozenset(), anime, now, sources, refresh_title, beside=beside)
+
+
 def _is_followed(conn: sqlite3.Connection, key: TitleKey) -> bool:
     """Whether the seasons the source adds later to a show are wanted."""
     if key.kind == "movie":
@@ -679,9 +698,11 @@ def _create(
     now: datetime,
     sources: RefreshSources,
     refresh_title: RefreshTitle,
+    beside: sqlite3.Row | None = None,
 ) -> tuple[sqlite3.Row, bool]:
     """Look the title up, track it and read its episodes; the flag says this call added it
-    (not another call meanwhile). Nothing is left behind when it fails."""
+    (not another call meanwhile). It goes to the library and folder of the title *beside*, where
+    that is given. Nothing is left behind when it fails."""
     if sources.tmdb is None:
         raise EngineUnavailable("no TMDB key is set, so a title cannot be looked up")
     try:
@@ -695,14 +716,16 @@ def _create(
     except TmdbError as exc:
         raise EngineUnavailable(f"TMDB did not answer: {exc}") from exc
     wants = "movie" if key.kind == "movie" else "anime" if anime else "tv"
-    library = next(
-        (
-            lib
-            for lib in config_store.list_library_settings(conn)
-            if lib["kind"] == wants and lib["root_folder_id"] is not None
-        ),
-        None,
-    )
+    library: Mapping[str, Any] | sqlite3.Row | None = beside
+    if library is None:
+        library = next(
+            (
+                lib
+                for lib in config_store.list_library_settings(conn)
+                if lib["kind"] == wants and lib["root_folder_id"] is not None
+            ),
+            None,
+        )
     if library is None:
         raise EngineUnavailable(f"no {wants} library with a root folder is set up")
     stamp = now.isoformat()

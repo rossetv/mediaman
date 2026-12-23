@@ -93,6 +93,8 @@ class Show:
     names: tuple[str, ...] = ()
     #: A film, which *minutes* is the length of, and which has no episodes.
     film: bool = False
+    #: No episode is still to be listed.
+    ended: bool = False
 
     @property
     def label(self) -> str:
@@ -142,6 +144,10 @@ class Show:
     def _all_keys(self) -> frozenset[str]:
         return self._keys(self.episodes)
 
+    @cached_property
+    def _keys_of_each(self) -> dict[Place, frozenset[str]]:
+        return {place: self._keys([place]) for place in self.episodes}
+
     def _years(self, seasons: Collection[int]) -> set[int]:
         dates = (told.aired for (season, _), told in self.episodes.items() if season in seasons)
         return {int(d[:4]) for d in dates if d and _YEAR.match(d)}
@@ -156,6 +162,14 @@ class Show:
         aired = {p: at for p in self.on_day(day) if (at := _day(self.episodes[p].aired))}
         nearest = min(aired, key=lambda p: (abs((aired[p] - day).days), p), default=None)
         return frozenset() if nearest is None else frozenset({nearest})
+
+    def never_has(self, places: Collection[Place]) -> bool:
+        """Whether it surely has no episode at any of *places*: those listed so far may be some of
+        a season still going on, and nothing is said of a show with none."""
+        if not self.episodes or any(place in self.episodes for place in places):
+            return False
+        last = max(season for season, _ in self.episodes)
+        return self.ended or all(0 < season < last for season, _ in places)
 
     def may_have(
         self,
@@ -200,6 +214,11 @@ def plain_name(title: str) -> str:
     return _IN_BRACKETS.sub("", title) or title
 
 
+def dated_name(title: str, year: int | None) -> str:
+    """*title* with its *year*, which tells it from another of its name, unless it ends in it."""
+    return f"{title} ({year})" if year and not title.endswith(f"({year})") else title
+
+
 def bare_name(name: str, year: int | None) -> str:
     """*name* without the country and the title's own *year* it may end in. Another year at its
     end is a word of it."""
@@ -233,6 +252,12 @@ def going_by(names: Collection[str], ours: Show, others: Iterable[Show]) -> tupl
     return tuple(o for o in others if not known or o.goes_by(names))
 
 
+def goes_by_own_name(title: str, ours: Show, other: Show) -> bool:
+    """Whether *title* is the show's own, and not the *other*'s, which only goes by it as well."""
+    own = forms_of(ours.title, ours.year)
+    return name_of(title) in own and own.isdisjoint(forms_of(other.title, other.year))
+
+
 def places_in(
     other: Show, names: Iterable[ParsedSeries], places: Collection[Place]
 ) -> Collection[Place]:
@@ -244,6 +269,15 @@ def places_in(
         if parsed.air_date and other.episodes:
             return other.night(parsed.air_date)
     return places
+
+
+def places_titled(parsed: ParsedSeries, show: Show) -> frozenset[Place]:
+    """The episodes of *show* that have the title the name gives; none for a title many shows give
+    one."""
+    each = show._keys_of_each
+    found, _, _ = _by_title(_words(parsed.after), list(each.values()))
+    places = list(each)
+    return frozenset(places[i] for i in found)
 
 
 #: Who a year or a title in a name may be of: this show, the namesake at that place less one, or

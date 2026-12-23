@@ -709,7 +709,7 @@ def _ordered(rows: Iterable[Row]) -> list[Row]:
 def gather(
     response: DownloadsResponse,
     kept: Sequence[Mapping[str, object]],
-    tried: Sequence[tuple[TitleKey, str, str]],
+    tried: Sequence[tuple[TitleKey, str, str, frozenset[int]]],
     *,
     arrived: Sequence[Event] = (),
     room: Mapping[str, tuple[bool, dict[str, object]]] | None = None,
@@ -721,11 +721,11 @@ def gather(
     server_down: bool = False,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
-    replacements (title, name, and how the try stands) and of what *arrived*, in the list's
-    order. *room* says, by ref, of each download or search short of room whether room is on its
-    way, and what it needs, and *costs_none* which of the searches no title goes for though an
-    admin asks. *doubted* are the downloads that no title goes for, *replacing* the searches
-    short of room for what is there already. *server_down*: NZBGet gets
+    replacements (title, name, how the try stands and the seasons it was for) and of what
+    *arrived*, in the list's order. *room* says, by ref, of each download or search short of room
+    whether room is on its way, and what it needs, and *costs_none* which of the searches no title
+    goes for though an admin asks. *doubted* are the downloads that no title goes for,
+    *replacing* the searches short of room for what is there already. *server_down*: NZBGet gets
     nothing from its news server."""
     room = room or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
@@ -762,9 +762,13 @@ def gather(
         name(entry.key, card)
     asked_about = _doubted(kept)
     over: dict[TitleKey, str] = {}
-    for media, title, said in tried:
+    for media, title, said, seasons in tried:
         names.setdefault(media, title)
-        if media in main or media in better or media in asked_about:
+        # A copy kept in doubt explains a try of its own seasons alone; a film has none.
+        explained = media in asked_about and seasons <= {
+            e.season for q in asked_about[media] for e in q.episodes
+        }
+        if media in main or media in better or explained:
             continue
         if said == "looking":
             main[media].append(Part(state="searching", another=True, told="another", looking=True))
@@ -1095,9 +1099,11 @@ def _still_there(engine: Engine, arrived: Sequence[Event]) -> list[Event]:
     return there
 
 
-def _tried(conn: sqlite3.Connection, now: datetime) -> list[tuple[TitleKey, str, str]]:
+def _tried(
+    conn: sqlite3.Connection, now: datetime
+) -> list[tuple[TitleKey, str, str, frozenset[int]]]:
     """Each title whose replacement a person lately asked another copy of, with its name and
-    how that stands: "looking", or how its search ended."""
+    how that stands: "looking", or how its search ended; and the seasons it was for."""
     if engine_mode() != "on":
         return []
     from mediaman.domain.engine import state
@@ -1106,7 +1112,8 @@ def _tried(conn: sqlite3.Connection, now: datetime) -> list[tuple[TitleKey, str,
     found = []
     for r in state.replacements_asked_again(conn, (now - _TRIED_FOR).isoformat()):
         said = search_state.other_copy(conn, r["kind"], r["tmdb_id"]) or ""
-        found.append((TitleKey(r["kind"], r["tmdb_id"]), r["title"], said))
+        seasons = frozenset(s for _, _, s in state.grab_units(conn, r["id"]) if s >= 0)
+        found.append((TitleKey(r["kind"], r["tmdb_id"]), r["title"], said, seasons))
     return found
 
 
