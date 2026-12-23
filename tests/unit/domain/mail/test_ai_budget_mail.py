@@ -223,6 +223,43 @@ def test_the_cap_mail_failing_leaves_no_warning_row_so_a_raised_cap_still_mails(
     assert _send(conn, NOW + HOUR) == 2
 
 
+class _Killed(BaseException):
+    """The process ended here."""
+
+
+@pytest.mark.parametrize("spent", [170, 210], ids=["warn", "cap"])
+def test_a_kill_while_a_mail_goes_out_sends_no_second_one(conn, mailer, spent):
+    _spend(conn, spent)
+    out = []
+
+    def killed(**mail):
+        out.append(mail["to"])
+        raise _Killed
+
+    mailer.send = killed
+    with pytest.raises(_Killed):
+        _send(conn)
+    mailer.send = lambda **mail: out.append(mail["to"])
+    for hours in (0, 1, 2, 24):
+        _send(conn, NOW + hours * HOUR)
+
+    assert len(out) == 1
+
+
+def test_a_mail_that_cannot_be_written_down_does_not_go_and_is_tried_an_hour_later(conn, mailer):
+    _spend(conn, 170)
+    conn.execute(
+        "CREATE TRIGGER busy BEFORE UPDATE OF tries ON ai_budget_mails WHEN NEW.tries = 0"
+        " BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+    )
+    with pytest.raises(sqlite3.Error):
+        _send(conn)
+    assert mailer.sent == []
+
+    conn.execute("DROP TRIGGER busy")
+    assert _send(conn, NOW + HOUR) == 2
+
+
 def test_a_month_where_one_send_went_through_is_not_sent_again(conn, mailer):
     _spend(conn, 170)
     working = mailer.send

@@ -12,11 +12,12 @@ from mediaman.domain.ai.budget import (
     claim_mail,
     dollars,
     level,
-    mail_taken,
     month_of,
     monthly_budget,
     next_month,
+    settle_mail,
     spent,
+    unsettle_mail,
     until_text,
 )
 from mediaman.domain.mail.choices import admin_addresses
@@ -82,10 +83,11 @@ def mail_budget_levels(
         url=f"{site}{_AI_SETTINGS}" if site else "",
         site=site,
     )
+    before = settle_mail(conn, at, now)
     for to in admins:
         sent += send_logged(mailer, to, subject, html, f"ai_budget_{at}")
-    # A mail no admin took stays claimed: the next try is an hour on, and the last is the third.
-    if sent:
-        mail_taken(conn, at, now)
+    # One refused for every admin stays claimed: the next try is an hour on, the last the third.
+    if not sent:
+        unsettle_mail(conn, at, now, before)
     logger.info("mail.ai_budget level=%s admins=%d sent=%d", at, len(admins), sent)
     return sent
