@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 
 from mediaman.domain.engine.api import EventKind
-from mediaman.domain.engine.live.events import read_events
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
@@ -144,6 +143,9 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
 
 def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
     """How the engine's downloads ended: only what is in the library has come in."""
+    # Imported here: a server with downloads off loads none of the engine's own code.
+    from mediaman.domain.engine.live.events import read_events
+
     asked = None if viewer.is_admin else _asked_at(conn, viewer)
     for event in read_events(conn, since=since, kinds=_ENDS):
         if asked is not None:
