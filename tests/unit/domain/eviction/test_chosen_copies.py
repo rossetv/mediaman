@@ -35,9 +35,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.eviction import press, run
-from mediaman.domain.media_actions import jobs
 from mediaman.web.repository.history import Filters, history_page, viewer_for
-from mediaman.web.routes import downloads_room
 from mediaman.web.routes.history import _build_item
 from tests.helpers.factories import insert_media_item
 from tests.unit.domain.eviction.test_press import gone, home, names, show  # noqa: F401
@@ -401,11 +399,10 @@ def test_no_title_goes_for_a_chosen_copy_once_another_was_taken(chosen, how):
 
 
 @pytest.mark.parametrize("picked", [False, True])
-def test_no_title_goes_for_a_copy_of_a_file_in_doubt_since_but_the_very_one_a_person_picked(
+def test_no_title_goes_for_a_copy_of_a_file_kept_since_but_the_very_one_a_person_picked(
     chosen, picked
 ):
-    """Another copy, which mediaman chose, is refused the place of a file that may be another
-    film's."""
+    """Another copy, which mediaman chose, is refused the place of a file a person keeps."""
     conn = chosen.world.conn
     chosen.pick()
     conn.execute(
@@ -414,7 +411,7 @@ def test_no_title_goes_for_a_copy_of_a_file_in_doubt_since_but_the_very_one_a_pe
     )
     conn.commit()
     assert len(chosen.engine().wishes()) == 1
-    conn.execute("UPDATE engine_movie_files SET other_show_state = 'taken'")
+    conn.execute("UPDATE engine_movie_files SET other_show_state = 'kept'")
     conn.commit()
     assert len(chosen.engine().wishes()) == int(picked)
 
@@ -604,7 +601,7 @@ def test_a_marked_file_costs_no_title_and_its_row_says_how_much_room_is_missing(
 
 
 @pytest.mark.parametrize("marked", ["", "asked", "again"])
-def test_make_room_is_offered_only_on_a_row_a_title_may_go_for(
+def test_what_is_to_replace_a_marked_file_only_waits_for_room(
     world,  # noqa: F811
     search,  # noqa: F811
     monkeypatch,
@@ -622,12 +619,7 @@ def test_make_room_is_offered_only_on_a_row_a_title_may_go_for(
         titles.reset()
 
         assert row.item["room"]["need"] == 3 * UNIT
-        assert ("room" in row.item["can"]) is (marked == "")
-        # With nothing to remove for it, what is to take the place of a marked file only waits.
         assert row.item["state"] == ("needs_attention" if marked == "" else "waiting_for_space")
-        if marked:
-            with pytest.raises(jobs.JobError):
-                downloads_room._work_out(world.conn, "0" * 64, row.item["key"])
 
 
 # --- a copy or a release in doubt that an admin says is the title's, and room for it ---------------

@@ -7,7 +7,7 @@
  * not pass by itself leads the card, and the rest are its lines. The card is changed part by
  * part, so what is typed into its field stays while the rest of the page moves on.
  *
- * Load after core.js and words.js; fix.js and run.js are used once a view is drawn.
+ * Load after core.js and words.js; fix.js is used once a view is drawn.
  */
 (function () {
   'use strict';
@@ -24,7 +24,6 @@
   var KIND_ICONS = { movie: ['i-film', 'orange'], tv: ['i-tv', 'blue'], anime: ['i-star', 'purple'] };
   var TONES = { ok: ['ok', 'Working'], care: ['warn', 'Needs a look'], bad: ['err', 'Not working'], off: ['off', 'Off'] };
   var SHOWN_INDEXERS = 6;
-  var SHOWN_HELD = 3;
   var FOLLOW_MS = 5000;
 
   var view = null;
@@ -33,7 +32,6 @@
   var said = null; // {key, text}: why a press on the lead failed
   var checked = null; // the read a check of everything answered with
   var allIndexers = false;
-  var allHeld = false;
   var typed = null; // {key, value}: typed into the early card's field, until that field is drawn again
   var heldWidth = 0; // the window's width as the card's height was held
 
@@ -161,8 +159,7 @@
     if (!list.length) return '';
     return '<ul class="dlg-also">' + list.map(function (p) {
       var words = W.problem(p, data);
-      var away = p.code === 'not_moved_over';
-      var to = away ? ' data-act="put-away"' : words.to ? ' data-you-go="' + esc(words.to) + '"' : '';
+      var to = words.to ? ' data-you-go="' + esc(words.to) + '"' : '';
       var tag = to ? 'button' : 'div';
       return '<li><' + tag + (to ? ' type="button"' : '') + ' class="dlg-also__b"' + to + '>' +
         '<span class="conn-dot ' + TONES[words.tone][0] + '" aria-hidden="true"></span><span class="dlg-also__t">' + esc(words.title) +
@@ -172,12 +169,7 @@
   }
 
   function ready(data, waits) {
-    var last = data.last_run;
-    // When a download last went the whole way: one of the library's, or a real download tried here.
-    var through = [data.proven_at, last && last.ok && last.at].filter(Boolean)
-      .sort(function (a, b) { return new Date(b) - new Date(a); })[0];
-    var failed = !!last && !last.ok && !(through && new Date(through) > new Date(last.at));
-    var proven = through && !failed ? 'A real download last went through on ' + W.dayOf(through) + '.' : '';
+    var proven = data.proven_at ? 'A real download last went through on ' + W.dayOf(data.proven_at) + '.' : '';
     var unheard = waits.filter(function (p) { return p.code !== 'nzbget_second' && (p.at === 'find' || p.at === 'get'); });
     var text = [];
     if (checked === data) {
@@ -189,18 +181,16 @@
       var looked = data.indexers.map(function (i) { return i.read_at || i.searched_at; }).filter(Boolean)
         .sort(function (a, b) { return new Date(b) - new Date(a); })[0];
       text.push(looked ? 'Last looked for new releases ' + W.ago(looked, data.now) + '.' : 'Nothing has been looked for yet.');
-    } else if (!last) {
+    } else {
       var asked = data.indexers.every(function (i) { return i.state !== 'new'; });
-      var heard = !unheard.length && asked && data.nzbget && data.nzbget.answered_at;
-      text.push((heard ? 'Everything answers. ' : '') + 'One real download proves the whole way works.');
+      if (!unheard.length && asked && data.nzbget && data.nzbget.answered_at) text.push('Everything answers.');
     }
-    if (failed) text.push('The last real download, on ' + W.dayOf(last.at) + ', didn’t work.');
     text = text.filter(Boolean).join(' ');
     return {
       key: 'ready',
       text: text,
       head: headHtml(null, 'Ready to download', [text]),
-      acts: [['test', 'Try a real download', proven ? 'secondary' : 'primary'], ['check:all', 'Check now', 'ghost']]
+      acts: [['check:all', 'Check now', 'secondary']]
     };
   }
 
@@ -235,26 +225,18 @@
     var need = all.filter(leads);
     var waits = all.filter(function (p) { return !leads(p); });
     var card;
-    if (data.state === 'trial') {
-      card = {
-        key: 'trial',
-        head: headHtml(['care', 'Rehearsing'], 'Looking, but not downloading', ['mediaman was started in rehearsal: it searches up to 40 times a day and fetches nothing. That is changed where mediaman is installed, not here.'])
-      };
-      card.rows = rowsHtml(data, all);
-      return card;
-    }
     if (need.length) {
       card = leadCard(data, need[0]);
       if (need[0].level === 'warn') {
         // Its own "Check again" stands for "Check now": two would read as one said twice.
         var checks = card.acts.some(function (act) { return act[0] === 'check:all' || act[0] === 'check:nzbget'; });
-        card.acts = card.acts.concat([['test', 'Try a real download', 'ghost']], checks ? [] : [['check:all', 'Check now', 'ghost']]);
+        if (!checks) card.acts = card.acts.concat([['check:all', 'Check now', 'ghost']]);
       }
     } else if (busy && busy.check && busy.check.what === 'all') {
       card = {
         key: 'checking',
         head: headHtml(null, 'Checking…', ['Asking NZBGet and your indexers.']),
-        acts: [['test', 'Try a real download', 'secondary'], ['check:all', 'Check now', 'ghost']]
+        acts: [['check:all', 'Check now', 'secondary']]
       };
     } else if (data.state !== 'ready' || !Array.isArray(data.problems)) {
       card = {
@@ -347,36 +329,6 @@
     return '<h3 class="yo-group__head">' + heading + '</h3><div class="yo-group" data-group="' + id + '">' + rows + '</div>';
   }
 
-  /* "S1 · E3, E4", and "S1 · E1 to E8" for a run of them. */
-  function episodes(codes) {
-    var seasons = [];
-    var odd = codes.some(function (code) {
-      var m = /^S(\d+)E(\d+)$/.exec(code);
-      if (!m) return true;
-      var season = seasons.filter(function (s) { return s.n === Number(m[1]); })[0];
-      if (!season) seasons.push(season = { n: Number(m[1]), eps: [] });
-      season.eps.push(Number(m[2]));
-      return false;
-    });
-    if (odd) return codes.join(', ');
-    return seasons.map(function (s) {
-      var eps = s.eps.sort(function (a, b) { return a - b; });
-      var run = eps.length > 2 && eps[eps.length - 1] - eps[0] === eps.length - 1;
-      var named = eps.length > 4 ? 'E' + eps.slice(0, 2).join(', E') + ' and ' + (eps.length - 2) + ' more' : 'E' + eps.join(', E');
-      return 'S' + s.n + ' · ' + (run ? 'E' + eps[0] + ' to E' + eps[eps.length - 1] : named);
-    }).join(' and ');
-  }
-
-  function heldRow(held) {
-    var tint = Array.prototype.reduce.call(held.title, function (sum, c) { return sum + c.charCodeAt(0); }, 0) % 6;
-    var film = held.kind === 'movie';
-    var what = film ? 'Film' : episodes(held.episodes || []);
-    return '<a class="yo-row dlg-row dlg-held" href="/downloads"><span class="dlg-poster" data-noart data-tint="' + tint + '"' +
-      (film ? '' : ' data-tv') + ' aria-hidden="true"></span><span class="yo-row__label"><span class="dlg-row__n">' + esc(held.title) + '</span>' +
-      (what ? '<span class="yo-row__sub">' + esc(what) + '</span>' : '') + '<span class="yo-row__sub">' + esc(held.reason) + '</span></span>' +
-      ico('i-chevron-right', 'yo-row__chev') + '</a>';
-  }
-
   function indexerRows(data) {
     var rank = { bad: 0, care: 1, ok: 2, off: 3 };
     var list = data.indexers.map(function (i) { return { row: i, line: W.indexerLine(i, data) }; });
@@ -394,15 +346,11 @@
   }
 
   function groupsHtml(data) {
-    var held = data.held || [];
-    var shown = allHeld ? held : held.slice(0, SHOWN_HELD);
     var client = data.nzbget;
     var glyph = '<span class="yo-row__ico glyph gy-nzbget" aria-hidden="true"><svg class="logo" focusable="false"><use href="#logo-nzbget"/></svg></span>';
     var order = ['movie', 'tv', 'anime'];
     var libraries = (data.libraries || []).slice().sort(function (a, b) { return order.indexOf(a.kind) - order.indexOf(b.kind); });
-    return (held.length ? group('Waiting for a fix', 'held', shown.map(heldRow).join('') +
-      (shown.length < held.length ? moreRow('more-held', held.length) : '')) : '') +
-      group('Found on', 'find', indexerRows(data)) +
+    return group('Found on', 'find', indexerRows(data)) +
       group('Downloaded by', 'get', client ? row(BASE + '/nzbget', glyph, 'NZBGet', W.nzbgetLine(data), !client.enabled)
         : addRow(BASE + '/nzbget', 'Connect NZBGet')) +
       group('Filed into', 'file', libraries.map(function (library) {
@@ -456,7 +404,7 @@
     if (sure.length === all.length) return earlyCard(known);
     var stands = sure.some(function (p) { return p.level !== 'wait'; });
     var shown = earlyCard(Object.assign({}, known, {
-      problems: sure, state: stands || known.state === 'trial' ? known.state : 'ready'
+      problems: sure, state: stands ? known.state : 'ready'
     }));
     // The card the old fault makes lies unseen in the same place, so that either answer has its room.
     return '<div class="dlg-stack"><div>' + shown + '</div><div class="dlg-stack__room" aria-hidden="true" inert>' +
@@ -481,8 +429,7 @@
 
   function paint(take) {
     if (!view || !D.data) return;
-    D.run.adopt(D.data);
-    paintCard(D.run.card() || cardOf(D.data), take);
+    paintCard(cardOf(D.data), take);
     set(part('groups'), groupsHtml(D.data));
   }
 
@@ -640,16 +587,6 @@
       });
   }
 
-  function putAway() {
-    var p = problems(D.data).filter(function (q) { return q.code === 'not_moved_over'; })[0];
-    if (!p) return;
-    window.UIFeedback.confirm({ title: 'Not everything came over', body: p.text, confirmLabel: 'Put it away' }).then(function (yes) {
-      if (!yes) return;
-      D.act(function () { return MM.api.post(API + '/put-away', { code: p.code }); }, words('Put it away?'))
-        .then(function () { paint(true); }, failed);
-    });
-  }
-
   function showAll(id) {
     var el = view.body.querySelector('[data-group="' + id + '"]');
     var from = el.offsetHeight;
@@ -668,16 +605,8 @@
     var verb = colon < 0 ? all : all.slice(0, colon);
     var arg = colon < 0 ? '' : all.slice(colon + 1);
     if (verb === 'more-idx') { allIndexers = true; showAll('find'); return; }
-    if (verb === 'more-held') { allHeld = true; showAll('held'); return; }
     if (busy) return;
-    if (verb === 'test') {
-      D.run.open(D.data);
-      var input = view.body.querySelector('#dlg-try-title');
-      if (input) { input.focus({ preventScroll: true }); if (input.select) input.select(); }
-    } else if (verb === 'test-close') {
-      D.run.close();
-      paint(true);
-    } else if (verb === 'check') {
+    if (verb === 'check') {
       check(arg, el);
     } else if (verb === 'switch-nzb') {
       working(all, 'Switching on…', null, function (confirm) {
@@ -697,8 +626,6 @@
       renew(Number(arg));
     } else if (verb === 'date') {
       D.open(BASE + '/indexer-' + Number(arg), { focus: 'expires_on' });
-    } else if (verb === 'put-away') {
-      putAway();
     }
   }
 
@@ -713,7 +640,6 @@
       var early = waited && v.body.querySelector('.dlg-fix');
       var on = early && early.contains(document.activeElement) ? document.activeElement : null;
       view = v;
-      D.run.changed = function () { paint(); };
       v.body.innerHTML = shell(v);
       // Groups already on show do not fade in again.
       if (waited) (D.known ? ['now'] : ['now', 'groups']).forEach(function (name) { part(name).classList.add('fade-in'); });
@@ -757,10 +683,6 @@
     var d = e.detail || {};
     if (d.group !== 'settings') return;
     if (d.view === BASE) release();
-    D.run.show(d.view === BASE, d.view !== BASE && d.view.indexOf(BASE + '/') !== 0);
-  });
-  document.addEventListener('mm:you-hidden', function (e) {
-    if (e.detail && e.detail.group === 'settings') D.run.show(false, true);
   });
 
   /* What mediaman sets in NZBGet, or could not yet, goes on by itself: it is read again meanwhile. */

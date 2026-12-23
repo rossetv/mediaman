@@ -54,6 +54,7 @@ const window = {
     json: () => (answer.body === null ? Promise.reject(new SyntaxError('html')) : Promise.resolve(answer.body)),
   })),
 };
+require('./fake_reach')(window);
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), Object.assign(window, { window, console }));
 if (c.unsaved) window.MM.api.hasUnsavedChanges = () => true;
 // The page's own guard, as Watch's pane adds one while edits are held.

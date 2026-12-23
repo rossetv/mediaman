@@ -15,8 +15,7 @@ const RULES = { kind: 'tv', min_quality: 'HDTV-720p', cutoff_quality: 'WEBDL-108
 const rules = (id, more) => ({ id, name: 'Rules ' + id, ...RULES, ...more });
 const entry = (id, profile_id) => ({ plex_library_id: id, kind: 'tv', profile_id, root_folder_id: 1,
   series_type_default: 'standard', monitor_new: 'all', takes_requests: id === '1' });
-const answer = (more) => ({ ok: true, trial: false, profiles: [rules(7)], libraries: [entry('1', 7)], roots: [],
-  doubts: { episodes: 0 }, ...more });
+const answer = (more) => ({ ok: true, trial: false, profiles: [rules(7)], libraries: [entry('1', 7)], roots: [], ...more });
 
 const READ = 'GET /api/engine/quality-files';
 const SAVE = 'POST /api/engine/quality-files';
@@ -69,8 +68,10 @@ async function page(answers = {}) {
     },
   };
   ctx.window = ctx;
+  ctx.AbortController = AbortController;
   ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'core', 'api.js'), 'utf8'), ctx);
   ctx.MM.reauth = { run: (fn) => fn() };
   ctx.MM.you = { go() {}, up() {}, retitle() {} };

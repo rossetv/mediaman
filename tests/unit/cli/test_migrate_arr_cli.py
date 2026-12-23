@@ -792,7 +792,7 @@ def test_undo_rekey_turns_the_rows_back_to_arr_ids(data_dir, monkeypatch, capsys
     conn.execute("INSERT INTO engine_meta (key, value) VALUES ('arr_rekeyed_at', 'x')")
     conn.commit()
     conn.close()
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     _env(monkeypatch, data_dir, "--undo-rekey", "--apply")
 
     migrate_arr.migrate_arr_cli()

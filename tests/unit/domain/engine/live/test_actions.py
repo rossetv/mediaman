@@ -1,4 +1,4 @@
-"""The engine's write side over real tables: what each call changes, and that none runs in shadow."""
+"""The engine's write side over real tables: what each call changes, and that none runs while off."""
 
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ class Refresher:
 
 
 class Pressed(list):
-    def __call__(self, unit):
+    def __call__(self, unit, first=frozenset()):
         self.append(unit)
 
 
@@ -193,10 +193,10 @@ def _state(conn, grab_id):
     return state.get_grab(conn, grab_id)["state"]
 
 
-# --- shadow -------------------------------------------------------------------------
+# --- off ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["shadow", "off"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_no_write_runs_unless_the_engine_is_on_and_each_leaves_the_tables_alone(
     conn, film, press, mode
 ):
@@ -1169,9 +1169,9 @@ def test_a_stop_holds_for_a_film_whose_file_is_another_films(conn, film, press):
     assert len(planner.wanted_lists(conn, NOW).missing) == 1
 
 
-def test_no_copy_of_a_file_that_may_be_another_films_is_looked_for_until_a_person_says(conn, film):
+def test_no_better_copy_is_looked_for_of_a_file_a_person_keeps(conn, film):
     _upgradable(conn, film)
-    conn.execute("UPDATE engine_movie_files SET other_show_state = 'taken'")
+    conn.execute("UPDATE engine_movie_files SET other_show_state = 'kept'")
     conn.commit()
     assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
 

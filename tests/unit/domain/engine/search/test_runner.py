@@ -15,8 +15,15 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.api import EngineUnavailable, RejectionKind, ReleaseGone, TitleKey
+from mediaman.domain.engine.api import (
+    EngineUnavailable,
+    EpisodeRef,
+    RejectionKind,
+    ReleaseGone,
+    TitleKey,
+)
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
@@ -32,7 +39,7 @@ from mediaman.domain.engine.indexers.newznab import (
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store, wanted
-from mediaman.domain.engine.live import unwritten
+from mediaman.domain.engine.live import actions, unwritten
 from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.runner import SearchRunner
@@ -475,6 +482,46 @@ def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world, monkeypatch
     assert [c.name for c, _, _ in grabber.calls] == [E01]
 
 
+def test_the_episode_pressed_is_sent_first_even_after_the_season_is_pressed_again(
+    world, monkeypatch
+):
+    # No worker starts the press beside what is run here.
+    monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(E01, E02)), grabber, **FAST)
+    season = Unit("tv", world.series, 1)
+
+    job = runner.press(season, first=frozenset({EpisodeRef(1, 2)}))
+    runner.press(season)
+    assert runner.run_job(job) == "grabbed"
+
+    assert [c.name for c, _, _ in grabber.calls] == [E02, E01]
+
+
+def test_episodes_asked_for_are_each_sent_ahead_of_the_rest_of_their_own_season(world, monkeypatch):
+    monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
+    aired = (NOW - timedelta(days=3)).isoformat()
+    for n in (1, 2):
+        store.add_episode(world.conn, world.series, 2, n, air_date_utc=aired)
+    names = [f"Example.Show.S0{s}E0{n}.720p.HDTV.x264-GRP" for s in (1, 2) for n in (1, 2)]
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(*names)), grabber, **FAST)
+    jobs: list[int] = []
+
+    actions.set_episodes_wanted(
+        world.conn, "on", TitleKey("tv", 901),
+        frozenset({EpisodeRef(1, 2), EpisodeRef(2, 2)}), True,
+        now=NOW, press=lambda unit, **kw: jobs.append(runner.press(unit, **kw)),
+        client=None, mapper=PathMapper([]),
+    )  # fmt: skip
+    # The rest of each season is wanted too, so that each search finds both releases.
+    wanted.set_episodes_wanted(world.conn, world.series, [(1, 1), (2, 1)], True)
+    for job in jobs:
+        assert runner.run_job(job) == "grabbed"
+
+    assert [c.name for c, _, _ in grabber.calls] == [names[1], names[0], names[3], names[2]]
+
+
 def test_a_press_out_of_time_searches_for_the_rest_at_once_as_the_persons(world):
     now = [NOW]
 
@@ -693,39 +740,6 @@ def test_every_release_seen_is_kept_for_six_hours_with_its_rejections_and_withou
     assert not any(KEY in str(tuple(r)) for r in rows.values())
 
 
-def test_in_shadow_mode_the_search_decides_and_grabs_nothing(world, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    grabber = _Grabber()
-    runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
-    world.queue()
-
-    assert runner.run_next() == "shadow"
-    assert grabber.calls == []
-
-
-def test_in_shadow_mode_the_pick_is_kept_once_however_often_it_is_decided(world, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    old = (NOW - timedelta(days=31)).isoformat()
-    world.conn.execute(
-        "INSERT INTO engine_shadow_decisions (kind, title_id, title, release_title, guid,"
-        " indexer_id, quality, size_bytes, reason, origin, first_decided_at, decided_at)"
-        " VALUES ('movie', 9, 'Old', 'Old.Film', 'g', 1, 'DVD', 1, 'r', 'rss', ?, ?)",
-        (old, old),
-    )
-    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
-    for _ in range(2):
-        world.queue()
-        assert runner.run_next() == "shadow"
-
-    rows = world.conn.execute("SELECT * FROM engine_shadow_decisions").fetchall()
-    assert len(rows) == 1
-    (row,) = rows
-    assert (row["release_title"], row["tvdb_id"], row["season_number"]) == (PACK, 4242, 1)
-    assert json.loads(row["episodes"])[0] == [1, 1]
-    assert (row["quality"], row["release_group"], row["origin"]) == ("WEBDL-1080p", "GRP", "search")
-    assert row["reason"]
-
-
 def test_a_search_nobody_pressed_for_leaves_a_fifth_of_the_daily_queries_for_presses(world):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)
@@ -888,10 +902,10 @@ def test_a_retry_does_not_take_a_pack_that_also_covers_a_season_that_gave_up(wor
     grabber = _Grabber()
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
     unit = Unit("tv", world.series, 1)
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    # A first search, so that there is something found for the retry to go by.
     world.queue()
-    assert runner.run_next() == "shadow"
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    assert runner.run_next() == "grabbed"
+    grabber.calls.clear()
     for _ in range(state.FAILURE_CAP):
         state.record_failure(world.conn, "tv", world.series, ISO, season_number=2)
 
@@ -1351,7 +1365,8 @@ def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(wo
 
     get_db().set_trace_callback(None)
     read = [s for s in statements if s.startswith("SELECT release_title") and "blocklist" in s]
-    assert len(read) == 1
+    # Those that were unplayable, and those a person refused.
+    assert len(read) == len(set(read)) == 2
 
 
 BETTER_E01 = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -1721,16 +1736,6 @@ def test_a_search_waits_unused_until_there_is_an_indexer_and_a_download_client(w
         world.conn.execute(f"UPDATE {table} SET enabled = 1")
     world.conn.commit()
     assert restarted.run_next() == "grabbed"
-
-
-def test_a_trial_run_searches_with_no_download_client(world, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    world.conn.execute("DELETE FROM engine_download_clients")
-    world.conn.commit()
-    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
-    world.queue()
-
-    assert runner.run_next() == "shadow"
 
 
 @pytest.mark.parametrize(

@@ -15,7 +15,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import adopt_plex, config_store, current, state
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
-from mediaman.domain.engine.migrate import service
+from mediaman.domain.engine.migrate import adopt_titles, service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
 from mediaman.platform.rate_limit import RateLimiter
@@ -1866,3 +1866,29 @@ def test_episodes_an_import_left_out_are_looked_for_again_once_no_import_can_fol
         assert client.post("/api/setup/finish", json={}).status_code == 200
 
     assert not_wanted() == 0
+
+
+def test_a_good_import_is_not_shown_as_failed_when_looking_again_fails(
+    client_for, conn, monkeypatch, tmp_path
+):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    _fake_readers(monkeypatch, sonarr=FakeSonarr(folder, 1))
+    client = client_for()
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
+    _until(_job(job_id), "ready")
+    apply = service.apply
+
+    def apply_as_setup_finishes(own, *args, **kwargs):
+        with write_transaction(own):
+            _finish_setup(own)
+        return apply(own, *args, **kwargs)
+
+    def unable(_conn):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(service, "apply", apply_as_setup_finishes)
+    monkeypatch.setattr(adopt_titles, "want_left_out", unable)
+    client.post(f"/api/setup/import/{job_id}/apply")
+
+    assert _until(_job(job_id), "done", "failed").state == "done"

@@ -91,8 +91,8 @@ def _grab(engine: FakeEngine, release: Release) -> str:
     return engine.grab(release)
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow"])
-def test_off_and_shadow_show_no_state_and_never_ask_the_engine(monkeypatch, mode):
+@pytest.mark.parametrize("mode", ["off"])
+def test_off_shows_no_state_and_never_asks_the_engine(monkeypatch, mode):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     monkeypatch.setattr(current, "_published", [_Boom()])
     view = catalog.download_view()
@@ -324,7 +324,6 @@ def test_a_card_of_a_file_plex_has_yet_to_list_is_not_left_to_read_ready(fake, c
     assert said == {
         "text": "Plex isn’t set up",
         "icon": "i-circle-exclamation",
-        "stuck": False,
         "arriving": True,
     }
 
@@ -338,7 +337,7 @@ def test_no_disk_is_looked_at_for_a_card_plex_can_play(fake, conn, monkeypatch):
     assert catalog.download_view().says("movie", FILM.tmdb_id, listed=True) is None
 
 
-def test_a_card_of_a_film_plex_takes_for_another_wants_an_admin(fake, conn):
+def test_a_card_of_a_film_plex_takes_for_another_says_so(fake, conn):
     stamp = NOW.isoformat()
     root = store.add_root_folder(conn, "movie", "/films", stamp)
     film = store.add_movie(
@@ -361,7 +360,7 @@ def test_a_card_of_a_film_plex_takes_for_another_wants_an_admin(fake, conn):
 
     said = catalog.download_view().says("movie", FILM.tmdb_id)
 
-    assert said is not None and said["stuck"]
+    assert said is not None
     assert said["text"] == "Filed as another film"
 
 

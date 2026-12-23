@@ -23,7 +23,6 @@ NZBGet sees another path? Give both under Settings → Quality & Files → Finis
 
 1. **Settings → Downloading**: connect NZBGet and add each indexer by URL and API key. With an expiry date, admins get an email 30, 14 and 7 days before.
 2. **Settings → Quality & Files**: for each library, choose the folder for new titles, the lowest and highest quality, and where upgrades stop. Nothing downloads for a library until you do.
-3. Press **Try a real download** to prove the whole way.
 
 ![The Downloads panel: Marrow at 40 percent, Tallow Hill at 72 percent, and Windward up next.](images/downloads.webp)
 
@@ -50,4 +49,4 @@ docker compose exec -e MEDIAMAN_IMPORT_KEY -e MEDIAMAN_IMPORT_KEY_2 mediaman \
 
 This only reports; add `--apply` to do it. If the apps see a folder elsewhere, add `--root-map /tv=/media/tv` for each.
 
-To look around before anything downloads, start with `MEDIAMAN_ENGINE: shadow`. Run the command with `--refresh` just before you switch to `on`.
+To look around before anything downloads, start with `MEDIAMAN_ENGINE: off`. Run the command with `--refresh` just before you switch to `on`.

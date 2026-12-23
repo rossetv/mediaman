@@ -205,14 +205,6 @@ def test_watch_s_hero_keeps_its_words_clear_of_the_bar_whatever_its_padding() ->
     assert seen >= 5
 
 
-def test_history_panes_tools_blur_the_list_under_them_and_draw_no_glass_up_behind_the_bar() -> None:
-    css = _outside(_css(CSS / "_history.css"))
-
-    # Once the list passes under them, the tools blur it, so its words never show through theirs.
-    assert "backdrop-filter: blur(" in _of(".hx-tools.is-stuck", css)
-    assert not _of(".hx-tools::after", css)
-
-
 def test_all_titles_head_comes_to_rest_under_the_bar_at_every_width() -> None:
     grid = _css(CSS / "_watch_grid.css")
     for pre, body in _contexts(grid):

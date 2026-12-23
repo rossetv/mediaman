@@ -17,6 +17,7 @@ import contextlib
 import logging
 import re
 import sqlite3
+import sys
 import threading
 import time
 from collections import Counter
@@ -70,7 +71,9 @@ from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_query import (
     FORGIVEN,
     TitleSearch,
+    guesses_from,
     loosened,
+    misspelt,
     title_distance,
 )
 from mediaman.web.repository.search import fetch_ratings_cache, upsert_ratings_cache
@@ -197,11 +200,16 @@ def _tmdb_client(request: Request, conn: sqlite3.Connection) -> TmdbClient | Non
 
 @router.get("/api/watch/search/tmdb")
 def api_watch_search_tmdb(
-    request: Request, q: str = "", username: str = Depends(get_current_user)
+    request: Request,
+    q: str = "",
+    guess: bool = False,
+    every_held: bool = False,
+    username: str = Depends(get_current_user),
 ) -> JSONResponse:
     """TMDB titles matching *q* that the library does not hold, and the people it names.
     ``held`` is the library titles among TMDB's that the library's own search does not find,
-    as that search answers them."""
+    as that search answers them; with *every_held*, all of them. With *guess*, asked once *q*
+    has found nothing, only ``guesses``: the names of titles it may be a misspelling of."""
     term = q.strip()
     conn = get_db()
     client = _tmdb_client(request, conn)
@@ -209,6 +217,9 @@ def api_watch_search_tmdb(
         return respond_ok({"tmdb_configured": False, "items": [], "held": [], "people": []})
     if not term:
         return respond_ok({"tmdb_configured": True, "items": [], "held": [], "people": []})
+    if guess:
+        allow = lambda: _QUERY_LIMITER.check(username)  # noqa: E731
+        return respond_ok({"guesses": _guesses(conn, client, term, allow)})
     try:
         # Only a search TMDB is asked for counts against the limit; a cached one is free.
         found = _search_forgiving(client, term, lambda: _QUERY_LIMITER.check(username))
@@ -223,13 +234,15 @@ def api_watch_search_tmdb(
     cards = [card for item in found if (card := catalog.tmdb_card(item, index, view)) is not None]
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     refs = dict.fromkeys(cast(str, c["library_ref"]) for c in cards if c["in_library"])
-    search = TitleSearch(conn, term)
-    held = [
-        title
-        for ref in refs
-        if (title := _library_title(conn, libraries, ref)) is not None
-        and search.distance(title.title) is None
-    ]
+    held = [title for ref in refs if (title := _library_title(conn, libraries, ref)) is not None]
+    if not every_held:
+        # The library's search always has a title holding the words; only others need it run.
+        search = TitleSearch(conn, term)
+        held = [t for t in held if search.distance(t.title) is None]
+        if held:
+            own = lib.search_library(conn, libraries, term, sys.maxsize)[0]
+            searched = {(type(t), t.key) for t in own}
+            held = [t for t in held if (type(t), t.key) not in searched]
     return respond_ok(
         {
             "tmdb_configured": True,
@@ -268,6 +281,39 @@ def _search_forgiving(
         return found
     seen = {(r.get("media_type"), r.get("id")) for r in found}
     return found + [r for r in more if (r.get("media_type"), r.get("id")) not in seen]
+
+
+# The most names a guess offers.
+_GUESSES = 3
+
+
+def _guesses(
+    conn: sqlite3.Connection, client: TmdbClient, term: str, allow_fetch: Callable[[], bool]
+) -> list[str]:
+    """The names *term* may be a misspelling of, best known first: among the titles held here, and
+    only where none is, among what TMDB finds for parts of it."""
+
+    def like(names: Iterable[str]) -> list[str]:
+        found = {name.casefold(): name for name in names if misspelt(term, name)}
+        return list(found.values())[:_GUESSES]
+
+    libraries = lib.scanned_library_ids(conn)
+    owned = [m.title for m in lib.library_movies(conn, libraries)]
+    owned += [s.title for s in lib.library_shows(conn, libraries)]
+    listed = [_named(item) for shelf in catalog.held_shelves() for item in shelf]
+    found = like([*owned, *listed])
+    try:
+        for part in guesses_from(term):
+            if found:
+                break
+            found = like(
+                _named(item)
+                for item in catalog.search(client, part, allow_fetch=allow_fetch)
+                if item.get("media_type") in ("movie", "tv")
+            )
+    except (disk_cache.Refused, catalog.TmdbUnavailable):
+        pass
+    return found
 
 
 def _library_title(

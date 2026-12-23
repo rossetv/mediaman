@@ -229,21 +229,23 @@ def test_a_move_that_brought_nothing_says_so_and_why_before_and_after():
     assert f"5 films or series can’t {why}" in seen["ahead"]
     assert seen["title"] == "Nothing came over"
     assert f"5 films or series couldn’t {why}" in seen["after"]
-    assert "switch the other" not in seen["after"]
+    assert "switch off" not in seen["after"]
 
 
-def test_a_move_that_left_some_behind_does_not_advise_switching_the_other_app_off():
+def test_a_move_that_left_some_behind_does_not_advise_switching_the_app_off():
     seen = _out()["whatStayed"]["some"]
     assert "2 films or series can’t be brought in" in seen["ahead"]
     assert seen["title"] == "Brought in"
     assert "2 films or series couldn’t be brought in" in seen["after"]
-    assert "switch the other" not in seen["after"]
+    assert "switch off" not in seen["after"]
 
 
-def test_a_move_that_brought_everything_says_the_other_app_can_go():
+def test_a_move_that_brought_everything_says_the_app_it_came_from_can_go():
     seen = _out()["whatStayed"]["all"]
     assert "brought in:" not in seen["ahead"] + seen["after"]
-    assert "You can switch the other" in seen["after"]
+    assert (
+        "Your series are in mediaman. You can switch off the app they came from." in seen["after"]
+    )
 
 
 def test_the_password_box_for_a_press_that_saves_nothing_does_not_offer_to_save():
@@ -283,6 +285,43 @@ def test_with_nothing_read_no_reading_and_no_new_episodes_are_claimed():
     words = _out()["oneOfEach"]["words"]
     assert "has read your Plex library" not in words
     assert "New episodes" not in words
+
+
+def test_a_reading_that_took_everything_in_says_it_is_not_fetched_again():
+    assert (
+        "mediaman knows your 28 films and 2 shows. Nothing you have is fetched again."
+        " New episodes come by themselves."
+    ) in _out()["plexRead"]["all"]
+
+
+def test_a_reading_that_left_titles_out_says_how_many_and_why_and_claims_only_the_rest():
+    words = _out()["plexRead"]["some"]
+    assert "10 films or series couldn’t be taken in: mediaman couldn’t match them in TMDB." in words
+    assert "Nothing it took in is fetched again." in words
+    assert "Nothing you have" not in words and "New episodes" not in words
+
+
+def test_a_reading_that_could_take_nothing_in_does_not_say_plex_holds_nothing():
+    words = _out()["plexRead"]["everything"]
+    assert "10 films or series couldn’t be taken in" in words
+    assert "found no films" not in words and "What to check" not in words
+    assert "fetched" not in words
+
+
+def test_a_library_left_out_is_not_counted_as_a_film_or_series():
+    words = _out()["plexRead"]["library"]
+    assert (
+        "1 film or series couldn’t be taken in: mediaman couldn’t find or use its files." in words
+    )
+    assert "1 Plex library couldn’t be taken in" in words
+
+
+@pytest.mark.parametrize("name", ["owed", "noneRead"])
+def test_a_reading_that_could_not_read_everything_yet_says_so(name):
+    words = _out()["plexRead"][name]
+    assert "Not everything could be read yet." in words
+    assert "Nothing you have" not in words and "New episodes" not in words
+    assert "has read your Plex library" not in words and "found no films" not in words
 
 
 def test_a_library_still_owed_is_not_said_to_be_wholly_unread():
@@ -336,8 +375,23 @@ def test_a_library_switched_on_since_the_last_reading_is_offered_to_be_read():
 def test_a_move_that_brought_everything_goes_on_to_the_next_part_by_itself():
     seen = _out()["moveEnded"]["clean"]
     assert seen["done"] and seen["done"][0][0] == "library"
-    assert "switch the other apps off" in seen["done"][0][1]
-    assert "2 titles are still wanted" in seen["done"][0][1]
+    note = seen["done"][0][1]
+    assert note.startswith("Your films and series are in mediaman")
+    assert "You can switch off the apps they came from." in note
+    assert "2 titles are still wanted" in note
+
+
+def test_a_move_speaks_only_of_what_it_brought_not_of_what_an_earlier_one_did():
+    seen = _out()["moveEnded"]["filmsAfterSeries"]
+    assert seen["done"][0][1] == (
+        "Your films are in mediaman. You can switch off the app they came from."
+    )
+
+
+def test_a_move_that_found_nothing_to_bring_stays_and_advises_nothing():
+    seen = _out()["moveEnded"]["nothingThere"]
+    assert (seen["done"], seen["stage"]) == ([], "moved")
+    assert "nothing to bring in" in seen["words"] and "switch off" not in seen["words"]
 
 
 @pytest.mark.parametrize("name", ["leftBehind", "partly"])

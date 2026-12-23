@@ -33,6 +33,7 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
+from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 from mediaman.domain.engine.fake import FakeEngine
@@ -572,6 +573,19 @@ def test_the_release_the_file_came_from_is_not_grabbed_again_under_another_spell
     assert fake.title_for("movie", tmdb_id=603).overrides.dolby_vision_allowed is not False
 
 
+def test_the_release_of_a_file_a_person_asked_another_copy_for_is_refused_for_the_title(
+    monkeypatch, conn, plex
+):
+    """Else a press on the second copy brings the first one again."""
+    fake = plain_film_engine()
+    [there] = fake.files_of(FILM)
+    pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
+    run(conn, follow=False)
+    title = fake.ids_of(FILM).title
+    refused = engine_state.refused(conn, "movie", title)
+    assert there.release_name and refused == {name_key(there.release_name)}
+
+
 def _failed_then(fake: FakeEngine, then: Release):
     """Fail the swap's download, the engine fetching *then* in its place as a replacement."""
 
@@ -910,31 +924,6 @@ def test_a_press_waits_behind_a_swap_of_the_same_film_that_is_tried_again_daily(
     assert swap.shown(conn, swap.load(conn, "402")).rating_key == "401"
 
 
-def test_a_film_is_replaced_twice_and_no_more_and_looks_that_find_nothing_do_not_count(
-    monkeypatch, conn, plex
-):
-    fake = plain_film_engine()
-    pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
-    assert run(conn).step == "waiting"
-    monkeypatch.setattr(swap, "_sleep", finish(fake))
-    for name in ("Film.2020.2160p.WEB-A", "Film.2020.2160p.WEB-B"):
-        fake.offer(release(FILM, name))
-        press(conn, arr_id=fake.ids_of(FILM).title, dolby_vision=False)
-        assert run(conn).step == "done"
-
-    pressed, started = press(conn, arr_id=fake.ids_of(FILM).title)
-
-    assert pressed.step == "limit" and not started
-    assert pressed.reason and "twice" in pressed.reason
-
-
-def _replaced_twice_long_ago(conn):
-    conn.execute(
-        "UPDATE title_swaps SET step = 'done', done_count = 2, updated_at = '2000-01-01'"
-        " WHERE rating_key = '402'"
-    )
-
-
 def _replaced_since_the_press(conn):
     conn.execute(
         "UPDATE title_swaps SET step = 'done', done_count = 1, updated_at = '2999-01-01'"
@@ -942,34 +931,17 @@ def _replaced_since_the_press(conn):
     )
 
 
-def test_a_swap_whose_film_reached_the_limit_since_its_press_looks_for_nothing(
-    monkeypatch, conn, plex
-):
-    fake = film_engine()
-    pressed_film(monkeypatch, conn, plex, fake)
-    press(conn, "402", arr_id=fake.ids_of(FILM).title)
-    _replaced_twice_long_ago(conn)
-
-    assert run(conn).step == "limit"
-    assert coming(fake) == []
-
-
-@pytest.mark.parametrize(
-    ("stopped", "step"),
-    [(_replaced_twice_long_ago, "limit"), (_replaced_since_the_press, "done")],
-    ids=["limit", "replaced"],
-)
 def test_a_swap_stopped_by_another_of_its_film_takes_its_copy_off_the_queue(
-    monkeypatch, conn, plex, stopped, step
+    monkeypatch, conn, plex
 ):
     fake = film_engine()
     old = file_of(fake, FILM)
     pressed_film(monkeypatch, conn, plex, fake)
     press(conn, "402", arr_id=fake.ids_of(FILM).title)
     assert run(conn, follow=False).step == "downloading"
-    stopped(conn)
+    _replaced_since_the_press(conn)
 
-    assert run(conn).step == step
+    assert run(conn).step == "done"
     assert coming(fake) == [] and file_of(fake, FILM) == old
 
 

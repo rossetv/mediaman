@@ -235,8 +235,8 @@ def _note_got(conn: sqlite3.Connection, now: str) -> None:
 
 
 def _give_back(conn: sqlite3.Connection, down: str | None, dead: Sequence[int], now: str) -> None:
-    """Take the releases of the grabs *dead* off the blocklist, no longer count the failures
-    that were counted, and have what they were for searched for again."""
+    """Take the releases of the grabs *dead* off the blocklist and have what they were for
+    searched for again."""
     units: set[tuple[str, int, int]] = set()
     with state.own_transaction(conn):
         for grab in _failed(conn, dead):
@@ -246,15 +246,7 @@ def _give_back(conn: sqlite3.Connection, down: str | None, dead: Sequence[int], 
                 " AND created_at = ? AND reason = ?",
                 (*_title(grab), grab["state_since"], grab["last_error"]),
             )
-            grab_units = state.grab_units(conn, grab["id"])
-            units.update(grab_units)
-            if not grab["our_fault"] and grab["origin"] != "upgrade":
-                conn.executemany(
-                    "UPDATE engine_wanted_attempts SET failures = MAX(failures - 1, 0),"
-                    " gave_up_at = CASE WHEN failures > ? THEN gave_up_at END"
-                    " WHERE kind = ? AND title_id = ? AND season_number = ?",
-                    [(state.FAILURE_CAP, *unit) for unit in grab_units],
-                )
+            units.update(state.grab_units(conn, grab["id"]))
             conn.execute(
                 "UPDATE engine_grabs SET our_fault = 1, last_error = ? WHERE id = ?",
                 (SET_ASIDE, grab["id"]),

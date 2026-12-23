@@ -45,17 +45,18 @@ def record(
     started: bool = False,
     seasons: frozenset[int] | None = None,
     asked_for: frozenset[int] | None = None,
+    copy_of: frozenset[int] = frozenset(),
 ) -> None:
     """Note that *username* asked for the title ("movie" or "tv"); a second ask while the first
     is open adds what it asked for and started. *started* says this ask is what made something
     wanted: of a show the *seasons*, else the whole title. *asked_for* is the seasons of a show
     they asked to have, wanted already or not: None for the whole of it, none for an ask of no
-    season, such as for another copy. A note that cannot be written is logged and let go: the
+    season, such as for another copy, whose own season is *copy_of*. A note that cannot be written is logged and let go: the
     ask it follows has been made."""
     claim = seasons if started else frozenset()
     asked_for = _WHOLE if asked_for is None else asked_for
     try:
-        _record(conn, username, media_type, tmdb_id, now, claim, asked_for)
+        _record(conn, username, media_type, tmdb_id, now, claim, asked_for, copy_of)
     except sqlite3.Error:
         logger.warning("Failed to note a download request as %s's", username, exc_info=True)
 
@@ -71,6 +72,7 @@ def record_ask(
     started: bool = False,
     seasons: frozenset[int] | None = None,
     asked_for: frozenset[int] | None = None,
+    copy_of: frozenset[int] = frozenset(),
 ) -> None:
     """As record, for an ask *username* made themselves, which is their use of mediaman; not
     for one made for them, such as a swap mediaman carries on by itself. *via* says which door
@@ -86,6 +88,7 @@ def record_ask(
         started=started,
         seasons=seasons,
         asked_for=asked_for,
+        copy_of=copy_of,
     )
     mark_active(conn, username, now)
 
@@ -138,6 +141,18 @@ def _asked_for(stored: str | None) -> frozenset[int]:
     return _WHOLE if stored is None else frozenset(json.loads(stored))
 
 
+def seasons_of(conn: sqlite3.Connection, username: str, tmdb_id: int) -> frozenset[int] | None:
+    """The seasons of the show that *username*'s open requests name; empty where none does, None
+    where one is for the whole show."""
+    rows = conn.execute(
+        "SELECT r.asked_seasons FROM user_download_requests r JOIN admin_users u ON u.id = r.user_id"
+        " WHERE u.username = ? AND r.media_type = 'tv' AND r.tmdb_id = ? AND r.done_at IS NULL",
+        (username, tmdb_id),
+    )
+    named = frozenset().union(*(_asked_for(row[0]) for row in rows))
+    return None if TO_COME in named else named
+
+
 def seasons_asked_for(
     conn: sqlite3.Connection, tmdb_id: int, announced: frozenset[int], besides: str | None
 ) -> frozenset[int]:
@@ -172,6 +187,7 @@ def _record(
     now: datetime,
     claim: _Claim,
     asked_for: frozenset[int],
+    copy_of: frozenset[int],
 ) -> None:
     with conn:
         new = conn.execute(
@@ -195,6 +211,17 @@ def _record(
                 "UPDATE user_download_requests SET asked_seasons = ? WHERE id = ?",
                 (json.dumps(sorted(every)), row[0]),
             )
+            conn.execute(
+                "INSERT INTO asks (user_id, media_type, tmdb_id, seasons, asked_at)"
+                " SELECT id, ?, ?, ?, ? FROM admin_users WHERE username = ?",
+                (
+                    media_type,
+                    tmdb_id,
+                    json.dumps(sorted(asked_for | copy_of)),
+                    now.isoformat(),
+                    username,
+                ),
+            )
 
 
 def disclaim(
@@ -204,8 +231,12 @@ def disclaim(
     seasons: frozenset[int] | None = None,
 ) -> None:
     """An admin wants the title, or these *seasons* of it, for themselves: no open request
-    stops that when it is taken back."""
+    stops that when it is taken back, and the asks a stop ended are open again."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.domain.downloads.notifications import reopen_stopped
+
     with write_transaction(conn):
+        reopen_stopped(conn, media_type, tmdb_id, seasons)
         rows = conn.execute(
             "SELECT id, started, started_seasons FROM user_download_requests"
             " WHERE media_type = ? AND tmdb_id = ? AND done_at IS NULL AND started = 1",
@@ -265,6 +296,11 @@ def forget(
         for row in conn.execute(f"SELECT started, started_seasons{theirs}", (user[0], *title)):
             claim = _join(claim, _claim(*row))
         conn.execute(f"DELETE{theirs}", (user[0], *title))
+        conn.execute(
+            "UPDATE asks SET ended_at = ? WHERE user_id = ? AND media_type = ?"
+            " AND tmdb_id = ? AND ended_at IS NULL",
+            (now.isoformat(), user[0], *title),
+        )
         asked.close_notices(conn, username, media_type, tmdb_id, tvdb_id, now)
         asked.forget_card(username, f"{media_type}-{tmdb_id}")
         conn.execute(
@@ -304,6 +340,10 @@ def withdraw(conn: sqlite3.Connection, media_type: str, tmdb_id: int, at: dateti
     conn.execute(
         "DELETE FROM user_download_requests"
         " WHERE media_type = ? AND tmdb_id = ? AND requested_at = ?",
+        (media_type, tmdb_id, at.isoformat()),
+    )
+    conn.execute(
+        "DELETE FROM asks WHERE media_type = ? AND tmdb_id = ? AND asked_at = ?",
         (media_type, tmdb_id, at.isoformat()),
     )
 

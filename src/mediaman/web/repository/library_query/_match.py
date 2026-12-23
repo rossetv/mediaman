@@ -218,6 +218,45 @@ def forgiven(typed: str, title: str) -> bool:
     )
 
 
+def misspelt(query: str, title: str) -> bool:
+    """Whether *title*, or its first words, may be what *query* was meant to be: the same letters
+    but for one typing mistake, two in a long one, wherever the spaces are. Only a guess, so it is
+    looser than a search."""
+    typed, name = _spellings(query[:MAX_SEARCH_TERM_LEN])[0], _spellings(title)[0]
+    return _nearly_starts(name, typed) or _nearly_starts(
+        without_article(name), without_article(typed)
+    )
+
+
+def _nearly_starts(name: str, typed: str) -> bool:
+    typed = typed.replace(" ", "")
+    if len(typed) < 4 or typed.isdigit():
+        return False
+    most = 2 if len(typed) >= 9 else 1
+    start = ""
+    for word in name.split():
+        start += word
+        if _near(typed, start, most):
+            return True
+    return False
+
+
+def guesses_from(query: str) -> list[str]:
+    """What to search for elsewhere where *query* finds nothing, at most three, in the hope that
+    the mistake is left out: it without its longest word, without the next longest, and the start
+    of its longest."""
+    words = _spellings(query[:MAX_SEARCH_TERM_LEN])[0].split()
+    if not words:
+        return []
+    longest = sorted(words, key=len, reverse=True)
+    rests = [[w for w in words if w != wrong] for wrong in longest[:2]]
+    parts = [" ".join(rest) for rest in rests if any(len(w) > 2 and w != "the" for w in rest)]
+    if len(longest[0]) >= 4:
+        parts.append(longest[0][: max(3, len(longest[0]) // 2)])
+        parts.append(longest[0][:3])
+    return list(dict.fromkeys(parts))[:3]
+
+
 def _distance(whole: str, wanted: str) -> int | None:
     if wanted not in whole:
         return None

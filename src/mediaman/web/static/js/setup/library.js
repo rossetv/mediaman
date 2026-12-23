@@ -137,38 +137,59 @@
     var sum = ctx.job.job.summary, library = ctx.state.library;
     /* With one app of the two still to bring, the offer of it is something to read. */
     var oneLeft = library.open && brings(library).length === 1;
-    return !!sum && !stayed(sum) && !unfound(library) && !library.unread && !oneLeft;
+    return !!sum && !!(sum.movies || sum.series) && !stayed(sum) && !unfound(library) && !library.unread && !oneLeft;
   }
 
-  /* Why titles stayed behind, said only where every one of them stayed for the same reason. */
-  function whyNot(sum) {
-    var one = sum.skipped_total === 1;
+  function filmsOrSeries(n) { return plural(n, 'film or series', 'films or series'); }
+
+  /* Why the `total` titles of `list` were left, said only where every one was for the same reason;
+     `otherwise` follows "take it/them". */
+  function whyNot(total, list, otherwise) {
+    var it = total === 1 ? 'it' : 'them';
     function all(re) {
-      return sum.skipped.length === sum.skipped_total && sum.skipped.every(function (s) { return re.test(s.reason); });
+      return list.length === total && list.every(function (s) { return re.test(s.reason); });
     }
-    if (all(/^no TMDB id/)) return 'mediaman couldn’t match ' + (one ? 'it' : 'them') + ' in TMDB';
-    if (all(/^(its file|a file of it|none of its files)/)) return 'mediaman couldn’t find or use ' + (one ? 'its' : 'their') + ' files';
-    return 'mediaman couldn’t take ' + (one ? 'it' : 'them') + ' over from your other app';
+    if (all(/^(no TMDB id|Plex has no TMDB id|TMDB has it no longer|TMDB's answer)/)) return 'mediaman couldn’t match ' + it + ' in TMDB';
+    if (all(/^(its file|a file of it|none of its files|file |no file )/)) return 'mediaman couldn’t find or use ' + (total === 1 ? 'its' : 'their') + ' files';
+    return 'mediaman couldn’t take ' + it + ' ' + otherwise;
+  }
+
+  /* What a reading of Plex left out. The server lists a whole library among the titles, told
+     apart by its reason. */
+  function leftOut(sum) {
+    if (!sum.skipped_total) return '';
+    var titles = sum.skipped.filter(function (s) {
+      return !/^(no root folder is set|Plex no longer has this library|its files lie loose)|as Plex says/.test(s.reason);
+    });
+    var libraries = sum.skipped.length - titles.length, total = sum.skipped_total - libraries, said = [];
+    if (total) said.push(filmsOrSeries(total) + ' couldn’t be taken in: ' + whyNot(total, titles, 'in as Plex has ' + (total === 1 ? 'it' : 'them')) + '.');
+    if (libraries) said.push(plural(libraries, 'Plex library', 'Plex libraries') + ' couldn’t be taken in: mediaman couldn’t find ' + (libraries === 1 ? 'it or its' : 'them or their') + ' files.');
+    return said.join(' ');
   }
 
   /* What stayed behind, in one line; empty where everything came. `ahead`: said before the move. */
   function stayed(sum, ahead) {
     var said = [];
-    function many(n) { return plural(n, 'film or series', 'films or series'); }
-    if (sum.skipped_total) said.push(many(sum.skipped_total) + (ahead ? ' can’t' : ' couldn’t') + ' be brought in: ' + whyNot(sum) + '.');
-    if (sum.partial_total) said.push(many(sum.partial_total) + (ahead ? ' won’t' : ' didn’t') + ' come over completely.');
+    var n = sum.skipped_total;
+    if (n) said.push(filmsOrSeries(n) + (ahead ? ' can’t' : ' couldn’t') + ' be brought in: ' + whyNot(n, sum.skipped, 'over from your other app') + '.');
+    if (sum.partial_total) said.push(filmsOrSeries(sum.partial_total) + (ahead ? ' won’t' : ' didn’t') + ' come over completely.');
     return said.join(' ');
+  }
+
+  /* Says only what this move brought: an earlier one may have left titles behind. */
+  function came(sum) {
+    return 'Your ' + (sum.movies && sum.series ? 'films and series' : sum.movies ? 'films' : 'series') + ' are in mediaman';
+  }
+
+  function switchOff(sum) {
+    return 'You can switch off the ' + (sum.movies && sum.series ? 'apps' : 'app') + ' they came from.';
   }
 
   /* What a move is told with where it goes on by itself. */
   function broughtOver(ctx) {
-    var library = ctx.state.library, sum = ctx.job.job.summary;
-    return 'Your library is in mediaman' + (sum.wanted ? ', and ' + plural(sum.wanted, 'title is', 'titles are') + ' still wanted' : '') +
-      '. ' + switchOff(library);
-  }
-
-  function switchOff(library) {
-    return 'You can switch the other ' + (brings(library).length > 1 ? 'apps' : 'app') + ' off now.';
+    var sum = ctx.job.job.summary;
+    return came(sum) + (sum.wanted ? ', and ' + plural(sum.wanted, 'title is', 'titles are') + ' still wanted' : '') +
+      '. ' + switchOff(sum);
   }
 
   /* The way on from what the library came to, on the setup page: it opens the next part. */
@@ -554,7 +575,7 @@
       submit: function (el, btn) { read(body, el, btn); },
     };
     if (!sum) {
-      view.lead = 'Your library is in mediaman.';
+      view.lead = 'mediaman has what your import brought.';
       view.html = notRead(library) + LINE;
       return view;
     }
@@ -562,9 +583,10 @@
     var wanted = !sum.wanted ? '' : plural(sum.wanted, 'title is', 'titles are') + ' still wanted. ' +
       (state.mode === 'off' ? 'Downloading is switched off, so mediaman doesn’t look for them yet. '
         : 'mediaman looks for ' + (sum.wanted === 1 ? 'it' : 'them') + ' once downloads are ' + (connected ? 'running' : 'connected') + '. ');
-    var left = stayed(sum), none = !!sum.skipped_total && !sum.movies && !sum.series;
+    var left = stayed(sum), none = !sum.movies && !sum.series;
     view.title = none ? 'Nothing came over' : 'Brought in';
-    view.lead = left ? (left + ' ' + wanted).trim() : wanted + switchOff(library);
+    view.lead = left ? (left + ' ' + wanted).trim()
+      : none ? 'There was nothing to bring in.' : came(sum) + '. ' + wanted + switchOff(sum);
     view.html = counts([[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows']]) + notRead(library) + LINE;
     return view;
   }
@@ -580,15 +602,22 @@
     var owed = library.state === 'reading';
     var knows = [[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows']].filter(function (c) { return c[0]; })
       .map(function (c) { return plural(c[0], c[1], c[2]); }).join(' and ');
-    var kept = 'Nothing you have is fetched again.';
+    var gaps = [leftOut(sum), sum.owed_total ? 'Not everything could be read yet.' : ''].filter(Boolean);
     var nothing = library.state === 'plex' && library.held === false;
+    var lead;
+    if (gaps.length) {
+      /* Only what was taken in can be said not to be fetched again. */
+      lead = [knows && 'mediaman knows your ' + knows + '.', gaps.join(' '), knows && 'Nothing it took in is fetched again.',
+        sum.series && 'New episodes of the shows it took in come by themselves.'].filter(Boolean).join(' ');
+    } else {
+      lead = nothing ? 'mediaman read your Plex library and found no films or shows.'
+        : (knows ? 'mediaman knows your ' + knows + '.' : 'mediaman has read your Plex library.') +
+          ' Nothing you have is fetched again. New episodes come by themselves.';
+    }
     return {
-      /* With nothing read and some still to read, no reading and no new episodes can be claimed. */
-      lead: nothing ? 'mediaman read your Plex library and found no films or shows.'
-        : !knows && sum.owed_total ? kept
-        : (knows ? 'mediaman knows your ' + knows + '.' : 'mediaman has read your Plex library.') + ' ' + kept + ' New episodes come by themselves.',
+      lead: lead,
       html: (owed ? notFound(library) + readWarning(body.ctx) : '') +
-        (nothing ? ui.msg('What to check', 'That your Plex libraries hold films or shows, that the disk they’re on is there, and that Plex and mediaman see the same folders.', 'warn') : '') + notRead(library) + LINE,
+        (nothing && !gaps.length ? ui.msg('What to check', 'That your Plex libraries hold films or shows, that the disk they’re on is there, and that Plex and mediaman see the same folders.', 'warn') : '') + notRead(library) + LINE,
       acts: (owed || unfound(library) || nothing ? main('Read it again') : library.unread ? main('Read it from Plex') : '') +
         onward(body.ctx, owed || unfound(library) || nothing || library.unread) +
         (library.open ? other('Bring over from another app', 'data-bring', 'secondary') : ''),

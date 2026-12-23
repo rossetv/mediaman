@@ -32,9 +32,7 @@ def test_every_text_field_draws_its_hairline_as_the_edge_unless_it_is_disabled()
 def test_fields_that_draw_their_own_border_draw_it_in_the_field_s_edge() -> None:
     # On an input --hair is the edge (the rule above); on any other box only the token itself is.
     own = {
-        (".hx-search input", "_history.css"): {"var(--hair)", "var(--field-edge)"},
-        (".hx-menu__f input", "_history.css"): {"var(--hair)", "var(--field-edge)"},
-        (".hx-dates input", "_history.css"): {"var(--hair)", "var(--field-edge)"},
+        (".hx-search input", "_search_field.css"): {"var(--hair)", "var(--field-edge)"},
         (".pair__code i", "_pair.css"): {"var(--field-edge)"},
         (".play-on__code i", "_play_on.css"): {"var(--field-edge)"},
     }
@@ -50,33 +48,8 @@ def test_an_off_switch_shows_its_track_and_an_on_one_its_colour_alone() -> None:
     assert "border" not in style(".tog", "_forms.css")
 
 
-def test_in_the_history_pane_the_keyboard_lands_clear_of_the_tools_but_their_own_control_stays_put() -> (
-    None
-):
-    clear = r"calc\(var\(--hx-tools, (\d+)px\) \+ [1-9]\d*px\)"
-    wide = re.fullmatch(clear, style(HISTORY, "_history.css")["scroll-padding-top"])
-    phone = re.fullmatch(
-        clear, style(HISTORY, "_history.css", "(max-width: 699.98px)")["scroll-padding-top"]
-    )
-    # One line of pills under the search is 153px tall, and 178px on a phone, where the count wraps.
-    assert wide and int(wide[1]) >= 153
-    assert phone and int(phone[1]) >= 178
-    held = style(HISTORY + ":has(.hx-tools:focus-within)", "_history.css")
-    assert held["scroll-padding-top"] == "0"
-
-
-def test_historys_kinds_keep_one_line_that_scrolls_sideways_at_every_pane_height() -> None:
-    assert style(".hx-groups", "_history.css")["overflow-x"] == "auto"
-    for media in (None, "(min-width: 700px)", "(max-height: 500px) and (min-width: 700px)"):
-        assert style(".hx-groups", "_history.css", media).get("flex-wrap") != "wrap", media
-
-
-def test_under_a_short_window_history_panes_tools_and_all_titles_head_go_with_the_list() -> None:
+def test_under_a_short_window_all_titles_head_goes_with_the_list() -> None:
     short = "(max-height: 500px)"
-    # The pane is a sheet over the whole width below 700px, which has no room to keep the tools.
-    short_and_wide = f"{short} and (min-width: 700px)"
-    assert style(".hx-tools", "_history.css", short_and_wide)["position"] == "relative"
-    assert style(HISTORY, "_history.css", short_and_wide)["scroll-padding-top"] == "0"
     assert style(".watch-all__head", "_watch_grid.css", short)["position"] == "relative"
 
 

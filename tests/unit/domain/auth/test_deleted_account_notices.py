@@ -11,13 +11,13 @@ import pytest
 from mediaman.domain.auth.password_hash import create_user, delete_user
 from mediaman.domain.downloads import request_updates
 from mediaman.domain.downloads.notifications import check_download_notifications
+from mediaman.domain.downloads.request_updates import Sought
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from tests.helpers.factories import insert_download_notification, insert_settings
 
 _GONE = "gone@example.com"
-_FILM = {"kind": "movie", "tmdb_id": 42}
 
 
 @pytest.fixture
@@ -89,18 +89,17 @@ def test_a_title_that_arrives_is_not_mailed_for_the_deleted_account(
     assert _mailed(mailer) == ["boss@example.com", _GONE]
 
 
-def test_neither_update_mail_goes_for_the_deleted_account(conn, people, mailer):
+def test_no_update_mail_goes_for_the_deleted_account(conn, people, mailer):
     now = time.time()
     hours_ago = datetime.fromtimestamp(now, UTC) - timedelta(hours=2)
     conn.execute("UPDATE admin_users SET created_at = '2020-01-01T00:00:00+00:00'")
     for asked_by in ("sam", None):
         _ask(conn, username=asked_by, created_at=hours_ago)
         _ask(conn, username=asked_by, tmdb_id=43, created_at=hours_ago)
-    request_updates.close_given_up(conn, {"kind": "movie", "tmdb_id": 43}, None)
 
     _delete_sam(conn, people)
-    searching = {**_FILM, "searching_since": now - 7200}
-    request_updates.send_request_updates(conn, "key", [searching], now=now)
+    searching = [Sought(TitleKey("movie", n), now - 7200) for n in (42, 43)]
+    request_updates.send_request_updates(conn, "key", searching, now=now)
 
     assert _mailed(mailer) == []
 
@@ -110,9 +109,10 @@ def test_an_account_deleted_while_update_mails_go_out_gets_none_of_the_rest(conn
     hours_ago = datetime.now(UTC) - timedelta(hours=2)
     for fields in ({"email": "boss@example.com", "username": "boss"}, {"username": "sam"}, {}):
         _ask(conn, created_at=hours_ago, **fields)
-    request_updates.close_given_up(conn, _FILM, None)
     mailer.send.side_effect = lambda **_: delete_user(conn, people["sam"], current_username="boss")
 
-    request_updates.send_request_updates(conn, "key", [], now=time.time())
+    now = time.time()
+    searching = [Sought(TitleKey("movie", 42), now - 7200)]
+    request_updates.send_request_updates(conn, "key", searching, now=now)
 
     assert _mailed(mailer) == ["boss@example.com"]

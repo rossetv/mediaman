@@ -503,6 +503,24 @@ const scenarios = {
     return out;
   },
 
+  /* What a reading of Plex is told to have taken in, left out and still to read. */
+  async plexRead() {
+    const out = {};
+    const read = async (name, summary, state = 'library_from_plex', held = true) => {
+      const job = { job: { id: 'j1', kind: 'plex', state: 'done', phase: '', done: 0, total: 0, error: null, summary: { series: 0, movies: 0, skipped: [], skipped_total: 0, owed: [], owed_total: 0, ...summary } }, elsewhere: null };
+      const t = await open('library', { state, job, over: { library: { ...fixtures.state[state].library, held, unfound: 0, unread: 0 } } });
+      out[name] = t.words();
+    };
+    const lost = (n) => ({ skipped: named(n, 'Plex has no TMDB id for it'), skipped_total: n });
+    await read('all', { movies: 28, series: 2 });
+    await read('some', { movies: 28, ...lost(10) });
+    await read('everything', lost(10), 'library_from_plex', false);
+    await read('library', { movies: 3, skipped: [...named(1, 'no file in a folder of its own under the root folder'), { title: 'Attic films', reason: 'no root folder is set for it' }], skipped_total: 2 });
+    await read('owed', { movies: 28, owed: named(1, 'TMDB could not be read for it'), owed_total: 1 }, 'overview_read_still_owed');
+    await read('noneRead', { owed: named(1, 'Plex could not list it'), owed_total: 1 }, 'overview_read_still_owed', false);
+    return out;
+  },
+
   async focusOfALongResult() {
     const partial = named(8, '1 file was left out');
     const t = await cameTo('arr', 'library_one_app', { partial, partial_total: 8 });
@@ -551,7 +569,7 @@ const scenarios = {
   async moveEnded() {
     const out = {};
     const summary = (more) => ({ series: 86, movies: 1240, wanted: 0, profiles: [], roots: [], notes: [], notes_total: 0, skipped: [], skipped_total: 0, partial: [], partial_total: 0, ...more });
-    for (const [name, more, apps] of [['clean', { wanted: 2 }], ['leftBehind', { skipped: [{ title: 'Shed Stories', reason: 'it has no folder' }], skipped_total: 1 }], ['partly', { partial_total: 1 }], ['oneApp', {}, ['radarr']]]) {
+    for (const [name, more, apps] of [['clean', { wanted: 2 }], ['leftBehind', { skipped: [{ title: 'Shed Stories', reason: 'it has no folder' }], skipped_total: 1 }], ['partly', { partial_total: 1 }], ['oneApp', {}, ['radarr']], ['filmsAfterSeries', { series: 0 }, ['radarr', 'sonarr']], ['nothingThere', { series: 0, movies: 0 }]]) {
       const job = { job: { id: 'j1', kind: 'arr', state: 'applying', phase: '', done: 0, total: 0, summary: null, error: null }, elsewhere: null };
       const library = { ...fixtures.state.library_moved.library, more: [], unfound: 0, unread: 0, open: true };
       if (apps) library.apps = apps;
@@ -561,7 +579,7 @@ const scenarios = {
       await t.tick();
       await t.tick();
       const focused = t.page.doc.activeElement.textContent;
-      out[name] = { done: t.done.slice(), stage: t.stage(), focused: t.done.length ? null : focused };
+      out[name] = { done: t.done.slice(), stage: t.stage(), words: t.words(), focused: t.done.length ? null : focused };
       if (!t.done.length) {
         await t.press('[data-continue]');
         out[name].then = t.done;

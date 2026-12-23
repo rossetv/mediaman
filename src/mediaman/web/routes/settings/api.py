@@ -1,12 +1,12 @@
 """JSON API endpoints for settings: read, write, service tests, Plex libraries and disk usage,
 plus their private helpers (write throttling, reauth gating, persistence, tester dispatch,
-timeout and caching). The package barrel includes this router; tests patch symbols on the
+timeout and what is kept). The package barrel includes this router; tests patch symbols on the
 owning module.
 """
 
 # rationale: not split further. This is one concept — the settings JSON API — and its
 # only natural seam, the four-stage tester pipeline (_resolve_tester_dispatch
-# → _load_tester_settings → _run_tester_with_timeout → _cache_tester_response),
+# → _load_tester_settings → _run_tester_with_timeout),
 # is a single sequential chain bound to api_test_service; carving it into a
 # sibling would scatter one flow across two files and break the
 # ``settings.api`` monkeypatch surface the tests rely on for no navigability
@@ -94,10 +94,14 @@ from mediaman.web.routes.settings.secrets import (
     mask_encrypted_keys as _mask_encrypted_keys,
 )
 from mediaman.web.routes.settings.testers import (
+    _REJECTED,
     _TIMED_OUT,
     _failure,
     is_not_plex_reply,
+    keep_answer,
+    kept_answer,
     plain_text,
+    settings_mark,
 )
 from mediaman.web.routes.settings.testers import (
     SERVICE_TESTER_KEYS as _SERVICE_TESTER_KEYS,
@@ -107,18 +111,6 @@ from mediaman.web.routes.settings.testers import (
 )
 from mediaman.web.routes.settings.testers import (
     TESTERS as _SERVICE_TESTERS,
-)
-from mediaman.web.routes.settings.testers import (
-    cache_generation as _cache_generation,
-)
-from mediaman.web.routes.settings.testers import (
-    cache_get as _cache_get,
-)
-from mediaman.web.routes.settings.testers import (
-    cache_put as _cache_put,
-)
-from mediaman.web.routes.settings.testers import (
-    invalidate_test_cache_for_keys as _invalidate_test_cache_for_keys,
 )
 from mediaman.web.routes.users.rate_limits import too_many
 
@@ -262,7 +254,6 @@ def _persist_settings(
         return respond_err(
             "internal_error", status=500, message="Couldn’t save the settings. Try again."
         )
-    _invalidate_test_cache_for_keys(set(written))
     if body_dict.get("tmdb_read_token"):
         _read_owed_plex(request, admin)
     if SCHEDULE_SETTING_KEYS.intersection(written):
@@ -459,13 +450,11 @@ def api_update_settings(
 
 
 def _resolve_tester_dispatch(
-    service: str, admin: str, *, auto: bool, cached: bool = True
+    service: str, admin: str, *, auto: bool
 ) -> tuple[Callable[[dict[str, object]], JSONResponse] | None, JSONResponse | None]:
-    """Look up service's tester and gate cache and rate-limit replies. Returns (tester, None)
-    to proceed with a fresh run, or (None, response) for unknown-service, cache-hit and
-    rate-limit replies. Cache hits bypass the limiter so a settings page reload does not eat
-    the per-minute budget, and a check the page makes by itself (*auto*) has a budget of its own.
-    With *cached* False the cache is not read.
+    """Look up service's tester and gate rate-limit replies. Returns (tester, None) to proceed
+    with a run, or (None, response). A check the page makes by itself (*auto*) has a budget of
+    its own.
     """
     tester = _SERVICE_TESTERS.get(service)
     if tester is None:
@@ -478,10 +467,6 @@ def _resolve_tester_dispatch(
             status=400,
             message=f"Unknown service: {service!r}",
         )
-    hit = _cache_get(service) if cached else None
-    if hit is not None:
-        payload, status_code = hit
-        return None, JSONResponse(payload, status_code=status_code)
     limiter = _SETTINGS_AUTO_TEST_LIMITER if auto else _SETTINGS_TEST_LIMITER
     if not limiter.check(admin):
         logger.warning("rate_limit.throttled scope=actor actor=%s", _sanitise_log_field(admin))
@@ -537,17 +522,18 @@ def _run_tester_with_timeout(
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-def _cache_tester_response(service: str, response: JSONResponse, generation: int) -> JSONResponse:
-    """Decode the tester response body and cache the JSON payload. A non-JSON body returns the
-    raw response unchanged, preserving its status code and headers.
-    """
-    try:
-        payload = json.loads(bytes(response.body).decode("utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
-        return response
-    if isinstance(payload, dict):
-        _cache_put(service, payload, response.status_code, generation=generation)
-    return response
+def service_answers(conn: sqlite3.Connection, secret_key: str) -> dict[str, dict[str, Any]]:
+    """How each service last answered, by its tester's name; none where that is not known."""
+    kept = {service: _kept_answer(conn, service, secret_key) for service in _SERVICE_TESTER_KEYS}
+    return {service: answer for service, answer in kept.items() if answer is not None}
+
+
+def _kept_answer(conn: sqlite3.Connection, service: str, secret_key: str) -> dict[str, Any] | None:
+    refused = _KEY_REFUSED.get(service)
+    if refused is not None and refused(conn, secret_key):
+        # Told by the AI's own work, which a pass kept from before must not hide.
+        return {"ok": False, "error": "auth_failed", "message": _REJECTED, "days": 0, "due": True}
+    return kept_answer(conn, service, secret_key)
 
 
 def _typed_values(service: str, body: SettingsUpdate | None) -> dict[str, str]:
@@ -627,59 +613,71 @@ def api_test_service(
 
     * A per-admin rate limit (10/min, 60/day) stops a logged-in attacker chaining tests to
       flood Plex or the mail provider. The page's own checks send ``auto`` and have their own
-      (40/min, 400/day). Both guard real invocations only; cache-served replies bypass them.
+      (40/min, 400/day), and are answered with what is kept while that is not due again. Both
+      guard real invocations only.
       Typed values are counted before the save's URL checks, which may look names up.
     * Decryption is limited to the keys the tester needs (see _SERVICE_TESTER_KEYS),
       avoiding a plaintext exposure window for every secret.
     * Each tester runs under a hard _TESTER_TIMEOUT_SECONDS cap.
-    * Typed values pass the save's URL checks first. Their result is neither read from nor
-      put in the cache, which holds the saved settings' results. A saved secret sent to a
-      typed address other than the saved one needs a recent reauth, as saving it would.
+    * Typed values pass the save's URL checks first, and their result is not kept, as what is
+      kept is of the saved settings. A saved secret sent to a typed address other than the
+      saved one needs a recent reauth, as saving it would.
     """
     conn = get_db()
-    config = request.app.state.config
-    refused = _KEY_REFUSED.get(service)
-    if refused is not None and refused(conn, config.secret_key):
-        # A passing result kept from before the refusal must not hide it.
-        _invalidate_test_cache_for_keys({f"{service}_api_key"})
+    secret_key = request.app.state.config.secret_key
     typed = _typed_values(service, body)
-    typed_settings: dict[str, object] | None = None
-    if typed:
-        tester, short_circuit = _resolve_tester_dispatch(service, admin, auto=auto, cached=False)
-        if short_circuit is not None:
-            return short_circuit
-        url_err = _validate_url_fields(typed)
-        if url_err is not None:
-            return url_err
-        saved, decrypt_err = _load_tester_settings(service, conn, config.secret_key)
-        if decrypt_err is not None:
-            return decrypt_err
-        typed_settings, moved = _lay_over_saved(typed, saved or {})
-        if moved and not has_recent_reauth(conn, session_token, admin):
-            return _test_reauth_required(admin, service)
-    else:
-        tester, short_circuit = _resolve_tester_dispatch(service, admin, auto=auto, cached=True)
-        if short_circuit is not None:
-            return short_circuit
+    if auto and not typed and service in _AUTO_LOCKS:
+        # Two pages that ask at once make one test: the second is told what the first found.
+        with _AUTO_LOCKS[service]:
+            kept = _kept_answer(conn, service, secret_key)
+            if kept is not None and not kept["due"]:
+                return JSONResponse(kept)
+            return _run_test(conn, secret_key, service, admin, typed, session_token, auto=True)
+    return _run_test(conn, secret_key, service, admin, typed, session_token, auto=auto)
+
+
+#: Held while the page's own check of a service runs.
+_AUTO_LOCKS = {service: threading.Lock() for service in _SERVICE_TESTER_KEYS}
+
+
+def _run_test(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    service: str,
+    admin: str,
+    typed: dict[str, str],
+    session_token: str | None,
+    *,
+    auto: bool,
+) -> JSONResponse:
+    tester, refused = _resolve_tester_dispatch(service, admin, auto=auto)
+    if refused is not None:
+        return refused
     if tester is None:  # _resolve_tester_dispatch guarantees one or the other
         raise RuntimeError(
             f"tester is None for service={service!r} after dispatch — invariant violated"
         )
-
-    if typed_settings is not None:
-        return _run_tester_with_timeout(service, tester, typed_settings)
-
-    generation = _cache_generation(service)
-    settings, decrypt_err = _load_tester_settings(service, conn, config.secret_key)
+    if typed:
+        url_err = _validate_url_fields(typed)
+        if url_err is not None:
+            return url_err
+    # Before the settings: one saved meanwhile leaves the answer under the old mark, and so void.
+    mark = settings_mark(conn, service, secret_key)
+    settings, decrypt_err = _load_tester_settings(service, conn, secret_key)
     if decrypt_err is not None:
         return decrypt_err
     if settings is None:  # _load_tester_settings guarantees one or the other
         raise RuntimeError(
             f"settings is None for service={service!r} after decrypt — invariant violated"
         )
-
+    if typed:
+        settings, moved = _lay_over_saved(typed, settings)
+        if moved and not has_recent_reauth(conn, session_token, admin):
+            return _test_reauth_required(admin, service)
     response = _run_tester_with_timeout(service, tester, settings)
-    return _cache_tester_response(service, response, generation)
+    if not typed:
+        keep_answer(conn, service, json.loads(bytes(response.body)), mark=mark)
+    return response
 
 
 @router.get("/api/plex/libraries")

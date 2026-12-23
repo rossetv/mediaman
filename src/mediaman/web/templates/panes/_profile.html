@@ -19,13 +19,13 @@
 
     {% if role == "admin" %}
     <div class="yo-tiles">
-      <button type="button" class="yo-tile" data-you-go="history"><span class="yo-tile__ico yo-ico--blue">{{ c.icon("i-clock-rotate-left") }}</span><span class="yo-tile__name">History</span><span class="yo-tile__sub" id="account-tile-history" data-me="{{ username }}">What was played, downloaded and kept</span></button>
+      <button type="button" class="yo-tile" data-you-go="history"><span class="yo-tile__ico yo-ico--blue">{{ c.icon("i-clock-rotate-left") }}</span><span class="yo-tile__name">Activity</span><span class="yo-tile__sub">What came in and what went</span></button>
       <button type="button" class="yo-tile" data-you-go="settings"><span class="yo-tile__ico yo-ico--grey">{{ c.icon("i-gear") }}</span><span class="yo-tile__name">Settings{% if ai_budget_alert %}{{ c.ai_dot(ai_budget_alert.level) }}{% endif %}</span><span class="yo-tile__sub" id="account-tile-settings">Libraries, services, clean-up and people</span></button>
     </div>
     {% else %}
-    {# Alone, a tile would stand as a block of its own; History is a row like the rest. #}
+    {# Alone, a tile would stand as a block of its own; Activity is a row like the rest. #}
     <div class="yo-group yo-hist">
-      <button type="button" class="yo-row" data-you-go="history"><span class="yo-row__ico yo-ico--blue">{{ c.icon("i-clock-rotate-left") }}</span><span class="yo-row__label">History<span class="yo-row__sub yo-row__sub--one" id="account-tile-history" data-me="{{ username }}">What was played, downloaded and kept</span></span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
+      <button type="button" class="yo-row" data-you-go="history"><span class="yo-row__ico yo-ico--blue">{{ c.icon("i-clock-rotate-left") }}</span><span class="yo-row__label">Activity<span class="yo-row__sub yo-row__sub--one">What you watched and asked for</span></span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
     </div>
     {% endif %}
     {# The sheet covers the header's chip, so it has a way of its own to Downloads. #}
@@ -218,7 +218,7 @@
     <div class="yo-group nt-group{% if not email %} is-off{% endif %}" id="account-notify" role="group" aria-labelledby="account-notify-head">
       {{ choice("weekly", "i-envelope", "orange", "Weekly email", "What’s new and what’s leaving, once a week.") }}
       {{ choice("ready", "i-circle-check", "green", "When something I asked for is ready", "One email when it’s in the library.") }}
-      {{ choice("updates", "i-magnifying-glass", "blue", "Updates while it’s being searched for", "Only if it’s still looking after an hour, or can’t be found.") }}
+      {{ choice("updates", "i-magnifying-glass", "blue", "When it isn’t available yet", "One email, while mediaman keeps looking.") }}
     </div>
     <p class="yo-note nt-why" id="account-notify-why">{{ "Each one saves as you switch it." if email else "Add an email to get these." }}</p>
       <div class="yo-foot"><button class="btn btn--primary" type="submit" id="account-submit-email" disabled>Save email</button></div>

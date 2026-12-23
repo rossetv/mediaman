@@ -34,21 +34,11 @@
 
   function isHeic(file) { return /^image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name || ''); }
 
-  /* Not by MM.api, which sends its bodies as JSON. */
   function sendPhoto(blob) {
-    return fetch('/api/account/avatar/photo', {
-      method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': blob.type }, body: blob,
-    }).catch(function () {
-      throw new MM.api.APIError('network_error', 'Couldn’t reach mediaman. Check your connection and try again.', 0);
-    }).then(function (resp) {
-      /* Signed out: asked by MM.api, this leaves for the sign-in page. */
-      if (resp.status === 401) return MM.api.get('/api/account/avatar');
-      return resp.json().catch(function () { return {}; }).then(function (data) {
-        if (resp.ok) return data;
-        /* A proxy in front may refuse it in words of its own. */
-        if (resp.status === 413 && !data.message) data.message = WORDS.big;
-        throw new MM.api.APIError(data.error, data.message, resp.status, null, data);
-      });
+    return MM.api.put('/api/account/avatar/photo', blob, { headers: { 'Content-Type': blob.type } }).catch(function (err) {
+      /* A proxy in front may refuse it in words of its own. */
+      if (err.status === 413 && !err.data.message) err.data.message = WORDS.big;
+      throw err;
     });
   }
 

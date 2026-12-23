@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+from collections.abc import Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from mediaman.domain.engine import current
@@ -18,10 +20,11 @@ from mediaman.domain.engine.api import (
     EngineUnavailable,
     Health,
 )
-from mediaman.shared.time import now_utc
+from mediaman.shared.time import now_utc, parse_iso_utc
 
 if TYPE_CHECKING:
     from mediaman.domain.downloads.format import DownloadItem
+    from mediaman.domain.engine.problems import Problem
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +32,7 @@ __all__ = [
     "DownloadsResponse",
     "build_downloads_response",
     "downloads_subtitle",
+    "goes_on_at",
 ]
 
 _last_hero = ""
@@ -64,6 +68,7 @@ _HOLDING = frozenset(
         "folder_missing",
         "folder_slow",
         "library_away",
+        "cannot_file",
     }
 )
 
@@ -78,8 +83,42 @@ _FILING = frozenset(
         "folder_missing",
         "folder_slow",
         "library_away",
+        "cannot_file",
     }
 )
+
+
+# Those of an indexer that has no searches left for now, and answers again by itself.
+_USED_UP = frozenset({"indexer_used_up", "indexer_limited"})
+
+
+def _stops(stopping: Sequence[Problem]) -> list[str]:
+    """The codes of *stopping*, the problems that stop all downloading, as the pages know them.
+    Where any indexer only waits for more searches, all of theirs are the one "used_up", with the
+    time, after a space, when the first goes on, where that is known."""
+    waits = [p.until for p in stopping if p.code in _USED_UP]
+    codes: list[str] = []
+    for p in stopping:
+        # A missing TMDB key stops only asking for new titles.
+        if p.code == "no_tmdb" or (waits and p.code.startswith("indexer_")):
+            continue
+        if p.asks:
+            codes.append("library_unwritable" if p.asks.unwritable else "library_empty")
+        elif p.code == "nzbget_paused" and p.what == "space":
+            codes.append("nzbget_full")
+        else:
+            codes.append(p.code)
+    if waits:
+        first = min((at for at in waits if at), default=None)
+        codes.append(f"used_up {first.isoformat()}" if first else "used_up")
+    return codes
+
+
+def goes_on_at(stops: Sequence[str]) -> datetime | None:
+    """When searches that are used up start again, by *stops*; None where they are not, or it is
+    not known."""
+    at = next((s.partition(" ")[2] for s in stops if s.startswith("used_up")), "")
+    return parse_iso_utc(at) if at else None
 
 
 class DownloadsResponse(TypedDict):
@@ -90,7 +129,7 @@ class DownloadsResponse(TypedDict):
     subtitle: str
     unreachable: list[str]
     outage: str
-    #: The codes of the engine's problems that stop all downloading.
+    #: What stops all downloading: see ``_stops``.
     stops: list[str]
     #: Downloads are still fetched, and nothing of them can be filed.
     unfiled: bool
@@ -99,8 +138,6 @@ class DownloadsResponse(TypedDict):
     #: The engine's health as this was built; absent where the engine could not be read. For
     #: what is told to admins alone, and never sent as it is.
     health: NotRequired[Health]
-    #: The failed downloads kept for a video nobody could place; on an admin's page alone.
-    kept: NotRequired[list[dict[str, object]]]
 
 
 def _reset_previous_queue() -> None:
@@ -152,14 +189,7 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
             holding = [p for p in stopping if p.code in _HOLDING]
             outage = " ".join(p.text for p in holding)
             unfiled = bool(holding) and all(p.code in _FILING for p in holding)
-            # A missing TMDB key stops only asking for new titles.
-            stops = [
-                ("library_unwritable" if p.asks.unwritable else "library_empty")
-                if p.asks
-                else p.code
-                for p in stopping
-                if p.code != "no_tmdb"
-            ]
+            stops = _stops(stopping)
         except EngineError:
             logger.warning("Failed to read the download engine's queue", exc_info=True)
             return _engine_response(None, ENGINE_DOWN)

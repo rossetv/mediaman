@@ -99,6 +99,12 @@ def test_an_indexer_saved_with_a_refused_key_keeps_its_address_and_not_the_key()
     assert out["posts"] == []
 
 
+def test_a_new_indexer_with_nothing_at_its_path_shows_the_path_and_keeps_what_was_typed():
+    out = _out()["refusedPath"]
+    assert out["values"] == ["https://indexer.example", "abc123", "/newznab"]
+    assert out["under"] == "Nothing at that path."
+
+
 def test_an_indexer_is_removed_only_on_a_yes():
     out = _out()["removal"]
     assert out["kept"] == 0

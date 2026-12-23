@@ -38,7 +38,7 @@
   {% endif %}
 
   {# What is left to connect, what is connected and what can wait (js/setup/overview.js). #}
-  <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}></div>
+  <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}{% if downloads_well %} data-downloads-well{% endif %}></div>
 
   {% set s = settings or {} %}
   {# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}
@@ -91,19 +91,20 @@
     </div>
   </div>
 
-  {# What mediaman does more with: a tile for each such service, painted by JS as it answers its
-     check, then a quiet row for each thing until it is set up. #}
-  <div class="ov-services" id="ov-status">
+  {# What mediaman does more with: a tile for each such service, painted by JS with how it last
+     answered, sent here, and again as it is tested; then a quiet row for each thing until it is
+     set up. #}
+  <div class="ov-services" id="ov-status" data-answers='{{ (service_answers or {})|tojson }}'>
     <div class="ov-services-hd">
       <h3 id="ov-extras-h">Extras</h3>
     </div>
     <ul class="ov-services-grid">
-      {% for id, name in [('omdb', 'OMDb'), ('ai', 'AI'), ('docker', 'Docker')] %}
+      {% for id, name in [('omdb', 'OMDb'), ('ai', 'AI')] %}
       <li data-ov-service="{{ id }}">
         <a class="ov-svc" href="#intg-{{ id }}">
           {{ c.logo_tile(id) }}
           <span class="nm">{{ name }}</span>
-          <span class="ov-svc-word" data-ov-word hidden></span>
+          <span class="ov-svc-word" data-ov-word>&nbsp;</span>
           <span class="conn-dot"></span>
         </a>
       </li>

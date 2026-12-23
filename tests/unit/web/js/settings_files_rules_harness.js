@@ -42,6 +42,7 @@ let ctx;
 function load() {
   ctx = { document: makeDocument(), console, matchMedia: () => ({ matches: false }), setTimeout: () => 0, addEventListener() {} };
   ctx.window = ctx;
+  ctx.AbortController = AbortController;
   ctx.MM = { settings: {} };
   vm.createContext(ctx);
   ['core/later.js', 'settings/views.js'].concat(['core', 'effect', 'meter', 'rules', 'home', 'folders']
@@ -67,7 +68,7 @@ const patched = (profile, patch) => Object.assign({}, profile, patch);
 // The page's state after a read: two libraries Plex lists, none set up yet.
 function unset() {
   const data = { qualities: { tv: TV, movie: MOVIE }, profiles: [rules(7, { name: '1080p TV', refused_terms: ['hardsub'] })],
-    libraries: [], roots: [{ id: 3, kind: 'tv', path: '/media/tv' }], found: [], stock: [], doubts: { episodes: 0 } };
+    libraries: [], roots: [{ id: 3, kind: 'tv', path: '/media/tv' }], found: [], stock: [] };
   F.data = data;
   F.plex = { plex_available: true, libraries: [
     { plex_library_id: '1', title: 'Shows', guess_kind: 'tv', guess_path: '/media/tv' },

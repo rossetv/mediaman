@@ -131,16 +131,11 @@ def _usual() -> dict[str, Any]:
             "history_days": 30,
             "under_way": 0,
         },
-        "second": None,
         "libraries": [
             _library("movie", "/media/films", "mm-movies"),
             _library("tv", "/media/tv", "mm-tv"),
             _library("anime", "/media/anime", "mm-anime"),
         ],
-        "held": [],
-        "run": None,
-        "last_run": None,
-        "suggest": None,
     }
 
 
@@ -149,10 +144,6 @@ def _expiring(body: dict[str, Any]) -> None:
     body["problems"] = [
         _problem("indexer_expiring", "indexer", "warn", id=1, name="Example Indexer", days=22),
     ]
-
-
-def _second(body: dict[str, Any]) -> None:
-    body["second"] = {"id": 2, "url": "http://old-nzbget.example:6789"}
 
 
 def _login(body: dict[str, Any]) -> None:
@@ -226,7 +217,6 @@ SCENES: dict[str, Callable[[dict[str, Any]], None]] = {
     "refused": _refused,
     "usual": lambda body: None,
     "expiring": _expiring,
-    "second": _second,
     "login": _login,
     "first": _first,
     "nocat": _nocat,

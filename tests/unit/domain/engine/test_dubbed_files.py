@@ -1,5 +1,5 @@
-"""A file whose release was tagged in languages nobody asked for is asked about, once and with the
-rest of its show, and goes for nothing but a copy that is in the right one."""
+"""A file whose release was tagged in languages nobody asked for is marked as such, and goes for
+nothing but a copy that is in the right one."""
 
 from __future__ import annotations
 
@@ -39,6 +39,15 @@ class _Dubs(Home):
         self.conn.commit()
 
 
+def _marked(show) -> list[int]:
+    """The files of the show a look finds to be in the wrong language."""
+    dubbed.look_over(show.conn)
+    rows = show.conn.execute(
+        "SELECT id FROM engine_episode_files WHERE other_show_state = ?", (namesakes.DUBBED,)
+    )
+    return [file for (file,) in rows]
+
+
 @pytest.fixture
 def show(conn, monkeypatch, tmp_path):
     w = _Dubs(conn, monkeypatch, tmp_path)
@@ -61,24 +70,24 @@ def show(conn, monkeypatch, tmp_path):
     ],
     ids=["with its own", "with the first sound", "several", "no name", "empty", "no tag", "none"],
 )
-def test_a_file_whose_tags_may_name_the_shows_language_or_say_nothing_is_not_asked_about(
+def test_a_file_whose_tags_may_name_the_shows_language_or_say_nothing_is_not_marked(
     show, release, languages
 ):
     show.tagged(1, release, languages)
-    assert show.asked() == []
+    assert _marked(show) == []
 
 
 @pytest.mark.parametrize("wanted", ["da", "de"])
-def test_a_file_in_the_language_that_is_wanted_is_not_asked_about(show, wanted):
+def test_a_file_in_the_language_that_is_wanted_is_not_marked(show, wanted):
     show.tagged(1)
     show.show_is(profile_overrides=f'{{"preferred_language": "{wanted}"}}')
-    assert bool(show.asked()) is (wanted != "da")
+    assert bool(_marked(show)) is (wanted != "da")
 
 
-def test_nothing_is_asked_where_the_shows_own_language_is_not_known(show):
+def test_nothing_is_marked_where_the_shows_own_language_is_not_known(show):
     show.tagged(1)
     show.show_is(original_language=None)
-    assert show.asked() == []
+    assert _marked(show) == []
 
 
 def test_a_language_in_the_title_of_the_episode_is_no_tag(show):
@@ -86,65 +95,33 @@ def test_a_language_in_the_title_of_the_episode_is_no_tag(show):
     show.conn.execute(
         "UPDATE engine_episodes SET title = 'The Danish Guest' WHERE id = ?", (show.eps[0],)
     )
-    assert show.asked() == []
+    assert _marked(show) == []
 
 
-def test_a_copy_a_person_picked_is_not_asked_about(show):
+def test_a_copy_a_person_picked_is_not_marked(show):
     show.download(DANISH.format(1), "a.mkv", minutes=23, there=23, picked=True, tracking="pick")
     file = store.get_episode(show.conn, show.eps[0])["file_id"]
     assert store.get_episode_file(show.conn, file)["languages"] == '["da"]'
-    assert show.asked() == []
+    assert _marked(show) == []
 
 
-def test_the_question_ends_once_the_language_is_wanted(show):
+def test_the_mark_goes_once_the_language_is_wanted(show):
     file = show.tagged(1)
-    assert show.asked() == [[file]]
+    assert _marked(show) == [file]
     show.show_is(profile_overrides='{"preferred_language": "da"}')
-    assert show.asked() == []
+    assert _marked(show) == []
     assert show.state_of(file) is None
-
-
-def test_a_file_kept_in_its_language_is_never_asked_about_again(show):
-    show.add_newer()
-    first, second = show.tagged(1), show.tagged(2)
-    show.asked()
-    show.answer(first, replace=False)
-    show.look_over()
-    assert show.asked() == []
-    assert (show.state_of(first), show.state_of(second)) == (namesakes.KEPT, namesakes.KEPT)
-    # One that comes later is.
-    third = show.tagged(3)
-    assert show.asked() == [[third]]
-
-
-def test_a_file_asked_about_is_neither_searched_for_nor_replaced_by_itself(show):
-    show.tagged(1)
-    show.asked()
-    assert show.eps[0] not in show.missing()
-    assert show.search(RIGHT) == []
-
-
-def test_only_a_yes_has_the_right_copy_looked_for_and_no_other_dub_is_taken(show):
-    show.tagged(1)
-    [[file]] = show.asked()
-    show.answer(file, replace=True)
-    assert show.eps[0] in show.missing()
-    other = "Harbour.Lights.S01E01.DANISH.2160p.WEB.H265-OTHER"
-    assert show.search(other) == []
-    assert show.search(other, RIGHT) == [RIGHT]
-    # Asked for, it stays the one file there until then, and is not asked about anew.
-    assert show.asked() == [] and store.get_episode(show.conn, show.eps[0])["file_id"] == file
 
 
 def test_the_file_goes_once_the_right_copy_is_in_and_its_subtitles_stay(show):
     show.tagged(1)
-    [[file]] = show.asked()
+    [file] = _marked(show)
     row = store.get_episode_file(show.conn, file)
     old = show.folder(show.old) / row["relative_path"]
     beside = old.with_suffix(".en.srt")
     beside.write_text("1")
     show.set(file, size_bytes=old.stat().st_size)
-    show.answer(file, replace=True)
+    namesakes.replace_wrong(show.conn)
     done, _ = show.download(RIGHT, "a.mkv", minutes=23, there=23)
     assert done.result is Result.IMPORTED
     now = store.get_episode(show.conn, show.eps[0])["file_id"]
@@ -154,59 +131,42 @@ def test_the_file_goes_once_the_right_copy_is_in_and_its_subtitles_stay(show):
     assert any(
         name.endswith(".en.srt") for *_, names in os.walk(show.folder(show.old)) for name in names
     )
-    assert show.asked() == []
 
 
-def test_a_copy_that_may_be_another_shows_never_takes_the_place_of_a_file_being_replaced(show):
+def test_a_copy_that_may_be_another_shows_is_not_looked_for_but_goes_in_for_a_file_being_replaced(
+    show,
+):
     show.add_newer()
     show.lengths(23, 23)  # both shows run alike: a length tells nothing
     show.tagged(1)
-    [[file]] = show.asked()
-    show.answer(file, replace=True)
+    [file] = _marked(show)
+    namesakes.replace_wrong(show.conn)
     silent = "Harbour.Lights.S01E01.1080p.WEB-DL.x264-GRP"
     assert show.search(silent) == []
     done, _ = show.download(silent, "a.mkv", minutes=23, there=23)
-    assert done.result is not Result.IMPORTED
-    assert store.get_episode(show.conn, show.eps[0])["file_id"] == file
-    assert [w.split("|")[0] for w in _videos(show.folder(show.old))] == ["old"]
+    assert done.result is Result.IMPORTED
+    assert store.get_episode(show.conn, show.eps[0])["file_id"] != file
 
 
-def test_a_file_replaced_for_its_language_counts_as_a_good_one_until_then(show):
-    """Nothing in doubt takes the place of a good file; of one that is another show's it may."""
+@pytest.mark.parametrize("why", [namesakes.DUBBED, namesakes.LACKS])
+def test_a_file_counts_as_none_once_it_is_being_replaced_whatever_for(show, why):
     show.tagged(1)
-    [[file]] = show.asked()
-    show.answer(file, replace=True)
+    [file] = _marked(show)
     show.download("x", episodes=[show.eps[0]], tracking="later")
     assert find_grab(show.conn, _tracking("later")).filled == {show.eps[0]}
-    show.set(file, other_show_why=namesakes.LACKS)
+    namesakes.replace_wrong(show.conn)
+    show.set(file, other_show_why=why)
     assert find_grab(show.conn, _tracking("later")).filled == frozenset()
 
 
 @pytest.mark.parametrize("newer", [55, 23], ids=["told by length", "runs alike"])
-def test_the_question_stands_beside_that_of_whose_the_files_are(show, newer):
+def test_the_mark_stays_through_a_look_at_whose_the_files_are(show, newer):
     show.add_newer()
     show.lengths(23, newer)
     file = show.tagged(1)
-    show.asked()
+    _marked(show)
     show.look_over()
     assert show.state_of(file) == namesakes.DUBBED
-
-
-def test_to_keep_a_dub_lets_go_no_download_that_waits_for_a_person(show):
-    show.add_newer()
-    show.lengths(23, 23)
-    show.download(
-        "Harbour.Lights.2024.S01E01.1080p.WEB-GRP", "a.mkv", minutes=23, there=23, tracking="held"
-    )
-    held = show.conn.execute("SELECT id FROM engine_grabs WHERE in_doubt = 1").fetchall()
-    assert len(held) == 1
-    show.tagged(1)
-    [[file]] = show.asked()
-    show.answer(file, replace=False)
-    assert (
-        show.conn.execute("SELECT state FROM engine_grabs WHERE in_doubt = 1").fetchone()[0]
-        == "held"
-    )
 
 
 def test_a_look_that_finds_nothing_new_writes_nothing(show):

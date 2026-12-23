@@ -17,19 +17,12 @@ def _read(app: WatchApp, state: str) -> dict[str, Any]:
     return app.get_json("/api/engine/quality-files", who="amy")
 
 
-def test_files_has_every_list_of_the_page_to_show(watch_app: WatchApp) -> None:
+def test_files_has_every_part_of_the_page_to_show(watch_app: WatchApp) -> None:
     body = _read(watch_app, "files")
-    doubts = watch_app.get_json("/api/engine/numbering-review", who="amy")["episodes"]
-    turned = watch_app.get_json("/api/engine/turned-down", who="amy")["items"]
 
     assert [lib["plex_library_id"] for lib in body["libraries"]] == ["1", "2", "3"]
     assert all(root["exists"] for root in body["roots"])
-    assert (body["doubts"]["episodes"], body["doubts"]["show_count"]) == (7, 3)
-    assert len(doubts) == 7
-    # One copy for each rule that can turn one down here, all still refused by the rules of now.
-    assert sorted(item["rule"] for item in turned) == ["big", "dv", "hi", "lo", "terms"]
     assert [m["exists"] for m in body["mappings"]] == [True]
-    assert body["trial"] is False
     # Files for every library, some below what its rules ask.
     wanted = {row["library"]: 0 for row in body["stock"]}
     for row in body["stock"]:
@@ -58,11 +51,9 @@ def test_files_wrong_has_a_full_locked_folder_and_two_missing_ones(watch_app: Wa
     assert [lib["plex_library_id"] for lib in body["libraries"]] == ["1", "2"]
 
 
-def test_files_many_has_hundreds_in_doubt_and_long_lists(watch_app: WatchApp) -> None:
+def test_files_many_has_long_lists(watch_app: WatchApp) -> None:
     body = _read(watch_app, "files_many")
 
-    assert body["doubts"]["episodes"] > 150
-    assert body["doubts"]["show_count"] > 12
     assert max(len(p["refused_terms"]) for p in body["profiles"]) >= 30
 
 
@@ -70,17 +61,7 @@ def test_files_long_has_names_and_paths_that_must_wrap(watch_app: WatchApp) -> N
     body = _read(watch_app, "files_long")
 
     assert max(len(root["path"]) for root in body["roots"]) > 80
-    assert max(len(title) for title in body["doubts"]["shows"]) > 80
     assert body["mappings"][0]["remote_prefix"].startswith("D:\\")
-
-
-def test_files_trial_is_the_engine_on_trial_and_the_next_state_is_not(
-    watch_app: WatchApp,
-) -> None:
-    assert _read(watch_app, "files_trial")["trial"] is True
-
-    body = _read(watch_app, "files")
-    assert body["trial"] is False
 
 
 def test_a_state_after_files_starts_with_none_of_its_rules_or_titles(watch_app: WatchApp) -> None:
@@ -88,4 +69,4 @@ def test_a_state_after_files_starts_with_none_of_its_rules_or_titles(watch_app: 
     body = _read(watch_app, "usual")
 
     assert sorted(p["name"] for p in body["profiles"]) == ["1080p TV", "1080p films"]
-    assert (body["libraries"], body["roots"], body["doubts"]["episodes"]) == ([], [], 0)
+    assert (body["libraries"], body["roots"]) == ([], [])

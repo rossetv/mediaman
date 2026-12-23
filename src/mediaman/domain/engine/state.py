@@ -566,7 +566,7 @@ def kept_lengths(
 
 def free_lengths(conn: sqlite3.Connection, grab_ids: Collection[int]) -> None:
     """Take the releases of these downloads off the blocklist, where nothing but their lengths spoke
-    against them."""
+    against them: each once, so one fetched again and refused again stays blocked."""
     # Imported here: it writes through this module.
     from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 
@@ -575,7 +575,10 @@ def free_lengths(conn: sqlite3.Connection, grab_ids: Collection[int]) -> None:
         conn.execute(
             "DELETE FROM engine_blocklist AS b WHERE b.reason LIKE ? AND EXISTS ("
             "SELECT 1 FROM engine_grabs g WHERE g.kind = b.kind AND g.title_id = b.title_id"
-            f" AND g.release_title = b.release_title AND g.id IN ({marks}))",
+            f" AND g.release_title = b.release_title AND g.id IN ({marks})"
+            " AND NOT EXISTS (SELECT 1 FROM engine_grabs o WHERE o.id != g.id AND o.kind = g.kind"
+            "  AND o.title_id = g.title_id AND o.release_title = g.release_title"
+            "  AND o.ran IS NOT NULL))",
             (f"{NOTHING_TO_IMPORT}%", *grab_ids),
         )
 
@@ -654,10 +657,11 @@ def fail_release(
     error: str,
     blocklist: Iterable[Mapping[str, Any]] = (),
     ours: bool = False,
+    counted: bool = True,
 ) -> list[int] | None:
     """Fail the grab for its release's fault, blocklist *blocklist* and count one failure for
     each season (-1 for a movie) the grab was for, all in one transaction. With *ours* the
-    fault is ours and no failure is counted.
+    fault is ours and no failure is counted; nor is one without *counted*.
 
     Each entry of *blocklist* holds ``release_title`` and may hold ``guid``, ``indexer_id``,
     ``published_at`` and ``size_bytes``; one whose guid is listed already is skipped. A
@@ -704,7 +708,7 @@ def fail_release(
                     now,
                 ),
             )
-        if ours or row["origin"] == "upgrade":
+        if ours or not counted or row["origin"] == "upgrade":
             return []
         return [
             season
@@ -713,6 +717,31 @@ def fail_release(
                 conn, kind, title_id, season, now, None, grab_id=grab_id, reason=error
             )
         ]
+
+
+def forget_failure(conn: sqlite3.Connection, grab: sqlite3.Row) -> None:
+    """Take the release of the failed *grab* off the blocklist and no longer count its failure, where
+    one was counted and nothing has set the count back since. Lands with the caller's change, so
+    only inside its transaction."""
+    if not conn.in_transaction:
+        raise OpenTransactionError(
+            "forget a failure inside the transaction of what follows from it"
+        )
+    # A failure and its blocklist entries are written with one time.
+    conn.execute(
+        "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ?"
+        " AND created_at = ? AND reason = ?",
+        (grab["kind"], grab["title_id"], grab["state_since"], grab["last_error"]),
+    )
+    if grab["our_fault"] or grab["origin"] == "upgrade":
+        return
+    conn.executemany(
+        "UPDATE engine_wanted_attempts SET failures = MAX(failures - 1, 0),"
+        " gave_up_at = CASE WHEN failures > ? THEN gave_up_at END"
+        " WHERE kind = ? AND title_id = ? AND season_number = ?"
+        " AND COALESCE(reset_at, '') <= ?",
+        [(FAILURE_CAP, *unit, grab["state_since"]) for unit in grab_units(conn, grab["id"])],
+    )
 
 
 def _measure_its_files(conn: sqlite3.Connection, grab_id: int) -> None:

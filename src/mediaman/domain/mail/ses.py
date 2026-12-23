@@ -76,9 +76,8 @@ def _check_failure(exc: SafeHTTPError) -> SesCheckError:
                 "auth_failed", "The secret access key doesn’t match the access key ID."
             )
         return SesCheckError("auth_failed", "Amazon SES refused the key.")
-    said = f": {message}" if message else ""
     return SesCheckError(
-        f"other: HTTP {exc.status_code}", f"Amazon SES answered HTTP {exc.status_code}{said}"
+        f"other: HTTP {exc.status_code}", f"Amazon SES answered HTTP {exc.status_code}"
     )
 
 

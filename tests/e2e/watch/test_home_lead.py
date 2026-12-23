@@ -93,6 +93,27 @@ def test_a_title_at_the_foot_takes_the_lead_and_pressed_again_opens(
 
 
 @pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_a_film_that_was_deleted_leaves_the_lead_and_its_foot_at_once(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _home(browser, watch_state, "amy")
+    try:
+        ref = page.locator(".watch-lead__go").first.get_attribute("data-title-ref")
+        page.evaluate(
+            """(id) => document.dispatchEvent(new CustomEvent('mm:watch-admin',
+              { detail: { phase: 'done', action: 'delete', id } }))""",
+            ref.removeprefix("movie-"),
+        )
+        lead = page.evaluate(_LEAD)
+
+        assert lead["title"] == "The Blue Hour"
+        assert lead["dock"] == ["The Blue Hour", "Lowlands", "Orchard Hours"]
+        assert lead["current"] == 0
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
 def test_the_rows_come_in_their_order_under_the_lead(browser: Any, watch_state: WatchApp) -> None:
     page = _home(browser, watch_state, "amy")
     try:

@@ -78,7 +78,7 @@
     // In place for the downloader, and not listed by Plex yet, it is not ready.
     if (says && says.text && !said && text.indexOf('% · ') < 0 && !(kind === 'in' && inLibrary)) {
       if (kind === 'in') kind = 'queued';
-      text = says.stuck && isAdmin() ? 'Needs you' : says.text;
+      text = says.text;
       look = says.icon || look;
     }
     var badge = el('span', 'watch-badge watch-badge--state watch-badge--' + kind);

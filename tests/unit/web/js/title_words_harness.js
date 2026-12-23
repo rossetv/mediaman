@@ -11,6 +11,7 @@ const NOW = Date.parse('2026-12-22T15:00:00+00:00');
 const window = {};
 const context = vm.createContext({ window });
 vm.runInContext(`Date.now = function () { return ${NOW}; };`, context);
+require('./fake_reach')(context);
 for (const file of ['downloads/say.js', 'title/words.js']) {
   vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), context, { filename: file });
 }

@@ -172,8 +172,8 @@ const scenarios = {
     return { lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays() };
   },
   async part_there() {
-    const notes = ['3 of 10 episodes are ready; 2 episodes are still missing and wait for a check',
-      '1 of 3 episodes is ready', '1 episode is still missing and waits for a check'];
+    const notes = ['3 of 10 episodes are ready; 2 episodes are still missing',
+      '1 of 3 episodes is ready', '1 episode is still missing'];
     const t = load({ items: notes.map((n, i) => ready(i + 1, 1, { ready_note: n })) });
     await settle();
     const read = (c) => c.querySelector('.sr-only');
@@ -192,11 +192,18 @@ const scenarios = {
     }
     return { words };
   },
+  // Of what the strip does not list the row's own answer says how it stands.
+  async unlisted() {
+    const says = ['Looking for a copy', 'Not available yet', 'On hold', null];
+    const t = load({ items: says.map((words, i) => item(20 + i, 'queued', { says: words })) });
+    await settle();
+    return t.lines();
+  },
   async just_asked() {
     const t = load({ items: [item(8, 'queued'), item(9, 'queued'), item(10, 'queued')] });
     await settle();
     // Not searched yet, searched without a find, and waiting for the news server.
-    await t.strip([own(8, 'searching', { group: 'way', told: '' }), own(9, 'searching', { group: 'looking', told: '' }),
+    await t.strip([own(8, 'searching', { group: 'way', told: '' }), own(9, 'searching', { group: 'looking', told: 'none_found', sought: true }),
       own(10, 'searching', { group: 'looking', told: 'news_server' })]);
     return { lines: t.lines() };
   },

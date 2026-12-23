@@ -42,6 +42,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.checks import CheckResult, Level
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing import run, watcher
 from mediaman.domain.engine.indexers.newznab import failure_code, plain_failure
 from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusService
 from mediaman.domain.engine.library import asking, presence
@@ -356,6 +357,7 @@ def find(
             login_worked=login_worked,
             answered_at=answered_at,
             paused=heard.paused,
+            paused_for_room=heard.paused and watcher.paused_for_room(conn),
             post_paused=heard.post_paused,
             history_days=heard.history_days,
             renames=heard.renames,
@@ -365,6 +367,7 @@ def find(
         ),
         second_client=second is not None,
         libraries=tuple(library.fact for library in libraries),
+        cannot_file=run.cannot_file(conn) if mode == "on" else None,
         plex=plex_is_configured(conn),
         may_not_delete=tuple(may_not_delete),
         not_moved_over=notice,

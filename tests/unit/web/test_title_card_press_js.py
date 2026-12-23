@@ -26,15 +26,6 @@ def test_a_film_deleted_after_the_password_has_its_page_read_again() -> None:
     }
 
 
-def test_a_keep_looking_that_could_not_be_turned_off_is_on_again_and_says_why() -> None:
-    assert _run("keepLookingNotStopped") == {
-        "off": "false",
-        "after": "true",
-        "toasts": ["The download engine is starting."],
-        "refreshed": 0,
-    }
-
-
 def test_undo_of_a_quality_shows_the_old_one_on_the_card_again() -> None:
     out = _run("qualityUndone")
     assert out["set"] == "Quality4K"

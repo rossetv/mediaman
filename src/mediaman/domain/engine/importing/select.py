@@ -8,7 +8,7 @@ Choosing the files is a pure decision over the files found and how long they run
 the whole of a film or episode when it runs nearly as long as that does, whatever its name says,
 and never when it runs far shorter, unless what is known of that is wrong (Videos.whole). In
 between, and where no length can tell, its name and the files beside it count too, and any doubt
-leaves it for a person: half a film filed as the film would replace a whole one. So does a name
+leaves it out: half a film filed as the film would replace a whole one. So does a name
 that plainly says another title or episode (``named``), and a length about twice what is there.
 
 The extras rules are adapted from Sonarr (https://github.com/Sonarr/Sonarr),
@@ -75,7 +75,6 @@ from mediaman.domain.engine.importing.sample import (
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.library.dated import airs_daily, posted_by_date
 from mediaman.domain.engine.library.namesakes import (
-    DUBBED,
     NOT_THERE,
     NOT_THERE_SQL,
     load_show,
@@ -239,9 +238,9 @@ class Reason(StrEnum):
     # Skipped: nothing to import.
     SAMPLE = "sample"
     EXTRA = "extra"
-    # Flagged: a person should look.
+    # Flagged: left out, with why.
     UNKNOWN_RUNTIME = "unknown_runtime"
-    #: ffmpeg found no video in it: nothing for a person to look at either.
+    #: ffmpeg found no video in it.
     NOT_A_VIDEO = "not_a_video"
     UNPARSED = "unparsed"
     NOT_IN_GRAB = "not_in_grab"
@@ -344,9 +343,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     episodes = conn.execute(
         "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
         " e.scene_episode, e.scene_absolute, e.title, e.runtime_minutes,"
-        # One replaced for its language is a good file until then.
-        f" e.file_id IS NOT NULL AND e.file_id NOT IN ({NOT_THERE_SQL}"
-        f" AND COALESCE(other_show_why, '') != '{DUBBED}') AS filled"
+        f" e.file_id IS NOT NULL AND e.file_id NOT IN ({NOT_THERE_SQL}) AS filled"
         " FROM engine_grab_items i"
         " JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?"
         " ORDER BY e.season_number, e.episode_number",
@@ -624,7 +621,7 @@ class Videos:
         own name or, where that says nothing, by the release's, and by how long it runs. A length
         alone says nothing while another video, of an episode of the grab, runs as this show's
         does, or where the show's own files of the season run so. One that goes by the show's own
-        name is a person's to judge by its length, and never refused."""
+        name is only in doubt by its length."""
         ours = self._grab.show
         if ours is None:
             return None
@@ -1017,15 +1014,16 @@ class Videos:
         )
 
     def by_length(self, file: VideoFile) -> bool:
-        """Whether nothing but how long it runs speaks against *file*."""
+        """Whether nothing but how long it is listed to run speaks against *file*."""
         if (self._kind == "tv" and not self.episodes(file)) or self.other_show(file):
             return False
         if self.lone_short(file):
-            return self.other_title(file) is None
+            in_library = WHOLE * self._in_library(file)
+            return (self.length(file) or 0) >= in_library and self.other_title(file) is None
         return self.other_title(file) is None and self.far_longer(file) is not None
 
     def short(self, file: VideoFile) -> str:
-        """How *file* falls short of the whole, for a person; empty when nothing says it does."""
+        """How *file* falls short of the whole; empty when nothing says it does."""
         if self.whole(file) is not False:
             return ""
         length = self.length(file) or 0

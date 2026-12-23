@@ -19,9 +19,9 @@ import os
 import shutil
 import subprocess
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import IO
+from typing import IO, cast
 
 from mediaman.domain.library.metadata import ts_audio
 from mediaman.domain.library.metadata.ts_audio import TsAudioError
@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 #: Frames (about a second) of the segment before that go in ahead of a segment.
 WARM_UP_FRAMES = 48
+#: Segments levelled at once, for everyone together: each ffmpeg may take a whole core.
+MAX_AT_ONCE = 2
+#: How long a segment waits for its turn, on a thread that requests share, before it stays as it is.
+TURN_WAIT_SECONDS = 3.0
 _LEVEL_TIMEOUT = 5.0
 _REMUX_TIMEOUT = 10.0
 # The image installs its own ffmpeg in /usr/local/bin.
@@ -61,17 +65,35 @@ class Levelled:
     tail: tuple[bytes, ...]
 
 
+@dataclass(eq=False)
+class _Turn:
+    """A segment's place in the queue, given up by ``kill``, as an ffmpeg is."""
+
+    changed: threading.Condition
+    given_up: bool = False
+
+    def kill(self) -> None:
+        with self.changed:
+            self.given_up = True
+            self.changed.notify_all()
+
+
 class Leveller:
-    """Levels segments with the ffmpeg at *ffmpeg*, an absolute path."""
+    """Levels segments with the ffmpeg at *ffmpeg*, an absolute path, few at once."""
 
     def __init__(self, ffmpeg: str) -> None:
         self._ffmpeg = ffmpeg
+        self._changed = threading.Condition()
+        # Segments levelled or waiting to be, in order: the first ``MAX_AT_ONCE`` have their turn.
+        self._turns: list[_Turn] = []
 
     def level(
         self, segment: bytes, warm_up: Sequence[bytes] = (), hold: Hold | None = None
     ) -> Levelled:
-        """Level *segment*, after the frames *warm_up*; *hold* is given each ffmpeg started.
+        """Level *segment*, after the frames *warm_up*; *hold* is given each ffmpeg started,
+        and before them the wait for a turn, if there is one: killing it ends the wait.
 
+        A segment whose turn does not come in time is given back as it is.
         Raises :class:`LevelError` for anything short of a segment that plays as the input did.
         """
         try:
@@ -81,16 +103,11 @@ class Leveller:
         adts = source.audio
         warm = _matching(warm_up[-WARM_UP_FRAMES:], adts)
         count = len(adts.frames)
-        levelled = self._level_audio(warm + adts.frames, adts, hold)
-        # The encoder's output runs one frame behind its input. Kept from here, every frame's
-        # transform window lies inside real audio (the last does not reach the encoder's flush),
-        # so it joins the next segment's first frame cleanly; the sound plays one frame (about
-        # 21 ms) behind its timestamps, the same in every segment.
-        start = len(warm)
-        cut = levelled[start : start + count]
-        if len(cut) != count:
-            raise LevelError("audio")
-        data = self._remux(segment, b"".join(cut), source, hold)
+        with self._turn(hold) as came:
+            if not came:
+                logger.info("plex_level: too many segments at once; one plays unlevelled")
+                return Levelled(segment, adts.frames[-WARM_UP_FRAMES:])
+            data = self._level_segment(segment, source, warm, hold)
         try:
             out = ts_audio.parse(data)
         except TsAudioError as exc:
@@ -105,6 +122,44 @@ class Leveller:
         ):
             raise LevelError("output")
         return Levelled(data, adts.frames[-WARM_UP_FRAMES:])
+
+    @contextlib.contextmanager
+    def _turn(self, hold: Hold | None) -> Iterator[bool]:
+        """Hold one of the ``MAX_AT_ONCE`` turns; gives ``False`` where it did not come in time."""
+        turn = _Turn(self._changed)
+        with self._changed:
+            self._turns.append(turn)
+            waits = turn not in self._turns[:MAX_AT_ONCE]
+        try:
+            if waits and hold is not None:
+                hold(cast("subprocess.Popen[bytes]", turn))
+            with self._changed:
+                came = self._changed.wait_for(
+                    lambda: turn.given_up or turn in self._turns[:MAX_AT_ONCE], TURN_WAIT_SECONDS
+                )
+                if turn.given_up:
+                    raise LevelError("given up")
+            yield came
+        finally:
+            with self._changed:
+                self._turns.remove(turn)
+                self._changed.notify_all()
+
+    def _level_segment(
+        self, segment: bytes, source: ts_audio.Segment, warm: Sequence[bytes], hold: Hold | None
+    ) -> bytes:
+        adts = source.audio
+        count = len(adts.frames)
+        levelled = self._level_audio((*warm, *adts.frames), adts, hold)
+        # The encoder's output runs one frame behind its input. Kept from here, every frame's
+        # transform window lies inside real audio (the last does not reach the encoder's flush),
+        # so it joins the next segment's first frame cleanly; the sound plays one frame (about
+        # 21 ms) behind its timestamps, the same in every segment.
+        start = len(warm)
+        cut = levelled[start : start + count]
+        if len(cut) != count:
+            raise LevelError("audio")
+        return self._remux(segment, b"".join(cut), source, hold)
 
     def _level_audio(
         self, frames: Sequence[bytes], adts: ts_audio.Adts, hold: Hold | None

@@ -1,5 +1,5 @@
 """Settings, Downloading's first view: what the card says for what the server found, what its
-field sends and keeps, and how a real download is followed.
+field sends and keeps.
 
 The real scripts run under node against a small fake DOM.
 """
@@ -35,6 +35,21 @@ def seen():
 
 def test_the_page_has_words_for_every_code_the_server_gives(seen) -> None:
     assert set(seen["words"]["codes"]) == set(CODES)
+
+
+def test_what_keeps_downloads_out_of_the_library_says_its_cause_and_what_to_do(seen) -> None:
+    folder, unpack, write, other, unknown = seen["words"]["cannotFile"]
+    assert "category folders" in folder[2]
+    assert "Unpack" in unpack[2]
+    assert "/shows" in write[0] and "permissions" in write[2]
+    assert all("check:all" in acts for *_, acts in (folder, unpack, write, other))
+    # A cause not known here is not said to be one that is.
+    assert "the folder NZBGet and mediaman share" in other[2] and unknown == other
+
+
+def test_a_pause_for_want_of_room_ends_by_itself_so_nothing_is_offered(seen) -> None:
+    _title, text, todo, acts = seen["words"]["noSpace"]
+    assert (text, todo, acts) == ("It goes on by itself once there is room.", "", [])
 
 
 def test_the_groups_are_not_drawn_before_it_is_known_what_they_hold(seen) -> None:
@@ -95,11 +110,10 @@ def test_nothing_of_what_nzbget_was_last_heard_to_fail_at_is_shown_while_it_is_a
     for name in ("down", "login", "address", "paused"):
         early = got[name]["early"]
         assert (early["titles"], early["fields"], early["rows"]) == (["Checking…"], 0, []), name
-        assert early["buttons"] == ["Try a real download", "Check now"], name
+        assert early["buttons"] == ["Check now"], name
     # What the database knows is told; the fault of NZBGet's beside it is not.
     assert got["news"]["early"]["rows"] == []
     assert got["news"]["early"]["titles"] == ["Example Indexer refuses your key"]
-    assert got["trial"]["early"]["rows"] == []
 
 
 def test_the_card_holds_the_room_of_the_old_fault_so_that_nothing_under_it_moves(seen) -> None:
@@ -132,7 +146,7 @@ def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen)
     assert "Checking" in client and "/media/films" in library
     # the buttons to come are in their places, and take no press yet
     assert "Asking NZBGet." in got["card"]
-    assert got["held"] == [["Try a real download", "true"], ["Check now", "true"]]
+    assert got["held"] == [["Check now", "true"]]
     # what is known to stand in the way is told, and a client switched off is not asked
     assert got["off"]["title"] != "Checking…" and "Asking" not in got["off"]["card"]
     # no mark of the way is ticked before anything has answered
@@ -172,31 +186,29 @@ def test_an_address_typed_early_is_saved_with_the_usual_scheme(seen) -> None:
     assert seen["typedAddress"] == [{"base_url": "https://other.example"}]
 
 
+def test_the_ready_card_offers_a_check_and_nothing_to_try(seen) -> None:
+    ready = seen["verdicts"]["waiting"]
+    assert [label for label, _ in ready["buttons"]] == ["Check now"]
+    assert "went through on" in ready["card"]
+
+
 def test_what_passes_by_itself_leaves_the_card_ready_with_its_line(seen) -> None:
     waiting = seen["verdicts"]["waiting"]
     assert waiting["title"] == "Ready to download"
     assert len(waiting["rows"]) == 1
 
 
-def test_a_last_real_download_that_failed_is_said(seen) -> None:
-    assert "18 December, didn’t work" in seen["verdicts"]["failedRun"]["card"]
+def test_a_download_that_went_through_is_said_with_its_day(seen) -> None:
+    proven = seen["verdicts"]["proven"]
+    assert "went through on 3 December" in proven["card"]
 
 
-def test_a_download_that_went_through_is_said_with_its_day_and_nothing_left_to_prove(seen) -> None:
-    for name, day in (("proven", "3 December"), ("provenSince", "20 December")):
-        card = seen["verdicts"][name]["card"]
-        assert f"went through on {day}" in card
-        assert "proves the whole way" not in card and "didn’t work" not in card
-        assert "btn--secondary" in dict(seen["verdicts"][name]["buttons"])["Try a real download"]
-
-
-def test_a_warning_leaves_the_real_download_and_the_check_at_hand(seen) -> None:
+def test_a_warning_leaves_the_check_at_hand(seen) -> None:
     warned = dict(seen["verdicts"]["warned"]["buttons"])
-    assert "btn--ghost" in warned["Try a real download"]
     assert "btn--ghost" in warned["Check now"]
     # A card that already checks everything is not given a second button for it.
     undeletable = [label for label, _ in seen["verdicts"]["undeletable"]["buttons"]]
-    assert undeletable == ["Check again", "Try a real download"]
+    assert undeletable == ["Check again"]
 
 
 def test_folders_that_may_not_be_deleted_from_are_all_named_with_the_setting(seen) -> None:
@@ -252,26 +264,6 @@ def test_an_address_with_a_query_that_is_no_key_is_not_sent(seen) -> None:
     assert seen["address"]["bad"]["field"]["invalid"] == "true"
 
 
-def test_a_run_going_when_the_page_opens_is_followed_only_while_it_is_on_show(seen) -> None:
-    picked = seen["picked"]
-    assert picked["running"]["busy"] == ["Download it"]
-    assert picked["running"]["timers"] == 1
-    assert picked["away"] == 0
-    assert picked["back"] == ["Import it into a test folder"]
-
-
-def test_a_run_that_ends_is_told_and_the_page_is_read_again(seen) -> None:
-    picked = seen["picked"]
-    assert "all work" in picked["end"]
-    assert picked["timers"] == 0
-    assert picked["reread"] is True
-
-
-def test_a_real_download_starts_with_the_suggested_title(seen) -> None:
-    assert seen["start"]["offered"] == "Harbour Lights"
-    assert seen["start"]["sent"][2] == {"title": "Harbour Lights", "kind": "tv"}
-
-
 def test_renewing_from_29_february_gives_the_28th_and_undo_sends_the_old_date(seen) -> None:
     assert [put[2] for put in seen["renew"]["puts"]] == [
         {"expires_on": "2029-02-28"},
@@ -294,33 +286,6 @@ def test_a_resume_that_does_not_take_points_to_nzbget(seen) -> None:
     assert "still paused" in resume["card"]
     assert resume["link"] == "http://nzbget.example:6789"
     assert resume["resume"] is False
-
-
-def test_held_titles_are_named_with_why_and_lead_to_downloads(seen) -> None:
-    show, film = seen["held"]
-    assert show[0] == film[0] == "/downloads"
-    assert "Harbour Lights" in show[1]
-    assert "S6 · E1, E4 and 3 more" in show[1]
-    assert "The disk was full" in show[1]
-    assert "The Long Tide" in film[1]
-
-
-def test_a_refused_start_says_why_and_leaves_no_steps_of_the_run_before(seen) -> None:
-    refused = seen["refusedStart"]
-    assert refused["before"] == {
-        "title": "NZBGet got nothing from its news server",
-        "steps": 5,
-    }
-    assert refused["asked"] is True
-    assert refused["steps"] == 0
-    assert refused["help"] == "No download client is turned on."
-
-
-def test_a_run_the_server_no_longer_knows_is_said_and_no_longer_asked_about(seen) -> None:
-    lost = seen["lost"]
-    assert lost["title"] == "mediaman lost track of the test"
-    assert lost["steps"] == 0
-    assert lost["timers"] == 0
 
 
 def test_what_mediaman_sets_in_nzbget_is_followed_on_the_page_without_a_press(seen) -> None:

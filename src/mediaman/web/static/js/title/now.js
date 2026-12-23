@@ -30,11 +30,15 @@
 
   function looking(x) { return !!x.looking || (x.state === 'searching' && !x.told); }
 
+  /* A copy that took the place of a file changes no count: that it is over is its landing. */
   function landed(was, now) {
-    if (now.library_ref && now.library_ref !== was.library_ref) return true;
+    if (was.copy && !now.copy) return true;
     var had = {};
-    was.seasons.forEach(function (s) { had[s.number] = s.have; });
-    return now.seasons.some(function (s) { return s.have > had[s.number]; });
+    was.seasons.forEach(function (s) { had[s.number] = s; });
+    return now.seasons.some(function (s) {
+      var before = had[s.number];
+      return !!before && (s.have > before.have || (!!before.part && !s.part));
+    });
   }
 
   function watch(url, first, changed, arrived) {
@@ -44,8 +48,9 @@
     var presses = 0;
     var pressedAt = -MINUTE_MS;
     var starts = 0;
-    var failingSince = 0;
+    var readAt = Date.now();
     var stopped = false;
+    var waiting = null; // aborts the read under way
 
     /* How long until the next read, or null for none. */
     function pace() {
@@ -67,7 +72,9 @@
 
     function take(next) {
       // Evicted as it was read, the title goes by another ref: the whole of it says which.
-      if (!next.seasons) { arrived(); return; }
+      // In the library now, it plays once the whole of it is read: till then it stands as it did, and
+      // a read that fails is made again, as this one is.
+      if (!next.seasons || (next.library_ref && next.library_ref !== now.library_ref)) { arrived(); return; }
       var was = now;
       if (next.outage !== 'starting') starts = 0;
       else if (++starts >= STARTING_READS) next.stalled = true;
@@ -80,20 +87,18 @@
       clearTimeout(timer);
       if (stopped || presses) return;
       var mine = ++turn;
-      window.MM.api.get(url).then(function (next) {
+      // A read held while mediaman is away would otherwise be joined by one more at each look.
+      if (waiting) waiting.abort();
+      waiting = new AbortController();
+      window.MM.api.get(url, { hold: true, signal: waiting.signal }).then(function (next) {
         if (mine !== turn || stopped) return;
-        failingSince = 0;
+        readAt = Date.now();
         take(next);
         wait(pace());
       }, function (err) {
         if (mine !== turn || stopped) return;
         // The title is gone, or not this person's to ask about.
         if (err.status >= 400 && err.status < 500 && err.status !== 429) return;
-        if (!failingSince) failingSince = Date.now();
-        if (!now.lost && Date.now() - failingSince >= MINUTE_MS) {
-          now.lost = true;
-          changed(now);
-        }
         wait(err.status === 429 ? WAITING_MS : MOVING_MS);
       });
     }
@@ -103,6 +108,12 @@
       else read();
     }
 
+    // *now*.lost and .readAt: mediaman does not answer, and this is from then.
+    var unwatch = window.MM.reach.watch(function () {
+      now.lost = window.MM.reach.lost();
+      now.readAt = readAt;
+      changed(now);
+    });
     document.addEventListener('visibilitychange', shown);
     wait(pace());
 
@@ -129,7 +140,9 @@
       },
       stop: function () {
         stopped = true;
+        if (waiting) waiting.abort();
         clearTimeout(timer);
+        unwatch();
         document.removeEventListener('visibilitychange', shown);
       }
     };

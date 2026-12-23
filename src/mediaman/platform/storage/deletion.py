@@ -143,6 +143,23 @@ def _resolver() -> Callable[[str], Path]:
     return lambda folder: Path(real(folder))
 
 
+def _listed(folder: str, mounts: MountTable) -> tuple[int, dict[str, os.DirEntry[str]]] | None:
+    """The device of the files in *folder* and its entries by name, or None where each file is to
+    be looked at. The device is one file's: a folder need not report the one its files do."""
+    if mounts.point_of(folder) is None:  # no table to tell a file mounted over
+        return None
+    try:
+        with os.scandir(folder) as found:
+            entries = {entry.name: entry for entry in found}
+        for entry in entries.values():
+            at = os.path.join(folder, entry.name)
+            if not entry.is_dir(follow_symlinks=False) and mounts.point_of(at) != at:
+                return os.lstat(at).st_dev, entries
+    except OSError:
+        pass
+    return None
+
+
 def paths_deletable(
     paths: Iterable[str],
     allowed_roots: list[str],
@@ -154,9 +171,11 @@ def paths_deletable(
     ``path_on_delete_root_device``, by path, for a list of many titles.
 
     The roots and the mount table are read once for all of them, and each folder's links are
-    resolved once, so a library costs one look at each file. A path that cannot be resolved,
-    such as a loop of links, may not go; it stops none of the others. For listing and planning only: a
-    removal judges each path for itself, at that moment.
+    resolved once. A folder holding several of them is listed once and one file in it looked
+    at; a file asked alone or with one other, a folder, one the listing does not tell of, and
+    every file where there is no mount table, is looked at itself. A path that cannot
+    be resolved, such as a loop of links, may not go; it stops none of the others. For
+    listing and planning only: a removal judges each path for itself, at that moment.
 
     Each answer is put in *known* as it is found, and a path already there is not looked at.
     *got_on* is called before each look; what it raises ends them.
@@ -170,6 +189,12 @@ def paths_deletable(
     resolved = _resolver()
     folders: dict[str, tuple[Path, Path | None]] = {}
     devices: dict[Path, int | None] = {}
+    may = {} if known is None else known
+    asked: dict[str, int] = {}
+    for path in wanted:
+        if path not in may:
+            asked[os.path.dirname(path)] = asked.get(os.path.dirname(path), 0) + 1
+    listings: dict[str, tuple[int, dict[str, os.DirEntry[str]]] | None] = {}
 
     def judged(path: str) -> bool:
         above, name = os.path.split(path)
@@ -184,11 +209,20 @@ def paths_deletable(
             folders[above] = folder, pinned
         folder, pinned = folders[above]
         real = os.path.join(folder, name)
+        # For one or two files a listing costs more than it saves.
+        if asked[above] > 2 and above not in listings:
+            listings[above] = _listed(str(folder), mounts)
+        listing = listings.get(above)
+        entry = listing[1].get(name) if listing else None
         try:
-            found = os.lstat(real)
+            if listing and entry and not entry.is_dir(follow_symlinks=False):
+                link, device = entry.is_symlink(), listing[0]
+            else:
+                found = os.lstat(real)
+                link, device = _stat.S_ISLNK(found.st_mode), found.st_dev
         except OSError:
             return pinned is not None
-        if _stat.S_ISLNK(found.st_mode):
+        if link:
             return _deletable(path, allowed_roots)
         if pinned is None:
             return False
@@ -199,12 +233,11 @@ def paths_deletable(
                 devices[pinned] = None
         if devices[pinned] is None:
             return True
-        if found.st_dev != devices[pinned]:
+        if device != devices[pinned]:
             return False
         here, there = mounts.point_of(real), mounts.point_of(str(pinned))
         return here is None or there is None or here == there
 
-    may = {} if known is None else known
     for path in wanted:
         if path in may:
             continue

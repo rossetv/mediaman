@@ -6,7 +6,7 @@ Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 
 The runtime comes from ``ffmpeg -i``, which prints the container's duration; there is no
 ffprobe here. A file whose runtime cannot be read is neither a sample nor not one: the caller
-leaves it for a person rather than guess. Only when ffmpeg read the file and says it holds
+decides by what else it knows. Only when ffmpeg read the file and says it holds
 nothing it can open is the file no video.
 
 The bundled ffmpeg opens Matroska, MP4 and MPEG-TS only. A file that begins as another video
