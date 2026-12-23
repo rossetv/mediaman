@@ -188,7 +188,8 @@ def test_after_an_answer_the_focus_is_on_the_next_file_and_on_no_button_that_wou
     # The page says what the server does about it, not what it might have.
     assert got["said"] == ["This film isn’t wanted, so the right one isn’t looked for."] * 2
     assert got["more"][0] == "li"
-    assert got["last"] == ["h2", "Files to check"]
+    # The last one's answer goes back one, not to the top of the page.
+    assert got["last"] == ["li", "other-films/24"]
 
 
 def test_files_that_are_only_being_replaced_are_not_headed_as_something_to_check() -> None:
@@ -435,8 +436,33 @@ def test_a_question_someone_else_answered_leaves_the_view_and_the_focus_in_place
 def test_keep_on_the_row_of_a_replacement_brings_the_question_back_and_says_so() -> None:
     got = _run("mixedTakenBack")
 
-    assert "Being replaced" not in got["card"]
-    assert got["said"] == ["Not replaced. The question is back above."]
+    # With no row left the focus is on the question, whether or not it was drawn before.
+    for seen in (got["there"], got["gone"]):
+        assert "Being replaced" not in seen["card"]
+        assert seen["said"] == ["Not replaced. The question is back above."]
+        assert seen["focus"].startswith("q|31|")
+
+
+def test_after_the_last_film_the_focus_is_on_the_card_next_to_it() -> None:
+    # A film's number says nothing about a show's: the show of the same number is not picked.
+    assert _run("filmLanding").startswith("q|44|")
+
+
+def test_a_move_s_card_takes_the_place_on_screen_of_the_question_it_answers() -> None:
+    got = _run("mixedMoveSpot")
+
+    assert got["inSight"]["card"] == 120
+    # Too little lies under it to scroll that far, so the view is given the rest.
+    assert got["inSight"]["room"] == "180px"
+    # A question that began above the view leaves its move at the view's top.
+    assert got["beganAbove"]["card"] == 24
+    # A person who has gone on elsewhere is left there.
+    assert got["scrolledPast"]["scroll"] == 900
+
+
+def test_the_row_a_person_is_on_stays_put_when_the_card_above_it_grows() -> None:
+    # 1300 down the content in a view scrolled to 900: where the row answered was.
+    assert _run("rowStays") == {"on": "other-shows/902", "top": 400}
 
 
 def test_replacing_where_only_some_are_wanted_counts_what_is_really_replaced() -> None:

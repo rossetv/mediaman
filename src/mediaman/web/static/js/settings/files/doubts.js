@@ -522,7 +522,7 @@
   function focused() {
     var at = document.activeElement;
     var box = view && view.body.querySelector('[data-others]');
-    return !!box && (box.contains(at) || !at || at === document.body);
+    return !!box && (box.contains(at) || !at || at === document.body || !at.isConnected);
   }
 
   function lineOf(key) {
@@ -555,6 +555,57 @@
     // The last ones have nothing under them to scroll by.
     box.style.paddingBottom = by + 'px';
     view.el.scrollTop += by;
+  }
+
+  /* The screen height of *el*'s top while any of it is in sight, else null. */
+  function spot(el) {
+    if (!el || !view) return null;
+    var at = el.getBoundingClientRect();
+    var box = view.el.getBoundingClientRect();
+    return at.bottom > box.top && at.top < box.bottom ? at.top : null;
+  }
+
+  /* Scrolls *el* to the screen height *top*, but clear of the view's faded top and, where it fits,
+     whole above its foot. */
+  function stand(el, top) {
+    var under = view.body.querySelector('[data-others]');
+    hold(el, function () {
+      var box = view.el.getBoundingClientRect();
+      var at = el.getBoundingClientRect();
+      var by = at.top - Math.max(box.top + 24, Math.min(top, box.bottom - at.height - 8));
+      // Under the last card there may be too little to scroll by.
+      var short = by - (view.el.scrollHeight - view.el.clientHeight - view.el.scrollTop);
+      if (by > 0 && short > 0) under.style.paddingBottom = (parseFloat(under.style.paddingBottom) || 0) + short + 'px';
+      view.el.scrollTop += by;
+    });
+  }
+
+  /* The file to go to once *key* of *was* is answered: the next still drawn, else the one before,
+     else itself. */
+  function beside(was, key) {
+    var keys = was.map(keyOf);
+    var at = keys.indexOf(key);
+    return keys.slice(at + 1).concat(keys.slice(0, at).reverse(), key).filter(lineOf)[0];
+  }
+
+  /* The card of the question about the show *series*. */
+  function questionOf(series) {
+    return view && Array.prototype.filter.call(view.body.querySelectorAll('[data-mix]'), function (el) {
+      return el.getAttribute('data-mix').indexOf('q|' + series + '|') === 0;
+    })[0];
+  }
+
+  /* With no file left to go to: the show's question, which is back, else the last card, else the
+     heading. The view moves only where that is out of sight. */
+  function land(series) {
+    var all = view.body.querySelectorAll('[data-show], [data-mix]');
+    var to = questionOf(series) || all[all.length - 1];
+    if (!to) { focusOn(''); return; }
+    // Where the person has gone on to a control inside it, that stays theirs.
+    if (to.contains(document.activeElement)) return;
+    to.setAttribute('tabindex', '-1');
+    to.focus({ preventScroll: true });
+    if (spot(to) === null) hold(to, reveal);
   }
 
   /* The focus to the file *key* itself, or to the heading: never to a button that acts, as another
@@ -625,15 +676,28 @@
     if (button || same) (button || same).focus({ preventScroll: true });
   }
 
-  /* The first card or file still in sight, and where on the screen it is. */
-  function anchor() {
-    var top = view.el.getBoundingClientRect().top;
-    var el = Array.prototype.filter.call(view.body.querySelectorAll('[data-mix], [data-file]'), function (x) {
-      return x.getBoundingClientRect().bottom > top;
-    })[0];
+  /* *el*, a card or a file, and where on the screen it is. */
+  function placed(el) {
     if (!el) return null;
     var name = el.hasAttribute('data-mix') ? 'data-mix' : 'data-file';
     return { name: name, key: el.getAttribute(name), top: el.getBoundingClientRect().top };
+  }
+
+  /* The file the person is on, else the first card or file still in sight. */
+  function anchor() {
+    var on = document.activeElement && document.activeElement.closest('[data-file]');
+    if (spot(on) !== null) return placed(on);
+    var top = view.el.getBoundingClientRect().top;
+    return placed(Array.prototype.filter.call(view.body.querySelectorAll('[data-mix], [data-file]'), function (x) {
+      return x.getBoundingClientRect().bottom > top;
+    })[0]);
+  }
+
+  /* Scrolls so that what *was* placed is on the screen where it was. */
+  function stay(was) {
+    if (!was || !view) return;
+    var el = Array.prototype.filter.call(view.body.querySelectorAll('[' + was.name + ']'), function (x) { return x.getAttribute(was.name) === was.key; })[0];
+    if (el) view.el.scrollTop += el.getBoundingClientRect().top - was.top;
   }
 
   /* The focus to what stands where a card was, with the view left where it is. */
@@ -652,9 +716,7 @@
     if (!view.body.querySelector('[data-others]') || (!anyFiles() && !shows().length)) { paint(); return; }
     var was = anchor();
     paintFiles();
-    if (!was) return;
-    var el = Array.prototype.filter.call(view.body.querySelectorAll('[' + was.name + ']'), function (x) { return x.getAttribute(was.name) === was.key; })[0];
-    if (el) view.el.scrollTop += el.getBoundingClientRect().top - was.top;
+    stay(was);
   }
 
   /* The files as a press or a quiet read has them now. */
@@ -698,13 +760,15 @@
     settling.set(key, replace);
     errors.delete(key);
     paintFiles();
+    var was = others;
     MM.api.post('/api/engine/' + key, { replace: replace, shown: file.shown }).catch(function (err) {
       // Dealt with already is what was asked for.
       if (err.error !== 'not_found') throw err;
       return { gone: true, reason: wordsOf(err), looked_for: false, others: others.filter(function (x) { return keyOf(x) !== key; }) };
     }).then(function (got) {
       var held = focused();
-      var next = others[others.indexOf(file) + 1];
+      var series = file.film ? null : file.title_id; // films and shows are numbered apart
+      var question = placed(questionOf(series));
       settling.delete(key);
       reads += 1;
       others = got.others;
@@ -717,8 +781,17 @@
       if (anyFiles()) paintFiles();
       else paint();
       lookAgain(); // the quiet read under way is dropped now
-      if (held && view) focusOn(next ? keyOf(next) : '');
-      if (!file.film) reread(); // the show's card counts what this row answered
+      var to = view && beside(was, key);
+      if (held && view) {
+        if (to) focusOn(to);
+        else if (file.film || questionOf(series)) land(series);
+      }
+      // The show's card counts what this row answered, and with no row left it is where the person was.
+      if (!file.film) reread().then(function () {
+        if (to || !view) return;
+        stay(question);
+        if (held && focused()) land(series);
+      });
     }, function (err) {
       settling.delete(key);
       if (err.error === 'changed') {
@@ -865,6 +938,8 @@
       cards = F.mixed({
         took: took,
         reread: reread,
+        spot: spot,
+        stand: stand,
         lost: function (still) {
           if (still) near();
           else focusOn('');

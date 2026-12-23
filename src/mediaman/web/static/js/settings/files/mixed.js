@@ -6,6 +6,8 @@
  *     host.took(answer)  what a press answered: others, shows and moves as they are now
  *     host.reread()      reads them anew; resolves once they are drawn
  *     host.lost(still)   the focus was on a card that has gone; *still*: the view stays where it is
+ *     host.spot(el)      the screen height of *el*'s top while any of it is in sight, else null
+ *     host.stand(el, y)  scrolls *el* to the height *y*, or as near as keeps all of it in sight
  *
  * A card is built anew only when what it says changes, so that a read made while it is looked at
  * shuts no season and takes the focus from nothing.
@@ -390,12 +392,18 @@
       if (said) said.scrollIntoView({ block: 'nearest' });
     }
 
+    /* The card of the show's latest move. */
+    function moveOf(series) {
+      var move = lists.moves.filter(function (m) { return m.series_id === series; })
+        .sort(function (a, b) { return b.id - a.id; })[0];
+      return move && nodeOf('m|' + move.id);
+    }
+
     /* The card a press leaves, the move it began, or the one that took its place. */
     function focusAfter(key, series, index, still) {
       // With nothing left the cards' box is gone.
       if (!box.isConnected) { host.lost(still); return; }
-      var move = lists.moves.filter(function (m) { return m.series_id === series; })[0];
-      var to = nodeOf(key) || (move && nodeOf('m|' + move.id)) || box.children[Math.min(index, box.children.length - 1)];
+      var to = nodeOf(key) || moveOf(series) || box.children[Math.min(index, box.children.length - 1)];
       if (to) to.focus({ preventScroll: still });
       else host.lost(still);
     }
@@ -411,8 +419,14 @@
       redraw();
       MM.api.post(url, body).then(function (got) {
         busy.delete(key);
+        // A move's card takes the question's place on screen, wherever in the list it is drawn.
+        var spot = name === 'move' && box.isConnected ? host.spot(nodeOf(key)) : null;
         host.took(got);
-        if (held) focusAfter(key, series, index);
+        var begun = name === 'move' && box.isConnected && moveOf(series);
+        if (begun) {
+          if (held) begun.focus({ preventScroll: true });
+          if (spot !== null) host.stand(begun, spot);
+        } else if (held) focusAfter(key, series, index);
         if (said) window.UIFeedback.success(said);
       }, function (err) {
         busy.delete(key);

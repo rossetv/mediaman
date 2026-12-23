@@ -872,14 +872,88 @@ const scenarios = {
 
   /* Keep on the row of files being replaced takes that back: the card is read anew. */
   async mixedTakenBack() {
-    let back = false;
-    const row = { file_id: 901, title_id: 31, series_title: 'Harbour Lights (2005)', season_number: null, episode_number: null, episodes: 24, shown: 's',
-      title: null, which: 'Season 1: 1–24', reason: 'Looking for the right ones.', asks: false };
-    const p = await mixedPage(() => (back ? { shows: [aQuestion()] } : { others: [row], shows: [aQuestion({ theirs: 0, replacing: 24 })] }), {
-      'POST /api/engine/other-shows/901': () => { back = true; return { ok: true, reason: '', looked_for: false, others: [] }; },
+    const takeBack = async (cardBefore) => {
+      let back = false;
+      const row = { file_id: 901, title_id: 31, series_title: 'Harbour Lights (2005)', season_number: null, episode_number: null, episodes: 24, shown: 's',
+        title: null, which: 'Season 1: 1–24', reason: 'Looking for the right ones.', asks: false };
+      const p = await mixedPage(() => (back ? { shows: [aQuestion()] } : { others: [row], shows: cardBefore ? [aQuestion({ theirs: 0, replacing: 24 })] : [] }), {
+        'POST /api/engine/other-shows/901': () => { back = true; return { ok: true, reason: '', looked_for: false, others: [] }; },
+      });
+      const button = p.top().querySelector('[data-settle="keep"]');
+      button.focus();
+      await p.press(button);
+      return { card: p.top().querySelector('.stxl-count').textContent, said: p.toasts.map((t) => t.message), focus: p.doc.activeElement.getAttribute('data-mix') };
+    };
+    return { there: await takeBack(true), gone: await takeBack(false) };
+  },
+
+  /* Keep on the only film's row, with a question about a show that has the film's number. */
+  async filmLanding() {
+    let rows = [{ file_id: 7, title_id: 31, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true }];
+    const other = aQuestion({ series_id: 44, file_id: 900 });
+    const p = await mixedPage(() => ({ others: rows, shows: [aQuestion(), other] }), {
+      'POST /api/engine/other-films/7': () => ({ ok: true, reason: '', looked_for: false, others: (rows = []) }),
     });
-    await p.press(p.top().querySelector('[data-settle="keep"]'));
-    return { card: p.top().querySelector('.stxl-count').textContent, said: p.toasts.map((t) => t.message) };
+    const button = p.top().querySelector('[data-settle="keep"]');
+    button.focus();
+    await p.press(button);
+    return p.doc.activeElement.getAttribute('data-mix');
+  },
+
+  /* After Move, where on the screen the move's card is, as the question stood in a view scrolled to 900. */
+  async mixedMoveSpot() {
+    const spot = async (questionTop) => {
+      let answered = false;
+      const p = await mixedPage(() => (answered ? { moves: [aMove('moving')] } : { shows: [aQuestion()] }), {
+        'POST /api/engine/mixed-shows/812': () => { answered = true; return { ok: true, others: [], shows: [], moves: [aMove('moving')] }; },
+      });
+      const scroller = p.top().closest('.stx__body');
+      const usual = Node.prototype.getBoundingClientRect;
+      const rect = (top, height) => ({ top, bottom: top + height, height, left: 0, right: 20, width: 20 });
+      scroller.scrollTop = 900;
+      // Once the question has gone there is only 100 left to scroll by.
+      Object.assign(scroller, { scrollHeight: 1800, clientHeight: 800 });
+      // The question is tall; the move's card is drawn at 1300 down the content, far from it.
+      Node.prototype.getBoundingClientRect = function () {
+        const key = this.getAttribute('data-mix') || '';
+        if (key === 'm|4') return rect(1300 - scroller.scrollTop, 200);
+        return key ? rect(questionTop, 900) : rect(0, 800);
+      };
+      // A tap on an iPhone leaves the focus where it was: not on the button.
+      await p.press(p.top().querySelector('[data-answer="move"]'));
+      Node.prototype.getBoundingClientRect = usual;
+      return { card: 1300 - scroller.scrollTop, scroll: scroller.scrollTop, room: p.top().querySelector('[data-others]').style.paddingBottom || '' };
+    };
+    return { inSight: await spot(120), beganAbove: await spot(-300), scrolledPast: await spot(-1000) };
+  },
+
+  /* The row a person is on stays put where the card above it grows as it is read anew. */
+  async rowStays() {
+    let kept = false;
+    const row = (id) => ({ file_id: id, title_id: 31, series_title: 'Harbour Lights (2005)', season_number: 1, episode_number: id - 900, episodes: 1, shown: 's' + id,
+      title: null, reason: 'Looking for the right one.', asks: false });
+    const p = await mixedPage(() => ({ others: kept ? [row(902), row(903)] : [row(901), row(902), row(903)], shows: [aQuestion(kept ? { replacing: 2 } : { replacing: 3 })] }), {
+      'POST /api/engine/other-shows/901': () => { kept = true; return { ok: true, reason: '', looked_for: false, others: [row(902), row(903)] }; },
+    });
+    const scroller = p.top().closest('.stx__body');
+    const usual = Node.prototype.getBoundingClientRect;
+    const rect = (top, height) => ({ top, bottom: top + height, height, left: 0, right: 20, width: 20 });
+    scroller.scrollTop = 900;
+    // The card is in sight above the rows, and 160 taller once it offers more.
+    const grown = () => (p.top().querySelector('.stxl-count').textContent.includes('Being replaced2') ? 160 : 0);
+    Node.prototype.getBoundingClientRect = function () {
+      if (this.getAttribute('data-mix')) return rect(1000 - scroller.scrollTop, 300 + grown());
+      const file = this.getAttribute('data-file');
+      if (file) return rect(1300 + grown() + (file.endsWith('903') ? 60 : 0) - scroller.scrollTop, 60);
+      return rect(0, 800);
+    };
+    const button = p.top().querySelector('[data-settle="keep"]');
+    button.focus();
+    await p.press(button);
+    const on = p.doc.activeElement;
+    const got = { on: on.getAttribute('data-file'), top: on.getBoundingClientRect().top };
+    Node.prototype.getBoundingClientRect = usual;
+    return got;
   },
 
   /* Only some of the other show's episodes are wanted. */
