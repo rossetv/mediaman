@@ -59,6 +59,14 @@ def seasons_shown(title: Mapping[str, Any], now: Mapping[str, Any]) -> int | Non
     return len({s["number"] for s in listed if s["number"]}) or title["season_count"]
 
 
+def seasons_on_card(seasons: Collection[int], tmdb_id: int | None) -> int:
+    """``seasons_shown`` for the card of a show with *seasons*, by what TMDB was last heard to
+    list."""
+    held = catalog.held_details("tv", tmdb_id) if tmdb_id else None
+    listed = beside(seasons, (held or {}).get("tmdb_seasons", ()))
+    return len({n for n in seasons if n} | {s["number"] for s in listed if s["number"]})
+
+
 def season_standings(
     conn: sqlite3.Connection,
     view: catalog.DownloadView,

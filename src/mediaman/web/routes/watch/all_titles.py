@@ -39,6 +39,7 @@ from mediaman.web.repository.library_query import (
 )
 from mediaman.web.repository.watch_progress import later, set_aside_film_watches
 from mediaman.web.routes.watch.library_order import library_page
+from mediaman.web.routes.watch.title_seasons import seasons_on_card
 
 logger = logging.getLogger(__name__)
 
@@ -556,7 +557,7 @@ def _evicted_cards(
             ref = None
         kind = _KINDS.get(g["kind"], "TV" if show else "Movie")
         if show:
-            count = held.seasons_known if held is not None else len(g["seasons"])
+            count = seasons_on_card(held.seasons if held is not None else g["seasons"], tmdb_id)
             subtitle = f"{kind} · {count} season{'' if count == 1 else 's'}" if count else kind
         else:
             year = years.get(g["media_key"])

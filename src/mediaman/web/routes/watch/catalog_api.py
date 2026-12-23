@@ -108,6 +108,7 @@ from mediaman.web.routes.watch.pages import (
 from mediaman.web.routes.watch.title_seasons import (
     fill_seasons_request,
     missing_seasons,
+    seasons_on_card,
     seasons_shown,
 )
 
@@ -299,7 +300,9 @@ def api_watch_similar(
         ref = card["library_ref"]
         if isinstance(ref, str) and ref.startswith("show-"):
             show = lib.find_show(conn, libraries, ref.removeprefix("show-"))
-            card["season_count"] = (show.seasons_known or None) if show else None
+            card["season_count"] = (
+                seasons_on_card(show.seasons, show.tmdb_id) or None if show else None
+            )
     return respond_ok(
         {
             "tmdb_configured": True,
