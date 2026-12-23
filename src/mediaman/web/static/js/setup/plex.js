@@ -324,7 +324,7 @@
       return before.then(function () {
         return window.UIFeedback.confirm({
           title: 'This folder is empty. Is its disk connected?',
-          body: at.path + ' gets no downloads without a yes. You can also say it later, in Settings, under Quality & Files.',
+          body: [at.path + ' gets no downloads without a yes.', at.warning, 'You can also say it later, in Settings, under Quality & Files.'].filter(Boolean).join(' '),
           confirmLabel: 'Yes, it is', cancelLabel: 'No',
         }).then(function (yes) {
           if (!yes) return null;
@@ -338,7 +338,7 @@
 
   /* The question of a folder still empty, kept here until a yes. */
   function asked(at) {
-    return '<div class="fs-ask">' + ui.msg('This folder is empty. Is its disk connected?', esc(at.path) + ' gets no downloads without a yes.', 'warn') +
+    return '<div class="fs-ask">' + ui.msg('This folder is empty. Is its disk connected?', esc(at.path) + ' gets no downloads without a yes.' + (at.warning ? ' ' + esc(at.warning) : ''), 'warn') +
       '<div class="fs-acts">' + button('Yes, it is', 'secondary', ' data-yes="' + at.id + '" data-first') + '</div></div>';
   }
 

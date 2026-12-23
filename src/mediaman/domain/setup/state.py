@@ -206,14 +206,14 @@ def _delete(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def asks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """The empty library folders a person is to say are connected, as ``{id, path}``."""
+    """The empty library folders a person is to say are connected, as ``{id, path, warning}``."""
     if engine_mode() != "on":
         return []
     from mediaman.domain.engine.library import presence, store
 
     waiting = set(presence.waiting(conn))
     return [
-        {"id": r["id"], "path": r["path"]}
+        {"id": r["id"], "path": r["path"], "warning": presence.warning(conn, r["path"])}
         for r in store.list_root_folders(conn)
         if r["path"] in waiting
     ]

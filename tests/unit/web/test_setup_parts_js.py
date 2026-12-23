@@ -70,13 +70,15 @@ def test_a_folder_mediaman_cannot_see_is_asked_for_before_anything_is_saved():
 def test_a_folder_still_waiting_is_asked_about_again_in_the_plex_row():
     seen = _out()["waitingFolder"]
     assert "Is its disk connected?" in seen["before"] and "/media/films" in seen["before"]
+    assert "Plex still lists 3 titles in this folder." in seen["before"]
     assert (seen["yes"], seen["still"]) == (1, False)
 
 
 def test_setup_asks_about_each_empty_folder_and_sends_only_the_yes():
     seen = _out()["emptyFolders"]
     question = "This folder is empty. Is its disk connected?"
-    assert seen["asked"] == [[question, "/media/films"], [question, "/media/telly"]]
+    # What Plex still lists there is said before the yes, of the folder it is said of.
+    assert seen["asked"] == [[question, "/media/films", True], [question, "/media/telly", False]]
     assert seen["yes"] == ["/api/engine/roots/5/connected"]
     assert seen["done"] == 1
 

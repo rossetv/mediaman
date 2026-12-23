@@ -175,7 +175,7 @@ const scenarios = {
 
   // A folder still waiting when the row is opened again.
   async waitingFolder() {
-    let asks = [{ id: 5, path: '/media/films' }];
+    let asks = [{ id: 5, path: '/media/films', warning: 'Plex still lists 3 titles in this folder.' }];
     const t = await open('plex', {
       answers: {
         'GET /api/setup/state': () => copy({ ...fixtures.state.plex_connected, asks }),
@@ -191,7 +191,7 @@ const scenarios = {
 
   // Each empty folder is asked about; the first is said yes to, the second no.
   async emptyFolders() {
-    const saved = { ...libraries('saved_reading'), empty: [{ id: 5, path: '/media/films' }, { id: 6, path: '/media/telly' }] };
+    const saved = { ...libraries('saved_reading'), empty: [{ id: 5, path: '/media/films', warning: 'Plex still lists 3 titles in this folder.' }, { id: 6, path: '/media/telly', warning: '' }] };
     const t = await open('plex', {
       state: 'plex_no_folders',
       answers: {
@@ -202,7 +202,7 @@ const scenarios = {
     });
     const asked = [];
     t.page.win.UIFeedback = {
-      confirm(o) { asked.push([o.title, o.body.split(' ')[0]]); return Promise.resolve(asked.length === 1); },
+      confirm(o) { asked.push([o.title, o.body.split(' ')[0], o.body.includes('Plex still lists')]); return Promise.resolve(asked.length === 1); },
       error() {},
     };
     await t.submit();

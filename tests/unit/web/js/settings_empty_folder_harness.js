@@ -4,7 +4,7 @@
 const { load } = require('./setup_dom');
 
 const unwritable = process.argv[2] === 'unwritable';
-const root = { unmarked: unwritable, id: 4, kind: 'movie', path: '/media/films', exists: true, asks: true, free_bytes: null,
+const root = { unmarked: unwritable, warning: 'Plex still lists 3 titles in this folder.', id: 4, kind: 'movie', path: '/media/films', exists: true, asks: true, free_bytes: null,
   total_bytes: null, deletable: 'yes', libraries: ['1'], titles: 0 };
 
 function files(win) {

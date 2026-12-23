@@ -15,7 +15,7 @@ from mediaman.domain.engine.library import presence, store
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.domain.setup import state
 from mediaman.shared.time import now_utc
-from tests.helpers.factories import insert_settings
+from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = "2026-01-01T12:00:00+00:00"
 
@@ -149,7 +149,9 @@ def test_an_empty_library_folder_is_named_until_someone_says_its_disk_is_connect
     presence.note_seen(conn, mark_root)
     [root] = store.list_root_folders(conn)
 
-    assert _read(conn)["asks"] == [{"id": root["id"], "path": root["path"]}]
+    assert _read(conn)["asks"] == [{"id": root["id"], "path": root["path"], "warning": ""}]
+    insert_media_item(conn, id="t", file_path=f"{root['path']}/Film/film.mkv")
+    assert "Plex still lists 1 title in this folder" in _read(conn)["asks"][0]["warning"]
     presence.say_connected(conn, root["path"], mark_root)
     assert _read(conn)["asks"] == []
 

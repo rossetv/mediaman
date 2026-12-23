@@ -26,6 +26,7 @@ def test_an_empty_folder_is_asked_about_and_the_yes_is_sent():
     seen = json.loads(result.stdout)
 
     assert "Is its disk connected?" in seen["asked"]
+    assert "Plex still lists 3 titles in this folder." in seen["asked"]
     # On its own, for the page to put at its top, and open while it waits.
     assert seen["before"] == {"shut": False, "inTheBlock": False}
     assert seen["calls"] == [["POST", "/api/engine/roots/4/connected"]]

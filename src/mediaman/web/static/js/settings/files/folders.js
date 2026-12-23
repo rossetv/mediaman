@@ -74,9 +74,10 @@
 
   /* Either way the button is the same yes: it marks the folder. */
   function question(root) {
+    var also = root.warning ? ' ' + F.esc(root.warning) : '';
     var words = root.unmarked
-      ? ['<b>mediaman can’t write to this folder.</b> Check its permissions, then try again.', 'Try again']
-      : ['<b>This folder is empty. Is its disk connected?</b> Nothing is downloaded for it until you say so.', 'Yes, it is'];
+      ? ['<b>mediaman can’t write to this folder.</b> Check its permissions, then try again.' + also, 'Try again']
+      : ['<b>This folder is empty. Is its disk connected?</b> Nothing is downloaded for it until you say so.' + also, 'Yes, it is'];
     return '<div class="stxf-note is-warn" role="status"><p>' + words[0] + '</p>' +
       '<button type="button" class="btn-test" data-yes="' + root.id + '">' + words[1] + '</button></div>';
   }

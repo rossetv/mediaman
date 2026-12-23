@@ -84,6 +84,7 @@ def _page() -> JSONResponse:
     for root in page["roots"]:
         root["asks"] = root["path"] in asks
         root["unmarked"] = root["asks"] and presence.is_unmarked(conn, root["path"])
+        root["warning"] = presence.warning(conn, root["path"]) if root["asks"] else ""
     return respond_ok({"trial": engine_mode() == "shadow", **page})
 
 

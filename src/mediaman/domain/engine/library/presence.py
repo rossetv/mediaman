@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 from mediaman.platform.storage.disk_reads import DiskReads
-from mediaman.shared.evicted import has_titles
+from mediaman.shared.evicted import count_titles, has_titles
 
 #: The file importing.run's ``mark_root`` leaves in a library folder.
 MARKER = ".mediaman-root"
@@ -43,6 +43,11 @@ WAKING = (
 EMPTY = (
     "The library folder {folder} is empty, so nothing is downloaded for it. If its disk is"
     " connected, say so in Settings, Quality & Files, in the folder of its library."
+)
+#: What the question of an empty folder says besides, where Plex still lists titles in it.
+LISTED = (
+    "Plex still lists {titles} in this folder, so its disk may not be connected. Only say yes if"
+    " it really is empty now."
 )
 #: What a person is told of one an earlier version found empty and could not mark, while
 #: mediaman still cannot write there.
@@ -233,6 +238,14 @@ def waiting(conn: sqlite3.Connection) -> list[str]:
     that ``away`` lists waits for its disk."""
     looks = _looks.read_all(_folders(conn), look)
     return [f for f, found in looks.items() if found is not None and _asks(conn, f, found)]
+
+
+def warning(conn: sqlite3.Connection, folder: str) -> str:
+    """What a person is to know before a yes for *folder*; "" where Plex lists nothing in it."""
+    found = _looks.read(folder, look)
+    count = count_titles(conn, folder, found.real if found else folder)
+    titles = f"{count} title{'' if count == 1 else 's'}"
+    return LISTED.format(titles=titles) if count else ""
 
 
 def say_connected(

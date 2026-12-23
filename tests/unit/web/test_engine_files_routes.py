@@ -16,6 +16,7 @@ from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import router
+from tests.helpers.factories import insert_media_item
 
 NOW = "2026-01-01T12:00:00+00:00"
 URL = "/api/engine/quality-files"
@@ -504,3 +505,15 @@ def test_a_folder_the_yes_could_not_mark_is_listed_as_one_that_cannot_be_written
 
     [after] = api.get(URL).json()["roots"]
     assert (before["unmarked"], after["unmarked"]) == (False, True)
+
+
+def test_a_folder_asked_about_says_what_plex_still_lists_in_it(api, conn, tmp_path):
+    films = tmp_path / "films"
+    films.mkdir()
+    api.post(URL, json={"libraries": [_setup("1", "movie", films)]})
+    assert api.get(URL).json()["roots"][0]["warning"] == ""  # asked, and Plex lists nothing there
+
+    insert_media_item(conn, id="t", file_path=f"{films}/Film/film.mkv")
+
+    [root] = api.get(URL).json()["roots"]
+    assert root["asks"] and "Plex still lists 1 title in this folder" in root["warning"]

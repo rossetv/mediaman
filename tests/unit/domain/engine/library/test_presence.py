@@ -294,3 +294,14 @@ def test_whether_a_folder_takes_writing_is_asked_beside_the_caller(conn, library
     )
 
     assert presence.unmarked(conn) == [str(library)]
+
+
+def test_the_question_warns_where_plex_still_lists_titles_in_the_folder(conn, library):
+    assert presence.warning(conn, str(library)) == ""
+    for n, more in enumerate(({"show_rating_key": "7"}, {"show_rating_key": "7"}, {})):
+        insert_media_item(conn, id=f"t{n}", file_path=f"{library}/Title {n}/file.mkv", **more)
+
+    assert presence.warning(conn, str(library)) == (  # two seasons of one show are one title
+        "Plex still lists 2 titles in this folder, so its disk may not be connected. Only say yes"
+        " if it really is empty now."
+    )
