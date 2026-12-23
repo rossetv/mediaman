@@ -171,7 +171,9 @@ def test_a_download_under_way_goes_with_an_episode_listed_anew_as_the_same(conn,
 
 
 @pytest.mark.parametrize("asked_for", [(1, 2), (2,)])
-def test_an_episode_that_shifts_onto_a_wanted_ones_number_takes_the_wish_over(conn, asked_for):
+def test_an_episode_nobody_wants_stays_so_at_the_number_of_a_wanted_one_the_source_drops(
+    conn, asked_for
+):
     sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, monitor_new="none")
     store.add_season(conn, sid, 1)
     ids = [
@@ -179,7 +181,7 @@ def test_an_episode_that_shifts_onto_a_wanted_ones_number_takes_the_wish_over(co
         for n in (1, 2, 3)
     ]
     store.refresh_episodes(conn, sid, [_ep(1, 1, 1), _ep(3, 1, 2)], LATER)
-    assert _wanted_ids(conn) == {ids[1], *([ids[0]] if 1 in asked_for else [])}
+    assert _wanted_ids(conn) == ({ids[0]} if 1 in asked_for else set())
     assert len(store.list_episodes(conn, sid)) == 2
 
 

@@ -865,15 +865,15 @@ def _by_number(
         )
     }
     rows = list_episodes(conn, series_id)
-    astray: dict[int, set[tuple[int, int]]] = {}
+    astray: dict[int, tuple[set[tuple[int, int]], int]] = {}
     for row in rows:
         numbers = _filed_as(files[row["file_id"]]) if row["file_id"] is not None else None
         if numbers and _place(row) not in numbers:
-            astray[row["file_id"]] = numbers
+            astray[row["file_id"]] = numbers, row["monitored"]
             conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE id = ?", (row["id"],))
-    for file_id, numbers in astray.items():
+    for file_id, (numbers, monitored) in astray.items():
         for season, number in numbers - {_place(r) for r in rows if r["file_id"] == file_id}:
-            home = add_episode(conn, series_id, season, number)
+            home = add_episode(conn, series_id, season, number, monitored=monitored)
             conn.execute("UPDATE engine_episodes SET file_id = ? WHERE id = ?", (file_id, home))
     if astray:
         rows = list_episodes(conn, series_id)
@@ -998,10 +998,6 @@ _HOLDS_ABSOLUTE = (
 )
 
 
-#: How many episodes that left their file at another number one refresh of a show makes wanted.
-MOVED_AT_ONCE = 5
-
-
 def refresh_episodes(
     conn: sqlite3.Connection,
     series_id: int,
@@ -1016,9 +1012,7 @@ def refresh_episodes(
     episode, the row at its new number is that episode's, and what was fetched for the old number
     is whichever episode's the source has there. An episode at a number with no row is new.
 
-    An episode that moved is wanted if it was and its season is. Where its file stayed at a number
-    the source has no longer, only ``MOVED_AT_ONCE`` of a show are made wanted by one refresh: the
-    row there keeps the episode's ids until then, and so tells of one that waits.
+    An episode that moved is wanted if it was and, in another season, that is.
 
     Each item carries season_number, episode_number and a tmdb_episode_id or tvdb_episode_id. A
     value the source leaves as None never replaces the one stored of that episode. Of two items at
@@ -1085,7 +1079,9 @@ def refresh_episodes(
             """What is stored of the source's *ep*: in *row* if that has it, else in another."""
             if row is not None and _with_id([row], ep):
                 return row
-            return None if frozen else next(iter(_with_id(stored, ep)), None)
+            # A number the source has no longer still tells of the episode that was there.
+            others = [] if frozen else _with_id(stored, ep)
+            return min(others, key=lambda r: r["gone_from_source_at"] is not None, default=None)
 
         def is_wanted(ep: Mapping[str, Any], season: int) -> bool:
             """Whether the show's own wish for new episodes takes in *ep*."""
@@ -1100,16 +1096,10 @@ def refresh_episodes(
                 (series_id,),
             )
         }
-        left_behind = [r for r in rows if r["file_id"] is not None and r["id"] not in seen]
-        waiting: list[tuple[tuple[int, int], int, sqlite3.Row]] = []
-        for row, ep in [] if frozen else pairs:
-            for there in _with_id(left_behind, ep):
-                if _with_id([row], ep) and row["file_id"] is None and not row["monitored"]:
-                    waiting.append((_place(ep), row["id"], there))
-                else:
-                    _forget_episode(conn, there["id"])
-        waits = {row_id for _, row_id, _ in waiting} | _with_file_deleted(conn, series_id)
-        unwanted = {r["season_number"] for r in rows if not r["monitored"] and r["id"] not in waits}
+        deleted = _with_file_deleted(conn, series_id)
+        unwanted = {
+            r["season_number"] for r in rows if not r["monitored"] and r["id"] not in deleted
+        }
         for row, item in pairs:
             ep = item
             if ep.get("renumbers") and not renumbers:
@@ -1202,6 +1192,8 @@ def refresh_episodes(
         def moves_wanted(was: sqlite3.Row, season: int) -> bool:
             """Whether an episode wanted as *was* is wanted in *season* too: moving turns nothing
             on that was off."""
+            if season == was["season_number"]:
+                return bool(was["monitored"])
             off = switched_off | evicted
             return bool(
                 series["monitored"]
@@ -1211,6 +1203,34 @@ def refresh_episodes(
                 and (series["monitor_new"] == "all" or season in wanted_whole)
             )
 
+        def newcomer_wanted(ep: Mapping[str, Any]) -> bool:
+            """Whether an episode the show never had is wanted."""
+            season = ep["season_number"]
+            grows = series["monitor_new"] == "none" and season in wanted_whole and season != 0
+            return (is_wanted(ep, season) or grows) and not _was_reissued(
+                _reissue_key(ep.get("title"), ep.get("air_date_utc")), reissued
+            )
+
+        # The wish goes with the episode, and does not stay with the number.
+        given = set() if frozen else _ids_in(items)
+        for row, ep in pairs if given else ():
+            was = known(ep, row)
+            if was is row:
+                continue
+            if was is not None:
+                wish = moves_wanted(was, row["season_number"])
+            elif (
+                row["file_id"] is None
+                and row["id"] not in held
+                and any((c, row[c]) in given for c in _ID_COLUMNS)
+            ):
+                wish = newcomer_wanted(ep)
+            else:
+                continue  # something was fetched for it, or it is the episode it was, listed anew
+            conn.execute(
+                "UPDATE engine_episodes SET monitored = ? WHERE id = ?", (int(wish), row["id"])
+            )
+
         for ep in new:
             season = ep["season_number"]
             place = (series_id, season, ep["episode_number"])
@@ -1218,17 +1238,10 @@ def refresh_episodes(
                 not ep.get("frozen_new") or _one(conn, f"SELECT 1 {_AT_NUMBER}", *place)
             ):
                 continue
-            air: str = ep.get("air_date_utc") or ""
-            policy = series["monitor_new"]
-            grows = policy == "none" and season in wanted_whole and season != 0
-            monitored = (is_wanted(ep, season) or grows) and not _was_reissued(
-                _reissue_key(ep.get("title"), air), reissued
-            )
             was = known(ep)
-            waits_there = was is not None and any(r["id"] == was["id"] for r in left_behind)
-            if was is not None:
-                monitored = not waits_there and moves_wanted(was, season)
-            add_season(conn, series_id, season, policy != "none" and season != 0, now=now)
+            monitored = newcomer_wanted(ep) if was is None else moves_wanted(was, season)
+            follows = series["monitor_new"] != "none" and season != 0
+            add_season(conn, series_id, season, follows, now=now)
             episode_id = add_episode(
                 conn,
                 series_id,
@@ -1242,12 +1255,6 @@ def refresh_episodes(
                     "UPDATE engine_episodes SET source_disputed = ? WHERE id = ?",
                     (int(bool(ep["disputed"])), episode_id),
                 )
-            if was is not None and waits_there:
-                waiting.append((_place(ep), episode_id, was))
-        due = [w for w in sorted(waiting, key=lambda w: w[0]) if moves_wanted(w[2], w[0][0])]
-        for _, episode_id, there in due[:MOVED_AT_ONCE]:
-            conn.execute("UPDATE engine_episodes SET monitored = 1 WHERE id = ?", (episode_id,))
-            _forget_episode(conn, there["id"])
         if moves:
             logger.info("%s: the guide has moved or dropped %d numbers", series["title"], moves)
         if series["series_type"] == "anime":
@@ -1295,14 +1302,6 @@ def _one_a_number(
     for ep in sorted(items, key=lambda ep: known.isdisjoint(_given(ep, _ID_COLUMNS).items())):
         chosen.setdefault((ep["season_number"], ep["episode_number"]), ep)
     return list(chosen.values())
-
-
-def _forget_episode(conn: sqlite3.Connection, episode_id: int) -> None:
-    """Leave a row its number and its file alone: the source's episode has another row."""
-    conn.execute(
-        "UPDATE engine_episodes SET tmdb_episode_id = NULL, tvdb_episode_id = NULL WHERE id = ?",
-        (episode_id,),
-    )
 
 
 def _take_over(conn: sqlite3.Connection, old: int, new: int) -> None:
