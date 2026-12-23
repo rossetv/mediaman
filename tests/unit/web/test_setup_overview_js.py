@@ -250,3 +250,16 @@ def test_a_fault_goes_by_itself_while_the_page_stays_open_and_nothing_is_read_un
     assert (seen["more"], seen["then"]) == (1, "Ready. Ask for anything.")
     # With all well there is nothing to read again for.
     assert seen["left"] == 0
+
+
+def test_nzbget_that_was_well_is_ticked_at_once_and_a_new_fault_is_said_where_it_stands():
+    seen = _out()["lastWell"]
+    first, then = seen["first"], seen["then"]
+
+    assert (first["answer"], first["line"], first["mark"]) == (
+        "Ready. Ask for anything.",
+        "Through NZBGet",
+        "ok",
+    )
+    assert (then["line"], then["mark"]) == ("NZBGet isn’t answering", "bad")
+    assert (then["on"], then["left"]) == (first["on"], [])

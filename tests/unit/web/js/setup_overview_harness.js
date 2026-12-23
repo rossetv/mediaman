@@ -75,6 +75,7 @@ async function open(over = {}, d = nzbget([]), answers = {}, sent = null) {
   if (sent) {
     root.setAttribute('data-state', JSON.stringify(server.state));
     MM.settings = { ...MM.settings, downloading: { known: { ...sent.known, checking: true } } };
+    if (sent.well) root.setAttribute('data-downloads-well', '');
     server.fails = !!sent.fails;
   }
   doc.body.appendChild(root);
@@ -193,6 +194,16 @@ async function addressed() {
   const link = t.q('#fs-row-email a').getAttribute('href');
   await t.emit('settings/overview/nzbget');
   return { first, link, then: t.openRows() };
+}
+
+/* NZBGet was well a while ago: before it answers now, and as it then turns out to be down. */
+async function lastWell() {
+  let answer;
+  const t = await open({}, new Promise((done) => { answer = done; }), {}, { known: nzbget([]), well: true });
+  const first = said(t);
+  answer(nzbget([down('nzbget_down', 'nzbget')]));
+  await t.settle();
+  return { first, then: said(t) };
 }
 
 const nzbgetDown = () => nzbget([down('nzbget_down', 'nzbget')]);
@@ -321,7 +332,7 @@ async function keptAnswers() {
   return { old: two(old), none: two(none), reads, refused: [markOf(refused, 'plex'), refused.heard], heals: [failing, markOf(heals, 'tmdb')] };
 }
 
-const scenarios = { stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
+const scenarios = { lastWell, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

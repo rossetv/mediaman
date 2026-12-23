@@ -32,6 +32,7 @@ from mediaman.domain.ai.options import option
 from mediaman.domain.ai.picks.personal import picks_people
 from mediaman.domain.ai.usage import month_usage
 from mediaman.domain.auth.middleware import resolve_admin_page_session
+from mediaman.domain.downloads import strip
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.activity.last_active import active_people
 from mediaman.domain.setup import plex_server, state
@@ -62,6 +63,9 @@ from mediaman.web.routes.watch.pages import (
 __all__ = ["router", "settings_page"]
 
 logger = logging.getLogger(__name__)
+
+#: How long that downloads were well is told as how they are, while they are looked at again.
+_WELL_S = 3600.0
 
 router = APIRouter()
 
@@ -99,6 +103,20 @@ def _sent_with_pane(what: str, read: Callable[[], dict[str, Any]]) -> dict[str, 
     except Exception:  # rationale: only a head start, asked again by the page; Settings, where a fault is put right, must open
         logger.warning("settings.pane.%s_unread", what, exc_info=True)
         return None
+
+
+def _downloads_well(known: dict[str, Any] | None) -> bool:
+    """Whether the last whole look at downloading, an hour old at most, found NZBGet answering
+    with the settings it now has, and nothing, a folder's disk included, holding downloads up."""
+    nzbget = (known or {}).get("nzbget") or {}
+    last = strip.shared.newest()
+    return (
+        last is not None
+        and last.age_s <= _WELL_S
+        and not last.strip.outage
+        and nzbget.get("state") == "ok"
+        and bool(nzbget["answered_at"])
+    )
 
 
 @cache
@@ -170,6 +188,11 @@ def settings_page(request: Request) -> Response:
         if isinstance(saved, str):
             settings[model_key] = current_model(saved)
 
+    known = (
+        _sent_with_pane("downloading", partial(known_body, request))
+        if engine_settings_shown()
+        else None
+    )
     templates = cast(Jinja2Templates, request.app.state.templates)
     response = templates.TemplateResponse(
         request,
@@ -203,9 +226,8 @@ def settings_page(request: Request) -> Response:
             "setup_state": _sent_with_pane(
                 "setup", partial(state.admin_state, conn, username, look=False)
             ),
-            "downloading_known": _sent_with_pane("downloading", partial(known_body, request))
-            if engine_settings_shown()
-            else None,
+            "downloading_known": known,
+            "downloads_well": _downloads_well(known),
             "service_answers": _sent_with_pane(
                 "services", partial(service_answers, conn, config.secret_key)
             ),

@@ -38,7 +38,7 @@
   {% endif %}
 
   {# What is left to connect, what is connected and what can wait (js/setup/overview.js). #}
-  <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}></div>
+  <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}{% if downloads_well %} data-downloads-well{% endif %}></div>
 
   {% set s = settings or {} %}
   {# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}

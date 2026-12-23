@@ -316,7 +316,7 @@ class TestAvailable:
     ):
         monkeypatch.setattr(
             _data,
-            "_cached_disk_usage",
+            "_media_root_usage",
             lambda path: {"total_bytes": 100 * GB, "used_bytes": 60 * GB, "free_bytes": 40 * GB},
         )
         insert_media_item(conn, id="m", media_type="movie", file_size_bytes=30 * GB)

@@ -145,8 +145,6 @@
 }
 /* Named as the cards above are. */
 .setg-pg .ov-services-hd h3 { font-size: calc(11rem / 17); font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .12em; }
-.setg-pg .ov-services-sum { font-size: calc(13rem / 17); color: var(--t3); }
-.setg-pg .ov-services-sum.is-bad { color: var(--t1); font-weight: 500; }
 /* Nine tiles: one column on a phone, two, then three rows of three. */
 .setg-pg .ov-services-grid {
   list-style: none; margin: 0; padding: 0;
