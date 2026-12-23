@@ -107,11 +107,13 @@ _TMDB_PICTURE = re.compile(
 )
 _TMDB_PATH = re.compile(r"/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))")
 _TMDB_WIDTHS = (185, 342, 500, 780, 1280)
-# The least width Plex sizes a picture to: a poster is drawn at most 260 px
-# wide on the TV's 1920 px screen, and an episode's still (thumb_url) on a card 420 px wide.
-_PLEX_POSTER_WIDTH = 300
-_PLEX_STILL_WIDTH = 600
-# The app draws a 1920 px stage, scaled to the screen: a smaller screen is sent smaller Plex pictures.
+# The widths a picture is asked for on the app's 1920 px stage, whatever width the web page asks:
+# the narrowest kept size that covers it as drawn, grown under the focus. A poster card is 260 px
+# wide; a wide card (a still, Continue watching's posters) 437 px, a film's own poster 400 px.
+_CARD_WIDTH = 300
+_WIDE_WIDTH = 480
+_POSTER_KEYS = frozenset({"poster", "poster_url", "poster_urls", "poster_path"})
+# The app draws a 1920 px stage, scaled to the screen: a smaller screen is sent smaller pictures.
 _STAGE_WIDTH = 1920
 _LEAST_SCALE = 0.25
 #: Keys whose value is a picture: one this TV cannot be given an address for is left out.
@@ -213,11 +215,11 @@ def _picture(
     value: str,
     *,
     named: bool,
-    still: bool = False,
+    drawn: int | None = None,
     scale: float = 1.0,
 ) -> str | None:
-    """This TV's address of the picture *value* names, a *still* of an episode or not, for a
-    screen *scale* of the stage; None for one it has no address for."""
+    """This TV's address of the picture *value* names, *drawn* that wide on the stage where
+    known, for a screen *scale* of the stage; None for one it has no address for."""
     if (plex := _PLEX_PICTURE.fullmatch(value)) is not None:
         query = parse_qs(plex.group(2) or "")
         if "source" in query:
@@ -228,15 +230,13 @@ def _picture(
         if kind == "plex-art":
             return _art(request, held, plex.group(1), scale)
         address = tv_viewer.img_url(request, held, kind, plex.group(1))
-        asked = query.get("w", [""])[0]
-        least = _PLEX_STILL_WIDTH if still else _PLEX_POSTER_WIDTH
-        # The web page's narrower width would blur on the TV's wider cards.
-        width = max(int(asked), least) if _WIDTH.fullmatch(asked) else least
-        return f"{address}&w={math.ceil(width * scale)}"
+        return f"{address}&w={math.ceil((drawn or _CARD_WIDTH) * scale)}"
     if (tmdb := _TMDB_PICTURE.fullmatch(value)) is not None:
-        return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1), scale), tmdb.group(2))
+        size = f"w{drawn}" if drawn else tmdb.group(1)
+        return tv_viewer.img_url(request, held, _tmdb_kind(size, scale), tmdb.group(2))
     if named and (path := _TMDB_PATH.fullmatch(value)) is not None:
-        return tv_viewer.img_url(request, held, _tmdb_kind("w342", scale), path.group(1))
+        kind = _tmdb_kind(f"w{drawn or _CARD_WIDTH}", scale)
+        return tv_viewer.img_url(request, held, kind, path.group(1))
     return None
 
 
@@ -251,7 +251,8 @@ def _pictures(
         return [_pictures(request, held, v, key, scale) for v in value]
     if isinstance(value, str):
         named = key in _PICTURE_KEYS
-        shown = _picture(request, held, value, named=named, still=key == "thumb_url", scale=scale)
+        drawn = _WIDE_WIDTH if key == "thumb_url" else _CARD_WIDTH if key in _POSTER_KEYS else None
+        shown = _picture(request, held, value, named=named, drawn=drawn, scale=scale)
         if shown is not None or named:
             return shown
     return value
@@ -354,6 +355,7 @@ def _card(
     strip_held: Held,
     here: Callable[[], frozenset[str]],
     says: Callable[[tuple[object, ...]], str | None],
+    drawn: int = _CARD_WIDTH,
 ) -> dict[str, Any] | None:
     """One card as the TV shows it, from a card of any of the Watch page's rows; None for one
     that names no title the TV can open. *here* reads the names of the TV's people, and *says*
@@ -383,7 +385,7 @@ def _card(
     year = raw.get("year")
     poster = raw.get("poster_url")
     if isinstance(poster, str):
-        poster = _picture(request, held, poster, named=True, scale=_scale(request))
+        poster = _picture(request, held, poster, named=True, drawn=drawn, scale=_scale(request))
     return {
         "ref": ref,
         "rating_key": rating_key,
@@ -441,17 +443,22 @@ def _cards(
     raws: Any,
     strip_held: Held | None = None,
     found_fields: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    row: str = "",
 ) -> list[dict[str, Any]]:
     """*raws* as cards, said as the strip says them: as read once by the caller, or read now.
-    *found_fields* gives each card what else a found title says, from its raw."""
+    *found_fields* gives each card what else a found title says, from its raw. The cards of
+    the *row* Continue watching are the app's wide ones."""
     if strip_held is None:
         strip_held = _strip_held(request)
     # Read once for all the cards, and only where one is of a title watched together.
     here = cache(lambda: frozenset(repo.people(get_db(), held.id)))
     says = _says(held.owner)
+    drawn = _WIDE_WIDTH if row == "continue" else _CARD_WIDTH
     cards = []
     for raw in raws:
-        if isinstance(raw, dict) and (card := _card(request, held, raw, strip_held, here, says)):
+        if isinstance(raw, dict) and (
+            card := _card(request, held, raw, strip_held, here, says, drawn)
+        ):
             if found_fields is not None:
                 card |= found_fields(raw)
             cards.append(card)
@@ -701,7 +708,7 @@ def app_home(request: Request, viewer: _ReadsViewer) -> Response:
             continue
         try:
             raws, after = future.result()
-            items = _cards(request, viewer.tv, raws, strip_held)
+            items = _cards(request, viewer.tv, raws, strip_held, row=row_id)
         except Exception:
             logger.warning("tv.app.home row=%s failed", row_id, exc_info=True)
             continue
@@ -809,7 +816,7 @@ def app_row(request: Request, kind: str, viewer: _ReadsViewer, after: str = "") 
                 logger.info("tv.app.row row=%s made again", kind, exc_info=True)
         if raws is None:
             raws, _end = whole()
-        return respond_ok({"items": _cards(request, viewer.tv, raws), "after": None})
+        return respond_ok({"items": _cards(request, viewer.tv, raws, row=kind), "after": None})
     running = None if after else _in_flight((viewer.username, kind))
     if running is not None:
         # Home may drop it, still queued, after it was found here, or it may fail: it is then
@@ -913,6 +920,11 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     if kind in ("movie", "show") and not body.get("backdrop_url"):
         # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
         extra["backdrop_url"] = _art(request, viewer.tv, key, _scale(request))
+    # A film's own poster stands larger than the cards under it.
+    if body.get("kind") == "movie" and isinstance(poster := body.get("poster_url"), str):
+        extra["poster_url"] = _picture(
+            request, viewer.tv, poster, named=True, drawn=_WIDE_WIDTH, scale=_scale(request)
+        )
     if "now" in body:
         extra["now"] = _with_stop(request, viewer, body["now"])
     return _relay(request, viewer, answer, **extra)
