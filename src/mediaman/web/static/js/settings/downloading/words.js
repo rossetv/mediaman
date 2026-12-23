@@ -380,11 +380,9 @@
     indexer_used_up: function (p, data) {
       var it = idx(p, data);
       var spent = p.what === 'downloads' ? 'downloads' : 'searches';
-      var limit = it.row[p.what === 'downloads' ? 'daily_grab_limit' : 'daily_query_limit'];
       var on = p.until ? 'It goes on by itself ' + at(p.until, data.now) + '.' : 'It goes on by itself.';
       return alone(it.name + ' is used up for today',
-        (limit ? 'All ' + number(limit) + ' of today’s ' + spent + ' are spent. ' : 'Today’s ' + spent + ' are spent. ') +
-        on + it.rest,
+        'Today’s ' + spent + ' are used up. ' + on + it.rest,
         { brief: on, nav: 'Used up for today', acts: [go(BASE + '/indexer-new', 'Add another indexer', 'secondary')] });
     },
     indexer_fault: function (p, data) {

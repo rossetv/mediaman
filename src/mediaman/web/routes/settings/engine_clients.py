@@ -1,6 +1,7 @@
 """Admin JSON routes for the engine's download clients: list, add, change and remove.
 
-NZBGet is the one kind. A client's password is never sent back: a row carries
+NZBGet is the one kind. An address or a login is saved only once NZBGet answers to it; a
+press that fails saves nothing. A client's password is never sent back: a row carries
 ``has_password`` only, and a change that leaves it out, or sends it empty, keeps the stored
 one. Every route is absent while the engine is off.
 """
@@ -9,7 +10,9 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -22,6 +25,7 @@ from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import (
+    KEY_UNREADABLE,
     Name,
     Secret,
     Url,
@@ -30,12 +34,26 @@ from mediaman.web.routes.settings.engine_common import (
     require_engine,
     throttled,
 )
+from mediaman.web.routes.settings.engine_downloading import _ask_all
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/engine/clients", dependencies=[Depends(require_engine)])
 
 _KINDS = ("movie", "tv", "anime")
+#: Held while one is added, so that two presses never make two.
+_adding = threading.Lock()
+#: By NZBGet's answer: the field at fault and what is said of it.
+_REFUSALS = {
+    "login": ("password", "NZBGet refuses that user name or password"),
+    "add_only": (
+        "username",
+        "That NZBGet login can only add downloads (use its main one, the ControlUsername)",
+    ),
+    "name": ("url", "There is no machine by that name"),
+    "refused": ("url", "mediaman may not connect to that address"),
+    "silent": ("url", "NZBGet isn’t answering at that address right now"),
+}
 
 
 def _plain_text(value: str) -> str:
@@ -110,6 +128,66 @@ def list_clients(request: Request, admin: str = Depends(get_current_admin)) -> J
     return respond_ok({"clients": [_shape(r, keyed) for r in rows]})
 
 
+def _place(url: str) -> tuple[str, str, str]:
+    """What makes two addresses the same NZBGet."""
+    parts = urlsplit(url)
+    return parts.scheme, parts.netloc.lower(), parts.path.rstrip("/")
+
+
+def _saved_password(conn: sqlite3.Connection, secret_key: str, client_id: int) -> str | None:
+    from mediaman.domain.engine import config_store
+
+    try:
+        row = config_store.get_client(conn, secret_key, client_id, with_secret=True)
+    except KEY_UNREADABLE:
+        return None
+    return row["password"] if row else None
+
+
+def _save(
+    request: Request,
+    current: dict[str, Any] | None,
+    fields: dict[str, Any],
+    password: str | None,
+) -> Response:
+    """Add a client, or change *current*, having asked NZBGet first where its address or
+    login is new. Nothing is written for one that does not work."""
+    from mediaman.domain.engine import config_store
+
+    conn = get_db()
+    secret_key = request.app.state.config.secret_key
+    new = current is None
+    row = {"id": 0, "username": "", **(current or {}), **fields}
+    saved = None if current is None else _saved_password(conn, secret_key, current["id"])
+    asked = (
+        current is None
+        or password not in (None, saved)
+        or _place(row["url"]) != _place(current["url"])
+        or (row["username"] or "") != (current["username"] or "")
+    )
+    if asked:
+        row |= {"enabled": True, "password": password or saved}
+        # The check of the Downloading page, with its time limit.
+        got = _ask_all(row, lambda: [], [])[0]
+        answer = "silent" if got is None else got.answer
+        if answer != "ok":
+            field, said = _REFUSALS[answer]
+            message = f"{said}, so nothing was {'saved' if new else 'changed'}."
+            return respond_err("not_working", status=422, field=field, message=message)
+    if current is None:
+        client_id = config_store.add_client(
+            conn, secret_key, kind=fields.pop("kind", "nzbget"), password=password, **fields
+        )
+        logger.info("engine.client_added id=%d", client_id)
+    else:
+        client_id = current["id"]
+        try:
+            config_store.update_client(conn, secret_key, client_id, password=password, **fields)
+        except KeyError:
+            return not_found()
+    return respond_ok({"client": _one(conn, secret_key, client_id)}, status=201 if new else 200)
+
+
 @router.post("")
 def add_client(
     request: Request,
@@ -117,7 +195,9 @@ def add_client(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Add a client; ``{"ok": true, "client": {...}}`` with status 201."""
+    """Add a client once NZBGet answers; ``{"ok": true, "client": {...}}`` with status 201.
+    One already saved at the same address is changed instead, with status 200. One that does
+    not work is refused with 422 ``not_working`` and its ``field``."""
     from mediaman.domain.engine import config_store
 
     conn = get_db()
@@ -129,18 +209,14 @@ def add_client(
     password = fields.pop("password", None) or None
     if (null := _without_nulls(fields)) is not None:
         return _bad(f"{null} cannot be empty")
-    secret_key = request.app.state.config.secret_key
-    client_id = config_store.add_client(
-        conn,
-        secret_key,
-        kind=fields.pop("kind", "nzbget"),
-        name=fields.pop("name"),
-        url=fields.pop("url"),
-        password=password,
-        **fields,
-    )
-    logger.info("engine.client_added id=%d", client_id)
-    return respond_ok({"client": _one(conn, secret_key, client_id)}, status=201)
+    with _adding:
+        place = _place(body.url)
+        rows = config_store.list_clients(conn, request.app.state.config.secret_key)
+        there = next((r for r in rows if _place(r["url"]) == place), None)
+        if there is not None:
+            del fields["name"]
+            fields.setdefault("enabled", True)
+        return _save(request, there, fields, password)
 
 
 @router.put("/{client_id}")
@@ -151,7 +227,8 @@ def update_client(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Change the fields sent; an empty or absent ``password`` keeps the stored one."""
+    """Change the fields sent; an empty or absent ``password`` keeps the stored one. A new
+    address or login is saved only if NZBGet answers to it, else none of what was sent is."""
     from mediaman.domain.engine import config_store
 
     conn = get_db()
@@ -170,11 +247,7 @@ def update_client(
         refused = reauth_refusal(conn, session_token, admin)
     if refused is not None:
         return refused
-    try:
-        config_store.update_client(conn, secret_key, client_id, password=password, **fields)
-    except KeyError:
-        return not_found()
-    return respond_ok({"client": _one(conn, secret_key, client_id)})
+    return _save(request, current, fields, password)
 
 
 @router.delete("/{client_id}")

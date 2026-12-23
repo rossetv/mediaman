@@ -17,6 +17,7 @@ from mediaman.domain.mail import indexer_expiry
 from mediaman.platform.db import get_db
 from mediaman.web.routes.settings import engine_clients, engine_indexers
 from tests.unit.domain.engine.clients.test_checks import StubNzbget
+from tests.unit.web.test_engine_downloading_routes import StandIns
 
 KEY = "indexer-secret-0123"
 PASSWORD = "client-secret-0123"
@@ -28,10 +29,16 @@ def _engine_on(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
 
 
+class _Usable(StubNzbget):
+    def pauses(self):
+        return False, False
+
+
 @pytest.fixture(autouse=True)
-def _nzbget_keeps_history(monkeypatch):
-    """No test reaches a real NZBGet when a client is saved."""
-    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: StubNzbget())
+def _all_answer(fake_http, fake_response, monkeypatch, tmp_path):
+    """What is typed here works, and no test reaches a real indexer or NZBGet."""
+    fake_http.handler(StandIns(fake_response, tmp_path))
+    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: _Usable())
 
 
 @pytest.fixture
@@ -78,7 +85,8 @@ def test_adding_changing_and_removing_an_indexer_each_tell_the_running_engine(cl
     told: list[int] = []
     # Told on the request's thread, so it reads through that thread's connection.
     client.app.state.engine = SimpleNamespace(
-        indexers_changed=lambda: told.append(len(config_store.list_indexers(get_db(), secret_key)))
+        indexers_changed=lambda: told.append(len(config_store.list_indexers(get_db(), secret_key))),
+        indexer_answered=lambda *answer: None,
     )
 
     url = f"/api/engine/indexers/{_new_indexer(client).json()['indexer']['id']}"
@@ -263,7 +271,7 @@ def test_a_new_address_or_password_for_a_client_needs_a_recent_password_check(cl
 def test_a_client_is_saved_though_nzbget_keeps_no_history_so_the_page_can_say_so(
     client, monkeypatch
 ):
-    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: StubNzbget(keep_history=0))
+    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: _Usable(keep_history=0))
     assert _new_client(client).status_code == 201
     assert client.get("/api/engine/clients").json()["clients"][0]["enabled"] is True
 
@@ -296,7 +304,7 @@ def test_a_client_can_be_removed_with_its_path_mappings(client, conn):
     assert client.delete(f"/api/engine/clients/{client_id}").status_code == 404
 
 
-class _Nzbget(StubNzbget):
+class _Nzbget(_Usable):
     built = []
 
     def __init__(self, config, **kw):

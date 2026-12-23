@@ -1,6 +1,7 @@
 /**
- * settings/downloading/connect.js — saving NZBGet's or an indexer's connection and checking it at
- * once. No page: whoever draws a form calls it, and shows what it gives.
+ * settings/downloading/connect.js — saving NZBGet's or an indexer's connection, which the server
+ * does only once it works, and telling what is still the matter. No page: whoever draws a form
+ * calls it, and shows what it gives.
  *
  *   C.nzbget({url, username, password, more}, data)
  *   C.indexer({address, key, path, id, more}, data)
@@ -18,7 +19,7 @@
  * 'reauth_cancelled'.
  *
  *   C.nameOf(address, taken)   a name for an indexer, from its address, none of `taken`
- *   C.refusal(err)             {field, text} of the server's refusal of one field, else null
+ *   C.refusal(err)             {field, text} of the server's refusal of what was typed, else null
  *   C.split(address, whole)    {base_url, api_path, api_key} of a pasted API address, or null
  *                              for one to keep as it is; with `whole` any path is taken apart
  *   C.badUrl(value)            why that is no address, '' when it is one
@@ -101,6 +102,9 @@
 
   /* A refusal that names a field, as {field, text}; null where it names none. */
   function refusal(err) {
+    if (err && err.error === 'not_working') {
+      return { field: FIELDS[err.data.field] || err.data.field, text: err.data.message, needsPath: err.data.field === 'path' };
+    }
     var first = err && err.status === 422 && err.data && Array.isArray(err.data.detail) && err.data.detail[0];
     if (!first || !first.loc) return null;
     var name = first.loc[1];
@@ -109,14 +113,15 @@
     return { field: FIELDS[name] || name, text: LABELS[name] + ' ' + why + '.' };
   }
 
-  /* Writes, has *what* checked and reads the page again. Once written it never rejects, or a
-     second try would add the same thing twice. */
+  /* Writes, and reads the page again. NZBGet is checked besides, for what keeps no save back, as
+     is anything the server saved without asking it. Once written this never rejects. */
   function save(write, what, words, data) {
     return (write ? MM.reauth.run(write, words) : Promise.resolve({})).then(function (got) {
       var record = got.indexer || got.client;
       var id = record ? record.id : what.id;
       var asked = what.what === 'indexer' ? { what: 'indexer', id: id } : { what: what.what };
-      return MM.api.post(API + '/check', asked).then(function (fresh) {
+      var read = got.checked ? MM.api.get(API) : MM.api.post(API + '/check', asked);
+      return read.then(function (fresh) {
         return answer(fresh, { id: id, checked: true });
       }, function (err) {
         var why = UNCHECKED + MM.api.messageOf(err, NO_ANSWER);

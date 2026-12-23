@@ -69,6 +69,11 @@ class StandIns:
         #: Hosts of indexers that refuse their key, and of those that never answer.
         self.refusing: set[str] = set()
         self.hanging: set[str] = set()
+        #: Hosts nothing can be reached at, and hosts whose limit is used up.
+        self.gone: set[str] = set()
+        self.limited: set[str] = set()
+        #: Set to make NZBGet refuse the login.
+        self.turned_away = False
         self.release = threading.Event()
 
     def __call__(self, method, url, **kwargs):
@@ -81,7 +86,11 @@ class StandIns:
             # It never answers: an answer once the test is over would be followed by a request
             # that nothing stands in for any more.
             raise RuntimeError("the indexer hung")
-        if host in self.refusing:
+        if host in self.gone:
+            raise requests.ConnectionError("unreachable")
+        if host in self.limited:
+            said = '<error code="500" description="Request limit reached"/>'
+        elif host in self.refusing:
             said = f'<error code="100" description="bad key {kwargs["params"]["apikey"]}"/>'
         else:
             if kwargs["params"]["t"] != "caps":
@@ -94,6 +103,8 @@ class StandIns:
 
     def _nzbget(self, method):
         self.asked.append(method)
+        if self.turned_away:
+            return self._response(status=401)
         if self.broken is not None:
             raise self.broken
         if method == "config" and self.garbled is not None:
@@ -139,6 +150,9 @@ class _Running:
 
     def indexer_answered(self, *answer):
         IndexerStatusService(DbStatusStore()).answered(*answer)
+
+    def indexers_changed(self):
+        pass
 
     def client_read_at(self):
         return None
@@ -1055,3 +1069,92 @@ def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
     assert [h["reason"] for h in body["held"]] == [
         "The TV folder is empty. Say whether its disk is connected."
     ]
+
+
+# --- saved only once it works ---
+
+
+def _add_indexer(api, host="two.example", **body):
+    body = {"name": "Two", "base_url": f"https://{host}", "api_key": KEY} | body
+    return api.post("/api/engine/indexers", json=body)
+
+
+def _saved(conn, secret_key):
+    return config_store.list_indexers(conn, secret_key, with_secret=True)
+
+
+def test_a_wrong_key_saves_nothing_and_a_retry_leaves_one_indexer(api, conn, secret_key, net):
+    net.refusing.add("two.example")
+
+    refused = _add_indexer(api)
+
+    assert refused.status_code == 422
+    assert refused.json()["field"] == "key"
+    assert "refuses your key, so nothing was saved" in refused.json()["message"]
+    assert KEY not in refused.text
+    assert _saved(conn, secret_key) == []
+
+    net.refusing.clear()
+    first = _add_indexer(api)
+    again = _add_indexer(api, name="Two 2", base_url="https://Two.example/")
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert [row["name"] for row in _saved(conn, secret_key)] == ["Two"]
+
+
+def test_an_indexer_that_cannot_be_reached_is_not_saved(api, conn, secret_key, net):
+    net.gone.add("two.example")
+
+    refused = _add_indexer(api)
+
+    assert refused.json()["field"] == "address"
+    assert "isn’t answering right now" in refused.json()["message"]
+    assert _saved(conn, secret_key) == []
+
+
+def test_an_indexer_over_its_limit_for_now_is_saved(api, conn, secret_key, net):
+    net.limited.add("two.example")
+
+    assert _add_indexer(api).status_code == 201
+    assert len(_saved(conn, secret_key)) == 1
+
+
+@pytest.mark.parametrize("trouble", ["gone", "refusing"])
+def test_a_change_that_fails_its_check_keeps_every_old_value(api, conn, secret_key, net, trouble):
+    indexer_id = _indexer(conn, secret_key, "two.example", daily_query_limit=100)
+    getattr(net, trouble).add("two.example")
+
+    refused = api.put(
+        f"/api/engine/indexers/{indexer_id}",
+        json={"api_key": "another-key", "daily_query_limit": 5},
+    )
+
+    assert refused.status_code == 422
+    assert "so nothing was changed" in refused.json()["message"]
+    (row,) = _saved(conn, secret_key)
+    assert (row["api_key"], row["daily_query_limit"]) == (KEY, 100)
+
+
+def test_what_needs_no_check_is_saved_while_the_indexer_is_away(api, conn, secret_key, net):
+    indexer_id = _indexer(conn, secret_key, "two.example")
+    net.gone.add("two.example")
+    body = {"enabled": False, "api_key": KEY, "base_url": "https://two.example"}
+
+    assert api.put(f"/api/engine/indexers/{indexer_id}", json=body).status_code == 200
+    assert not _saved(conn, secret_key)[0]["enabled"]
+    assert net.asked == []
+
+
+def test_nzbget_is_saved_once_its_login_is_taken_and_only_once(api, conn, secret_key, net):
+    body = {"name": "NZBGet", "url": "http://nzbget.example:6789", "password": PASSWORD}
+    net.turned_away = True
+
+    refused = api.post("/api/engine/clients", json=body)
+
+    assert refused.json()["field"] == "password"
+    assert PASSWORD not in refused.text
+    assert config_store.list_clients(conn, secret_key) == []
+
+    net.turned_away = False
+    assert api.post("/api/engine/clients", json=body).status_code == 201
+    assert api.post("/api/engine/clients", json=body).status_code == 200
+    assert len(config_store.list_clients(conn, secret_key)) == 1

@@ -274,6 +274,13 @@ def test_an_indexers_own_page_names_it_where_the_sentence_needs_the_name(seen) -
     assert seen["headings"] == "Example is used up for today"
 
 
+def test_a_limit_set_below_what_was_used_today_is_said_as_used_up(seen) -> None:
+    said = seen["lowered"]
+    assert "Today’s 1 search is used up" in said
+    assert "Today’s searches are used up" in said
+    assert "23 of 1" not in said and "All 1" not in said
+
+
 def test_a_folder_given_up_on_says_so_and_offers_to_check_again(seen) -> None:
     gave = seen["gaveUp"]
     assert "stopped asking" not in gave["before"]
