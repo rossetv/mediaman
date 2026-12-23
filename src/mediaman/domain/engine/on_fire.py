@@ -1,6 +1,6 @@
 """When an admin is called: only when mediaman cannot go on alone. At once where something turns it
 away, a login, an account or a folder it may not write in; after three hours without a break where
-something says nothing, NZBGet, Plex or every indexer. Of several, the one that stops most is told.
+something is away, NZBGet, Plex, every indexer or a folder. Of several, the one that stops most is told.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ AFTER = timedelta(hours=3)
 #: How often Plex is asked again while the page tells of it, so that the words go soon after it is back.
 _PLEX_AGAIN = timedelta(minutes=1)
 _PLEX_TIMEOUT = (1.5, 2.5)
-#: The key in engine_meta: since when each of plex, nzbget and indexers has said nothing.
+#: The key in engine_meta: since when plex, nzbget, the indexers and a folder have been away.
 _KEY = "silent_since"
 
 _LOGIN = {
@@ -35,13 +35,15 @@ _NZBGET_AWAY = frozenset({"nzbget_down", "nzbget_never", "nzbget_address"})
 _INDEXER_AWAY = frozenset({"indexer_down", "indexer_never", "indexer_address", "indexer_fault"})
 _INDEXER_REFUSES = frozenset({"indexer_key", "indexer_key_unreadable"})
 _FOLDER = {
-    "not_writable": "mediaman may not write in {path}, so nothing new is filed there. Check the"
-    " disk and its permissions.",
-    "no_folder": "mediaman cannot find {path}, so nothing new is filed there. Check that its disk"
-    " is connected.",
-    "not_unpacked": "NZBGet leaves what it downloads packed in {path}, so nothing new is filed."
-    " Switch Unpack on in NZBGet.",
+    "no_folder": "A folder that finished downloads go through can’t be used, so nothing gets into"
+    " the library. Check NZBGet’s category folders and that the disk is connected.",
+    "not_unpacked": "NZBGet doesn’t unpack what it downloads, so nothing gets into the library."
+    " Switch Unpack on in NZBGet, under Settings, Unpack.",
+    "not_writable": "mediaman can’t write to {path}, so finished downloads don’t get into the"
+    " library there. Check the disk and the folder’s permissions.",
 }
+#: Where a folder is not there, which a disk that wakes or is put back mends by itself.
+_FOLDER_AWAY = frozenset({"folder_unseen", "folder_missing"})
 _PLEX_AT = "/settings/integrations/plex"
 _NZBGET_AT = "/settings/downloading/nzbget"
 _DOWNLOADING_AT = "/settings/downloading"
@@ -109,11 +111,14 @@ def worst(found: Iterable[Problem], silent: set[str]) -> Call | None:
             " has not run out, in NZBGet under News-Servers.",
             _NZBGET_AT,
         )
-    if folder := first.get("cannot_file") or first.get("not_writable"):
-        words = _FOLDER.get(folder.what or "", _FOLDER["not_writable"])
+    gone = next((p for p in found if p.code in _FOLDER_AWAY), None) if "folders" in silent else None
+    if folder := first.get("cannot_file") or first.get("not_writable") or gone:
+        what = "no_folder" if folder is gone else folder.what or "not_writable"
         kind = folder.kinds[0] if folder.kinds else ""
         return Call(
-            words.format(path=folder.path or "a library folder"),
+            _FOLDER.get(what, _FOLDER["not_writable"]).format(
+                path=folder.path or "the library folder"
+            ),
             f"{_DOWNLOADING_AT}/library-{kind}" if kind else _DOWNLOADING_AT,
         )
     if _indexers(found) == "refused":
@@ -137,7 +142,9 @@ def _indexers(found: tuple[Problem, ...]) -> str:
     # Trouble with an indexer stops downloading only when no other one works.
     stops = [p for p in found if p.about == "indexer" and p.level == "stop" and p.id is not None]
     over = {p.id for p in found if p.code == "indexer_expired"}
-    refused = [p for p in stops if p.code in _INDEXER_REFUSES or p.id in over]
+    refused = [
+        p for p in stops if p.code in _INDEXER_REFUSES or (p.id in over and p.code in _INDEXER_AWAY)
+    ]
     if not stops or any(p not in refused and p.code not in _INDEXER_AWAY for p in stops):
         return ""
     return "refused" if len(refused) == len(stops) else "silent"
@@ -157,6 +164,7 @@ def _note(
         {
             "nzbget": any(p.code in _NZBGET_AWAY for p in found),
             "indexers": _indexers(found) == "silent",
+            "folders": any(p.code in _FOLDER_AWAY for p in found),
         },
         now,
     )

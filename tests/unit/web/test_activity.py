@@ -82,6 +82,7 @@ def test_an_admin_is_told_what_came_in_was_replaced_removed_or_not_got_and_who_a
         " SELECT id, 'tv_season', 2, 'Night Ferry' FROM audit_log WHERE action = 'evicted'"
     )
     _deed(people, "downloaded", "Added film 'Glass Harbour' by bob [tmdb:7]", hours=6, actor="bob")
+    _deed(people, "downloaded", "Asked for a copy of 'Dry Coast' by root", hours=7, actor="root")
 
     assert _told(people) == [
         (
@@ -93,6 +94,7 @@ def test_an_admin_is_told_what_came_in_was_replaced_removed_or_not_got_and_who_a
                 "ana removed Old Tide",
                 "Night Ferry was removed",
                 "bob asked for Glass Harbour",
+                "You asked for another copy of Dry Coast",
             ],
         )
     ]

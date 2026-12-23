@@ -1,37 +1,28 @@
-/* What mediaman cannot get over alone, told to admins: one bar of glass at the foot of the window. */
+/* What mediaman cannot get over alone, told to admins: one bar between the header and the page. It
+   stands in the page's flow, so it never lies over anything. */
 .on-fire {
-  position: fixed;
-  z-index: calc(var(--z-nav) - 1);
-  right: 16px;
-  bottom: max(16px, env(safe-area-inset-bottom, 0px));
-  left: 16px;
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 12px;
-  max-width: 720px;
-  margin: 0 auto;
+  width: min(720px, calc(100% - 32px));
+  margin: 4px auto 16px;
   padding: 12px 8px 12px 16px;
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   border-radius: 18px;
-  background: var(--g-regular);
-  -webkit-backdrop-filter: var(--g-filter);
-  backdrop-filter: var(--g-filter);
+  background: var(--g-solid);
   box-shadow: var(--g-inset), var(--g-shadow);
-  animation: on-fire-in var(--dur-slow) var(--ease-out);
 }
-@keyframes on-fire-in { from { opacity: 0; transform: translateY(12px); } }
 .on-fire > .ico { flex: none; font-size: 18px; color: var(--g-danger-text); }
 .on-fire__say { flex: 1; min-width: 0; margin: 0; font-size: calc(15rem / 17); line-height: 1.35; color: var(--t1); overflow-wrap: anywhere; }
 .on-fire__way { flex: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: var(--r-pill); font-size: calc(15rem / 17); font-weight: 600; color: var(--g-accent-text); }
 .on-fire__way:focus-visible { outline-color: var(--g-focus); }
-@media (hover: hover) and (min-width: 700px) { .on-fire__way:hover { background: var(--g-s2); } }
-@media (min-width: 700px) { .on-fire__way:active { background: var(--g-s3); } }
-/* The end of the page, and the toasts on a phone, stand clear of it. */
-html.has-fire body { padding-bottom: 112px; }
+@media (hover: hover) { .on-fire__way:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.on-fire__way:active { opacity: .7; }
 @media (max-width: 699.98px) {
-  .on-fire { flex-wrap: wrap; padding: 14px 16px 6px; row-gap: 2px; }
-  .on-fire__way { margin-left: 30px; padding: 0; }
-  html.has-fire body { padding-bottom: 152px; }
-  html.has-fire .ui-toast-host { --toast-bottom: 150px; }
+  .on-fire { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 0 12px; padding: 14px 16px 4px; }
+  .on-fire > .ico { margin-top: 1px; }
+  .on-fire__way { grid-column: 2; justify-self: start; padding: 0; }
 }
