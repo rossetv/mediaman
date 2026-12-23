@@ -739,6 +739,7 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
     row = store.get_series(conn, series_id)
     if row is None:
         raise LookupError(f"no series {series_id}")
+    guide = namesakes.load_show(conn, series_id)
     store.refresh_episodes(conn, series_id, read.plan.episodes, stamp, untied=read.untied)
     conn.execute(
         "UPDATE engine_series SET status = COALESCE(?, status),"
@@ -762,6 +763,8 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
     _add_aliases(conn, "series", series_id, (*info.alt_titles, *read.scene_names))
     if read.namesakes is not None:
         namesakes.learn(conn, series_id, read.namesakes, stamp)
+    if namesakes.load_show(conn, series_id) != guide:  # which its files are judged by
+        namesakes.judge_soon(conn, series_id)
     if read.tvdb_reads is not None:
         _remember(conn, f"{_TVDB_IDS}{info.tmdb_id}", json.dumps(read.tvdb_reads))
     _remember(conn, f"{_BY_DATE}{series_id}", "1" if info.by_date else None)

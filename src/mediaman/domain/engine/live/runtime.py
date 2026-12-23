@@ -460,14 +460,25 @@ class Runtime:
             except Exception:
                 logger.exception("looking over the library's files failed")
 
+        def start_look_over() -> None:
+            self._looking_over = threading.Thread(
+                target=look_over, name="engine-ticker-look-over", daemon=True
+            )
+            self._looking_over.start()
+
+        def looking_over() -> bool:
+            return self._looking_over is not None and self._looking_over.is_alive()
+
         def prune() -> None:
             conn = self._connect()
             events.prune(conn, self._clock())
-            if self._looking_over is None or not self._looking_over.is_alive():
-                self._looking_over = threading.Thread(
-                    target=look_over, name="engine-ticker-look-over", daemon=True
-                )
-                self._looking_over.start()
+            if not looking_over():
+                start_look_over()
+
+        def judge_again() -> None:
+            # A guide learned or a move ended: the files are not left as they were for an hour.
+            if not looking_over() and namesakes.take_due(self._connect()):
+                start_look_over()
 
         def show_asked() -> None:
             show_what_was_asked_for(self._connect(), self._clock())
@@ -482,6 +493,7 @@ class Runtime:
         tk.register("anime-list", ANIME_LIST_EVERY_S, anime_list)
         tk.register("refresh", REFRESH_EVERY_S, refresh)
         tk.register("prune-events", PRUNE_EVERY_S, prune)
+        tk.register("judge-again", SEARCH_EVERY_S, judge_again)
         tk.register("show-asked", SEARCH_EVERY_S, show_asked)
         tk.register("settings", SETTINGS_EVERY_S, reload_indexers)
 
