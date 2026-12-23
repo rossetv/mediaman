@@ -588,7 +588,7 @@ def test_an_original_title_in_latin_letters_that_differs_is_another_name(origina
     [
         ("Harbour Lights", ["GB"], ["Harbour Lights (UK)"]),
         ("Harbour Lights", ["US"], ["Harbour Lights (US)"]),
-        ("Harbour Lights", ["AU"], ["Harbour Lights (AU)"]),
+        ("Harbour Lights", ["AU"], ["Harbour Lights (AU)", "Harbour Lights (Australia)"]),
         ("Harbour Lights", ["NZ", "CA"], ["Harbour Lights (NZ)", "Harbour Lights (CA)"]),
         ("Harbour Lights", ["FR", "JP"], []),
         ("Harbour Lights", None, []),

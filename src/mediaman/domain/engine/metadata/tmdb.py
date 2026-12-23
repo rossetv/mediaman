@@ -44,8 +44,8 @@ logger = logging.getLogger(__name__)
 
 #: The types of series whose episodes are posted by the day they aired.
 _BY_DATE = ("Talk Show", "News")
-#: The mark a post of a show from each of these countries may carry after its name.
-_MARKS = {"US": "US", "GB": "UK", "AU": "AU", "NZ": "NZ", "CA": "CA"}
+#: The marks a post of a show from each of these countries may carry after its name.
+_MARKS = {"US": ("US",), "GB": ("UK",), "AU": ("AU", "Australia"), "NZ": ("NZ",), "CA": ("CA",)}
 #: Most appended requests TMDB accepts on one call.
 _APPEND_LIMIT = 20
 #: A series with hundreds of episodes answers a season batch with several MiB.
@@ -197,8 +197,10 @@ def _marked(title: object, origins: object) -> tuple[AltTitle, ...]:
     # In brackets, so that the namesake lookup takes it for the title and asks TMDB nothing by it.
     return tuple(
         AltTitle(f"{name} ({mark})", "country")
-        for country, mark in _MARKS.items()
-        if country in origins and last != [mark]
+        for country, marks in _MARKS.items()
+        if country in origins
+        for mark in marks
+        if last != [mark]
     )
 
 

@@ -228,3 +228,11 @@ def test_a_shows_original_title_another_show_has_takes_no_post(home):
     home.press(Unit("tv", show))
 
     assert home.client.sent == []
+
+
+def test_a_show_written_with_its_country_in_full_is_taken(home):
+    home.indexer(post(_episode(".Australia")))
+
+    home.press(Unit("tv", _show(home, "AU")))
+
+    assert home.client.sent == [_episode(".Australia")]
