@@ -381,6 +381,15 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // A season evicted on a day written out: its tile, and the line under it with the focus there.
+  async evictedOn(said) {
+    const f = fixture('ttl_mixed');
+    f.now.seasons.find((s) => s.number === 1).evicted.said = said;
+    const t = await titled(f);
+    await t.press(DOWN, 400);
+    for (let i = 0; i < 4; i += 1) await t.press(LEFT, 500);
+    return { tile: new Map(t.tiles()).get('Season 1'), at: t.at(), line: t.all('.tvt-none').filter((n) => !n.hasAttribute('hidden')).map((n) => n.textContent)[0] || '', errors: t.errors };
+  },
   // A season an admin deleted, as an admin sees it with the focus on its tile.
   async removed() {
     const f = fixture('ttl_mixed');

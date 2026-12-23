@@ -224,6 +224,22 @@ def test_the_content_under_the_tiles_follows_the_focus() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("day", "tile"),
+    [
+        ("9 December", "Evicted 9\xa0Dec"),
+        ("29 September 2025", "Evicted 29\xa0Sep 2025"),
+    ],
+)
+def test_the_tile_of_an_evicted_season_says_its_day_in_short(day: str, tile: str) -> None:
+    said = f"Evicted on {day} to make room for Saltmarsh."
+    out = _run("evictedOn", said)
+    assert out["tile"] == tile
+    # The line under the tile has the room for all of it.
+    assert out["line"].startswith(f"Season 1{said}")
+    assert out["errors"] == []
+
+
 def test_ok_on_a_season_not_here_asks_and_gets_it() -> None:
     out = _run("tileOk")
     assert out.get("dialog") is None

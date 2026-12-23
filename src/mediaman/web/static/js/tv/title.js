@@ -1036,6 +1036,9 @@
 
   function episodesSaid(n) { return plural(n, 'episode', 'episodes'); }
 
+  /* "Evicted on 9 December" as a tile has room for it, "Evicted 9 Dec". */
+  function dayInShort(text) { return text.replace(/^Evicted on (\d+) ([A-Z][a-z]{2})[a-z]*/, 'Evicted $1\u00a0$2'); }
+
   /* The few words a tile has room for. */
   function tileWords(s, season) {
     var n = season.now && plain(season.now);
@@ -1044,7 +1047,7 @@
     // Its number says more than which episode it is of.
     if (row.mark === 'dl') return row.text.replace(/^(Episode \d+ · \d+%).*$/, '$1');
     // The rest of the words has no room.
-    if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
+    if (row.mark === 'off' && n.status !== 'not_out') return dayInShort(W.run([n], s.now).text);
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
     var text = row.text.split(/ · |\. | to make | because /)[0];
     return toldOf(s, n, row, text);
