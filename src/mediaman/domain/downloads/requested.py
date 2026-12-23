@@ -139,7 +139,7 @@ def _asked_for(stored: str | None) -> frozenset[int]:
 
 
 def seasons_asked_for(
-    conn: sqlite3.Connection, tmdb_id: int, announced: frozenset[int], besides: str
+    conn: sqlite3.Connection, tmdb_id: int, announced: frozenset[int], besides: str | None
 ) -> frozenset[int]:
     """The seasons of the show that an open request names, whoever's; one for the whole show asks
     for those *announced* too, but the one of *besides*, who is done with the show."""

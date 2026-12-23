@@ -100,5 +100,9 @@ def api_media_delete(
             session_key=session_token,
         )
     except DeleteRefused as refused:
+        # Only an admin gets here, so an unknown id can be told for what it is: a title that has
+        # left the library, which the page says as such rather than as a delete that failed.
+        if refused.error == "forbidden" and refused.message is None:
+            refused = DeleteRefused(None, status=403, error="not_in_library")
         return _refusal_response(refused)
     return respond_ok({"id": result.id, "ids": result.ids, "message": result.message})

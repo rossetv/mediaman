@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import tempfile
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +27,7 @@ from mediaman.domain.engine.importing.cleanup import (
     remove_job_folder,
     remove_jobs,
     sweep_temp,
+    writes_direct,
 )
 from tests.helpers.mountinfo import container_mounts
 
@@ -370,3 +374,14 @@ def test_a_sweep_leaves_lookalikes_links_and_folders(tmp_path):
 def test_a_sweep_refuses_a_threshold_a_running_copy_could_fall_under(tmp_path):
     with pytest.raises(ValueError):
         sweep_temp(str(tmp_path), NOW, 60)
+
+
+def test_a_job_folder_that_cannot_be_read_counts_as_one_the_client_may_write_into(
+    mapper, monkeypatch
+):
+    def is_dir(path, **_kw):
+        raise OSError(errno.EIO, "Input/output error", str(path))
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    job = replace(_JOB, output_path=f"{ROOT}/Some.Show.S01E02")
+    assert writes_direct(_Client(), job, mapper)

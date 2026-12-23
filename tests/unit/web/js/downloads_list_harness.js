@@ -549,6 +549,25 @@ const scenarios = {
     return { engine, once, unreached, back: { said: p.outage(), play: p.qa('.dlp-play').length > 0 } };
   },
 
+  async stops() {
+    const p = page();
+    await p.open();
+    const notes = () => p.qa('.dlp-outage').map((n) => n.textContent);
+    const rows = p.qa('.dlp-row').length;
+    p.server.answer = { ...answers.admin, stops: ['indexers_off', 'folder_missing'] };
+    await p.advance(5000);
+    const said = notes();
+    const held = p.told('movie-512').when;
+    const kept = p.qa('.dlp-row').length === rows;
+    p.server.answer = { ...answers.admin, stops: ['indexers_off'], items: [] };
+    await p.advance(5000);
+    const bare = { notes: notes().length, empty: !!p.q('.dlp-empty') };
+    p.server.answer = answers.admin;
+    // With nothing listed it asks less often.
+    await p.advance(60000);
+    return { said, held, kept, bare, after: notes() };
+  },
+
   async viewerOutage() {
     const p = page({ answer: answers.viewer });
     await p.open(false);

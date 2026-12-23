@@ -1475,12 +1475,19 @@ _SETTINGS_SECTIONS = frozenset(
     {"overview", "general", "libraries", "cleanup", "integrations", "tvs", "users", "newsletter"}
 )
 # The engine's panes of Settings, there only while the engine is awake. "profiles" and "media" are
-# the older addresses of "files": the page is served and its script steps on to the new one.
+# the older addresses of "files", and "indexers", "clients" and "engine" of "downloading": the page
+# is served and its script steps on to the new one.
 _ENGINE_SETTINGS_SECTIONS = frozenset(
-    {"indexers", "clients", "files", "profiles", "media", "engine"}
+    {"downloading", "indexers", "clients", "engine", "files", "profiles", "media"}
 )
-# The views below Quality & Files that have a path. One with an id in it stays a query.
-_FILES_SUBS = frozenset({"new", "doubts", "turned", "paths"})
+# The views below those that have a path. One with a number in it stays a query.
+_ENGINE_SETTINGS_SUBS = frozenset(
+    [("files", sub) for sub in ("new", "doubts", "turned", "paths")]
+    + [
+        ("downloading", sub)
+        for sub in ("nzbget", "indexer-new", "library-movie", "library-tv", "library-anime")
+    ]
+)
 _SETTINGS_CARDS = frozenset(
     {
         "plex",
@@ -1571,7 +1578,7 @@ def engine_settings_shown() -> bool:
 def settings_section_valid(section: str, sub: str | None = None) -> bool:
     """Whether /settings/<section>[/<sub>] is an address of Settings."""
     if section in _ENGINE_SETTINGS_SECTIONS:
-        if sub is not None and not (section == "files" and sub in _FILES_SUBS):
+        if sub is not None and (section, sub) not in _ENGINE_SETTINGS_SUBS:
             return False
         return engine_settings_shown()
     if section not in _SETTINGS_SECTIONS:

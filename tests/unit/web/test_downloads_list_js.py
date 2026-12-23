@@ -251,6 +251,15 @@ def test_an_outage_keeps_what_was_last_drawn_and_offers_no_play_it_cannot_keep()
     assert out["back"] == {"said": None, "play": True}
 
 
+def test_a_note_stands_over_the_list_for_each_thing_that_stops_all_downloading() -> None:
+    out = _run("stops")
+    assert len(out["said"]) == 2
+    # What is already on its way goes on: its row is not put on hold.
+    assert out["held"] != "On hold"
+    assert out["kept"] and out["bare"] == {"notes": 1, "empty": True}
+    assert out["after"] == []
+
+
 def test_a_viewer_keeps_their_rows_through_an_outage_that_lists_nothing() -> None:
     out = _run("viewerOutage")
     assert out["after"] == out["rows"] > 0

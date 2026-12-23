@@ -70,8 +70,13 @@
     } else {
       return null;
     }
+    // How far it got is no news of one that stands still.
+    if (says && said && /^(\d+% · )?On hold$/.test(says.text)) {
+      said = '';
+      text = pct + '% · On hold';
+    }
     // In place for the downloader, and not listed by Plex yet, it is not ready.
-    if (says && says.text && !said && !(kind === 'in' && inLibrary)) {
+    if (says && says.text && !said && text.indexOf('% · ') < 0 && !(kind === 'in' && inLibrary)) {
       if (kind === 'in') kind = 'queued';
       text = says.stuck && isAdmin() ? 'Needs you' : says.text;
       look = says.icon || look;
@@ -134,6 +139,9 @@
     tellDelete((data && data.message) || 'Deleted ' + title + '.', 'success');
   }
 
+  /* What went wrong before is done with once a dialog opens, and would lie over it. */
+  function clearErrors() { window.MM.dom.qa('.ui-toast--error:not(.is-leaving)').forEach(function (node) { window.UIFeedback.dismiss(node); }); }
+
   /* *seasons*: how many of them were to go together. */
   function sayNotDeleted(title, err, seasons) {
     var went = ((err && err.data && err.data.deleted) || []).length;
@@ -143,6 +151,9 @@
     }
     if (err && err.error === 'already_deleted') {
       return tellDelete(seasons > 1 ? 'Part or all of ' + title + ' was already deleted. Nothing was deleted now.' : title + ' was already deleted.', 'info');
+    }
+    if (err && err.error === 'not_in_library') {
+      return tellDelete(seasons > 1 ? 'Part or all of ' + title + ' is no longer in the library. Nothing was deleted.' : title + ' is no longer in the library.', 'info');
     }
     if (err && err.error === 'already_deleting') return tellDelete(title + ' is being deleted.', 'info');
     var why = window.MM.api.messageOf(err, '');
@@ -240,7 +251,7 @@
     var lists = { search_seasons: numbers };
     if (!d.now.tracked) {
       lists.monitored_seasons = numbers.concat((d.seasons || []).filter(function (s) {
-        return s.in_library && numbers.indexOf(s.number) < 0;
+        return s.in_library && s.number && numbers.indexOf(s.number) < 0;
       }).map(function (s) { return s.number; }));
     }
     return { url: req.url, body: Object.assign({}, req.body, lists) };
@@ -897,6 +908,7 @@
     sayNotDeleted: sayNotDeleted,
     mailLine: mailLine,
     takenLine: takenLine,
+    clearErrors: clearErrors,
     settingsUrl: SETTINGS_URL,
     toastQueuedAgain: toastQueuedAgain,
     toastQueuedAgainAsking: toastQueuedAgainAsking,

@@ -1359,9 +1359,9 @@
         }, function (err) {
           delete _busy[id];
           var code = err && err.error;
-          var gone = code === 'already_deleted';
+          var gone = code === 'already_deleted' || code === 'not_in_library';
           if (gone) emit('done', detail);
-          else notSaved(detail, ['plan_changed', 'kept', 'delete_unconfirmed', 'not_in_library'].indexOf(code) !== -1);
+          else notSaved(detail, ['plan_changed', 'kept', 'delete_unconfirmed'].indexOf(code) !== -1);
           if (code === 'plan_changed') {
             return readAgain(items, opts.showRk).then(function (now) {
               if (now) return ask(now, CHANGED_SINCE + ' ' + goesBody(now[0].bytes));
@@ -1383,6 +1383,7 @@
   function pickSeasonDelete(showRk, showTitle, seasons) {
     if (!_seasonDeleteModal) buildSeasonDeleteDialog();
     byId('season-delete-title').textContent = 'Delete from ' + (showTitle || 'show');
+    core.clearErrors();
     openHolding(_seasonDeleteModal);
     loadSeasonDeletes(showRk, showTitle, seasons);
   }

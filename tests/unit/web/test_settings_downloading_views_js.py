@@ -1,0 +1,289 @@
+"""Settings, Downloading's views of one indexer, NZBGet and one library: what each sends for what
+was changed, what it keeps and says when that is refused, and where it goes afterwards.
+
+The real scripts run under node against a small fake DOM.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HARNESS = Path(__file__).parent / "js" / "settings_downloading_views_harness.js"
+HOME = "settings/downloading"
+
+
+@pytest.fixture(scope="module")
+def seen():
+    result = subprocess.run(
+        ["node", str(HARNESS)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "TZ": "UTC"},
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_saved_key_reads_as_saved_and_only_the_changed_field_is_sent(seen) -> None:
+    limit = seen["limit"]
+    assert limit["shownKey"] == {"value": "", "saved": True}
+    assert "Unsaved changes" in limit["unsaved"]
+    assert limit["writes"] == [["PUT", "/api/engine/indexers/1", {"daily_query_limit": 500}]]
+
+
+def test_a_priority_of_its_own_lights_the_nearest_and_is_left_as_it_is(seen) -> None:
+    assert seen["limit"]["lit"] == "25"
+    assert "priority" not in seen["limit"]["writes"][0][2]
+
+
+def test_leaving_is_asked_about_and_a_fresh_read_keeps_what_was_typed(seen) -> None:
+    assert seen["dirty"] == {"clean": False, "loses": True, "kept": "Renamed"}
+
+
+def test_a_refused_save_keeps_the_typed_value_marks_the_field_and_says_why(seen) -> None:
+    refused = seen["refusedSave"]
+    why = "The address must not hold a user name or password."
+    assert refused["value"] == "https://u:pw@example.test"
+    assert refused["invalid"] == "true"
+    assert refused["focused"] == "url"
+    assert why in refused["bar"]
+    assert why in refused["text"]
+
+
+def test_a_field_the_server_refuses_gets_the_focus_and_its_words(seen) -> None:
+    assert seen["refusedName"]["focused"] == "name"
+    assert "The name must be a name without line breaks." in seen["refusedName"]["text"]
+
+
+def test_a_field_that_cannot_be_right_is_not_sent_and_gets_the_focus(seen) -> None:
+    wrong = seen["wrongFields"]
+    assert wrong["writes"] == []
+    assert wrong["focused"] == "lg"
+    assert "A whole number" in wrong["text"]
+
+
+def test_a_cleared_date_is_sent_as_cleared(seen) -> None:
+    assert seen["clearDate"]["value"] == ""
+    assert seen["clearDate"]["sent"] == [
+        "PUT",
+        "/api/engine/indexers/1",
+        {"expires_on": None},
+    ]
+
+
+def test_renewing_keeps_unsaved_edits_and_undo_puts_the_date_back(seen) -> None:
+    renew = seen["renew"]
+    assert renew["title"] == "Runs out in 12 days"
+    assert renew["after"] == {"date": "2028-01-03", "name": "Renamed"}
+    assert renew["undone"] == "2027-01-03"
+    assert [write[2] for write in renew["writes"]] == [
+        {"expires_on": "2028-01-03"},
+        {"expires_on": "2027-01-03"},
+        {"name": "Renamed"},
+    ]
+
+
+def test_a_pasted_address_adds_an_indexer_and_returns_to_its_new_row(seen) -> None:
+    add = seen["add"]
+    assert add["parts"] == ["https://example.test", "abc123", "/nab/api"]
+    assert add["post"][2] == {
+        "base_url": "https://example.test",
+        "api_path": "/nab/api",
+        "api_key": "abc123",
+        "name": "Example 2",
+    }
+    assert add["steps"] == ["up"]
+    assert add["focused"] == f"{HOME}/indexer-4"
+
+
+def test_an_added_indexer_that_does_not_work_opens_with_its_fix(seen) -> None:
+    refused = seen["addRefused"]
+    assert refused["empty"] == {"writes": 0, "focused": "url"}
+    assert refused["steps"] == [f"replace {HOME}/indexer-4"]
+    assert refused["title"] == "Refuses your key"
+    assert refused["fix"] is True
+
+
+def test_removing_an_indexer_asks_first_and_goes_back(seen) -> None:
+    remove = seen["remove"]
+    assert remove["confirm"].startswith("Remove Example?")
+    assert remove["writes"] == [["DELETE", "/api/engine/indexers/1"]]
+    assert remove["steps"] == ["up"]
+
+
+def test_connecting_nzbget_goes_back_when_it_works_and_stays_with_the_fix_when_not(seen) -> None:
+    connect = seen["connect"]
+    assert connect["post"] == [
+        "POST",
+        "/api/engine/clients",
+        {
+            "name": "NZBGet",
+            "url": "http://nzbget.test:6789",
+            "username": "mediaman",
+            "password": "pw",
+        },
+    ]
+    assert connect["good"] == ["up"]
+    assert connect["bad"] == []
+    assert connect["title"] == "NZBGet refuses the login"
+    assert connect["fix"] is True
+
+
+def test_nzbget_sends_only_what_changed_and_checks_after_a_new_password(seen) -> None:
+    settings = seen["settings"]
+    assert settings["other"] == "7"
+    assert settings["order"] == [["PUT", "/api/engine/clients/2", {"priority_user": 100}]]
+    assert settings["password"] == [
+        ["PUT", "/api/engine/clients/2", {"password": "new-pw"}],
+        ["POST", "/api/engine/downloading/check", {"what": "nzbget"}],
+    ]
+    assert settings["left"] == ""
+    assert "Save the new password?" in settings["asked"]
+
+
+def test_downloads_under_way_refuse_a_swap_and_are_told_before_a_removal(seen) -> None:
+    second = seen["second"]
+    assert "2 downloads are under way" in second["swap"]["said"]
+    assert second["swap"]["writes"] == 0
+    assert "2 downloads there are no longer followed" in second["confirm"]
+    assert "old.test:6789, stays saved" in second["confirm"]
+    assert second["writes"] == [["DELETE", "/api/engine/clients/2"]]
+    assert second["steps"] == ["up"]
+
+
+def test_adding_a_category_says_what_it_does_first_and_shows_a_refusal_in_place(seen) -> None:
+    missing = seen["missing"]
+    assert missing["title"] == "NZBGet has no place for TV"
+    assert "writes NZBGet’s settings and restarts NZBGet" in missing["before"]
+    assert missing["sent"] == [["POST", "/api/engine/downloading/categories", {"kinds": ["tv"]}]]
+    assert "Try again when nothing is downloading" in missing["after"]
+    assert "/media/tv/.mediaman-incoming/mm-tv" in missing["rows"]
+
+
+def test_a_category_is_sent_only_when_changed_and_empty_means_the_default(seen) -> None:
+    category = seen["category"]
+    assert category["same"] == 0
+    assert category["writes"][0] == ["PUT", "/api/engine/clients/2", {"category_tv": ""}]
+
+
+def test_a_library_with_no_folder_says_where_its_titles_go(seen) -> None:
+    unfiled = seen["unfiled"]
+    assert "none of it is downloaded" in unfiled["movie"]["own"]
+    assert "Anime goes with TV" in unfiled["anime"]["own"]
+    assert "none of it is downloaded" not in unfiled["anime"]["own"]
+    assert unfiled["movie"]["category"] is False
+
+
+def test_the_page_of_an_indexer_that_is_gone_goes_back(seen) -> None:
+    assert seen["gone"] == [f"replace {HOME}"]
+
+
+def test_a_refusal_no_retry_can_mend_points_to_adding_by_hand(seen) -> None:
+    for code in ("nzbget_old", "nzbget_refused", "nzbget_start_options"):
+        refused = seen["refusals"][code]
+        assert "by hand, as below" in refused["own"]
+        assert refused["acts"] == ["Check again", "Open NZBGet"]
+    own = seen["refusals"]["nzbget_refused"]["own"]
+    assert "Server words for it." in own and "Do it by hand" not in own
+
+
+def test_each_other_refusal_offers_its_own_next_step(seen) -> None:
+    refusals = seen["refusals"]
+    assert refusals["nzbget_busy"]["acts"] == ["Try again"]
+    assert refusals["nzbget_left_paused"]["acts"] == ["Resume", "Open NZBGet"]
+    assert refusals["nzbget_unsure"]["acts"] == ["Try again", "Open NZBGet"]
+    # Only the server knows whether another try can put the settings back.
+    assert "Server words for it." in refusals["nzbget_unsure"]["own"]
+    assert "puts them back" not in refusals["nzbget_unsure"]["own"]
+    # A reload may not help, so the steps by hand are there beside another try.
+    assert refusals["nzbget_unloaded"]["acts"] == ["Try again", "Open NZBGet"]
+    assert "by hand, as below" in refusals["nzbget_unloaded"]["own"]
+    assert "Server words for it." in refusals["nzbget_new_code"]["own"]
+
+
+def test_nzbgets_page_shows_a_missing_category_and_where_to_copy_it_from(seen) -> None:
+    there = seen["refusals"]["onNzbget"]
+    assert "NZBGet has no place for TV" in there["before"]
+    assert "writes NZBGet’s settings and restarts NZBGet" in there["before"]
+    assert there["acts"] == ["Check again", "Open NZBGet", "Show TV"]
+    assert there["after"] == "NZBGet has no place for TV"
+
+
+def test_nzbgets_page_tells_its_renaming_after_a_library_with_nowhere_to_file(seen) -> None:
+    renaming = seen["renaming"]
+    assert renaming["title"] == "NZBGet can lose episodes from a season pack"
+    assert renaming["first"] == "NZBGet has no place for TV"
+    assert "A setting is written twice. Remove one of the two." in renaming["refused"]
+    assert "set RenameAfterUnpack to no" in renaming["refused"]
+
+
+def test_a_second_press_of_adding_waits_for_the_first_ones_result(seen) -> None:
+    adding = seen["refusals"]["adding"]
+    assert "already being changed" in adding["own"]
+    assert adding["acts"] == []
+    assert adding["after"] == "Working"
+
+
+def test_a_pause_that_resume_does_not_end_offers_no_resume(seen) -> None:
+    assert seen["refusals"]["post"]["acts"] == ["Open NZBGet", "Check again"]
+
+
+def test_a_view_never_says_checked_of_what_the_check_did_not_get_to(seen) -> None:
+    skipped = seen["skipped"]
+    for name in ("client", "site", "fix"):
+        assert "Checked just now" not in skipped[name]["card"]
+        assert "ot checked" in skipped[name]["toasts"][0], name
+    assert "Still no answer" not in skipped["site"]["card"]
+
+
+def test_a_library_s_page_names_only_its_own_folder(seen) -> None:
+    own = seen["ownFolder"]
+    assert "/media/tv" in own["undeletable"] and "/media/films" not in own["undeletable"]
+    assert "What mediaman calls /share/tv" in own["unseen"]
+
+
+def test_try_again_leaves_the_keyboard_on_what_took_the_button_s_place(seen) -> None:
+    assert seen["retry"] == {"again": "Try again", "loaded": "Downloading"}
+
+
+def test_a_wrong_nzbget_password_leaves_the_keyboard_on_what_says_so(seen) -> None:
+    wrong = seen["wrongPassword"]
+    assert wrong["focused"] == wrong["title"] == "NZBGet refuses the login"
+
+
+def test_saving_what_another_tab_removed_says_so_and_goes_back_asking_nothing(seen) -> None:
+    for name, said in seen["removedElsewhere"].items():
+        assert len(said["toasts"]) == 1 and "removed" in said["toasts"][0], name
+        assert (said["asked"], said["dirty"]) == ([], False), name
+        assert "Try Again" not in said["bar"] and "Not saved" not in said["bar"], name
+        assert said["steps"][-1] in (
+            "up",
+            "go settings/downloading",
+            "replace settings/downloading",
+        ), name
+
+
+def test_an_indexers_own_page_names_it_where_the_sentence_needs_the_name(seen) -> None:
+    assert seen["headings"] == "Example is used up for today"
+
+
+def test_a_folder_given_up_on_says_so_and_offers_to_check_again(seen) -> None:
+    gave = seen["gaveUp"]
+    assert "stopped asking" not in gave["before"]
+    assert "stopped asking" in gave["stopped"]["own"]
+    assert "Check again" in gave["stopped"]["acts"]
+    assert gave["again"] > 0
+
+
+def test_a_time_that_is_not_todays_is_told_with_its_day(seen) -> None:
+    today, earlier = seen["since"]["today"], seen["since"]["earlier"]
+    assert "09:30" in today["indexer"] and "December" not in today["indexer"]
+    assert "20 December" in earlier["indexer"] and "09:30" in earlier["indexer"]
+    assert "20 December" not in today["nzbget"] and "20 December" in earlier["nzbget"]

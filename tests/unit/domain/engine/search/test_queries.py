@@ -17,6 +17,7 @@ from mediaman.domain.engine.search.queries import (
     is_for,
     movie_query,
     name_queries,
+    other_name_queries,
     searched_episodes,
     season_queries,
     single_queries,
@@ -231,3 +232,33 @@ def test_only_a_film_that_may_be_posted_a_year_off_has_a_query_without_its_year(
     again = yearless_movie_query(ctx)
     assert (again and again.query) == without
     assert movie_query(ctx).query == "Example Film 2019"
+
+
+@pytest.mark.parametrize(
+    ("known_as", "asked"),
+    [
+        (("Former Show", "Another Show Name"), ["Former Show"]),
+        # What these find, the show's own name finds.
+        (("Example Show (2019)", "EXAMPLE: Show!", "Former Show"), ["Former Show"]),
+        # Posts are named in Latin letters.
+        (("例の番組", "Fórmer Show"), ["Fórmer Show"]),
+        (("Example Show US", "例の番組"), []),
+    ],
+)
+def test_a_show_is_asked_for_by_the_first_other_name_that_could_find_more(known_as, asked):
+    ctx = replace(_show(Episode(1, 1, 1), Episode(2, 1, 2)), known_as=known_as)
+
+    found = other_name_queries(ctx, ctx.episodes)
+
+    assert _shape(found) == [(SearchKind.TV, False, 1, None, name) for name in asked]
+
+
+def test_one_anime_episode_is_asked_for_by_the_other_name_and_its_absolute_number():
+    ctx = replace(
+        _show(Episode(1, 1, 1, absolute=13), series_type="anime"), known_as=("Former Show",)
+    )
+
+    assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == [
+        "Former Show",
+        "Former Show 13",
+    ]

@@ -32,6 +32,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library.namesakes import files_of_others
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.eviction import removed
@@ -574,6 +575,61 @@ def test_the_room_of_what_a_press_stops_is_waited_for_at_once(
     assert removed.read_there(conn) == {"ref-2": {"/media/films": (1, 0)}}
 
 
+@pytest.fixture
+def others_file(fake, conn, tmp_path, monkeypatch) -> int:
+    """The live engine, with the show's first season: the file of its first episode is another
+    show's and is to be replaced, the second's is its own; the show's id."""
+    stamp = now_utc().isoformat()
+    show = store.add_series(conn, tmdb_id=SHOW.tmdb_id, title="Salt Road", now=stamp)
+    root = store.add_root_folder(conn, "tv", str(tmp_path), stamp)
+    store.set_title_path(conn, "series", show, root, "Salt Road")
+    for number in (1, 2):
+        episode = store.add_episode(
+            conn, show, 1, number, monitored=1, air_date_utc="2025-01-01T00:00:00+00:00"
+        )
+        store.add_episode_file(conn, episode, f"e{number}.mkv", stamp, quality_name="Remux-2160p")
+    conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace' WHERE id = 1")
+    conn.commit()
+    runner = SimpleNamespace(
+        problems=list, press=lambda *a, **k: 1, retry_later=lambda *a, **k: None
+    )
+    parts = RuntimeParts(
+        mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
+        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
+    return show
+
+
+def _grabbed(conn, show: int, number: int, origin: str) -> int:
+    stamp = now_utc().isoformat()
+    grab = state.begin_grab(
+        conn, tracking_id=f"t{number}", kind="tv", title_id=show, release_title=f"Rel.{number}",
+        origin=origin, now=stamp, episode_ids=[number], asked=1,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "downloading", stamp)
+    conn.commit()
+    return grab
+
+
+def _wants(conn) -> list[int]:
+    return [r[0] for r in conn.execute("SELECT id FROM engine_episodes WHERE monitored = 1")]
+
+
+@pytest.mark.parametrize("coming", [False, True], ids=["looked for", "downloading"])
+def test_stop_of_what_is_to_replace_another_shows_file_wants_it_no_more(
+    others_file, admin, conn, coming
+):
+    grab = _grabbed(conn, others_file, 1, "backlog") if coming else None
+
+    _keys(_press(admin, "tv-601", "stop", seasons=[1]))
+
+    assert _wants(conn) == [2]
+    [said] = files_of_others(conn)
+    assert not said["wanted"]
+    assert grab is None or state.get_grab(conn, grab)["state"] == "cancelled"
+
+
 # --- Cancel request -------------------------------------------------------------------------
 
 
@@ -820,6 +876,35 @@ def test_a_cancelled_ask_for_all_of_a_tracked_show_stops_the_seasons_it_added(
     assert _still_looked_for(fake) == before
 
 
+def test_a_cancelled_request_stops_what_is_to_replace_another_shows_file_but_no_copy(
+    others_file, client, conn
+):
+    right = _grabbed(conn, others_file, 1, "backlog")
+    copy = _grabbed(conn, others_file, 2, "upgrade")
+    requested.record(
+        conn, "sam", "tv", SHOW.tmdb_id, now_utc(),
+        started=True, seasons=frozenset({1}), asked_for=frozenset({1}),
+    )  # fmt: skip
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+
+    assert state.get_grab(conn, right)["state"] == "cancelled"
+    assert state.get_grab(conn, copy)["state"] == "downloading"
+
+
+def test_a_cancelled_request_ends_the_following_though_a_video_of_the_show_is_kept(
+    fake, client, conn
+):
+    _add(conn, "sam", show=True)
+    fake.fail_unplaced(_downloading(fake, _release(SHOW, "e1", EpisodeRef(1, 1))))
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+
+    # What is kept is of season 1, which stays wanted for it.
+    assert len(fake.kept_downloads()) == 1
+    assert _still_looked_for(fake) == {1} and not _followed(fake)
+
+
 def test_a_title_no_request_started_is_never_stopped(fake, client, conn):
     fake.add_title(SHOW)
     requested.record(conn, "sam", "tv", SHOW.tmdb_id, now_utc())
@@ -895,6 +980,47 @@ def test_a_cancelled_ask_for_all_of_a_tracked_show_ends_the_following_it_began_a
 
     assert _still_looked_for(fake) == wanted
     assert _followed(fake) is followed
+
+
+@pytest.mark.parametrize("ask_held", [True, False], ids=["the app", "a recommendation"])
+def test_an_ask_for_a_show_that_is_all_here_begins_no_following(fake, client, conn, ask_held):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    for season in (1, 2):
+        both = EpisodeRef(season, 1), EpisodeRef(season, 2)
+        fake.finish(_downloading(fake, _release(SHOW, f"s{season}", *both)))
+
+    said = media_requests.add_title(
+        conn, kind="tv", tmdb_id=SHOW.tmdb_id, seasons=None, user="sam", via="web",
+        title="Salt Road", secret_key="k" * 64, limited=False, ask_held=ask_held,
+    )  # fmt: skip
+
+    assert said.outcome == "already_there" and not said.ok
+    assert not _followed(fake)
+    # Nothing is left that a press could not end.
+    _press(client("sam"), "tv-601", "forget")
+    assert _still_looked_for(fake) == set()
+
+
+@pytest.mark.parametrize("by", ["whole show", "season", "whole show link"])
+def test_a_viewer_who_asks_for_what_an_admin_switched_off_has_nothing_replaced(
+    others_file, client, conn, app_factory, secret_key, by
+):
+    client("sam")
+    conn.execute("UPDATE engine_episode_files SET other_show_state = NULL")
+    store.add_episode(conn, others_file, 1, 3, air_date_utc="2025-01-01T00:00:00+00:00")
+    conn.commit()
+    current.engine().set_wanted(SHOW, False)
+
+    if "link" in by:
+        link = _link(conn, secret_key, "sam", show=True)
+        reply = TestClient(app_factory(submit.router, conn=conn)).post(link)
+        assert reply.json()["ok"], reply.text
+    else:
+        _add(conn, "sam", show=True, seasons=[1] if by == "season" else None)
+
+    assert _wants(conn) == [1, 2, 3]
+    stops = conn.execute("SELECT upgrades_stopped FROM engine_episode_files").fetchall()
+    assert [s[0] for s in stops] == [1, 1]
 
 
 def test_a_following_begun_for_two_who_asked_for_the_whole_show_ends_with_the_last(

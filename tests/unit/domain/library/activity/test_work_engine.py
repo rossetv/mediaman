@@ -22,6 +22,8 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.problems import Problem
+from mediaman.domain.eviction import removed
 from mediaman.domain.eviction import run as eviction_run
 from mediaman.domain.eviction.disks import LibraryDisk, remember_disks
 from mediaman.domain.eviction.incoming import foresee_engine
@@ -187,6 +189,19 @@ def test_a_used_up_daily_limit_is_told_as_needing_nobody(conn, fake, monkeypatch
     assert _work(conn)["care"] == [{"line": line, "needs_you": False}]
 
 
+def test_a_problem_that_passes_by_itself_needs_nobody(conn, fake, monkeypatch):
+    waiting = Problem("indexer_down", "wait", "find", "indexer", "Indexer A is away for now.")
+    stuck = Problem("indexer_key", "warn", "find", "indexer", "Indexer B refused its key.")
+    # Waits, and only a person ends it.
+    rows = Problem("not_moved_over", "wait", "file", "engine", "Rows are not moved over.")
+    checking = Problem("folder_checking", "warn", "file", "folder", "Still checking a folder.")
+    said = (waiting, stuck, rows, checking)
+    health = Health(tuple(p.text for p in said), said)
+    monkeypatch.setattr(fake, "health", lambda: health)
+
+    assert [line["needs_you"] for line in _work(conn)["care"]] == [False, True, True, False]
+
+
 def _eviction(conn, kind, *, mode="on", need=10, title="Salt Road", key="tv:601"):
     conn.execute(
         "INSERT INTO settings (key, value, encrypted, updated_at)"
@@ -225,6 +240,20 @@ def test_what_eviction_is_at_is_listed_and_a_row_that_needs_an_admin_leads_to_wh
     assert (said["line"], said["needs_you"], said.get("to")) == (line, needs_you, to)
     # What is done by hand is said with where.
     assert kind != "waiting" or "Kept" in said["why"]
+
+
+@pytest.mark.parametrize("disk", ["/media", "client"])
+def test_making_room_that_waits_for_the_client_says_so_and_not_that_titles_go(conn, fake, disk):
+    _eviction(conn, "making_room")
+    conn.execute(
+        "UPDATE eviction_notices SET detail = ?, disk_key = ?", (removed.CLIENT_SILENT, disk)
+    )
+    conn.commit()
+
+    [said] = _work(conn)["care"]
+
+    assert said["line"] == "Making room waits for NZBGet to answer" and not said["needs_you"]
+    assert "Evicting" not in said["why"]
 
 
 def test_a_notice_left_from_before_eviction_was_switched_off_is_not_listed(conn, fake):

@@ -26,7 +26,6 @@ from mediaman.domain.downloads.space import Space
 from mediaman.domain.downloads.strip import HOLD_S, STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
-    CLIENT_NOT_ANSWERING,
     CLIENT_PAUSED,
     NO_ROOM,
     Engine,
@@ -75,7 +74,7 @@ State = Literal[
 #: What a button of a row does; a row's ``can`` names only what would work now.
 Press = Literal["stop", "another", "smaller", "resume", "look", "room", "remove", "clear", "forget"]
 Kind = Literal["film", "show"]
-Stuck = Literal["room", "paused", "other", "admin"]
+Stuck = Literal["room", "disk", "paused", "other", "admin"]
 
 _GROUPS: tuple[Group, ...] = get_args(Group)
 # Within "way": what moves, then what waits. A viewer's stuck title stands here too.
@@ -92,7 +91,7 @@ _WAY: tuple[State, ...] = (
 )
 _SEARCHED: frozenset[State] = frozenset({"searching", "stuck", "given_up"})
 # Which of a title's stuck parts speaks for it: what only a person can put right first.
-_STUCK: tuple[Stuck, ...] = ("other", "room", "paused")
+_STUCK: tuple[Stuck, ...] = ("other", "room", "disk", "paused")
 
 _STATUS_STATES: Mapping[QueueStatus, State] = {
     QueueStatus.DOWNLOADING: "downloading",
@@ -113,6 +112,7 @@ _TOLD = {
         "daily_limit",
         "unavailable",
         "client_busy",
+        "library_away",
         "not_fetched",
         "failed",
         "another",
@@ -293,7 +293,7 @@ def _download_part(
     stuck: Stuck | None = None
     why = ""
     if state == "needs_attention":
-        stuck = "room" if q.attention == NO_ROOM else "other"
+        stuck = "room" if q.attention == NO_ROOM else "disk" if q.disk_away else "other"
         why = "" if stuck == "room" else q.attention
     # While the whole client is paused, none is paused by itself.
     elif state == "paused" and outage != "paused":
@@ -685,7 +685,7 @@ def _episodes(
         e.number
         for p in row.parts
         # A download that waits for a person brings nothing yet.
-        if p.download is not None and p.stuck not in ("other", "room")
+        if p.download is not None and p.stuck not in ("other", "room", "disk")
         for e in p.episodes
         if e.season == season
     }
@@ -828,9 +828,14 @@ def _outage(response: DownloadsResponse) -> str:
     said = response["outage"]
     if response["unreachable"]:
         return {DOWNLOADS_OFF: "off", STARTING: "starting"}.get(said, "engine")
-    if CLIENT_NOT_ANSWERING in said:
-        return "client"
-    return "paused" if CLIENT_PAUSED in said else ""
+    if CLIENT_PAUSED in said:
+        return "paused"
+    from mediaman.domain.engine import news_server
+
+    if news_server.PROBLEM in said:
+        return "news_server"
+    # Whatever else the queue names leaves nothing downloading: see its ``_CLIENT_DOWN``.
+    return "client" if said else ""
 
 
 def _room_of(
@@ -1082,7 +1087,7 @@ def _tell(
     if item["group"] == "needs":
         seen["group"] = "way"
     if "stuck" in item and "part" not in item:
-        seen["stuck"] = "room" if item["stuck"] == "room" else "admin"
+        seen["stuck"] = item["stuck"] if item["stuck"] in ("room", "disk") else "admin"
     done = item["state"] in ("almost_ready", "ready")
     seen["can"] = ["forget"] if mine and not done else []
     return cast(Item, seen)
@@ -1122,7 +1127,7 @@ def told_outage(outage: str, *, admin: bool) -> str:
     nothing moves for now though asking works (``waiting``), or only that they are unavailable."""
     if admin or outage in ("", "off"):
         return outage
-    return "waiting" if outage in ("client", "paused") else "unavailable"
+    return "waiting" if outage in ("client", "paused", "news_server") else "unavailable"
 
 
 def answer(
@@ -1133,10 +1138,15 @@ def answer(
     outage = told_outage(found.outage, admin=admin)
     if outage == "off" and not admin:
         outage = "unavailable"
+    stops: Sequence[str] = found.response.get("stops", ())
+    if not admin:
+        # That something is stopped, never which.
+        stops = ["unavailable"] if stops and not outage else []
     body: dict[str, object] = {
         "ok": True,
         "admin": admin,
         "outage": outage or None,
+        "stops": list(stops),
         "setup": setup_note(conn, "admin" if admin else "viewer") or "",
         "items": items(conn, found, username, admin=admin),
     }
@@ -1194,12 +1204,17 @@ def glance(
         "own": [
             {
                 "key": i["key"],
+                # By these the card's words for a search are the list's.
+                "group": i["group"],
+                "told": i.get("told", ""),
                 "state": i["state"],
                 "percent": i["percent"],
                 "minutes": i["minutes"],
                 "fill": _fill(i),
                 "ready": i["ready"],
                 "of": i["of"],
+                # Of a show with no one season to name, ready and of count the first to land alone.
+                "several": i["kind"] == "show" and i["season"] is None,
                 "day": i.get("day"),
                 "looking": i.get("looking", False),
                 "play": i["play"],

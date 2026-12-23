@@ -23,9 +23,10 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
-from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.middleware import get_current_user, is_admin
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.space import Space
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     NO_ROOM,
@@ -38,6 +39,7 @@ from mediaman.domain.engine.api import (
     Evicted,
     GrabRefused,
     NamesNoEpisode,
+    PickNotServed,
     QueueStatus,
     Release,
     ReleaseGone,
@@ -582,6 +584,18 @@ _ENGINE_UNREACHABLE = (
 )
 
 
+def _why_not_asked(request: Request, exc: EngineError) -> str:
+    """What this person is told of a copy the engine could not be asked for."""
+    # Imported where used: with downloads off no engine code is loaded.
+    from mediaman.domain.engine import news_server
+
+    if str(exc) != news_server.PROBLEM:
+        return _ENGINE_UNREACHABLE
+    if is_admin(request):
+        return f"{news_server.CAUSE}. Nothing was asked for; try again once the server answers."
+    return "An admin has to look at the downloads first. Nothing was asked for."
+
+
 def _not_tracked(item: PlexItem) -> Response:
     what = "film" if item.type == "movie" else "show"
     return respond_err(
@@ -741,10 +755,15 @@ def get_copy(
             message="This was removed from the library, so no copy is downloaded for it. Nothing"
             " was asked for.",
         )
-    except EngineError:
+    except PickNotServed as exc:
+        _keep_found(key, everything)
+        said = str(exc) if is_admin(request) else swaps.NOT_HANDED_OVER
+        return respond_err("unreachable", status=502, message=f"{said} Nothing was asked for.")
+    except EngineError as exc:
         _keep_found(key, everything)
         logger.warning("watch.languages: the copy could not be asked for", exc_info=True)
-        return respond_err("unreachable", status=502, message=_ENGINE_UNREACHABLE)
+        return respond_err("unreachable", status=502, message=_why_not_asked(request, exc))
+    forget_built()
     return _asked(
         conn, username, item, audio, body, wanted, target, parts,
         (audio_languages(found), found.quality, found.size_bytes),

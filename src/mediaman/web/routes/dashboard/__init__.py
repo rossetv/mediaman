@@ -7,7 +7,7 @@ _poster_fanout. Every query lives in mediaman.web.repository.dashboard, so no SQ
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -53,13 +53,15 @@ def api_dashboard_heaviest(
     kind: Literal["movie", "tv", "anime"],
     limit: int = Query(8, ge=1, le=100),
     part: Literal["room", "stays"] | None = None,
+    also: Annotated[list[str] | None, Query()] = None,
     username: str = Depends(get_current_admin),
 ) -> JSONResponse:
     """The titles of a kind that take most room, each with whether it is kept or may go; *part*
-    keeps only those with some of them reclaimable, or some of them staying."""
+    keeps only those with some of them reclaimable, or some of them staying, and *also* names
+    ones to list though others take more."""
     conn = get_db()
     st = read_storage(conn, request.app.state.config.secret_key, read_eviction_config(conn))
-    return JSONResponse(heaviest(conn, st, kind, limit, part))
+    return JSONResponse(heaviest(conn, st, kind, limit, part, also or ()))
 
 
 @router.get("/api/dashboard/evicted")
