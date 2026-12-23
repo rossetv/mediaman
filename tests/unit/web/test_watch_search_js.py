@@ -127,6 +127,18 @@ def test_nothing_found_shows_only_when_both_groups_are_empty() -> None:
     assert out["tmdbOnly"] == {"line": None, "heads": ["Available to download"]}
 
 
+def test_what_a_misspelt_title_may_have_meant_is_offered_as_a_guess_to_press() -> None:
+    assert _run("meant") == {
+        "atOnce": 0,
+        "asked": 1,
+        "line": "Did you mean",
+        "names": ["Orchard Road", "Orchard"],
+        "status": "No matches for “orchrd”. Did you mean Orchard Road, or Orchard?",
+        "typed": "Orchard Road",
+        "whenFound": 0,
+    }
+
+
 def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers() -> None:
     out = _run("notConfigured")
     assert out["admin"]["keep"] == 0
