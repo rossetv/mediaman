@@ -36,14 +36,14 @@ function page() {
   ctx.MM.tracks.create = (opts) => {
     let state = null;
     picks.push(opts.pick);
-    return { set: (s) => { state = s; }, close() {}, openLanguages: () => choosers.push(state) };
+    return { set: (s) => { state = s; }, close() {}, openLanguages: () => choosers.push(state), isOpen: () => true };
   };
   const pane = doc.body.appendChild(doc.createElement('div'));
   const sheet = { view: null, closed: 0 };
   const render = () => { if (!sheet.view) return; pane.textContent = ''; sheet.view.draw(pane); };
   ctx.MM.title.sheet = {
     show: (view) => { sheet.view = view; render(); },
-    push() {}, render,
+    push() {}, holdBack() {}, letBack() {}, render,
     close: () => { sheet.closed++; sheet.view = null; },
   };
   const press = async (b) => { b.focus(); b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, detail: 1 })); await settle(); };
