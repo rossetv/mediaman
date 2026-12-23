@@ -233,7 +233,8 @@ class ScanEngine:
         Once that changed, the next sync reads every library whole: a title that could not be
         placed before may be now, and the other way round.
         """
-        settled = settle(self._conn, begin_write)
+        types = {key: self._library_types.get(key, "") for key in self._library_ids}
+        settled = settle(self._conn, begin_write, self._plex, types)
         self._mapper = settled.mapper
         if settled.changed:
             begin_write(self._conn)

@@ -253,19 +253,22 @@ def _planned(media_id: str, path: str) -> PlannedFile | None:
 
 
 def _sizes_to_match(conn: sqlite3.Connection, media_id: str) -> dict[str, object]:
-    """The size Plex gives of each file of the item whose path mediaman worked out itself: the
-    folder Plex's was mapped onto may be another, with a file of the same name."""
+    """The size Plex gives of each file of the item whose path is not Plex's own: the folder it
+    was mapped onto may be another, with a file of the same name."""
     # Imported where used: an app that starts with downloads off loads no engine code.
     from mediaman.domain.engine.library import plex_paths
 
-    is_worked_out = plex_paths.is_worked_out(conn)
+    row = conn.execute(
+        "SELECT CAST(plex_library_id AS TEXT), tracked_files FROM media_items WHERE id = ?",
+        (media_id,),
+    ).fetchone()
+    if row is None:
+        return {}
+    is_plexs_word = plex_paths.is_plexs_word(conn, row[0])
     return {
-        _plain(file["path"]): file.get("size")
-        for (stored,) in conn.execute(
-            "SELECT tracked_files FROM media_items WHERE id = ?", (media_id,)
-        )
-        for file in json.loads(stored or "[]")
-        if isinstance(file, dict) and is_worked_out(str(file.get("path")))
+        _plain(file["path"]): file.get("size") or None
+        for file in json.loads(row[1] or "[]")
+        if isinstance(file, dict) and not is_plexs_word(str(file.get("path")))
     }
 
 

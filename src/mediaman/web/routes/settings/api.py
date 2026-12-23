@@ -21,7 +21,7 @@ import shutil
 import sqlite3
 import threading
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Any
 
 import requests as _requests
 from defusedxml.ElementTree import ParseError
@@ -740,8 +740,10 @@ def api_plex_libraries(
 ) -> JSONResponse:
     """Plex's libraries and the server's name; with ``?counts=1``, how many titles each holds.
 
-    ``folders_here`` is each of a library's ``folders`` where mediaman has it, or as Plex names it
-    where the two are the same or it cannot be told."""
+    ``folders_here`` is each of a library's ``folders`` where a scan found its files, or as Plex
+    names it where that is the same or not known. ``lost`` says that a scan looked for files of
+    the library and could not place them; ``found_in`` is the folder they are in after all, null
+    where they are in none."""
     # Imported where used: an app that starts with downloads off loads no engine code.
     from mediaman.domain.engine.library import plex_paths
 
@@ -756,13 +758,13 @@ def api_plex_libraries(
                 message="Plex URL and token are not set up.",
                 libraries=[],
             )
-        mapper = plex_paths.path_mapper(conn)
-        libraries = [
-            {**lib, "folders_here": [plex_paths.placed(mapper, f) for f in lib["folders"]]}
-            if "folders" in lib
-            else lib
-            for lib in client.get_libraries(counts=counts)
-        ]
+        mapper, decided = plex_paths.found_mapper(conn), plex_paths.in_force(conn)
+        libraries: list[dict[str, Any]] = [dict(lib) for lib in client.get_libraries(counts=counts)]
+        for lib in libraries:
+            if "folders" in lib:
+                lib["folders_here"] = [plex_paths.placed(mapper, f) for f in lib["folders"]]
+            if (found := decided.get(lib["id"])) and found.lost:
+                lib |= {"lost": True, "found_in": found.found_in}
         return JSONResponse(
             {"libraries": libraries, "server": plain_text(client.server.friendlyName, 80)}
         )

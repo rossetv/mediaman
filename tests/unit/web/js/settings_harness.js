@@ -2514,6 +2514,19 @@ const scenarios = {
     const out = { placed: warn(1), judged: asked[0], partly: warn(2), notPlaced: warn(3) };
     p.type(1, '/media/movies');
     out.anotherFolder = warn(1);
+    const lost = { id: '1', title: 'Films', folders: ['/lib/films'], folders_here: ['/lib/films'], lost: true };
+    const card = async (lib, path, refuse) => {
+      const q = await openLibraries(() => Promise.resolve({ libraries: [lib] }), {
+        selectedLibs: ['1'], diskThresholds: { 1: { path } },
+        usage: () => (refuse ? Promise.reject({ error: refuse }) : usage(path, [])),
+      });
+      await q.h.flush();
+      return q.card(1).querySelector('[data-role="warn"]').textContent;
+    };
+    out.lost = await card(Object.assign({ found_in: null }, lost), '/lib');
+    out.foundElsewhere = await card(Object.assign({ found_in: '/media/films' }, lost), '/lib/films');
+    out.typedAsPlexs = [];
+    for (const refuse of ['not_found', 'not_allowed']) out.typedAsPlexs.push(await card(Object.assign({}, lost, { lost: undefined }), '/lib/films', refuse));
     return out;
   },
 

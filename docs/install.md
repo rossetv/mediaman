@@ -16,13 +16,14 @@ It is simplest when Plex, NZBGet and mediaman see your media under the **same pa
       - /mnt/films:/mnt/films
 ```
 
-**Plex sees another path?** One installed on the host often does. Choose each library's folder, as mediaman sees it, in setup or in Settings → Quality & Files, and mediaman matches the two. It leaves a library unmatched when:
+**Plex sees another path?** One installed on the host often does. Choose each library's folder, as mediaman sees it, in setup or in Settings → Quality & Files. The next library sync looks for some of Plex's files there and matches the two. A library stays unmatched, so Delete refuses its titles and none is evicted, when:
 
 - it has a folder only under Libraries & Paths;
-- Plex keeps it in several folders and not exactly one shares the last name of yours;
-- one of the two paths is inside the other, or two libraries would end up in one folder.
+- fewer than half of those files are in the folder, at the same place and of the same size;
+- one of the two paths is inside the other, or you typed Plex's path under Libraries & Paths;
+- two of Plex's folders would be one folder of yours.
 
-Delete then refuses its titles and none is evicted. Settings → Libraries & Paths warns of it beside the folder, unless one path is inside the other.
+After that sync, Settings → Libraries & Paths warns of it beside the folder.
 
 ## First sign-in
 

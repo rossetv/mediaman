@@ -8,12 +8,13 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
 from mediaman.domain.engine import config_store, current
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import on_disk, plex_match, store
+from mediaman.domain.engine.library import on_disk, plex_match, plex_paths, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.eviction.config import EvictionConfig
@@ -100,6 +101,19 @@ class House:
         )
         getattr(engine, run)()
 
+    def on_disk(self, *paths: str) -> None:
+        """Have each file, by its path in mediaman's folder of the library, there."""
+        for path in paths:
+            self.write(self.media / path)
+
+    def run_unread(self) -> None:
+        """A sync that finds out where the files are, and then reads no title: what is stored
+        is what was moved."""
+        listed = self.plex.list_movie_keys
+        self.plex.list_movie_keys = MagicMock(side_effect=engine_module.requests.ConnectionError)
+        self.run()
+        self.plex.list_movie_keys = listed
+
     def run_without_plex(self) -> None:
         """A sync that Plex does not answer: what is stored then is what was moved."""
         answers = self.plex.get_movie_items.side_effect
@@ -153,6 +167,7 @@ def stored_before(house: House, *items: tuple[str, dict]) -> None:
 
 @pytest.mark.parametrize("run", ["sync_library", "run_scan"])
 def test_a_scan_stores_where_mediaman_has_each_file(house, run):
+    house.on_disk("films/Alpha/a.mkv", "shows/Salt Road/Season 1/one.mkv")
     house.listed = {
         "1": [film("a", f"{THEIRS}/films/Alpha/a.mkv")],
         "2": [season("s", f"{THEIRS}/shows/Salt Road/Season 1")],
@@ -171,6 +186,7 @@ def test_a_scan_stores_where_mediaman_has_each_file(house, run):
 
 @pytest.mark.parametrize("run", ["sync_library", "run_scan"])
 def test_a_title_whose_history_plex_does_not_give_is_noted_where_it_is_stored(house, run):
+    house.on_disk("films/Alpha/a.mkv")
     house.listed = {"1": [film("a", f"{THEIRS}/films/Alpha/a.mkv")]}
     house.run(run)
 
@@ -222,6 +238,7 @@ def test_a_library_plex_names_alike_is_not_read_whole_for_its_paths(house):
 
 
 def test_what_reads_a_stored_path_takes_it_as_it_is(house):
+    house.on_disk("shows/Harbour Lights/Season 1/one.mkv")
     house.listed = {"2": [season("s", f"{THEIRS}/shows/Harbour Lights/Season 1", tmdb=7002)]}
     show = store.add_series(
         house.conn, tmdb_id=7001, title="Harbour Lights", now=STAMP,
@@ -312,19 +329,6 @@ def test_a_folder_plex_names_by_a_link_to_the_root_folder_maps_nothing(house):
     _goes_as_plex_names_it(house, "a", file, link)
 
 
-def test_a_link_to_the_root_folder_maps_nothing_though_another_library_is_in_it_too(house):
-    link = house.media / "link"
-    link.symlink_to(house.films)
-    house.write(house.films / "Alpha" / "a.mkv")
-    file = link / "Alpha" / "a.mkv"
-    insert_settings(house.conn, disk_thresholds=json.dumps({"3": {"path": str(link)}}))
-    house.plex_folders(**{"1": [str(link)], "3": [str(link)]})
-    house.listed = {"1": [film("a", str(file))]}
-    house.run()
-
-    _goes_as_plex_names_it(house, "a", file, link)
-
-
 def test_a_folder_under_libraries_and_paths_that_is_plexs_maps_nothing_while_it_is_out(house):
     kids = house.media / "kids"
     copy = Path(house.write(house.films / "Alpha" / "a.mkv"))
@@ -336,17 +340,6 @@ def test_a_folder_under_libraries_and_paths_that_is_plexs_maps_nothing_while_it_
 
     assert house.row("a")["file_path"] == f"{kids}/Alpha/a.mkv"
     _stays(house, "a", copy)
-
-
-def test_nothing_is_mapped_onto_a_folder_plex_keeps_another_library_in(house):
-    mine = Path(house.write(house.films / "Alpha" / "a.mkv"))
-    raw = f"{THEIRS}/films/Alpha/a.mkv"
-    house.plex_folders(**{"1": [f"{THEIRS}/films"], "3": [str(house.films)]})
-    house.listed = {"1": [film("a", raw)]}
-    house.run()
-
-    assert house.row("a")["file_path"] == raw
-    _stays(house, "a", mine)
 
 
 def test_a_folder_that_is_out_for_a_while_is_not_taken_for_the_root(house):
@@ -468,8 +461,9 @@ def _keep(house: House, key: str) -> None:
     house.conn.commit()
 
 
-def _others(at: str) -> list[dict]:
+def _others(house: House, at: str) -> list[dict]:
     # Enough that a title that goes is not taken for a Plex that answered short.
+    house.on_disk(*[f"films/More/{n}.mkv" for n in range(6)])
     return [film(f"f{n}", f"{at}/More/{n}.mkv") for n in range(6)]
 
 
@@ -477,13 +471,13 @@ def _others(at: str) -> list[dict]:
 def test_a_keep_and_a_watch_outlive_plex_naming_the_folder_another_way(house, to):
     file = Path(house.write(house.films / "Kept" / "k.mkv"))
     old, new = f"{THEIRS}/films", str(house.films) if to == "mediaman's own" else to
-    house.listed["1"] = [film("kept", f"{old}/Kept/k.mkv"), *_others(old)]
+    house.listed["1"] = [film("kept", f"{old}/Kept/k.mkv"), *_others(house, old)]
     house.run()
     _keep(house, "kept")
 
     # Plex lists it all afresh, under new keys, and with no ids to go by.
     house.plex_folders(**{"1": [new], "2": [f"{THEIRS}/shows"]})
-    house.listed["1"] = [film("new", f"{new}/Kept/k.mkv"), *_others(new)]
+    house.listed["1"] = [film("new", f"{new}/Kept/k.mkv"), *_others(house, new)]
     house.run()
 
     assert house.row("new")["file_path"] == str(file)
@@ -492,28 +486,84 @@ def test_a_keep_and_a_watch_outlive_plex_naming_the_folder_another_way(house, to
     assert file.exists()
 
 
-def test_a_keep_waits_out_a_time_when_the_folder_cannot_be_told(house):
+def test_a_keep_waits_out_a_time_when_the_files_are_not_found(house):
     file = Path(house.write(house.films / "Kept" / "k.mkv"))
-    for n in range(6):
-        house.write(house.films / "More" / f"{n}.mkv")
-    old, one, two = f"{THEIRS}/films", "/one/films", "/two/films"
-    house.listed["1"] = [film("kept", f"{old}/Kept/k.mkv"), *_others(old)]
+    old, new = f"{THEIRS}/films", "/newside/films"
+    house.listed["1"] = [film("kept", f"{old}/Kept/k.mkv"), *_others(house, old)]
     house.run()
     _keep(house, "kept")
-    house.plex_folders(**{"1": [one, two]})
-    house.listed["1"] = [film("new", f"{one}/Kept/k.mkv"), *_others(one)]
+    away = house.films.rename(house.media / "unplugged")
+    house.plex_folders(**{"1": [new]})
+    house.listed["1"] = [film("new", f"{new}/Kept/k.mkv"), *_others_away(new)]
     house.run()
     house.run()
-    _stays(house, "new", file)
+    assert "it is kept" in house.evict("new")
 
-    house.plex_folders(**{"1": [one]})
+    away.rename(house.films)
     house.run()
 
     assert house.row("new")["file_path"] == str(file)
     assert "it is kept" in house.evict("new")
 
 
+def _others_away(at: str) -> list[dict]:
+    return [film(f"f{n}", f"{at}/More/{n}.mkv") for n in range(6)]
+
+
+def test_a_keep_goes_with_its_library_when_two_swap_their_folders(house):
+    kids = house.media / "kids"
+    other_root = store.add_root_folder(house.conn, "movie", str(kids), STAMP)
+    house.keeps_in("3", "movie", other_root)
+    house.plex_folders(**{"1": ["/p/a"], "3": ["/p/b"]})
+    names = ["Kept/k", *(f"M/{n}" for n in range(5))]
+    house.on_disk(*[f"films/{n}.mkv" for n in names], "kids/Zed/z.mkv")
+    house.listed = {
+        "1": [film(n, f"/p/a/{n}.mkv") for n in names],
+        "3": [film("z", "/p/b/Zed/z.mkv")],
+    }
+    house.run()
+    _keep(house, "Kept/k")
+    house.listed["1"] = house.listed["1"][1:]
+    house.run()  # Plex drops the kept one: its keep is set aside
+
+    # The disks change places, and so do the root folders.
+    house.films.rename(house.media / "between")
+    kids.rename(house.films)
+    (house.media / "between").rename(kids)
+    house.keeps_in("1", "movie", other_root)
+    house.keeps_in("3", "movie", house.film_root)
+    house.listed["1"].append(film("back", "/p/a/Kept/k.mkv"))
+    house.run()
+
+    assert house.row("back")["file_path"] == f"{kids}/Kept/k.mkv"
+    assert ("back", "protected_forever") in [
+        tuple(r) for r in house.conn.execute("SELECT media_item_id, action FROM scheduled_actions")
+    ]
+
+
+@pytest.mark.parametrize("ids", ["none", "another film's"])
+def test_a_keep_set_aside_where_the_library_no_longer_is_holds_the_title_it_may_be_of(house, ids):
+    file = Path(house.write(house.films / "Kept" / "k.mkv"))
+    house.listed["1"] = [film("new", f"{THEIRS}/films/Kept/k.mkv", tmdb=5)]
+    house.run()
+    house.conn.execute(
+        "INSERT INTO pruned_keeps (media_item_id, file_path, action, scheduled_at, token_used,"
+        " plex_library_id, tmdb_id) VALUES ('old', '/gone/films/Kept/k.mkv', 'protected_forever',"
+        " ?, 0, 1, ?)",
+        (STAMP, None if ids == "none" else 6),
+    )
+    house.conn.commit()
+
+    [held] = _line(house, house.films)
+    said = house.evict("new")
+
+    assert (held.status == "kept", file.exists()) == (
+        (True, True) if ids == "none" else (False, False)
+    ), said
+
+
 def test_a_second_folder_in_plex_leaves_the_first_where_it_was(house):
+    house.on_disk("films/A/a.mkv")
     house.plex_folders(**{"1": ["/p/cinema"]})
     house.listed["1"] = [film("a", "/p/cinema/A/a.mkv")]
     house.run()
@@ -537,6 +587,27 @@ def test_a_root_folder_for_new_titles_alone_leaves_the_old_ones_where_they_are(h
     assert house.row("a")["file_path"] == str(file)
 
 
+def test_files_moved_into_the_root_folder_after_it_was_chosen_are_found_there(house):
+    names = [f"T{n}" for n in range(4)]
+    for name in names:
+        house.write(house.films / name / "x.mkv")
+    house.listed["1"] = [film(n, f"{THEIRS}/films/{n}/x.mkv") for n in names]
+    house.run()
+    new = house.media / "cinema"
+    new.mkdir()
+    house.keeps_in("1", "movie", store.add_root_folder(house.conn, "movie", str(new), STAMP))
+    house.run()
+    assert house.row("T0")["file_path"] == f"{house.films}/T0/x.mkv"
+
+    for name in names:
+        (house.films / name).rename(new / name)
+    house.run()
+
+    assert house.row("T0")["file_path"] == f"{new}/T0/x.mkv"
+    house.evict("T0")
+    assert not (new / "T0" / "x.mkv").exists()
+
+
 # --- What finds a title by its path ----------------------------------------------
 
 
@@ -547,6 +618,7 @@ def test_a_title_with_no_ids_is_the_engines_by_its_folder(house):
     )  # fmt: skip
     store.add_episode(house.conn, show, 1, 1)
     house.conn.commit()
+    house.on_disk("shows/Salt Road (2020)/S1/one.mkv")
     house.listed = {"2": [season("s", f"{THEIRS}/shows/Salt Road (2020)/S1", show="La Sal")]}
     house.run()
 
@@ -565,6 +637,7 @@ def test_the_engines_date_of_a_file_is_found_though_plexs_folder_has_another_nam
     came = "2025-07-01T09:00:00+00:00"
     store.add_movie_file(house.conn, root, "a.mkv", came)
     house.conn.commit()
+    house.on_disk("films/Alpha/a.mkv")
     house.plex_folders(**{"1": [f"{THEIRS}/cinema"]})
     house.listed = {"1": [film("a", f"{THEIRS}/cinema/Alpha/a.mkv")]}
 
@@ -594,21 +667,61 @@ def _stays(house: House, key: str, *files: Path) -> str:
     return said
 
 
-def test_a_file_that_is_not_the_one_plex_lists_stays(house):
-    # The folder chosen for the library is another one, with a file of the same name.
-    other = Path(house.write(house.films / "Alpha" / "a.mkv", size=70))
-    house.listed = {"1": [film("a", f"{THEIRS}/films/Alpha/a.mkv", size=100)]}
+def _with_one_replaced(house: House) -> Path:
+    """Two films found in the films folder; since, another file has the place of the first."""
+    file = Path(house.write(house.films / "Alpha" / "a.mkv"))
+    house.on_disk("films/Beta/b.mkv")
+    house.listed = {
+        "1": [
+            film(n[0].lower(), f"{THEIRS}/films/{n}/{n[0].lower()}.mkv") for n in ("Alpha", "Beta")
+        ]
+    }
     house.run()
+    house.write(file, size=70)
+    return file
+
+
+def test_a_file_that_is_not_the_one_plex_lists_stays(house):
+    other = _with_one_replaced(house)
 
     _stays(house, "a", other)
 
 
-def test_a_folder_changed_since_the_scan_leaves_what_is_in_the_old_one_judged_as_before(house):
-    old = Path(house.write(house.films / "Alpha" / "a.mkv", size=70))
-    house.listed = {"1": [film("a", f"{THEIRS}/films/Alpha/a.mkv", size=100)]}
+@pytest.mark.parametrize("size", [100, None], ids=["known", "not known"])
+def test_a_file_is_held_to_its_size_once_its_folder_is_mapped_no_more(house, size):
+    other = _with_one_replaced(house)
+    if size is None:
+        house.write(other)
+        house.conn.execute(
+            "UPDATE media_items SET tracked_files = json_replace(tracked_files, '$[0].size', NULL)"
+        )
+        house.conn.commit()
+    house.plex_folders(**{"1": ["/p/one/films", "/p/two/films"]})
+    house.run_without_plex()
+
+    assert house.row("a")["file_path"] == str(other)
+    _stays(house, "a", other)
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["other files", "nothing"])
+def test_a_folder_is_not_mapped_while_plexs_files_are_not_found_in_it(house, listed):
+    """Nor remembered: whatever comes into it later is judged then."""
+    raw = f"{THEIRS}/films/Alpha/a.mkv"
+    house.listed = {"1": [film("a", raw)] if listed else []}
     house.run()
+    other = Path(house.write(house.films / "Alpha" / "a.mkv", size=70))
+    house.listed = {"1": [film("a", raw)]}
+    house.run()
+
+    assert house.row("a")["file_path"] == raw
+    _stays(house, "a", other)
+
+
+def test_a_folder_changed_since_the_scan_leaves_what_is_in_the_old_one_judged_as_before(house):
+    old = _with_one_replaced(house)
     new = house.media / "cinema"
     mine = Path(house.write(new / "Alpha" / "a.mkv"))
+    house.write(new / "Beta" / "b.mkv")
     house.keeps_in("1", "movie", store.add_root_folder(house.conn, "movie", str(new), STAMP))
 
     _stays(house, "a", old, mine)
@@ -642,6 +755,7 @@ def test_two_libraries_plex_keeps_apart_are_not_put_in_one_folder(house):
 
 
 def test_a_second_library_given_the_folder_takes_nothing_from_the_first(house):
+    house.on_disk("films/Alpha/a.mkv")
     house.listed = {
         "1": [film("a", f"{THEIRS}/films/Alpha/a.mkv")],
         "3": [film("b", f"{THEIRS}/attic/Alpha/a.mkv")],
@@ -657,10 +771,14 @@ def test_a_second_library_given_the_folder_takes_nothing_from_the_first(house):
 
 def test_while_a_disk_does_not_answer_nothing_is_decided(house, monkeypatch):
     raw = f"{THEIRS}/films/Alpha/a.mkv"
-    house.write(house.films / "Alpha" / "a.mkv")
-    stored_before(house, ("1", film("a", raw)))
+    house.on_disk("films/Alpha/a.mkv")
+    house.listed = {"1": [film("a", raw)]}
+
+    def hangs(folder, *_a):
+        raise on_disk.DiskSilent(folder)
+
     with monkeypatch.context() as hung:
-        hung.setattr(on_disk, "look_at_all", lambda *_a, **_k: {})
+        hung.setattr(on_disk, "look", hangs)
         house.run()
     assert house.row("a")["file_path"] == raw
 
@@ -670,8 +788,9 @@ def test_while_a_disk_does_not_answer_nothing_is_decided(house, monkeypatch):
 
 def test_what_is_mapped_already_is_not_taken_for_a_path_of_plexs(house):
     """The folder a library is mapped onto is, by name, the one Plex keeps another in."""
+    house.on_disk("films/One/one.mkv", "extra/Two/two.mkv")
     house.plex_folders(**{"1": [str(house.shows)], "2": [str(house.films)]})
-    house.listed = {"1": [film("a", f"{house.shows}/Same/one.mkv")]}
+    house.listed = {"1": [film("a", f"{house.shows}/One/one.mkv")]}
     house.run()
 
     extra = store.add_root_folder(house.conn, "movie", str(house.media / "extra"), STAMP)
@@ -679,13 +798,64 @@ def test_what_is_mapped_already_is_not_taken_for_a_path_of_plexs(house):
     house.plex_folders(
         **{"1": [str(house.shows)], "2": [str(house.films)], "3": [f"{THEIRS}/extra"]}
     )
-    house.run_without_plex()
+    house.listed["3"] = [film("b", f"{THEIRS}/extra/Two/two.mkv")]
+    house.run_unread()
 
-    assert house.row("a")["file_path"] == f"{house.films}/Same/one.mkv"
+    assert house.row("a")["file_path"] == f"{house.films}/One/one.mkv"
+
+
+def test_a_folder_with_few_of_the_files_is_not_the_librarys(house):
+    raw = [f"{THEIRS}/films/T{n}/x.mkv" for n in range(4)]
+    copy = Path(house.write(house.films / "T0" / "x.mkv"))
+    house.listed = {"1": [film(f"t{n}", path) for n, path in enumerate(raw)]}
+    house.run()
+
+    assert [house.row(f"t{n}")["file_path"] for n in range(4)] == raw
+    _stays(house, "t0", copy)
+
+
+def test_a_folder_the_files_have_left_is_said_to_have_none_once_another_is_typed(house):
+    house.on_disk("films/Alpha/a.mkv")
+    house.listed = {"1": [film("a", f"{THEIRS}/films/Alpha/a.mkv")]}
+    house.run()
+    away = house.films.rename(house.media / "cinema")
+    insert_settings(house.conn, disk_thresholds=json.dumps({"1": {"path": str(away)}}))
+    house.run()
+    assert plex_paths.decided(house.conn)["1"].lost
+
+    away.rename(house.films)
+    house.run()
+    assert not plex_paths.decided(house.conn)["1"].lost
+    assert house.row("a")["file_path"] == f"{house.films}/Alpha/a.mkv"
+
+
+def test_the_record_of_a_delete_cut_short_goes_with_its_files(house):
+    raw, mine = f"{THEIRS}/films/Alpha/a.mkv", f"{house.films}/Alpha/a.mkv"
+    house.listed = {"1": [film("a", raw)]}
+    house.run()
+    house.conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, removed_files)"
+        " VALUES ('a', 'scheduled_deletion', ?, ?)",
+        (STAMP, json.dumps({"paths": [raw], "bytes": 5, "sizes": {raw: 5}, "left": []})),
+    )
+    house.conn.execute(
+        "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at, files)"
+        " VALUES ('a', 'engine', 'movie:1:', ?, ?)",
+        (STAMP, json.dumps({raw: {"size": 5}})),
+    )
+    house.conn.commit()
+    house.on_disk("films/Alpha/a.mkv")
+    house.run_unread()
+
+    [removed] = house.conn.execute("SELECT removed_files FROM scheduled_actions").fetchone()
+    [files] = house.conn.execute("SELECT files FROM delete_intents").fetchone()
+    assert json.loads(removed) == {"paths": [mine], "bytes": 5, "sizes": {mine: 5}, "left": []}
+    assert json.loads(files) == {mine: {"size": 5}}
 
 
 def test_a_title_left_in_the_old_root_folder_stays_there(house):
     left = house.write(house.films / "Left" / "l.mkv")
+    house.on_disk("films/a/a.mkv", "films/b/a.mkv")
     items = [film(n, f"{THEIRS}/films/{n}/a.mkv") for n in ("a", "b")]
     house.listed = {"1": [*items, film("left", f"{THEIRS}/films/Left/l.mkv")]}
     house.run()
@@ -693,13 +863,15 @@ def test_a_title_left_in_the_old_root_folder_stays_there(house):
     for n in ("a", "b"):
         house.write(new / n / "a.mkv")
     house.keeps_in("1", "movie", store.add_root_folder(house.conn, "movie", str(new), STAMP))
-    house.run_without_plex()
+    house.run_unread()
 
     assert house.row("a")["file_path"] == f"{new}/a/a.mkv"
     assert house.row("left")["file_path"] == left
 
 
-def test_a_library_whose_folder_was_taken_from_it_keeps_its_titles_until_another_has_it(house):
+def test_a_library_whose_folder_was_taken_from_it_keeps_its_titles_until_another_is_found_there(
+    house,
+):
     mine = Path(house.write(house.films / "Alpha" / "a.mkv"))
     raw = f"{THEIRS}/films/Alpha/a.mkv"
     house.listed = {"1": [film("a", raw)]}
@@ -708,23 +880,46 @@ def test_a_library_whose_folder_was_taken_from_it_keeps_its_titles_until_another
     house.run()
     assert house.row("a")["file_path"] == str(mine)
 
+    house.on_disk("films/Beta/b.mkv")
     house.keeps_in("3", "movie", house.film_root)
     house.plex_folders(**{"1": [f"{THEIRS}/films"], "3": [f"{THEIRS}/attic"]})
+    house.listed["3"] = [film("b", f"{THEIRS}/attic/Beta/b.mkv")]
     house.run()
 
     assert house.row("a")["file_path"] == raw
     _stays(house, "a", mine)
 
 
-@pytest.mark.parametrize(
-    "folders",
-    [[f"{THEIRS}/one/films", f"{THEIRS}/two/films"], [r"D:\films"]],
-    ids=["two of one name", "a Windows one"],
-)
-def test_a_library_whose_folder_cannot_be_told_keeps_plexs_paths(house, folders):
+def test_of_two_folders_of_one_name_the_one_whose_files_are_there_is_the_librarys(house):
     mine = Path(house.write(house.films / "Alpha" / "a.mkv"))
-    house.plex_folders(**{"1": folders})
-    raw = f"{folders[0]}/Alpha/a.mkv"
+    one, two = f"{THEIRS}/one/films", f"{THEIRS}/two/films"
+    house.plex_folders(**{"1": [one, two]})
+    house.listed = {"1": [film("a", f"{two}/Alpha/a.mkv"), film("b", f"{one}/Beta/b.mkv")]}
+    house.run()
+
+    assert house.row("a")["file_path"] == str(mine)
+    assert house.row("b")["file_path"] == f"{one}/Beta/b.mkv"
+
+
+@pytest.mark.parametrize(
+    ("theirs", "mine"), [("lib", "lib/films"), ("lib/films", "lib")], ids=["inside", "around"]
+)
+def test_a_library_that_cannot_be_placed_is_not_called_reclaimable(house, theirs, mine):
+    folder = house.media / mine
+    file = Path(house.write(folder / "Alpha" / "a.mkv"))
+    house.keeps_in("1", "movie", store.add_root_folder(house.conn, "movie", str(folder), STAMP))
+    house.plex_folders(**{"1": [str(house.media / theirs)]})
+    house.listed = {"1": [film("a", f"{house.media / theirs}/Alpha/a.mkv")]}
+    house.run()
+
+    assert [c.status for c in _line(house, house.media / "lib")] == ["outside_folders"]
+    _stays(house, "a", file)
+
+
+def test_a_library_plex_keeps_in_a_windows_folder_is_left_as_plex_names_it(house):
+    mine = Path(house.write(house.films / "Alpha" / "a.mkv"))
+    raw = r"D:\films/Alpha/a.mkv"
+    house.plex_folders(**{"1": [r"D:\films"]})
     house.listed = {"1": [film("a", raw)]}
     house.run()
 
@@ -756,6 +951,7 @@ def test_a_file_two_libraries_list_is_one_file_though_only_one_has_a_folder(hous
 
 def test_folders_that_swap_names_are_each_taken_for_its_own(house):
     house.plex_folders(**{"1": [str(house.shows)], "2": [str(house.films)]})
+    house.on_disk("films/Own/own.mkv")
     film_file = Path(house.write(house.films / "Same" / "one.mkv"))
     show_file = Path(house.write(house.shows / "Same" / "one.mkv"))
     house.listed = {

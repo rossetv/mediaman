@@ -1538,8 +1538,14 @@ def test_a_folder_card_says_when_titles_plex_keeps_elsewhere_cannot_be_deleted_o
         (out["partly"], "/Volumes/two/more"),
         (out["notPlaced"], "/Volumes/one/anime"),
     ):
-        assert folder in told and "can’t be deleted or evicted" in told
+        assert folder in told and "Delete refuses" in told and "making room can’t use" in told
     assert "/media/shows" not in out["partly"]
+    # A library whose files a scan did not find, or whose folder is typed as Plex names it.
+    for said in (out["lost"], out["foundElsewhere"], *out["typedAsPlexs"]):
+        assert "Delete and making room can’t work for this library" in said
+    # Only a folder its files were found in is told to be entered.
+    assert "Enter /media/films here" in out["foundElsewhere"]
+    assert "as mediaman sees it" in out["lost"] and "Enter /" not in out["lost"]
 
 
 def test_a_list_that_could_not_load_says_so_as_an_error_and_loads_again_from_try_again() -> None:

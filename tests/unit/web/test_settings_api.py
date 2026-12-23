@@ -17,7 +17,7 @@ import requests
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.engine import config_store, current
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import plex_folders, plex_paths, store
 from mediaman.platform.crypto import encrypt_value
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit.instances import (
@@ -142,6 +142,12 @@ class TestPlexLibrariesEndpoint:
             plex_url="http://plex:32400",
             setup_plex_locations=json.dumps({"1": ["/Volumes/one/films"], "3": [str(kids)]}),
         )
+        # What a scan found: the first library's files, and none of the third's.
+        libraries = plex_paths.libraries(conn)
+        found = plex_folders.Decision(libraries["1"], (("/Volumes/one/films", "/media/films"),))
+        lost = plex_folders.Decision(libraries["3"], lost=True, found_in="/media/other")
+        written = plex_folders.written({"1": found, "3": lost})
+        insert_settings(conn, plex_folders_decided=json.dumps(written))
         client = _client(app_factory, authed_client, conn)
 
         with patch("mediaman.web.routes.settings.api.build_plex_from_db") as mock_build:
@@ -159,8 +165,9 @@ class TestPlexLibrariesEndpoint:
             ["/media/films"],
         )
         assert shows["folders_here"] == ["/Volumes/one/tv"]
-        # Its root folder is another, yet mediaman sees Plex's own: no other folder is told.
+        assert "lost" not in films and "lost" not in shows
         assert others["folders_here"] == [str(kids)]
+        assert (others["lost"], others["found_in"]) == (True, "/media/other")
 
     def test_returns_error_when_plex_not_configured(self, app_factory, authed_client, conn):
         """No Plex settings in DB — returns empty list with an error message."""

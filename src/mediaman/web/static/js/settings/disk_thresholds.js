@@ -130,6 +130,7 @@
     selected.forEach(function (lib) {
       var id = String(lib.id);
       if (kept[id]) {
+        kept[id].lib = lib;
         kept[id].folders = foldersOf(lib);
         kept[id].placed = placedOf(lib);
         kept[id].read();
@@ -224,6 +225,7 @@
     card.asked = null;
     card.reading = undefined;
     card.problem = null;
+    card.lib = lib;
     card.folders = foldersOf(lib);
     card.placed = placedOf(lib);
     function read() {
@@ -294,10 +296,10 @@
 
   function problemOf(err) {
     var code = err && err.error;
-    if (code === 'not_allowed') return { text: 'This page can’t check this folder. If mediaman can’t read it either, nothing in this library is evicted.' };
+    if (code === 'not_allowed') return { text: 'This page can’t check this folder. If mediaman can’t read it either, nothing in this library is evicted.', unread: true };
     var text = MM.api.messageOf(err, 'Couldn’t check this folder. Try again.');
     if (code === 'not_found') text += ' While its disk can’t be read, nothing in this library is evicted.';
-    return { text: text, bad: true };
+    return { text: text, bad: true, unread: code === 'not_found' };
   }
 
   // Two readings of one disk: their totals are equal and their free bytes close.
@@ -373,17 +375,23 @@
     var folders = card.folders || [];
     var placed = card.placed;
     if (!path || !folders.length) return '';
+    var isPlexs = folders.some(function (f) { return norm(f) === norm(path); });
+    if (card.lib.lost || (isPlexs && !placed && card.problem && card.problem.unread)) {
+      var enter = card.lib.found_in && norm(card.lib.found_in) !== norm(path) ? card.lib.found_in : '';
+      return 'Delete and making room can’t work for this library: mediaman doesn’t find its files in ' + listed(folders) + ', where Plex keeps them. ' +
+        (enter ? 'Enter ' + enter + ' here: they are there.' : 'Enter their folder as mediaman sees it, here and in Quality & Files.');
+    }
     if (filesOf(card).length) {
       return placed && placed.unknown.length ? 'Plex also keeps this library in ' + listed(placed.unknown) +
-        '. mediaman can’t tell where that is here, so titles there can’t be deleted or evicted.' : '';
+        '. mediaman can’t tell where that is here, so Delete refuses the titles there and making room can’t use them.' : '';
     }
     if (folders.some(function (f) { return holds(f, path); })) {
       return 'This library is in ' + listed(folders) + '; only titles inside this folder can be evicted.';
     }
-    if (placed) return 'This library is in ' + listed(placed.known) + ' here. Use that folder, or eviction can’t find its files.';
+    if (placed) return 'This library is in ' + listed(placed.known) + ' here. Use that folder, or making room can’t find its files.';
     return 'Plex keeps this library in ' + listed(folders) + '. Use ' +
       (folders.length > 1 ? 'one of those folders' : 'that folder') +
-      ' if mediaman sees it too; if not, its titles can’t be deleted or evicted.';
+      ' if mediaman sees it too; if not, Delete refuses its titles and making room can’t use them.';
   }
 
   // Where mediaman may not delete, once the folder as it stands has been checked.

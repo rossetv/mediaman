@@ -1,12 +1,9 @@
 """Where what Plex lists is for mediaman: Plex may see a library folder at a path of its own.
 
 Plex's folders of a library, as it last listed them, are mapped onto the root folder chosen for
-it, unless both see its files at the same paths (``plex_folders`` decides). A title's path that no
-such folder and no folder of mediaman's holds cannot be placed: it may be in the folder of its own
-library, and a disk is protected as if it were.
-
-What a scan stores is mapped already, by what it decided and keeps: a stored path is read with
-``stored_mapper``, one Plex gives now with ``path_mapper``.
+it, as a scan found its files (``plex_folders``), and what a scan stores is mapped already. A
+title's path that no such folder and no folder of mediaman's holds cannot be placed: it may be in
+the folder of its own library, and a disk is protected as if it were.
 """
 
 from __future__ import annotations
@@ -21,7 +18,6 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import plex_folders
 from mediaman.domain.engine.library.plex_folders import (
     Decisions,
-    Disk,
     Library,
     plex_folder,
     posix,
@@ -34,8 +30,6 @@ from mediaman.shared.settings_reader import get_setting
 LOCATIONS_KEY = "setup_plex_locations"
 #: The setting that keeps what the last scan decided of each library's folders.
 DECIDED_KEY = "plex_folders_decided"
-#: How long someone who waits gives a disk to say what a folder is.
-_LIVE_SECONDS = 2.0
 
 __all__ = [
     "DECIDED_KEY",
@@ -43,11 +37,14 @@ __all__ = [
     "ToPlex",
     "as_mediaman_sees",
     "decided",
-    "is_worked_out",
+    "found_mapper",
+    "in_force",
+    "is_in_library",
+    "is_plexs_word",
     "libraries",
     "locations",
+    "lost",
     "may_hold",
-    "mover",
     "path_mapper",
     "placed",
     "plex_folder",
@@ -96,22 +93,48 @@ def decided(conn: sqlite3.Connection) -> Decisions:
     return plex_folders.read(kept) if isinstance(kept, dict) else {}
 
 
-def _now(conn: sqlite3.Connection) -> Decisions:
-    """What the last scan decided, or, where a folder changed since, what the next one would."""
-    libs, before = libraries(conn), decided(conn)
-    if {lib: found.library for lib, found in before.items()} == libs:
-        return before
-    return plex_folders.decide(libs, before, Disk(seconds=_LIVE_SECONDS))
+def in_force(conn: sqlite3.Connection) -> Decisions:
+    """What the last scan decided, as far as it holds with the folders as they are now."""
+    return plex_folders.in_force(libraries(conn), decided(conn))
 
 
 def path_mapper(conn: sqlite3.Connection) -> PathMapper:
-    """A path as Plex names it now, to the same as mediaman does."""
-    return PathMapper(plex_folders.rules(_now(conn)))
+    """A path as Plex names it now, to where mediaman looks for it: before a scan has found a
+    library's files, in the folder that reads as Plex's."""
+    return PathMapper(plex_folders.as_it_reads(in_force(conn)))
 
 
-def is_worked_out(conn: sqlite3.Connection) -> Callable[[str], bool]:
-    """Tells whether a stored path is one mediaman worked out, not Plex's own word."""
-    folders = plex_folders.mapped_onto(decided(conn))
+def found_mapper(conn: sqlite3.Connection) -> PathMapper:
+    """``path_mapper`` by nothing but what a scan has found."""
+    return PathMapper(plex_folders.rules(in_force(conn)))
+
+
+def lost(conn: sqlite3.Connection) -> Callable[[str, str], bool]:
+    """Tells of a library's stored path, the second, whether its file cannot be placed: a scan
+    looked for the library's files, and they are not where Plex says."""
+    gone = {
+        key: [*d.library.plex, *(mine for _, mine in d.rules)]
+        for key, d in in_force(conn).items()
+        if d.lost
+    }
+    return lambda key, path: _under(os.path.normpath(path), gone.get(key, ()))
+
+
+def is_in_library(conn: sqlite3.Connection, library: str) -> Callable[[str], bool]:
+    """Tells whether a stored path is in a folder the library is in now, as either names it."""
+    folders = posix(locations(conn).get(library, []))
+    if library in (now := decided(conn)):
+        folders += [mine for _, mine in now[library].rules]
+    return lambda path: _under(os.path.normpath(path), folders)
+
+
+def is_plexs_word(conn: sqlite3.Connection, library: str) -> Callable[[str], bool]:
+    """Tells whether a stored path of the library is as Plex names it, not one mediaman worked
+    out: in one of Plex's own folders of it. So is every path of one no scan has asked of."""
+    known = locations(conn)
+    if library not in known and library not in decided(conn):
+        return lambda path: True
+    folders = posix(known.get(library, []))
     return lambda path: _under(os.path.normpath(path), folders)
 
 
@@ -125,29 +148,10 @@ def placed(mapper: PathMapper, path: str) -> str:
 
 
 def stored_mapper(conn: sqlite3.Connection) -> Callable[[str], str]:
-    """Maps a stored path to where mediaman has the file now."""
-    return mover(decided(conn), _now(conn))
-
-
-def mover(before: Decisions, now: Decisions) -> Callable[[str], str]:
-    """Maps a path stored while *before* held to where mediaman has the file by *now*. One already
-    mapped stays as it is unless mediaman's own folder of the library changed."""
-    if before == now:
-        return lambda path: path
-    mine = plex_folders.mapped_onto(before)
-    gone_to = plex_folders.moved_folders(before, now)
-    forth = PathMapper(plex_folders.rules(now))
-
-    def move(path: str) -> str:
-        there = os.path.normpath(path)
-        if ".." in path.split("/") or not _under(there, mine):
-            return placed(forth, path)
-        for old, new in gone_to.items():
-            if _under(there, [old]):
-                return new.rstrip("/") + there.removeprefix(old.rstrip("/"))
-        return path
-
-    return move
+    """Maps a stored path to where mediaman looks for the file; one mapped already is left."""
+    mine = [folder for d in decided(conn).values() for _, folder in d.rules]
+    mapper = path_mapper(conn)
+    return lambda path: path if _under(os.path.normpath(path), mine) else placed(mapper, path)
 
 
 class ToPlex(PathMapper):
@@ -159,7 +163,8 @@ class ToPlex(PathMapper):
         self._connect = connect
 
     def map(self, remote_path: str) -> str:
-        return PathMapper(plex_folders.back(_now(self._connect()))).map(remote_path)
+        rules = plex_folders.as_it_reads(in_force(self._connect()), inside=True)
+        return PathMapper((mine, theirs) for theirs, mine in rules).map(remote_path)
 
 
 def as_mediaman_sees(mapper: PathMapper, path: str) -> str:
