@@ -74,17 +74,12 @@
     return numbers.length ? (numbers.length > 1 ? 'Episodes ' : 'Episode ') + D.numbers(numbers) : '';
   }
 
-  /* One button's worth of reasons: a code, told apart where the server words two of its kinds. */
-  function kind(w) { return w.short ? w.code + ' ' + w.short : w.code; }
+  function has(c, code) { return c.why_not.some(function (w) { return w.code === code; }); }
 
-  function has(c, wanted) { return c.why_not.some(function (w) { return kind(w) === wanted; }); }
+  /* The word on a reason's button, which is also what the button counts by. */
+  function label(w) { return w.short || cap(reason(w.text)); }
 
-  /* For a server that sends no short word; "size" is too large or too small. */
-  var SHORT = { size: 'Wrong size', dolby_vision: 'Dolby Vision' };
-
-  function label(r) {
-    return r.short || (Object.prototype.hasOwnProperty.call(SHORT, r.code) ? SHORT[r.code] : cap(reason(r.text)));
-  }
+  function refusedAs(c, word) { return c.why_not.some(function (w) { return label(w) === word; }); }
 
   /* ── One copy ── */
 
@@ -95,6 +90,12 @@
       c.languages.length ? c.languages.join(', ') : 'Language not named',
       age(c.age_days)
     ].filter(Boolean).join(' · ');
+  }
+
+  /* Said of the one asked for already, which has no press. */
+  function onItsWay(c, answer) {
+    var waits = (answer.coming || []).some(function (one) { return one.ref === c.ref && one.waits_for_room; });
+    return waits ? 'This is the one waiting for room' : 'This is the one on its way';
   }
 
   function row(c, pane) {
@@ -108,7 +109,7 @@
       el('span', 'cp__gb', c.size_bytes == null ? '' : D.gb(c.size_bytes)),
       el('span', 'cp__facts', facts(c)),
       c.why_not.length ? el('span', 'cp__why', c.why_not.map(function (w) { return cap(reason(w.text)); }).join('. ')) : null,
-      c.ref ? el('span', 'cp__now', 'This is the one on its way') : null,
+      c.ref ? el('span', 'cp__now', onItsWay(c, pane.answer)) : null,
       name
     ], function () { toggle(pane, c.id); }, { 'aria-expanded': String(open), 'aria-controls': id, 'data-f': c.id });
     var from = (c.indexer ? 'From ' + c.indexer + '.' : '') + (c.waits_for_room ? ' It waits until there is room for it.' : '');
@@ -171,9 +172,9 @@
     var by = {};
     copies.forEach(function (c) {
       c.why_not.forEach(function (w) {
-        var key = kind(w);
-        if (!Object.prototype.hasOwnProperty.call(by, key)) found.push(by[key] = { key: key, code: w.code, text: w.text, short: w.short, count: 0 });
-        by[key].count += 1;
+        var word = label(w);
+        if (!Object.prototype.hasOwnProperty.call(by, word)) found.push(by[word] = { word: word, text: w.text, count: 0 });
+        by[word].count += 1;
       });
     });
     return found.sort(function (a, b) { return b.count - a.count; });
@@ -200,11 +201,11 @@
     var pics = ['2160p', '1080p', '720p', '576p', '480p'].filter(function (p) {
       return pane.answer.copies.some(function (c) { return c.picture === p; });
     });
-    var pills = [{ key: '' }].concat(counts).map(function (r) {
-      var on = pane.why === r.key;
-      return button('fpill' + (on ? ' on' : ''), r.key ? label(r) + ' ' + r.count : 'All', function (e) {
+    var pills = [{ word: '' }].concat(counts).map(function (r) {
+      var on = pane.why === r.word;
+      return button('fpill' + (on ? ' on' : ''), r.word ? r.word + ' ' + r.count : 'All', function (e) {
         var pressed = e.currentTarget;
-        pane.why = r.key;
+        pane.why = r.word;
         Array.prototype.forEach.call(pressed.parentNode.children, function (other) {
           other.classList.toggle('on', other === pressed);
           other.setAttribute('aria-pressed', String(other === pressed));
@@ -230,7 +231,7 @@
   function draw(pane) {
     var had = document.activeElement && pane.results.contains(document.activeElement) && document.activeElement.getAttribute('data-f');
     var filtering = !!(pane.why || pane.pic);
-    function pass(c) { return (!pane.why || has(c, pane.why)) && (!pane.pic || c.picture === pane.pic); }
+    function pass(c) { return (!pane.why || refusedAs(c, pane.why)) && (!pane.pic || c.picture === pane.pic); }
     var copies = pane.answer.copies;
     var fit = copies.filter(function (c) { return c.fits && pass(c); });
     var not = copies.filter(function (c) { return !c.fits && c.can_choose && pass(c); });
@@ -307,28 +308,21 @@
     say(pane, words);
   }
 
-  /* What to do about an error of *code*: words to add, and the button that does it. */
+  /* What to do about an error, where the server's sentence does not say it itself. */
   function advice(err) {
-    var data = err.data || {};
     switch (err.error) {
-      case 'too_many_requests':
-        var s = data.retry_after;
-        return { next: 'Try again in ' + (!s ? 'a moment' : s < 90 ? plural(s, '1 second', 'seconds') : Math.ceil(s / 60) + ' minutes') + '.' };
       case 'day_used':
-        var when = D.when(data.again_at);
+        var when = D.when((err.data || {}).again_at);
         return { next: when ? 'Searches start again ' + when + '.' : '', wait: !!when };
-      case 'engine_starting': return { next: 'Try again in a moment.' };
-      case 'not_ready': return { next: 'An admin finishes the import in Settings.', wait: true };
-      case 'not_tracked': return { next: 'Press Get on its page first.', wait: true };
+      case 'not_tracked': return { next: '', wait: true };
       case 'bad_scope':
       case 'no_such_episode': return { next: 'Go back to Downloads.', wait: true };
       case 'search_again':
       case 'gone': return { next: '', again: true };
-      case 'already_coming': return { next: 'Stop that one in Downloads first.', back: true };
+      case 'already_coming': return { next: '', back: true };
       case 'no_room':
       case 'cannot_choose': return { next: 'Choose another copy.' };
-      case 'removed': return { next: 'Ask for it again first.' };
-      case 'unavailable': return { next: 'Try again, or choose another copy.' };
+      case 'unavailable': return { next: /try again/i.test(err.message) ? '' : 'Try again, or choose another copy.' };
       default: return { next: '' };
     }
   }
@@ -337,7 +331,7 @@
     drop(pane);
     var asking = pane.asking = new window.AbortController();
     var url = pane.url;
-    if (pane.row.kind === 'show') {
+    if (pane.row.kind === 'show' && pane.row.season != null) {
       url += '?season=' + pane.row.season + (pane.row.episode == null ? '' : '&episode=' + pane.row.episode);
     }
     pane.answer = pane.results = pane.failed = pane.open = pane.busy = null;
@@ -382,7 +376,9 @@
     }, function (err) {
       var told = advice(err);
       // Without an answer it is not known that nothing changed.
-      var words = [window.MM.api.messageOf(err, 'That didn’t go through.'), told.next, err.status ? 'Nothing changed.' : ''].filter(Boolean).join(' ');
+      var said = window.MM.api.messageOf(err, 'That didn’t go through.');
+      var unchanged = err.status && said.indexOf('Nothing changed') < 0 ? 'Nothing changed.' : '';
+      var words = [said, told.next, unchanged].filter(Boolean).join(' ');
       if (now !== pane || pane.answer !== answer) {
         window.UIFeedback.error(words);
         return;
@@ -412,8 +408,12 @@
   function open(shown, host) {
     if (!shown.copies) return;
     close();
+    if (shown.kind === 'show' && shown.season == null) {
+      var lacking = (shown.eps || []).filter(function (e) { return e.state === 'missing'; })[0];
+      if (lacking) shown = Object.assign({}, shown, { season: lacking.season });
+    }
     var title = el('h3', 'cp-title', shown.title, { tabindex: '-1' });
-    var part = shown.kind !== 'show' ? '' : (shown.season === 0 ? 'Specials' : 'Season ' + shown.season) +
+    var part = shown.kind !== 'show' || shown.season == null ? '' : (shown.season === 0 ? 'Specials' : 'Season ' + shown.season) +
       (shown.episode == null ? '' : ', episode ' + shown.episode);
     var pane = now = {
       row: shown,

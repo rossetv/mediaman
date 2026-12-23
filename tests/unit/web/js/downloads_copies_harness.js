@@ -16,9 +16,10 @@ class Clocked extends Date {
 }
 
 const why = (code, text) => ({ code, text });
-const BIG = why('size', 'larger than the maximum size');
-const FOREIGN = why('language', 'not in English');
-const BROKEN = why('failed_before', 'a download of it failed before');
+const why3 = (code, text, short) => ({ code, text, short });
+const BIG = why3('size', 'larger than the maximum size', 'Too large');
+const FOREIGN = why3('language', 'not in English', 'Wrong language');
+const BROKEN = why3('failed_before', 'a download of it failed before', 'Failed before');
 const copy = (n, over) => ({ id: 'c' + n, release: 'Copper.Orchard.2016.1080p.WEB-DL-GROUP' + n, picture: '1080p', source: 'web download',
   dolby_vision: false, size_bytes: 6871947674, age_days: 1210, languages: ['English'], indexer: 'Harbor', pack: false, episodes: [],
   ref: null, fits: true, why_not: [], waits_for_room: false, can_choose: true, ...over });
@@ -89,7 +90,7 @@ const scenarios = {
     const out = { sum: p.words('.cp-sum'), notes: p.words('.cp-note'), pills: p.words('.fpill'), all: ids(),
       full: p.words('.cp__full')[2], elements: p.all('img').length, tail: p.words('.cp__name')[0],
       onWay: { get: !!p.all('.cp')[1].querySelector('.cp__get'), words: p.all('.cp')[1].querySelector('.cp__now').textContent } };
-    await p.press(p.byWords('.fpill', 'Not in English'));
+    await p.press(p.byWords('.fpill', 'Wrong language'));
     out.filtered = ids();
     await p.press(p.byWords('.fpill', 'All'));
     await p.press(p.all('.cp-dead')[0]);
@@ -98,20 +99,39 @@ const scenarios = {
     return out;
   },
 
-  // The buttons' words: the server's short one, else the pane's own for a code it knows, else the reason.
+  // Two codes the home tells apart, two it words alike, and a reason with no short word.
   async labels() {
     const p = page();
-    const large = { ...BIG, short: 'Too large' };
-    const small = { code: 'size', text: 'smaller than the minimum size', short: 'Too small' };
+    const small = why3('too_small', 'smaller than the minimum size', 'Too small');
     p.server.get = () => found([
-      not(1, [large]), not(2, [large]), not(3, [large]), not(4, [small]), not(5, [small]),
-      not(6, [why('dolby_vision', 'Dolby Vision is not allowed')]), not(7, [why('dolby_vision', 'Dolby Vision is not allowed')]),
-      not(8, [why('new_rule', 'it is something new')]), copy(9),
+      not(1, [BIG]), not(2, [BIG]), not(3, [BIG]), not(4, [small]), not(5, [small]),
+      not(6, [why3('no_space', 'not enough free space', 'No room')]), not(7, [why3('no_room', 'no room can be made for it', 'No room')]),
+      not(8, [why3(null, 'it is something new', '')]), copy(9),
     ]);
     await p.open();
     const pills = p.words('.fpill');
-    await p.press(p.byWords('.fpill', 'Too small'));
-    return { pills, small: p.all('.cp').map((li) => li.getAttribute('data-id')) };
+    await p.press(p.byWords('.fpill', 'Something new'));
+    const unnamed = p.all('.cp').map((li) => li.getAttribute('data-id'));
+    await p.press(p.byWords('.fpill', 'No room'));
+    return { pills, unnamed, room: p.all('.cp').map((li) => li.getAttribute('data-id')) };
+  },
+
+  // What is on its way, and what waits for room.
+  async coming() {
+    const p = page();
+    p.server.get = () => found([copy(1, { ref: 'a' }), copy(2, { ref: 'b', waits_for_room: true })], {
+      coming: [{ release: 'x', ref: 'a', waits_for_room: false }, { release: 'y', ref: 'b', waits_for_room: true }],
+    });
+    await p.open();
+    return p.words('.cp__now');
+  },
+
+  // A show the row names no season of is asked for the season its first missing episode is of.
+  async seasonless() {
+    const p = page();
+    await p.open({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: null, copies: true,
+      eps: [{ season: 1, n: 1, state: 'there' }, { season: 2, n: 3, state: 'missing' }] });
+    return { url: p.sent.got[0].url, head: p.words('.cp-head p') };
   },
 
   async choose() {
@@ -131,12 +151,12 @@ const scenarios = {
 
   async refused() {
     const out = {};
-    for (const [code, status, data] of [['search_again', 409], ['gone', 409], ['already_coming', 409], ['no_room', 409],
-      ['cannot_choose', 409], ['removed', 409], ['unavailable', 503], ['too_many_requests', 429, { retry_after: 40 }],
-      ['engine_starting', 503], ['not_ready', 409], ['network_error', 0]]) {
+    for (const [code, status, message] of [['search_again', 409], ['gone', 409], ['already_coming', 409], ['no_room', 409],
+      ['cannot_choose', 409], ['removed', 409], ['unavailable', 503], ['too_many_requests', 429], ['engine_starting', 503],
+      ['not_ready', 409, 'Not ready. Nothing changed. Try again later.'], ['network_error', 0]]) {
       const p = page();
       await p.open();
-      p.server.post = () => { throw new APIError(code, 'Said of ' + code + '.', status, data); };
+      p.server.post = () => { throw new APIError(code, message || 'Said of ' + code + '.', status); };
       await p.press(p.all('.cp__get')[0]);
       out[code] = { said: p.words('.cp__err')[0], presses: p.words('.cp__acts .btn'), backs: p.sent.backs };
     }
