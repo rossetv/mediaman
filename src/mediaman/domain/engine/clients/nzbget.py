@@ -17,6 +17,7 @@ import base64
 import json
 import os
 import re
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
@@ -200,6 +201,12 @@ def _int64(high: object, low: object) -> int:
 
 def _count(value: object) -> int:
     return value if isinstance(value, int) else 0
+
+
+def _by_its_clock(status: Mapping[str, object], at: float) -> float:
+    """The time *at* of our clock by NZBGet's own, which its log goes by."""
+    now = _count(status.get("ServerTime"))
+    return at + now - time.time() if now else at
 
 
 def _slim_history_entry(obj: dict[str, object]) -> dict[str, object]:
@@ -615,6 +622,7 @@ class NzbgetClient:
         return min(frees) - keeps * 1024**2 if frees else None
 
     def paused_for_room(self, since: float) -> bool:
+        since = _by_its_clock(self.status(), since)
         return any(
             _count(entry.get("Time")) >= int(since)
             and _PAUSED_FOR_ROOM.fullmatch(str(entry.get("Text"))) is not None
@@ -642,11 +650,10 @@ class NzbgetClient:
             raise DownloadClientError("NZBGet PropagationDelay is not a number") from exc
 
     def news_server_fails(self, since: float) -> bool:
-        status = self.call("status")
-        if isinstance(status, dict) and (
-            status.get("DownloadPaused") or status.get("QuotaReached")
-        ):
+        status = self.status()
+        if status.get("DownloadPaused") or status.get("QuotaReached"):
             return False
+        since = _by_its_clock(status, since)
         return any(
             _count(entry.get("Time")) >= since
             and (said := _SERVER_FAILS.get(str(entry.get("Kind")))) is not None

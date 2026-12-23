@@ -736,6 +736,17 @@ def test_a_queue_nzbget_paused_as_its_disk_was_full_goes_on_once_there_is_room(h
     assert client.resumed == [None]
 
 
+@pytest.mark.parametrize("ran", ["never seen", "by a clock far ahead"])
+def test_a_pause_nzbgets_log_calls_its_own_ends_though_it_was_not_seen_to_begin(home, ran):
+    client: _Client = home.client
+    if ran != "never seen":
+        watcher._keep_ran(home.conn, home.clock[0] + 90 * DAY)
+    client.finished, client.queued = [], [_job("trk-f", client_paused=True)]
+    client.paused_itself_at = home.clock[0] - 60
+    home.rounds(1)
+    assert client.resumed == [None]
+
+
 def test_a_pause_of_nzbgets_own_that_is_over_does_not_make_the_next_one_its_own(home):
     client: _Client = home.client
     client.finished, client.queued = [], [_job("trk-f")]
@@ -894,6 +905,27 @@ def test_a_release_that_stands_still_twice_within_a_week_is_blocked(home, apart)
         _at(home.conn, home.gid, "downloading")
         home.client.queued = [_job(f"trk-{number}")]
     assert blocked == ([0, 0] if apart else [0, 1])
+
+
+def test_a_stall_nzbget_says_nothing_of_blocks_one_release_and_is_tried_ever_more_rarely(home):
+    _stands()(home)
+    title, days = state.get_grab(home.conn, home.gid)["title_id"], []
+    start = home.clock[0]
+    while (day := (home.clock[0] - start) / DAY) < 25:
+        home.rounds(1, after=HALF_AN_HOUR)
+        if _state(home.conn, home.gid) != "failed":
+            continue
+        days.append(day)
+        home.gid = state.begin_grab(
+            home.conn, tracking_id=f"trk-{len(days)}", kind="movie", title_id=title,
+            release_title="Film.2020" + "-NEXT" * home.blocked(), origin="retry", movie_id=title,
+            now=watcher._iso(home.clock[0]), client_job_id="7",
+        )  # fmt: skip
+        _at(home.conn, home.gid, "downloading")
+        home.client.queued = [_job(f"trk-{len(days)}")]
+    assert home.blocked() == 1
+    waits = [b - a for a, b in pairwise(days)]
+    assert waits[2] < 1 < waits[3] < 2 < waits[4] < 4 < waits[5]
 
 
 def test_a_post_nzbget_holds_back_for_a_time_does_not_stand_still(home):

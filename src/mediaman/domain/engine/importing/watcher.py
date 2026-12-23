@@ -743,7 +743,8 @@ class Watcher:
         try:
             if itself is None:
                 ran = _last_ran(conn)
-                itself = ran is not None and client.paused_for_room(ran)
+                # One still to come was taken by a clock set back since: the log alone says then.
+                itself = client.paused_for_room(ran if ran is not None and ran <= at else 0.0)
                 _PAUSED_ITSELF[database] = itself
             if not itself or (spare := client.spare_room()) is None:
                 return
@@ -886,7 +887,8 @@ class Watcher:
         """End *grab*, whose *job* stood for *still* seconds, and for *seconds* of them was not
         waiting for another, unless the client says what keeps it, or may hold it back. The others
         begin their time again: one goes at a time, should it be something nobody sees that holds
-        all of them."""
+        all of them. Where another release stood still too, and none came in since, it is that: none is
+        blamed then, and the next is sent after longer and longer waits, this one left as it is."""
         self._standing = {tracking: (still, 0.0) for tracking, (still, _) in self._standing.items()}
         client, now = self._client_for(), self._clock()
         try:
@@ -899,10 +901,18 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("the download client's state not read: %s", exc)
             return False
-        ended = failures.release_failed(
-            conn, grab["id"], failures.STOOD_STILL, now=_iso(now), next_release=self._next_release
-        )
-        if ended is None:
+        at, following = _iso(now), self._next_release
+        if failures.another_stood_still(conn, grab["release_title"]):
+            if failures.next_waits(conn, grab["id"], now=at):
+                return False
+            failures.blameless(
+                conn, grab["id"], failures.STOOD_STILL, now=at, next_release=following
+            )
+        else:
+            failures.release_failed(
+                conn, grab["id"], failures.STOOD_STILL, now=at, next_release=following
+            )
+        if self._state_of(conn, grab) != "failed":
             return False
         self._remove(job, "a download that stood still")
         return True

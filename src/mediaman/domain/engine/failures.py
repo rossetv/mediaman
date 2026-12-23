@@ -331,6 +331,18 @@ def _ended_so_before(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, n
     )
 
 
+def another_stood_still(conn: sqlite3.Connection, release: str) -> bool:
+    """Whether a download of another release than *release*, of any title, stood still and none was
+    imported since."""
+    found = conn.execute(
+        "SELECT 1 FROM engine_grabs WHERE state = 'failed' AND last_error = ?"
+        " AND release_title != ? AND state_since > COALESCE("
+        "(SELECT MAX(state_since) FROM engine_grabs WHERE state = 'imported'), '') LIMIT 1",
+        (STOOD_STILL, release),
+    ).fetchone()
+    return found is not None
+
+
 def one_name(count: int) -> str:
     """Why a pack failed whose *count* videos NZBGet renamed to one name, each over the last."""
     return f"{_ONE_NAME}{count} videos: it gave them all one name"
