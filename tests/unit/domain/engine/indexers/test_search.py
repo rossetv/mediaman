@@ -14,6 +14,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
     NewznabIndexerError,
     NewznabItem,
+    NewznabPage,
     NewznabRateLimitedError,
     NewznabUnsupportedSearchError,
     SearchKind,
@@ -350,3 +351,21 @@ def test_a_call_sent_late_without_waiting_itself_is_not_blamed_when_cut_off(
     assert [o.status for o in res.outcomes] == ["ok", "skipped", "skipped"]
     assert late.calls == 1
     assert status.get(3).failure_count == 0
+
+
+def test_a_limit_an_indexer_states_shares_out_its_downloads_and_never_blocks_it() -> None:
+    class Stating(Fake):
+        def search(self, kind: SearchKind, **kwargs: Any) -> NewznabPage:
+            page = NewznabPage()
+            page.grab_max = self.result
+            return page
+
+    status = _status()
+    for stated in (2, None):  # silent later: the last figure stands
+        search_all([_slot(1, Stating(stated))], REQ, status=status)
+    status.record_grab(1)
+    status.record_grab(1)
+
+    assert status.share_taken(1, None) == 1.5
+    assert status.share_taken(1, 10) == 0.3  # the limit a person set wins
+    assert not status.is_blocked(1)

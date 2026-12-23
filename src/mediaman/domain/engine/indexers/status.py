@@ -84,6 +84,11 @@ class IndexerStatusService:
         self._clock = clock
         self._started = clock()
         self._lock = threading.Lock()
+        # What indexers say of themselves; asked again after a restart, so not stored.
+        self._stated_grab_limits: dict[int, int] = {}
+
+    def note_stated_grab_limit(self, indexer_id: int, limit: int) -> None:
+        self._stated_grab_limits[indexer_id] = limit
 
     def get(self, indexer_id: int) -> IndexerStatus:
         return self._store.get(indexer_id) or IndexerStatus()
@@ -128,9 +133,11 @@ class IndexerStatusService:
         return self._clock().date()
 
     def share_taken(self, indexer_id: int, grab_limit: int | None) -> float:
-        """The part of today's downloads that would be taken after one more."""
+        """The part of today's downloads that would be taken after one more. Without a
+        *grab_limit* it is of what the indexer states itself, which never blocks."""
         st = self._today(indexer_id, self._clock())
-        return (st.grab_count + 1) / (grab_limit or _UNKNOWN_GRAB_LIMIT)
+        limit = grab_limit or self._stated_grab_limits.get(indexer_id, _UNKNOWN_GRAB_LIMIT)
+        return (st.grab_count + 1) / limit
 
     def used_up(
         self, indexer_id: int, *, query_limit: int | None, grab_limit: int | None

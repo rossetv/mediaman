@@ -352,6 +352,8 @@ def _settle(
     hits[call] = [SearchHit(item, slot.id, slot.priority, request.way) for item in items]
     if isinstance(items, NewznabPage):
         next_offset, by_id, hollow = items.next_offset, items.by_id, items.hollow
+        if status is not None and items.grab_max is not None:
+            _guarded(status.note_stated_grab_limit, None, slot.id, items.grab_max)
     else:
         hollow = False
         full = len(items) >= request.limit
