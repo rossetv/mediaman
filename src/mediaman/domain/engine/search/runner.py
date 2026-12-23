@@ -1133,9 +1133,9 @@ class SearchRunner:
             )
             self._grabber.grab(
                 verdict, ctx, origin="press", replace_existing=True, pressed=True,
-                picked=chosen.picked, ref=wish.ref,
+                picked=chosen.picked, spared=wish.spared, ref=wish.ref,
             )  # fmt: skip
-        except LacksRoom:
+        except (LacksRoom, HeldBack):
             return  # another took the room meanwhile
         except EngineUnavailable as exc:
             logger.info("%s is tried again later: %s", chosen.release.name, exc)

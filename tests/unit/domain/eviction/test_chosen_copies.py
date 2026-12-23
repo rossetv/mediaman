@@ -288,6 +288,66 @@ def test_no_title_goes_for_another_copy_of_a_film_whose_file_is_marked_for_repla
     assert search_state.other_copy(world.conn, "movie", 77) == "no_space"
 
 
+@pytest.mark.parametrize("picked", [False, True])
+def test_no_title_goes_for_a_waiting_copy_nobody_picked_once_its_file_is_marked_for_replacement(
+    chosen, monkeypatch, picked
+):
+    world = chosen.world  # noqa: F811
+    monkeypatch.setattr(chosen.hunt.runner, "_start_now", lambda _job: None)
+    if picked:
+        ref = chosen.pick()
+    else:
+        _replaces_the_file(chosen, asked=False)
+        chosen.engine().retry("first")
+        _runs_what_waits(world, chosen.hunt)
+        [ref] = [item.ref for item in chosen.engine().queue() if item.unfetched]
+    assert len(world.engine.wishes()) == 1
+    world.conn.execute("UPDATE engine_movie_files SET other_show_state = 'again'")
+    world.conn.commit()
+
+    if picked:
+        assert world.evicts() == 10
+        return
+    assert world.engine.wishes() == () and world.evicts() == 0
+    assert wishes.in_question(world.conn, world.now) == [], "it is the title's: nobody is asked"
+    # 14 units would fit, but into the 10 that are to stay free.
+    world.set_free(20)
+    chosen.look()
+    assert chosen.indexer.fetched == []
+    assert ref in [item.ref for item in chosen.engine().queue() if item.unfetched]
+    world.set_free(40)
+    chosen.look()
+    assert chosen.indexer.fetched == ["g"] and _states(world)[ref] == "queued"
+    # Nor does one go for it on its way.
+    world.set_free(12)
+    assert world.evicts() == 0
+
+
+@pytest.mark.parametrize("marked", ["asked", "again"])
+def test_no_title_goes_for_a_waiting_copy_of_episodes_once_the_file_of_one_is_marked(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    marked,
+):
+    conn = world.conn
+    with _Hunt(world, ["", ""], _Episodes({"S01": 14}), _Sent(world)) as hunt:
+        for n, episode in enumerate(store.list_episodes(conn, hunt.unit.title_id), 1):
+            store.record_episode_file(conn, (episode["id"],), f"{n}.mkv", ISO, size_bytes=UNIT)
+            world.listed(world.library / "Quiet Engines" / f"{n}.mkv", 1)
+        world.set_free(11)
+        engine = _live(world, hunt)
+        [season] = engine.search_releases(TitleKey("tv", 900), 1)
+        engine.grab(season, replace_existing=True, waits=True)
+        assert len(world.engine.wishes()) == 1
+
+        conn.execute(
+            "UPDATE engine_episode_files SET other_show_state = ? WHERE relative_path = '1.mkv'",
+            (marked,),
+        )
+        conn.commit()
+        assert world.engine.wishes() == () and world.evicts() == 0
+
+
 def test_nothing_goes_for_a_chosen_copy_whose_room_cannot_all_be_made(chosen):
     chosen.indexer.offered = {"g": 40}
     ref = chosen.pick()
@@ -1248,8 +1308,9 @@ def test_a_word_on_the_rest_of_a_season_ends_its_choice_and_nothing_less_does(wo
         assert left["wish"]["ref"] == asked.ref != season["wish"]["ref"]
 
 
-def _came(world, hunt, episodes: int, *, marked: str | None = None) -> None:  # noqa: F811
-    """A file of each of the first *episodes* came another way."""
+def _came(world, hunt, episodes: int, *, marked: str | None = None, looks: bool = True) -> None:  # noqa: F811
+    """A file of each of the first *episodes* came another way, and the choices are looked
+    through."""
     conn = world.conn
     for n, episode in enumerate(store.list_episodes(conn, hunt.unit.title_id)[:episodes], 1):
         if episode["file_id"] is not None:
@@ -1259,7 +1320,8 @@ def _came(world, hunt, episodes: int, *, marked: str | None = None) -> None:  # 
     conn.execute("UPDATE engine_episode_files SET other_show_state = ?", (marked,))
     conn.commit()
     world.set_free(10)
-    wishes.search_again(conn, world.now)
+    if looks:
+        wishes.search_again(conn, world.now)
 
 
 @pytest.mark.parametrize(
@@ -1295,6 +1357,28 @@ def test_titles_go_for_a_chosen_season_only_while_half_its_episodes_have_no_file
         assert len(world.engine.wishes()) == makes_room
         assert world.evicts() == (12 if makes_room else 0)
         assert state.titles_chosen_for(conn) != []
+
+
+def test_no_title_goes_for_a_season_chosen_before_the_number_was_kept_from_when_a_file_of_it_is_there(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    """A search ends after the file came, and before the choices are next looked through."""
+    conn, had = world.conn, _Episodes({"S01": 12})
+    with _Hunt(world, [""] * 4, had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        _yes_to_it(world, hunt)
+        conn.execute("UPDATE engine_meta SET value = json_remove(value, '$[0].of', '$[0].pack')")
+        conn.commit()
+        assert len(world.engine.wishes()) == 1, "all of it is missing"
+        _came(world, hunt, 1, looks=False)
+
+        world.now += timedelta(hours=1)
+        hunt.search()
+        for _ in range(2):
+            assert world.engine.wishes() == () and world.evicts() == 0
+            wishes.search_again(conn, world.now)
 
 
 def test_a_season_of_which_little_is_missing_takes_only_room_no_title_goes_for(
