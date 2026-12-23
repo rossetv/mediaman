@@ -136,6 +136,10 @@ class Evicted(EngineError):
     makes it wanted again."""
 
 
+class TakesAFilesPlace(EngineError):
+    """A kept download would take the place of a file, which the person was not told of."""
+
+
 class GrabRefused(EngineError):
     """The grab is not taken: the release is rejected for this title (with
     ``replace_existing``, for more than the file already there), or a download already covers
@@ -282,6 +286,26 @@ class QueueStatus(StrEnum):
 
 
 @dataclass(frozen=True)
+class KeptCopy:
+    """A finished download kept as it may be another title's, or such a release found, for a person
+    to say whether it is this one's."""
+
+    ref: str
+    #: The name of its video, or of the release where several would be used.
+    file: str
+    #: How many videos would be used; 0 where none could be put in its place.
+    videos: int
+    size_bytes: int
+    #: Why it is in doubt, as the end of a sentence; may be empty.
+    why: str
+    #: The ids of the title's files that using it takes the place of.
+    replaces: tuple[int, ...] = ()
+    #: It is a release that was only found, and not downloaded for want of room: titles go to make
+    #: room for it once a person says that it is this one's.
+    found: bool = False
+
+
+@dataclass(frozen=True)
 class QueueItem:
     """A download, or what is still searched for of one movie or one season: each season of a
     show is searched for, and listed, on its own."""
@@ -331,6 +355,9 @@ class QueueItem:
     waits: bool = False
     #: A copy a person chose that is not fetched yet: it is once there is room for it.
     unfetched: bool = False
+    #: Of a kept download, what a person has to say of it; None where it is no other title that it
+    #: may be. While searching, the first such of what is searched for.
+    kept: KeptCopy | None = None
 
     @property
     def stoppable(self) -> bool:
@@ -669,6 +696,23 @@ class Engine(Protocol):
         """The failed downloads kept only for a video nobody could place, for an admin to look
         at; ``attention`` says so. Nothing more comes of one, so ``queue``, ``states`` and
         ``landing_by_disk`` leave them out."""
+        ...
+
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
+        """A person says that this download, kept as it may be another title's, is its title's: it is
+        put in its place, now or once its disk is there, and never asked about again. What else is on
+        its way for the same is stopped. *replace* holds the files they were told it takes the place of.
+
+        Raises ``TakesAFilesPlace`` when there is another, ``Evicted``, ``AlreadyImporting``
+        while another copy is being put there, and ``UnknownDownload`` when it is no longer kept, or
+        nothing in it could be placed."""
+        ...
+
+    def answer_found(self, ref: str, *, use: bool) -> None:
+        """A person says whether the release found that ``QueueItem.kept`` asks of as *ref* is its
+        title's. With *use* that very release is taken as one they picked, and room made for it by
+        the usual rules; else it is refused, and the title searched for at once. Raises
+        ``UnknownDownload`` when it is no longer asked."""
         ...
 
     def remove_kept(self, ref: str) -> bool:

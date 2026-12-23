@@ -150,6 +150,11 @@ class World:
             " VALUES ('one', 'https://one.example.invalid', 'x', ?)",
             (ISO,),
         ).lastrowid
+        # Searches wait until a download client is set up.
+        self.conn.execute(
+            "INSERT INTO engine_download_clients (kind, name, url)"
+            " VALUES ('stand-in', 'client', 'http://client.example.invalid')"
+        )
         self.conn.commit()
         return [IndexerSlot(id=indexer.id, name="One", client=indexer)]
 
@@ -211,21 +216,22 @@ class World:
             each = minutes.get(whose[1]) if isinstance(minutes, dict) else minutes
             return each and each * 60.0
 
-        done = Importer(
+        importer = Importer(
             lambda: self.conn, clock=lambda: ISO, read=read, next_release=self.next.append, **parts
-        ).import_job(
-            DownloadJob(
-                client_id="1",
-                tracking_id=tracking,
-                name="job",
-                status=JobStatus.COMPLETED,
-                category="mm-tv",
-                total_bytes=0,
-                remaining_bytes=0,
-                in_history=True,
-            ),
-            str(self.job),
         )
+        job = DownloadJob(
+            client_id="1",
+            tracking_id=tracking,
+            name="job",
+            status=JobStatus.COMPLETED,
+            category="mm-tv",
+            total_bytes=0,
+            remaining_bytes=0,
+            in_history=True,
+        )
+        #: Hands the same download over again.
+        self.again = lambda: importer.import_job(job, str(self.job))
+        done = self.again()
         return done, state.get_grab(self.conn, grab)
 
     def look(self, minutes=60):
@@ -362,6 +368,15 @@ def test_a_download_nothing_tells_apart_never_takes_a_good_files_place(world, ol
 def test_the_feed_brings_nothing_of_the_others(world, name):
     world.add_newer()
     assert world.feed(name) == []
+
+
+def test_the_feed_brings_none_in_doubt_while_one_a_person_chose_waits(world):
+    world.add_newer()
+    assert world.feed(SILENT) == [SILENT]
+    chosen = {"season": 1, "episodes": world.eps[:1], "copies": [(1, "another")]}
+    state._set_chosen(world.conn, "tv", world.old, [chosen])
+    world.conn.commit()
+    assert world.feed(SILENT) == [] and world.feed(RIGHT) == [RIGHT]
 
 
 def test_the_feed_still_brings_the_shows_own(world):

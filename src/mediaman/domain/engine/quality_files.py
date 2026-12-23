@@ -19,14 +19,22 @@ from mediaman.domain.engine.live.config import media_roots
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.search import turned_down
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
+from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
 from mediaman.platform.db import write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.storage import delete_state
 from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.platform.storage.mounts import MountTable
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_utc
 
-_disk_reads: DiskReads[Any] = DiskReads(4)
+
+def _disk_of(key: str) -> str | None:
+    """The mount the folder of a look is on, told by the mount table alone."""
+    return MountTable().point_led_to(os.path.normpath(key.removeprefix("\0")))
+
+
+_disk_reads: DiskReads[Any] = DiskReads(4, _disk_of)
 
 _MAX_FOUND = 20
 
@@ -142,19 +150,22 @@ def _look(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, Any]:
     return _disk_reads.read_all(dict.fromkeys(keys), lambda key: _read_folder(key, delete_roots))
 
 
+#: What a person is told of a folder whose disk did not answer.
+SILENT_DISK = "This folder’s disk doesn’t answer."
+
+
 def typed_folder(conn: sqlite3.Connection, path: str) -> bool | None:
     """Whether a save would find a folder at a typed *path*; None when its disk does not answer."""
     if not path.startswith("/") or ".." in path.split("/") or any(ord(c) < 32 for c in path):
         return False
-    path = os.path.normpath(path)
+    return is_folder(conn, os.path.normpath(path))
+
+
+def is_folder(conn: sqlite3.Connection, path: str) -> bool | None:
+    """Whether *path* is a folder here; None where its disk does not answer, so nothing is
+    known of it."""
     facts = _look(conn, [path])[path]
     return None if facts is None else bool(facts["exists"])
-
-
-def is_folder(conn: sqlite3.Connection, path: str) -> bool:
-    """Whether *path* is a folder here; no for one whose disk does not answer."""
-    facts = _look(conn, [path])[path]
-    return bool(facts and facts["exists"])
 
 
 def _media_folders(conn: sqlite3.Connection) -> tuple[list[str], list[str]]:
@@ -183,14 +194,18 @@ def _found(
 
 
 def guesses(
-    conn: sqlite3.Connection, libraries: Sequence[tuple[str, str | None, str | None, list[str]]]
+    conn: sqlite3.Connection,
+    libraries: Sequence[tuple[str, str | None, str | None, list[str]]],
+    *,
+    kept: bool = True,
 ) -> dict[str, tuple[str | None, str | None]]:
     """For each ``(id, type, title, folders)`` Plex lists: the kind and the folder to offer.
 
-    A folder is offered only to a library that has none saved.
+    A folder is offered only to a library that has none saved. With *kept* off, nothing saved
+    by library id is looked at: it is another server's.
     """
-    saved = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
-    thresholds = get_setting(conn, "disk_thresholds", default={})
+    saved = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn) if kept}
+    thresholds = get_setting(conn, "disk_thresholds", default={}) if kept else {}
     thresholds = thresholds if isinstance(thresholds, dict) else {}
     wanted_paths: dict[str, list[str]] = {}
     for library_id, _type, _title, folders in libraries:
@@ -308,6 +323,17 @@ def _doubts(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _follows_only_new(conn: sqlite3.Connection) -> bool:
+    """Whether a library newly set up follows only what is new: once setup has read Plex into
+    the library, and while it still is to. An install that finished before that keeps fetching
+    everything."""
+    return (
+        get_setting(conn, config_store.READ_LIBRARIES_KEY, default=None) is not None
+        or not read_progress(conn)["finished"]
+        or get_setting(conn, SOURCE_KEY, default=None) == PENDING
+    )
+
+
 def read(conn: sqlite3.Connection) -> dict[str, Any]:
     """Everything the page shows that is kept on this machine."""
     settings = config_store.list_library_settings(conn)
@@ -336,6 +362,8 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
         if s["root_folder_id"] is not None:
             first.setdefault(s["kind"], s["plex_library_id"])
     return {
+        # What a library nobody chose for will follow once saved.
+        "follow_new": _follows_only_new(conn),
         "qualities": {kind: qualities(kind) for kind in ("tv", "movie")},
         "profiles": _profiles(conn, settings),
         "libraries": [
@@ -571,7 +599,9 @@ class _Save:
             series_type_default=entry.get("series_type_default")
             or (current["series_type_default"] if same_kind else None)
             or ("anime" if kind == "anime" else "standard"),
-            monitor_new=entry.get("monitor_new") or current.get("monitor_new", "all"),
+            monitor_new=entry.get("monitor_new")
+            or current.get("monitor_new")
+            or (config_store.FOLLOWS_NEW[kind] if _follows_only_new(self.conn) else "all"),
         )
 
     def delete_left_rules(self) -> None:
@@ -639,14 +669,17 @@ def save(
         path = entry.get("new_folder")
         if path is None:
             continue
-        # The words add_root_folder refuses it with; normpath below would resolve it first.
+        # The words add_root_folder refuses it with; normpath would resolve it first.
         if ".." in path.split("/"):
             raise Refused(
                 "invalid_root",
                 f"root folder must be an absolute path: {path!r}",
                 library=entry["plex_library_id"],
             )
-        if not typed_folder(conn, path):
+        here = typed_folder(conn, path)
+        if here is None:
+            raise Refused("disk_silent", SILENT_DISK, library=entry["plex_library_id"])
+        if not here:
             raise Refused(
                 "not_a_folder",
                 "mediaman can’t find that folder.",

@@ -423,7 +423,7 @@
       overlay.id = id;
       open.push(cancel);
       // The rest of a double click on what asked lands on the dialog, and a slow
-      // one comes before it could be read: neither answers yes, nor no by the backdrop.
+      // one comes before it could be read: neither answers it. A key pressed on Cancel does.
       var openedAt = performance.now();
       // A click that begins a run of its own here makes the run the dialog's.
       var begun = false;
@@ -432,7 +432,7 @@
         return !begun;
       }
       function early() { return performance.now() - openedAt < 300; }
-      cancelBtn.addEventListener('click', function (e) { if (!stray(e)) cancel(); });
+      cancelBtn.addEventListener('click', function (e) { if (!stray(e) && !(e.detail && early())) cancel(); });
       confirmBtn.addEventListener('click', function (e) { if (!stray(e) && !early()) cleanup(true); });
       overlay.addEventListener('click', function (e) {
         if (!stray(e) && e.target === overlay && !early()) cancel();

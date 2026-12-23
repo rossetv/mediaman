@@ -625,6 +625,17 @@ def test_a_season_with_one_episode_downloading_says_that_it_is_one() -> None:
     assert "episode 3, 71%" in _line("ttl_mixed", seasons=[held, one])
 
 
+def test_a_copy_in_doubt_is_asked_about_as_downloads_asks_whatever_is_here() -> None:
+    kept = {"download": "1", "file": "a.mkv", "videos": 1, "bytes": 1, "replaces": [1], "more": 0,
+            "why": "its name says Windward (1998)", "found": False}  # fmt: skip
+    item = {**TITLES["ttl_stuck"]["now"]["item"], "stuck": "doubt", "title": "Windward (2019)"}
+    for name in ("ttl_stuck", "ttl_here"):
+        said = _line(name, item={**item, "kept": kept})
+        assert said.startswith("Is this Windward (2019)? mediaman isn’t sure: its name says")
+    told = "A copy was found that may be another title’s. An admin has to look at it first."
+    assert _line("ttl_stuck", False, item=item) == told
+
+
 #: A search that only waits its turn, as the server tells of one never made and of one made before.
 _UNMADE = {"state": "searching", "looking": False, "told": "turn"}
 _MADE = {"state": "searching", "looking": False, "told": None}

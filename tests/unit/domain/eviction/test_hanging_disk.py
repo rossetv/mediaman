@@ -28,6 +28,7 @@ from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, de
 from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import deletion, disk_reads
 from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.mountinfo import container_mounts
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 _Usage = namedtuple("_Usage", "total used free")
@@ -142,7 +143,19 @@ class World:
 def world(conn, tmp_path, monkeypatch):
     root = tmp_path / "media"
     made = World(conn, root)
-    for name in ("one", "two"):
+    # Two drives of one size, alike in what they hold free: only the mounts tell them apart.
+    drives = {"one": "/dev/sdb1", "two": "/dev/sdc1"}
+    base = container_mounts(
+        monkeypatch,
+        tmp_path,
+        *(f"31 20 8:1 /{n} {{base}}/media/{n} rw - ext4 {drive} rw" for n, drive in drives.items()),
+    )
+    table = tmp_path / "mounts"
+    table.write_text(
+        "".join(f"{drive} {base}/media/{n} ext4 rw 0 0\n" for n, drive in drives.items())
+    )
+    monkeypatch.setattr(disks_module, "MOUNTS", str(table))
+    for name in drives:
         (root / name).mkdir(parents=True)
         (root / name / "keep.txt").write_text("x")
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{root / 'one'}:{root / 'two'}")
@@ -155,7 +168,6 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(removed, "now_utc", lambda: made.now)
     monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.2)
     monkeypatch.setattr(deletion.os, "unlink", made.unlink)
-    monkeypatch.setattr(disks_module, "_device", made.disk_of)
     monkeypatch.setattr(
         shutil,
         "disk_usage",

@@ -19,12 +19,14 @@ from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import (
     NO_ROOM,
     AddOutcome,
+    AlreadyImporting,
     EngineError,
     EpisodeRef,
     QueueStatus,
     Release,
     TitleKey,
     TitleStatus,
+    UnknownDownload,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
@@ -452,6 +454,134 @@ def test_remove_drops_a_kept_download_with_its_folder(fake, admin):
     assert fake.kept_downloads() == ()
 
 
+def _in_doubt(fake, *, key=FILM, name="one", episodes=(), videos=1) -> str:
+    ref = _downloading(fake, _release(key, name, *episodes))
+    fake.fail_in_doubt(ref, f"{name}.mkv", "its name says Ember Coast (1998)", videos=videos)
+    return ref
+
+
+def _row(reply, key: str) -> dict:
+    assert reply.status_code == 200, reply.text
+    return next(i for i in reply.json()["items"] if i["key"] == key)
+
+
+def test_use_it_takes_the_kept_copy_shown_once(fake, admin):
+    fake.add_title(FILM)
+    ref = _in_doubt(fake)
+
+    row = _row(_press(admin, "movie-501", "use", download=ref), "movie-501")
+
+    assert (row["state"], row["can"]) == ("almost_ready", [])
+    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+
+
+def test_use_it_replaces_a_copy_only_where_the_page_said_so(fake, admin):
+    fake.add_title(FILM)
+    fake.finish(_downloading(fake, _release(FILM, "here")))
+    fake.offer(_release(FILM, "two"))
+    ref = fake.grab(_release(FILM, "two"), replace_existing=True)
+    fake.fail_in_doubt(ref, "two.mkv", "")
+
+    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+    assert len(fake.kept_downloads()) == 1
+
+    (kept,) = fake.kept_downloads()
+    told = list(kept.kept.replaces)
+    reply = _press(admin, "movie-501", "use", download=ref, replaces=[*told, 7])
+    assert reply.status_code == 200 and fake.kept_downloads() == ()
+
+
+def test_an_answer_is_for_the_copy_the_page_showed_and_the_next_is_asked_about_then(fake, admin):
+    fake.add_title(FILM)
+    first, second = _in_doubt(fake), _in_doubt(fake, name="two")
+
+    for press in ("use", "remove"):
+        assert _refused(_press(admin, "movie-501", press, download=second)) == (409, "changed")
+    assert _refused(_press(admin, "movie-501", "remove")) == (409, "changed")
+
+    row = _row(_press(admin, "movie-501", "remove", download=first), "movie-501")
+    assert (row["kept"]["download"], row["kept"]["more"]) == (second, 0)
+    # The title is wanted and looked for as before.
+    assert (FILM, QueueStatus.SEARCHING) in [(q.key, q.status) for q in fake.queue()]
+
+
+def test_no_other_copy_is_asked_about_while_the_one_just_chosen_is_put_in_its_place(fake, admin):
+    fake.add_title(FILM)
+    first, second = _in_doubt(fake), _in_doubt(fake, name="two")
+
+    row = _row(_press(admin, "movie-501", "use", download=first), "movie-501")
+
+    assert row["state"] == "almost_ready" and "kept" not in row and "use" not in row["can"]
+    assert _refused(_press(admin, "movie-501", "use", download=second)) == (409, "changed")
+    # The page's list may be older than the press: the engine keeps to the first as well.
+    with pytest.raises(AlreadyImporting):
+        fake.use_kept(second)
+
+
+@pytest.mark.parametrize("asks", ["found", "kept", "kept in place of a file"])
+def test_a_title_stopped_asks_about_no_copy_any_more(fake, admin, asks):
+    fake.add_title(FILM)
+    if asks == "kept in place of a file":
+        fake.finish(_downloading(fake, _release(FILM, "here")))
+        for name in ("one", "two"):
+            fake.offer(_release(FILM, name))
+            ref = fake.grab(_release(FILM, name), replace_existing=True)
+            if name == "one":
+                fake.fail_in_doubt(ref, "one.mkv", "")
+    elif asks == "found":
+        fake.find_in_doubt(FILM, "one", "")
+    else:
+        _in_doubt(fake)
+
+    rows = _press(admin, "movie-501", "stop").json()["items"]
+
+    assert not any("kept" in row or row["state"] == "kept" for row in rows)
+    assert fake.kept_downloads() == ()
+
+
+def test_a_season_stopped_leaves_the_question_about_another(fake, admin):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    _in_doubt(fake, key=SHOW, episodes=(EpisodeRef(1, 1),))
+    ref = _in_doubt(fake, key=SHOW, name="two", episodes=(EpisodeRef(2, 1),))
+    reply = _press(admin, "tv-601", "stop", seasons=[1])
+    assert reply.status_code == 200, reply.text
+    assert [kept.ref for kept in fake.kept_downloads()] == [ref]
+
+
+def test_a_copy_nothing_of_which_could_be_placed_can_only_be_removed(fake, admin):
+    fake.add_title(FILM)
+    ref = _in_doubt(fake, videos=0)
+    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+    assert _press(admin, "movie-501", "remove", download=ref).status_code == 200
+
+
+def test_use_it_of_a_release_only_found_picks_it_and_remove_refuses_it(fake, admin):
+    fake.add_title(FILM)
+    ref = fake.find_in_doubt(FILM, "one", "its name could also mean another")
+    row = _row(_press(admin, "movie-501", "use", download=ref), "movie-501")
+    assert (row["state"], row["stuck"]) == ("needs_attention", "room") and "kept" not in row
+    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+
+    ref = fake.find_in_doubt(FILM, "two", "")
+    row = _row(_press(admin, "movie-501", "remove", download=ref), "movie-501")
+    assert row["looking"] and [b.release_name for b in fake.blocklist(FILM)] == ["two"]
+    assert _refused(_press(admin, "movie-501", "remove", download=ref)) == (409, "changed")
+
+
+@pytest.mark.parametrize("press", ["use", "remove"])
+def test_a_release_gone_as_its_admin_answers_is_said_to_be(fake, admin, monkeypatch, press):
+    fake.add_title(FILM)
+    ref = fake.find_in_doubt(FILM, "one", "")
+
+    def gone(ref, *, use):
+        raise UnknownDownload(ref)
+
+    monkeypatch.setattr(fake, "answer_found", gone)
+    reply = _press(admin, "movie-501", press, download=ref)
+    assert _refused(reply) == (409, "changed")
+    assert "mediaman goes on looking" in reply.text
+
+
 def test_clear_takes_away_the_row_of_a_finished_try_for_another_copy(fake, admin, conn):
     stamp = now_utc().isoformat()
     movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
@@ -530,7 +660,7 @@ def test_presses_sent_too_often_are_refused_with_how_long_to_wait(fake, admin):
     assert _refused(reply) == (429, "too_many_requests") and reply.json()["retry_after"] > 0
 
 
-@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear", "remove"])
+@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear", "remove", "use"])
 def test_only_an_admin_may_press_what_acts_on_the_downloads(fake, client, press):
     fake.add_title(FILM)
 

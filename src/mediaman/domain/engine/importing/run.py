@@ -168,6 +168,8 @@ NOT_AT = "the download is not at "
 DISK_AWAY = "The disk with the download isn’t connected. It’s added by itself once the disk is back"
 #: How the reason ends of one held as its library folder is new and mediaman cannot write there.
 CANNOT_MARK = "cannot be marked as a library"
+#: Why a grab is held that a person said is the title's, until it is put in its place.
+USED = "It’s being put in its place"
 #: Why a grab is held whose download the client could not move there; shown to people as it is.
 FINISH_AWAY = (
     "The library’s disk isn’t connected. NZBGet finishes the download by itself once the disk is"
@@ -679,7 +681,7 @@ class Importer:
             if grab.state == "failed":
                 done = ImportResult(Result.FAILED, grab.grab_id)
             done = self._look_through(conn, grab, done, local_path, unpacked=job.unpacked)
-            self._hold_kept(conn, done)
+            self._hold_kept(conn, grab, done)
             return done
         if grab.state not in ("completed", "held", "importing"):
             return ImportResult(Result.NOT_READY, grab.grab_id, f"the grab is {grab.state}")
@@ -696,6 +698,9 @@ class Importer:
             return self._held(conn, grab.grab_id, str(hold))
         except _Stop as stop:
             return self._stopped(conn, grab.grab_id, str(stop))
+        except _AskAgain as again:
+            state.ask_again(conn, grab.grab_id, self._clock())
+            return ImportResult(Result.HELD, grab.grab_id, str(again))
         except _CannotTell as untold:
             failed = ImportResult(Result.FAILED, grab.grab_id, str(untold), untold.flagged)
             # Before the next release is grabbed, which may land in a folder of the same name.
@@ -716,20 +721,34 @@ class Importer:
                 next_release=self._next_release,
             )
             # The next release is on its way; the video this one left is a person's to judge.
-            self._hold_kept(conn, failed)
+            self._hold_kept(conn, grab, failed)
             return failed
         done = self._finish(conn, grab, flagged or ())
         return self._look_through(conn, grab, done, local_path, unpacked=job.unpacked)
 
-    def _hold_kept(self, conn: sqlite3.Connection, done: ImportResult) -> None:
+    def _hold_kept(self, conn: sqlite3.Connection, grab: GrabMatch, done: ImportResult) -> None:
         """Hold a failed grab whose folder stays for a video, so that a person sees it."""
         if done.result is Result.FAILED and done.folder is Folder.KEPT and done.grab_id is not None:
             reason, now = not_placed_reason(*why_kept(done.flagged)), self._clock()
             in_doubt = any(f.in_doubt or f.reason is Reason.WHOSE for f in done.flagged)
-            if state.hold_failed_grab(conn, done.grab_id, now, error=reason, in_doubt=in_doubt):
+            usable = self._usable(grab, done.flagged) if in_doubt else None
+            if state.hold_failed_grab(
+                conn, done.grab_id, now, error=reason, in_doubt=in_doubt, kept_file=usable
+            ):
                 held = state.get_grab(conn, done.grab_id)
                 if held is not None and in_doubt:
                     _trim_in_doubt(conn, held["kind"], held["title_id"], now)
+
+    def _usable(self, grab: GrabMatch, flagged: Sequence[Left]) -> str:
+        """What would be imported of *flagged*, all that is left of a download, were a person to say
+        that it is the title's, as ``engine_grabs.kept_file`` keeps it."""
+        files = [f.file for f in flagged if f.reason is not Reason.DISC]
+        said = dataclasses.replace(grab, picked=True, used=True)
+        chosen = [c.file for c in select_files(files, said, read=self._read).chosen]
+        shown = chosen or sorted(files, key=lambda f: -f.size)[:1]
+        name = shown[0].path.name if len(shown) == 1 else grab.release_title
+        size = sum(f.size for f in shown)
+        return json.dumps({"file": name, "videos": len(chosen), "bytes": size})
 
     def _look_through(
         self,
@@ -1120,6 +1139,10 @@ class Importer:
             and not (grab.kind == "movie" and mains)
             and not covered.intersection(c.episode_ids)
         ]
+        if grab.used and (
+            new := _new_files(conn, grab, [e for c in chosen for e in c.episode_ids])
+        ):
+            raise _AskAgain(f"file {new[0]} came in since a person said to use this one")
         # A file nothing shows to be a video may fill a gap, never replace what is there.
         doubtful = [
             c
@@ -1252,6 +1275,8 @@ class Importer:
     ) -> Left | None:
         """*chosen* as left out, where the title's file there is not to go for it: that file may no
         longer be replaced, or is a good one and nothing shows the new one to be this title's."""
+        if grab.used:
+            return None  # a person who knew of the file there said so
         why = self._strange(conn, grab, ids, chosen.seconds)
         if why:
             return Left(chosen.file, Reason.WHOSE, why)
@@ -1462,6 +1487,13 @@ class Importer:
             _move_grab(conn, grab.grab_id, "importing", self._clock(), None)
             return ImportResult(Result.WATCHED, grab.grab_id, flagged=tuple(flagged))
         self._waiting.pop(grab.grab_id, None)
+        if (
+            held
+            and grab.used
+            and _new_files(conn, grab, [e for ids in items.values() for e in ids])
+        ):
+            state.ask_again(conn, grab.grab_id, self._clock())
+            return ImportResult(Result.HELD, grab.grab_id, held)
         return self._settle(conn, grab, flagged, held=held, stopped=stopped, waiting=waiting)
 
     def _judged_again(
@@ -1581,7 +1613,7 @@ class Importer:
             if cancelled:
                 raise _Stop("the grab was cancelled")
             for file_id in _old_files(conn, grab, episode_ids):
-                if grab.namesakes and not _weighed(conn, grab, file_id):
+                if (grab.namesakes or grab.used) and not _weighed(conn, grab, file_id):
                     raise _Hold("another file of it came in meanwhile", fail=True)
                 if why := _spared(conn, grab, file_id, episode_ids):
                     raise _Stop(f"the file there stays: {why}")
@@ -1768,7 +1800,11 @@ class Importer:
                 if known
                 else parse_release(kept["release_title"], kind).quality
             )
-            if (rank(kind, held) or 0) <= (rank(kind, quality_named(fields["quality_name"])) or 0):
+            better = (rank(kind, held) or 0) > (
+                rank(kind, quality_named(fields["quality_name"])) or 0
+            )
+            # Once a person has said which one it is, there is nothing left to ask.
+            if grab.used or not better:
                 state.drop_in_doubt(conn, kept["id"], self._clock())
 
     def _is_watched(
@@ -2002,6 +2038,10 @@ class Importer:
 
 class _Unjudged(Exception):
     """What a download's folder holds cannot be told now."""
+
+
+class _AskAgain(Exception):
+    """A person said that a download is the title's, and a file came in since that it would replace."""
 
 
 class _CannotTell(Exception):
@@ -2391,6 +2431,15 @@ def _old_files(
     return sorted(found)
 
 
+def _new_files(conn: sqlite3.Connection, grab: GrabMatch, episode_ids: Sequence[int]) -> list[int]:
+    """The files that a download a person said is the title's would replace, and they were not told
+    of."""
+    fetched = state.get_grab(conn, grab.grab_id)
+    told = json.loads((fetched["kept_file"] if fetched else None) or "{}").get("replaces", ())
+    known = {*told, *namesakes.given_up(conn, films=grab.kind == "movie")}
+    return [f for f in _old_files(conn, grab, tuple(episode_ids)) if f not in known]
+
+
 def _file_row(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> sqlite3.Row | None:
     if grab_kind == "movie":
         return store.get_movie_file(conn, file_id)
@@ -2443,7 +2492,7 @@ def _spared(
         return None
     if not grab.namesakes and _other_show_state(row) is None:
         return None
-    if row["imported_from_grab_id"] == grab.grab_id:
+    if grab.used or row["imported_from_grab_id"] == grab.grab_id:
         return None  # what this import brought, recorded just before it was cut short
     places = {(e.season, e.number) for e in grab.episodes if e.id in episode_ids}
     if _other_show_state(row) not in (None, namesakes.TAKEN):

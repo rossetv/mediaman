@@ -178,6 +178,18 @@ def test_a_new_episode_is_grabbed_as_an_rss_grab_ahead_of_the_backlog(world):
     assert {2040, 5040} <= set(categories) and limit == PAGE_SIZE
 
 
+def test_no_feed_is_read_until_setup_is_finished(world):
+    feed = _Indexer(_item(E01, 0))
+    loop = world.loop(world.indexers(feed))
+    world.conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('amy', 'unused', 'admin', '2026')"
+    )
+    world.conn.commit()
+
+    assert loop.poll() == 0 and feed.asked == []
+
+
 def test_a_post_tagged_with_the_shows_id_is_taken_whatever_its_name(world):
     feed = _Indexer(_item("Some.Other.Name.S01E01.1080p.WEB-DL.x264-GRP", 0, tvdbid=4242))
     assert world.loop(world.indexers(feed)).poll() == 1
@@ -324,6 +336,18 @@ def test_a_release_no_better_than_the_file_is_not_grabbed(world):
     store.add_episode_file(world.conn, world.episodes[0], "e01.mkv", ISO, quality_name="HDTV-720p")
     feed = _Indexer(_item("Example.Show.S01E01.720p.HDTV.x264-GRP", 0))
     assert world.loop(world.indexers(feed)).poll() == 0
+
+
+def test_a_file_recorded_once_the_feed_was_judged_is_not_replaced(world):
+    class _Late(Grabber):
+        def grab(self, verdict, ctx, **kw):
+            store.add_episode_file(world.conn, world.episodes[0], "own.mkv", ISO)
+            return super().grab(verdict, ctx, **kw)
+
+    loop = world.loop(world.indexers(_Indexer(_item(E01, 0))), grabber_class=_Late)
+
+    assert loop.poll() == 0
+    assert world.client.adds == []
 
 
 def test_an_evicted_season_is_not_grabbed(world):

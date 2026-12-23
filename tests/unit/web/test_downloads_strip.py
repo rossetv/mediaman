@@ -168,6 +168,48 @@ def test_a_viewer_is_told_nothing_the_downloads_page_keeps_from_one(engine, view
     assert not {"abandon_visible", "searching_since"} & set(body.json()["items"][0])
 
 
+def test_a_copy_only_an_admin_can_say_of_is_told_whole_to_them_and_to_a_viewer_as_that(
+    engine, viewer, conn
+):
+    ref = next(q.ref for q in engine.queue() if q.title == "Ember Coast")
+    engine.fail_in_doubt(ref, "a.mkv", "its name says Ember Coast (1998)")
+
+    def told():
+        strip.shared.clear()
+        item = _by_title(_get(viewer).json()["items"])["Ember Coast"]
+        return item["state"], item["attention"]
+
+    assert told() == (
+        "needs_attention",
+        "A copy was found that may be another title’s. An admin has to look at it first",
+    )
+    _as_admin(conn, asked=True)
+    assert told() == (
+        "needs_attention",
+        "mediaman isn’t sure that a.mkv is this title: its name says Ember Coast (1998)",
+    )
+
+
+def test_a_release_found_in_doubt_is_an_admins_to_say_of_and_for_a_viewer_still_looked_for(
+    engine, viewer, conn
+):
+    engine.cancel(next(q.ref for q in engine.queue() if q.title == "Ember Coast"))
+    key = next(q.key for q in engine.queue() if q.title == "Ember Coast")
+    engine.find_in_doubt(key, "Ember.Coast.1080p", "its name could also mean another")
+
+    def told():
+        strip.shared.clear()
+        item = _by_title(_get(viewer).json()["items"])["Ember Coast"]
+        return item["state"], item["attention"]
+
+    assert told() == ("searching", "")
+    _as_admin(conn, asked=True)
+    assert told() == (
+        "needs_attention",
+        "mediaman isn’t sure that Ember.Coast.1080p is this title: its name could also mean another",
+    )
+
+
 def test_the_strip_says_how_many_titles_are_coming_soon(engine, viewer):
     _coming_soon(engine, 13, "Lanterns")
     assert _get(viewer).json()["soon"] == 1

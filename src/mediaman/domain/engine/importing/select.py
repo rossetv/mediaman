@@ -212,6 +212,8 @@ class GrabMatch:
     filled: frozenset[int] = frozenset()
     #: A person picked this very release, and so said that it is the title's.
     picked: bool = False
+    #: They said so of what it holds, which names and lengths left in doubt.
+    used: bool = False
     #: The show's own title, and every episode it has, which a season said by a name is read in.
     name: str = ""
     show_episodes: tuple[ShowEpisode, ...] = ()
@@ -302,7 +304,7 @@ class Selection:
 def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     """The grab *job* was added for, by its tracking id; None for a job mediaman did not add."""
     row = conn.execute(
-        "SELECT id, kind, title_id, release_title, state, picked FROM engine_grabs"
+        "SELECT id, kind, title_id, release_title, state, picked, used FROM engine_grabs"
         " WHERE tracking_id = ?",
         (job.tracking_id,),
     ).fetchone()
@@ -340,6 +342,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             years=frozenset([movie["year"]] if movie and movie["year"] else []),
             filled=frozenset([movie["id"]] if movie and there else []),
             picked=bool(row["picked"]),
+            used=bool(row["used"]),
         )
     episodes = conn.execute(
         "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
@@ -402,6 +405,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         years=frozenset(began | aired if began else ()),
         filled=frozenset(e["id"] for e in episodes if e["filled"]),
         picked=bool(row["picked"]),
+        used=bool(row["used"]),
         told=show.episodes if show else {},
         by_date=series is not None and posted_by_date(conn, series, daily=daily),
         daily=daily,
@@ -1300,6 +1304,8 @@ def select_files(
     Videos.choose takes one. One that could not be opened is chosen like any other where no
     runtime is known, but named in ``unchecked``.
 
+    Where a person said that what it holds is the title's, no name or length speaks against that.
+
     When nothing is chosen, the samples and extras are flagged too, so a job never ends
     with nothing imported and nothing to look at.
     """
@@ -1308,16 +1314,17 @@ def select_files(
     flagged: list[Left] = []
     kept: list[VideoFile] = []
     others: list[Left] = []
+    said = grab.used
     for file in files:
-        if other := videos.other_show(file):
+        if other := None if said else videos.other_show(file):
             flagged.append(other)
         elif aside := videos.aside(file):
             skipped.append(Left(file, aside))
         elif videos.check(file) is SampleResult.SAMPLE:
             skipped.append(Left(file, Reason.SAMPLE))
-        elif other := videos.other_title(file):
+        elif other := None if said else videos.other_title(file):
             others.append(other)
-        elif longer := videos.far_longer(file):
+        elif longer := None if said else videos.far_longer(file):
             flagged.append(longer)
         else:
             kept.append(file)

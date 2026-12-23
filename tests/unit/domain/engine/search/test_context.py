@@ -13,11 +13,13 @@ from mediaman.domain.engine.api import TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.search import context
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
     holds_unaired,
     load_context,
+    still_wanted,
     unit_for,
 )
 
@@ -87,6 +89,16 @@ def test_a_show_reads_as_wanted_evicted_filed_and_downloading_episodes(conn):
     assert ctx.standings[ep[1, 2]].quality == q.HDTV_720P
     assert set(ctx.standings) == {ep[1, 2]}
     assert {e.id for e in ctx.episodes if not e.aired} == {ep[1, 3]}
+
+
+def test_whether_a_release_is_still_wanted_is_told_without_reading_the_library_s_names(
+    conn, monkeypatch
+):
+    sid, ep = _show(conn, profile_id=_profile(conn))
+    ctx = load_context(conn, Unit("tv", sid, 1), NOW)
+    monkeypatch.setattr(context, "titles_known_by", lambda *_: pytest.fail("every name was read"))
+
+    assert still_wanted(conn, ctx, [ep[1, 1]], NOW)
 
 
 def test_an_episode_airing_later_today_is_not_aired_though_a_season_pack_may_hold_it(conn):

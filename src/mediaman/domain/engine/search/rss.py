@@ -33,6 +33,7 @@ import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Protocol, cast
 
 from mediaman.domain.engine import failures, shadow, state
@@ -40,7 +41,7 @@ from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
-from mediaman.domain.engine.decide.specs import EARLIEST_YEAR, evaluate, names_meant
+from mediaman.domain.engine.decide.specs import EARLIEST_YEAR, evaluate, names_meant, unsure
 from mediaman.domain.engine.decide.types import (
     Candidate,
     KnownName,
@@ -72,10 +73,12 @@ from mediaman.domain.engine.search.context import (
     holds_unaired,
     load_context,
     name_keys,
+    still_wanted,
     titles_known_by,
 )
 from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
+from mediaman.domain.setup.progress import setup_under_way
 from mediaman.platform.db import get_db
 from mediaman.platform.http.client import SafeHTTPRateLimited, scrub_urls
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -387,11 +390,14 @@ class RssLoop:
                 logger.exception("the RSS poll failed")
 
     def poll(self) -> int:
-        """Read every feed once and grab what is wanted; returns the grabs made."""
+        """Read every feed once and grab what is wanted; returns the grabs made. No feed is
+        read while setup is under way."""
         mode = engine_mode()
         if mode == "off":
             return 0
         conn = self._connect()
+        if setup_under_way(conn):
+            return 0
         now = self._clock()
         fetched = [
             f
@@ -596,7 +602,13 @@ class RssLoop:
                     candidate, ctx, blocklisted=blocklisted, free_bytes=room(candidate)
                 )
                 verdicts.append(verdict)
-                if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
+                # While one a person chose waits, none as much in doubt comes before it.
+                overtakes = bool(ctx.chosen) and unsure(candidate, ctx)
+                if (
+                    verdict.accepted
+                    and not overtakes
+                    and not holds_unaired(ctx.unit, candidate, aired)
+                ):
                     accepted.append(candidate)
             except sqlite3.Error:
                 raise
@@ -626,6 +638,7 @@ class RssLoop:
                     ctx,
                     origin="rss",
                     replace_existing=any(s in ctx.standings for s in slots),
+                    still_wanted=partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
                 )
             except WaitingFull as exc:
                 logger.warning("RSS: %s: %s", offered.name, type(exc).__name__)

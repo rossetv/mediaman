@@ -131,6 +131,7 @@ class Asked(NamedTuple):
     categories: tuple[ClientCategory, ...] = ()
     restricted: bool = False
     renames: bool = False
+    news: bool = True
 
 
 def client_rows(
@@ -185,6 +186,7 @@ def ask(client: dict[str, Any] | None, paused: Callable[[], bool] | None = None)
         settings.categories,
         settings.restricted,
         settings.renames,
+        settings.news,
     )
 
 
@@ -297,6 +299,7 @@ def find(
             post_paused=asked.post_paused,
             history_days=asked.history_days,
             renames=asked.renames,
+            news=asked.news,
             news_server_down=bool(news_server.problems(conn)),
             news_unproven=news_server.unproven(conn),
         ),

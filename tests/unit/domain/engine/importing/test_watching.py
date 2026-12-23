@@ -13,10 +13,15 @@ import pytest
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.importing.run import ROOT_MARKER, Importer, Result
+from mediaman.domain.engine.importing.run import (
+    ROOT_MARKER,
+    Importer,
+    Result,
+    not_placed_reason,
+)
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
-from mediaman.domain.engine.live import actions
+from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.activity.sources import PlexSession
 from tests.helpers.factories import insert_media_item
@@ -559,3 +564,108 @@ def test_a_stop_gives_the_old_file_of_the_same_name_its_name_back(
     else:
         assert name.read_bytes() == b"new" and not open_step
         assert {p.name for p in home.season.iterdir()} == files
+
+
+# --- a copy kept in doubt that an admin says is the title's ---------------------------------------
+
+
+def _kept(home):
+    """The pack was kept as it may be another show's."""
+    state.set_grab_state(home.conn, home.grab, "importing", NOW)
+    state.set_grab_state(home.conn, home.grab, "failed", NOW, our_fault=False)
+    why = not_placed_reason(3, "its name could also mean another show")
+    usable = json.dumps({"file": PACK, "videos": 2, "bytes": 6})
+    assert state.hold_failed_grab(
+        home.conn, home.grab, NOW, error=why, in_doubt=True, kept_file=usable
+    )
+
+
+def _asked(home):
+    return reads.kept_copy(home.conn, state.get_grab(home.conn, home.grab))
+
+
+def _use(home):
+    """An admin says that it is the show's, told of the files it takes the place of."""
+    actions.use_kept(
+        home.conn, "on", "trk-1", replace=_asked(home).replaces, now=home.now, client=None,
+        mapper=PathMapper([]),
+    )  # fmt: skip
+
+
+def _another_file(home, n):
+    """A file comes in for episode *n* from elsewhere."""
+    (home.season / f"came {n}.mkv").write_bytes(b"came")
+    return store.add_episode_file(home.conn, [home.eps[n - 1]], f"Season 1/came {n}.mkv", NOW)
+
+
+def test_a_copy_an_admin_said_to_use_waits_for_who_watches_the_old_file_and_then_goes_in(home):
+    _kept(home)
+    _use(home)
+    importer = home.importer()
+    home.later(hours=1)
+    home.watched = ["e1", "e2"]
+
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    assert home.old(1).exists() and _asked(home) is None
+
+    home.later(minutes=1)
+    home.watched = []
+    assert importer.import_job(JOB, str(home.job)).result is Result.IMPORTED
+    assert home.new(1) and not home.old(1).exists()
+
+
+def test_a_file_that_comes_while_the_copy_said_to_be_used_waits_stays_and_it_is_asked_again(home):
+    _kept(home)
+    _use(home)
+    importer = home.importer()
+    home.later(hours=1)
+    home.watched = ["e1", "e2"]
+    importer.import_job(JOB, str(home.job))
+    came = _another_file(home, 1)
+
+    home.later(minutes=1)
+    home.watched = []
+    assert importer.import_job(JOB, str(home.job)).result is Result.HELD
+
+    assert (home.season / "came 1.mkv").exists() and not home.new(1)
+    assert came in _asked(home).replaces
+    _use(home)
+    assert importer.import_job(JOB, str(home.job)).result is Result.IMPORTED
+    assert home.new(1) and not (home.season / "came 1.mkv").exists()
+
+
+def test_the_hours_of_a_doubt_begin_anew_with_what_an_admin_says_again(home):
+    _kept(home)
+    _use(home)
+    importer = home.importer()
+    home.later(hours=1)
+    home.plex_answers = False
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    _another_file(home, 1)
+    home.later(hours=7)
+    assert importer.import_job(JOB, str(home.job)).result is Result.HELD
+
+    _use(home)
+
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    assert (home.season / "came 1.mkv").exists()
+
+
+def test_a_copy_said_to_be_used_stops_another_that_only_waits_for_who_watches(home):
+    _kept(home)
+    other = state.begin_grab(
+        home.conn, tracking_id="trk-2", kind="tv", title_id=home.series, release_title="Better",
+        origin="backlog", now=NOW, episode_ids=home.eps,
+    )  # fmt: skip
+    state.set_grab_state(home.conn, other, "completed", NOW)
+    importer = home.importer()
+    home.later(hours=1)
+    home.watched = ["e1", "e2"]
+    job = dataclasses.replace(JOB, tracking_id="trk-2")
+    assert importer.import_job(job, str(home.job)).result is Result.WATCHED
+
+    _use(home)
+
+    assert state.get_grab(home.conn, other)["state"] == "cancelled"
+    active = "SELECT DISTINCT grab_id FROM engine_grab_items WHERE active = 1"
+    assert [row[0] for row in home.conn.execute(active)] == [home.grab]

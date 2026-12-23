@@ -120,7 +120,7 @@ class TestAllTitles:
         assert _CONNECT in html
         assert (
             '<p class="grid-empty__text">Connect it to start watching.</p>'
-            '<a class="grid-empty__link" href="/setup/plex?single=1&amp;back=watch">Set up Plex</a>'
+            '<a class="grid-empty__link" href="/setup/plex">Set up Plex</a>'
         ) in html
         assert "Run a scan" not in html
 

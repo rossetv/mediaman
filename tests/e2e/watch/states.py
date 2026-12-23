@@ -21,6 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from tests.e2e.watch import library as lib
+from tests.e2e.watch import states_setup
 from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
@@ -45,7 +46,7 @@ STATES = (
     "fresh",  # no account yet: the first-visit setup, its code printed in the log
     "fresh_closed",  # ... after its 30 minutes have run out
     "fresh_spent",  # ... after 1000 wrong tries, spread over addresses
-    "setup_partial",  # amy has Plex and libraries; apps and email are skipped
+    "setup_partial",  # amy has Plex and libraries, and no download client or email
     "ai_anthropic",  # keys for OpenAI and Claude, Claude in use, and this month's calls of both
     "mail",
     "no_mail",
@@ -65,6 +66,7 @@ STATES = (
     "files_many",  # seven named rules, 34 refused words and hundreds of numbers in doubt
     "files_long",  # long folders, rules, words and titles
     "files_trial",  # as files, the engine in shadow
+    *states_setup.STATES,
 )
 #: The states with amy's taste portrait.
 TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
@@ -72,7 +74,7 @@ TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
 FRESH = ("fresh", "fresh_closed", "fresh_spent")
 #: The setup code the stand-in prints at the start of a fresh state.
 SETUP_CODE = "K7QM3XB9"
-DOWNLOAD_STEPS = ("queued", "downloading", "ready")
+DOWNLOAD_STEPS = ("queued", "downloading", "ready", "in_doubt", "found_in_doubt")
 # Seconds after the state is applied that each making-room step lands, when played by itself.
 MAKING_ROOM_EVERY = 2.0
 # Episodes in every season.
@@ -530,6 +532,7 @@ def _set_secret(conn: sqlite3.Connection, key: str, value: str, secret_key: str)
 
 
 def _settings(conn: sqlite3.Connection, secret_key: str) -> None:
+    _set(conn, "setup_finished", "true")
     _set(conn, "plex_url", PLEX)
     _set(conn, "plex_libraries", json.dumps(list(lib.LIBRARIES)))
     _set(
@@ -1188,7 +1191,7 @@ def _upgrade(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
-    """Plex and the libraries are saved; apps and email were skipped, and the address is left.
+    """Plex and the libraries are saved; no download client, email or address is.
 
     A new install, already checked at its first start, so it is not taken for an older one
     that finished setup before it was saved as finished.
@@ -1197,6 +1200,7 @@ def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
         "INSERT OR IGNORE INTO eviction_meta (key, value) VALUES ('setup_finished_checked', ?)",
         (lib.NOW,),
     )
+    conn.execute("DELETE FROM settings WHERE key = 'setup_finished'")
     _set(conn, "setup_skipped", '["apps", "email"]')
 
 
@@ -2104,6 +2108,8 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "files_long": _files_long,
     "files_trial": _files,
 }
+# Theirs take nothing from the world, and want the secret key: see apply.
+_ADDS.update({n: (lambda c, w: None) for n in states_setup.STATES})
 
 
 def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) -> None:
@@ -2155,6 +2161,8 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     _mail_setup(conn, secret_key, on=name in ("mail", "no_mail"))
     _seed_library(conn, world)
     _ADDS[name](conn, world)
+    if name in states_setup.STATES:
+        states_setup.STATES[name](conn, secret_key)
     if name in ("ai_anthropic", *TASTE):
         _ai_anthropic(conn, secret_key)
     # What the evictor's pass keeps of the disks, for Activity to read.
@@ -2184,7 +2192,8 @@ def download(
 
     queued: Download again was pressed (its History line is written) and the engine queued
     it. downloading: *percent* of it is fetched. ready: it is imported, in the library again
-    and out of the queue. An evicted title is matched to its eviction; any other is a new one.
+    and out of the queue. in_doubt: a film's copy came that may be another film's, and is kept for
+    amy to say. found_in_doubt: such a copy was found, and there is no room for it. An evicted title is matched to its eviction; any other is a new one.
     """
     from mediaman.web.repository.library_api import record_redownload
 
@@ -2233,6 +2242,30 @@ def download(
         return
     if stage == "downloading":
         _download(world.engine, title, size, max(percent, 1) / 100)
+        return
+    if stage == "found_in_doubt":
+        from mediaman.domain.downloads import requested
+
+        name = f"{title.replace(' ', '.')}.2160p.WEB-DL.H.265-GRP"
+        film, _ = _track(world.engine, title)
+        world.engine.set_wanted(film, True, None)
+        world.engine.find_in_doubt(
+            film, name, f"its name could also mean {title} (1998)", size=20 * GB
+        )
+        requested.record(conn, "bob", "movie", tmdb, world.now())
+        return
+    if stage == "in_doubt":
+        from mediaman.domain.downloads import requested
+
+        # Bob asked for it, and the copy that came says another film's year.
+        # Each time another copy, though all have one name here.
+        world.engine.unblock(_track(world.engine, title)[0])
+        ref = _download(world.engine, title, size, 1.0)
+        file = f"{title.replace(' ', '.')}.1998.2160p.WEB-DL.H.265-GRP.mkv"
+        world.engine.fail_in_doubt(
+            ref, file, f"its name says {title} (1998), and nothing else tells"
+        )
+        requested.record(conn, "bob", "movie", tmdb, world.now())
         return
     _land(world.engine, title, size)
     # The number the Plex stub serves a returned title under.

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     NO_ROOM,
     EpisodeRef,
+    KeptCopy,
     QueueItem,
     QueueStatus,
     Release,
@@ -29,6 +31,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import DISK_AWAY
+from mediaman.domain.eviction.orders import Order, Ordered, save_orders
 from mediaman.domain.library import catalog
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
@@ -133,6 +136,10 @@ def _held(w: World) -> None:
     w.fake.hold(w.grab(), "NZBGet did not unpack this download")
 
 
+def _in_doubt(w: World) -> None:
+    w.fake.fail_in_doubt(w.grab(), "a.mkv", "its name says Paper Lanterns (1998)")
+
+
 def _disk_away(w: World) -> None:
     w.fake.hold(w.grab(), DISK_AWAY)
 
@@ -215,6 +222,7 @@ STATES = {
     "downloading": (_downloading, "comes"),
     "waiting-for-room": (_no_room, "no room"),
     "held": (_held, "stuck"),
+    "in-doubt": (_in_doubt, "stuck"),
     "paused": (_paused, "waits"),
     "disk-away": (_disk_away, "stuck"),
     "failed": (_failed, "waits"),
@@ -354,6 +362,22 @@ def test_no_two_places_disagree_on_a_title(conn, fake, pages, tv, of, state):
     assert {p: w for p, w in said.items() if w not in (word, None)} == {}
     # Where something is on its way or stuck, Downloads lists it.
     assert "Downloads" in said or word in ("off", "here")
+
+
+def test_only_an_admin_is_asked_of_a_release_found_and_a_viewer_reads_that_it_is_looked_for(
+    conn, fake, pages
+):
+    fake.add_title(FILM)
+    fake.find_in_doubt(FILM, "one", "its name could also mean another")
+    conn.commit()
+    now = "/api/watch/title/tmdb-movie-501/now"
+    states = [pages(who).get(now).json()["item"]["state"] for who in ("alex", "amy")]
+    assert states == ["needs_attention", "searching"]
+    says = catalog.download_view().says("movie", FILM.tmdb_id)
+    told = [card_words.as_told(says, admin=admin) for admin in (True, False)]
+    # Nothing looks for it here, as no indexer is set up.
+    assert told == ["Needs you", "Not looking yet"]
+    assert engine_status(conn, fake, FILM, None)["state"] == "searching"
 
 
 def _failed_search(w: World) -> None:
@@ -500,33 +524,107 @@ def _tomorrow(w: World) -> None:
     _noticed(w, "limit")
 
 
-def _marked(w: World) -> None:
-    """A file marked for replacement, the copy found for which there is no room for."""
+def _found(w: World, **more) -> None:
+    """A search of a file marked for replacement, as the queue lists it."""
     episodes = (EpisodeRef(1, 2),) if w.key.kind == "tv" else ()
     search = QueueItem(
         "search-marked", w.key, NAMES[w.key], QueueStatus.SEARCHING, size_bytes=8_000,
-        searches=1, attention=NO_ROOM, outcome="no_space", episodes=episodes,
+        searches=1, episodes=episodes, **more,
     )  # fmt: skip
     queue = w.fake.queue
     w.fake.queue = lambda: (*queue(), search)
 
 
+def _marked(w: World) -> None:
+    """A file marked for replacement, the copy found for which there is no room for."""
+    _found(w, attention=NO_ROOM, outcome="no_space")
+
+
+def _release_in_doubt(w: World) -> None:
+    """The same, of a release that may be another title's: an admin is asked first."""
+    kept = KeptCopy("wish-1", "A.Release", 1, 8_000, "only the download site says so", found=True)
+    _found(w, outcome="unsure_no_space", kept=kept)
+
+
+def _release_said_to_be_it(w: World) -> None:
+    """An admin said yes to it: it is wished for, so titles can be removed for it."""
+    _marked(w)
+    w.fake.wishes = lambda: ((SimpleNamespace(key=w.key), ()),)
+
+
+def _pressed(w: World) -> None:
+    """Make room, pressed and under way."""
+    _chosen(w)
+    old = Ordered("old", "An Old Film", 1_000, "", "")
+    order = Order(
+        "/library", f"{w.key.kind}:{w.key.tmdb_id}", NAMES[w.key], (), "plan", "alex",
+        now_utc(), (old,), start=1_000, need=1_000,
+    )  # fmt: skip
+    save_orders(w.conn, [order])
+
+
+def _copy_in_doubt(w: World) -> str:
+    """Another copy, downloaded and kept as it may be another title's."""
+    release = w.release()
+    w.fake.offer(release)
+    ref = w.fake.grab(release, replace_existing=True)
+    w.fake.fail_in_doubt(ref, "a.mkv", "only the download site says so")
+    return ref
+
+
+def _used(w: World) -> str:
+    """An admin said to use it: it is being put in its place."""
+    ref = _copy_in_doubt(w)
+    (kept,) = w.fake.kept_downloads()
+    w.fake.use_kept(ref, replace=kept.kept.replaces)
+    return ref
+
+
+def _used_no_room(w: World) -> None:
+    w.fake.hold(_used(w), NO_ROOM)
+
+
+def _used_watched(w: World) -> None:
+    ref = _used(w)
+    queue = w.fake.queue
+    w.fake.queue = lambda: tuple(replace(q, waits=True) if q.ref == ref else q for q in queue())
+
+
 SPACE, ROOM, NEEDS = "Waiting for space", "Making room", "Needs you"
-#: What waits for room to take the place of a file that plays: what the admin's lists, cards and
-#: TV say of it, what a viewer's do, and what the title's page and its language row say.
+LATE, NEARLY, LOOKED = "Delayed", "Nearly there", "Looked for"
+#: What happens to another copy of a file that plays: what the admin's lists, cards and TV say
+#: of it and a viewer's, then what the title's page says to each.
 COPIES = {
-    "titles-are-going": (_going, ROOM, ROOM, ROOM),
-    "waits-for-tomorrow": (_tomorrow, SPACE, SPACE, SPACE),
-    "make-room-is-offered": (_chosen, NEEDS, SPACE, SPACE),
-    "marked-file": (_marked, SPACE, SPACE, SPACE),
+    "titles-are-going": (_going, ROOM, ROOM, ROOM, ROOM),
+    "make-room-is-pressed": (_pressed, ROOM, ROOM, ROOM, ROOM),
+    "waits-for-tomorrow": (_tomorrow, SPACE, SPACE, SPACE, SPACE),
+    "make-room-is-offered": (_chosen, NEEDS, SPACE, SPACE, SPACE),
+    "marked-file": (_marked, SPACE, SPACE, SPACE, SPACE),
+    "release-said-to-be-it": (_release_said_to_be_it, NEEDS, SPACE, SPACE, SPACE),
+    "release-in-doubt-asks": (_release_in_doubt, NEEDS, LOOKED, NEEDS, LOOKED),
+    "copy-in-doubt-asks": (_copy_in_doubt, NEEDS, LATE, NEEDS, LATE),
+    "used-copy-waits-for-room": (_used_no_room, NEEDS, SPACE, SPACE, SPACE),
+    "used-copy-waits-for-a-viewer": (_used_watched, NEARLY, NEARLY, NEARLY, NEARLY),
+    "used-copy-goes-in": (_used, NEARLY, NEARLY, NEARLY, NEARLY),
 }
+#: Those a person asked for, by the language of its audio.
+BY_LANGUAGE = (
+    "titles-are-going",
+    "make-room-is-pressed",
+    "waits-for-tomorrow",
+    "make-room-is-offered",
+)
 
 
 def _in_words(text: str) -> str:
     """The state *text* tells of."""
     for word, state in (
-        ("Needs you", NEEDS), ("Delayed", "Delayed"), ("stuck", "stuck"),
-        ("Making room", ROOM), ("waits for space", SPACE), ("Waiting for space", SPACE),
+        ("Needs you", NEEDS), ("Is this ", NEEDS), ("Delayed", LATE),
+        ("An admin has to look", LATE), ("stuck", "stuck"), ("Making room", ROOM),
+        ("waits for space", SPACE), ("Waiting for space", SPACE), ("Nearly there", NEARLY),
+        ("being put in its place", NEARLY), ("looked for", LOOKED), ("Looking for", LOOKED),
+        ("Not found yet", LOOKED), ("Not looking yet", LOOKED),  # no setup here
+        ("so nothing is removed", LOOKED),
     ):  # fmt: skip
         if word in text:
             return state
@@ -535,8 +633,8 @@ def _in_words(text: str) -> str:
 
 @pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "season"])
 @pytest.mark.parametrize("state", COPIES)
-def test_every_place_says_the_same_of_what_waits_for_room(conn, fake, pages, tv, key, state):
-    go, admins, viewers, pages_say = COPIES[state]
+def test_every_place_says_the_same_of_another_copy(conn, fake, pages, tv, key, state):
+    go, admins, viewers, admins_page, viewers_page = COPIES[state]
     world = World(conn, fake, key)
     fake.finish(world.grab())
     season = 1 if key.kind == "tv" else None
@@ -546,6 +644,9 @@ def test_every_place_says_the_same_of_what_waits_for_room(conn, fake, pages, tv,
         show_rating_key="87" if season else None, show_title=NAMES[key] if season else None,
     )  # fmt: skip
     conn.execute("UPDATE media_items SET tmdb_id = ?", (key.tmdb_id,))
+    if season:  # Plex lists its episodes, so they play
+        keys = json.dumps([{"number": n, "key": str(900 + n)} for n in (1, 2, 3)])
+        conn.execute("UPDATE media_items SET episode_keys = ?", (keys,))
     insert_download_notification(
         conn, title=NAMES[key], tmdb_id=key.tmdb_id, username="amy", email="a@example.com",
         created_at=now_utc() - timedelta(minutes=1), notified=1,
@@ -556,7 +657,9 @@ def test_every_place_says_the_same_of_what_waits_for_room(conn, fake, pages, tv,
     ref = f"tmdb-{key.kind}-{key.tmdb_id}"
     harness = Path(__file__).parent / "js" / "title_words_harness.js"
 
-    for name, admin, word in (("alex", True, admins), ("amy", False, viewers)):
+    for name, admin, word, pages_say in (
+        ("alex", True, admins, admins_page), ("amy", False, viewers, viewers_page),
+    ):  # fmt: skip
         (row,) = [
             r
             for r in pages(name).get("/api/downloads").json()["items"]
@@ -583,13 +686,21 @@ def test_every_place_says_the_same_of_what_waits_for_room(conn, fake, pages, tv,
             "TV card": tv_app._says(name)((ref,)),
         }
         assert {place: _in_words(text) for place, text in said.items()} == dict.fromkeys(said, word)
-        if word != NEEDS:  # it is called what the title's page calls it
+        if word in (SPACE, ROOM):  # it is called what the title's page calls it
             assert row["copy"] == "another"
-        texts = [answer["text"] for answer in told]
+        # A season's row may leave a question to the line above it.
+        # Of a release found, a viewer's page of a film that plays says nothing.
+        texts = [a["text"] for a in told if a and a["text"] != "3 episodes"]
+        assert texts or (state == "release-in-doubt-asks" and not admin), told
         assert [_in_words(text) for text in texts] == [pages_say] * len(texts), texts
 
-    linked = engine_status(conn, fake, key, season)  # the page of an emailed link
-    assert _in_words(linked.get("state_label", "")) == pages_say, linked
+    linked = engine_status(conn, fake, key, season)  # the page of an emailed link: a viewer's
+    said = linked.get("state_label", "")
+    if not linked.get("space"):
+        shown = {"kind": "film", "state": linked["state"], "stuck": linked.get("stuck"), "can": []}
+        ran = run_node(harness, json.dumps([["pill", shown, None]]))
+        said = json.loads(ran.stdout)[0]["text"]
+    assert _in_words(said) == viewers, linked
 
     copy = SimpleNamespace(
         arr_id=fake.ids_of(key).title, scope="movie" if season is None else "season",
@@ -600,6 +711,6 @@ def test_every_place_says_the_same_of_what_waits_for_room(conn, fake, pages, tv,
         parent_rating_key=None if season is None else "88", parent_index=season, index=2,
     )  # fmt: skip
     read = languages_api._engine_reader(conn, fake, item, [copy])(copy)
-    if state != "marked-file":  # no copy of it was asked for by its language
+    if state in BY_LANGUAGE:
         row_says = {"making_room": ROOM, "waiting_for_space": SPACE}
         assert read is not None and row_says.get(read[0], read[0]) == pages_say

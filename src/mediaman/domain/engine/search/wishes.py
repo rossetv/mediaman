@@ -19,7 +19,7 @@ import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
@@ -32,6 +32,7 @@ from mediaman.domain.engine.api import (
     Landing,
     Release,
     TitleKey,
+    UnknownDownload,
 )
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Candidate, Unit
@@ -46,6 +47,7 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search.context import aired_ids
 from mediaman.domain.engine.search.space import Rooms, free_bytes_for, has_room, needed
+from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.shared.audit import log_audit
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
@@ -55,6 +57,8 @@ KEPT = timedelta(days=1)
 CHOSEN_KEPT = timedelta(days=7)
 #: What such a copy is kept under in place of the reason of a search.
 CHOSEN = "chosen"
+#: The blocklist's reason for one a person said is not the title's.
+REFUSED = f"{state.MAYBE_OTHER_SHOW}an admin said it isn’t this title"
 
 # That a release was kept out for want of room.
 _LACKED_ROOM = 'c.rejection LIKE \'%"reason": "no_space"%\''
@@ -71,7 +75,7 @@ _CUT_SHORT = (
 )
 # The last search of each unit, of those that ended for want of room.
 _WAITING = (
-    "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed FROM engine_search_jobs j"
+    "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed, c.release_title FROM engine_search_jobs j"
     " JOIN engine_release_candidates c ON c.search_job_id = j.id"
     # Nothing goes for a better copy nobody asked for.
     f" WHERE j.outcome IN (?, ?) AND j.reason NOT IN ('cutoff', '{CHOSEN}')"
@@ -132,6 +136,12 @@ class Wish:
     #: The episodes it brings, or the film.
     slots: frozenset[int] = field(default_factory=frozenset)
     chosen: Chosen | None = None
+    #: The search that found it, and its place among what that kept.
+    job: int = 0
+    rank: int = 0
+    name: str = ""
+    #: Why it may be another title's, as the end of a sentence; may be empty.
+    doubt: str = ""
 
 
 def waiting(
@@ -171,6 +181,10 @@ def _wish(row: sqlite3.Row, title: sqlite3.Row, ref: str, chosen: Chosen | None 
         bool(parsed.get("unsure")),
         frozenset(parsed.get("episode_ids") or [row["title_id"]]),
         chosen,
+        row["id"],
+        row["rank"],
+        row["release_title"],
+        parsed.get("doubt") or "",
     )
 
 
@@ -519,6 +533,18 @@ def _missing(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> sqlit
     return show
 
 
+def in_question(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
+    """Of those that wait, the ones only a person's word that they are the title's makes room for. Not
+    one that holds an episode with a file: a word on it would not have it take that file's place."""
+    if read_eviction_config(conn).mode != "on":
+        return []  # nothing goes for any of them
+    return [
+        wish
+        for wish in waiting(conn, now)
+        if wish.unsure and (wish.unit.kind == "movie" or not _own_files(conn, wish.slots))
+    ]
+
+
 def _is_taken(
     conn: sqlite3.Connection, row: sqlite3.Row, now: datetime, may_fetch: MayFetch | None
 ) -> bool:
@@ -561,6 +587,8 @@ def _is_taken(
         return False
     if kind == "movie" or not _own_files(conn, held):
         return True
+    if json.loads(row["parsed"] or "{}").get("doubt"):
+        return False  # none that may be another title's takes a file's place, chosen or not
     if theirs:
         return allowance.kept_enough(conn, unit).isdisjoint(held)
     return pressed or not allowance.held_back(
@@ -578,6 +606,20 @@ def _own_files(conn: sqlite3.Connection, episodes: Collection[int]) -> bool:
         (*episodes,),
     ).fetchone()
     return row is not None
+
+
+def answer(conn: sqlite3.Connection, ref: str, now: datetime, *, use: bool) -> Wish:
+    """A person says whether the release that waits as *ref* is its title's. With *use* room is made
+    for it as for any, and else it is blocklisted. Raises ``UnknownDownload`` where that is no
+    longer the question."""
+    wish = next((w for w in in_question(conn, now) if w.ref == ref), None)
+    if wish is None:
+        raise UnknownDownload(f"no release waits as {ref}")
+    if use:
+        state.choose_release(conn, wish.job, wish.rank, outcome=search_state.NO_SPACE)
+    else:
+        state.refuse_release(conn, wish.job, wish.rank, now.isoformat(), reason=REFUSED)
+    return wish
 
 
 def claims(
@@ -708,12 +750,33 @@ def size_found(conn: sqlite3.Connection, unit: Unit) -> int:
     return (row[0] or 0) if row else 0
 
 
+def _end_choices(conn: sqlite3.Connection, now: datetime) -> None:
+    """End each choice of a release for what has come another way, or is not wanted any more, and
+    look at once for what of it is still missing."""
+    for kind, title_id in state.titles_chosen_for(conn):
+        for one in state.chosen_releases(conn, kind, title_id):
+            unit = Unit(cast(Kind, kind), title_id, one["season"])
+            if kind == "movie":
+                sql = "SELECT 1 FROM engine_movies WHERE id = ? AND file_id IS NOT NULL"
+                came = conn.execute(sql, (title_id,)).fetchone() is not None
+            else:
+                came = _own_files(conn, one["episodes"])
+            wanted = search_state.is_wanted(conn, unit)
+            if wanted and not came:
+                continue
+            state.forget_chosen(conn, kind, title_id, one["copies"])
+            if wanted:
+                search_state.end_wait(conn, unit, search_state.CHOSEN_OVER)
+                search_state.enqueue(conn, unit, "backlog", now.isoformat())
+
+
 def search_again(
     conn: sqlite3.Connection, now: datetime, fetch: Callable[[Wish], object] = lambda _wish: None
 ) -> int:
     """Queue again, as it was asked for, each search whose release there is room for by now, and
     have *fetch* take each such copy a person chose; returns how many."""
     tidy(conn, now)
+    _end_choices(conn, now)
     found = waiting(conn, now)
     rooms = Rooms(conn) if found else None
     ready: dict[Unit | str, Wish] = {}
