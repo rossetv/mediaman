@@ -148,6 +148,8 @@
         : code === 'nzbget_down' || code === 'nzbget_paused' ? MM.settings.downloadingWords.problem(bad[0], downloading).title
         : code === 'nzbget_never' ? 'NZBGet isn’t answering' : 'NZBGet needs a little more', 'bad', false);
     }
+    /* What is known without asking NZBGet: it is not ticked before it has answered. */
+    if (downloading.checking) return part('Downloads', CHECKING.nzbget, 'now', true);
     var waits = problems(downloading, about, ['wait'])[0];
     return part('Downloads', waits ? waits.text : 'Through NZBGet', 'ok', true);
   }

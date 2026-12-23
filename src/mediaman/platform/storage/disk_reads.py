@@ -64,6 +64,14 @@ class DiskReads[T]:
             self._failed_until.clear()
             self._late.clear()
 
+    def forget(self, path: str) -> None:
+        """Forget what is known of *path*, a read in flight too: what was just written there
+        is in no earlier answer."""
+        with self._changed:
+            self._running.pop(path, None)
+            self._failed_until.pop(path, None)
+            self._late.pop(path, None)
+
     def _kept_for(self) -> float:
         return _LATE_TTL_SECONDS if self._late_ttl is None else self._late_ttl
 

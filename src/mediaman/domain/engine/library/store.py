@@ -18,6 +18,7 @@ from collections.abc import Collection, Iterable, Mapping
 from datetime import date, timedelta
 from typing import Any
 
+from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.engine.state import IMPORT_STEPS, own_transaction
 from mediaman.platform.db import write_transaction
 from mediaman.platform.storage import folded
@@ -251,12 +252,14 @@ def free_folder(
         )
     ]
     mine: list[str] = []
+    mapper = plex_paths.path_mapper(conn)
     for row in conn.execute("SELECT file_path, tmdb_id, tvdb_id, media_type FROM media_items"):
         own = (row["media_type"] == "movie") == (kind == "movie") and (
             row["tmdb_id"] == tmdb_id or (tvdb_id is not None and row["tvdb_id"] == tvdb_id)
         )
         if row["file_path"]:
-            (mine if own else taken).append(row["file_path"])
+            path = plex_paths.as_mediaman_sees(mapper, row["file_path"]) or row["file_path"]
+            (mine if own else taken).append(path)
     # A disk may tell neither letter cases nor accents' spellings apart.
     held = [folded(posixpath.normpath(path)) + "/" for path in taken]
     root = conn.execute(
@@ -702,6 +705,11 @@ def get_movie_file(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | None
     return _one(conn, "SELECT * FROM engine_movie_files WHERE id = ?", file_id)
 
 
+#: In engine_meta, by the kind of grab, by file and by episode or film: whether it was wanted, and
+#: its file open to upgrades, when a person stopped the file's replacement.
+BEFORE_STOP = "before_stop:"
+
+
 def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
     """Delete a file row (kind ``"episode"`` or ``"movie"``) once it is no longer current.
 
@@ -727,6 +735,10 @@ def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
         if held is not None:
             raise ValueError(f"file {file_id} is still named by import step {held['id']}")
         conn.execute(f"DELETE FROM {files} WHERE id = ?", (file_id,))
+        stopped = f"{BEFORE_STOP}{grab_kind}:{file_id}"
+        conn.execute(
+            "DELETE FROM engine_meta WHERE key > ? AND key < ?", (f"{stopped}:", f"{stopped};")
+        )
 
 
 def unknown_quality_at_cutoff(file_row: sqlite3.Row) -> bool:

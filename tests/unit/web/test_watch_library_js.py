@@ -209,10 +209,16 @@ def test_a_season_deleted_from_the_show_dialog_updates_only_that_show_s_card() -
     out = _run("seasonDelete")
     assert (out["opened"], out["deletes"], out["closed"]) == (True, 1, True)
     assert out["confirm"] == "Delete Night Shift — Season 1?"
+    assert "New episodes of Season 1 are no longer fetched." in out["body"]
     assert (out["deleteWord"], out["deleteName"]) == ("Delete", "Delete Season 1")
     assert out["call"] == ["post", "/api/media/s1/delete", None]
     assert out["title"] == "Night Shift (1 season)"
     assert out["keys"] == ["id:m1", "id:m2", "show:77", "id:m3"]
+
+
+def test_deleting_the_one_season_of_a_show_from_its_card_says_what_is_fetched_no_more() -> None:
+    body = _run("oneSeasonDeleteAsked")["body"]
+    assert "New episodes of Season 2 are no longer fetched." in body
 
 
 def test_the_season_delete_list_can_be_read_again_and_stays_after_a_cancelled_delete() -> None:

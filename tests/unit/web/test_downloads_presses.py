@@ -737,7 +737,7 @@ def others_file(fake, conn, tmp_path, monkeypatch) -> int:
             conn, show, 1, number, monitored=1, air_date_utc="2025-01-01T00:00:00+00:00"
         )
         store.add_episode_file(conn, episode, f"e{number}.mkv", stamp, quality_name="Remux-2160p")
-    conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace' WHERE id = 1")
+    conn.execute("UPDATE engine_episode_files SET other_show_state = 'asked' WHERE id = 1")
     conn.commit()
     runner = SimpleNamespace(
         problems=list,

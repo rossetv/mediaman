@@ -28,6 +28,11 @@ REACHED = """(key) => [...document.querySelectorAll(`[data-file='${key}'] button
   const r = b.getBoundingClientRect();
   return b.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 2)) &&
     b.contains(document.elementFromPoint(r.x + r.width / 2, r.top + 2)); }).length === 2"""
+# Whether the first file's button has stood in one place longer than a press is refused after a move.
+STILL = """() => { const r = document.querySelector('.stxl-file button').getBoundingClientRect();
+  const at = r.top + ',' + r.left;
+  if (window.stoodAt !== at) [window.stoodAt, window.stoodSince] = [at, performance.now()];
+  return performance.now() - window.stoodSince > 450; }"""
 
 
 def _open(browser: Any, app: WatchApp, *, fails: bool = False) -> Any:
@@ -62,6 +67,8 @@ def _open(browser: Any, app: WatchApp, *, fails: bool = False) -> Any:
     page.get_by_role("button", name="4 titles to check").tap()
     page.wait_for_selector(".stxl-file")
     capture.settle(page)
+    # A person's first press, not one made while the list is still opening.
+    page.wait_for_function(STILL)
     return page
 
 

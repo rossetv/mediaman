@@ -163,15 +163,20 @@ def test_a_sentence_of_the_engines_is_split_and_leads_where_it_is_mended(conn, f
     healthy(
         monkeypatch,
         fake,
-        lines=("One file of Dr. Sable may be another film. Say what to do in Settings.",),
+        lines=(
+            "The file of Dr. Sable (1998) may be another film. "
+            "Say what to do in Settings, under Quality & Files.",
+            "The library could not be read.",
+        ),
     )
 
-    [entry] = say(conn)["needs"]
+    [entry, no_page] = say(conn)["needs"]
 
-    assert entry["title"] == "One file of Dr. Sable may be another film"
+    assert entry["title"] == "The file of Dr. Sable (1998) may be another film"
     assert entry["why"].startswith("Say what to do")
     assert entry["to"] == "settings/files"
     assert entry["whole"] is True
+    assert (no_page["to"], no_page["button"]) == (None, None)
 
 
 def test_stuck_downloads_are_one_entry_that_opens_downloads(conn, fake):

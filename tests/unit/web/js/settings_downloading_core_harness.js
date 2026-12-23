@@ -27,20 +27,23 @@ const NZBGET = 'settings/downloading/nzbget';
 const read = (url) => ({ ok: true, problems: [], url });
 const later = () => { let answer; const promise = new Promise((done) => { answer = done; }); return { promise, answer }; };
 
-async function page(answers = {}) {
+/* *known* is what the page was sent with, where it was sent with anything. */
+async function page(answers = {}, known) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', {},
     ['div', { class: 'setg-pg', 'data-stx': '' }, ['div', { class: 'stx__body' },
-      ['section', { class: 'stx-sec', 'data-sec': 'downloading', 'data-title': 'Downloading' }, ['div', { 'data-downloading': '' }]]]],
+      ['section', { class: 'stx-sec', 'data-sec': 'downloading', 'data-title': 'Downloading' },
+        ['div', known ? { 'data-downloading': '', 'data-known': JSON.stringify(known) } : { 'data-downloading': '' }]]]],
     ['div', { id: 'setg-downloading-bar', class: 'stx-save', hidden: '' }, ['b', { class: 'sb-msg' }], ['span', { class: 'stx-save__note' }],
       ['button', { 'data-discard': '' }], ['button', { 'data-save': '' }]]]));
   const sent = [];
   const toasts = [];
+  let quick = 0;
   const all = { [READ]: read('http://one.example'), ...answers };
   const call = (method) => (url, body) => {
     const key = method + ' ' + url;
     // The quick read beside the first one is not what these scenarios follow.
-    if (url.endsWith('?known=true')) return Promise.resolve({});
+    if (url.endsWith('?known=true')) { quick += 1; return Promise.resolve({}); }
     sent.push(body === undefined ? key : [key, body]);
     const answer = typeof all[key] === 'function' ? all[key]() : all[key];
     if (answer && answer.then) return answer;
@@ -94,7 +97,7 @@ async function page(answers = {}) {
     },
     redraw(v) { if (!D.isDirty()) view.draw(v); },
   };
-  D.register('home', { title: () => 'Downloading', draw() {}, waiting: () => 'the card, asking' });
+  D.register('home', { title: () => 'Downloading', draw() {}, waiting: () => (D.known ? 'what ' + D.known.url + ' was known' : 'the card, asking') });
   D.register('nzbget', view);
   D.init();
   const bar = doc.getElementById('setg-downloading-bar');
@@ -102,6 +105,7 @@ async function page(answers = {}) {
   const input = () => doc.querySelector('input');
   return {
     D, ctx, sent, toasts, stepped, shown, input, tick,
+    home: async () => { await shown('settings/downloading'); return [doc.querySelector('[data-downloading]').written, quick]; },
     open: () => shown(NZBGET),
     type: async (value) => { input().value = value; fire(doc, input(), 'input'); await settle(); },
     bar: () => (bar.classList.contains('on') ? [bar.querySelector('.sb-msg').textContent, bar.querySelector('.stx-save__note').textContent] : null),
@@ -139,6 +143,15 @@ function guard(holds) {
 }
 
 const scenarios = {
+  // The first view while the full read is still out, and how often the quick one was asked for.
+  async sentWithThePage() {
+    const unanswered = () => ({ [READ]: () => later().promise });
+    return {
+      sent: await (await page(unanswered(), { url: 'http://sent.example', checking: true })).home(),
+      not: await (await page(unanswered())).home(),
+    };
+  },
+
   async draftAndBar() {
     const p = await page();
     await p.open();
