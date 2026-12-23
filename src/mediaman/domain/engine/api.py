@@ -593,6 +593,12 @@ class Reason(StrEnum):
     NO_SPARE_ROOM = "no_spare_room"
     #: Of a copy on offer to be chosen: there is no room for it, and none can be made.
     NO_ROOM = "no_room"
+    #: Of one in ``offers``: choosing it would fetch nothing.
+    NOTHING_NEW = "nothing_new"
+
+
+#: Why a pack that would fetch nothing is refused.
+NOTHING_NEW = "it holds nothing that is missing, and is no better than what is here"
 
 
 #: The home's own rules: a copy a person chooses by hand is taken though these refuse it. Every
@@ -669,6 +675,7 @@ _SHORT = {
     Reason.NO_SPACE: "No room",
     Reason.NO_SPARE_ROOM: "No spare room",
     Reason.NO_ROOM: "No room",
+    Reason.NOTHING_NEW: "Nothing new",
 }
 
 
