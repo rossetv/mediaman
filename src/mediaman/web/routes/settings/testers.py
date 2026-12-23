@@ -1,20 +1,21 @@
 """Settings service-connection testers: the @register decorator and TESTERS registry, the
 SERVICE_TESTER_KEYS allow-list that limits _load_settings to the keys each tester needs, the
-TEST_CACHE result cache, one tester per service and shared helpers. No routes live here; the
-endpoint in the package __init__ invokes the registered functions.
+last answer kept of each service, one tester per service and shared helpers. No routes live here;
+the endpoint in .api invokes the registered functions.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import re
 import smtplib
+import sqlite3
 import ssl
-import threading
-import time
 from collections.abc import Callable
-from typing import Protocol
+from datetime import timedelta
+from typing import Any, Protocol
 
 import requests as _requests
 from defusedxml.ElementTree import ParseError
@@ -32,7 +33,9 @@ from mediaman.domain.mail.provider import (
 )
 from mediaman.domain.mail.sending import MailTransportError
 from mediaman.domain.mail.ses import SesCheckError
+from mediaman.platform.db import note_in_passing
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
+from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.models import _API_KEY_RE
 from mediaman.web.responses import respond_failure
 
@@ -58,23 +61,10 @@ _OMDB_TEST_URL = "https://www.omdbapi.com/"
 #: observable when chained with retries and reverse-proxy buffering.
 TESTER_TIMEOUT_SECONDS = 15.0
 
-#: TTL for the service-test result cache.  The settings page auto-fires
-#: a test for every configured service on load, which trivially blows
-#: the per-admin rate limit (10/min) on a couple of reloads.  Caching
-#: the result for 120 s makes reloads cheap without hiding genuine
-#: connectivity changes for long.
-TEST_CACHE_TTL_SECONDS = 120.0
-
-# Per-process tester result cache; shared across requests in the same worker
-# to avoid repeat connection-test calls on settings page reloads.
-#: In-memory cache of the most recent tester payload per service.
-#: Shared across admins because the underlying settings are global.
-#: Invalidated on any settings write that touches the service's keys.
-TEST_CACHE: dict[str, tuple[float, dict[str, object], int]] = {}
-_TEST_CACHE_LOCK = threading.Lock()
-
-#: How often each service's settings were written, so a test that began before a write is not kept.
-_TEST_GENERATIONS: dict[str, int] = {}
+#: After this long a service is tested again, once an admin looks at Settings; one that failed
+#: sooner, so that a fault put right shows soon.
+_DUE = timedelta(hours=1)
+_FAILED_DUE = timedelta(seconds=30)
 
 #: Registry mapping service name → test callable.
 TESTERS: dict[str, Callable[[dict[str, object]], JSONResponse]] = {}
@@ -189,10 +179,7 @@ def plain_text(value: object, limit: int) -> str:
 
 @_register("plex")
 def test_plex(settings: dict[str, object]) -> JSONResponse:
-    """Test connectivity to Plex. PlexClient uses plexapi, which can raise a bare
-    requests.RequestException as well as SafeHTTPError from the SafeHTTPClient wrapper; both
-    are caught here.
-    """
+    """Test connectivity to Plex."""
     from mediaman.domain.library.metadata.plex import PlexClient
 
     url = str(settings.get("plex_url") or "")
@@ -210,9 +197,18 @@ def test_plex(settings: dict[str, object]) -> JSONResponse:
                 "version": plain_text(client.server.version, 40),
             }
         )
-    except SafeHTTPError as exc:
+    except Exception as exc:
+        failure = plex_failure(exc)
+        if failure is None:
+            raise
+        return failure
+
+
+def plex_failure(exc: Exception) -> JSONResponse | None:
+    """What a read of Plex that raised *exc* says of the service; None for a fault of our own."""
+    if isinstance(exc, SafeHTTPError):
         return _safe_http_error_to_response(exc)
-    except _requests.RequestException as exc:
+    if isinstance(exc, _requests.RequestException):
         # rationale: PlexClient uses plexapi which issues its own requests
         # session (not always routed through SafeHTTPClient), so bare
         # RequestException can escape the SafeHTTPError wrapper.
@@ -222,10 +218,10 @@ def test_plex(settings: dict[str, object]) -> JSONResponse:
         if isinstance(exc, _requests.Timeout):
             return _failure("timeout", _TIMED_OUT)
         return _failure("connection_refused", _UNREACHABLE)
-    except Unauthorized:
+    if isinstance(exc, Unauthorized):
         logger.warning("settings.test_plex token refused by Plex")
         return _failure("auth_failed", "Plex refused the token.")
-    except BadRequest as exc:
+    if isinstance(exc, BadRequest):
         # plexapi raises BadRequest for every status but 401 and 404 and carries the
         # status only in the message, as "(503) service_unavailable; ...".
         status = re.match(r"\((\d{3})\)", str(exc))
@@ -233,12 +229,9 @@ def test_plex(settings: dict[str, object]) -> JSONResponse:
             logger.warning("settings.test_plex Plex answered with an error: status %s", status[1])
             return _failure("plex_error", "Plex answered with an error. Try again in a moment.")
         return _not_plex(exc)
-    except NotFound as exc:
+    if isinstance(exc, NotFound) or is_not_plex_reply(exc):
         return _not_plex(exc)
-    except (ParseError, TypeError, AttributeError) as exc:
-        if not is_not_plex_reply(exc):
-            raise
-        return _not_plex(exc)
+    return None
 
 
 def is_not_plex_reply(exc: Exception) -> bool:
@@ -424,55 +417,60 @@ def test_omdb(settings: dict[str, object]) -> JSONResponse:
         if data.get("Response") == "True":
             clear_refusal(api_key)
             return JSONResponse({"ok": True})
-        omdb_error = data.get("Error")
-        if omdb_error:
-            return JSONResponse({"ok": False, "error": omdb_error, "message": omdb_error})
+        # In our own words: what is kept of a test holds no text a service sent.
+        if "limit" in str(data.get("Error")).lower():
+            return _failure("spent", "The key has used up its requests for today.")
         return _failure("auth_failed", _REJECTED)
     except SafeHTTPError as exc:
         return _safe_http_error_to_response(exc)
 
 
-def cache_get(service: str) -> tuple[dict[str, object], int] | None:
-    with _TEST_CACHE_LOCK:
-        entry = TEST_CACHE.get(service)
-        if entry is None:
-            return None
-        expires_at, payload, status_code = entry
-        if time.monotonic() >= expires_at:
-            TEST_CACHE.pop(service, None)
-            return None
-        return payload, status_code
+def settings_mark(conn: sqlite3.Connection, service: str, secret_key: str) -> str:
+    """Stands for the settings *service* is tested with, as saved: another address or key gives
+    another mark. Keyed with the app's own secret, over secrets still sealed, so it tells
+    nothing of them."""
+    keys = set(SERVICE_TESTER_KEYS[service])
+    if service == "plex":
+        keys.add("plex_libraries")  # its answer names those that are on
+    rows = conn.execute(
+        f"SELECT key, value FROM settings WHERE key IN ({','.join('?' * len(keys))}) ORDER BY key",  # nosec B608 - placeholders alone
+        sorted(keys),
+    )
+    saved = json.dumps([list(row) for row in rows]).encode()
+    return hmac.new(secret_key.encode(), saved, "sha256").hexdigest()
 
 
-def cache_generation(service: str) -> int:
-    """Return what `cache_put` takes; read it before the settings the test is of."""
-    with _TEST_CACHE_LOCK:
-        return _TEST_GENERATIONS.get(service, 0)
-
-
-def cache_put(
-    service: str, payload: dict[str, object], status_code: int = 200, *, generation: int
+def keep_answer(
+    conn: sqlite3.Connection, service: str, answer: dict[str, Any], *, mark: str
 ) -> None:
-    """Cache a successful result with the status it was sent with. A failure is never
-    cached, so the next press of Test checks the service again; nor is a result whose
-    settings have been written since *generation*."""
-    if payload.get("ok") is not True:
-        return
-    with _TEST_CACHE_LOCK:
-        if generation != _TEST_GENERATIONS.get(service, 0):
-            return
-        TEST_CACHE[service] = (
-            time.monotonic() + TEST_CACHE_TTL_SECONDS,
-            payload,
-            status_code,
-        )
+    """Keep how *service* answered, a restart included; *mark* is its ``settings_mark`` read
+    before the settings it was asked with, so an answer of settings since replaced is void.
+    Nothing but ``fields`` is written, as more could hold what a service sent."""
+    kept: dict[str, Any] = {"mark": mark, "at": now_utc().isoformat()}
+    before = _kept(conn, service)
+    if before.get("mark") == mark and "libraries" in before:
+        kept["libraries"] = before["libraries"]  # a test alone names none
+    fields = ("ok", "error", "message", "name", "libraries")
+    kept |= {field: answer[field] for field in fields if field in answer}
+    note_in_passing(conn, f"service_answer:{service}", json.dumps(kept))
 
 
-def invalidate_test_cache_for_keys(written_keys: set[str]) -> None:
-    if not written_keys:
-        return
-    with _TEST_CACHE_LOCK:
-        for service, keys in SERVICE_TESTER_KEYS.items():
-            if keys & written_keys:
-                TEST_CACHE.pop(service, None)
-                _TEST_GENERATIONS[service] = _TEST_GENERATIONS.get(service, 0) + 1
+def _kept(conn: sqlite3.Connection, service: str) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT value FROM engine_meta WHERE key = ?", (f"service_answer:{service}",)
+    ).fetchone()
+    kept: dict[str, Any] = json.loads(row[0]) if row else {}
+    return kept
+
+
+def kept_answer(conn: sqlite3.Connection, service: str, secret_key: str) -> dict[str, Any] | None:
+    """How *service* last answered with the settings now saved, or None: ``days`` is how many
+    whole days ago, and ``due`` whether it is to be tested again."""
+    answer = _kept(conn, service)
+    at = parse_iso_utc(answer.pop("at", None))
+    if at is None or answer.pop("mark") != settings_mark(conn, service, secret_key):
+        return None
+    age = now_utc() - at
+    # A clock set back leaves an answer of the future: it is asked for again.
+    due = not timedelta(0) <= age < (_DUE if answer["ok"] else _FAILED_DUE)
+    return {**answer, "days": max(age.days, 0), "due": due}

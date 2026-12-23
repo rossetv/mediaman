@@ -84,6 +84,14 @@ function page({ phone = false, admin = true, arriving = [film(1)], looked = [], 
     api: {
       poll: (fn) => fn,
       messageOf: (err, fallback) => err.message || fallback,
+      get: async () => {
+        sent.got += 1;
+        const status = server.status;
+        const body = copy({ summary: { active: 0 }, items: [], own: [], arriving: server.arriving, looked: server.looked, setup: server.setup, rate: server.rate, chip: { outage: null, stops: [], ...server.chip } });
+        if (server.held) await new Promise((go) => { server.held.push(go); });
+        if (status !== 200) throw Object.assign(new Error('no'), { status });
+        return body;
+      },
       post: async (url, body) => { sent.posted.push([url, copy(body)]); return copy(await server.post(url, body)); },
     },
     inertPage: { hold() {}, release() {} },
@@ -92,26 +100,19 @@ function page({ phone = false, admin = true, arriving = [film(1)], looked = [], 
     toast: (m, o) => { sent.toasts.push(m); if (o && o.action) sent.undos.push(o.action.onClick); },
     error: (m) => sent.errors.push(m),
   };
-  const fetch = async () => {
-    sent.got += 1;
-    const status = server.status;
-    const body = copy({ summary: { active: 0 }, items: [], own: [], arriving: server.arriving, looked: server.looked, setup: server.setup, rate: server.rate, chip: { outage: null, stops: [], ...server.chip } });
-    if (server.held) await new Promise((go) => { server.held.push(go); });
-    if (!status) throw new Error('no network');
-    return { ok: status === 200, status, json: async () => body };
-  };
   const ctx = vm.createContext({
-    window: win, document: doc, Date: Clocked, Promise, console, fetch, setTimeout, clearTimeout, MM: win.MM,
+    window: win, document: doc, Date: Clocked, Promise, console, setTimeout, clearTimeout, MM: win.MM,
     AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } },
     CustomEvent: class { constructor(type, o) { this.type = type; Object.assign(this, o); } },
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
   });
+  const lose = require('./fake_reach')(ctx);
   ['core/dom.js', 'downloading.js', 'downloads/say.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js', 'downloads/chip.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const q = (s) => doc.body.querySelector(s);
   const words = (node, s) => { const n = node.querySelector(s); return n && !n.hidden ? n.textContent : ''; };
   const p = {
-    doc, dl, server, sent, q, panel: win.MM.downloads.panel,
+    doc, dl, server, sent, q, lose, panel: win.MM.downloads.panel,
     async advance(ms) {
       const until = clock + ms;
       for (;;) {
@@ -327,6 +328,10 @@ const scenarios = {
     const p = await page({ arriving: [film(1, { minutes: null })], chip: { outage: 'client' } }).start();
     await p.open();
     const out = { client: { said: p.outage(), row: p.told('movie-1').when, chip: p.chip() } };
+    const before = p.sent.got;
+    click(p.doc, p.q('[data-act="reach"]'));
+    await p.advance(1000);
+    out.asked = p.sent.got - before;
     p.server.chip = { stops: ['no_indexer'] };
     p.server.arriving = [];
     await p.advance(5000);
@@ -334,11 +339,18 @@ const scenarios = {
     p.server.chip = {};
     p.server.arriving = [film(1)];
     await p.advance(30000);
-    p.server.status = 0;
+    p.server.status = 500;
     await p.advance(5000);
     out.once = p.outage();
     await p.advance(10000);
+    out.broken = { said: p.outage(), keys: p.keys(), word: p.chip().word };
+    p.server.status = 200;
+    await p.advance(20000);
+    p.lose(true);
     out.lost = { said: p.outage(), keys: p.keys(), word: p.chip().word };
+    p.lose(false);
+    await settle();
+    out.back = { said: p.outage(), keys: p.keys() };
     return out;
   },
 
@@ -381,7 +393,11 @@ const scenarios = {
   async loading() {
     const p = page();
     await p.open();
-    return { before: p.keys() };
+    const out = { before: p.keys() };
+    p.lose(true);
+    await settle();
+    out.lost = p.keys();
+    return out;
   },
 };
 

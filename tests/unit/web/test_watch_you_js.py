@@ -106,28 +106,19 @@ def test_an_old_page_loaded_directly_opens_the_pane_and_the_address_becomes_the_
 def test_quality_and_files_takes_the_old_pages_links_and_its_views_go_back_one_at_a_time() -> None:
     out = _run("filesPlaces")
 
-    assert out["old"] == ["/settings/files"] * 4
-    assert out["kept"] == [
-        "/?you=settings%2Ffiles%2Flibrary-2",
-        "/?you=settings%2Ffiles%2Fturned%2Flibrary-2",
-        "/settings/files/doubts",
-    ]
+    assert out["old"] == ["/settings/files"] * 7
+    assert out["kept"] == ["/?you=settings%2Ffiles%2Flibrary-2", "/settings/files/paths"]
     assert out["unknown"] == "/profile"
     # A narrow pane names the view on show, and each way back leads one view up.
     assert [step[1:] for step in out["narrow"]] == [
         ["Quality & Files", "Settings"],
-        ["View turned", "Quality & Files"],
-        ["View library-2", "View turned"],
-        ["View turned", "Quality & Files"],
+        ["View library-2", "Quality & Files"],
         ["Quality & Files", "Settings"],
     ]
     # Beside the list the pane stays Settings, and the view still goes back up.
-    assert [step[1:] for step in out["wide"]] == [["Settings", "Profile"]] * 5
+    assert [step[1:] for step in out["wide"]] == [["Settings", "Profile"]] * 3
     for width in ("narrow", "wide"):
-        assert [step[0] for step in out[width]][3:] == [
-            "/settings/files/turned",
-            "/settings/files",
-        ]
+        assert out[width][2][0] == "/settings/files"
 
 
 def test_the_weekly_email_s_old_address_shows_users_in_the_bar_in_place_of_it() -> None:

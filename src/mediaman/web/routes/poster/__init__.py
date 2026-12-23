@@ -368,15 +368,15 @@ def _fetch_art(config: Config, rating_key: str, width: int) -> tuple[bytes, str]
 
 def _fetch_poster(
     config: Config, rating_key: str, width: int, *, refresh: bool = False
-) -> tuple[bytes, str, bool, bool] | Response:
+) -> tuple[bytes, str, bool, bool, bool] | Response:
     """The poster at *width* from Plex, else TMDB, whether it is at *width* rather
-    than at the size it was uploaded, and whether it is the fallback's while Plex could not be
-    reached; the error response when none can give it. A
+    than at the size it was uploaded, whether it is the fallback's while Plex could not be
+    reached, and whether it is Plex's; the error response when none can give it. A
     *refresh* asks no fallback while Plex cannot be reached, so the poster held stays."""
     conn = get_db()
     plex_base, plex_token, failed = _load_plex_credentials(conn, config.secret_key)
     if failed is None:
-        content, content_type, failed, sized, outage = _resolve_poster_content(
+        content, content_type, failed, sized, outage, from_plex = _resolve_poster_content(
             conn,
             rating_key,
             cast(str, plex_base),
@@ -387,7 +387,7 @@ def _fetch_poster(
         )
     if failed is not None:
         return failed
-    return cast(bytes, content), content_type, sized, outage
+    return cast(bytes, content), content_type, sized, outage, from_plex
 
 
 def _serve_art(
@@ -442,9 +442,10 @@ def _serve_poster(
 
     One that came at its uploaded size, not at a width, is kept once for every width."""
     cache_dir = _get_cache_dir(config.data_dir)
-    # The card-sized poster keeps the cache name it had before there were widths.
-    name = rating_key if width == _POSTER_WIDTH else f"{rating_key}:w{width}"
-    cached_path = stored_poster(cache_dir, name)
+    cached_path = stored_poster(cache_dir, f"{rating_key}:w{width}")
+    # Under the bare key an older cache holds originals: shown only until a copy is stored,
+    # and kept until that copy is Plex's.
+    bare = stored_poster(cache_dir, rating_key)
     original = stored_poster(cache_dir, f"{rating_key}:original")
     path = cached_path
     # The fetch time is read before the picture, which a refresh replaces before it.
@@ -454,6 +455,9 @@ def _serve_poster(
         path = original
         fetched = _fetched_at(original)
         held = _read_cached(original)
+    if held is None and width == _POSTER_WIDTH:
+        path, fetched = bare, None
+        held = _read_cached(bare)
     if held is not None:
         if _is_stale(fetched):
 
@@ -461,14 +465,16 @@ def _serve_poster(
                 poster = _fetch_poster(config, rating_key, width, refresh=True)
                 if isinstance(poster, Response):
                     return None if poster.status_code == 503 else False
-                content, mime, sized, _outage = poster
-                _write_poster_cache(
+                content, mime, sized, _outage, from_plex = poster
+                stored = _write_poster_cache(
                     cache_dir, cached_path if sized else original, rating_key, content, mime
                 )
+                if stored and from_plex and width == _POSTER_WIDTH:
+                    _drop_cache_entry(bare)
                 # A width's copy Plex no longer gives would be refreshed again on every hit,
                 # and a copy at upload size, once there is one at a width, would be served
                 # again at the other widths.
-                if (sized and path == original) or (not sized and path != original):
+                if path == (original if sized else cached_path):
                     _drop_cache_entry(path)
                 return True
 
@@ -478,7 +484,7 @@ def _serve_poster(
     poster = _fetch_poster(config, rating_key, width)
     if isinstance(poster, Response):
         return poster
-    content, mime, sized, outage = poster
+    content, mime, sized, outage, _from_plex = poster
     soon = time.time() - _CACHE_REFRESH_SECONDS + _SOON_SECONDS
     return _fresh_response(
         cache_dir,

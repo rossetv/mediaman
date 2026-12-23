@@ -361,6 +361,49 @@ def test_every_reason_in_the_code_has_a_row():
     assert _reasons() - passed_on == rows - passed_on
 
 
+def _past_health_in_the_queue(home: _Home) -> None:
+    home.client.finished = []
+    home.client.remove = lambda job: None
+    home.client.queued = [
+        _job("trk-f", status=JobStatus.FAILED, message="deleted HEALTH", client_id="7")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stop", "counted"),
+    [
+        (_nzbget(DeleteStatus="HEALTH", FailedArticles=5), 0),
+        (_past_health_in_the_queue, 0),
+        (_nzbget(ParStatus="FAILURE", FailedArticles=5), 0),
+        (_nzbget(UnpackStatus="FAILURE", FailedArticles=5), 0),
+        (_stands(), 0),
+        (_nzbget(ParStatus="FAILURE"), 1),
+        (_nzbget(UnpackStatus="FAILURE"), 1),
+        (_nzbget(UnpackStatus="PASSWORD", FailedArticles=5), 1),
+        (_nzbget(MarkStatus="BAD", ParStatus="FAILURE", FailedArticles=5), 1),
+    ],
+    ids=[
+        "given up for its health",
+        "past health in the queue",
+        "no repair, articles missing",
+        "no unpack, articles missing",
+        "stood still",
+        "no repair, all there",
+        "no unpack, all there",
+        "password",
+        "marked bad",
+    ],
+)
+def test_only_a_download_that_arrived_counts_as_a_failure(home, stop, counted):
+    stop(home)
+
+    home.until_over(3 * HALF_AN_HOUR)
+
+    assert _state(home.conn, home.gid) == "failed"
+    total = "SELECT COALESCE(SUM(failures), 0) FROM engine_wanted_attempts"
+    assert home.conn.execute(total).fetchone()[0] == counted
+
+
 # --- the half hour ------------------------------------------------------------------------
 
 

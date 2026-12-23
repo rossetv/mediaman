@@ -23,9 +23,8 @@
 
   function soft(p) { return SOFT.indexOf(p.code) !== -1; }
 
-  // What needs someone, the first to show first. A rehearsal downloads nothing, so nothing does.
+  // What needs someone, the first to show first.
   function needs(data) {
-    if (data.state === 'trial') return [];
     // What stopped NZBGet when it was last heard may have passed: not said until it answers.
     var asking = data.checking && !!data.nzbget && data.nzbget.enabled !== false;
     return (data.problems || []).filter(function (p) {
@@ -47,7 +46,7 @@
     if (!link) return;
     var p = all[0];
     var sub = link.querySelector('.stx-link__sub');
-    sub.textContent = data.state === 'trial' ? 'Rehearsing' : p ? entryWords(p, data) : 'Indexers and NZBGet';
+    sub.textContent = p ? entryWords(p, data) : 'Indexers and NZBGet';
     sub.classList.toggle('is-bad', !!p && p.level === 'stop');
     var badge = link.querySelector('.stx-badge');
     if (badge) badge.remove();

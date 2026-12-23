@@ -28,6 +28,7 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.media_actions import jobs
+from mediaman.shared import arr_move
 from tests.helpers.factories import (
     insert_download_notification,
     insert_media_item,
@@ -193,7 +194,7 @@ def test_on_while_starting_the_queue_is_empty_and_says_the_engine_is_starting(co
     assert data["unreachable"]
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_with_downloads_switched_off_the_page_says_so_and_never_asks_the_engine(
     conn, monkeypatch, mode
 ):
@@ -360,13 +361,13 @@ NO_ROOM = "no_room: 5 bytes needed, 1 free"
     ],
 )
 def test_a_held_download_waits_for_space_only_where_eviction_makes_room_for_it(
-    conn, fake, tmp_path, mode, folder, reason, state, space
+    conn, fake, tmp_path, mode, folder, reason, state, space, monkeypatch
 ):
     ref = _fill(fake)
     fake.hold(ref, reason)
     if mode == "on, not moved in":
         mode = "on"
-        insert_settings(conn, radarr_url="http://radarr.invalid", radarr_api_key="k")
+        monkeypatch.setattr(arr_move, "_applying", 1)
     _eviction(conn, tmp_path, mode, folder)
 
     card = _card(build_downloads_response(conn), FILM)

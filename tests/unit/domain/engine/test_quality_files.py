@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import threading
-from datetime import timedelta
 
 import pytest
 
@@ -13,9 +12,7 @@ from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.release import quality as q
-from mediaman.domain.engine.search import turned_down
 from mediaman.platform.storage import disk_reads, mounts
-from mediaman.shared.time import now_utc
 
 NOW = "2026-01-01T12:00:00+00:00"
 
@@ -176,27 +173,6 @@ def test_rules_carried_over_are_read_as_they_are_shared(conn):
     assert wanted.wanted_episodes(conn, lambda *_: False) == []
 
 
-def test_the_turned_down_count_is_what_the_list_shows(conn):
-    default = next(p["id"] for p in config_store.list_profiles(conn) if p["kind"] == "tv")
-    config_store.set_library_settings(conn, "2", kind="tv", profile_id=default)
-    show = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW, plex_library_id="2")
-    now = now_utc()
-    for episode, at in ((1, now), (2, now - timedelta(days=30))):
-        conn.execute(
-            "INSERT INTO turned_down (kind, title_id, season, episode, quality, release_title,"
-            " size_bytes, minutes, dolby_vision, languages, at)"
-            " VALUES ('tv', ?, 1, ?, 'SDTV', 'Harbour.Lights.HDTV', 100, 45, 0, '[]', ?)",
-            (show, episode, at.isoformat()),
-        )
-
-    def counted_and_listed():
-        return quality_files.read(conn)["turned_down"], len(turned_down.recent(conn, now_utc()))
-
-    assert counted_and_listed() == (1, 1)  # the old one is in neither
-    config_store.update_profile(conn, default, lambda _: 0, min_quality="SDTV")
-    assert counted_and_listed() == (0, 0)
-
-
 def test_a_dead_disk_stops_no_other_disk_being_seen(conn, tmp_path, monkeypatch):
     dead = [str(tmp_path / "dead" / str(n)) for n in range(4)]
     alive = tmp_path / "alive"
@@ -260,25 +236,6 @@ def test_links_to_a_dead_disk_take_none_of_the_slots_of_the_disk_they_are_on(
 
     release.set()
     assert seen is True
-
-
-def test_the_episodes_counted_to_check_are_those_the_review_lists(conn):
-    show = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
-    ids = [store.add_episode(conn, show, 1, number) for number in (1, 2, 3)]
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id != ?", (ids[1],))
-    # one that a new episode claims the number of is listed without a flag
-    conn.execute(
-        "UPDATE engine_episodes SET review_reason = ? WHERE id = ?", (store.CLAIMED, ids[1])
-    )
-    # not wanted and no file: its number changes nothing, so it is not asked about
-    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (ids[2],))
-
-    assert quality_files.episodes_to_check(conn) == len(store.episodes_for_review(conn)) == 2
-    assert quality_files.read(conn)["doubts"] == {
-        "episodes": 2,
-        "shows": ["Harbour Lights"],
-        "show_count": 1,
-    }
 
 
 @pytest.mark.parametrize(

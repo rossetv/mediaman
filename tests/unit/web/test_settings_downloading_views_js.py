@@ -148,14 +148,11 @@ def test_nzbget_sends_only_what_changed_and_checks_after_a_new_password(seen) ->
     assert "Save the new password?" in settings["asked"]
 
 
-def test_downloads_under_way_refuse_a_swap_and_are_told_before_a_removal(seen) -> None:
-    second = seen["second"]
-    assert "2 downloads are under way" in second["swap"]["said"]
-    assert second["swap"]["writes"] == 0
-    assert "2 downloads there are no longer followed" in second["confirm"]
-    assert "old.test:6789, stays saved" in second["confirm"]
-    assert second["writes"] == [["DELETE", "/api/engine/clients/2"]]
-    assert second["steps"] == ["up"]
+def test_downloads_under_way_are_told_before_nzbget_is_removed(seen) -> None:
+    removing = seen["removing"]
+    assert "2 downloads there are no longer followed" in removing["confirm"]
+    assert removing["writes"] == [["DELETE", "/api/engine/clients/2"]]
+    assert removing["steps"] == ["up"]
 
 
 def test_adding_a_category_says_what_it_does_first_and_shows_a_refusal_in_place(seen) -> None:
@@ -272,6 +269,13 @@ def test_saving_what_another_tab_removed_says_so_and_goes_back_asking_nothing(se
 
 def test_an_indexers_own_page_names_it_where_the_sentence_needs_the_name(seen) -> None:
     assert seen["headings"] == "Example is used up for today"
+
+
+def test_a_limit_set_below_what_was_used_today_is_said_as_used_up(seen) -> None:
+    said = seen["lowered"]
+    assert "Today’s 1 search is used up" in said
+    assert "Today’s searches are used up" in said
+    assert "23 of 1" not in said and "All 1" not in said
 
 
 def test_a_folder_given_up_on_says_so_and_offers_to_check_again(seen) -> None:

@@ -2,7 +2,7 @@
 its quality profile, which seasons and episodes it fetches, the releases it refuses, its files,
 and a search at once. A change answers with the title's card, as ``title_admin`` gives it.
 
-Admins only. There only while the engine is on: off or in shadow every route answers 404, and
+Admins only. There only while the engine is on: off every route answers 404, and
 while the engine is still starting, 503.
 """
 

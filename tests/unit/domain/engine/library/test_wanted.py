@@ -210,7 +210,8 @@ def test_a_redownload_monitors_a_dropped_episode_a_person_kept(conn, series):
     wanted.mark_evicted(conn, "series", series, 1, LATER)
     store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], LATER)
     kept = next(r for r in store.list_episodes(conn, series) if r["tmdb_episode_id"] == 10)
-    store.accept_source_numbering(conn, kept["id"])
+    conn.execute("UPDATE engine_episodes SET numbering_settled = 1 WHERE id = ?", (kept["id"],))
+    conn.commit()
     wanted.redownload(conn, "series", series, 1, now=LATER)
     assert kept["id"] in _ids(wanted.wanted_episodes(conn, _never))
 
@@ -368,11 +369,10 @@ def test_an_eviction_is_on_disk_for_another_connection_when_it_returns(conn, ser
         other.close()
 
 
-def test_a_flagged_episode_is_not_wanted_and_one_the_source_lacks_is(conn, series):
+def test_an_episode_the_source_lacks_is_wanted(conn, series):
     first, second, third = _ids(store.list_episodes(conn, series))
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (first,))
     conn.execute("UPDATE engine_episodes SET gone_from_source_at = ? WHERE id = ?", (NOW, second))
-    assert _ids(wanted.wanted_episodes(conn, _always)) == [second, third]
+    assert _ids(wanted.wanted_episodes(conn, _always)) == [first, second, third]
 
 
 def test_evicting_a_missing_title_raises_lookup_error(conn):

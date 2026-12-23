@@ -34,7 +34,6 @@ const VERDICTS = {
   refused: read('stop', [refused], { indexers: [indexer(1, 'indexer_key')] }),
   used_up: read('stop', [spent], { indexers: [indexer(1, 'indexer_used_up')] }),
   setting_up: read('setup', [unconnected], { nzbget: null, indexers: [] }),
-  rehearsing: read('trial', [down], { mode: 'shadow' }),
   all_off: read('stop', [dark], { indexers: [indexer(1, 'off', { enabled: false })] }),
 };
 

@@ -41,8 +41,8 @@ A download held for nothing but want of room is imported again once its folder h
 the client no longer lists by then is imported from its folder, or failed once that is deleted,
 and one the client has in its queue again, or has failed since, is followed there. The job of a
 title evicted meanwhile, a send that landed after the eviction among them, is removed with its folder and its grab cancelled, and
-so is the job of an import an eviction stopped. A held download somebody drops loses its folder,
-unless the client forgot it and something in the folder has changed since.
+so is the job of an import an eviction stopped. A download somebody stops loses its folder, also
+once the client has forgotten it.
 
 After a restart (engine.restart), a grab an earlier process left in ``sending`` is adopted
 when the client has its job, and handled as above when the client keeps lacking it, except
@@ -201,6 +201,9 @@ _UNPACK_FULL = "disk full"
 _MAY_BE_FULL = frozenset({_UNPACK_FULL, "move FAILURE", "unpack FAILURE"})
 # How the reasons start of the downloads _retry_no_room sees to.
 _FOR_ROOM = (_NO_ROOM[:-1], NOT_FINISHED, _UNPACK_FULL, FINISH_AWAY)
+
+# What it says of one it was stopped at as it repaired or unpacked, as of one it failed at.
+_CUT_OFF = frozenset({"par FAILURE", "unpack FAILURE"})
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
@@ -583,7 +586,7 @@ class Watcher:
         if how == "cancelled":
             since = parse_iso_utc(at)
             over = since is None or now - since.timestamp() >= SENDING_GRACE
-            if not over or not self._remove_dropped(conn, tracking, since):
+            if not over or not self._remove_dropped(conn, tracking):
                 return
         self._settled.add(tracking)
         self._told.pop(tracking, None)
@@ -622,15 +625,14 @@ class Watcher:
                 self._settled.add(tracking)
         return back
 
-    def _remove_dropped(self, conn: sqlite3.Connection, tracking: str, at: datetime | None) -> bool:
-        """Remove the folder of a held download a person dropped that the client lists no more:
-        with no job to remove it by, nothing else would. Told by its name alone, it is taken
-        for the dropped one only while nothing in it has changed since the drop, *at*. False
-        to try again."""
+    def _remove_dropped(self, conn: sqlite3.Connection, tracking: str) -> bool:
+        """Remove the folder of a download that was stopped and that the client lists no more: with
+        no job to remove it by, nothing else would. NZBGet leaves one itself where its job is
+        deleted while it unpacks. False to try again."""
         grab = conn.execute(
             "SELECT id, tracking_id, kind, release_title FROM engine_grabs AS g"
-            # Held once, and dropped here: not one whose job was deleted in the client.
-            " WHERE tracking_id = ? AND our_fault = 1 AND COALESCE(last_error, '') != ?"
+            # Not one whose job was deleted in the client.
+            " WHERE tracking_id = ? AND COALESCE(last_error, '') != ?"
             # The folder of a name another download has may hold what that one still brings.
             " AND NOT EXISTS (SELECT 1 FROM engine_grabs AS o WHERE o.id != g.id"
             " AND o.release_title = g.release_title COLLATE NOCASE"
@@ -641,26 +643,14 @@ class Watcher:
             return True
         try:
             job = self._on_disk(grab)
-            if job is None and any(
-                self._is_away(_disk_of(place)) for _, place in self._places(grab)
-            ):
-                return False
+            if job is None:
+                return not any(self._is_away(_disk_of(place)) for _, place in self._places(grab))
         except DownloadClientError as exc:
             logger.warning("download categories not read: %s", exc)
             return False
-        folder = None if job is None else self._local(job)
-        if job is None or folder is None or at is None:
-            return True
-        try:
-            changed = self._ask("changed", folder, _last_change, afresh=True)
-        except TimeoutError:
-            return False
-        if changed is None or changed > at.timestamp():
-            logger.info("%s was left alone: it changed since its download was dropped", folder)
-        else:
-            self._remove(job, "a dropped download")
-            return _disk_of(folder) not in self._silent
-        return True
+        self._remove(job, "a dropped download")
+        folder = self._local(job)
+        return folder is None or _disk_of(folder) not in self._silent
 
     # --- reading the client ---------------------------------------------------
 
@@ -1015,6 +1005,8 @@ class Watcher:
         if job.status is JobStatus.FAILED:
             if grab["tracking_id"] in self._pending:
                 return str(grab["state"])
+            if job.message in _CUT_OFF and self._finishes_what_it_was_stopped_at(grab, job):
+                return self._move(conn, grab, "downloading", client_job_id=job.client_id)
             if grab["state"] == "completed":
                 self._move(conn, grab, "importing")  # only from there may it fail
             if self._fail(conn, grab, job):
@@ -1038,6 +1030,23 @@ class Watcher:
         if after in ("completed", "importing") and self._may_import(grab["tracking_id"]):
             return self._import(conn, grab, job, after)
         return after
+
+    def _finishes_what_it_was_stopped_at(self, grab: sqlite3.Row, job: DownloadJob) -> bool:
+        """Whether the client is told to finish *job* again, which it is once: it was stopped as it
+        repaired or unpacked it, and says no more of that than that it failed."""
+        client = self._client_for()
+        if client is None or not job.ended_at or grab["id"] in self._finished_again:
+            return False
+        try:
+            if job.ended_at > client.started_at():
+                return False
+            client.finish_again(job)
+        except DownloadClientError as exc:
+            logger.warning("%s was not finished again: %s", job.name, exc)
+            return False
+        self._finished_again[grab["id"]] = self._clock()
+        logger.info("%s is finished again: NZBGet was stopped at it", job.name)
+        return True
 
     def _files_seen(self, job: DownloadJob) -> bool:
         """Whether the finished *job* is where its files decide: false for one the client could not
@@ -1100,7 +1109,12 @@ class Watcher:
             return failures.set_aside(conn, grab["id"], news_server.SET_ASIDE, now=now)
         reason = job.message or "the download failed"
         failed = failures.release_failed(
-            conn, grab["id"], reason, now=now, next_release=self._next_release
+            conn,
+            grab["id"],
+            reason,
+            now=now,
+            next_release=self._next_release,
+            dead=failures.articles_missing(job),
         )
         return failed is not None
 
@@ -1338,12 +1352,13 @@ class Watcher:
             return
         if self._move(conn, grab, "importing") != "importing":
             return
+        dead = job is not None and failures.articles_missing(job)
         job = job or self._seen_on_disk(grab, self._categories_listed())
         ended, following = grab["id"], self._next_release
         if skipped:
             failures.skipped(conn, ended, now=now, next_release=following)
         elif blamed:
-            failures.release_failed(conn, ended, reason, now=now, next_release=following)
+            failures.release_failed(conn, ended, reason, now=now, next_release=following, dead=dead)
         else:
             failures.blameless(conn, ended, reason, now=now, next_release=following)
         if job is not None:
@@ -2247,20 +2262,3 @@ def _past(
 
 def _by_tracking(jobs: list[DownloadJob]) -> dict[str, DownloadJob]:
     return {j.tracking_id: j for j in jobs if j.tracking_id is not None}
-
-
-def _last_change(folder: str) -> float | None:
-    """When anything in *folder* was last written, moved or renamed (a time stamp), which
-    nobody can set back; None when that cannot be told."""
-
-    def fail(error: OSError) -> None:
-        raise error
-
-    try:
-        latest = os.lstat(folder).st_ctime
-        for at, below, files in os.walk(folder, onerror=fail):
-            for name in (*below, *files):
-                latest = max(latest, os.lstat(os.path.join(at, name)).st_ctime)
-    except OSError:
-        return None
-    return latest

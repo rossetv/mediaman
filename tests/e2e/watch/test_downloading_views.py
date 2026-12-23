@@ -111,7 +111,6 @@ def test_each_view_fits_the_screen_and_its_controls_can_be_hit(
         ("long", "indexer-1"),
         ("expiring", "indexer-1"),
         ("usual", "indexer-new"),
-        ("second", "nzbget"),
         ("login", "nzbget"),
         ("first", "nzbget"),
         ("renames", "nzbget"),

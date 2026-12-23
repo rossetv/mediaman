@@ -29,7 +29,7 @@ from mediaman.shared.settings_reader import get_setting
 Data = Mapping[str, Any]
 
 _KIND_OF_APP: dict[str, q.Kind] = {"sonarr": "tv", "radarr": "movie"}
-_APP_NAME = {"sonarr": "Sonarr", "radarr": "Radarr"}
+_APP_NAME = {"sonarr": "series app", "radarr": "films app"}
 _TITLE_WORD = {"tv": "TV", "movie": "movies"}
 # The arrs name a remux "Bluray-1080p Remux" in Sonarr and "Remux-1080p" in Radarr.
 _QUALITY_ALIASES = {"Bluray-1080p Remux": "Remux-1080p", "Bluray-2160p Remux": "Remux-2160p"}
@@ -72,7 +72,8 @@ def _adopt_roots(conn: sqlite3.Connection, data: Data, report: Report, now: str)
             path = folder.get("path")
             if not isinstance(path, str) or not path.startswith("/"):
                 report.unresolved(
-                    "root folders", f"{_APP_NAME[app]} root folder {path!r} is not an absolute path"
+                    "root folders",
+                    f"The {_APP_NAME[app]}’s root folder {path!r} is not an absolute path",
                 )
                 continue
             clean = _clean_path(path)
@@ -155,7 +156,7 @@ def _language(profile: dict[str, Any]) -> tuple[str | None, bool, list[str]]:
 def _translate(app: str, profile: dict[str, Any], report: Report) -> dict[str, Any] | None:
     """The engine's fields for an arr profile, or None when it allows nothing the engine takes."""
     kind = _KIND_OF_APP[app]
-    label = f"{_APP_NAME[app]} profile {profile.get('name')!r}"
+    label = f"The {_APP_NAME[app]}’s profile {profile.get('name')!r}"
     entries = _entries(profile)
     # (tier, place in the arr's own order, quality) of every allowed quality on the ladder
     allowed: list[tuple[int, int, q.Quality]] = []
@@ -369,7 +370,7 @@ def _link_library(
             return
         report.unresolved(
             "library settings",
-            f"{label} has no title that {_APP_NAME[app]} also has, so it was not linked",
+            f"{label} has no title that the {_APP_NAME[app]} also has, so it was not linked",
         )
         return
     kind: str = _KIND_OF_APP[app] if chosen is None else chosen["kind"]
@@ -502,7 +503,7 @@ def adopt_blocklist(conn: sqlite3.Connection, data: Data, report: Report, now: s
                 if not release or title_id is None:
                     report.unresolved(
                         "blocklist",
-                        f"{_APP_NAME[app]} blocklist entry {release or '(no name)'!r}"
+                        f"The {_APP_NAME[app]}’s blocklist entry {release or '(no name)'!r}"
                         " is for a title the engine does not have",
                     )
                     continue

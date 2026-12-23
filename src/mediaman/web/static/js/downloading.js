@@ -18,7 +18,7 @@
  *
  *   label[state]   what every page calls a download in that state.
  *
- * lost: mediaman itself has stopped answering, and the rest is as it last was;
+ * lost: mediaman itself has stopped answering (core/reach.js), or answers wrongly, and the rest is as it last was;
  * signedOut: because nobody is signed in any more.
  */
 (function () {
@@ -32,8 +32,6 @@
   var EAGER_MS = 60000; // after now(): what was asked for takes a while to be queued
   var FAIL_MS = 10000;
   var FAIL_MAX_MS = 60000;
-  var HUNG_MS = 60000;
-  var LOST_AFTER = 2; // failures in a row
 
   var readers = [];
   var state = null;
@@ -136,33 +134,23 @@
       return;
     }
     failures += 1;
-    if (failures === LOST_AFTER) lose();
+    if (failures > 1) lose(); // it answers, but not this
     wait(Math.min(FAIL_MS * Math.pow(2, failures - 1), FAIL_MAX_MS));
-  }
-
-  /* Not MM.api: its 401 leads to the login page, which nobody here asked for. */
-  function get(signal) {
-    return fetch(URL, { credentials: 'same-origin', signal: signal }).then(function (resp) {
-      if (!resp.ok) throw Object.assign(new Error('http'), { status: resp.status });
-      return resp.json();
-    });
   }
 
   function ask() {
     timer = null;
     if (inFlight || ended) return;
     var request = inFlight = new AbortController();
-    var late = false;
     var asked = Date.now();
-    var hung = setTimeout(function () { late = true; request.abort(); }, HUNG_MS);
     function over() {
-      clearTimeout(hung);
       inFlight = null;
       var soon = again;
       again = false;
       return soon;
     }
-    get(request.signal).then(function (data) {
+    // Signed out, nobody here asked to go to the sign-in page.
+    MM.api.get(URL, { stay: true, hold: true, signal: request.signal }).then(function (data) {
       var soon = over();
       if (!take(data, asked)) { failed(null); return; }
       failures = 0;
@@ -170,7 +158,7 @@
       wait(soon ? SOON_MS : busy() ? BUSY_MS : idle());
     }, function (err) {
       var soon = over();
-      if (!request.signal.aborted || late) failed(err);
+      if (!request.signal.aborted) failed(err);
       else if (soon) wait(0); // given up by a tab that was hidden, and is shown again
     });
   }
@@ -194,6 +182,13 @@
       ended = false; // signed in again elsewhere, maybe
       if (inFlight) again = true;
       else wait(0);
+    });
+    MM.reach.watch(function () {
+      if (MM.reach.lost()) lose();
+      else if (state && state.lost && !ended) {
+        state = Object.assign({}, state, { lost: false });
+        tell();
+      }
     });
     ['mm:title-changed', 'mediaman:poll:now'].forEach(function (name) {
       document.addEventListener(name, now);

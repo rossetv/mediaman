@@ -315,6 +315,7 @@ def finish_setup(
                 "detail": {"keys": ["setup_finished"], "via": "setup"},
             },
         )
+        setup_import.look_again_if_no_import_can_follow(conn)
     return respond_ok({"job": job})
 
 

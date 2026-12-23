@@ -18,6 +18,7 @@ class Clocked extends Date {
 const ctx = vm.createContext({ window: {}, Date: Clocked });
 const SOURCE = fs.readFileSync(path.join(JS, 'downloads/say.js'), 'utf8');
 vm.runInContext('delete Object.assign; delete Date.prototype.toLocaleDateString; delete Date.prototype.toLocaleTimeString;', ctx);
+require('./fake_reach')(ctx);
 vm.runInContext(SOURCE, ctx);
 const D = ctx.window.MM.downloads;
 

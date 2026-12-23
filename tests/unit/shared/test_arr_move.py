@@ -1,22 +1,16 @@
-"""An install still on Sonarr or Radarr deletes nothing until its library was brought in."""
+"""Whether an app was moved in, and the hold on deletes while an import is applied."""
 
 from __future__ import annotations
 
 import pytest
 
 from mediaman.domain.media_actions.deletion import DeleteRefused, delete_preview
-from mediaman.shared.arr_move import ARR_SETTING_KEYS, library_still_in_arr
+from mediaman.shared.arr_move import (
+    _moved_in,
+    applying_an_import,
+    library_still_in_arr,
+)
 from mediaman.shared.audit import security_event
-from tests.helpers.factories import insert_settings
-
-
-def _saved(conn):
-    insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
-
-
-def _saved_both(conn):
-    _saved(conn)
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
 
 
 def _rows(conn, *apps):
@@ -49,56 +43,69 @@ def _cut_off(conn):
     _line(conn, event="migrate.arr_started", apps=["sonarr", "radarr"])
 
 
-def _gave_up(conn):
-    security_event(conn, event="settings.write", detail={"removed": list(ARR_SETTING_KEYS)})
+def _both_rows(conn):
+    _rows(conn, "sonarr", "radarr")
+
+
+def _whole(conn):
+    _shows(conn)
+    _films(conn)
+    _both_rows(conn)
+
+
+def _failed(conn):
+    _line(conn, failed=True)
+
+
+_BOTH = ["sonarr", "radarr"]
 
 
 @pytest.mark.parametrize(
-    ("steps", "waiting"),
+    ("steps", "moved"),
     [
-        # An import begun with the addresses typed, not saved: until it finishes or is given up.
-        ([_cut_off], True),
-        ([_cut_off, lambda c: _rows(c, "sonarr", "radarr"), lambda c: _line(c, failed=True)], True),
-        ([_cut_off, lambda c: _line(c, apps=["sonarr"])], True),
-        ([_cut_off, lambda c: _line(c, apps=["sonarr", "radarr"])], False),
-        ([_cut_off, _gave_up], False),
-        ([_gave_up, _cut_off], True),
-        (
-            [_cut_off, lambda c: security_event(c, event="settings.write", detail={"keys": []})],
-            True,
-        ),
-        # Nothing saved, and saved with nothing brought in.
-        ([], False),
-        ([_saved], True),
-        # Each app saved needs its own titles brought in.
-        ([_saved_both, _shows, lambda c: _rows(c, "sonarr")], True),
-        ([_saved_both, _shows, _films, lambda c: _rows(c, "sonarr", "radarr")], False),
-        ([_saved_both, lambda c: _line(c, **_SHOWS, **_FILMS)], False),
+        ([], []),
+        # Each app needs its own titles brought in.
+        ([_shows, lambda c: _rows(c, "sonarr")], ["sonarr"]),
+        ([_whole], _BOTH),
+        ([lambda c: _line(c, **_SHOWS, **_FILMS)], _BOTH),
         # An import that lists the apps it read counts one that held nothing.
-        ([_saved_both, lambda c: _line(c, apps=["sonarr", "radarr"])], False),
+        ([lambda c: _line(c, apps=_BOTH)], _BOTH),
+        ([_cut_off, lambda c: _line(c, apps=["sonarr"])], ["sonarr"]),
         # An older import whose audit line was lost.
-        ([_saved_both, lambda c: _rows(c, "sonarr", "radarr")], False),
-        ([_saved_both, lambda c: _rows(c, "sonarr")], True),
+        ([_both_rows], _BOTH),
         # One cut off, or one that failed part-way, is no move.
-        ([_saved_both, _cut_off, lambda c: _rows(c, "sonarr", "radarr")], True),
-        ([_saved, lambda c: _rows(c, "sonarr"), lambda c: _line(c, failed=True, **_SHOWS)], True),
+        ([_cut_off, _both_rows], []),
+        ([_cut_off, _both_rows, _failed], []),
+        ([lambda c: _rows(c, "sonarr"), lambda c: _line(c, failed=True, **_SHOWS)], []),
         # A later try that stops takes nothing back.
-        ([_saved_both, _shows, _films, _cut_off], False),
-        ([_saved_both, _shows, _films, lambda c: _line(c, failed=True)], False),
+        ([_whole, _cut_off], _BOTH),
+        ([_whole, _failed], _BOTH),
     ],
 )
-def test_the_library_is_waiting_while_an_app_still_saved_was_not_brought_in(conn, steps, waiting):
+def test_an_app_is_moved_in_only_once_an_import_of_it_has_finished(conn, steps, moved):
     for step in steps:
         step(conn)
 
-    assert library_still_in_arr(conn) is waiting
+    assert [app for app in _BOTH if _moved_in(conn, app)] == moved
 
 
-def test_a_delete_by_hand_is_refused_and_says_to_bring_the_library_in(conn):
-    _saved(conn)
+def _delete(conn):
+    return delete_preview(conn, ["m1"], [], user="amy", role="admin", reauthed=True, secret_key="k")
 
-    with pytest.raises(DeleteRefused) as refused:
-        delete_preview(conn, ["m1"], [], user="amy", role="admin", reauthed=True, secret_key="k")
+
+def test_a_delete_by_hand_waits_only_while_an_import_is_being_applied(conn):
+    with applying_an_import(), pytest.raises(DeleteRefused) as refused:
+        _delete(conn)
 
     assert refused.value.error == "library_not_moved_in"
-    assert "Settings" in str(refused.value.message)
+    assert "being brought in" in str(refused.value.message)
+    assert not library_still_in_arr(conn)
+
+
+def test_of_two_imports_the_first_to_end_leaves_the_hold(conn):
+    with applying_an_import():
+        with pytest.raises(RuntimeError), applying_an_import():
+            raise RuntimeError
+        held = library_still_in_arr(conn)
+
+    assert held and not library_still_in_arr(conn)

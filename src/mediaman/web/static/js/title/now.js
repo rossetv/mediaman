@@ -48,8 +48,9 @@
     var presses = 0;
     var pressedAt = -MINUTE_MS;
     var starts = 0;
-    var failingSince = 0;
+    var readAt = Date.now();
     var stopped = false;
+    var waiting = null; // aborts the read under way
 
     /* How long until the next read, or null for none. */
     function pace() {
@@ -86,20 +87,18 @@
       clearTimeout(timer);
       if (stopped || presses) return;
       var mine = ++turn;
-      window.MM.api.get(url).then(function (next) {
+      // A read held while mediaman is away would otherwise be joined by one more at each look.
+      if (waiting) waiting.abort();
+      waiting = new AbortController();
+      window.MM.api.get(url, { hold: true, signal: waiting.signal }).then(function (next) {
         if (mine !== turn || stopped) return;
-        failingSince = 0;
+        readAt = Date.now();
         take(next);
         wait(pace());
       }, function (err) {
         if (mine !== turn || stopped) return;
         // The title is gone, or not this person's to ask about.
         if (err.status >= 400 && err.status < 500 && err.status !== 429) return;
-        if (!failingSince) failingSince = Date.now();
-        if (!now.lost && Date.now() - failingSince >= MINUTE_MS) {
-          now.lost = true;
-          changed(now);
-        }
         wait(err.status === 429 ? WAITING_MS : MOVING_MS);
       });
     }
@@ -109,6 +108,12 @@
       else read();
     }
 
+    // *now*.lost and .readAt: mediaman does not answer, and this is from then.
+    var unwatch = window.MM.reach.watch(function () {
+      now.lost = window.MM.reach.lost();
+      now.readAt = readAt;
+      changed(now);
+    });
     document.addEventListener('visibilitychange', shown);
     wait(pace());
 
@@ -135,7 +140,9 @@
       },
       stop: function () {
         stopped = true;
+        if (waiting) waiting.abort();
         clearTimeout(timer);
+        unwatch();
         document.removeEventListener('visibilitychange', shown);
       }
     };

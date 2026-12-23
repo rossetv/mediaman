@@ -58,9 +58,6 @@ function page({ attrs = { 'data-choice': '', 'data-default': '2' }, api = {}, fe
       else if (decode) { [this.naturalWidth, this.naturalHeight] = decode; this.onload(); } else this.onerror();
     }
   }
-  class APIError extends Error {
-    constructor(error, message, status, issues, data) { super(message); Object.assign(this, { error, status, data: data || {} }); }
-  }
   let redirects = 0;
   const ctx = {
     document: doc, fetch, Image: Img, Math, Object, Number, Promise, JSON,
@@ -71,14 +68,19 @@ function page({ attrs = { 'data-choice': '', 'data-default': '2' }, api = {}, fe
     getComputedStyle: () => ({ getPropertyValue: (n) => (n === '--dur-slow' ? ' .25s' : ' ease-out') }),
   };
   ctx.window = ctx;
+  ctx.location = { pathname: '/account', search: '', hash: '', get href() { return 'http://mediaman.test/account'; }, set href(_to) { redirects += 1; } };
+  // A photo here is only its type.
+  ctx.Blob = class { static [Symbol.hasInstance](b) { return !!b && !!b.type; } };
   ctx.performance = ctx.performance || performance;
   // The shell's pane, as watch/you.js gives it, at the view it shows; null while it is closed.
   const you = { at: null, went: [], shown: (group) => group === 'profile' && you.at !== null, go: (to) => { you.went.push(to); you.at = to; } };
   const tell = (type) => (doc.listeners[type] || []).forEach((fn) => fn({ detail: { group: 'profile', view: you.at } }));
-  ctx.MM = { you, api: { APIError, messageOf: (e, d) => (e.error === 'network_error' ? e.message : e.data && e.data.message) || d,
-    get: () => { redirects += 1; return new Promise(() => {}); }, ...api } };
+  ctx.MM = { you };
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
+  run('core/api.js');
+  Object.assign(ctx.MM.api, api);
   ['core/dom.js', 'profile-picture.js'].forEach(run);
   const fire = (id, type, e) => ($(id).listeners[type] || []).forEach((fn) => fn({ preventDefault() {}, target: $(id), stopImmediatePropagation() {}, ...e }));
   const radios = $('pic-pick').querySelectorAll('input');
@@ -106,7 +108,7 @@ function page({ attrs = { 'data-choice': '', 'data-default': '2' }, api = {}, fe
 }
 
 const JPEG = { type: 'image/jpeg', size: 5000, name: 'me.jpg' };
-const answer = (status, body) => () => Promise.resolve({ ok: status < 400, status, json: () => (body ? Promise.resolve(body) : Promise.reject(new Error('html'))) });
+const answer = (status, body) => () => Promise.resolve({ ok: status < 400, status, json: () => (body ? Promise.resolve(body) : Promise.reject(new SyntaxError('html'))) });
 
 const scenarios = {
   async pick() {

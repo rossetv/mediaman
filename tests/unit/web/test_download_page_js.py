@@ -89,6 +89,7 @@ def _run(scenario: str, *args: str, **item: object) -> dict:
     return json.loads(result.stdout)
 
 
+_NOT_STARTED = "Couldn’t start the download."
 _LIMITED = "That’s a lot at once. Wait a minute, then try again."
 
 
@@ -165,11 +166,12 @@ def test_a_title_already_there_is_said_under_the_button_and_is_no_failure(
 @pytest.mark.parametrize(
     ("answer", "why"),
     [
-        ("unanswered", "Could not reach mediaman."),
-        ("The download service didn’t take it", "Try again in a moment."),
-        (DOWNLOADS_OFF, "Try again in a moment."),
-        (STARTING, "Try again in a moment."),
-        (_LIMITED, "Try again in a moment."),
+        # Not that it did not start: nobody knows.
+        ("unanswered", "Stop trailer Could not reach mediaman."),
+        ("The download service didn’t take it", f"{_NOT_STARTED} Try again in a moment."),
+        (DOWNLOADS_OFF, f"{_NOT_STARTED} Try again in a moment."),
+        (STARTING, f"{_NOT_STARTED} Try again in a moment."),
+        (_LIMITED, f"{_NOT_STARTED} Try again in a moment."),
     ],
 )
 def test_a_failure_worth_retrying_keeps_a_button_and_the_focus(
@@ -177,7 +179,7 @@ def test_a_failure_worth_retrying_keeps_a_button_and_the_focus(
 ) -> None:
     seen = answers[answer]
 
-    assert f"Couldn’t start the download. {why}" in seen["words"] and seen["alert"]
+    assert why in seen["words"] and seen["alert"]
     assert seen["buttons"][0] == "Try again" and seen["busy"] is None
     assert seen["focus"] == "Try again"
 
@@ -430,11 +432,12 @@ def reconnecting() -> dict:
     return _run("reconnecting", download_state="queued", media_type="tv")
 
 
-def test_failed_polls_in_a_row_say_so_and_a_good_one_clears_it(reconnecting: dict) -> None:
-    assert "Can’t reach" not in reconnecting["twice"]["line"]
+def test_mediaman_out_of_reach_is_said_while_it_is_and_an_error_of_its_own_is_not_that(
+    reconnecting: dict,
+) -> None:
+    assert "Can’t reach" not in reconnecting["failed"]["line"]
     assert (
-        "Can’t reach mediaman" in reconnecting["thrice"]["line"]
-        and reconnecting["thrice"]["polling"]
+        "Can’t reach mediaman" in reconnecting["lost"]["line"] and reconnecting["lost"]["polling"]
     )
     assert "Can’t reach" not in reconnecting["back"]["line"]
     assert "You can close this page" in reconnecting["back"]["line"]
@@ -544,12 +547,6 @@ def test_closing_the_trailer_twice_at_once_never_leaves_the_page(way: str, twice
 
 def test_enter_held_on_close_does_not_go_on_to_the_trailer_button(twice: dict) -> None:
     assert twice["enter"] == {"held": True, "typed": False}
-
-
-def test_an_answer_of_unknown_does_not_clear_reconnecting() -> None:
-    seen = _run("reconnectingThenUnknown", download_state="queued", media_type="tv")
-
-    assert "Can’t reach mediaman" in seen["line"]
 
 
 def test_a_download_somebody_stopped_is_said_so_and_followed_no_more() -> None:

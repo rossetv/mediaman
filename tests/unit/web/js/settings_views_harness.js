@@ -84,6 +84,7 @@ async function page(answers = {}, { sections = false } = {}) {
   ctx.window = ctx;
   ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
   load('core/api.js');
   load('core/dom.js');
