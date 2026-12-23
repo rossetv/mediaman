@@ -149,6 +149,21 @@ def test_a_media_folder_read_before_a_restart_still_gets_the_whole_card(
     assert "chip-dot--loading" in card and "Whole media folder" in card
 
 
+@pytest.mark.parametrize(("eviction", "would_be"), [("on", False), ("off", True), ("trial", True)])
+def test_the_storage_key_holds_the_room_of_the_word_it_will_show(admin, conn, eviction, would_be):
+    folders = json.dumps({"1": {"path": "/media/films"}})
+    insert_settings(
+        conn,
+        plex_libraries=json.dumps(["1"]),
+        disk_thresholds=folders,
+        eviction_mode=eviction,
+    )
+
+    card = _storage_card(admin.get("/settings?pane=1").text)
+
+    assert ("Would be reclaimable" in card) is would_be
+
+
 def test_library_folders_or_a_media_folder_once_read_get_the_whole_card(admin, monkeypatch, conn):
     read = {dashboard_data._get_media_path(): (0.0, {"total_bytes": 1})}
     monkeypatch.setattr(dashboard_data, "_disk_usage_cache", read)
