@@ -111,7 +111,7 @@ const scenarios = {
     return {
       sub: D.say(film).sub, facts: D.facts(film), viewers: D.say(theirs).sub,
       unwritable: D.say({ ...film, asks: { ...film.asks, unwritable: true } }).sub,
-      notes: D.notes('', ['library_empty'], true, NOW).map((n) => n.line),
+      viewersUnwritable: D.say({ ...theirs, asks: { ...theirs.asks, unwritable: true } }).sub,
     };
   },
   // One whose title plays, so that Play stands where the list says its state.
