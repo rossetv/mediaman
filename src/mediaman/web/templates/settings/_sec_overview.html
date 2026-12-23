@@ -4,30 +4,6 @@
 
 {% call c.setg_block("setg-overview", "Overview", "Jump to any section to make changes") %}
 
-  {# Not all of Sonarr or Radarr brought in, their settings saved or not, says why nothing is
-     deleted; a swap still waiting on them why no copy can be had; else the quiet choice below the
-     extras removes their saved settings. #}
-  {% if move_in_path or arr_held %}
-  <section class="setup-card" data-arr-card="{{ 'move' if move_in_path else '' }}" aria-labelledby="arr-card-title">
-    <div class="setup-card-hd">
-      <div>
-        {% if move_in_path %}
-        <h3 id="arr-card-title">Nothing is deleted yet</h3>
-        <p class="setup-card-count">Not everything Sonarr or Radarr holds has been brought into mediaman, so deleting and eviction are off: what was deleted could be downloaded again. Bring the rest in or, if you no longer use them, {% if arr_saved %}remove their saved addresses and keys{% else %}give up the move{% endif %}, which turns deleting back on. Then stop both, or they download the files again.</p>
-        {% else %}
-        <h3 id="arr-card-title" data-arr-held>Another copy can’t be asked for</h3>
-        <p class="setup-card-count">A swap started through Sonarr or Radarr never finished. Let the previous version of mediaman finish it or, if you no longer use them, remove their saved addresses and keys: mediaman then tries the swap again, or ends it where it can’t match the title in its library, and puts back an old file it holds unless a newer copy is there.</p>
-        {% endif %}
-      </div>
-      <p class="setup-card-acts">
-        {% if move_in_path %}<a class="btn btn--primary btn--sm" href="{{ move_in_path }}">Bring the library in</a>{% endif %}
-        <button type="button" class="btn btn--ghost btn--sm" data-arr-forget>{{ 'Remove their settings' if arr_saved else 'Give up the move' }}</button>
-      </p>
-      <p class="setup-card-count" data-arr-msg role="alert" hidden></p>
-    </div>
-  </section>
-  {% endif %}
-
   {% if plex_trouble %}
   <section class="setup-card" aria-labelledby="plex-card-title">
     <div class="setup-card-hd">
@@ -62,7 +38,7 @@
   {% endif %}
 
   {# What is left to connect, what is connected and what can wait (js/setup/overview.js). #}
-  <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}></div>
+  <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}{% if downloads_well %} data-downloads-well{% endif %}></div>
 
   {% set s = settings or {} %}
   {# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}
@@ -115,19 +91,20 @@
     </div>
   </div>
 
-  {# What mediaman does more with: a tile for each such service, painted by JS as it answers its
-     check, then a quiet row for each thing until it is set up. #}
-  <div class="ov-services" id="ov-status">
+  {# What mediaman does more with: a tile for each such service, painted by JS with how it last
+     answered, sent here, and again as it is tested; then a quiet row for each thing until it is
+     set up. #}
+  <div class="ov-services" id="ov-status" data-answers='{{ (service_answers or {})|tojson }}'>
     <div class="ov-services-hd">
       <h3 id="ov-extras-h">Extras</h3>
     </div>
     <ul class="ov-services-grid">
-      {% for id, name in [('omdb', 'OMDb'), ('ai', 'AI'), ('docker', 'Docker')] %}
+      {% for id, name in [('omdb', 'OMDb'), ('ai', 'AI')] %}
       <li data-ov-service="{{ id }}">
         <a class="ov-svc" href="#intg-{{ id }}">
           {{ c.logo_tile(id) }}
           <span class="nm">{{ name }}</span>
-          <span class="ov-svc-word" data-ov-word hidden></span>
+          <span class="ov-svc-word" data-ov-word>&nbsp;</span>
           <span class="conn-dot"></span>
         </a>
       </li>
@@ -150,20 +127,6 @@
       </li>
       {% endfor %}
     </ul>
-  </section>
-  {% endif %}
-
-  {% if arr_saved and not move_in_path and not arr_held %}
-  <section class="ov-extras" data-arr-card aria-labelledby="arr-card-title">
-    <h3 id="arr-card-title">Sonarr and Radarr</h3>
-    <ul class="ov-extras-list" role="list">
-      <li>
-        <span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-plug") }}</span>
-        <span class="ov-extras-text"><b>No longer used</b><small>Your library is in mediaman, and their addresses and keys are still saved.</small></span>
-        <button type="button" class="btn-test" data-arr-forget>Remove their settings</button>
-      </li>
-    </ul>
-    <p class="setup-card-count" data-arr-msg role="alert" hidden></p>
   </section>
   {% endif %}
 

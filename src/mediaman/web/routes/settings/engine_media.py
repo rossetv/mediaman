@@ -1,5 +1,5 @@
 """Admin JSON routes for the engine's media settings: deleting quality rules, the Plex
-libraries, root folders, remote path mappings and the numbering conflicts.
+libraries, root folders and remote path mappings.
 
 Every route is absent (404) while the engine gate is off. A change is checked before it is
 stored, and a refusal says in plain words what is in the way.
@@ -7,8 +7,11 @@ stored, and a refusal says in plain words what is in the way.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import stat
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import requests as _requests
@@ -253,17 +256,49 @@ def add_mapping(
     if any(ord(c) < 32 for c in body.remote_prefix + body.local_prefix):
         return respond_err("invalid_mapping", message="A path cannot hold control characters.")
     from mediaman.domain.engine import quality_files
+    from mediaman.domain.engine.importing.cleanup import INCOMING
+    from mediaman.domain.engine.library import presence
 
+    missing: list[Path] = []
     here = quality_files.is_folder(conn, body.local_prefix)
+    note = None
+    if here is False:
+        # NZBGet's category folder is not there before the first download, so make it.
+        typed = Path(body.local_prefix)
+        above = next((p for p in typed.parents if quality_files.is_folder(conn, str(p))), None)
+        parts = typed.parts
+        if above and ".." not in parts and INCOMING in parts[: len(above.parts) + 1]:
+            media = Path(*parts[: parts.index(INCOMING)])
+            missing = [p for p in (typed, *typed.parents) if p.is_relative_to(above)][-2::-1]
+            # A file or a dangling link in the way is not a folder to be made, nothing is made
+            # through a link out of the media folder, nor on what a disk that is away left.
+            with contextlib.suppress(OSError):
+                here = (
+                    not os.path.lexists(missing[0])
+                    and Path(os.path.realpath(above)).is_relative_to(os.path.realpath(media))
+                    and not presence.is_away(conn, str(media), presence.look(str(media)))
+                )
     if here is None:
         return respond_err("disk_silent", message=quality_files.SILENT_DISK)
     if not here:
         return respond_err("not_a_folder", message="mediaman can’t find that folder.")
+    try:
+        for folder in missing:
+            folder.mkdir(exist_ok=True)
+            parent = folder.parent.stat()
+            with contextlib.suppress(OSError):
+                os.chown(folder, -1, parent.st_gid)
+            # After the group: a change of group drops the setgid bit. NZBGet often runs as
+            # another user, and mediaman keeps its own access.
+            with contextlib.suppress(OSError):
+                folder.chmod(stat.S_IMODE(parent.st_mode) | stat.S_IRWXU)
+    except OSError:
+        note = "mediaman can’t make this folder itself; the first download makes the rest."
     mapping_id = config_store.add_path_mapping(
         conn, body.client_id, body.remote_prefix, body.local_prefix
     )
     mapping = next(m for m in config_store.list_path_mappings(conn) if m["id"] == mapping_id)
-    return respond_ok({"mapping": mapping}, status=201)
+    return respond_ok({"mapping": mapping, **({"note": note} if note else {})}, status=201)
 
 
 @router.delete("/path-mappings/{mapping_id}")
@@ -283,46 +318,3 @@ def remove_mapping(
         return respond_err("not_found", status=404, message="No such mapping.")
     config_store.remove_path_mapping(conn, mapping_id)
     return respond_ok()
-
-
-# === Numbering review ===
-
-
-@router.get("/numbering-review")
-def list_numbering_review() -> JSONResponse:
-    """The episodes whose number is in doubt, and the files that are another title's, or may be."""
-    from mediaman.domain.engine.library import store
-
-    conn = get_db()
-    # The episode that holds each number in doubt besides the one asked about.
-    holders: dict[int, str] = dict(
-        conn.execute(
-            "SELECT k.id, o.title FROM engine_episodes k JOIN engine_episodes o"
-            " ON o.series_id = k.series_id AND o.season_number = k.season_number"
-            " AND o.episode_number = k.episode_number AND o.id != k.id"
-            " AND (o.gone_from_source_at IS NULL OR o.file_id IS NOT NULL)"
-            " WHERE k.numbering_review = 1 AND o.title IS NOT NULL"
-        ).fetchall()
-    )
-    titles: dict[int, str] = {}
-    items = []
-    for row in store.episodes_for_review(conn):
-        if row["series_id"] not in titles:
-            series = store.get_series(conn, row["series_id"])
-            titles[row["series_id"]] = series["title"] if series else ""
-        items.append(
-            {
-                "episode_id": row["id"],
-                "series_id": row["series_id"],
-                "series_title": titles[row["series_id"]],
-                "season_number": row["season_number"],
-                "episode_number": row["episode_number"],
-                "title": row["title"],
-                "source_season": row["source_season"],
-                "source_episode": row["source_episode"],
-                "has_file": row["file_id"] is not None,
-                "reason": row["review_reason"] or "Flagged for you to check.",
-                "taken_by": holders.get(row["id"]),
-            }
-        )
-    return respond_ok({"episodes": items})

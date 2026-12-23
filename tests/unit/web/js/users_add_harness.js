@@ -60,6 +60,7 @@ function page({ users = [], reauth = (f) => f(), timers, scripts = ['password-fo
   const MM = { reauth: { run: (f) => reauth(f, doc) } };
   const ctx = vm.createContext({ document: doc, performance, MM, UIFeedback, getComputedStyle: () => ({}), TextEncoder, addEventListener() {}, clearTimeout, setTimeout: (fn) => (timers ? timers.push(fn) : setTimeout(fn, 0)), matchMedia: () => ({ matches: true }) });
   ctx.window = ctx;
+  require('./fake_reach')(ctx);
   ['core/api.js', 'core/dom.js', 'settings/rows.js', ...scripts, 'settings/users.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   MM.api.get = () => Promise.resolve({ current: 'admin', users });
   const refusal = (error) => new MM.api.APIError('x', 'No', error.status, error.issues, { message: 'No', rules: error.rules });

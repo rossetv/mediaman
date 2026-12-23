@@ -9,6 +9,7 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit
 
@@ -65,8 +66,11 @@ from mediaman.web.routes import cast
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.watch import stream_api
 from mediaman.web.routes.watch.stream_api import save_tv_place
+from tests.helpers.node_batch import run_node
 from tests.unit.domain.library.metadata.test_subtitle_files import _fake, tiny_mkv
+from tests.unit.web.watch.test_player_js import EPISODE, _markup, run
 
+PAIR_HARNESS = Path(__file__).parent / "js" / "play_on_pair_harness.js"
 PLEX_URL = "http://plex-lan.example.test:32400"
 TOKEN = "tok-Cq52-only-in-tests"
 TRANSCODE = "/video/:/transcode/universal"
@@ -224,6 +228,29 @@ def _cast(client, rating_key: str = "101", **body) -> dict:
     resp = _start(client, rating_key, **body)
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+def _bodies_the_page_builds(tmp_path_factory) -> dict[str, list[dict]]:
+    markup = _markup(tmp_path_factory, EPISODE)
+    # In the order they are sent below: the server refuses an ask older than the one it just had.
+    return {
+        "a title's page": json.loads(run_node(PAIR_HARNESS, "aloneTracks").stdout)["bodies"],
+        "player to Chromecast": run(markup, "away_cast_ask"),
+        "player to AirPlay": run(markup, "away_air_ask"),
+    }
+
+
+def test_the_server_takes_every_start_the_pages_build_for_a_tv_of_the_browsers_own(
+    alice, tmp_path_factory
+):
+    for way, bodies in _bodies_the_page_builds(tmp_path_factory).items():
+        assert bodies, way
+        for body in bodies:
+            # The title and the track are the harness's; every field is the page's own.
+            sent = {**body, "rating_key": "101"}
+            sent.pop("subtitle", None)
+            resp = alice.post("/api/cast/stream", json=sent)
+            assert resp.status_code == 200, f"{way}: {sent} -> {resp.text}"
 
 
 def _segment_url(url: str) -> str:

@@ -136,8 +136,6 @@ def _request(method: str, path: str) -> Request:
         ("GET", "/api/tvs/3", False),
         ("GET", "/api/downloads", False),
         ("GET", "/api/watch/another-copy/401", False),
-        ("GET", "/api/activity", False),
-        ("GET", "/api/activity/history", False),
         ("POST", "/api/tvs/3/commands", True),
         ("GET", "/watch", True),
     ],

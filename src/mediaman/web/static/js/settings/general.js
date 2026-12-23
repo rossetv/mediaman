@@ -54,7 +54,6 @@
       plex_url:              v('plex_url'),
       plex_token:            v('plex_token'),
       plex_libraries:        selectedLibs,
-      docker_proxy_url:      v('docker_proxy_url'),
       mailgun_domain:        v('mailgun_domain'),
       mailgun_from_address:  v('mailgun_from_address'),
       mailgun_api_key:       v('mailgun_api_key'),

@@ -148,8 +148,8 @@ def tmdb_band(size: str, name: str) -> str:
 
 
 def stored_poster(folder: Path, name: str) -> Path:
-    """Where the Plex poster *name* is kept: its rating key, and ``:w<width>`` or ``:original``
-    for one not at the usual width. The hash keeps every name safe as a file's."""
+    """Where the Plex poster *name* is kept: its rating key and ``:w<width>`` or
+    ``:original``. The hash keeps every name safe as a file's."""
     return folder / f"{hashlib.sha256(name.encode()).hexdigest()}.jpg"
 
 
@@ -166,7 +166,7 @@ def library_band(conn: sqlite3.Connection, rating_key: str) -> str:
     )
 
     def made() -> str:
-        for name in ("", ":w480", ":w360", ":w300", ":w200", ":original"):
+        for name in ("", ":w600", ":w480", ":w360", ":w300", ":w200", ":original"):
             path = stored_poster(folder or Path(), f"{rating_key}{name}")
             if folder and path.is_file():
                 return _band(path.read_bytes())

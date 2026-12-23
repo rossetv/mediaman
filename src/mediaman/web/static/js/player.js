@@ -1570,7 +1570,10 @@
     if (lastStart) lastStart.abort();
   }
 
-  function startBody() {
+  /* The start asked for: for this video, or for a TV of the browser's own, which takes nothing
+     said of what this browser plays or draws. */
+  function startBody(forTv) {
+    var here = !away && !forTv;
     var body = {
       rating_key: item.rating_key,
       quality: asked(),
@@ -1579,10 +1582,10 @@
     };
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
-    if (!away) body.decodes = decodes();
+    if (here) body.decodes = decodes();
     if (!away && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
     /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
-    if (!away && DRAWS_TEXT && !local.webkitCurrentPlaybackTargetIsWireless) body.text_subtitles = true;
+    if (here && DRAWS_TEXT && !local.webkitCurrentPlaybackTargetIsWireless) body.text_subtitles = true;
     return body;
   }
 
@@ -5106,7 +5109,7 @@
        comes from the stop. */
     mine.abort = new AbortController();
     late = setTimeout(function () { mine.abort.abort(); }, START_WAIT_MS);
-    var started = MM.api.post(CAST_URL, Object.assign(startBody(), { quality: asks }), { signal: mine.abort.signal });
+    var started = MM.api.post(CAST_URL, Object.assign(startBody(true), { quality: asks }), { signal: mine.abort.signal });
     return Promise.all([stopped, started]).then(function (both) {
       var data = both[1];
       at = both[0];

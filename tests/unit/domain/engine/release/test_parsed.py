@@ -99,3 +99,56 @@ def test_a_film_name_with_a_group_and_hash_and_no_year_is_read():
 def test_a_reposts_suffix_is_not_part_of_an_episodes_group():
     name = "Moon.Tide.S02E05.1080p.WEB-DL.H.264-GRP-Rakuv"
     assert parse_release(name, "tv").release_group == "GRP"
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("Quiet.Orchard.2019.2160p.AI.Upscale.BluRay.x265-GRP", "movie"),
+        ("Quiet Orchard 2019 AI Enhanced 4K 2160p WEB-DL x265-GRP", "movie"),
+        ("Quiet.Orchard.2019.UpScaled.2160p.WEB-DL.x265-GRP", "movie"),
+        ("Quiet.Orchard.2019.2160p.WEB-DL.x265-AI-Upscale", "movie"),
+        ("Quiet.Orchard.S01E02.2160p.Upscaled.WEB-DL.x265-GRP", "tv"),
+        ("Quiet.Orchard.S01.AIUpscale.2160p.WEB-DL.x265-GRP", "tv"),
+    ],
+)
+def test_an_upscaled_picture_is_unfit(name, kind):
+    assert parse_release(name, kind).unfit == "it is an upscaled picture"
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("The.Upscale.2019.1080p.BluRay.x264-GRP", "movie"),
+        ("Upscaled.S01E02.1080p.WEB-DL.x264-GRP", "tv"),
+        ("Quiet.Orchard.S01E02.Upscale.Living.1080p.WEB-DL.x264-GRP", "tv"),
+    ],
+)
+def test_a_title_that_says_upscale_is_not_unfit(name, kind):
+    assert parse_release(name, kind).unfit is None
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("Quiet.Orchard.2019.1080p.BluRay.x264-GRP.exe", "movie"),
+        ("Quiet.Orchard.2019.1080p.BluRay.x264.SCR", "movie"),
+        ("Quiet.Orchard.2019.1080p.BluRay.x264-GRP.lnk", "movie"),
+        ("Quiet.Orchard.S01E02.1080p.WEB-DL.x264-GRP.bat", "tv"),
+        ("Quiet.Orchard.S01.1080p.WEB-DL.x264-GRP.msi", "tv"),
+    ],
+)
+def test_a_name_that_ends_like_a_program_is_unfit(name, kind):
+    assert parse_release(name, kind).unfit == "its name ends like a program"
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("Quiet.Exe.2019.1080p.BluRay.x264-GRP", "movie"),
+        ("Quiet.Orchard.2019.1080p.BluRay.x264-MSI", "movie"),
+        ("Quiet.Orchard.S01E02.The.Bat.1080p.WEB-DL.x264-GRPexe", "tv"),
+    ],
+)
+def test_a_name_that_merely_holds_a_programs_letters_is_not_unfit(name, kind):
+    assert parse_release(name, kind).unfit is None

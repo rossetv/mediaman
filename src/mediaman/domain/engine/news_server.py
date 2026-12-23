@@ -231,12 +231,17 @@ def _note_got(conn: sqlite3.Connection, now: str) -> None:
 
 
 def _give_back(conn: sqlite3.Connection, down: str | None, dead: Sequence[int], now: str) -> None:
-    """Take the releases of the grabs *dead* off the blocklist, no longer count the failures
-    that were counted, and have what they were for searched for again."""
+    """Take the releases of the grabs *dead* off the blocklist and have what they were for
+    searched for again."""
     units: set[tuple[str, int, int]] = set()
     with state.own_transaction(conn):
         for grab in _failed(conn, dead):
-            state.forget_failure(conn, grab)
+            # A failure and its blocklist entries are written with one time.
+            conn.execute(
+                "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ?"
+                " AND created_at = ? AND reason = ?",
+                (*_title(grab), grab["state_since"], grab["last_error"]),
+            )
             units.update(state.grab_units(conn, grab["id"]))
             conn.execute(
                 "UPDATE engine_grabs SET our_fault = 1, last_error = ? WHERE id = ?",

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from datetime import timedelta
 
 import pytest
 
@@ -189,6 +190,24 @@ def test_the_eighth_failure_gives_up_once_mails_and_grabs_nothing_in_its_place(c
     assert conn.execute(owed).fetchone()[0] is not None
 
 
+def test_only_downloads_that_arrived_count_towards_giving_up_and_its_one_mail(conn, show):
+    series, eps = show
+    record_download_notification(
+        conn, email="viewer@example.invalid", title="Example Show", media_type="tv",
+        service="sonarr", tvdb_id=4242, season_number=1,
+    )  # fmt: skip
+    conn.commit()
+    gave_up = []
+    for n in range(2 * state.FAILURE_CAP):
+        gid = _grab(conn, series, [eps[(1, 1)]], n=n)
+        gave_up.append(failures.release_failed(conn, gid, "par FAILURE", now=NOW, dead=n % 2 == 0))
+
+    assert gave_up == [[]] * (2 * state.FAILURE_CAP - 1) + [[1]]
+    assert _failures(conn) == (state.FAILURE_CAP, NOW)
+    owed = "SELECT COUNT(*) FROM download_notifications WHERE gave_up_at IS NOT NULL"
+    assert conn.execute(owed).fetchone()[0] == 1
+
+
 def test_a_fault_of_ours_holds_without_blocklist_or_count_and_tells_once(conn, show, caplog):
     series, eps = show
     gid = _grab(conn, series, [eps[(1, 1)]])
@@ -366,3 +385,72 @@ def test_a_failure_reads_no_kept_release_of_another_name(conn, show, indexers, m
 
     assert _blocklisted_guids(conn) == {"g-own", "g-twin"}
     assert len(read) == 2
+
+
+# --- the wait after downloads that ended with nothing blamed --------------------------------
+
+
+def _day(number: float) -> str:
+    return (parse_iso_utc(NOW) + timedelta(days=number)).isoformat()
+
+
+def _sent(conn, series, episodes, at):
+    (number,) = conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()
+    gid = state.begin_grab(
+        conn, tracking_id=f"wait-{number}", kind="tv", title_id=series, release_title=RELEASE,
+        origin="retry", now=at, episode_ids=episodes, client_job_id="7",
+    )  # fmt: skip
+    for step in ("queued", "downloading", "completed", "importing"):
+        state.set_grab_state(conn, gid, step, at)
+    return gid
+
+
+def _ends(conn, series, episodes, at):
+    failures.blameless(conn, _sent(conn, series, episodes, at), "verify_failed: x", now=at)
+
+
+def _waits(conn, series, episodes, at):
+    gid = _sent(conn, series, episodes, at)
+    waits = failures.next_waits(conn, gid, now=at)
+    failures.blameless(conn, gid, "verify_failed: x", now=at)
+    return waits
+
+
+def test_another_episode_that_comes_in_does_not_begin_the_wait_of_one_that_fails_anew(conn, show):
+    series, eps = show
+    for number in range(2):
+        _ends(conn, series, [eps[1, 1]], _day(number / 10))
+        good = _sent(conn, series, [eps[1, 2]], _day(number / 10))
+        state.set_grab_state(conn, good, "imported", _day(number / 10 + 0.05))
+    assert _waits(conn, series, [eps[1, 1]], _day(0.3))
+    assert not _waits(conn, series, [eps[1, 2]], _day(0.3))
+
+
+@pytest.mark.parametrize("begins", ["it came in", "a person asked"])
+def test_the_wait_of_an_episode_begins_anew_once(conn, show, begins):
+    series, eps = show
+    for number in range(4):
+        _ends(conn, series, [eps[1, 1]], _day(number / 10))
+    if begins == "it came in":
+        good = _sent(conn, series, [eps[1, 1]], _day(0.5))
+        state.set_grab_state(conn, good, "imported", _day(0.5))
+    else:
+        with state.own_transaction(conn):
+            state.count_anew(conn, series, 1, _day(0.5))
+    asked = [_waits(conn, series, [eps[1, 1]], _day(0.6 + n / 10)) for n in range(3)]
+    assert asked == [False, False, True]
+
+
+def test_a_pack_counts_for_each_episode_it_holds(conn, show):
+    series, eps = show
+    for number in range(2):
+        _ends(conn, series, [eps[1, 1], eps[1, 2]], _day(number / 10))
+    assert _waits(conn, series, [eps[1, 2]], _day(0.3))
+    assert not _waits(conn, series, [eps[2, 1]], _day(0.3))
+
+
+def test_a_wait_noted_while_the_clock_was_ahead_holds_nothing_back(conn, show):
+    series, eps = show
+    for number in range(2):
+        _ends(conn, series, [eps[1, 1]], _day(300 + number))
+    assert not _waits(conn, series, [eps[1, 1]], _day(1))

@@ -11,14 +11,15 @@ import threading
 import time
 from collections import namedtuple
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.eviction import aside, removed, removing, run
 from mediaman.domain.eviction import disks as disks_module
-from mediaman.domain.eviction import removed, removing, run
 from mediaman.domain.eviction.disks import NO_ANSWER
 from mediaman.domain.eviction.incoming import IncomingReport
 from mediaman.domain.eviction.line import GB
@@ -27,6 +28,7 @@ from mediaman.domain.library.scanner.deletions import recover_stuck_deletions
 from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, delete_confirm
 from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import deletion, disk_reads
+from mediaman.platform.storage.deletion import ASIDE
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.mountinfo import container_mounts
 
@@ -36,7 +38,7 @@ _unlink = os.unlink
 
 
 def _playing(title: str) -> PlexSession:
-    return PlexSession("ann", "tv", "tv", title, False, True, 0.0, rating_key=title)
+    return PlexSession(rating_key=title)
 
 
 class World:
@@ -90,7 +92,7 @@ class World:
 
     def unlink(self, path, **kw) -> None:
         self.unlinks.append(str(path))
-        if str(path) in self.hung:
+        if str(path) in self.hung or (kw and self.hung):
             self._answers.wait(3)
             if self._fails:
                 raise OSError(5, "Input/output error")
@@ -101,7 +103,7 @@ class World:
         self._fails = fails
         self._answers.set()
         for thread in threading.enumerate():
-            if thread.name == "disk-removal":
+            if thread.name in ("disk-removal", "delete-aside"):
                 thread.join(10)
         self.hung.clear()
 
@@ -167,6 +169,8 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(run, "_unanswered", set())
     monkeypatch.setattr(removed, "now_utc", lambda: made.now)
     monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.2)
+    # A file's size gives its disk no more time.
+    monkeypatch.setattr(removing, "BYTES_A_SECOND", float("inf"), raising=False)
     monkeypatch.setattr(deletion.os, "unlink", made.unlink)
     monkeypatch.setattr(
         shutil,
@@ -371,7 +375,7 @@ def test_a_keep_that_runs_out_while_the_removal_hangs_leaves_word_of_it(world):
 
 
 def _person_deletes(world, db_path, title: str) -> threading.Thread:
-    """A person deletes *title* in a request of its own, which hangs on its first file."""
+    """A person deletes *title*; the disk hangs on giving back its first file, put aside."""
 
     def request():
         conn = open_thread_connection(str(db_path))
@@ -391,9 +395,9 @@ def _person_deletes(world, db_path, title: str) -> threading.Thread:
     thread = threading.Thread(target=request, name="disk-removal", daemon=True)
     thread.start()
     until = time.monotonic() + 3
-    while world.hung.isdisjoint(world.unlinks) and time.monotonic() < until:
+    while not world.unlinks and time.monotonic() < until:
         time.sleep(0.01)
-    assert not world.hung.isdisjoint(world.unlinks)
+    assert len(world.unlinks) == 1
     return thread
 
 
@@ -406,8 +410,8 @@ def test_a_persons_delete_that_hangs_costs_no_title_on_its_disk(world, db_path, 
     world.run_pass()
 
     # It may be a quick one yet: nobody is told of the disk, and nothing goes beside it.
-    assert [path for path in world.unlinks if world.disk_of(path) == "one"] == [first]
-    assert world.notice("one") is None
+    assert not [path for path in world.unlinks if world.disk_of(path) == "one"]
+    assert os.path.exists(second) and world.notice("one") is None
     assert [title for title, _ in world.evicted()] == ["other"]
 
     monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.2)
@@ -426,10 +430,168 @@ def test_a_persons_delete_that_failed_holds_its_disk_no_longer(world, db_path):
     [first], _ = _hang_on_disk_one(world)
     _person_deletes(world, db_path, "first")
     world.answer(fails=True)
+    assert not os.path.exists(first)
+
+    world.run_pass(minutes=30)
+
+    assert ("second", 10 * GB) in world.evicted()
+
+
+def test_the_space_of_a_slow_delete_is_counted_once(world, db_path):
+    """The disk lacks 15 GB and 10 are on their way, so one more title goes, and not none."""
+    _hang_on_disk_one(world)
+    world.free["one"] = 5 * GB
+    _person_deletes(world, db_path, "first")
+    time.sleep(0.25)
+    world.answer()
 
     world.run_pass()
 
-    assert ("first", 10 * GB) in world.evicted() and not os.path.exists(first)
+    assert "second" in [title for title, _ in world.evicted()]
+
+
+def test_no_title_goes_for_the_space_of_files_put_aside_however_long_they_lie(
+    world, db_path, monkeypatch
+):
+    [first], second = _hang_on_disk_one(world)
+    world.hung.clear()
+    monkeypatch.setattr(aside, "free", lambda _conn: None)
+    conn = open_thread_connection(str(db_path))
+    delete_confirm(
+        conn, DeletePlan(("first",), None), user="ann", role="admin", via="web", reauthed=True,
+        even_if_playing=True, secret_key="x",
+    )  # fmt: skip
+    conn.close()
+    assert not os.path.exists(first)
+
+    world.run_pass()
+    world.run_pass(minutes=60)
+
+    assert os.path.exists(second)
+
+
+def _put_aside(world, disk: str) -> Path:
+    """The folder of what a delete put aside on *disk*, with a file of 10 GB in it."""
+    kept = world.root / disk / ASIDE
+    kept.mkdir()
+    with open(kept / ("a" * 32), "wb") as file:
+        file.truncate(10 * GB)
+    return kept
+
+
+def test_a_delete_folder_on_no_known_disk_that_does_not_answer_stops_no_disk(
+    world, tmp_path, monkeypatch
+):
+    old_share = str(tmp_path / "old share")
+    roots = [str(world.root / "one"), str(world.root / "two"), old_share]
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", ":".join(roots))
+    gives, real = threading.Event(), aside.set_aside
+
+    def hangs(folder):
+        if folder == old_share:
+            gives.wait(20)
+        return real(folder)
+
+    monkeypatch.setattr(aside, "set_aside", hangs)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    world.film("one", "first", days=300)
+    world.film("two", "other", days=300)
+
+    world.run_pass()
+    gives.set()
+
+    assert sorted(title for title, _ in world.evicted()) == ["first", "other"]
+
+
+def test_the_disk_whose_files_put_aside_cannot_be_told_waits_and_another_goes_on(
+    world, monkeypatch
+):
+    gives, real = threading.Event(), aside.set_aside
+
+    def hangs(folder):
+        if folder == world.folder("one"):
+            gives.wait(20)
+        return real(folder)
+
+    monkeypatch.setattr(aside, "set_aside", hangs)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    world.film("one", "first", days=300)
+    world.film("two", "other", days=300)
+
+    world.run_pass()
+    gives.set()
+
+    assert [title for title, _ in world.evicted()] == ["other"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read every folder")
+def test_a_folder_of_files_put_aside_that_may_not_be_read_counts_for_nothing(world, caplog):
+    kept = _put_aside(world, "one")
+    world.film("one", "first", days=300)
+    kept.chmod(0)
+    try:
+        aside.free(world.conn)
+        world.run_pass()
+        world.run_pass()
+    finally:
+        kept.chmod(0o700)
+
+    assert "first" in [title for title, _ in world.evicted()]
+    assert (
+        len(
+            [
+                r
+                for r in caplog.records
+                if str(kept.parent) in r.getMessage() and "aside" in r.getMessage()
+            ]
+        )
+        == 1
+    )
+
+
+def test_no_title_goes_while_the_disk_fails_to_say_what_is_put_aside(world, monkeypatch, caplog):
+    """The room it lacks may be on its way there; the other disk is told of and goes on."""
+    kept = _put_aside(world, "one")
+    world.film("one", "first", days=300)
+    world.film("two", "other", days=300)
+    real, failing = os.scandir, []
+
+    def scandir(path="."):
+        if isinstance(path, int) and os.path.sameopenfile(path, failing[0]):
+            raise OSError(5, "Input/output error")
+        return real(path)
+
+    failing.append(os.open(kept, os.O_RDONLY))
+    monkeypatch.setattr(deletion.os, "scandir", scandir)
+    try:
+        aside.free(world.conn)
+        world.run_pass()
+        world.run_pass()
+    finally:
+        os.close(failing[0])
+
+    assert [title for title, _ in world.evicted()] == ["other"]
+    told = [r.getMessage() for r in caplog.records if "aside" in r.getMessage()]
+    assert len([line for line in told if str(kept.parent) in line]) == 1
+
+
+def test_a_file_put_aside_that_goes_as_it_is_looked_at_leaves_the_others_told(world, monkeypatch):
+    kept = _put_aside(world, "one")
+    going = kept / ("0" * 32)
+    going.touch()
+    real = os.scandir
+
+    @contextlib.contextmanager
+    def scandir(path="."):
+        with real(path) as entries:
+            found = list(entries)
+        if going.exists():
+            going.unlink()
+        yield iter(found)
+
+    monkeypatch.setattr(deletion.os, "scandir", scandir)
+
+    assert aside.waiting(world.folder("one")) == {str(kept / ("a" * 32)): 10 * GB}
 
 
 @pytest.fixture
@@ -607,14 +769,16 @@ def test_a_title_someone_starts_as_the_disks_are_looked_at_keeps_what_is_left_of
     first, _ = _hang_on_disk_one(world, files=3)
     world.run_pass()
     world.answer()
-    lstat = os.lstat
+    scandir = os.scandir
 
-    def starts(path, **kw):
-        if str(path) == first[1] and threading.current_thread().name == "disk-removal":
+    def starts(path):
+        # The look lists the folder its files are in.
+        removal = threading.current_thread().name == "disk-removal"
+        if removal and str(path) == os.path.dirname(first[1]):
             world.playing.add("first")
-        return lstat(path, **kw)
+        return scandir(path)
 
-    monkeypatch.setattr(os, "lstat", starts)
+    monkeypatch.setattr(os, "scandir", starts)
 
     world.run_pass()
 

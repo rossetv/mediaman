@@ -120,6 +120,47 @@ def test_title_for_tells_two_titles_in_one_folder_apart_by_their_ids(conn, tv_ro
     assert reads.title_for(conn, "tv", tvdb_id=99, path=path).key == SHOW  # type: ignore[union-attr]
 
 
+def test_titles_for_answers_as_title_for_does_one_at_a_time(conn, tv_root, show):
+    anime = store.add_root_folder(conn, "anime", "/media/anime", STAMP)
+    films = store.add_root_folder(conn, "movie", "/media/films", STAMP)
+    for tmdb_id, tvdb_id, root, path in (
+        (12, 98, tv_root, "Example Show"),  # one folder, two shows
+        (13, 98, tv_root, "Kids"),  # one TVDB id, two shows
+        (14, None, anime, "Cartoon"),
+        (15, 97, tv_root, "Kids/Cartoon"),  # a folder inside another
+        (16, 96, anime, None),
+        (17, None, tv_root, "Loose"),
+        (18, None, tv_root, "Rootless"),
+    ):
+        sid = store.add_series(conn, tmdb_id=tmdb_id, title="T", now=STAMP, tvdb_id=tvdb_id)
+        if path is not None:
+            store.set_title_path(conn, "series", sid, root, path)
+    for tmdb_id, path in ((21, "Film"), (22, "Film/Extra"), (23, None)):
+        mid = store.add_movie(conn, tmdb_id=tmdb_id, title="F", now=STAMP)
+        if path is not None:
+            store.set_title_path(conn, "movie", mid, films, path)
+    conn.execute("UPDATE engine_series SET root_folder_id = NULL WHERE path = 'Rootless'")
+    paths = [None, "/media/tv/Rootless/a.mkv", "/media/tv/Example Show/Season 1/a.mkv", "/media/tv/Kids/Cartoon/a.mkv",
+             "/media/tv/Kids/x/../Cartoon", "/media/tv/Loose/a.mkv", "/media/anime/Cartoon/a.mkv",
+             "/media/films/Film/Extra/a.mkv",
+             "/media/films/Film/a.mkv", "/media/films/film", "/elsewhere/Example Show"]  # fmt: skip
+    asks = [
+        (kind, tmdb_id, tvdb_id, path)
+        for kind in ("tv", "movie")
+        for tmdb_id in (None, 11, 12, 15, 16, 22, 23, 404)
+        for tvdb_id in (None, 99, 98, 96, 404)
+        for path in paths
+    ]
+
+    one_by_one = tuple(
+        reads.title_for(conn, kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
+        for kind, tmdb_id, tvdb_id, path in asks
+    )
+
+    assert reads.titles_for(conn, asks) == one_by_one
+    assert len({t.key for t in one_by_one if t}) == 10
+
+
 def test_title_for_reads_overrides(conn, tv_root):
     store.add_series(
         conn, tmdb_id=12, title="Other", now=STAMP, series_type="anime",
@@ -327,46 +368,11 @@ def test_a_season_the_source_lists_nothing_of_is_told_whole(conn, show):
     assert (season.episodes, season.missing, season.unlisted) == (3, 1, 0)
 
 
-def test_an_aired_episode_held_for_review_with_no_file_is_not_missing(conn, show):
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
-    conn.commit()
-    got = reads.states(conn, [SHOW], NOW)[SHOW]
-    assert (got.status, got.seasons[0].missing) == (TitleStatus.IN_LIBRARY, 0)
-    held = [e.episode.number for e in reads.episodes(conn, SHOW, NOW, 1) if e.held]
-    assert held == [2]
-
-
-@pytest.mark.parametrize("unwanted", ["engine_episodes", "engine_seasons", "engine_series"])
-def test_an_episode_whose_number_is_in_doubt_and_that_nobody_wants_is_told_as_not_here(
-    conn, show, unwanted
-):
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
-    where = " WHERE episode_number = 2" if unwanted == "engine_episodes" else ""
-    conn.execute(f"UPDATE {unwanted} SET monitored = 0{where}")
-    conn.commit()
-
-    season = reads.states(conn, [SHOW], NOW)[SHOW].seasons[0]
-
-    # Nobody is asked about its number, so it is not said to wait for a check.
-    assert (season.aired, season.with_file, season.held) == (2, 1, 0)
-    assert not catalog.season_held(season)
-    assert not any(e.held for e in reads.episodes(conn, SHOW, NOW, 1))
-
-
-def test_a_show_with_an_episode_held_for_review_is_ready_with_a_word_of_what_is_missing(conn, show):
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
-    conn.commit()
-    got = reads.states(conn, [SHOW], NOW)[SHOW]
-    said = "1 episode is still missing and waits for a check"
-    assert (catalog.ready_note(got, None), catalog.ready_note(got, 1)) == (said, said)
-
-
 @pytest.mark.parametrize(
     ("other_special", "of_the_specials"),
     [
         ("monitored = 0", "1 of 2 episodes is ready"),
         ("monitored = 1", None),
-        ("numbering_review = 1", "1 episode is still missing and waits for a check"),
     ],
 )
 def test_specials_count_towards_ready_only_where_they_are_what_was_asked_for(

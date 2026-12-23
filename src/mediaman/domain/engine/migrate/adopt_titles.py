@@ -377,14 +377,14 @@ def _adopt_one(
     arr_id = _positive(record.get("id"))
     name = _name(record)
     if arr_id is None:
-        report.unresolved(kind, f"{name}: the {service} record has no id", left_out=True)
+        report.unresolved(kind, f"{name}: the other app’s record has no id", left_out=True)
         return
     engine_id = id_map.engine_id(conn, service, kind, arr_id)
     if engine_id is None or not _still_adopted(conn, kind, engine_id, record):
         readded = _readded(conn, service, kind, record, listed)
         if readded is not None:
             id_map.record(conn, service, kind, arr_id, readded)
-            report.adopted(f"{kind} matched to its {service.capitalize()} id")
+            report.adopted(f"{kind} matched to its old id")
             engine_id = readded
     if engine_id is not None and _still_adopted(conn, kind, engine_id, record):
         report.skipped(kind)
@@ -628,8 +628,8 @@ def _fill_movie(
     importing = being_imported(conn, "movie", engine_id)
     if not movie_lacks_file(conn, engine_id) or importing:
         if not _positive(movie_file.get("size")):
-            why = _PUT_OFF.format("Radarr")
-            report.unresolved("radarr files put off", f"{_name(movie)}: its file was {why}")
+            why = _PUT_OFF.format("the films app")
+            report.unresolved("films put off", f"{_name(movie)}: its file was {why}")
         elif not importing:
             raise _Late
         return
@@ -742,9 +742,9 @@ def _fill_series(
     if lost:
         report.unresolved("files left out", _left_out_line(series, list(lost.values())))
     if put_off:
-        n, why = len(put_off), _PUT_OFF.format("Sonarr")
+        n, why = len(put_off), _PUT_OFF.format("the series app")
         what = "the file of 1 episode was" if n == 1 else f"the files of {n} episodes were"
-        report.unresolved("sonarr files put off", f"{_name(series)}: {what} {why}")
+        report.unresolved("series put off", f"{_name(series)}: {what} {why}")
     if not fits or being_imported(conn, "tv", engine_id):
         return
     _relocate(conn, "series", series, engine_id)
@@ -924,10 +924,14 @@ def _adopt_series(
         report.adopted("episodefile")
     if missing := sorted(by_file.keys() - listed):
         # Adopted without it, its episodes would be wanted and fetched again.
-        raise _Unresolved(f"Sonarr did not list the episode files {missing} its episodes name")
+        raise _Unresolved(
+            f"the series app did not list the episode files {missing} its episodes name"
+        )
     if left_out:
         if not recorded:
-            raise _Unresolved(f"none of its files is as Sonarr lists it; the first {left_out[0]}")
+            raise _Unresolved(
+                f"none of its files is as the series app lists it; the first {left_out[0]}"
+            )
         for e in store.list_episodes(conn, series_id):
             if e["id"] in not_wanted:
                 not_wanted[e["id"]] = bool(e["monitored"])
@@ -998,7 +1002,9 @@ def _refresh_series(
 
     listed = {file_id: f for f in files if (file_id := _positive(f.get("id"))) is not None}
     if missing := sorted(by_file.keys() - listed.keys()):
-        raise _Unresolved(f"Sonarr did not list the episode files {missing} its episodes name")
+        raise _Unresolved(
+            f"the series app did not list the episode files {missing} its episodes name"
+        )
     kept: set[int] = set()
     for file_id, f in listed.items():
         held = by_file.get(file_id)
@@ -1316,7 +1322,7 @@ def _adopt_movie(
         _alias(conn, "movie", movie_id, alt.get("title"), None)
     if movie_file is None:
         if movie.get("hasFile") or _positive(movie.get("movieFileId")):
-            raise _Unresolved("Radarr says it has a file but did not list it")
+            raise _Unresolved("the films app says it has a file but did not list it")
         return
     fields = _file_fields(report, movie_file, "movie")
     engine_file = store.add_movie_file(
@@ -1354,7 +1360,7 @@ def _refresh_movie(
     kept: set[int] = set()
     if movie_file is None:
         if movie.get("hasFile") or _positive(movie.get("movieFileId")):
-            raise _Unresolved("Radarr says it has a file but did not list it")
+            raise _Unresolved("the films app says it has a file but did not list it")
     else:
         arr_id = _positive(movie_file.get("id"))
         engine_file = (

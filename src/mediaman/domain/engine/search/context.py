@@ -18,7 +18,7 @@ from mediaman.domain.engine.decide.types import Candidate, Episode, KnownName, T
 from mediaman.domain.engine.decide.whose import bare_name
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.dated import airs_daily, asked_days, posted_by_date
-from mediaman.domain.engine.library.store import NOT_PLACED, normalise_alias
+from mediaman.domain.engine.library.store import normalise_alias
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
@@ -367,10 +367,6 @@ def _series(
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
     }
     for row in rows:
-        if row["review_reason"] == NOT_PLACED:
-            # Only shown to a person: were it known here, a pack of its season would be
-            # refused for holding it.
-            continue
         season = seasons.get(row["season_number"])
         evicted_season = season is not None and season["evicted_at"] is not None
         asked = bool(

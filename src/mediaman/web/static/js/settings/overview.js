@@ -20,7 +20,7 @@
  *   MM.settings.overview.init({ boot })
  *   MM.settings.overview.paintSchedule() — once the fields hold what is saved
  *   MM.settings.overview.refreshOverviewHero(sent) — `sent`: the values of the last save, by id
- *   MM.settings.overview.paintService(service, tone, word, optional) — called by integrations.js
+ *   MM.settings.overview.paintService(service, tone, word) — called by integrations.js
  */
 (function () {
   'use strict';
@@ -158,7 +158,6 @@
     on: 'Automatic eviction is on: reclaimable titles are evicted only when a disk needs room.',
     off: 'Automatic eviction is off: nothing is evicted, and a download waits when its disk is full.',
     downloads_off: 'Downloads are switched off on this server, so nothing is evicted.',
-    not_moved_in: 'Nothing is evicted until your library is brought in.',
   };
 
   // The dashboard's figures, as a figure of this page: `f` is its `storage`, `mode` the eviction mode,
@@ -425,87 +424,26 @@
     paintSideLine();
   }
 
-  /* Sonarr and Radarr no longer used, or their move given up: their saved addresses and keys go,
-     so deleting works again. */
-  function wireArrForget() {
-    var card = document.querySelector('[data-arr-card]');
-    var btn = card && card.querySelector('[data-arr-forget]');
-    if (!btn) return;
-    var msg = card.querySelector('[data-arr-msg]');
-    var moving = card.getAttribute('data-arr-card') === 'move';
-    var asking = false;
-    btn.addEventListener('click', function () {
-      if (asking) return;
-      asking = true;
-      window.UIFeedback.confirm(moving ? {
-        title: 'Give up the move and turn deleting back on?',
-        body: 'mediaman stops waiting for what Sonarr and Radarr still hold, and deletes and evicts again. What hasn\u2019t been brought in stays out. If either app still runs, it can download again what mediaman deletes.',
-        confirmLabel: 'Give up the move',
-      } : {
-        title: 'Remove the Sonarr and Radarr settings?',
-        body: 'If either is still running, it can download again what mediaman deletes or evicts. Their addresses and keys cannot be brought back from here.',
-        confirmLabel: 'Remove their settings',
-      }).then(function (ok) {
-        if (!ok) { asking = false; return; }
-        msg.hidden = true;
-        MM.reauth.run(function () { return MM.api.delete('/api/settings/arr'); }, {
-          title: 'Confirm it\u2019s you',
-          descText: moving ? 'Turning deleting back on needs your password.' : 'Removing saved keys needs your password.',
-          confirmLabel: moving ? 'Give up' : 'Remove',
-        }).then(function () { card.remove(); }, function (err) {
-          asking = false;
-          if (err && err.error === 'reauth_cancelled') return;
-          msg.textContent = MM.api.messageOf(err, 'Couldn\u2019t remove them. Try again.');
-          msg.hidden = false;
-        });
-      });
-    });
-  }
-
   function init(opts) {
-    wireArrForget();
     setSchedule((opts && opts.boot) || {});
     paintStorage();
     paintSideLine();
   }
 
-  /* A tile says its word only for a problem; a service unset but needed is amber, as one not answering is red.
-     An optional one left unset says so quietly beside a grey dot. */
-  var DOT = { ok: 'ok', warn: 'warn', off: 'off', err: 'err', refused: 'err' };
+  /* A tile's dot, and its word under the name. */
+  var DOT = { ok: 'ok', warn: 'warn', err: 'err', refused: 'err' };
 
-  function paintService(service, tone, word, optional) {
+  function paintService(service, tone, word) {
     var tile = document.querySelector('[data-ov-service="' + service + '"]');
     if (!tile) return;
-    var spare = tone === 'off' && !!optional;
-    var bad = tone !== 'ok' && tone !== 'untested' && !spare;
-    var says = bad || spare;
     tile.setAttribute('data-tone', tone);
-    var link = tile.querySelector('.ov-svc');
-    if (link) {
-      link.classList.toggle('is-bad', bad);
-      link.classList.toggle('is-spare', spare);
-      // The word beside a tile already says it.
-      if (says) link.removeAttribute('title'); else link.setAttribute('title', word);
-    }
     var said = tile.querySelector('[data-ov-word]');
-    if (said) {
-      said.textContent = says ? word : '';
-      said.hidden = !says;
-    }
+    if (said) said.textContent = word;
     var dot = tile.querySelector('.conn-dot');
     if (dot) {
       dot.classList.remove('ok', 'warn', 'err', 'off');
-      dot.classList.add(spare ? 'off' : DOT[tone] || 'off');
-      // Named only where no word beside it says the same.
-      if (says) {
-        dot.removeAttribute('role');
-        dot.removeAttribute('aria-label');
-        dot.setAttribute('aria-hidden', 'true');
-      } else {
-        dot.removeAttribute('aria-hidden');
-        dot.setAttribute('role', 'img');
-        dot.setAttribute('aria-label', word);
-      }
+      dot.classList.add(DOT[tone] || 'off');
+      dot.setAttribute('aria-hidden', 'true');
     }
   }
 

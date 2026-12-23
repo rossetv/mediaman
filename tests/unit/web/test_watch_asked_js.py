@@ -38,11 +38,11 @@ def test_each_title_asked_for_has_a_card_saying_when_it_can_be_watched() -> None
     assert out["before"] == [
         "Nearly there",
         "Downloading",
-        "On its way",
+        "Looking",
         "Out 14\xa0Dec",
         "Out 1\xa0Mar 2027",
         "Coming",
-        "Delayed",
+        "Getting it",
     ]
     assert out["lines"] == [
         *ready,
@@ -52,7 +52,7 @@ def test_each_title_asked_for_has_a_card_saying_when_it_can_be_watched() -> None
         "Out 14\xa0Dec",
         "Out 1\xa0Mar 2027",
         "Coming",
-        "Delayed",
+        "Getting it",
     ]
     assert out["news"] == [True, True, True, False, True] + [False] * 8
     assert (out["skeleton"], out["after"]) == (False, "next")
@@ -85,7 +85,11 @@ def test_a_poster_fills_as_the_strip_says_and_the_card_keeps_its_place_and_focus
 
 
 def test_what_is_not_searched_yet_says_it_is_being_looked_for_as_the_list_does() -> None:
-    assert _run("just_asked") == {"lines": ["Looking", "Not found yet", "On hold"]}
+    assert _run("just_asked") == {"lines": ["Looking", "Not available yet", "On hold"]}
+
+
+def test_a_title_the_strip_does_not_list_is_never_guessed_to_be_on_its_way() -> None:
+    assert _run("unlisted") == ["Looking", "Not available yet", "On hold", "Looking"]
 
 
 def test_a_show_partly_there_shows_its_count_and_reads_out_the_whole_sentence() -> None:
@@ -93,9 +97,9 @@ def test_a_show_partly_there_shows_its_count_and_reads_out_the_whole_sentence() 
     assert out["lines"] == ["3 of 10 ready", "1 of 3 ready", "1 still missing"]
     assert out["shown"] == ["true", "true", "true"]
     assert out["read"] == [
-        "3 of 10 episodes are ready; 2 episodes are still missing and wait for a check",
+        "3 of 10 episodes are ready; 2 episodes are still missing",
         "1 of 3 episodes is ready",
-        "1 episode is still missing and waits for a check",
+        "1 episode is still missing",
     ]
 
 

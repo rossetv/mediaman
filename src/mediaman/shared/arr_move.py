@@ -1,24 +1,19 @@
-"""Whether an install's library still belongs to Sonarr and Radarr.
-
-One with their settings saved, or an import of them begun, and not everything brought into
-mediaman may still have them running, and they download again whatever is removed from disk, so
-nothing is deleted there.
-"""
+"""Imports from Sonarr and Radarr: whether one is being applied, and how far one got."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
-
-#: The page that brings a library in, also once setup has finished.
-MOVE_IN_PATH = "/settings/overview/library"
+import threading
+from collections.abc import Iterator
 
 #: The audit events of an import: its start, written only for an app none of whose titles is
 #: here yet, and its end, which says ``failed`` where it stopped part-way.
 MOVE_STARTED = "migrate.arr_started"
 MOVE_APPLIED = "migrate.arr_applied"
 
-#: The settings an admin removes to say the apps are no longer used.
+#: What an older version saved of the other apps.
 ARR_SETTING_KEYS = (
     "sonarr_url",
     "sonarr_public_url",
@@ -29,11 +24,7 @@ ARR_SETTING_KEYS = (
 )
 
 #: What a person is told where a delete is refused for it.
-MOVE_IN_FIRST = (
-    "Nothing was deleted: not everything Sonarr or Radarr holds has been brought into mediaman,"
-    " so it would download this again. An admin can bring it in, or remove their settings, under"
-    " Settings → Overview."
-)
+MOVE_IN_FIRST = "Nothing was deleted: a library is being brought in. Try again when that is done."
 
 _MISSING_KEY = "move_files_missing"
 
@@ -99,35 +90,6 @@ def _moved_in(conn: sqlite3.Connection, app: str) -> bool:
     return not unfinished and has_titles_from(conn, app)
 
 
-def unfinished_moves(conn: sqlite3.Connection) -> list[str]:
-    """The apps an import was started of that never finished, their settings saved or not. An
-    admin removing the apps' settings since, as for apps no longer used, gives it up."""
-    started: dict[str, int] = {}
-    for at, line in conn.execute(
-        "SELECT id, detail FROM audit_log WHERE action = ? ORDER BY id", (f"sec:{MOVE_STARTED}",)
-    ).fetchall():
-        apps = _detail(line or "").get("apps")
-        started |= dict.fromkeys(apps, at) if isinstance(apps, list) else {}
-    return [
-        app
-        for app in _TITLES
-        if app in started and not _moved_in(conn, app) and not _given_up(conn, started[app])
-    ]
-
-
-def _given_up(conn: sqlite3.Connection, since: int) -> bool:
-    rows = conn.execute(
-        "SELECT detail FROM audit_log WHERE action = 'sec:settings.write' AND id > ?"
-        " AND detail LIKE '%\"removed\"%'",
-        (since,),
-    )
-    for (line,) in rows:
-        removed = _detail(line).get("removed")
-        if isinstance(removed, list) and set(ARR_SETTING_KEYS) <= set(removed):
-            return True
-    return False
-
-
 def note_missing_files(conn: sqlite3.Connection, missing: dict[str, int]) -> None:
     """Remember how many files each app of *missing* listed that an import did not find; joins
     the caller's transaction."""
@@ -143,15 +105,24 @@ def _missing_files(conn: sqlite3.Connection) -> dict[str, int]:
     return {} if row is None else dict(json.loads(row[0]))
 
 
-def moves_with_more(conn: sqlite3.Connection) -> list[str]:
-    """The apps another import may bring more from: one never finished, or that left files out
-    because they were not on disk."""
-    missing = _missing_files(conn)
-    unfinished = unfinished_moves(conn)
-    return [app for app in _TITLES if app in unfinished or missing.get(app)]
+# A count, so that of two imports the first to end does not clear it for the other.
+_applying = 0
+_applying_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def applying_an_import() -> Iterator[None]:
+    """Mark an import as being applied in this process until the block ends."""
+    global _applying
+    with _applying_lock:
+        _applying += 1
+    try:
+        yield
+    finally:
+        with _applying_lock:
+            _applying -= 1
 
 
 def library_still_in_arr(conn: sqlite3.Connection) -> bool:
-    """Whether a library was not brought in of an app still set up, or an import of one, set up
-    or not, never finished: the app may still be running."""
-    return not all(_moved_in(conn, app) for app in saved_apps(conn)) or bool(unfinished_moves(conn))
+    """Whether an import from another app is being applied in this process right now."""
+    return _applying > 0

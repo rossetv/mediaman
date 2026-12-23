@@ -1,4 +1,4 @@
-"""The live engine: in shadow it reads and refuses every change a person asks for, and it\nshows only what the download client said lately."""
+"""The live engine: while off it reads and refuses every change a person asks for, and it\nshows only what the download client said lately."""
 
 from __future__ import annotations
 
@@ -11,9 +11,8 @@ import pytest
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
-from mediaman.domain.engine import config_store, current, failures, state
+from mediaman.domain.engine import config_store, current, state
 from mediaman.domain.engine.api import (
-    ANOTHERS,
     UNNAMED_PACKS,
     Asks,
     EngineUnavailable,
@@ -27,12 +26,11 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.watcher import MISSING
-from mediaman.domain.engine.library import namesakes, presence, store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
-from mediaman.domain.library.activity import needs
 from mediaman.domain.media_actions import swap
 from mediaman.shared.deleted_media import record_deleted_media
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -42,7 +40,7 @@ FILM = TitleKey("movie", 501)
 
 
 class _Runner:
-    """Records searches and grabs asked for; a shadow engine must ask for none."""
+    """Records searches and grabs asked for; an engine that is off must ask for none."""
 
     def __init__(self) -> None:
         self.pressed: list[object] = []
@@ -52,7 +50,7 @@ class _Runner:
     def waited_for(self) -> frozenset[int]:
         return frozenset(self.waited)
 
-    def press(self, unit, *, requested_by=None, anew=True) -> int:
+    def press(self, unit, *, requested_by=None, anew=True, first=frozenset()) -> int:
         self.pressed.append(unit)
         return 1
 
@@ -64,11 +62,11 @@ class _Runner:
 
 
 @pytest.fixture
-def shadow(conn):
+def switched_off(conn):
     store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="The Glass Orchard", now=NOW.isoformat())
     runner = _Runner()
     parts = RuntimeParts(
-        mode="shadow", connect=lambda: conn, runner=runner, grabber=None,  # type: ignore[arg-type]
+        mode="off", connect=lambda: conn, runner=runner, grabber=None,  # type: ignore[arg-type]
         watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     return LiveEngine(parts, clock=lambda: NOW), runner
@@ -103,8 +101,8 @@ def shadow(conn):
         "unblock",
     ],
 )
-def test_a_shadow_engine_refuses_each_change_and_changes_nothing(shadow, conn, change):
-    engine, runner = shadow
+def test_an_engine_that_is_off_refuses_each_change_and_changes_nothing(switched_off, conn, change):
+    engine, runner = switched_off
     before = engine.states([FILM])
 
     with pytest.raises(EngineUnavailable):
@@ -115,10 +113,10 @@ def test_a_shadow_engine_refuses_each_change_and_changes_nothing(shadow, conn, c
     assert runner.pressed == []
 
 
-def test_a_shadow_engine_refuses_a_grab_before_it_looks_the_release_up(shadow):
+def test_an_engine_that_is_off_refuses_a_grab_before_it_looks_the_release_up(switched_off):
     from mediaman.domain.engine.api import Release
 
-    engine, _ = shadow
+    engine, _ = switched_off
     release = Release(FILM, "g1", 1, "Indexer A", "The.Glass.Orchard.2024.1080p.WEB-DL",
                       "WEBDL-1080p", 4_000, 2)  # fmt: skip
 
@@ -279,6 +277,34 @@ def test_each_search_in_the_queue_shows_its_progress_as_the_state_store_counts_i
     assert sorted(i.searches for i in items) == [1, 1, 1, 2]
 
 
+@pytest.mark.parametrize(
+    ("ends", "sought"),
+    [
+        ([], False),
+        (["daily_limit"], False),
+        (["unavailable", "unavailable"], False),
+        (["unavailable", "daily_limit"], False),
+        (["none_found"], True),
+        (["none_taken", "daily_limit"], True),
+        (["none_found", "unavailable"], True),
+    ],
+)
+def test_a_search_that_found_nothing_is_told_from_one_that_was_only_put_off(conn, ends, sought):
+    (film, _), _ = _missing_titles(conn, 2)
+    for hour, end in zip((50, 10), ends, strict=False):
+        _searched(
+            conn, Unit("movie", film), _at(hour), started=_at(hour - 1), finished=_at(hour - 2)
+        )
+        conn.execute(
+            "UPDATE engine_search_jobs SET outcome = ? WHERE created_at = ?", (end, _at(hour))
+        )
+        conn.commit()
+
+    (item,) = [i for i in _on_engine(conn).queue() if i.key.tmdb_id == 600]
+
+    assert item.sought is sought
+
+
 def test_a_search_the_daily_limits_stopped_counts_as_none_in_the_queue_and_is_told(conn):
     (film, _), _ = _missing_titles(conn, 2)
     unit = Unit("movie", film)
@@ -380,6 +406,44 @@ def test_search_now_presses_each_missing_season_of_the_title_and_no_other(conn):
     assert engine.search_now(TitleKey("movie", 600)) is True
 
     assert runner.pressed == [Unit("tv", show, 1), Unit("movie", runner.pressed[-1].title_id)]
+
+
+def _held(conn, reason, *, tracking="ref-h", **what) -> int:
+    grab = state.begin_grab(
+        conn, tracking_id=tracking, release_title="x", origin="backlog", now=_at(5), **what
+    )
+    for step in ("queued", "downloading"):
+        state.set_grab_state(conn, grab, step, _at(5))
+    state.set_grab_state(conn, grab, "held", _at(4), error=reason, our_fault=True)
+    return grab
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_search_now_ends_the_wait_of_a_held_download_and_looks_at_once(conn, kind):
+    (film,), show = _missing_titles(conn, 1)
+    episodes = [
+        r[0] for r in conn.execute("SELECT id FROM engine_episodes WHERE season_number = 1")
+    ]
+    if kind == "movie":
+        key, unit = TitleKey("movie", 600), Unit("movie", film)
+        what = {"kind": "movie", "title_id": film, "movie_id": film}
+    else:
+        key, unit = TitleKey("tv", 700), Unit("tv", show, 1)
+        what = {"kind": "tv", "title_id": show, "episode_ids": episodes}
+    grab = _held(conn, MISSING, **what)
+    engine = _on_engine(conn)
+
+    assert engine.search_now(key, None if kind == "movie" else frozenset({1})) is True
+
+    assert state.get_grab(conn, grab)["state"] == "cancelled"
+    assert engine._parts.runner.pressed == [unit]
+
+
+def test_search_now_leaves_a_held_download_whose_own_files_are_only_waited_for(conn):
+    (film,), _ = _missing_titles(conn, 1)
+    grab = _held(conn, "no_room: x", kind="movie", title_id=film, movie_id=film)
+    assert _on_engine(conn).search_now(TitleKey("movie", 600)) is False
+    assert state.get_grab(conn, grab)["state"] == "held"
 
 
 def test_no_longer_wanting_the_last_seasons_closes_the_shows_own_waiting_search(conn):
@@ -921,8 +985,8 @@ def test_carry_over_moves_the_rows_kept_by_arr_ids_without_waiting_for_a_start(c
     assert conn.execute(done, (rekey.REKEYED_KEY,)).fetchone()
 
 
-def test_carry_over_does_nothing_while_the_engine_is_in_shadow(shadow, conn):
-    engine, _ = shadow
+def test_carry_over_does_nothing_while_the_engine_is_off(switched_off, conn):
+    engine, _ = switched_off
 
     engine.carry_over()
 
@@ -992,31 +1056,6 @@ def _film(conn, tmdb_id: int = 900, released: str | None = None) -> int:
     conn.execute("UPDATE engine_movies SET release_date = ? WHERE id = ?", (released, movie))
     conn.commit()
     return movie
-
-
-def test_a_season_that_takes_only_what_says_whose_it_is_says_so(conn):
-    show = store.add_series(conn, tmdb_id=801, title="Example Show", now=_at(9))
-    for season in (1, 2):
-        store.add_episode(conn, show, season, 1, air_date_utc=_at(2000))
-    episode = store.list_episodes(conn, show)[0]["id"]
-    store.add_series(conn, tmdb_id=802, title="Example Show (2010)", now=_at(9), year=2010)
-    namesakes.link(conn)
-    conn.commit()
-    gave_up = []
-    for n in range(8):
-        grab = state.begin_grab(
-            conn, tracking_id=f"t{n}", kind="tv", title_id=show, release_title=f"Show.S01E01-{n}",
-            guid=f"g{n}", origin="backlog", now=_at(5), episode_ids=[episode],
-        )  # fmt: skip
-        state.set_grab_state(conn, grab, "downloading", _at(5))
-        why = f"{state.OTHER_SHOW}Example Show (2010), not Example Show"
-        gave_up.append(failures.release_failed(conn, grab, why, now=_at(4), next_release=str))
-    assert gave_up == [[]] * 7 + [[1]]
-    engine = _on_engine(conn)
-    waiting = {q.episodes[0].season: q.attention for q in engine.queue()}
-    assert waiting == {1: ANOTHERS, 2: ""}
-    [card] = engine_queue(engine, NOW)[0]
-    assert card["search_hint"].startswith(ANOTHERS)
 
 
 def _attempted(conn, movie: int, **columns: object) -> None:
@@ -1170,7 +1209,7 @@ def test_a_held_download_the_client_no_longer_queues_had_finished(conn, reason, 
     assert item.progress == percent
 
 
-def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn, monkeypatch):
+def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn):
     show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=NOW.isoformat())
     ends = ["none_taken", search_state.UNNAMED_PACKS, "none_found"]
     for season, outcome in enumerate(ends, 1):
@@ -1191,24 +1230,6 @@ def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn
     assert len(told) == 1 and "Harbour Lights, season 2" in told[0]
     [card] = engine_queue(engine, NOW)[0]
     assert card["search_hint"].startswith(UNNAMED_PACKS)
-    # Activity asks an admin about it, and does not also say that the show is looked for.
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(current, "_published", [engine])
-    config_store.add_indexer(
-        conn,
-        "k" * 64,
-        name="Indexer A",
-        base_url="https://indexer.example",
-        api_key="k",
-        now=_at(9),
-    )
-    titles.reset()
-    said = needs.say(conn, "k" * 64, sources={}, rate=None, watching=0)
-    titles.reset()
-    assert [e["title"] for e in said["needs"] if "Harbour Lights" in (e["title"] or "")] == [
-        told[0].partition(". mediaman")[0]
-    ]
-    assert not [e["title"] for e in said["now"] if "Harbour Lights" in (e["title"] or "")]
 
 
 @pytest.mark.parametrize(

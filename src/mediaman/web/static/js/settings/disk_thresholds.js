@@ -2,7 +2,8 @@
  * settings/disk_thresholds.js — Plex library pills + per-library folder cards.
  *
  * Responsibilities:
- *   - Fetch /api/plex/libraries and paint the picker, a toggle button for each
+ *   - Fetch /api/plex/libraries once the section is first shown, and paint the picker, a toggle
+ *     button for each
  *   - Maintain the selected-library set
  *   - Build each library's "dt-card": its folder and how full the disk behind it is
  *   - Say which libraries share a disk, and so one line of what is evicted next
@@ -30,7 +31,8 @@
  *   MM.settings.diskThresholds.things(state)            — each library's selection and folder by its own key
  *   MM.settings.diskThresholds.rebase(mine, stored, keep) — `stored` with the kept things of `mine`
  *   MM.settings.diskThresholds.titleOf(id)
- *   MM.settings.diskThresholds.loadLibraries()          — asks Plex for its libraries again
+ *   MM.settings.diskThresholds.loadLibraries()          — asks Plex for its libraries again, once
+ *                                                         the section has been shown
  */
 (function () {
   'use strict';
@@ -40,6 +42,8 @@
 
   var PLEX_LIBRARIES = [];
   var LOADED = false;
+  // Whether the section has been on show: until then nothing is asked for it.
+  var WANTED = false;
   var SELECTED_LIBS = [];
   // Every library's entry: what was saved, with what is typed kept over it.
   var DISK_THRESHOLDS = {};
@@ -488,7 +492,11 @@
     });
     SELECTED_LIBS = stored.libs;
     DISK_THRESHOLDS = stored.disk;
-    loadPlexLibraries({ recent: true });
+    document.addEventListener('mm:you-shown', function (e) {
+      if (WANTED || !/^settings\/libraries(\/|$)/.test(String((e.detail || {}).view))) return;
+      WANTED = true;
+      loadPlexLibraries({ recent: true });
+    });
   }
 
   function copy(value) { return JSON.parse(JSON.stringify(value)); }
@@ -565,7 +573,7 @@
     rebase: rebase,
     fromServer: fromServer,
     titleOf: titleOf,
-    loadLibraries: loadPlexLibraries,
+    loadLibraries: function () { if (WANTED) loadPlexLibraries(); },
     getSelectedLibs: function () { return SELECTED_LIBS; },
   };
 })();

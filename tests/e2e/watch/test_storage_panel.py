@@ -108,7 +108,6 @@ def test_storage_the_meter_opens_the_panel_on_what_is_available(
             "Storage",
             "Reclaimable",
             "Evicted",
-            "Activity",
         ]
         _moved(taken, reduced)
         assert page.errors == []  # type: ignore[attr-defined]
@@ -1129,8 +1128,7 @@ def test_storage_allow_lets_the_held_download_go_on(
     page = _open(browser, app)
     try:
         _panel(page)
-        # Little is available, and an admin has to say whether more may go today.
-        page.wait_for_selector(".space-meter.space-meter--warn.has-need")
+        page.wait_for_selector(".space-meter.space-meter--warn")
         assert "does not count while eviction is held there by today’s limit." in _text(
             page, ".space-fig__one.is-on .space-fig__line"
         )
@@ -1147,8 +1145,6 @@ def test_storage_allow_lets_the_held_download_go_on(
         assert _text(page, ".space-notice--ok").startswith(
             "Allowed 250 GB more today on TV & Anime."
         )
-        # Answered, it asks for nobody: well before the header would ask again by itself.
-        page.wait_for_selector(".space-meter:not(.has-need)", timeout=10000)
         page.wait_for_function(
             "() => document.querySelector('#space-rule').textContent.includes('Evicts only')",
             timeout=20000,
@@ -1589,9 +1585,7 @@ def test_storage_evicted_download_is_a_short_button_and_full_history_opens_the_e
     try:
         _panel(page)
         _tab(page, "evicted")
-        assert page.get_attribute("#space-evicted .space-more", "href") == (
-            "/history?action=evictions"
-        )
+        assert page.get_attribute("#space-evicted .space-more", "href") == ("/history")
         button = page.locator("#space-evicted .space-item .space-go").first
         assert _text(page, "#space-evicted .space-item .space-go") == "Re-download"
         title = button.evaluate(
@@ -1682,7 +1676,7 @@ def test_storage_tabs_at_twice_the_text_size_stay_clear_of_the_close_button(
         page.evaluate(
             "() => document.querySelectorAll('.space-tab').forEach(t => t.style.fontSize = '28px')"
         )
-        for name in ("storage", "activity"):
+        for name in ("storage", "evicted"):
             _tab(page, name)
             assert page.evaluate(_TABS_AMISS) == [], name
         assert page.errors == []  # type: ignore[attr-defined]

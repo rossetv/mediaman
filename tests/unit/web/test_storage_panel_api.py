@@ -27,10 +27,8 @@ from mediaman.domain.eviction.run import CLIENT_KEY
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
-from mediaman.web.repository import watch_library
 from mediaman.web.routes.dashboard import _data, _lists, _one_read
 from mediaman.web.routes.dashboard import router as dashboard_router
-from mediaman.web.routes.watch import all_titles
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -49,8 +47,11 @@ PATHS = [
 class _HoldsEveryTitle:
     """A running engine that holds every title and downloads nothing."""
 
-    def title_for(self, kind, **_ids):
-        return SimpleNamespace(key=TitleKey(kind, 999_999))
+    def title_for(self, kind, *, tmdb_id=None, tvdb_id=None, path=None):
+        return SimpleNamespace(key=TitleKey(kind, tmdb_id or 999_999), tvdb_id=tvdb_id)
+
+    def titles_for(self, asks):
+        return tuple(self.title_for(kind, tmdb_id=t, tvdb_id=v) for kind, t, v, _ in asks)
 
     def states(self, keys):
         return dict.fromkeys(keys)
@@ -129,6 +130,13 @@ def _ago(days: float) -> datetime:
     return now_utc() - timedelta(days=days)
 
 
+def _give_id(conn, media_id):
+    """Plex's id for the title, each its own: with none, only a file on record makes it
+    the engine's."""
+    conn.execute("UPDATE media_items SET tmdb_id = 1000 + rowid WHERE id = ?", (media_id,))
+    conn.commit()
+
+
 def _film(conn, world, key, gb, *, added=400, watched=None, **extra):
     insert_media_item(
         conn,
@@ -142,6 +150,7 @@ def _film(conn, world, key, gb, *, added=400, watched=None, **extra):
         file_size_bytes=gb * GB,
         **extra,
     )
+    _give_id(conn, key)
 
 
 def _season(conn, world, show, number, gb, *, kind="tv_season", added=400, watched=None):
@@ -160,6 +169,7 @@ def _season(conn, world, show, number, gb, *, kind="tv_season", added=400, watch
         file_path=f"{world.tv}/{show}/S{number}",
         file_size_bytes=gb * GB,
     )
+    _give_id(conn, f"{show}-s{number}")
 
 
 def _keep(conn, media_id):
@@ -318,7 +328,7 @@ class TestAvailable:
     ):
         monkeypatch.setattr(
             _data,
-            "_cached_disk_usage",
+            "_media_root_usage",
             lambda path: {"total_bytes": 100 * GB, "used_bytes": 60 * GB, "free_bytes": 40 * GB},
         )
         insert_media_item(conn, id="m", media_type="movie", file_size_bytes=30 * GB)
@@ -1232,24 +1242,6 @@ def test_with_downloads_off_the_panel_says_so_and_drops_what_the_last_pass_said(
     assert stats["storage"]["reclaimable_bytes"] == 0
 
 
-@pytest.mark.parametrize("mode", ["on", "off"])
-def test_while_the_library_is_not_moved_in_nothing_is_reclaimable_or_next_to_go(
-    conn, world, get, mode
-):
-    _film(conn, world, "old-film", 10)
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
-    conn.execute("UPDATE settings SET value = ? WHERE key = 'eviction_mode'", (mode,))
-    conn.commit()
-
-    stats = get("/api/dashboard/stats")
-    lines = get("/api/dashboard/reclaimable")
-
-    assert stats["storage"]["reclaimable_bytes"] == 0
-    assert [d["held_by"] for d in stats["storage"]["disks"]] == ["not_moved_in"] * 2
-    assert [n["kind"] for n in stats["notices"]] == ["not_moved_in"]
-    assert lines["disks"] == []
-
-
 @pytest.mark.parametrize(
     ("step", "kind"), [("not_in_arr", "held_file"), ("looking", "held_waiting")]
 )
@@ -1272,19 +1264,6 @@ def test_an_old_file_held_apart_is_named_to_the_admin_on_both_tabs(
 
     assert [n["files"] for n in held] == [[{"title": "A Film", "path": str(link)}]]
     assert set(held[0]["tabs"]) == {"storage", "reclaimable"}
-
-
-def test_all_titles_offers_nothing_to_reclaim_and_no_order_while_not_moved_in(conn, world):
-    _film(conn, world, "old-film", 10)
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
-    movies = watch_library.library_movies(conn, ["1"])
-
-    library = all_titles.load(conn, "admin", ["1"], movies, [], admin=True)
-    said = all_titles.bar(conn, library, "", now_utc(), "next")
-
-    assert library.reclaimable == {}
-    assert all(t.untouched_at is None for t in library.titles) and library.titles
-    assert "brought in" in said["fact"]
 
 
 def test_a_limit_a_new_day_covers_is_told_as_going_on_by_itself(conn, world, get):

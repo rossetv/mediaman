@@ -52,15 +52,11 @@ def send(app_factory, conn, monkeypatch):
     return to_app
 
 
-def test_a_film_is_looked_for_no_more_once_the_switch_is_off(send):
-    (late,) = _made("title_manage_harness.js", "stopLooking")["late"]
-    assert send(late["url"], late.get("body")) == 200
-
-
-def test_a_look_and_the_switches_of_a_season_are_taken(send):
-    url, body = _made("title_season_list_harness.js", "tools")["sent"]
+def test_a_cancel_of_a_film_is_taken(send):
+    [[url, body]] = _made("title_go_harness.js", "cancelFilm")["over"]["sent"]
     assert send(url, body) == 200
-    later = _made("title_season_list_harness.js", "switchOff")["pressed"]["later"]
-    assert send(later["url"], later["body"]) == 200
-    (on,) = _made("title_season_list_harness.js", "switchBack")["after"]
-    assert send(later["url"], on) == 200
+
+
+def test_the_switches_of_a_season_are_taken(send):
+    [[url, body]] = _made("title_season_list_harness.js", "switchOff")["pressed"]["sent"]
+    assert send(url, body) == 200

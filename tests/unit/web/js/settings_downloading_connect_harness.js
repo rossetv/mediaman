@@ -35,6 +35,7 @@ function load(answer = () => undefined) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   SCRIPTS.forEach((s) => vm.runInContext(fs.readFileSync(path.join(JS, s), 'utf8'), ctx, { filename: s }));
   ctx.MM.reauth = { run: (fn, words) => { seen.asked.push(words.title); return fn(); } };
   return { C: ctx.MM.settings.downloadingConnect, seen };
@@ -42,13 +43,15 @@ function load(answer = () => undefined) {
 
 const made = (method, url) => (method === 'POST' && url === '/api/engine/indexers'
   ? { ok: true, indexer: { id: 4 }, status: 201 } : undefined);
+/* As the server answers once it has asked the indexer itself. */
+const asked = (method, url) => made(method, url) && Object.assign({ checked: true }, made(method, url));
 const checked = (body, first = () => undefined) => (method, url) => first(method, url) ||
   (/\/check$/.test(url) ? body : undefined);
 const short = (result) => ({ id: result.id, field: result.field, text: result.text, needsPath: result.needsPath, checked: result.checked });
 
 const scenarios = {
   async add() {
-    const p = load(checked(data(), made));
+    const p = load(checked(data(), asked));
     const result = await p.C.indexer({ address: ' https://api.example.test/nab/api?apikey=abc123 ' }, data({ indexers: [{ id: 1, name: 'example' }] }));
     return { result: short(result), requests: p.seen.requests, asked: p.seen.asked };
   },
@@ -145,6 +148,12 @@ const scenarios = {
   async invalid() {
     const p = load(() => ({ status: 422, detail: [{ loc: ['body', 'base_url'], msg: 'Value error, must not hold a user name or password' }] }));
     const result = await p.C.indexer({ address: 'https://u:p@example.test', key: 'k' }, data());
+    return { result: short(result), requests: p.seen.requests.length };
+  },
+
+  async notWorking() {
+    const p = load(() => ({ status: 422, error: 'not_working', field: 'api_key', message: 'Refused, so nothing was saved.' }));
+    const result = await p.C.indexer({ address: 'https://example.test', key: 'k' }, data());
     return { result: short(result), requests: p.seen.requests.length };
   },
 

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from plexapi.exceptions import Unauthorized
 
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import grant_recent_reauth
@@ -22,6 +23,7 @@ from mediaman.platform.storage import disk_reads
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import, setup_libraries
+from mediaman.web.routes.settings.api import service_answers
 from tests.helpers.factories import insert_settings
 
 FIXTURES = json.loads(
@@ -476,3 +478,23 @@ def test_the_question_says_what_plex_lists_in_the_folder_before_it_is_read(
     answer = _save(client, ("2", "tv", folders["telly"]))
 
     assert answer.json()["empty"][0]["warning"].startswith("Plex still lists 12 titles in this")
+
+
+def test_reading_the_libraries_is_kept_as_a_test_of_plex(
+    client, conn, scans, secret_key, monkeypatch
+):
+    insert_settings(conn, plex_libraries=json.dumps(["1"]))
+    client.get("/api/setup/libraries")
+    kept = service_answers(conn, secret_key)["plex"]
+    assert (kept["ok"], kept["name"], kept["due"]) == (True, "Attic Box", False)
+    assert kept["libraries"] == [{"name": "Films", "on": True, "seen": True}]
+
+    def refuses():
+        raise Unauthorized("(401) unauthorized; made-up-token")
+
+    monkeypatch.setattr(setup_libraries, "plex_connector", lambda *_: refuses)
+    answer = client.get("/api/setup/libraries")
+    kept = service_answers(conn, secret_key)["plex"]
+    assert answer.json()["error"] == "plex_refused"
+    assert (kept["ok"], kept["error"]) == (False, "auth_failed")
+    assert "made-up-token" not in json.dumps(kept) + answer.text

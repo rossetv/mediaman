@@ -168,12 +168,11 @@ class _Failing:
     ("mode", "engine"),
     [
         ("off", _Stamped({"/movies/F/f.mkv": NEWER})),
-        ("shadow", _Stamped({"/movies/F/f.mkv": NEWER})),
         ("on", None),
         ("on", _Failing(EngineError("no answer"))),
         ("on", _Failing(sqlite3.OperationalError("locked"))),
     ],
-    ids=["off", "shadow", "starting", "engine_error", "database_error"],
+    ids=["off", "starting", "engine_error", "database_error"],
 )
 def test_while_the_engine_cannot_be_read_no_date_is_known(monkeypatch, mode, engine):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)

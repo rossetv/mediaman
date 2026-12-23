@@ -58,7 +58,7 @@
   function none(body) {
     return {
       title: 'Your first title',
-      lead: body.ctx.state.mode === 'shadow' ? 'On trial: mediaman searches but downloads nothing.' : 'Downloading is switched off.',
+      lead: 'Downloading is switched off.',
     };
   }
 
@@ -182,7 +182,7 @@
 
     function search(term) {
       var turn = ++asked;
-      MM.api.get('/api/watch/search/tmdb?q=' + encodeURIComponent(term)).then(function (answer) {
+      MM.api.get('/api/watch/search/tmdb?q=' + encodeURIComponent(term) + '&every_held=1').then(function (answer) {
         if (!live() || turn !== asked) return;
         var kinds = ctx.state.kinds;
         var cards = answer.items.filter(function (c) { return offered(c, kinds); })

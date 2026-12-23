@@ -13,6 +13,7 @@ import requests
 from mediaman.domain.downloads import _notification_backoff, request_updates
 from mediaman.domain.downloads._notification_claims import STRANDED_CLAIM_GRACE_SECONDS
 from mediaman.domain.downloads.notifications import check_download_notifications
+from mediaman.domain.downloads.request_updates import Sought
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
@@ -301,9 +302,9 @@ class TestReady:
         )
 
 
-def _searching(*tmdb_ids: int) -> list[dict]:
+def _searching(*tmdb_ids: int) -> list[Sought]:
     since = NOW.timestamp() - 2 * 3600
-    return [{"kind": "movie", "tmdb_id": n, "searching_since": since} for n in tmdb_ids]
+    return [Sought(TitleKey("movie", n), since) for n in tmdb_ids]
 
 
 def _pass(conn, *tmdb_ids: int) -> None:
@@ -311,18 +312,15 @@ def _pass(conn, *tmdb_ids: int) -> None:
 
 
 class TestUpdates:
-    def test_still_looking_and_couldnt_find_are_one_mail_each(self, conn, mailer):
-        for tmdb_id in (1, 2, 3, 4):
-            _ask(conn, tmdb_id)
+    def test_all_that_is_still_looked_for_is_one_mail(self, conn, mailer):
+        _ask(conn, 1)
+        _ask(conn, 2)
         _ask(conn, 1, "ben")
-        for tmdb_id in (3, 4):
-            request_updates.close_given_up(conn, {"kind": "movie", "tmdb_id": tmdb_id}, None)
 
         _pass(conn, 1, 2)
         _pass(conn, 1, 2)
 
         assert _sent(mailer) == [
-            ("mia@example.com", "Couldn’t find: Film 3 and 1 more"),
             ("mia@example.com", "Still looking: Film 1 and 1 more"),
             ("ben@example.com", "Still looking: Film 1"),
         ]

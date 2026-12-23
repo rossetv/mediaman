@@ -64,6 +64,7 @@ async function libraries(opts, usage, answer) {
   };
   const disk = p.ctx.MM.settings.diskThresholds;
   disk.init(Object.assign({ selectedLibs: ['1'], diskThresholds: {} }, opts));
+  p.fire(p.doc, 'mm:you-shown', { detail: { group: 'settings', view: 'settings/libraries' } });
   await settle();
   const card = (n) => p.doc.querySelector('.dt-card[data-lib-id="' + n + '"]');
   const input = (n, f) => card(n).querySelector('[data-field="' + f + '"]');

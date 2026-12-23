@@ -18,13 +18,18 @@ function world() {
   const document = makeDocument();
   const clock = { at: START, timers: [], next: 1 };
   const reads = [];
+  const posts = [];
+  const toasts = [];
   const window = {
+    UIFeedback: { toast: (text, opts) => toasts.push({ text, undo: opts && opts.action && opts.action.onClick }), error: (text) => toasts.push({ text }) },
     performance,
     MMWatch: { core: { safePath: (p) => p, settingsUrl: '/settings#notifications' } },
     MM: {
       api: {
         poll: (fn) => fn,
-        get: (url) => new Promise((resolve, reject) => reads.push({ url, at: clock.at - START, resolve, reject })),
+        messageOf: (err, words) => err.message || words,
+        post: (url, body) => new Promise((resolve, reject) => posts.push({ url, body, resolve, reject })),
+        get: (url, how) => new Promise((resolve, reject) => reads.push({ url, at: clock.at - START, signal: how && how.signal, resolve, reject })),
       },
     },
   };
@@ -34,8 +39,10 @@ function world() {
     clock,
     setTimeout: (fn, ms) => { clock.timers.push({ id: clock.next, fn, due: clock.at + ms }); return clock.next++; },
     clearTimeout: (id) => { clock.timers = clock.timers.filter((t) => t.id !== id); },
+    AbortController,
   });
   vm.runInContext('Date.now = function () { return clock.at; };', context);
+  const lose = require('./fake_reach')(context);
   for (const file of ['core/dom.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js']) {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), context, { filename: file });
   }
@@ -50,7 +57,7 @@ function world() {
   };
   const answer = async (now) => { reads[reads.length - 1].resolve(copy(now)); await settle(); };
   const fail = async (status) => { reads[reads.length - 1].reject({ status }); await settle(); };
-  return { window, document, clock, reads, next, step, answer, fail };
+  return { window, document, clock, reads, posts, toasts, next, step, answer, fail, lose };
 }
 
 function watching(first) {
@@ -72,11 +79,12 @@ function paged(name, admin) {
     admin: !!admin,
     data: () => state.d,
     now: () => state.now,
+    ref: () => state.d.ref,
     ask: (seasons, from) => new Promise((resolve, reject) => { state.asked.push({ seasons, from }); state.resolve = resolve; state.reject = reject; }),
     refresh: () => state.refreshed++,
   };
   const go = w.window.MM.title.go.make(page);
-  [go.button, go.more, go.under].forEach((n) => w.document.body.appendChild(n));
+  [go.button, go.cancel, go.more, go.under].forEach((n) => w.document.body.appendChild(n));
   go.draw();
   return Object.assign(w, { state, go });
 }
@@ -86,7 +94,54 @@ const face = (b) => ({
   href: b.getAttribute('href'), role: b.getAttribute('role'), busy: b.getAttribute('aria-busy'),
 });
 
+/* A press on Cancel, answered with *answer*, and its Undo: what was sent, and what was said. */
+async function cancelling(name, answer, { can = 'stop', change = () => {} } = {}) {
+  const p = paged(name, can === 'stop');
+  p.state.now.item.can = [can];
+  change(p.state.now);
+  p.go.draw();
+  const shown = !p.go.cancel.hasAttribute('hidden');
+  click(p.document, p.go.cancel);
+  const said = p.go.cancel.textContent;
+  const sent = p.posts.map((c) => [c.url, c.body]);
+  p.posts[0].resolve(answer);
+  await settle();
+  const after = { ...copy(p.state.now), item: null };
+  p.state.now = after;
+  p.go.draw();
+  const toast = p.toasts[0];
+  if (toast.undo) toast.undo();
+  await settle();
+  return { shown, said, sent, toast: toast.text, asked: p.state.asked, again: p.posts.slice(1).map((c) => [c.url, c.body]), over: p.go.cancel.hasAttribute('hidden') };
+}
+
 const SCENARIOS = {
+  async cancelFilm() {
+    const late = await cancelling('ttl_coming', { ok: true, arrived: 1, all: true, again: [] });
+    return {
+      over: await cancelling('ttl_coming', { ok: true, arrived: 0, all: false, again: [{}] }),
+      late: [late.toast, late.asked],
+      viewer: await cancelling('ttl_coming', { ok: true, arrived: 0, all: false, again: [{}] }, { can: 'forget' }),
+    };
+  },
+  async cancelAskedShow() {
+    const out = await cancelling('ttl_coming_show', { ok: true, arrived: 0, all: false, again: [{ search_seasons: [2] }] }, { can: 'forget' });
+    return [out.sent[0], out.asked];
+  },
+  async cancelShow() {
+    return cancelling('ttl_coming_show', { ok: true, arrived: 2, all: false, again: [{ season: 1, episodes: [3, 4] }] }, { change: (now) => {
+      now.item.season = null;
+      now.item.seasons = [{ n: 1 }, { n: 2 }];
+      now.seasons[0].coming = [1, 2, 3, 4].map((n) => ({ n, percent: 10 }));
+    } });
+  },
+  async cancelRefused() {
+    const p = paged('ttl_coming', true);
+    click(p.document, p.go.cancel);
+    p.posts[0].reject({ message: 'The download engine is starting.' });
+    await settle();
+    return [p.toasts.map((t) => t.text), p.go.cancel.textContent];
+  },
   /* "Try again" goes as it is pressed: the focus goes to the button above it. */
   async retryFocus() {
     const w = paged('ttl_none', false);
@@ -168,6 +223,19 @@ const SCENARIOS = {
     second();
     return { changed: w.seen.changed.length, whileOneIsOut, thenReads: w.reads.length - whileOneIsOut };
   },
+  // None of the reads is answered, as in an outage.
+  async shownInAnOutage() {
+    const w = watching(TITLES.ttl_coming.now);
+    for (let i = 0; i < 4; i++) {
+      w.document.hidden = true;
+      w.document.listeners.visibilitychange.forEach((fn) => fn());
+      w.document.hidden = false;
+      w.document.listeners.visibilitychange.forEach((fn) => fn());
+    }
+    const held = w.reads.filter((r) => !r.signal.aborted).length;
+    w.watch.stop();
+    return { held, afterStop: w.reads.filter((r) => !r.signal.aborted).length };
+  },
   async hiddenTab() {
     const w = watching(TITLES.ttl_coming.now);
     w.document.hidden = true;
@@ -202,15 +270,14 @@ const SCENARIOS = {
   },
   async unreached() {
     const w = watching(TITLES.ttl_coming.now);
-    const lost = [];
+    const at = () => { const now = w.seen.changed[w.seen.changed.length - 1]; return now ? [now.lost, w.clock.at - now.readAt] : []; };
     await w.step(5000);
-    for (let i = 0; i < 13; i++) {
-      await w.fail(0);
-      lost.push(w.watch.get().lost === true);
-      await w.step(5000);
-    }
-    await w.answer(TITLES.ttl_coming.now);
-    return { first: lost[0], after: lost[lost.length - 1], told: w.seen.changed.length, back: w.watch.get().lost === true };
+    await w.fail(500);
+    const failed = at();
+    w.lose(true);
+    const lost = at();
+    w.lose(false);
+    return { failed, lost, back: at()[0] };
   },
   async gone() {
     const w = watching(TITLES.ttl_coming.now);
@@ -238,8 +305,16 @@ const SCENARIOS = {
     const seasons = w.seen.arrived;
     const film = watching(TITLES.ttl_coming.now);
     await film.step(5000);
-    await film.answer(nowOf('ttl_coming', { library_ref: 'movie-501', item: null }));
-    return { seasons, film: film.seen.arrived, changed: w.seen.changed.length };
+    const there = nowOf('ttl_coming', { library_ref: 'movie-501', item: null });
+    await film.answer(there);
+    const held = film.watch.get().item.state;
+    // The whole title could not be read: it is asked for again.
+    await film.step(5000);
+    await film.answer(there);
+    const copied = watching(nowOf('ttl_here', { copy: copy(TITLES.ttl_coming.now.item) }));
+    await copied.step(5000);
+    await copied.answer(TITLES.ttl_here.now);
+    return { seasons, film: film.seen.arrived, held, drawn: film.seen.changed.length, copy: copied.seen.arrived, changed: w.seen.changed.length };
   },
   async oneButton() {
     const p = paged('ttl_none');
@@ -320,14 +395,14 @@ const SCENARIOS = {
     return { quiet, then: { text: p.go.under.textContent, hidden: p.go.under.hasAttribute('hidden') } };
   },
   async line() {
-    const p = paged('ttl_stuck', true);
+    const p = paged('ttl_lost', true);
+    p.state.now.mail = null;
+    p.go.draw();
     const line = p.go.under.querySelector('.ttl__status');
     p.go.draw();
-    const link = line.querySelector('.ttl-link');
     return {
       button: { href: p.go.button.getAttribute('href'), label: p.go.button.getAttribute('aria-label') },
-      text: line.textContent, bad: line.classList.contains('ttl-bad'), kept: p.go.under.querySelector('.ttl__status') === line,
-      link: [link.getAttribute('href'), link.hasAttribute('data-dl-open')],
+      text: line.textContent, kept: p.go.under.querySelector('.ttl__status') === line,
     };
   },
   async lineGet() {
@@ -354,7 +429,7 @@ const SCENARIOS = {
     const gb = 1024 ** 3;
     const p = paged('ttl_none', true);
     const viewer = paged('ttl_none');
-    p.reads[0].resolve({ low: 7 * gb, high: 20 * gb, free: 410 * gb });
+    p.reads[0].resolve({ low: 7 * gb, high: 20 * gb, spare: 410 * gb });
     await settle();
     p.go.draw();
     return { urls: p.reads.map((r) => r.url), viewer: viewer.reads.length, line: p.go.under.textContent };

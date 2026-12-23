@@ -12,9 +12,16 @@ from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.downloads.strip import StripItem
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineError, EpisodeRef, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import (
+    EngineError,
+    EpisodeRef,
+    Health,
+    QueueStatus,
+    Release,
+    TitleKey,
+)
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.library.activity import needs
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library.catalog import LibraryIndex, clear_library_index
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -599,13 +606,17 @@ def test_the_strip_says_of_a_search_whether_it_runs_now(engine, viewer):
 
 
 @pytest.mark.parametrize("admin", [True, False])
-def test_only_an_admin_is_told_whether_the_server_needs_them(
+def test_only_an_admin_is_told_what_mediaman_cannot_get_over_alone(
     admin, engine, viewer, conn, monkeypatch
 ):
-    monkeypatch.setattr(needs, "something_needs_you", lambda conn, secret_key: True)
+    down = Problem("nzbget_login", "stop", "get", "nzbget", "", what="wrong")
+    monkeypatch.setattr(engine, "health", lambda: Health(found=(down,)))
     if admin:
         _as_admin(conn)
 
-    chip = _get(viewer).json()["chip"]
+    fire = _get(viewer).json()["chip"].get("fire", "absent")
 
-    assert chip.get("server", "absent") == (True if admin else "absent")
+    if admin:
+        assert fire["text"].startswith("NZBGet refuses") and fire["href"].startswith("/settings/")
+    else:
+        assert fire == "absent"

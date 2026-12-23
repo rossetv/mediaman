@@ -73,14 +73,11 @@
     "state": "ask",
     "open": true,
     "apps": [],
-    "came": 0,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -116,14 +113,11 @@
     "state": "ask",
     "open": true,
     "apps": [],
-    "came": 0,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -159,14 +153,11 @@
     "state": "ask",
     "open": true,
     "apps": [],
-    "came": 0,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -202,9 +193,7 @@
     "state": "ask",
     "open": true,
     "apps": [],
-    "came": 0,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -212,7 +201,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -247,9 +235,7 @@
     "state": "ask",
     "open": true,
     "apps": [],
-    "came": 0,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -257,104 +243,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
-   "email": null,
-   "address": null,
-   "delete": {
-    "state": "none",
-    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
-   },
-   "asks": [],
-   "hidden": []
-  },
-  "library_old_apps_saved": {
-   "ok": true,
-   "has_users": true,
-   "refused": "taken",
-   "cookie_kept": true,
-   "admin": true,
-   "user": "morgan",
-   "mode": "on",
-   "finished": false,
-   "progress": {
-    "finished": false,
-    "missing": [
-     "indexer",
-     "client"
-    ]
-   },
-   "plex": {
-    "state": "ok",
-    "url": "http://192.168.1.20:32400"
-   },
-   "tmdb": true,
-   "library": {
-    "state": "ask",
-    "open": true,
-    "apps": [],
-    "came": 0,
-    "read": true,
-    "more": [],
-    "unfound": 0
-   },
-   "kinds": [
-    "movie",
-    "tv"
-   ],
-   "first": null,
-   "old": {
-    "state": "in",
-    "apps": [
-     "sonarr",
-     "radarr"
-    ],
-    "title": null
-   },
-   "email": null,
-   "address": null,
-   "delete": {
-    "state": "none",
-    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
-   },
-   "asks": [],
-   "hidden": []
-  },
-  "library_partly": {
-   "ok": true,
-   "has_users": true,
-   "refused": "taken",
-   "cookie_kept": true,
-   "admin": true,
-   "user": "morgan",
-   "mode": "on",
-   "finished": false,
-   "progress": {
-    "finished": false,
-    "missing": [
-     "indexer",
-     "client"
-    ]
-   },
-   "plex": {
-    "state": "ok",
-    "url": "http://192.168.1.20:32400"
-   },
-   "tmdb": true,
-   "library": {
-    "state": "partly",
-    "open": true,
-    "apps": [],
-    "came": 412,
-    "read": true,
-    "more": [],
-    "unfound": 0
-   },
-   "kinds": [
-    "movie",
-    "tv"
-   ],
-   "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -392,9 +280,7 @@
      "sonarr",
      "radarr"
     ],
-    "came": 1326,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -402,7 +288,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -439,9 +324,7 @@
     "apps": [
      "radarr"
     ],
-    "came": 1240,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -449,7 +332,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -484,9 +366,7 @@
     "state": "reading",
     "open": true,
     "apps": [],
-    "came": 0,
     "read": false,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -494,7 +374,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -529,9 +408,7 @@
     "state": "plex",
     "open": true,
     "apps": [],
-    "came": 0,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -539,7 +416,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -574,9 +450,7 @@
     "state": "empty",
     "open": true,
     "apps": [],
-    "came": 0,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -584,7 +458,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -619,9 +492,7 @@
     "state": "ask",
     "open": true,
     "apps": [],
-    "came": 0,
     "read": false,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -629,7 +500,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -664,9 +534,7 @@
      "sonarr",
      "radarr"
     ],
-    "came": 1326,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -674,7 +542,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -712,9 +579,7 @@
      "sonarr",
      "radarr"
     ],
-    "came": 1326,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -728,7 +593,6 @@
     "year": 2019,
     "poster_url": "/api/poster/501"
    },
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -763,9 +627,7 @@
      "sonarr",
      "radarr"
     ],
-    "came": 1326,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -779,7 +641,6 @@
     "year": 2021,
     "poster_url": null
    },
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -814,9 +675,7 @@
      "sonarr",
      "radarr"
     ],
-    "came": 1326,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -824,54 +683,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
-   "email": null,
-   "address": null,
-   "delete": {
-    "state": "none",
-    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
-   },
-   "asks": [],
-   "hidden": []
-  },
-  "trial": {
-   "ok": true,
-   "has_users": true,
-   "refused": "taken",
-   "cookie_kept": true,
-   "admin": true,
-   "user": "morgan",
-   "mode": "shadow",
-   "finished": false,
-   "progress": {
-    "finished": false,
-    "missing": [
-     "indexer"
-    ]
-   },
-   "plex": {
-    "state": "ok",
-    "url": "http://192.168.1.20:32400"
-   },
-   "tmdb": true,
-   "library": {
-    "state": "arr",
-    "open": true,
-    "apps": [
-     "sonarr",
-     "radarr"
-    ],
-    "came": 1326,
-    "read": true,
-    "more": [],
-    "unfound": 0
-   },
-   "kinds": [
-    "movie",
-    "tv"
-   ],
-   "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -909,9 +720,7 @@
      "sonarr",
      "radarr"
     ],
-    "came": 1326,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -919,7 +728,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": null,
    "address": null,
    "delete": {
@@ -954,9 +762,7 @@
      "sonarr",
      "radarr"
     ],
-    "came": 1326,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -964,166 +770,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
-   "email": "mediaman@example.org",
-   "address": "http://192.168.1.20:8282",
-   "delete": {
-    "state": "ok",
-    "line": null
-   },
-   "asks": [],
-   "hidden": [
-    "delete"
-   ]
-  },
-  "overview_old_settings_left": {
-   "ok": true,
-   "has_users": true,
-   "refused": "taken",
-   "cookie_kept": true,
-   "admin": true,
-   "user": "morgan",
-   "mode": "on",
-   "finished": true,
-   "progress": {
-    "finished": true,
-    "missing": []
-   },
-   "plex": {
-    "state": "ok",
-    "url": "http://192.168.1.20:32400"
-   },
-   "tmdb": true,
-   "library": {
-    "state": "arr",
-    "open": false,
-    "apps": [
-     "sonarr",
-     "radarr"
-    ],
-    "came": 1326,
-    "read": true,
-    "more": [],
-    "unfound": 0
-   },
-   "kinds": [
-    "movie",
-    "tv"
-   ],
-   "first": null,
-   "old": {
-    "state": "left",
-    "apps": [
-     "sonarr",
-     "radarr"
-    ],
-    "title": null
-   },
-   "email": "mediaman@example.org",
-   "address": "http://192.168.1.20:8282",
-   "delete": {
-    "state": "ok",
-    "line": null
-   },
-   "asks": [],
-   "hidden": [
-    "delete"
-   ]
-  },
-  "overview_old_not_brought_in": {
-   "ok": true,
-   "has_users": true,
-   "refused": "taken",
-   "cookie_kept": true,
-   "admin": true,
-   "user": "morgan",
-   "mode": "on",
-   "finished": true,
-   "progress": {
-    "finished": true,
-    "missing": []
-   },
-   "plex": {
-    "state": "ok",
-    "url": "http://192.168.1.20:32400"
-   },
-   "tmdb": true,
-   "library": {
-    "state": "arr",
-    "open": true,
-    "apps": [
-     "radarr"
-    ],
-    "came": 1240,
-    "read": true,
-    "more": [],
-    "unfound": 0
-   },
-   "kinds": [
-    "movie",
-    "tv"
-   ],
-   "first": null,
-   "old": {
-    "state": "in",
-    "apps": [
-     "sonarr"
-    ],
-    "title": null
-   },
-   "email": "mediaman@example.org",
-   "address": "http://192.168.1.20:8282",
-   "delete": {
-    "state": "ok",
-    "line": null
-   },
-   "asks": [],
-   "hidden": [
-    "delete"
-   ]
-  },
-  "overview_old_swap_waiting": {
-   "ok": true,
-   "has_users": true,
-   "refused": "taken",
-   "cookie_kept": true,
-   "admin": true,
-   "user": "morgan",
-   "mode": "on",
-   "finished": true,
-   "progress": {
-    "finished": true,
-    "missing": []
-   },
-   "plex": {
-    "state": "ok",
-    "url": "http://192.168.1.20:32400"
-   },
-   "tmdb": true,
-   "library": {
-    "state": "arr",
-    "open": false,
-    "apps": [
-     "sonarr",
-     "radarr"
-    ],
-    "came": 1326,
-    "read": true,
-    "more": [],
-    "unfound": 0
-   },
-   "kinds": [
-    "movie",
-    "tv"
-   ],
-   "first": null,
-   "old": {
-    "state": "swap",
-    "apps": [
-     "sonarr"
-    ],
-    "title": "Small Hours"
-   },
    "email": "mediaman@example.org",
    "address": "http://192.168.1.20:8282",
    "delete": {
@@ -1157,9 +803,7 @@
     "state": "reading",
     "open": false,
     "apps": [],
-    "came": 0,
     "read": false,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -1167,7 +811,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": "mediaman@example.org",
    "address": "http://192.168.1.20:8282",
    "delete": {
@@ -1204,9 +847,7 @@
      "sonarr",
      "radarr"
     ],
-    "came": 1326,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -1214,7 +855,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": "mediaman@example.org",
    "address": "http://192.168.1.20:8282",
    "delete": {
@@ -1249,9 +889,7 @@
      "sonarr",
      "radarr"
     ],
-    "came": 1326,
     "read": true,
-    "more": [],
     "unfound": 0
    },
    "kinds": [
@@ -1259,7 +897,6 @@
     "tv"
    ],
    "first": null,
-   "old": null,
    "email": "mediaman@example.org",
    "address": "http://192.168.1.20:8282",
    "delete": {

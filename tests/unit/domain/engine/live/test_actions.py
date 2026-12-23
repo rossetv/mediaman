@@ -1,4 +1,4 @@
-"""The engine's write side over real tables: what each call changes, and that none runs in shadow."""
+"""The engine's write side over real tables: what each call changes, and that none runs while off."""
 
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ class Refresher:
 
 
 class Pressed(list):
-    def __call__(self, unit):
+    def __call__(self, unit, first=frozenset()):
         self.append(unit)
 
 
@@ -193,10 +193,10 @@ def _state(conn, grab_id):
     return state.get_grab(conn, grab_id)["state"]
 
 
-# --- shadow -------------------------------------------------------------------------
+# --- off ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["shadow", "off"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_no_write_runs_unless_the_engine_is_on_and_each_leaves_the_tables_alone(
     conn, film, press, mode
 ):
