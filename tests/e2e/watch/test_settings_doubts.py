@@ -28,10 +28,17 @@ REACHED = """(key) => [...document.querySelectorAll(`[data-file='${key}'] button
   const r = b.getBoundingClientRect();
   return b.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 2)) &&
     b.contains(document.elementFromPoint(r.x + r.width / 2, r.top + 2)); }).length === 2"""
-# Whether the first file's button has stood in one place longer than a press is refused after a move.
-STILL = """() => { const r = document.querySelector('.stxl-file button').getBoundingClientRect();
+# Whether the first file's button, or the last button *selector* finds, has stood in one place longer
+# than a press is refused after a move. That last one is kept at the foot of the view: it is scrolled
+# there after it is looked at, and does not stand still while a look finds the view pulled away.
+STILL = """(selector) => { const all = document.querySelectorAll(selector || '.stxl-file button');
+  const b = all[selector ? all.length - 1 : 0];
+  const r = b.getBoundingClientRect();
   const at = r.top + ',' + r.left;
-  if (window.stoodAt !== at) [window.stoodAt, window.stoodSince] = [at, performance.now()];
+  const view = b.closest('.stx__body');
+  const pulled = selector && view.scrollHeight - view.clientHeight - view.scrollTop > 1;
+  if (pulled || window.stoodAt !== at) [window.stoodAt, window.stoodSince] = [at, performance.now()];
+  if (selector) view.scrollTop = view.scrollHeight;
   return performance.now() - window.stoodSince > 450; }"""
 
 
@@ -201,16 +208,14 @@ def test_a_run_of_taps_on_keep_settles_one_show_and_a_tap_after_a_pause_the_next
         keep.first.wait_for()
         capture.settle(page)
         # The last card at the foot of the view: with it gone, the one above comes down to its place.
-        keep.last.evaluate(
-            "(b) => { const view = b.closest('.stx__body'); view.scrollTop = view.scrollHeight; }"
-        )
-        page.wait_for_timeout(800)  # a first press, not one made while the list is still opening
+        # A first press, not one made while the list is still opening.
+        page.wait_for_function(STILL, arg=".stxl-mix [data-answer=keep]")
         box = keep.last.bounding_box()
         where = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         page.clock.pause_at(page.evaluate("() => Date.now() / 1000 + 1"))
 
         page.touchscreen.tap(*where)
-        page.wait_for_function("() => document.querySelectorAll('.stxl-mix').length === 2")
+        page.locator(".stxl-mix").nth(2).wait_for(state="detached")
         under = keep.last.bounding_box()
         assert under["y"] == pytest.approx(
             box["y"], abs=2
