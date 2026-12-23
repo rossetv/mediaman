@@ -12,6 +12,7 @@ const made = (more) => ({ ...STATE.ready_for_a_title, finished: true, delete: { 
 
 function words() {
   const { MM } = load(['setup/state.js', 'setup/ui.js', 'setup/overview.js']);
+  MM.settings = { downloadingWords: { problem: (p) => ({ title: p.what === 'away' ? 'A library folder isn’t connected' : p.code }) } };
   const answer = (s, d, more) => MM.setup.overview.answer(MM.setup.partsOf(s, d || null, null, more), s);
   const plexAway = { libraries: { error: 'plex_unread' } };
   return {
@@ -20,6 +21,7 @@ function words() {
     noDownloads: answer(made({ progress: { missing: ['indexer'] } }), { nzbget: { id: 1 }, indexers: [], problems: [] }),
     plexAway: answer(made(), nzbget([]), plexAway),
     nzbgetAway: answer(made(), nzbget([down('nzbget_down', 'nzbget')])),
+    diskAway: answer(made(), nzbget([{ code: 'folder_missing', level: 'stop', about: 'folder', what: 'away', kinds: ['movie'], text: 'x' }])),
     trial: answer(made({ mode: 'shadow' }), nzbget([])),
     lost: answer(made({ library: { state: 'reading', open: true, apps: [], came: 0, unfound: 2 } }), nzbget([])),
   };

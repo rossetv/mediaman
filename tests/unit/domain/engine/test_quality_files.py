@@ -9,6 +9,7 @@ from datetime import timedelta
 
 import pytest
 
+from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.release import quality as q
@@ -300,21 +301,24 @@ def test_the_files_of_another_show_are_counted_and_those_a_person_decides_on(con
 
 
 @pytest.mark.parametrize(
-    ("read", "sent", "follows"),
+    ("saved", "sent", "follows"),
     [
-        (False, None, "all"),
-        (True, None, "future"),
-        (True, "all", "all"),
+        # An install that finished setup before Plex was ever read keeps what it did.
+        ({"setup_finished": "true"}, None, "all"),
+        ({"setup_finished": "true", "setup_read_libraries": "[]"}, None, "future"),
+        ({"setup_finished": "true", "setup_source": "plex_pending"}, None, "future"),
+        ({}, None, "future"),
+        ({"setup_finished": "true", "setup_read_libraries": "[]"}, "all", "all"),
     ],
 )
-def test_a_new_library_nobody_chose_for_follows_only_new_episodes_once_plex_was_read(
-    conn, tmp_path, read, sent, follows
+def test_a_new_library_nobody_chose_for_follows_only_new_episodes_once_setup_reads_plex(
+    conn, tmp_path, saved, sent, follows
 ):
-    if read:
+    create_user(conn, "amy", "x", enforce_policy=False)
+    for key, value in saved.items():
         conn.execute(
-            "INSERT INTO settings (key, value, encrypted, updated_at)"
-            " VALUES ('setup_read_libraries', '[]', 0, ?)",
-            (NOW,),
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)",
+            (key, value, NOW),
         )
     entry = {"plex_library_id": "1", "kind": "tv", "new_folder": str(tmp_path)}
     if sent:
@@ -323,4 +327,4 @@ def test_a_new_library_nobody_chose_for_follows_only_new_episodes_once_plex_was_
     quality_files.save(conn, [], [entry], names={}, now=NOW)
 
     assert config_store.get_library_settings(conn, "1")["monitor_new"] == follows
-    assert quality_files.read(conn)["follow_new"] is read
+    assert quality_files.read(conn)["follow_new"] is (follows == "future" or sent == "all")

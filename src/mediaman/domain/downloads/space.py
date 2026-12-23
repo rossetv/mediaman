@@ -23,6 +23,7 @@ from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, known_disks, library_disks
 from mediaman.domain.eviction.incoming import _by_path, notice_key, room_is_made_on
 from mediaman.domain.eviction.line import GB, limit_stopped
+from mediaman.domain.eviction.removed import WAITS_FOR
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_utc
@@ -32,8 +33,8 @@ MAKING_ROOM = "making_room"
 _LABELS = {WAITING: "Waiting for space", MAKING_ROOM: "Making room"}
 # The notices of the evictor that are about a download.
 _NOTICES = frozenset({"waiting", "limit", "making_room"})
-# A download on its way, which a notice of the evictor may name.
-_ON_ITS_WAY = frozenset({"downloading", "queued", "almost_ready"})
+# A download on its way that a notice of the evictor may name; one being fetched says that instead.
+_ON_ITS_WAY = frozenset({"queued", "almost_ready"})
 
 #: What is said of a download held for want of room that nothing makes room for.
 NO_ROOM_WORDS = "There’s no room on the disk for it"
@@ -259,13 +260,18 @@ class Space:
         if not self._room_is_made:
             return []
         rows = self._conn.execute(
-            "SELECT disk_key, kind, need_bytes, for_title, for_key, next_bytes, held"
+            "SELECT disk_key, kind, need_bytes, for_title, for_key, next_bytes, held, detail"
             " FROM eviction_notices ORDER BY disk_key"
         ).fetchall()
         disks = {d.disk_key: d for d in self._disks}
         said: list[DiskLine] = []
         noticed = set()
-        for disk_key, kind, need, title, key, next_bytes, held in rows:
+        for disk_key, kind, need, title, key, next_bytes, held, detail in rows:
+            if detail in WAITS_FOR:
+                noticed.add(disk_key)
+                why = "It goes on by itself then"
+                said.append(DiskLine(key, WAITS_FOR[detail].rstrip("."), why, False))
+                continue
             if kind == "cannot_tell":
                 said += self._cannot_tell(held)
                 continue
@@ -344,6 +350,8 @@ class Space:
         """What an admin is told of the notice: how much room, and on which disk."""
         disk = disk_name(notice.disk, self._disks)
         need = format_bytes(notice.need).replace(".0 ", " ") if notice.need else ""
+        if notice.detail in WAITS_FOR:
+            return WAITS_FOR[notice.detail]
         if notice.kind == MAKING_ROOM:
             (gone,) = self._conn.execute(
                 "SELECT COUNT(*) FROM audit_log"

@@ -129,6 +129,7 @@
 
   function sayNotDeleted(title, err) {
     if (err && err.error === 'already_deleted') return tellDelete(title + ' was already deleted.', 'info');
+    if (err && err.error === 'not_in_library') return tellDelete(title + ' is no longer in the library.', 'info');
     if (err && err.error === 'already_deleting') return tellDelete(title + ' is being deleted.', 'info');
     var why = window.MM.api.messageOf(err, '');
     tellDelete(why ? title + ': ' + why : 'Couldn’t delete ' + title + '. Try again.', 'error');

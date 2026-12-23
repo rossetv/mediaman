@@ -18,7 +18,7 @@ from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, LibraryAway, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers import search as search_module
@@ -37,6 +37,7 @@ from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.platform.db import get_db
+from tests.helpers.factories import insert_media_item
 
 from ..grab.test_nzb_names import HASHES
 from ..grab.test_nzb_names import _nzb as scrambled_nzb
@@ -91,8 +92,14 @@ def _item(name: str, indexer_id: int) -> NewznabItem:
 
 class _Grabber:
     def __init__(
-        self, *gone: str, unavailable: tuple[str, ...] = (), full: tuple[str, ...] = (), each=None
+        self,
+        *gone: str,
+        unavailable: tuple[str, ...] = (),
+        full: tuple[str, ...] = (),
+        each=None,
+        away: tuple[str, ...] = (),
     ) -> None:
+        self.away = set(away)
         self.gone = set(gone)
         self.unavailable = set(unavailable)
         self.full = set(full)
@@ -108,6 +115,8 @@ class _Grabber:
             self.each()
         if verdict.candidate.name in self.gone:
             raise ReleaseGone("no longer offered")
+        if verdict.candidate.name in self.away:
+            raise LibraryAway("the library folder is not connected")
         if verdict.candidate.name in self.full:
             raise WaitingFull("too many grabs wait")
         if verdict.candidate.name in self.unavailable:
@@ -1103,6 +1112,60 @@ def test_another_copy_of_the_same_quality_is_never_a_step_down(world, kept, offe
     assert _another_copy(world, runner, kept, grabber) == []
 
 
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+def test_another_copy_with_a_better_picture_never_gives_up_the_wanted_language(world, kept):
+    world.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'en'")
+    world.conn.commit()
+    store.add_episode_file(
+        world.conn, world.episodes[1], "e.mkv", ISO, quality_name="WEBDL-720p",
+        languages='["en"]',
+    )  # fmt: skip
+    grabber = _Grabber()
+    french = "Example.Show.S01E02.FRENCH.1080p.WEB-DL.x264-GRP"
+    english = "Example.Show.S01E02.ENGLISH.720p.WEB-DL.x264-GRP"
+    runner, _, _ = _clocked(world, grabber, french, english)
+
+    assert _another_copy(world, runner, kept, grabber) == [(english, True)]
+
+
+@pytest.mark.parametrize(
+    ("post", "year", "taken"),
+    [
+        ("Other.Show.S01E01.1080p.WEB-DL.x264-GRP", 2005, False),
+        ("Other.Show.2005.S01E01.1080p.WEB-DL.x264-GRP", 2005, False),
+        # The year tells the two apart, as it does in the feed.
+        ("Other.Show.2019.S01E01.1080p.WEB-DL.x264-GRP", 2005, True),
+        ("Other.Show.2019.S01E01.1080p.WEB-DL.x264-GRP", 2019, False),
+        ("Example.Show.S01E01.1080p.WEB-DL.x264-GRP", 2005, True),
+    ],
+)
+def test_a_post_under_a_name_two_shows_have_is_taken_only_where_its_year_tells(
+    world, post, year, taken
+):
+    world.conn.execute("UPDATE engine_series SET year = 2019")
+    world.conn.commit()
+    store.add_alias(world.conn, "series", world.series, "Other Show", "tmdb")
+    # Nothing of it is wanted, so the feed does not look for it.
+    store.add_series(world.conn, tmdb_id=950, title="Other Show", now=ISO, year=year)
+    grabber = _Grabber()
+    world.queue()
+
+    world.runner(world.slots(_Indexer(post)), grabber, **FAST).run_next()
+
+    assert [c.name for c, *_ in grabber.calls] == ([post] if taken else [])
+
+
+def test_the_show_whose_own_name_another_has_as_an_alias_still_takes_its_posts(world):
+    other = store.add_series(world.conn, tmdb_id=950, title="Other Show", now=ISO)
+    store.add_alias(world.conn, "series", other, "Example Show", "tmdb")
+    grabber = _Grabber()
+    world.queue()
+
+    world.runner(world.slots(_Indexer(PACK)), grabber, **FAST).run_next()
+
+    assert [c.name for c, *_ in grabber.calls] == [PACK]
+
+
 class _BySeason(_Indexer):
     """Answers a season's query with that season's first episode, after ``delay`` or once
     every call by an id has reached ``gate``."""
@@ -1662,6 +1725,33 @@ def test_a_used_up_daily_limit_is_said_to_whoever_pressed(world):
     with pytest.raises(EngineUnavailable, match="daily limit"):
         runner.search_releases(TitleKey("tv", 901), 1)
     assert indexer.asked == []
+
+
+@pytest.mark.parametrize("reason", ["backlog", "press"])
+def test_a_search_for_a_library_whose_disk_is_away_waits_and_runs_once_it_is_back(
+    world, tmp_path, reason
+):
+    library = tmp_path / "tv"
+    (library / ".mediaman-incoming").mkdir(parents=True)
+    root = store.add_root_folder(world.conn, "tv", str(library), ISO)
+    store.set_title_path(world.conn, "series", world.series, root, "Example Show")
+    insert_media_item(world.conn, id="t", file_path=f"{library}/Example Show/s01e03.mkv")
+    indexer, grabber = _Indexer(PACK), _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    job = world.queue(reason)
+
+    assert (runner.run_job(job), runner.run_next()) == (None, None)
+    assert indexer.asked == [] and world.job(job)["finished_at"] is None
+
+    (library / "Example Show").mkdir()
+    assert runner.run_next() == "grabbed"
+
+
+def test_a_try_for_another_copy_whose_librarys_disk_went_says_so_and_not_that_nzbget_is_busy(world):
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(away=(PACK,)), **FAST)
+    world.queue("retry")
+
+    assert runner.run_next() == "library_away"
 
 
 @pytest.mark.parametrize(

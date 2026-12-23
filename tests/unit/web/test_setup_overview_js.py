@@ -80,3 +80,10 @@ def test_the_keyboard_goes_to_undo_and_from_there_to_the_row_that_came_back():
 
 def test_before_setup_is_finished_no_line_over_the_rows_says_it_is_ready():
     assert _out()["unfinished"] == {"answer": True, "dot": "conn-dot off"}
+
+
+def test_a_disk_that_is_away_is_named_in_downloadings_own_words():
+    assert _out()["words"]["diskAway"] == [
+        "warn",
+        "Downloads wait: A library folder isn’t connected",
+    ]

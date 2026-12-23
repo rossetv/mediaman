@@ -145,7 +145,9 @@ def test_the_meter_gives_up_its_bar_before_its_figure_and_never_the_word_beside_
     assert _hidden() == {
         # watch/search.js: the bar first, as they have no room, and only then the figure.
         ".wbar.is-snug .space-meter .space-meter__bar",
-        ".wbar.is-tight .space-meter > .space-meter__free",
+        ".wbar.is-tight .space-meter > .space-meter__free, .wbar.is-tight .space-meter__say",
+        # With no figures to show, a snug bar drops a word of what it says instead.
+        ".wbar.is-snug .space-meter__say > .space-meter__word",
     }
 
 
@@ -171,7 +173,7 @@ def test_on_the_narrowest_phone_the_bar_narrows_before_the_words_do_and_never_to
     (narrow,) = re.findall(r"__bar \{ width: (\d+)px", rest)
     assert int(narrow) >= least
     # A mark, or the drive, is never squeezed.
-    assert "flex: none" in _rules(".space-meter > .ico")
+    assert "flex: none" in _rules(".space-meter .ico")
 
 
 def test_every_reason_the_server_gives_for_not_reclaimable_has_words_in_the_panel():

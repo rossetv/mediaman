@@ -2,27 +2,35 @@
 
 from __future__ import annotations
 
+import posixpath
+import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import cast
 
-from mediaman.domain.engine.api import TitleKey, UnknownTitle
+from mediaman.domain.engine.api import Kind, TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
-from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
+from mediaman.domain.engine.decide.types import Candidate, Episode, KnownName, TitleContext, Unit
+from mediaman.domain.engine.decide.whose import plain_name
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.dated import airs_daily, asked_days, posted_by_date
-from mediaman.domain.engine.library.store import NOT_PLACED
+from mediaman.domain.engine.library.store import NOT_PLACED, normalise_alias
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
+from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 
 #: A season pack is taken once every episode in it has aired, or airs within this. Only the
 #: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
 AIRS_SOON = timedelta(days=1)
+#: An id a title's folder may be tagged with: "{tvdb-77}", "[tmdbid-77]".
+_ID_TAG = re.compile(r"[\[{](?:tvdb|tmdb|imdb)(?:id)?[-=][^\]}]*[\]}]", re.I)
+
+type _Known = Mapping[str, set[KnownName]]
 
 
 class NoProfile(LookupError):
@@ -51,15 +59,18 @@ def unit_for(conn: sqlite3.Connection, key: TitleKey, season: int | None = None)
     return Unit(key.kind, row["id"], season)
 
 
-def load_context(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext:
-    """The context of *unit*'s title as the store has it at *now*.
+def load_context(
+    conn: sqlite3.Connection, unit: Unit, now: datetime, library: _Known | None = None
+) -> TitleContext:
+    """The context of *unit*'s title as the store has it at *now*. *library* is what
+    ``titles_known_by`` gives for its aliases, where several titles' are read at once.
 
     Raises ``UnknownTitle`` when the title is gone, ``NoProfile`` when it has no profile, and
     ``ValueError`` when its profile or overrides cannot be read.
     """
     if unit.kind == "movie":
-        return _movie(conn, unit)
-    return _series(conn, unit, now)
+        return _movie(conn, unit, library)
+    return _series(conn, unit, now, library)
 
 
 def still_wanted(
@@ -120,23 +131,85 @@ def _profile_rows(
     return profile(library["profile_id"] if library else None), profile(title["profile_id"])
 
 
-def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleContext:
+def name_keys(kind: Kind, text: str) -> set[str]:
+    """The forms a name is looked up by: the store's, and the one the decision matches by."""
+    own = normalise_title(text) if kind == "movie" else normalize_title(text)
+    return {k for k in (normalise_alias(text), own) if k}
+
+
+def _bare_name(name: str, year: int | None) -> str:
+    """*name* without the country and the title's own *year* it may end in. Another year at its
+    end is a word of it."""
+    if name[-1:].isalpha():
+        return name  # as most are, and a library has thousands
+    bare = plain_name(name)
+    return plain_name(re.sub(rf"\W+{year}\W*$", "", bare)) if year else bare
+
+
+def titles_known_by(
+    conn: sqlite3.Connection, kind: Kind, keys: Collection[str]
+) -> dict[str, set[KnownName]]:
+    """The names, by each of *keys* (see ``name_keys``), of the library's titles of the *kind*
+    that are known by it, wanted or not, with or without their year or country."""
+    found: dict[str, set[KnownName]] = {}
+    if not keys:
+        return found
+    looked_for = frozenset(keys)
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    for title_id, year, name, alias, season in conn.execute(
+        f"SELECT id, year, title, NULL, NULL FROM {table}"  # nosec B608
+        " UNION ALL SELECT t.id, t.year, a.alias, a.alias, a.season_number"
+        f" FROM engine_title_aliases a JOIN {table} t ON t.id = a.title_id WHERE a.kind = ?",
+        ("movie" if kind == "movie" else "series",),
+    ):
+        forms = name_keys(kind, name)
+        if (bare := _bare_name(name, year)) != name:
+            forms |= name_keys(kind, bare)
+        for key in looked_for & {*forms, *(f"{form}{year}" for form in forms)}:
+            found.setdefault(key, set()).add(KnownName(kind, title_id, year, alias, season))
+    return found
+
+
+def _base(
+    conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row, library: _Known | None
+) -> TitleContext:
     """What a movie and a show share: names, ids and profiles, with nothing wanted yet."""
     profiles = base_and_merged(*_profile_rows(conn, title), title["profile_overrides"])
     if profiles is None:
         raise NoProfile(f"{title['title']} has no quality rules")
     alias_kind = "movie" if unit.kind == "movie" else "series"
     aliases = conn.execute(
-        "SELECT alias FROM engine_title_aliases WHERE kind = ? AND title_id = ?"
+        "SELECT alias, source FROM engine_title_aliases WHERE kind = ? AND title_id = ?"
         " AND season_number IS NULL ORDER BY id",
         (alias_kind, unit.title_id),
     ).fetchall()
+    known = tuple(dict.fromkeys(a["alias"] for a in aliases))
+    keys = {a: name_keys(unit.kind, a) for a in known}
+    if library is None:
+        library = titles_known_by(conn, unit.kind, set().union(*keys.values()))
+    others = {
+        a: frozenset(n for k in ks for n in library.get(k, ()) if n.title_id != unit.title_id)
+        for a, ks in keys.items()
+    }
+    shared = {a: names for a, names in others.items() if names}
+    # Releases go by the scene's own names, and by the one the title had when its folder was made.
+    folder = normalise_alias(_ID_TAG.sub("", posixpath.basename(title["path"] or "")))
+
+    def place(row: sqlite3.Row) -> int:
+        name = normalise_alias(row["alias"])
+        if row["source"] == "xem":
+            return 0
+        return 1 if folder in (name, f"{name}{title['year']}") else 2
+
+    likely = sorted((a for a in aliases if a["alias"] not in shared and place(a) < 2), key=place)
     return TitleContext(
         unit=unit,
         names=(title["title"],),
         profile=profiles[0],
         merged=profiles[1],
-        aliases=tuple(dict.fromkeys(a["alias"] for a in aliases)),
+        aliases=known,
+        known_as=tuple(dict.fromkeys(a["alias"] for a in likely)),
+        shared=shared,
         year=title["year"],
         tmdb_id=title["tmdb_id"],
         imdb_id=title["imdb_id"],
@@ -178,9 +251,9 @@ def _namesake_years(
     return None if None in years else frozenset(years)
 
 
-def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
+def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> TitleContext:
     movie = _title(conn, "engine_movies", unit)
-    base = _base(conn, unit, movie)
+    base = _base(conn, unit, movie, library)
     slot = movie["id"]
     evicted = movie["evicted_at"] is not None
     standings: dict[int, Standing] = {}
@@ -212,9 +285,11 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
     )
 
 
-def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext:
+def _series(
+    conn: sqlite3.Connection, unit: Unit, now: datetime, library: _Known | None
+) -> TitleContext:
     series = _title(conn, "engine_series", unit)
-    base = _base(conn, unit, series)
+    base = _base(conn, unit, series, library)
     seasons = {
         r["season_number"]: r
         for r in conn.execute(

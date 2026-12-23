@@ -25,9 +25,9 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Reason, Unit
-from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.importing.run import DISK_AWAY, NOT_AT, not_placed_reason
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
@@ -787,6 +787,62 @@ def test_a_retry_blocklists_the_release_before_anything_that_could_fail(conn, fi
     assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
 
 
+def _held(conn, film, why):
+    gid = _grab(conn, "movie", film, "t1", st="held")
+    conn.execute("UPDATE engine_grabs SET last_error = ?, our_fault = 1 WHERE id = ?", (why, gid))
+    conn.commit()
+    return gid
+
+
+@pytest.mark.parametrize(
+    ("held_as", "missing", "told"),
+    [
+        (DISK_AWAY, DISK_AWAY, "disk with the download isn’t connected"),
+        (DISK_AWAY, "the root folder /media is not mounted", "folder /media isn’t connected"),
+        # Where nothing can be looked at, the grab's own word stands.
+        ("the root folder /media is not mounted", None, "folder /media isn’t connected"),
+    ],
+)
+def test_no_other_copy_is_fetched_for_a_download_whose_disk_is_away(
+    conn, film, held_as, missing, told
+):
+    gid = _held(conn, film, held_as)
+    asked = []
+
+    with pytest.raises(EngineUnavailable, match=f"{told}.*by itself"):
+        actions.retry(
+            conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+            next_release=lambda *a: asked.append(a), disk_missing=lambda _ref: missing,
+        )  # fmt: skip
+
+    assert _state(conn, gid) == "held" and asked == []
+    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
+def test_a_download_whose_disk_is_away_can_be_stopped(conn, film):
+    gid = _held(conn, film, DISK_AWAY)
+
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=None, disk_missing=lambda _ref: DISK_AWAY,
+    )  # fmt: skip
+
+    assert _state(conn, gid) == "cancelled"
+
+
+def test_another_copy_is_fetched_once_the_disk_is_back_without_the_files(conn, film):
+    gid = _held(conn, film, DISK_AWAY)
+    asked = []
+
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=lambda *a: asked.append(a), disk_missing=lambda _ref: f"{NOT_AT}/gone",
+    )  # fmt: skip
+
+    assert _state(conn, gid) == "cancelled" and asked
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
 def test_a_download_dropped_with_nothing_to_follow_leaves_the_film_wanted_with_its_file(conn, film):
     store.add_movie_file(conn, film, "f.mkv", STAMP)
     gid = _grab(conn, "movie", film, "t1", origin="upgrade")
@@ -903,6 +959,31 @@ def test_no_search_fetches_another_copy_after_a_stop_until_a_person_asks_again(
     assert _swept(conn) and not _better_copy(conn)
 
 
+def test_a_film_switched_off_has_its_copies_stopped_until_it_is_wanted_again(conn, film, press):
+    _upgradable(conn, film)
+    assert not wanted.copies_stopped(conn, "movie", film)
+
+    for now_wanted in (False, True):
+        actions.set_wanted(
+            conn, "on", FILM, now_wanted, now=NOW, press=press, client=None, mapper=MAPPER
+        )
+        assert wanted.copies_stopped(conn, "movie", film) is not now_wanted
+
+
+def test_a_season_or_an_episode_switched_off_has_its_own_copies_stopped_alone(conn, show, press):
+    ids = {}
+    for episode in store.list_episodes(conn, show):
+        ids[episode["season_number"], episode["episode_number"]] = episode["id"]
+        store.add_episode_file(conn, episode["id"], f"e{episode['id']}.mkv", STAMP)
+    how = {"now": NOW, "press": press, "client": None, "mapper": MAPPER}
+
+    actions.set_wanted(conn, "on", SHOW, False, frozenset({2}), **how)
+    actions.set_episodes_wanted(conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), False, **how)
+
+    stopped = {e for e, i in ids.items() if wanted.copies_stopped(conn, "tv", show, [i])}
+    assert stopped == {(2, 1), (1, 2)}
+
+
 @pytest.mark.parametrize("by", ["the season", "the episode"])
 def test_a_stopped_copy_of_episodes_holds_those_files_alone(conn, show, press, by):
     profile = conn.execute(
@@ -964,6 +1045,42 @@ def test_a_stop_holds_for_episodes_whose_files_are_another_shows(conn, show, pre
     assert searched() == [1]
 
 
+@pytest.mark.parametrize("copies", [True, False], ids=["an admin", "a viewer"])
+def test_wanting_what_a_stopped_pack_was_to_bring_lets_that_pack_be_taken_again(
+    conn, show, press, copies
+):
+    first, second = (e["id"] for e in store.list_episodes(conn, show) if e["season_number"] == 1)
+    store.add_episode_file(conn, first, "e1.mkv", STAMP)
+    _grab(conn, "tv", show, "t1", origin="upgrade")  # both episodes of season 1
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    assert wanted.copies_stopped(conn, "tv", show, [first])
+
+    actions.set_episodes_wanted(
+        conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), True, now=NOW, press=press,
+        client=None, mapper=MAPPER, copies=copies,
+    )  # fmt: skip
+
+    assert wanted.copies_stopped(conn, "tv", show, [first]) is not copies
+
+
+def test_wanting_a_missing_episode_leaves_a_copy_stopped_by_itself_stopped(conn, show, press):
+    first, second = (e["id"] for e in store.list_episodes(conn, show) if e["season_number"] == 1)
+    store.add_episode_file(conn, first, "e1.mkv", STAMP)
+    for tracking, episodes in (("t1", [first, second]), ("t2", [first])):
+        state.begin_grab(
+            conn, tracking_id=tracking, kind="tv", title_id=show, release_title="Rel.1",
+            origin="upgrade", now=STAMP, guid=f"g-{tracking}", episode_ids=episodes,
+        )  # fmt: skip
+        actions.retry(conn, "on", tracking, now=NOW, client=None, mapper=MAPPER, next_release=None)
+
+    actions.set_episodes_wanted(
+        conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), True, now=NOW, press=press,
+        client=None, mapper=MAPPER,
+    )  # fmt: skip
+
+    assert wanted.copies_stopped(conn, "tv", show, [first])
+
+
 def test_stopping_the_search_for_another_copy_keeps_the_upgrade_search_off_the_file(conn, film):
     _upgradable(conn, film)
     _grab(conn, "movie", film, "t1", origin="upgrade")
@@ -976,6 +1093,25 @@ def test_stopping_the_search_for_another_copy_keeps_the_upgrade_search_off_the_f
     search_state.end_retries(conn, "movie", FILM.tmdb_id, STAMP)
 
     assert not _swept(conn)
+
+
+def test_a_season_still_wanted_whole_gets_its_later_listed_episodes_though_none_follows_the_show(
+    conn, show, press
+):
+    actions.set_episodes_wanted(
+        conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), False, now=NOW, press=press,
+        client=None, mapper=MAPPER,
+    )  # fmt: skip
+    actions.unfollow(conn, "on", SHOW)
+
+    store.refresh_episodes(conn, show, [*EPISODES, _ep(1, 3), _ep(2, 2), _ep(3, 1)], STAMP)
+
+    came = {
+        (e["season_number"], e["episode_number"]): bool(e["monitored"])
+        for e in store.list_episodes(conn, show)
+    }
+    assert (came[1, 3], came[2, 2], came[3, 1]) == (False, True, False)
+    assert _seasons(conn, SHOW)[3] == (False, False)
 
 
 def test_stopping_to_follow_a_show_leaves_new_seasons_unwanted_and_the_rest_as_it_was(conn, show):

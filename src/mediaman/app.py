@@ -337,17 +337,26 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
 
     Idempotent, best-effort steps, run after the scheduler has started:
 
-    1. In-flight manual delete operations that crashed between removing
+    1. A reading of Plex that setup still owes, on a thread of its own.
+    2. In-flight manual delete operations that crashed between removing
        the files and the local DB cleanup (started on a background
        thread).
-    2. ``download_notifications`` rows stranded at ``notified=2`` by a
+    3. ``download_notifications`` rows stranded at ``notified=2`` by a
        crashed worker.
-    3. ``user_ai_runs`` rows a previous process left open.
-    4. A reading of Plex that setup still owes.
+    4. ``user_ai_runs`` rows a previous process left open.
 
     No failure aborts startup — the web UI must still come up so an
     operator can investigate.
     """
+    # A reading of Plex that setup owes, cut short by the restart, goes on as a job of its own.
+    try:
+        from mediaman.web.routes import setup_import
+
+        setup_import.read_at_start(app)
+    # rationale: startup must not fail for it; the Overview still offers the reading.
+    except Exception:
+        logger.exception("the owed reading of Plex did not start")
+
     # Runs off the startup path: looking for an item's files on a sleeping
     # disk can be slow and must not hold up the web UI.
     threading.Thread(
@@ -383,15 +392,6 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     # rationale: best-effort reconciliation, as above.
     except Exception:
         logger.exception("AI search run reconciliation failed at startup; continuing")
-
-    # A reading of Plex that setup owes, cut short by the restart, goes on as a job of its own.
-    try:
-        from mediaman.web.routes import setup_import
-
-        setup_import.read_at_start(app)
-    # rationale: startup must not fail for it; the Overview still offers the reading.
-    except Exception:
-        logger.exception("the owed reading of Plex did not start")
 
 
 def _start_watch_streams(secret_key: str) -> Callable[[], None]:

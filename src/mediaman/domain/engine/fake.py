@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta
 
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
+    DELETED_BY_HAND,
     EVENTS_KEPT,
     INDEXER_DOWN,
     STOPPED,
@@ -58,7 +59,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
     Way,
 )
-from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.importing.run import disk_is_away, not_placed_reason
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
@@ -131,6 +132,7 @@ class _Grab:
     remaining: int
     added_at: datetime
     attention: str = ""
+    disk_away: bool = False
     speed: int = 0
     #: A person asked for this very download.
     asked: bool = False
@@ -261,6 +263,7 @@ class FakeEngine:
         grab = self._download(ref)
         grab.status, grab.speed = QueueStatus.NEEDS_ATTENTION, 0
         grab.attention = plain_reason(reason)
+        grab.disk_away = disk_is_away("held", reason)
 
     def finish(self, ref: str) -> None:
         """The import runs to its end."""
@@ -485,6 +488,7 @@ class FakeEngine:
                 replaces_existing=grab.replace_existing
                 and any(s in self._titles[grab.release.key].files for s in grab.slots),
                 attention=grab.attention,
+                disk_away=grab.disk_away,
                 asked=grab.asked,
                 finishing=grab.finishing,
             )
@@ -638,6 +642,12 @@ class FakeEngine:
     def client_read_at(self) -> datetime | None:
         return None
 
+    def delete_in_client(self, ref: str) -> None:
+        """The download's job deleted by hand in the download client."""
+        grab = self._download(ref)
+        del self._grabs[ref]
+        self._emit(EventKind.CANCELLED, grab, reason=DELETED_BY_HAND)
+
     def cancel(self, ref: str) -> None:
         grab = self._stoppable(ref)
         del self._grabs[ref]
@@ -765,6 +775,8 @@ class FakeEngine:
         wanted: bool,
         *,
         search: bool = True,
+        copies: bool = True,
+        for_season: bool = False,
     ) -> None:
         if key.kind == "movie":
             raise ValueError("a movie has no episodes")
@@ -792,6 +804,10 @@ class FakeEngine:
             tracked.wanted.add(season)
             tracked.unwanted |= {e for e in known if e.season == season}
         tracked.unwanted -= episodes
+        if for_season:
+            tracked.unwanted -= {
+                e.episode for n in seasons for e in self.episodes(key, n) if e.has_file
+            }
         self._unblock_stopped(key)
         if search:
             self._ask(key)

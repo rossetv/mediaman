@@ -130,6 +130,12 @@
     var about = ['nzbget', 'library', 'folder'];
     var bad = problems(downloading, about, ['setup', 'stop']);
     if (!saved) return part('Downloads', 'Through NZBGet', '', false);
+    var away = bad.filter(function (p) { return p.what === 'away'; })[0];
+    if (away) {
+      /* NZBGet is connected: the fault is a disk, named as Downloading names it. */
+      var named = MM.settings.downloadingWords.problem(away, downloading).title;
+      return faulty('Downloads', named, true, named + '. Open Downloads to see which.');
+    }
     if (bad.length) {
       var code = bad[0].code;
       /* Folders come from Plex's libraries: NZBGet has nothing to put right yet. */
@@ -183,7 +189,8 @@
   setup.heading = function (parts, s, first) {
     var n = parts.missing.length, phase = first && first.phase;
     if (n) return [(COUNTS[n] || n) + (n === 1 ? ' thing' : ' things') + ' to connect', 'Then you can ask for any film or show.'];
-    if (parts.library.fix) return ['One thing to fix', parts.library.fix];
+    var fix = parts.library.fix || (parts.nzbget && parts.nzbget.fix);
+    if (fix) return ['One thing to fix', fix];
     if (s.mode === 'off') return ['You can watch what you have', 'Downloading is switched off.'];
     if (s.mode === 'shadow') return ['Everything is connected', 'On trial: mediaman searches but downloads nothing.'];
     if (phase === 'ready') return ['Everything works', first.title + ' is in your library.'];

@@ -426,6 +426,9 @@
         { acts: [check('all', 'Check again')] });
     },
     folder_missing: function (p) {
+      if (p.what === 'away') {
+        return folder(p, 'A library folder isn’t connected', p.text, { acts: [check('all', 'Check again')] });
+      }
       return folder(p, 'A library folder is missing', 'mediaman can’t find ' + (p.path || 'it') + '.', {
         todo: 'Check that the disk is there, or choose another folder.',
         acts: [check('all', 'Check again'), go('settings/files', 'Choose folders', 'ghost')]

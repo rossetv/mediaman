@@ -250,6 +250,7 @@ def _install_key_checks() -> None:
 
 
 def _install_disks() -> None:
+    from mediaman.domain.engine.library import presence
     from mediaman.domain.eviction import disks, line
 
     devices: dict[str, int] = {}
@@ -259,7 +260,8 @@ def _install_disks() -> None:
         if isinstance(found, str):
             return found
         # A device each, so stand-in disks that read alike stay apart.
-        return disks._Reading(*found, devices.setdefault(folder, len(devices) + 1), folder)
+        device = devices.setdefault(folder, len(devices) + 1)
+        return disks._Reading(*found, device, folder, presence.Look(folder, True, False))
 
     def within(path: str, roots: list[str]) -> bool:
         return any(path.startswith(root.rstrip("/") + "/") for root in roots)

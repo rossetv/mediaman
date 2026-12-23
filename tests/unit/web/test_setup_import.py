@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store, current
-from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.library import on_disk, store, wanted
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
@@ -433,11 +432,10 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
     assert _setting(conn, "setup_source") == "plex"
 
 
-def test_an_empty_disk_set_up_from_plex_counts_as_mounted_without_a_restart(
+def test_an_empty_folder_set_up_from_plex_counts_as_there_without_a_restart(
     client_for, plex_set_up, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(disks, "is_own_mount", lambda path: True)
     summary = {
         "series": 0,
         "movies": 0,
@@ -780,6 +778,30 @@ def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
     assert applied.status_code == 202
     _until(_job(job_id), "done")
     assert carried == [True]
+
+
+def test_an_empty_folder_moved_in_from_the_apps_is_marked_as_a_library(
+    client_for, conn, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    folder = tmp_path / "anime"
+    folder.mkdir()
+
+    def apply(own, *_args, **_kwargs):
+        store.add_root_folder(own, "anime", str(folder), "2026-03-01T12:00:00+00:00")
+        return {"series": 0}
+
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0, "roots": []})
+    monkeypatch.setattr(service, "apply", apply)
+    monkeypatch.setattr(current, "carry_over", lambda: None)
+    client = client_for()
+
+    job_id = _start_arr(client)
+    _until(_job(job_id), "ready")
+    client.post(f"/api/setup/import/{job_id}/apply")
+    _until(_job(job_id), "done")
+
+    assert (folder / ".mediaman-root").is_file()
 
 
 @pytest.mark.parametrize("which", range(3))
@@ -1772,3 +1794,51 @@ def test_no_scan_takes_the_place_of_a_move_that_waits_to_be_applied(
     assert not move.stop
     move.state, move.held = "done", False
     setup_import._end(move)
+
+
+def test_a_reading_that_was_stopped_at_a_start_is_not_tried_again(app, conn, tmp_path, monkeypatch):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    ran = []
+
+    def run(job, *_args):
+        ran.append(job)
+        setup_import._fail(job, setup_import._CANCELLED)
+        setup_import._end(job)
+
+    monkeypatch.setattr(setup_import, "_run_plex", run)
+    monkeypatch.setattr(setup_import, "_start", lambda work, *args: work(*args))
+    monkeypatch.setattr(setup_import, "_AGAIN_AFTER", (0, 0, 0))
+
+    setup_import._read_at_start(app)
+
+    assert len(ran) == 1
+
+
+def test_an_owed_reading_leaves_a_move_held_with_its_keys(
+    app, client_for, conn, monkeypatch, tmp_path
+):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    monkeypatch.setattr(setup_import, "_start", lambda *a: None)
+    move = setup_import._Job(username="amy", kind="arr")
+    move.state, move.held = "failed", True
+    with setup_import._jobs_lock:
+        setup_import._jobs["another-session"] = move
+
+    assert setup_import.read_if_owed(app, "amy", "") is None
+    assert not move.stop
+    move.held = False
+    setup_import._end(move)
+
+
+def test_a_reading_by_hand_takes_away_the_ended_one_mediaman_started(
+    app, client_for, conn, monkeypatch, tmp_path
+):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    monkeypatch.setattr(setup_import, "_run_plex", _ends_at_once)
+    monkeypatch.setattr(setup_import, "_start", lambda work, *args: work(*args))
+    own = setup_import.read_if_owed(app, "mediaman", "")
+    setup_import._fail(own, setup_import._PLEX_UNREADABLE)
+
+    assert client_for().post("/api/setup/import/plex", json={}).status_code == 202
+
+    assert client_for().get("/api/setup/import").json()["job"] is None

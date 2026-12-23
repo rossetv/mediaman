@@ -26,6 +26,7 @@ class _Runtime:
         self.sources = object()
         self.stops: list[float] = []
         self._stopping = False
+        self.failed = False
         _Runtime.made.append(self)
 
     @property
@@ -95,17 +96,24 @@ def test_with_keys_that_cannot_be_opened_nothing_is_built(app):
     assert _Runtime.made == [] and app.state.engine is None
 
 
-def test_a_facade_that_fails_to_build_stops_the_engine_it_would_have_served(app, monkeypatch):
-    def broken(parts, **given):
-        raise RuntimeError("no facade")
+def test_a_facade_that_fails_to_build_stops_the_engine_it_would_have_served_and_starts_another(
+    app, monkeypatch
+):
+    monkeypatch.setattr(boot, "RETRY_SECONDS", 0.01)
 
-    monkeypatch.setattr(sys.modules["mediaman.domain.engine.live.engine"], "LiveEngine", broken)
+    def broken_once(parts, **given):
+        if len(_Runtime.made) == 1:
+            raise RuntimeError("no facade")
+        return _Engine(parts, **given)
+
+    facade = sys.modules["mediaman.domain.engine.live.engine"]
+    monkeypatch.setattr(facade, "LiveEngine", broken_once)
 
     boot.start_engine(app, _config())
     _wait_for_start()
 
-    assert app.state.engine is None
-    assert _Runtime.made[0].stops == [boot.STOP_SECONDS]
+    assert [run.stops for run in _Runtime.made] == [[boot.STOP_SECONDS], []]
+    assert app.state.engine.given["sources"] is _Runtime.made[1].sources
 
 
 def test_an_engine_that_cannot_be_built_leaves_the_app_starting_without_it(app, monkeypatch):
@@ -164,3 +172,36 @@ def test_a_stop_that_has_withdrawn_the_facade_but_not_yet_stopped_the_engine_is_
     _wait_for_start()
 
     assert app.state.engine is None
+
+
+def test_a_start_that_fails_is_tried_again_until_the_engine_runs(app, monkeypatch):
+    monkeypatch.setattr(boot, "RETRY_SECONDS", 0.01)
+    starts = _Runtime.start
+
+    def fails_twice(self):
+        if len(_Runtime.made) < 3:
+            self.failed = True
+            return None
+        return starts(self)
+
+    monkeypatch.setattr(_Runtime, "start", fails_twice)
+
+    stop = boot.start_engine(app, _config())
+    _wait_for_start()
+
+    assert len(_Runtime.made) == 3 and isinstance(app.state.engine, _Engine)
+    stop()
+    assert _Runtime.made[2].stops == [boot.STOP_SECONDS]
+
+
+def test_a_stop_ends_the_wait_for_the_next_try(app, monkeypatch):
+    def fails(self):
+        self.failed = True
+
+    monkeypatch.setattr(_Runtime, "start", fails)
+
+    boot.start_engine(app, _config())()
+    _wait_for_start()
+
+    assert not any(t.name == "engine-start" for t in threading.enumerate())
+    assert len(_Runtime.made) == 1

@@ -38,7 +38,13 @@ from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineUnavailable, OldFile, QueueItem, QueueStatus
+from mediaman.domain.engine.api import (
+    EngineError,
+    EngineUnavailable,
+    OldFile,
+    QueueItem,
+    QueueStatus,
+)
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
@@ -49,6 +55,7 @@ from mediaman.domain.eviction.disks import (
     disk_of_path,
     frees_now,
     has_titles,
+    known_disks,
     library_disks,
     remember_disks,
 )
@@ -70,6 +77,8 @@ from mediaman.domain.eviction.line import (
 )
 from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
 from mediaman.domain.eviction.removed import (
+    CLIENT_SILENT,
+    FILES_STAY,
     Space,
     Watch,
     await_stopped,
@@ -116,6 +125,8 @@ logger = logging.getLogger(__name__)
 PASS_LOCK = threading.Lock()
 #: The notice row of the downloads whose disk cannot be told.
 CANNOT_TELL_KEY = "*"
+#: The notice row of an evictor that takes nothing until the download client first answers.
+CLIENT_KEY = "client"
 _DISK_AUDIT_ID = "_disk:"
 _DAYS_KEPT = timedelta(days=30)
 #: A shortage for downloads this small evicts nothing: free space falls a little more than the
@@ -130,7 +141,7 @@ _IDLE_SKIPS = timedelta(minutes=10)
 _last_in_full: datetime | None = None
 #: The downloads and releases the last full pass could make no room for, and the notices it left:
 #: until either changes they need no full pass, which would search for copies of titles again.
-_turned_down: tuple[frozenset[str], list[tuple[object, ...]]] | None = None
+_turned_down: tuple[frozenset[str], list[tuple[object, ...]], tuple[CannotTell, ...]] | None = None
 # One for the process: a disk that hangs keeps one thread, and is waited for once.
 _free_reads: DiskReads[int] = DiskReads(16, keeps=False)
 
@@ -171,6 +182,13 @@ class _Look:
     def as_it_is(self) -> _Look:
         """The disk by what is free there now alone."""
         return replace(self, coming=0, stopped=0)
+
+    @property
+    def unanswered(self) -> _Look:
+        """The disk without what goes only once the download client answers or removes it."""
+        incoming = self.incoming
+        sure = max(incoming.leaving - incoming.unsure, 0)
+        return replace(self, stopped=0, incoming=replace(incoming, leaving=sure))
 
     def short(self, keep_free: int, landings: Iterable[Landing]) -> int:
         """The bytes the disk lacks for its keep-free amount and *landings*, 0 when it has them.
@@ -354,8 +372,8 @@ def _set_notice(
     if _notice(conn, disk_key) == (kind, detail):
         conn.execute(
             "UPDATE eviction_notices SET need_bytes = ?, reclaimable_bytes = ?, held = ?,"
-            " free_bytes = ?, for_key = ?, next_bytes = ? WHERE disk_key = ?",
-            (need, reclaimable, held, free, for_key, next_bytes, disk_key),
+            " free_bytes = ?, for_title = ?, for_key = ?, next_bytes = ? WHERE disk_key = ?",
+            (need, reclaimable, held, free, for_title, for_key, next_bytes, disk_key),
         )
     else:
         conn.execute(
@@ -507,6 +525,7 @@ class _Pass:
         both = replace(
             now,
             leaving=max(before.leaving, now.leaving),
+            unsure=max(before.unsure, now.unsure),
             replaces=(*before.replaces, *now.replaces),
         )
         return _Look(free, both, *self.coming(disk))
@@ -857,7 +876,7 @@ def _foresee(
     report = foresee_engine(landing, disks, uses, engine.wishes(), before)
     follow_stopped(conn, engine.taken_out)
     now = {ref: held for ref, held in (before or {}).items() if ref in uses} | report.there()
-    # Its cancel counts what it has; this is for one that came as that was being measured.
+    # What ends it counts what it has; this is for one that ended as that was being measured.
     stopped = [
         ref for ref in (before or {}).keys() - uses.keys() if engine.taken_out(ref) == "not yet"
     ]
@@ -867,6 +886,23 @@ def _foresee(
                 await_stopped(conn, ref)
             save_there(conn, now)
     return report
+
+
+def measure_again(conn: sqlite3.Connection, ref: str) -> None:
+    """Keep what the download *ref*, about to be over, has on each disk now: it may have written
+    since the last pass. What cannot be told now stays as it was kept."""
+    try:
+        if read_there(conn) is None:
+            return
+        engine = current.engine()
+        landing, uses = engine.landing_by_disk(), engine.still_to_write()
+        held = foresee_engine(landing, known_disks(conn), uses).there().get(ref)
+        if held is not None:
+            with conn:
+                save_there(conn, (read_there(conn) or {}) | {ref: held})
+    except (EngineError, sqlite3.Error) as exc:
+        # It holds up no cancel and no import.
+        logger.info("eviction: what a download has on the disks is not measured: %s", exc)
 
 
 def _take_back(run: _Pass, disk: LibraryDisk, look: _Look) -> _Look:
@@ -1043,8 +1079,10 @@ def _tell(
         kind = "waiting" if plan.waiting else "limit"
         named = (plan.waiting or plan.held)[0]
         detail, need = f"for:{named.title}", plan.short_for(named, look)
-    elif need := plan.short(look.as_it_is):
+    elif need := plan.short(look.unanswered.as_it_is):
         kind = "making_room"
+        if plan.short(look.unanswered):
+            detail = CLIENT_SILENT if look.incoming.unsure else FILES_STAY
     else:
         _clear_notice(conn, key)
         return
@@ -1209,22 +1247,28 @@ def _nothing_to_do(
     disks: Sequence[LibraryDisk],
     report: IncomingReport,
 ) -> bool:
-    """Whether a pass has nothing to do: every disk can be trusted and has its keep-free space
-    and room for what lands on it, with no file counted on to be replaced, no download cannot be
-    told, no eviction or notice is left over but of what the last full pass could make no room
-    for. Plex's sessions and the titles' line are then not worth reading, which is what makes a
-    pass costly."""
-    refused, notices = _turned_down or (frozenset(), [])
+    """Whether a pass has nothing to do: every disk has its keep-free space and room for what
+    lands on it, with no file counted on to be replaced, or is away and told of as that; no
+    download cannot be told, no eviction or notice is left over but of what the last full pass
+    told of or could make no room for. Plex's sessions and the titles' line are then not worth
+    reading, which is what makes a pass costly."""
+    refused, notices, cannot_tell = _turned_down or (frozenset(), [], ())
     there = {one.download_id for found in report.by_disk.values() for one in found.landings}
 
     def short(disk: LibraryDisk) -> int:
         incoming = report.by_disk.get(disk.disk_key, Incoming()).counting(lambda old: False)
         landings = [one for one in incoming.landings if one.download_id not in refused]
-        return _Look(disk.free_bytes, incoming).short(cfg.keep_free_gb * GB, landings)
+        return _Look(disk.free_bytes, incoming).unanswered.short(cfg.keep_free_gb * GB, landings)
+
+    def settled(disk: LibraryDisk) -> bool:
+        told = _untrusted_keys(conn, disk)
+        if disk.trusted:
+            return not told and not short(disk)
+        return bool(told) or not has_titles(conn, *disk.folders)
 
     return (
-        all(disk.trusted and not short(disk) for disk in disks)
-        and not report.cannot_tell
+        all(map(settled, disks))
+        and report.cannot_tell == cannot_tell
         and not fetch_eviction_ids(conn)
         and refused <= there
         and _notices(conn) == notices
@@ -1246,8 +1290,7 @@ def _one_pass(
         with conn:
             save_there(conn, None)  # not followed meanwhile
         return
-    disks = library_disks(conn)
-    remember_disks(conn, disks)
+    disks = remember_disks(conn, library_disks(conn), now)
     try:
         engine = current.engine()
         wishes = engine.wishes()
@@ -1263,7 +1306,9 @@ def _one_pass(
         return
     if read_there(conn) is None:
         logger.info("eviction: evicting nothing until the download client says what it has")
+        _set_notice(conn, CLIENT_KEY, "waits", CLIENT_SILENT)
         return
+    _clear_notice(conn, CLIENT_KEY)
     global _last_in_full, _turned_down
     if (
         _last_in_full is not None
@@ -1329,9 +1374,9 @@ def _one_pass(
             f"AND disk_key NOT IN ({','.join('?' * len(keys))})",
             keys,
         )
-    if run.left_waiting:
+    if run.left_waiting or not all(disk.trusted for disk in disks):
         refused = frozenset(landing.download_id for landing in run.left_waiting)
-        _turned_down = refused, _notices(conn)
+        _turned_down = refused, _notices(conn), report.cannot_tell
 
 
 def run_eviction(

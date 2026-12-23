@@ -118,7 +118,9 @@ class Server {
     if (url.startsWith('/api/watch/again?')) return { titles: this.coming };
     if (url.startsWith('/api/dashboard/heaviest')) {
       const k = /kind=(\w+)/.exec(url)[1];
-      return { kind: k, titles: this.heavyTitles || (url.includes('kind=tv') ? 15 : 35), items: this.heavy[k] || [] };
+      // One that shrank out of the heaviest is listed only when it is asked after.
+      const items = (this.heavy[k] || []).filter((i) => String(i.media_item_id) !== this.outgrown || url.includes('&also=' + this.outgrown));
+      return { kind: k, titles: this.heavyTitles || (url.includes('kind=tv') ? 15 : 35), items };
     }
     throw new Error('no route ' + url);
   }
@@ -143,6 +145,7 @@ class Server {
       const refusal = this.deletes.shift();
       // The server lists a title no longer once it is gone.
       if (refusal && refusal.unlisted) Object.keys(this.heavy).forEach((k) => { this.heavy[k] = this.heavy[k].slice(1); });
+      if (refusal && refusal.outgrown) this.outgrown = url.split('/')[3];
       if (refusal && !refusal.ok) return Promise.reject(Object.assign(new Error('refused'), { name: 'APIError', data: {}, ...refusal }));
       if (this.heavyTitles) this.heavyTitles -= 1;
       return Promise.resolve(refusal || { ok: true });
@@ -812,11 +815,17 @@ scenarios.deleteBackedOutOfThePassword = () => deleting({ replies: [REAUTH], rea
 scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'kept' }] });
 const refused = (error, message) => ({ status: 409, error, message });
 scenarios.deleteAlreadyDeleted = () => deleting({ replies: [{ ...refused('already_deleted', 'It is already deleted.'), unlisted: true }] });
+const GONE = refused('not_in_library', 'This item is no longer in the library. Refresh the page.');
+scenarios.deleteNoLongerThere = () => deleting({ replies: [{ ...GONE, unlisted: true }] });
+scenarios.deleteShowNoLongerThere = () => deleting({ kind: 'tv', replies: [GONE],
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12'], seasons: 2 })] });
 scenarios.deleteBeingDeleted = () => deleting({ replies: [refused('already_deleting', 'It is already being deleted.')] });
 scenarios.deleteLeftAFileThatCame = () => deleting({
   replies: [{ ok: true, message: "Deleted 'Sundial'; its files were removed. 1 file that came meanwhile stays: late.mkv" }] });
 scenarios.deleteCutShort = () => deleting({
   replies: [refused('delete_unconfirmed', '1 of 2 files were deleted; 1 file is still on disk: sundial.mkv. Press Delete again.')] });
+scenarios.deleteCutShortAndOutgrown = () => deleting({
+  replies: [{ ...refused('delete_unconfirmed', '1 of 2 files were deleted. Press Delete again.'), outgrown: true }] });
 scenarios.deleteOfASharedFolder = () => deleting({
   replies: [refused('delete_refused', 'Its folder is shared with another title; nothing was deleted')] });
 scenarios.deleteShowSomeAlreadyDeleted = () => deleting({ kind: 'tv',
@@ -967,6 +976,8 @@ scenarios.makingRoomWords = async () => ({
   noDownload: await shortNotice({ free_bytes: 90 * GB, keep_free_bytes: 100 * GB }, { title: null, need_bytes: 10 * GB }),
   keepsNothing: await shortNotice({ free_bytes: 5 * GB, keep_free_bytes: 0 }, {}),
 });
+
+scenarios.waitsForWords = () => shortNotice({}, { kind: 'waits', disk: undefined, say: 'Making room waits for NZBGet to answer.' });
 
 scenarios.waitingWords = async () => {
   const wait = (disk, notice, pane) => shortNotice(disk, { kind: 'waiting', tabs: ['storage', 'reclaimable'], ...notice }, pane);
@@ -1135,6 +1146,33 @@ scenarios.figuresMove = async () => {
   return {
     button: await moved({ ...base, kind: 'limit', need_bytes: 60 * GB, allow_gb: 250, next_bytes: 0, goes_on: true, left_bytes: 12 * GB }, '[data-act="allow"]', { need_bytes: 55 * GB }),
     link: await moved({ ...base, kind: 'waiting', need_bytes: 800 * GB }, '.space-notice a', { need_bytes: 790 * GB }),
+  };
+};
+
+// A notice's figures move, then its words: what a screen reader is given to read each time.
+scenarios.wordsMove = async () => {
+  const told = async (notice, ...changes) => {
+    const p = await page((s) => { s.stats.notices = [notice]; });
+    await p.open();
+    const steps = [];
+    let note = p.one('.space-notice');
+    for (const change of changes) {
+      change(p.server.stats);
+      await p.refresh();
+      const now = p.one('.space-notice');
+      const say = now.querySelector('.space-notice__say');
+      steps.push({ same: now === note, off: now.lastChild.getAttribute('aria-live') === 'off', said: p.text('#space-live'), words: p.notices('storage')[0], sayOff: say && say.getAttribute('aria-live') });
+      note = now;
+    }
+    return steps;
+  };
+  const is = (over) => (st) => { st.notices = [{ ...st.notices[0], ...over }]; };
+  const waiting = { kind: 'waiting', tabs: ['storage'], disk: '/media/tv', title: 'Fixture 2', need_bytes: 800 * GB };
+  const making = { kind: 'making_room', tabs: ['storage'], disk: '/media/tv', title: 'Fixture 2', need_bytes: 80 * GB, freed_bytes: 0, evicted: 0, since: '2026-12-12T12:00:00+00:00' };
+  return {
+    title: await told(waiting, is({ need_bytes: 790 * GB }), is({ title: 'Fixture 3' })),
+    more: await told(waiting, is({ need_bytes: 790 * GB }), (st) => { st.storage.kinds.tv.arrived_today = 2; }),
+    making: await told(making, is({ freed_bytes: 20 * GB, need_bytes: 60 * GB, evicted: 1 }), is({ title: 'Fixture 3' })),
   };
 };
 

@@ -186,6 +186,10 @@ def _keep_locked(session: str, job: _Job) -> str | None:
         j.kind == "arr" and not j.stop and (j.state == "ready" or j.held) for j in _jobs.values()
     ):
         return "busy"
+    # Another reading answers for the ended one mediaman started, which every admin still saw.
+    own = _jobs.get(_session(None))
+    if job.kind == "plex" and own is not None and own.ended_at is not None:
+        del _jobs[_session(None)]
     before = _jobs.get(session)
     if before is not None:
         before.ask_to_stop()
@@ -287,6 +291,8 @@ def _carry_out(job: _Job, db_path: str, secret_key: str) -> None:
         with _jobs_lock:
             # apply wrote the audit entry for the whole import.
             _mark(conn, secret_key, _source_after_move(conn, job.targets))
+        mark_roots(conn)
+        with _jobs_lock:
             job.state = "done"
         current.carry_over()
     finally:
@@ -527,16 +533,14 @@ def _run_plex(
 
 
 def mark_roots(conn: sqlite3.Connection) -> None:
-    """Mark the folders just set up, as adding one under Settings does, so that an empty disk
-    of its own counts as mounted without waiting for a restart. One whose disk does not answer
-    is waited for no longer than the rest."""
+    """Mark the folders just set up, as adding one under Settings does, so that an empty one
+    counts as there without waiting for the engine's next look."""
     if engine_mode() != "on":
         return
     from mediaman.domain.engine.importing.run import mark_root
-    from mediaman.domain.engine.library import on_disk, store
+    from mediaman.domain.engine.library import presence
 
-    roots = [root["path"] for root in store.list_root_folders(conn)]
-    on_disk.look_at_all(roots, mark_root, on_disk.SAVE_SECONDS)
+    presence.note_seen(conn, mark_root)
 
 
 def _start(work: Any, *args: Any) -> None:
@@ -597,7 +601,9 @@ def read_if_owed(app: FastAPI, actor: str, ip: str) -> _Job | None:
     if get_string_setting(conn, SOURCE_KEY) != PENDING or not state.reading_due(conn, PENDING):
         return None
     with _jobs_lock:
-        waiting = any(j.kind == "arr" and j.state in ("running", "ready") for j in _jobs.values())
+        waiting = any(
+            j.kind == "arr" and (j.held or j.state in ("running", "ready")) for j in _jobs.values()
+        )
         if waiting or _busy_now():
             return None
     job_id = start_reading(app, actor, None, ip)
@@ -611,6 +617,8 @@ _AGAIN_AFTER = (30.0, 120.0, 600.0)
 
 def read_at_start(app: FastAPI) -> None:
     """Start the owed reading beside the start, which is not held up for it."""
+    if get_string_setting(get_db(), SOURCE_KEY) != PENDING:
+        return
     threading.Thread(target=_read_at_start, args=(app,), name="owed-reading", daemon=True).start()
 
 
@@ -623,7 +631,8 @@ def _read_at_start(app: FastAPI) -> None:
                 return
             while job.ended_at is None:
                 time.sleep(1.0)
-            if job.state != "failed":
+            # One a person stopped stays stopped.
+            if job.state != "failed" or job.error == _CANCELLED:
                 return
     # rationale: nothing waits on this thread; the Overview still offers the reading.
     except Exception:

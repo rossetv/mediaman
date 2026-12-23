@@ -415,13 +415,14 @@ def _read(request: Request) -> tuple[dict[str, Any], Found]:
     )
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
     run = test_run.current()
+    told = _with_disks_away(conn, found.problems) if mode == "on" else found.problems
     answer = {
         "mode": mode,
-        "state": problems.state(found.facts, found.problems),
+        "state": problems.state(found.facts, told),
         "now": _iso(now),
         "today": found.today.isoformat(),
         "email": _can_mail(conn, secret_key),
-        "problems": [_problem_json(p) for p in found.problems],
+        "problems": [_problem_json(p) for p in told],
         "indexers": [
             _indexer_json(row, status, fact, keyed, now, found.problems)
             for row, status, fact in found.indexers
@@ -472,6 +473,31 @@ def _failed(
 
 def _iso(value: datetime | None) -> str | None:
     return None if value is None else value.isoformat()
+
+
+def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list[Problem]:
+    """*found*, with each library folder whose disk is away told as that: more than that it is
+    missing, and said even where the empty mount point is still there."""
+    from mediaman.domain.engine.library import presence, store
+    from mediaman.domain.engine.problems import Problem
+
+    away = presence.disconnected(conn)
+    if not away:
+        return list(found)
+    roots = store.list_root_folders(conn)
+    return [p for p in found if not (p.code == "folder_missing" and p.path in away)] + [
+        Problem(
+            "folder_missing",
+            "stop",
+            "file",
+            "folder",
+            presence.why_away(conn, folder),
+            kinds=tuple(r["kind"] for r in roots if r["path"] == folder),
+            what="away",
+            path=folder,
+        )
+        for folder in away
+    ]
 
 
 def _problem_json(problem: Problem) -> dict[str, Any]:

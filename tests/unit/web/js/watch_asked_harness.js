@@ -171,6 +171,25 @@ const scenarios = {
     await t.strip([own(2, 'downloading', { percent: 50, minutes: 9, fill: 44, ready: 3, of: 8, play: '/watch/play/5511?resume=1' })]);
     return { lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays() };
   },
+  async several_seasons() {
+    const t = load({ items: [item(2, 'downloading', { kind: 'show', download_state: 'downloading' })] });
+    await settle();
+    const words = [];
+    // Whatever one season of them has there, the others are still missing.
+    for (const ready of [3, 8]) {
+      await t.strip([own(2, 'downloading', { fill: 44, ready, of: 8, several: true, play: '/watch/play/5511?resume=1' })]);
+      words.push(...t.lines());
+    }
+    return { words };
+  },
+  async just_asked() {
+    const t = load({ items: [item(8, 'queued'), item(9, 'queued'), item(10, 'queued')] });
+    await settle();
+    // Not searched yet, searched without a find, and waiting for the news server.
+    await t.strip([own(8, 'searching', { group: 'way', told: '' }), own(9, 'searching', { group: 'looking', told: '' }),
+      own(10, 'searching', { group: 'looking', told: 'news_server' })]);
+    return { lines: t.lines() };
+  },
   async ready_show() {
     const t = load({ items: [item(2, 'ready', { kind: 'show', held_ref: 'show-2', play: '/watch/play/21' })] });
     await settle();

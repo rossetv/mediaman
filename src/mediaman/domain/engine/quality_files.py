@@ -19,6 +19,7 @@ from mediaman.domain.engine.live.config import media_roots
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.search import turned_down
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
+from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
 from mediaman.platform.db import write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.storage import delete_state
@@ -326,10 +327,15 @@ def _doubts(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def _plex_was_read(conn: sqlite3.Connection) -> bool:
-    """Whether setup has read Plex into the library, after which a library newly set up
-    follows only what is new."""
-    return get_setting(conn, config_store.READ_LIBRARIES_KEY, default=None) is not None
+def _follows_only_new(conn: sqlite3.Connection) -> bool:
+    """Whether a library newly set up follows only what is new: once setup has read Plex into
+    the library, and while it still is to. An install that finished before that keeps fetching
+    everything."""
+    return (
+        get_setting(conn, config_store.READ_LIBRARIES_KEY, default=None) is not None
+        or not read_progress(conn)["finished"]
+        or get_setting(conn, SOURCE_KEY, default=None) == PENDING
+    )
 
 
 def read(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -361,7 +367,7 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
             first.setdefault(s["kind"], s["plex_library_id"])
     return {
         # What a library nobody chose for will follow once saved.
-        "follow_new": _plex_was_read(conn),
+        "follow_new": _follows_only_new(conn),
         "qualities": {kind: qualities(kind) for kind in ("tv", "movie")},
         "profiles": _profiles(conn, settings),
         "libraries": [
@@ -599,7 +605,7 @@ class _Save:
             or ("anime" if kind == "anime" else "standard"),
             monitor_new=entry.get("monitor_new")
             or current.get("monitor_new")
-            or (config_store.FOLLOWS_NEW[kind] if _plex_was_read(self.conn) else "all"),
+            or (config_store.FOLLOWS_NEW[kind] if _follows_only_new(self.conn) else "all"),
         )
 
     def delete_left_rules(self) -> None:
