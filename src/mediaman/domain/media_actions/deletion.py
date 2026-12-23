@@ -752,6 +752,8 @@ class DeletePlan:
     #: The seasons are the whole show, so that nothing more of it is wanted once they are gone,
     #: unless another season is on its way or asked for: that one stays.
     whole_show: bool = False
+    #: The person was told that no new episode is fetched once these are gone.
+    ends_following: bool = False
 
     def is_still(self, found: list[tuple[str, MediaDeleteSnapshot]]) -> bool:
         """Whether every item *found* is as the person was shown it, where that is known."""
@@ -1243,6 +1245,39 @@ def _stop_following(
     return staying, here
 
 
+def _still_followed(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    plan: RemovalPlan,
+    found: list[tuple[str, MediaDeleteSnapshot]],
+    username: str | None,
+) -> bool:
+    """Whether the show of *found* would be followed on with all of them deleted."""
+    ids = {each for each, _ in found}
+    gone = {snap.season_number for _, snap in found}
+    rows = conn.execute(
+        "SELECT id FROM media_items WHERE show_rating_key = ?", (found[0][1].show_rating_key,)
+    )
+    if any(row["id"] not in ids for row in rows):
+        return True
+    keys = {target.key for target in plan.targets}
+    try:
+        return any(still_to_come(conn, engine, key, gone, username) for key in keys)
+    except EngineError as exc:
+        raise DeleteRefused(
+            "The download engine could not be asked about it; nothing was deleted",
+            status=502,
+            error="upstream_check_failed",
+        ) from exc
+
+
+def _changed() -> DeleteRefused:
+    return DeleteRefused(
+        "This changed since it was shown; look at it again before deleting. Nothing was deleted",
+        error="plan_changed",
+    )
+
+
 def _batch_summary(done: list[MediaDeleteSnapshot]) -> str:
     """What a batch deleted, by name: the films, and the shows with their seasons."""
     films = [snap.title for snap in done if snap.media_type == "movie"]
@@ -1294,11 +1329,7 @@ def _delete_all(
 
     found = _snapshots(conn, list(plan.ids), batch)
     if not plan.is_still(found):
-        raise DeleteRefused(
-            "This changed since it was shown; look at it again before deleting. "
-            "Nothing was deleted",
-            error="plan_changed",
-        )
+        raise _changed()
     if not even_if_playing and (why := _playing(conn, secret_key, found)) is not None:
         message, unreadable = why
         # "playing" stays for older clients; plex_unreadable says it is only unknown.
@@ -1312,6 +1343,9 @@ def _delete_all(
             raise DeleteRefused("It is already being deleted.", error="already_deleting")
         roots = read_delete_allowed_roots_setting(conn)
         removal = _work_out(conn, engine, found, roots)
+        # Somebody may have asked for a season since the person was told the show ends.
+        if plan.ends_following and _still_followed(conn, engine, removal, found, username):
+            raise _changed()
         if before is not None:
             try:
                 before()

@@ -1076,6 +1076,35 @@ def test_a_season_somebody_asked_for_and_an_admin_switched_off_is_not_on_its_way
     assert not any(s.wanted for s in world.engine.states([SHOW])[SHOW].seasons)
 
 
+@pytest.mark.parametrize("since", ["asked-for", "in-the-library", "nothing"])
+def test_a_show_that_would_stay_followed_is_not_deleted_on_the_promise_that_it_ends(
+    world, app_factory, authed_client, since
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    store.add_episode(world.conn, show, 3, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+    client = _admin(world, app_factory, authed_client)
+    if since == "asked-for":
+        insert_admin_user(world.conn, username="bea", role="viewer")
+        requested.record_ask(world.conn, "bea", "tv", 11, NOW, asked_for=frozenset({3}))
+    if since == "in-the-library":
+        world.item("s2", [world.episode(show, 2, 1)], tmdb=11, season=2)
+    parts = world.engine._parts
+    world.engine._parts = replace(parts, connect=get_db)
+
+    answer = client.post("/api/media/s1/delete", json={"whole_show": True, "ends_following": True})
+    world.engine._parts = parts
+
+    kept = world.conn.execute("SELECT 1 FROM media_items WHERE id = 's1'").fetchone()
+    if since == "nothing":
+        assert answer.status_code == 200, answer.text
+        assert kept is None
+    else:
+        assert (answer.status_code, answer.json()["error"]) == (409, "plan_changed")
+        assert kept is not None and _third(world).wanted
+
+
 def _admin(world, app_factory, authed_client):
     """An admin signed in where a title's page is read and deleted from."""
     routers = (library_api.router, title_admin.router)
