@@ -978,15 +978,15 @@ def _arrived(
     libraries: list[str],
     index: catalog.LibraryIndex,
     skip: set[str],
-) -> list[tuple[datetime, lib.LibraryMovie | lib.LibraryShow]]:
+) -> list[tuple[datetime, lib.LibraryMovie | lib.LibraryShow, asked_repo.Request]]:
     """What this person asked for that is now in the library, unwatched and not in *skip*, with
-    when it came, newest first. One the library held before they asked is left out: when it came
+    when it came and the request, newest first. One the library held before they asked is left out: when it came
     for them is not known."""
     requests = asked_repo.requests_of(conn, username)
     if not requests:
         return []
     held = asked_repo.held_library(conn, username, libraries, index)
-    found: dict[str, tuple[datetime, lib.LibraryMovie | lib.LibraryShow]] = {}
+    found: dict[str, tuple[datetime, lib.LibraryMovie | lib.LibraryShow, asked_repo.Request]] = {}
     for request in requests:
         ref = held.ref_of(request)
         if ref is None or ref in skip or not held.is_there(ref, request.season):
@@ -999,8 +999,26 @@ def _arrived(
             continue
         landed = _added(title.added_at)
         if landed >= request.asked_at and (ref not in found or found[ref][0] < landed):
-            found[ref] = (landed, title)
-    return sorted(found.values(), key=lambda pair: pair[0], reverse=True)
+            found[ref] = (landed, title, request)
+    return sorted(found.values(), key=lambda came: came[0], reverse=True)
+
+
+def _asked_words(request: asked_repo.Request, landed: datetime, now: datetime) -> str:
+    """What the lead says of what *request* asked for: when it came, or how much of it is here
+    where that is only some of what is out."""
+    view = catalog.download_view()
+    if request.kind == "tv" and request.tmdb_id and isinstance(view, catalog.EngineView):
+        state = view.title_state("tv", request.tmdb_id)
+        seasons = [
+            s
+            for s in (state.seasons if state else ())
+            if (s.number and s.wanted if request.season is None else s.number == request.season)
+        ]
+        here, out = sum(s.with_file for s in seasons), sum(s.aired for s in seasons)
+        if 0 < here < out:
+            is_are = "is" if here == 1 else "are"
+            return f"You asked for this · {here} of {out} episodes {is_are} here"
+    return f"You asked for this · arrived {_ago(landed, now)}"
 
 
 def _top_pick(
@@ -1252,21 +1270,21 @@ def watch_shell(
         _why(lead, "resume", f"Continue watching · {said} {_ago(played, now)}")
     played_today = [lead for lead, played in leads if now - played <= _LEAD_JUST]
     banner: dict[str, Any] | None = None
-    for landed, title in arrived[:1]:
+    for landed, title, ask in arrived[:1]:
         if now - landed <= _LEAD_JUST:
             banner = lead_of_ref(
                 f"{_kind_of(title)}-{title.key}",
                 "arrived",
-                f"You asked for this · arrived {_ago(landed, now)}",
+                _asked_words(ask, landed, now),
             )
     if banner is None and played_today:
         banner = played_today[0]
     if banner is None and arrived and now - arrived[0][0] <= _LEAD_RECENT:
-        landed, title = arrived[0]
+        landed, title, ask = arrived[0]
         banner = lead_of_ref(
             f"{_kind_of(title)}-{title.key}",
             "arrived",
-            f"You asked for this · arrived {_ago(landed, now)}",
+            _asked_words(ask, landed, now),
         )
     if banner is None and continue_row:
         banner = leads[0][0]

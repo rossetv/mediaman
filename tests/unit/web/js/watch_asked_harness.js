@@ -192,6 +192,13 @@ const scenarios = {
     }
     return { words };
   },
+  // Of what the strip does not list the row's own answer says how it stands.
+  async unlisted() {
+    const says = ['Looking for a copy', 'Not available yet', 'On hold', null];
+    const t = load({ items: says.map((words, i) => item(20 + i, 'queued', { says: words })) });
+    await settle();
+    return t.lines();
+  },
   async just_asked() {
     const t = load({ items: [item(8, 'queued'), item(9, 'queued'), item(10, 'queued')] });
     await settle();
