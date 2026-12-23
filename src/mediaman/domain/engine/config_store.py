@@ -328,10 +328,16 @@ def add_indexer(
     """Add an indexer, storing its api key encrypted; return its id."""
     _unknown(options, _INDEXER_FIELDS)
     fields = _prepare({"name": name, "base_url": base_url, **options})
-    cols = ", ".join([*fields, "api_key", "added_at"])
-    marks = ", ".join("?" * (len(fields) + 2))
     # The ciphertext is bound to the row id, which exists only after the insert.
     with write_transaction(conn):
+        if "priority" not in fields:
+            low, high = conn.execute(
+                "SELECT MIN(priority), MAX(priority) FROM engine_indexers"
+            ).fetchone()
+            if low is not None and low == high:
+                fields["priority"] = low
+        cols = ", ".join([*fields, "api_key", "added_at"])
+        marks = ", ".join("?" * (len(fields) + 2))
         cur = conn.execute(
             f"INSERT INTO engine_indexers ({cols}) VALUES ({marks})",
             (*fields.values(), "", now),
