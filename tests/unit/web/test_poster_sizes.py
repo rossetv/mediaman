@@ -9,6 +9,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -76,6 +77,8 @@ class _Plex:
         self.resizer_type = ""
         # Why Plex will not give an original, when it will not.
         self.original_refuses = 0
+        self.original_says = "refused"
+        self.original_type = ""
         self.hangs = threading.Event()
         self.hangs.set()
         self.stub = MagicMock()
@@ -100,9 +103,11 @@ class _Plex:
                 resp.headers = {"Content-Type": self.resizer_type}
         elif plex:
             if self.original_refuses:
-                raise SafeHTTPError(self.original_refuses, "refused", url)
+                raise SafeHTTPError(self.original_refuses, self.original_says, url)
             if self.resizer_refuses or self.resizer_type:
                 resp.content = b"full-size"
+            if self.original_type:
+                resp.headers = {"Content-Type": self.original_type}
         return resp
 
     def asked(self, index: int = -1) -> dict[str, str]:
@@ -318,6 +323,40 @@ class TestBareOriginal:
 
         assert _get(client).content == b"original"
         assert bare.exists()
+
+
+@pytest.mark.parametrize("damage", [b"", bytes(64)], ids=["empty", "zeros"])
+def test_a_held_file_that_is_no_picture_is_fetched_again(client, plex, tmp_path, damage):
+    _get(client)
+    _cache_file(tmp_path, "12345:w600").write_bytes(damage)
+
+    assert _get(client).content == b"picture"
+    assert _cache_file(tmp_path, "12345:w600").read_bytes() == b"picture"
+
+
+def test_an_empty_answer_from_plex_is_neither_served_nor_kept(client, plex, tmp_path):
+    plex.body = b""
+
+    assert _get(client).status_code == 503
+    assert not _cache_file(tmp_path, "12345:w600").exists()
+
+
+@pytest.mark.parametrize("suffix", [".tmp", ".mime.tmp"], ids=["picture", "sidecar"])
+def test_a_write_that_fails_on_a_full_disk_leaves_no_temp_file(
+    client, plex, tmp_path, monkeypatch, suffix
+):
+    real = tempfile.NamedTemporaryFile
+
+    def full(*args, **kwargs):
+        made = real(*args, **kwargs)
+        if kwargs.get("suffix") == suffix:
+            made.write = MagicMock(side_effect=OSError(errno.ENOSPC, "No space left"))
+        return made
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", full)
+
+    assert _get(client).status_code == 200
+    assert not list((tmp_path / "poster_cache").glob("*.tmp"))
 
 
 _NOT_RESIZED = [
@@ -564,7 +603,7 @@ class TestFallbackWidths:
 
         assert len(plex.urls) == tried
 
-    def test_an_old_plex_poster_plex_no_longer_has_gives_way_to_the_one_from_elsewhere(
+    def test_an_old_plex_poster_plex_no_longer_has_is_kept_over_one_from_elsewhere(
         self, client, plex, fallback_poster, tmp_path
     ):
         fallback_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
@@ -583,7 +622,7 @@ class TestFallbackWidths:
             answers.append(_get(client, "&w=100").content)
             _refreshed()
 
-        assert answers == [b"elsewhere"] * 2
+        assert answers == [b"plex"] * 2
         assert len(plex.urls) == tried
 
     @pytest.mark.parametrize(
@@ -658,6 +697,112 @@ class TestFallbackWidths:
         _refreshed()
 
         assert _get(client).content == b"plex"
+
+
+@pytest.mark.parametrize(
+    "told",
+    ["https://m.media-amazon.com/images/abc.jpg", "https://image.tmdb.org/t/p/original/abc.jpg"],
+    ids=["unsized", "sized"],
+)
+def test_plex_s_original_replaces_a_held_stand_in_that_is_not_plex_s(
+    client, plex, fallback_poster, tmp_path, told
+):
+    fallback_poster[0] = told
+    plex.fails, plex.down, plex.body = False, True, b"elsewhere"
+    _get(client)
+    name = "12345:original" if "amazon" in told else "12345:w600"
+    _later(_cache_file(tmp_path, name), 10 * 60)
+    plex.down, plex.resizer_refuses = False, 500
+
+    assert _get(client).content == b"elsewhere"
+    _refreshed()
+    r = _get(client)
+
+    assert (r.content, r.headers["content-type"]) == (b"full-size", "image/jpeg")
+    assert r.headers["cache-control"] == "public, max-age=300"
+
+
+@pytest.mark.parametrize("query", ["", "&kind=art"])
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        {"original_refuses": 200, "original_says": "response body exceeded cap of 9 bytes"},
+        {"original_refuses": 403},
+        {"original_type": "text/html"},
+    ],
+    ids=["too-large", "4xx", "text"],
+)
+def test_an_original_refused_after_the_resizer_broke_is_a_missing_picture(
+    client, plex, query, refusal
+):
+    plex.resizer_refuses = 500
+    for name, value in refusal.items():
+        setattr(plex, name, value)
+
+    assert _get(client, query).status_code == 404
+    asked = len(plex.urls)
+    assert _get(client, query).status_code == 404
+    assert len(plex.urls) == asked
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [(500, "broke"), (429, "slow down"), (0, "transport error: ReadTimeout"), (200, "cut off")],
+)
+def test_an_original_that_got_no_answer_after_the_resizer_broke_is_plex_away(
+    client, plex, status, said
+):
+    plex.resizer_refuses = 500
+    if status:
+        plex.original_refuses, plex.original_says = status, said
+    else:
+        answer = plex.stub.get.side_effect
+
+        def get(url, **kwargs):
+            if "/photo/:/transcode" not in url:
+                raise SafeHTTPError(0, said, url)
+            return answer(url, **kwargs)
+
+        plex.stub.get.side_effect = get
+
+    assert _get(client).status_code == 503
+
+
+_REFUSED_ORIGINAL = [
+    pytest.param(403, "refused", id="403"),
+    pytest.param(200, "response body exceeded cap of 9 bytes", id="too-large"),
+]
+
+
+@pytest.mark.parametrize(
+    ("status", "said"), [*_REFUSED_ORIGINAL, pytest.param(404, "not found", id="404")]
+)
+def test_a_held_plex_poster_is_not_replaced_when_plex_gives_no_new_one(
+    client, plex, fallback_poster, tmp_path, status, said
+):
+    plex.fails = False
+    _get(client)
+    _age(_cache_file(tmp_path, "12345:w600"), 31)
+    plex.resizer_refuses, plex.body = 500, b"tmdb"
+    plex.original_refuses, plex.original_says = status, said
+
+    _get(client)
+    _refreshed()
+
+    assert _get(client).content == b"picture"
+
+
+@pytest.mark.parametrize(("status", "said"), _REFUSED_ORIGINAL)
+def test_a_stand_in_taken_as_the_resizer_broke_is_kept_only_for_minutes(
+    client, plex, fallback_poster, status, said
+):
+    plex.fails, plex.resizer_refuses = False, 500
+    plex.original_refuses, plex.original_says = status, said
+
+    answer = _get(client)
+
+    assert answer.status_code == 200
+    assert answer.headers["cache-control"] == "public, max-age=300"
 
 
 class TestCacheAge:

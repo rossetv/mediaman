@@ -423,7 +423,7 @@ def _stderr_handler(level: int) -> _StderrHandler:
 
 def _not_handled_below_root(record: logging.LogRecord) -> bool:
     """Whether no handler of ours on the record's own logger writes it."""
-    return record.name.partition(".")[0] not in ("mediaman", "apscheduler")
+    return record.name.partition(".")[0] not in ("mediaman", "apscheduler", "uvicorn")
 
 
 #: Single shared ScrubFilter instance attached to every handler on
@@ -440,7 +440,7 @@ def install_root_filter(secrets: Iterable[str] = ()) -> ScrubFilter:
     """Give the ``"mediaman"`` logger a scrubbing stderr handler at INFO.
 
     The root logger gets a scrubbing handler for what other libraries warn of.
-    It also scrubs uvicorn's error log and APScheduler's error output, and
+    It also writes uvicorn's lines and APScheduler's errors, scrubbed, and
     masks emailed tokens and searches in request targets in uvicorn's access log,
     where it also drops the lines of routine requests that succeeded.
 
@@ -505,10 +505,11 @@ def install_root_filter(secrets: Iterable[str] = ()) -> ScrubFilter:
 def _install_server_filters(scrub: ScrubFilter) -> None:
     """Scrub what uvicorn and APScheduler print outside the mediaman logger.
 
-    uvicorn applies its logging config after the app is created, replacing
-    the handlers of its loggers but keeping their filters, so the uvicorn
-    filters go on the loggers, where every uvicorn record is logged
-    directly.  APScheduler logs from child loggers that nothing configures
+    The app starts uvicorn with no logging config, so the handler here writes
+    its lines.  Started another way, uvicorn applies its own config after the
+    app is created, replacing the handlers of its loggers but keeping their
+    filters, so the uvicorn filters go on the loggers, where every uvicorn
+    record is logged directly.  APScheduler logs from child loggers that nothing configures
     and that end at logging's last-resort handler (WARNING and above,
     unscrubbed); a scrubbing handler at the same level on ``apscheduler``
     takes its place, so the same lines print once each, scrubbed.
@@ -525,12 +526,16 @@ def _install_server_filters(scrub: ScrubFilter) -> None:
     if not any(isinstance(f, RoutineAccessFilter) for f in access_logger.filters):
         access_logger.addFilter(RoutineAccessFilter())
 
+    server_logger = logging.getLogger("uvicorn")
+    if server_logger.level == logging.NOTSET:
+        server_logger.setLevel(logging.INFO)
     scheduler_logger = logging.getLogger("apscheduler")
     with _root_filter_lock:
-        if not any(isinstance(h, _StderrHandler) for h in scheduler_logger.handlers):
-            handler = _stderr_handler(logging.WARNING)
-            handler.addFilter(scrub)
-            scheduler_logger.addHandler(handler)
+        for logger, level in ((server_logger, logging.INFO), (scheduler_logger, logging.WARNING)):
+            if not any(isinstance(h, _StderrHandler) for h in logger.handlers):
+                handler = _stderr_handler(level)
+                handler.addFilter(scrub)
+                logger.addHandler(handler)
 
 
 def register_secret(secret: str) -> None:

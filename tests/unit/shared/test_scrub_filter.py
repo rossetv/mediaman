@@ -41,14 +41,14 @@ start = time.perf_counter()
 AccessLogFilter().filter(record)
 print(time.perf_counter() - start)
 """
-# Logging as a real start sets it up: ours, then uvicorn's config, then the MCP server's build.
+# Logging as a real start sets it up: ours, then uvicorn with no config, then the MCP server's build.
 _LOG_AS_STARTED = """
-import logging, logging.config
-from uvicorn.config import LOGGING_CONFIG
+import logging
+import uvicorn
 from mediaman.shared.scrub_filter import install_root_filter
 from mediaman.web.mcp.build import build_app
 install_root_filter(secrets=["tok-start-7e2a"])
-logging.config.dictConfig(LOGGING_CONFIG)
+uvicorn.Config(None, log_config=None, access_log=False)
 build_app()
 for name in ("mediaman.x", "apscheduler.scheduler", "somelib", "uvicorn.error"):
     logging.getLogger(name).info("note tok-start-7e2a")
@@ -676,7 +676,6 @@ def test_each_line_is_written_once_and_scrubbed_after_a_real_start() -> None:
         timeout=60,
         check=True,
     )
-    # Ours and the libraries' carry a date and a time first; uvicorn's do not.
     lines = [re.sub(r"^[\d-]+ [\d:,]+ ", "", line) for line in run.stderr.splitlines()]
     assert run.stdout == ""
     assert lines == [
@@ -684,6 +683,6 @@ def test_each_line_is_written_once_and_scrubbed_after_a_real_start() -> None:
         "WARNING mediaman.x: alarm ***REDACTED***",
         "WARNING apscheduler.scheduler: alarm ***REDACTED***",
         "WARNING somelib: alarm ***REDACTED***",
-        "INFO:     note ***REDACTED***",
-        "WARNING:  alarm ***REDACTED***",
+        "INFO uvicorn.error: note ***REDACTED***",
+        "WARNING uvicorn.error: alarm ***REDACTED***",
     ]
