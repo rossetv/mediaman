@@ -1442,6 +1442,23 @@ def test_the_storage_figures_come_from_the_dashboards_one_source() -> None:
     assert _run("storageFigures")["asked"] == ["/api/dashboard/stats (or a recent read)"]
 
 
+def test_overview_and_the_strip_ask_again_until_the_newest_figures_are_in_and_only_when_seen():
+    got = _run("storageFollows")
+    steps = [[s[0].replace("\u00a0", " "), *s[1:]] for s in got["out"]]
+    assert steps == [
+        ["100 GB available of 900 GB", False, [True, True], 1, [2000]],
+        ["Couldn’t read the disks.", True, [False, False], 2, [5000]],
+        ["200 GB available of 900 GB", False, [False, False], 3, [15000]],
+        # an ask that fails otherwise takes nothing off the page
+        ["200 GB available of 900 GB", False, [False, False], 4, [60000]],
+        ["300 GB available of 900 GB", False, [False, False], 5, []],
+        ["400 GB available of 900 GB", False, [False, False], 6, []],
+    ]
+    assert got["unseen"] == 1
+    assert got["asked"] == ["recent", "new", "new", "new", "new", "recent"]
+    assert not got["watching"]
+
+
 def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> None:
     out = _run("storageFigures")
     assert out["none"]["big"] == "Not set up" and out["none"]["segments"] == []

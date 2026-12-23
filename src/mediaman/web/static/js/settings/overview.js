@@ -366,6 +366,7 @@
 
   // Both drawings as they were served, until the disks have been read.
   function paintLoading() {
+    drawn = '';
     var big = document.getElementById('ov-storage-big');
     var bar = document.getElementById('ov-storage-bar');
     var chips = document.getElementById('ov-storage-chips');
@@ -392,15 +393,66 @@
     return again;
   }
 
-  function paintStorage() {
+  var AGAIN_MS = [2000, 5000, 15000, 60000]; // from one ask to the next while newer figures are read
+  var againTimer = null;
+  var onShow = null; // watches for either drawing to be on show
+  var drawn = ''; // the figures both drawings show, 'none' when they could not be read
+
+  /* Ask for the figures and draw them in both places; *again* counts the asks since, while newer
+     ones are on their way or there are none to tell. */
+  function paintStorage(again) {
     var mine = ++storageAsked;
+    again = again || 0;
+    clearTimeout(againTimer);
+    if (onShow) onShow.disconnect();
+
+    function draw(data) {
+      if (data) dim(data.outdated);
+      var now = data ? JSON.stringify([data.storage, data.mode, data.foot, data.notices]) : 'none';
+      if (now === drawn) return; // so what has the focus stays
+      drawn = now;
+      if (!data) dim(false);
+      paintOverviewStorage(data && data.storage, data && data.mode, data && data.foot);
+      paintNow(data);
+    }
+    function askAgain() {
+      againTimer = setTimeout(MM.api.poll(function () { whenOnShow(function () { paintStorage(again + 1); }); }),
+        AGAIN_MS[Math.min(again, AGAIN_MS.length - 1)]);
+    }
+
     // The meter and the storage panel ask for the same figures as the page opens.
-    MM.api.get('/api/dashboard/stats', { recent: true })
+    MM.api.get('/api/dashboard/stats', again ? undefined : { recent: true })
       .then(function (data) {
         if (mine !== storageAsked) return;
-        paintOverviewStorage(data.storage, data.mode, data.foot);
-        paintNow(data);
-      }, function () { if (mine === storageAsked) { paintOverviewStorage(null); paintNow(null); } });
+        draw(data);
+        if (data.reading || data.outdated) askAgain();
+      }, function (err) {
+        if (mine !== storageAsked) return;
+        var silent = err.status === 503;
+        var kept = !silent && drawn !== '' && drawn !== 'none';
+        if (!kept) draw(null);
+        else if (!again) dim(true); // they may lack what was just saved
+        if (silent || kept || again) askAgain();
+      });
+  }
+
+  function drawings() {
+    return [document.querySelector('.ov-storage'), document.getElementById('set-now')].filter(Boolean);
+  }
+
+  // Figures from before what the person did last, or old ones.
+  function dim(on) {
+    drawings().forEach(function (box) { box.classList.toggle('is-outdated', !!on); });
+  }
+
+  // *go* once either drawing is on the screen; a page in the background shows none.
+  function whenOnShow(go) {
+    onShow = new IntersectionObserver(function (entries) {
+      if (!entries.some(function (e) { return e.isIntersecting; })) return;
+      onShow.disconnect();
+      go();
+    });
+    drawings().forEach(function (box) { onShow.observe(box); });
   }
 
   var SIDE_LINES = {
