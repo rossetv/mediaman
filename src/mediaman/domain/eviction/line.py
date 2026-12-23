@@ -456,7 +456,7 @@ def line_for(
     linked = (
         linked_titles(
             disk.disk_key,
-            {r["id"]: (_files(r), (r["last_scanned_at"], r["file_size_bytes"])) for r in rows},
+            {r["id"]: (_files(r), r["file_size_bytes"]) for r in rows},
         )
         if disk.trusted
         else {}
