@@ -10,7 +10,6 @@ from typing import Final, TypedDict
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.space import label
-from mediaman.domain.engine.metadata.refresh import home_dated_films
 from mediaman.domain.setup.progress import setup_note
 from mediaman.shared.format import format_day_month
 from mediaman.shared.time import now_utc
@@ -102,6 +101,9 @@ def as_told(says: Says, *, admin: bool) -> str:
 
 def of_titles(conn: sqlite3.Connection) -> dict[str, Says]:
     """What is said of each title of the list of downloads, by "movie-<TMDB id>" or "tv-..."."""
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.metadata.refresh import home_dated_films
+
     found = titles.standing(conn)
     setup = setup_note(conn, "viewer") or ""
     home = home_dated_films(conn)
