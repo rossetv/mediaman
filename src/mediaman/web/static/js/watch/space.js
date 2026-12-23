@@ -40,7 +40,7 @@
     shared_file: 'Another title uses its files',
     unchecked: 'Not checked yet', not_tracked: 'Not in the download list',
     downloading: 'Downloading', queue_unreadable: 'Couldn’t check downloads',
-    unreadable: 'Can’t be read', outside_folders: 'Where mediaman may not delete',
+    unreadable: 'Can’t be read', outside_folders: 'In a folder mediaman may not delete from',
     // A copy check saved before an upgrade can still say this, until it is checked again.
     not_in_arr: 'Not in the download list'
   };
