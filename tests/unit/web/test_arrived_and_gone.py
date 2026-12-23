@@ -272,6 +272,72 @@ def test_a_sighting_from_before_a_run_that_did_not_look_counts_for_nothing(conn,
     assert home.film_stands() == (True, False)
 
 
+def test_a_title_whose_whole_folder_is_missing_is_let_go_only_after_half_an_hour(
+    conn, home, web, clock
+):
+    _arrived(conn, QUARRY, AT_ONCE)
+    aside = home.films.parent / "aside"
+    home.film.parent.rename(aside)
+
+    _looks(conn, clock, times=29)
+    assert home.film_stands() == (True, False)
+
+    _looks(conn, clock, times=2)
+    assert home.film_stands() == (False, False)
+
+
+def test_a_folder_moved_aside_and_put_back_keeps_its_title_and_the_ask(conn, home, web, clock):
+    _arrived(conn, QUARRY, AT_ONCE)
+    aside = home.films.parent / "aside"
+    home.film.parent.rename(aside)
+    _looks(conn, clock, times=20)
+    aside.rename(home.film.parent)
+    _looks(conn, clock)
+    home.film.parent.rename(aside)
+
+    _looks(conn, clock, times=20)
+
+    assert home.film_stands() == (True, False)
+    assert _open_asks(conn) == (1, 1)
+
+
+def test_a_folder_that_comes_back_without_its_file_is_given_two_looks(conn, home, web, clock):
+    _arrived(conn, QUARRY, AT_ONCE)
+    home.film.unlink()
+    home.film.parent.rmdir()
+    _looks(conn, clock, times=5)
+    home.film.parent.mkdir()
+
+    _looks(conn, clock, times=1)
+    assert home.film_stands() == (True, False)
+
+    _looks(conn, clock, times=1)
+    assert home.film_stands() == (False, False)
+
+
+def test_a_slow_disk_holds_a_run_for_some_seconds_and_the_rest_waits(
+    conn, home, web, clock, monkeypatch
+):
+    other = TitleKey("movie", 502)
+    _arrived(conn, QUARRY, AT_ONCE)
+    _arrived(conn, other, AT_ONCE)
+    asked: list[int] = []
+
+    def slow(_conn, key, _episodes):
+        asked.append(key.tmdb_id)
+        clock[0] += 8
+        return frozenset()
+
+    monkeypatch.setattr(lost, "gone", slow)
+
+    gone.let_go_lost(conn)
+    first = list(asked)
+    gone.let_go_lost(conn)
+
+    assert len(first) == 1
+    assert sorted(asked) == [501, 502]
+
+
 def test_a_file_being_replaced_is_left_alone(conn, home, web, clock):
     _arrived(conn, QUARRY, AT_ONCE)
     state.begin_grab(

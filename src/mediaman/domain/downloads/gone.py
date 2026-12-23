@@ -10,9 +10,11 @@ A disk that is away, silent or bare is no deletion, and nothing that Plex lists 
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 
 from mediaman.domain.downloads.notifications import close_stopped
@@ -39,15 +41,34 @@ _LANDED_FOR = timedelta(days=7)
 # or a share that hiccups, is back by the next look. A little under the minute between two
 # looks, which are not a minute apart to the millisecond.
 _APART_S = 55.0
+# A title's whole folder that is missing may only be on a disk that is away, or be being moved
+# or renamed by somebody: it must be missing at every look for this long, a little under half
+# an hour for the same reason.
+_FOLDER_APART_S = 30 * 60 - 5.0
+# A title is looked at only within this of a run's start. One look waits some seconds at most,
+# so a slow disk holds the eviction pass that follows for some ten seconds, not for every title.
+_START_WITHIN_S = 7.0
+_FOLDER_WAIT_S = 1.0
 
-# When each file the last run found gone was first found so, by its title and episode (None for
-# a film). A restart starts anew.
-_seen: dict[tuple[TitleKey, EpisodeRef | None], float] = {}
+
+@dataclass(frozen=True)
+class _Sighting:
+    """A file found gone at every look from *since* on, with its title's folder there or not."""
+
+    since: float
+    folder: bool
+
+
+# By title and episode (None for a film). A restart starts anew.
+_seen: dict[tuple[TitleKey, EpisodeRef | None], _Sighting] = {}
+# When each title was last looked at, so that what a run had no time for comes first next.
+_looked: dict[TitleKey, float] = {}
 
 
 def reset() -> None:
     """Forget what was found gone."""
     _seen.clear()
+    _looked.clear()
 
 
 def _unlisted(
@@ -91,8 +112,9 @@ def _has_file(state: TitleState) -> bool:
 
 def let_go_lost(conn: sqlite3.Connection) -> None:
     """Let go of what landed lately whose file has been found gone twice, a minute apart, on a
-    disk that answered both times, and close the asks of what is then neither here nor to come,
-    so that no mail says it is ready and it can be asked for anew."""
+    disk that answered both times, or for half an hour where its title's folder is gone with it;
+    and close the asks of what is then neither here nor to come, so that no mail says it is
+    ready and it can be asked for anew."""
     try:
         engine = running_engine()
     except EngineUnavailable:
@@ -103,15 +125,33 @@ def let_go_lost(conn: sqlite3.Connection) -> None:
     # What this run does not find gone, for whatever reason, starts anew.
     before = dict(_seen)
     _seen.clear()
-    for key, episodes in unlisted.items():
+    until = time.monotonic() + _START_WITHIN_S
+    for key, episodes in sorted(unlisted.items(), key=lambda found: _looked.get(found[0], 0.0)):
         state = states.get(key)
         # Only of what the engine still holds a file of can one be gone.
         if state is None or not _has_file(state):
             continue
+        if time.monotonic() >= until:
+            # Not looked at is not found back: it keeps what was seen of it.
+            _seen.update({seen: at for seen, at in before.items() if seen[0] == key})
+            continue
+        _looked[key] = time.monotonic()
         try:
             _look(conn, engine, key, episodes, before)
         except Exception:  # rationale: a fault with one title must leave the others alone
             logger.exception("downloads.gone_look_failed kind=%s tmdb=%s", key.kind, key.tmdb_id)
+
+
+def _folder_there(engine: Engine, key: TitleKey) -> bool:
+    """Whether the title's own folder is there; False too while its disk does not say."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.library import on_disk
+
+    title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
+    if title is None or not title.folder:
+        return False
+    answer = on_disk.look_at_all([title.folder], os.path.isdir, _FOLDER_WAIT_S)
+    return bool(answer.get(title.folder))
 
 
 def _look(
@@ -119,7 +159,7 @@ def _look(
     engine: Engine,
     key: TitleKey,
     episodes: frozenset[EpisodeRef],
-    before: dict[tuple[TitleKey, EpisodeRef | None], float],
+    before: dict[tuple[TitleKey, EpisodeRef | None], _Sighting],
 ) -> None:
     """One look at the files of *key*, of *episodes* for a show."""
     # Imported here, so that a start with downloads off loads no engine.
@@ -128,10 +168,19 @@ def _look(
     from mediaman.domain.media_actions.requests import forget_asked
 
     gone = lost.gone(conn, key, episodes)
+    if not gone:
+        return
+    folder = _folder_there(engine, key)
     now = time.monotonic()
+    ripe = []
     for ref in gone:
-        _seen[key, ref] = before.get((key, ref), now)
-    ripe = [ref for ref in gone if now - _seen[key, ref] >= _APART_S]
+        seen = before.get((key, ref))
+        # A folder that has gone or come since starts the count anew.
+        if seen is None or seen.folder != folder:
+            seen = _Sighting(now, folder)
+        _seen[key, ref] = seen
+        if now - seen.since >= (_APART_S if folder else _FOLDER_APART_S):
+            ripe.append(ref)
     if not ripe:
         return
     looked = lost.let_go(conn, key, [e for e in ripe if e])
