@@ -3556,7 +3556,7 @@ const scenarios = {
     const asked = [];
     const draw = async (data) => {
       const h = build();
-      ['ov-storage-bar', 'ov-storage-chips', 'ov-storage-big', 'ov-storage-note', 'set-now-bar', 'set-now-key', 'set-now-words'].forEach((id) => h.add('div', { id }));
+      ['ov-storage-bar', 'ov-storage-chips', 'ov-storage-big', 'ov-storage-sum', 'ov-storage-note', 'set-now-bar', 'set-now-key', 'set-now-words'].forEach((id) => h.add('div', { id }));
       h.add('div', { id: 'set-now' });
       h.add('div', { id: 'ov-storage-key' });
       ['ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free'].forEach((id) => h.add('span', { id, textContent: '—' }));
@@ -3570,6 +3570,7 @@ const scenarios = {
         chips: $('ov-storage-chips').children.map((c) => c.textContent),
         segments: $('ov-storage-bar').children.map((c) => [c.className, c.style.flex]),
         key: ['ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free'].map((id) => $(id).textContent),
+        sum: $('ov-storage-sum').textContent,
         note: $('ov-storage-note').textContent,
         words: $('set-now-words').textContent,
         strip: $('set-now-bar').children.map((c) => [c.className, String(c.style.getPropertyValue('--v')), String(c.style.getPropertyValue('--part')), c.children.map((i) => i.className)]),
