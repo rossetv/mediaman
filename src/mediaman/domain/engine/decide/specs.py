@@ -36,6 +36,7 @@ from mediaman.domain.engine.decide.types import (
 from mediaman.domain.engine.decide.whose import (
     Says,
     Show,
+    fits,
     length_would_tell,
     names_another,
     same_words,
@@ -484,6 +485,16 @@ def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
     if all(ctx.in_doubt.get(s, 0) >= MOST_IN_DOUBT for s in _slots(candidate, ctx)):
         return True
     places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
+    # Whatever the guide says, a file there that runs as the namesake's does shows that none tells.
+    there = (ctx.standings.get(slot) for slot in _slots(candidate, ctx))
+    lengths = [current.length for current in there if current is not None and current.length]
+    if any(
+        fits(length, other, [place])
+        for other in candidate.whose.among
+        for length in lengths
+        for place in places
+    ):
+        return True
     series = candidate.parsed.series
     aired = series.air_date if series else None
     return not length_would_tell(ctx.show, places, candidate.whose.among, aired)

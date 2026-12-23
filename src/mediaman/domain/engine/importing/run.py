@@ -1344,7 +1344,7 @@ class Importer:
         marked = {"other_show_state": namesakes.TAKEN}
         if named and not _runs_like(grab, look.length(file), _listed(grab, ids)):
             return {**marked, "other_show": None}
-        if grab.namesakes and look.unproved(file):
+        if grab.namesakes and look.unproved(file) and not look.runs_as_named(file):
             return {**marked, "other_show": _likeliest(grab).label}
         return {}
 

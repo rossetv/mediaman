@@ -240,6 +240,7 @@ def _standing(file: sqlite3.Row, base: TitleContext) -> Standing:
     return replace(
         file_standing(file, base.merged, base.original_language),
         left_alone=mark is not None,
+        length=file["length_seconds"] if base.unit.kind == "tv" else None,
     )
 
 

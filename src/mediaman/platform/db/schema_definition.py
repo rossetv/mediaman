@@ -1209,7 +1209,8 @@ CREATE TABLE IF NOT EXISTS turned_down (
 );
 -- The move of files that lie under one show to the other show of its name that they are of. Not
 -- named engine_ either, though its ids are the engine's. state is running, stopped, done or
--- closed; back is 1 once what was moved goes back; waiting is why it cannot go on now, as JSON.
+-- closed; back is 1 once what was moved goes back; waiting is why it cannot go on now, as JSON;
+-- doubted_since is since when Plex does not say who watches.
 CREATE TABLE IF NOT EXISTS show_moves (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     series_id INTEGER NOT NULL,
@@ -1221,6 +1222,7 @@ CREATE TABLE IF NOT EXISTS show_moves (
     state TEXT NOT NULL,
     back INTEGER NOT NULL DEFAULT 0,
     waiting TEXT,
+    doubted_since TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );

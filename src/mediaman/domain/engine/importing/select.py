@@ -656,12 +656,18 @@ class Videos:
 
     def unproved(self, file: VideoFile) -> bool:
         """Whether neither the names nor the length show *file* to be this show's, where another
-        has its name."""
+        has its name. That the season runs so itself shows nothing: the other show may as well."""
         ours, said = self._grab.show, self.whose(file)
         return ours is not None and not all(
-            self._runs_as(file, ours, other) is Says.OURS
-            or (self._by_own_name(other) and self._runs_itself(file, other))
-            for other in said.among
+            self._runs_as(file, ours, other) is Says.OURS for other in said.among
+        )
+
+    def runs_as_named(self, file: VideoFile) -> bool:
+        """Whether *file* goes by the show's own name and runs as its season does: enough to ask no
+        person about one that takes no file's place."""
+        return all(
+            self._by_own_name(other) and self._runs_itself(file, other)
+            for other in self.whose(file).among
         )
 
     def _by_own_name(self, other: Show) -> bool:

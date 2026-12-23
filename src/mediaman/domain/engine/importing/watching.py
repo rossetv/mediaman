@@ -78,6 +78,10 @@ class Watching:
             last = self._last = (self._now(), playing)
         return last[1]
 
+    def is_told(self, conn: sqlite3.Connection) -> bool:
+        """Whether Plex says what plays now."""
+        return self._playing(conn).readable
+
     def is_watched(
         self, conn: sqlite3.Connection, wait: int, old: Old, *, at_last: bool
     ) -> bool | None:

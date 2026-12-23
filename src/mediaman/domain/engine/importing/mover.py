@@ -452,7 +452,12 @@ class Mover:
             places=[(e["season_number"], e["episode_number"]) for e in episodes],
             paths=[way.at],
         )
-        watched = self._watching.is_watched(conn, file["id"], old, at_last=True)
+        # What Plex does not say of one file it says of none: those hours are the whole move's.
+        silent = not self._watching.is_told(conn)
+        if not silent and _doubted_since(conn, -file["move_id"]) is not None:
+            _doubt_since(conn, -file["move_id"], None)
+        wait = -file["move_id"] if silent else file["id"]
+        watched = self._watching.is_watched(conn, wait, old, at_last=True)
         if watched is None:
             raise _Wait(
                 "plex",
@@ -544,8 +549,11 @@ class Mover:
                 _leave(conn, file, GONE)
             return
         self._mounts(conn, way)
-        if file["step"] == CLAIMED and not self._place(conn, way, file):
-            return
+        if file["step"] == CLAIMED:
+            if os.path.lexists(way.at):
+                self._nobody_watches(conn, way, file)  # it may have been claimed before a restart
+            if not self._place(conn, way, file):
+                return
         bare = self._bring_along(conn, way, file, patient=file["tries"] < _TRIES_BESIDE)
         self._announce(conn, way)
         with own_transaction(conn):
@@ -751,14 +759,18 @@ def _dropped(conn: sqlite3.Connection, side: _Side, path: str) -> bool:
     )
 
 
-def _doubted_since(conn: sqlite3.Connection, row_id: int) -> str | None:
-    since: str | None = _file(conn, row_id)["doubted_since"]
+def _doubted_since(conn: sqlite3.Connection, wait: int) -> str | None:
+    """Since when a file waits in doubt, or with the id of a move below zero all of its do."""
+    table = "show_move_files" if wait > 0 else "show_moves"
+    row = conn.execute(f"SELECT doubted_since FROM {table} WHERE id = ?", (abs(wait),)).fetchone()
+    since: str | None = row["doubted_since"]
     return since
 
 
-def _doubt_since(conn: sqlite3.Connection, row_id: int, since: str | None) -> None:
+def _doubt_since(conn: sqlite3.Connection, wait: int, since: str | None) -> None:
+    table = "show_move_files" if wait > 0 else "show_moves"
     with own_transaction(conn):
-        conn.execute("UPDATE show_move_files SET doubted_since = ? WHERE id = ?", (since, row_id))
+        conn.execute(f"UPDATE {table} SET doubted_since = ? WHERE id = ?", (since, abs(wait)))
 
 
 def _free(conn: sqlite3.Connection, episodes: Collection[int]) -> None:

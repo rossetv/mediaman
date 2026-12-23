@@ -21,7 +21,7 @@ from mediaman.domain.engine.importing.cleanup import MIN_TEMP_AGE
 from mediaman.domain.engine.importing.mover import Mover
 from mediaman.domain.engine.importing.run import Folder, Importer, Result
 from mediaman.domain.engine.importing.transfer import Failed, Failure
-from mediaman.domain.engine.importing.watching import COMING_BACK
+from mediaman.domain.engine.importing.watching import COMING_BACK, IN_DOUBT
 from mediaman.domain.engine.library import mixed, moves, namesakes, store, wanted
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.activity.sources import PlexSession
@@ -497,6 +497,81 @@ def test_a_download_is_not_taken_for_the_shows_by_files_that_are_in_doubt_too(sp
     assert (done.result, grab["state"]) == (Result.HELD, "held")
 
 
+BETTER = "Harbour.Lights.S01E01.2160p.WEB-DL.H.265-{}"
+
+
+def _here(home):
+    """What the first episode's file holds, and that it is still the episode's."""
+    row = store.get_episode_file(home.conn, store.get_episode(home.conn, home.eps[0])["file_id"])
+    return (home.folder(home.old) / row["relative_path"]).read_text()[:4]
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+@AS_LONG
+def test_no_file_goes_for_a_release_that_only_runs_as_its_season_does(
+    spin_off, theirs, minutes, restarted
+):
+    """Whichever of the two shows it is of, it runs so: a person says."""
+    _guide_is_wrong(spin_off, theirs, *range(1, 11))
+
+    def stops(*_args, **_kw):
+        raise KeyboardInterrupt
+
+    if restarted:
+        # It was planned while no show of the name was known.
+        kept = dict(spin_off.conn.execute("SELECT key, value FROM engine_meta").fetchall())
+        spin_off.conn.execute("DELETE FROM engine_meta WHERE key LIKE 'namesakes:%'")
+        spin_off.conn.commit()
+        with pytest.raises(KeyboardInterrupt):
+            spin_off.download(
+                BETTER.format("A"), "a.mkv", minutes=minutes, there=minutes, origin="upgrade",
+                move=stops,
+            )  # fmt: skip
+        spin_off.conn.executemany(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", kept.items()
+        )
+        spin_off.conn.commit()
+        grab = spin_off.conn.execute("SELECT id FROM engine_grabs").fetchone()[0]
+        read = lambda _path: minutes * 60.0  # noqa: E731
+        done = Importer(lambda: spin_off.conn, clock=lambda: ISO, read=read).resume(grab)
+        assert done.result is Result.HELD
+    else:
+        done, grab = spin_off.download(
+            BETTER.format("A"), "a.mkv", minutes=minutes, there=minutes, origin="upgrade"
+        )
+        assert (done.result, done.folder) == (Result.FAILED, Folder.KEPT)
+        assert (grab["state"], grab["in_doubt"]) == ("held", 1)
+    assert _here(spin_off) == "old|"
+
+
+def test_a_search_fetches_no_such_release_by_itself_once_the_file_there_was_read(spin_off):
+    _guide_is_wrong(spin_off, 70, *range(1, 11))
+    namesakes.look_over(spin_off.conn, read=_length_of({"old": 70}))
+    better = BETTER.format("A")
+    assert spin_off.search(better, reason="cutoff") == [] == spin_off.feed(better)
+    # One whose name proves it is taken as ever.
+    sure = "Harbour.Lights.S01E01.The.Boy.on.the.Pier.2160p.WEB-DL.H.265-GRP"
+    assert spin_off.search(sure, reason="cutoff") == [sure]
+
+
+def test_a_search_that_cannot_know_yet_stops_at_the_first_copy_kept_for_a_person(spin_off):
+    """To judge that one the files of the season were read."""
+    _guide_is_wrong(spin_off, 70, *range(1, 11))
+    taken = []
+    for n in range(state.MOST_IN_DOUBT + 2):
+        name = BETTER.format(f"G{n}")
+        if spin_off.search(name, reason="cutoff"):
+            taken.append(name)
+            spin_off.job = spin_off.job.with_name(f"job{n}")
+            spin_off.job.mkdir()
+            done, _ = spin_off.download(
+                name, "a.mkv", minutes=70, there=70, origin="upgrade", tracking=name
+            )
+            assert done.folder is Folder.KEPT
+    assert len(taken) == 1
+    assert _here(spin_off) == "old|"
+
+
 @pytest.mark.parametrize("beside", ["none", "short"])
 def test_with_no_file_as_long_to_go_by_a_download_named_as_the_show_is_kept_for_a_person(
     spin_off, beside
@@ -933,6 +1008,56 @@ def test_nothing_is_moved_while_plex_cannot_say_who_watches(home):
     home.playing = NOBODY
     home.mover().run()
     assert (_waiting(home), home.on_record(home.new)) == (None, {(1, 1): "new"})
+
+
+def test_the_hours_plex_may_be_silent_are_waited_once_for_the_whole_move(home):
+    home.add_newer()
+    for n in (1, 2, 3):
+        home.video("new", n)
+    home.look_over()
+    home.start()
+    home.playing = PlayingNow(frozenset(), frozenset(), readable=False)
+    mover = home.mover()
+    mover.run()
+    home.now += IN_DOUBT - timedelta(minutes=5)
+    mover.run()
+    assert (_waiting(home), home.shown().moved) == ("plex", 0)
+    home.now += timedelta(minutes=6)
+    mover.run()
+    assert home.shown().moved == 3
+
+
+def test_hours_plex_was_silent_before_it_spoke_again_are_not_counted(home):
+    _one_to_move(home)
+    mover = home.mover()
+    home.playing = PlayingNow(frozenset(), frozenset(), readable=False)
+    mover.run()
+    home.now += timedelta(hours=4)
+    home.playing = _plays(_file_of(home, 1))
+    mover.run()
+    home.now += timedelta(hours=1)
+    home.playing = PlayingNow(frozenset(), frozenset(), readable=False)
+    mover.run()
+    home.now += timedelta(hours=3)
+    mover.run()
+    assert (_waiting(home), home.shown().moved) == ("plex", 0)
+
+
+def test_a_file_claimed_before_a_crash_is_not_moved_while_it_is_watched(home):
+    _one_to_move(home)
+    path = _file_of(home, 1)
+
+    def cut(*_args, **_kw):
+        raise PowerCut
+
+    with pytest.raises(PowerCut):
+        home.mover(move=cut).run()
+    home.playing = _plays(path)
+    home.mover().run()
+    assert (_waiting(home), path.exists()) == ("watched", True)
+    home.playing = NOBODY
+    home.mover().run()
+    assert home.on_record(home.new) == {(1, 1): "new"}
 
 
 def test_after_a_start_a_move_gives_a_tv_time_to_come_back(home):
