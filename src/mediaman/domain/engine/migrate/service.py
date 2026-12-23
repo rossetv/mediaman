@@ -39,6 +39,7 @@ from mediaman.domain.engine.migrate.adopt_titles import (
     adopt_titles,
     find_tmdb_ids,
     missing_root_folders,
+    want_left_out,
 )
 from mediaman.domain.engine.migrate.arr_read import (
     ArrKeyRefused,
@@ -1057,4 +1058,7 @@ def apply(
             actor=actor,
             detail={**report.totals(), "apps": apps_moved(conn, apps, data)},
         )
+        # Only episodes are noted: an import of films alone says nothing about their disks.
+        if "sonarr" in apps:
+            want_left_out(conn)
     return _summary(conn, report, profiles, data, disk)
