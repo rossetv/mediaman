@@ -352,14 +352,11 @@ def _engine_progress(entries: list[Any]) -> int | None:
 
 
 def _engine_or_refusal(conn: sqlite3.Connection) -> Engine | Response:
-    """The download engine; else the refusal to send while downloads are off or it is starting,
-    or while the copies kept from before it are not yet moved over to its ids."""
+    """The download engine; else the refusal to send while downloads are off or it is starting."""
     try:
         engine = current.engine()
     except EngineUnavailable as exc:
         return respond_err("engine_starting", status=503, message=str(exc))
-    if not swaps.engine_ready(conn):
-        return respond_err("not_ready", status=409, message=swaps.NOT_READY)
     return engine
 
 

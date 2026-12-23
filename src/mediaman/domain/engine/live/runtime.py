@@ -44,7 +44,7 @@ from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import dubbed, namesakes, plex_paths, presence
-from mediaman.domain.engine.live import actions, events, ticker
+from mediaman.domain.engine.live import events, ticker
 from mediaman.domain.engine.live.config import (
     DbStatusStore,
     SavedCategories,
@@ -226,13 +226,6 @@ class Runtime:
             except EngineUnavailable as exc:
                 logger.error("nothing is sent: %s", exc)
         mark_switched_on(conn, now=self._clock().isoformat())
-        actions.rekey_at_switch_on(
-            conn,
-            now=self._clock(),
-            client=None if setup is None else setup.client,
-            mapper=PathMapper([]) if setup is None else setup.mapper,
-            secret_key=self._secret_key,
-        )
         self._check_stop()
 
         def client_for() -> DownloadClient | None:

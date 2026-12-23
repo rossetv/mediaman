@@ -18,7 +18,6 @@ from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
-from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.media_actions import swap
 from tests.unit.domain.engine.search.test_runner import FAST, ISO, NOW, World, _Client, _Indexer
 
@@ -47,7 +46,6 @@ class Home:
             " VALUES ('210', 'Example Show', 'tv_season', 1, 1, '210', 901, ?, '/m', 1)",
             (ISO,),
         )
-        conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (REKEYED_KEY,))
         conn.commit()
         self.indexers = [_Indexer(*names) for names in offers]
         slots = self.world.slots(*self.indexers)

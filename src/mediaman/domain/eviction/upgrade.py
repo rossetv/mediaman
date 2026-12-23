@@ -13,7 +13,6 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
 )
 from mediaman.platform.db import write_transaction
 from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
-from mediaman.shared.arr_move import arr_is_configured
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_iso
 
@@ -34,8 +33,8 @@ def run_upgrade(conn: sqlite3.Connection) -> None:
     was: only evictions are finished now, so nothing later would.
 
     Where no mode is stored, off is: eviction is for an admin to turn on. The exception is an
-    install already upgraded that could download a title again, by Radarr, Sonarr or the
-    engine switched on: with no mode stored it was evicting, so on is. Every run, a saved
+    install already upgraded with the engine switched on, which could download a title again:
+    with no mode stored it was evicting, so on is. Every run, a saved
     mode of "trial" (a mode that no longer exists) becomes off.
     """
     _retire_trial(conn)
@@ -68,7 +67,7 @@ def _keep_evicting(conn: sqlite3.Connection) -> None:
         switched_on = conn.execute(
             "SELECT 1 FROM engine_meta WHERE key = ?", (SWITCHED_ON_KEY,)
         ).fetchone()
-        _set_mode_if_unset(conn, "on" if switched_on or arr_is_configured(conn) else "off")
+        _set_mode_if_unset(conn, "on" if switched_on else "off")
 
 
 def _finish(conn: sqlite3.Connection, found: ClearedDeletions) -> None:

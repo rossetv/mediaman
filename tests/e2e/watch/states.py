@@ -555,15 +555,11 @@ def _settings(conn: sqlite3.Connection, secret_key: str) -> None:
 
 def _download_client(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
     """The engine set up as an install that downloads has it, with an indexer and its NZBGet
-    the stand-in's, or with *on* False neither; and nothing kept from before the engine left to move over."""
+    the stand-in's, or with *on* False neither."""
     from mediaman.domain.engine import config_store
-    from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 
     conn.execute("DELETE FROM engine_download_clients")
     conn.execute("DELETE FROM engine_indexers")
-    conn.execute(
-        "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, ?)", (REKEYED_KEY, lib.NOW)
-    )
     conn.commit()
     if on:
         config_store.add_client(

@@ -21,7 +21,7 @@ HARNESS = Path(__file__).parent / "js" / "downloads_say_harness.js"
 #: Those that are only ever a warning, or stop but the asking for new titles.
 NEVER_STOPS = {
     "nzbget_news_unproven", "nzbget_renames", "nzbget_second", "indexer_expiring",
-    "indexer_expired", "may_not_delete", "not_moved_over", "folder_checking", "no_tmdb",
+    "indexer_expired", "may_not_delete", "folder_checking", "no_tmdb",
 }  # fmt: skip
 STOPS = [code for code in problems.CODES if code not in NEVER_STOPS]
 

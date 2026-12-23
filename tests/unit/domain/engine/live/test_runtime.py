@@ -40,8 +40,6 @@ from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import get_db
 from mediaman.platform.storage import disk_reads
-from mediaman.shared.arr_move import applying_an_import
-from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -746,66 +744,6 @@ def test_an_on_engine_searches_again_what_room_was_made_for_and_notes_whose_upgr
     assert world.runtime.start() is not None
 
     world.wait_for(lambda: set(done) == {"searched", "noted"})
-
-
-def _rekeyed(conn) -> bool:
-    row = conn.execute("SELECT 1 FROM engine_meta WHERE key = 'arr_rekeyed_at'").fetchone()
-    return row is not None
-
-
-def test_an_on_engine_moves_the_rows_kept_by_arr_ids_at_its_start(
-    conn, monkeypatch, tmp_path, stopped
-):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-
-    world.runtime.start()
-
-    assert _rekeyed(conn)
-
-
-def _asked_copy(conn) -> None:
-    """A copy in another language still followed through the arr: the rows cannot move yet."""
-    conn.execute(
-        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
-        (ISO,),
-    )
-    conn.execute(
-        "INSERT INTO language_copies (username, rating_key, scope, language, service, arr_id,"
-        " episode_id, release_languages, quality, asked_at, state)"
-        " VALUES ('admin', 'rk-1', 'movie', 'fr', 'radarr', 4, NULL, '[]', 'WEBDL-1080p', ?,"
-        " 'asked')",
-        (ISO,),
-    )
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
-
-
-def test_an_on_engine_that_cannot_move_the_arr_rows_yet_still_starts(
-    conn, monkeypatch, tmp_path, stopped
-):
-    _asked_copy(conn)
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-
-    with applying_an_import():
-        parts = world.runtime.start()
-
-    assert parts is not None and not _rekeyed(conn)
-
-
-def test_an_on_engine_whose_move_of_the_arr_rows_fails_still_starts(
-    conn, monkeypatch, tmp_path, stopped
-):
-    from mediaman.domain.engine.migrate import rekey
-
-    def broken(conn, *, now):
-        raise RuntimeError("disk I/O error")
-
-    monkeypatch.setattr(rekey, "rekey", broken)
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-
-    assert world.runtime.start() is not None
 
 
 class _IdlePool:
