@@ -12,9 +12,11 @@ import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.run import ROOT_MARKER, Importer, Result
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.live import actions
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.activity.sources import PlexSession
 from tests.helpers.factories import insert_media_item
@@ -419,3 +421,88 @@ def test_a_file_a_crash_caught_half_replaced_does_not_wait_with_nothing_at_its_n
     home.importer().resume(again)
 
     assert name.read_bytes() == b"newer"
+
+
+def _stopped_in_its_copy(home, tmp_path):
+    """The pack's first file is in place as mediaman stops; it starts again with the library's
+    disk away, a person stops the download, and the disk comes back. The new process's importer."""
+
+    def copies(src, dest, **_kw):
+        shutil.copy(src, dest)
+        raise KeyboardInterrupt
+
+    importer = home.importer(move=copies)
+    home.later(hours=1)
+    with pytest.raises(KeyboardInterrupt):
+        importer.import_job(JOB, str(home.job))
+    root, away = home.season.parents[1], tmp_path / "away"
+    away.mkdir()
+    for name in (home.season.parent.name, ROOT_MARKER):
+        (root / name).rename(away / name)
+    importer = home.importer()
+    home.later(hours=1)
+    assert importer.resume(home.grab).result is Result.HELD
+    left = actions._stop_grabs(
+        home.conn, [home.grab], NOW, "stopped", client=None, mapper=PathMapper([])
+    )
+    assert left == [] and home.state() == "cancelled"
+    for name in (home.season.parent.name, ROOT_MARKER):
+        (away / name).rename(root / name)
+    return importer
+
+
+def _fetched_again(home, importer):
+    """The same release comes in once more, as another download in a folder of its own."""
+    folder = home.job.with_name("again")
+    folder.mkdir()
+    for n in (1, 2):
+        (folder / f"Example.Show.S01E0{n}.1080p.WEB-DL.x264-GRP.mkv").write_bytes(b"new")
+    grab = state.begin_grab(
+        home.conn, tracking_id="trk-2", kind="tv", title_id=home.series, release_title=PACK,
+        origin="press", now=NOW, episode_ids=home.eps,
+    )  # fmt: skip
+    state.set_grab_state(home.conn, grab, "completed", NOW)
+    job = dataclasses.replace(JOB, tracking_id="trk-2")
+    assert importer.import_job(job, str(folder)).result is Result.IMPORTED
+
+
+def test_a_copy_stopped_with_its_file_in_place_leaves_nothing_behind_and_keeps_the_old_file(
+    home, tmp_path
+):
+    importer = _stopped_in_its_copy(home, tmp_path)
+    assert home.new(1)
+    assert importer.import_job(JOB, "").result is Result.STOPPED
+    assert not home.new(1) and home.old(1).exists()
+
+
+@pytest.mark.parametrize("left", ["the download", "nothing"])
+def test_the_tidy_after_a_stop_takes_no_file_a_later_download_brought_in(home, tmp_path, left):
+    importer = _stopped_in_its_copy(home, tmp_path)
+    _fetched_again(home, importer)
+    if left == "nothing":
+        for file in home.job.iterdir():
+            file.unlink()
+
+    assert importer.import_job(JOB, "").result is Result.STOPPED
+
+    assert len(home.new(1)) == len(home.new(2)) == 1
+
+
+def test_the_tidy_after_a_stop_takes_no_other_file_put_at_its_place(home, tmp_path):
+    importer = _stopped_in_its_copy(home, tmp_path)
+    [placed] = home.new(1)
+    placed.write_bytes(b"a file of somebody else")
+    for file in home.job.iterdir():
+        file.unlink()
+
+    assert importer.import_job(JOB, "").result is Result.STOPPED
+
+    assert placed.read_bytes() == b"a file of somebody else"
+
+
+def test_a_stopped_import_moves_nothing_any_more(home, tmp_path):
+    _stopped_in_its_copy(home, tmp_path)
+    moved = []
+    importer = home.importer(move=lambda *a, **_kw: moved.append(a))
+    assert importer.import_job(JOB, "").result is Result.STOPPED
+    assert moved == []

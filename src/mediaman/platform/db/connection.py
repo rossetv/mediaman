@@ -230,6 +230,8 @@ _ADDED_COLUMNS = (
     ("engine_grabs", "unsure", "INTEGER NOT NULL DEFAULT 0"),
     # Since when its import waits for someone who may only be watching the file it replaces.
     ("engine_grabs", "doubted_since", "TEXT"),
+    # The size of the file to import: what a stopped import may take back out of the library.
+    ("engine_import_steps", "size_bytes", "INTEGER"),
     # 1 while nothing is to take the file's place by itself: a person stopped a copy of it.
     ("engine_movie_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
     ("engine_episode_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),

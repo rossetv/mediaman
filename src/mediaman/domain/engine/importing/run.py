@@ -1181,8 +1181,8 @@ class Importer:
         if store.is_evicted(conn, episode_ids=[e for i in ids for e in i], movie_id=grab.movie_id):
             raise _Stop("the title was evicted")
         parsed = _parsed(grab)
-        # (source, target, aside, old file ids) of each file, all written in one go below.
-        plans: list[tuple[str, str, str | None, list[int]]] = []
+        # (source, target, aside, old file ids, size) of each file, all written in one go below.
+        plans: list[tuple[str, str, str | None, list[int], int]] = []
         for one in chosen:
             try:
                 target = self._target(conn, title, one.episode_ids, one.file, parsed)
@@ -1197,7 +1197,8 @@ class Importer:
             old = _old_files(conn, grab, one.episode_ids)
             at_target = [f for f in old if _is_at(_file_path(conn, grab.kind, f), full)]
             old = at_target + [f for f in old if f not in at_target]
-            plans.append((str(one.file.path), full, aside_path(full) if at_target else None, old))
+            aside = aside_path(full) if at_target else None
+            plans.append((str(one.file.path), full, aside, old, one.file.size))
             shared = at_target and (
                 _others_file(conn, grab, full) or _listed_for_another(conn, grab, title, full)
             )
@@ -1528,6 +1529,9 @@ class Importer:
             # Whether its file is in place already cannot be seen: it goes on from here once the
             # disk is back, and is never taken for one that only waits.
             raise _Hold(fault)
+        if current == "transferring" and copied is None and cancelled:
+            # Nothing is moved for it any more; what it placed is taken back.
+            raise _Stop("the grab was cancelled")
         if (
             current in ("planned", "transferring")
             and copied is None
@@ -1829,7 +1833,8 @@ class Importer:
         items: dict[str, tuple[int, ...]],
     ) -> None:
         """Fail a step that stopped before it was recorded, and undo what it placed: the new
-        file back to the download, the old file back to its name. An old file of a title
+        file back to the download, the old file back to its name. What came to be at the new
+        file's place since then stays (_is_anothers). An old file of a title
         evicted meanwhile is deleted instead: the eviction no longer tracks it,
         so put back it would stay in the library for good."""
         reached = _step_now(conn, step["id"])
@@ -1840,7 +1845,11 @@ class Importer:
         try:
             # Only a step that got to its transfer can have put a file at the target.
             placed = _plain_file(target) and not _old_file_at(target, aside)
-            if reached in ("transferring", "verified") and placed:
+            if (
+                reached in ("transferring", "verified")
+                and placed
+                and not _is_anothers(conn, grab, step)
+            ):
                 if not os.path.lexists(src):
                     os.rename(target, src)
                 elif same_content(src, target):
@@ -2132,14 +2141,14 @@ def _sidecars(video: str) -> list[str]:
 def _begin_steps(
     conn: sqlite3.Connection,
     grab_id: int,
-    plans: Sequence[tuple[str, str, str | None, list[int]]],
+    plans: Sequence[tuple[str, str, str | None, list[int], int]],
     now: str,
 ) -> None:
     """Write every file's step, and the delete-only steps of its other old files, in one
     transaction: a crash part-way would leave a file of the download, or an old file it
     replaces, out of the import for good."""
     with state.own_transaction(conn):
-        for source, target, aside, old in plans:
+        for source, target, aside, old, size in plans:
             rows: list[tuple[str | None, str | None, int | None]] = [
                 (aside, target, old[0] if old else None)
             ]
@@ -2152,8 +2161,8 @@ def _begin_steps(
             )
             conn.executemany(
                 "INSERT INTO engine_import_steps (grab_id, source_path, temp_path, target_path,"
-                " old_file_id, step, updated_at) VALUES (?, ?, ?, ?, ?, 'planned', ?)",
-                [(grab_id, source, *row, now) for row in rows],
+                " old_file_id, size_bytes, step, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'planned', ?)",
+                [(grab_id, source, *row, size, now) for row in rows],
             )
 
 
@@ -2188,6 +2197,36 @@ def _size(path: str) -> int | None:
         return os.path.getsize(path) if _plain_file(path) else None
     except OSError:
         return None
+
+
+def _is_anothers(conn: sqlite3.Connection, grab: GrabMatch, step: sqlite3.Row) -> bool:
+    """Whether the file at the target of a stopped *step* is not its own to take back: a title has
+    it as its current file, but for the one the step was to replace, whose name it took; another
+    import still open is putting one there; or it is not of the size the step's is."""
+    target, size = step["target_path"], step["size_bytes"]
+    if size is not None and _size(target) != size:
+        return True
+    marks = ", ".join("?" for _ in _OPEN)
+    if conn.execute(
+        "SELECT 1 FROM engine_import_steps WHERE target_path = ? AND grab_id != ?"
+        f" AND step IN ({marks}) LIMIT 1",
+        (target, grab.grab_id, *_OPEN),
+    ).fetchone():
+        return True
+    name = posixpath.basename(target)
+    for kind, files, titles in (
+        ("tv", "engine_episode_files", "engine_episodes"),
+        ("movie", "engine_movie_files", "engine_movies"),
+    ):
+        for (file_id,) in conn.execute(
+            f"SELECT id FROM {files} WHERE id IN (SELECT file_id FROM {titles})"
+            " AND lower(substr(relative_path, -length(?))) = lower(?)",
+            (name, name),
+        ).fetchall():
+            own = kind == grab.kind and file_id == step["old_file_id"]
+            if not own and _is_at(_file_path(conn, kind, file_id), target):
+                return True
+    return False
 
 
 def _copied(target: str | None, size: int) -> bool:
