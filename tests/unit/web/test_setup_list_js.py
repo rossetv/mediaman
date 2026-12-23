@@ -209,3 +209,5 @@ def test_coming_back_to_the_list_shows_what_nzbget_says_now_not_a_moment_ago():
     out = _out("back")
     assert "isn’t answering" in out["before"]
     assert "isn’t answering" not in out["after"]
+    # NZBGet's settings are asked anew on the return alone
+    assert out["reread"] == [0, 1]

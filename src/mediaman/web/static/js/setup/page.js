@@ -206,7 +206,7 @@
 
     window.addEventListener('popstate', fromAddress);
     /* What was connected in another tab or from another screen shows on coming back. */
-    function again() { if (!document.hidden) ctx.reload(true).catch(function () {}); }
+    function again() { if (!document.hidden) ctx.back().catch(function () {}); }
     document.addEventListener('visibilitychange', again);
     window.addEventListener('pageshow', function (e) { if (e.persisted) again(); });
   }

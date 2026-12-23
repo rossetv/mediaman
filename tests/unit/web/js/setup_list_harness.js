@@ -127,11 +127,14 @@ async function door() {
   return out;
 }
 
-/* The real MM.api over a fetch that answers from *server*, for what its memory of reads changes. */
+/* The real MM.api over a fetch that answers from *server*, which remembers what it said of
+   downloading until told to read it anew: for what each memory of reads changes. */
 const realApi = (server) => [
   (win) => {
-    win.fetch = (url) => {
-      const body = url === '/api/engine/downloading' ? server.downloading : url === '/api/setup/state' ? server.state : {};
+    win.fetch = (url, opts) => {
+      let body = url === '/api/setup/state' ? server.state : {};
+      if (url === '/api/engine/downloading') body = server.kept = server.kept || server.downloading;
+      if (url === '/api/engine/downloading/reread') { server.kept = null; server.reread += 1; }
       return Promise.resolve({ ok: true, status: 200, redirected: false, json: () => Promise.resolve(body) });
     };
   },
@@ -184,14 +187,15 @@ async function list(hash, real) {
 
 // Back from NZBGet's own tab a moment after the list last asked about it.
 async function back() {
-  const p = await list('', { state: STATE.ready_for_a_title, downloading: downloading([problem('nzbget_down', 'stop', 'nzbget')]) });
+  const p = await list('', { state: STATE.ready_for_a_title, reread: 0, downloading: downloading([problem('nzbget_down', 'stop', 'nzbget')]) });
   const line = () => p.row('nzbget').textContent;
   const before = line();
+  const onOpening = p.server.reread;
   p.server.downloading = downloading([]);
   p.click(p.row('tmdb'));
   p.doc.listeners.visibilitychange.forEach((fn) => fn({}));
   await p.page.settle();
-  return { before, after: line() };
+  return { before, after: line(), reread: [onOpening, p.server.reread] };
 }
 
 async function page() {
