@@ -163,7 +163,8 @@ def name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchR
 
 def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
     """The movie, or the season of *episodes*, asked for by the first of the other names it is
-    ``known_as``, for posts that do not carry its own; none where no such name could find more. An
+    ``known_as``, for posts that do not carry its own, and failing one by its own with no umlaut
+    written out and no asterisk closed up; none where neither could find more. An
     anime is asked for by the bare name, and one episode of it by its absolute number too."""
     own = _words(_name(ctx))
     # Releases are named in Latin letters, and a name that holds every word of the title's own
@@ -179,6 +180,10 @@ def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[S
         ),
         None,
     )
+    if other is None:
+        # Many posts only drop an umlaut, or part the letters as the title does.
+        plain = _sent(ctx.names[0].replace("*", " ")) if ctx.names else ""
+        other = plain if plain != _name(ctx) else None
     if other is None:
         return []
     ctx = replace(ctx, names=(other,))

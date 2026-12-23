@@ -310,22 +310,35 @@ def test_an_other_name_with_letters_posts_spell_in_ascii_is_asked_for():
 
 
 @pytest.mark.parametrize(
-    ("language", "name", "sent"),
+    ("language", "name", "sent", "also"),
     [
-        ("de", "Über die Brücke nach Köln", "Ueber die Bruecke nach Koeln"),
-        ("de", "Die Mädchenstraße", "Die Maedchenstrasse"),
-        ("sv", "Över bron", "Over bron"),
-        (None, "M*A*S*H", "MASH"),
-        (None, "The K.C. Files", "The K C Files"),
+        ("de", "Über die Brücke nach Köln", "Ueber die Bruecke nach Koeln",
+         ["Uber die Brucke nach Koln"]),
+        ("de", "Die Mädchenstraße", "Die Maedchenstrasse", ["Die Madchenstrasse"]),
+        ("de", "Die Straße", "Die Strasse", []),
+        ("sv", "Över bron", "Over bron", []),
+        (None, "M*A*S*H", "MASH", ["M A S H"]),
+        (None, "The K.C. Files", "The K C Files", []),
     ],
-)
-def test_a_name_is_sent_as_posts_in_its_language_write_it(language, name, sent):
+)  # fmt: skip
+def test_a_name_is_sent_as_posts_in_its_language_write_it(language, name, sent, also):
     ctx = replace(
         _show(Episode(1, 1, 1)), names=(name,), original_language=language, known_as=(name,)
     )
 
     assert [r.query for r in name_queries(ctx, ctx.episodes)] == [sent]
-    assert other_name_queries(ctx, ctx.episodes) == []
+    assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == also
+
+
+def test_another_name_keeps_the_one_place_from_the_plain_spelling():
+    ctx = replace(
+        _show(Episode(1, 1, 1)),
+        names=("Die Möwenbrücke",),
+        original_language="de",
+        known_as=("Gull Bridge",),
+    )
+
+    assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == ["Gull Bridge"]
 
 
 def test_a_dotted_names_joined_spelling_is_not_asked_for_as_another_name():

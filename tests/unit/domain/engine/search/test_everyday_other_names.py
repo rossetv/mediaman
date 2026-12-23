@@ -290,6 +290,40 @@ def test_a_german_title_is_asked_for_and_taken_with_its_umlauts_written_out(home
     assert not [q for q in queries if "Mowen" in q]
 
 
+@pytest.mark.parametrize("spelt", ["Moewenbruecke", "Mowenbrucke"])
+def test_a_german_show_is_found_in_either_spelling_of_its_umlauts(home, spelt):
+    release = f"Die.{spelt}.S01E01.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+
+    home.press(_german_show(home))
+
+    assert home.client.sent == [release]
+
+
+@pytest.mark.parametrize("spelt", ["Moewenbruecke", "Mowenbrucke"])
+def test_a_german_film_is_found_in_either_spelling_of_its_umlauts(home, spelt):
+    release = f"Die.{spelt}.2019.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+    film = home.film("Die Möwenbrücke", original_language="de")
+    record = {"title": "Die Möwenbrücke", "original_title": "Die Möwenbrücke"}
+    _told(home, "movie", film.title_id, {**record, "original_language": "de"})
+
+    home.press(film)
+
+    assert home.client.sent == [release]
+
+
+def test_a_title_written_with_asterisks_is_found_with_its_letters_parted(home):
+    release = "Z.A.R.B.S01E01.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+    show = home.show("Z*A*R*B")
+    _told(home, "series", show, {"name": "Z*A*R*B"})
+
+    home.press(Unit("tv", show))
+
+    assert home.client.sent == [release]
+
+
 def test_a_title_written_with_asterisks_is_one_word(home):
     release = "MASH.S01E01.1080p.WEB-DL.H264-GRP"
     queries = _literal(home, release)
