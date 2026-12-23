@@ -41,9 +41,13 @@ MINUTE = timedelta(minutes=1)
 REFUSED = f"{state.MAYBE_OTHER_SHOW}nothing tells it from Harbour Lights (2024), and the episode has a file"
 
 
+#: Where a name says it holds the season: "S01", or its first and last episode.
+_PACK = re.compile(r"\.S01(E01-E\d+)?\.")
+
+
 def _size(name) -> int:
     # A season pack at one episode's size is passed over as too small for how long it runs.
-    return (4 if ".S01." in name else 1) * 2 * 1024**3
+    return (4 if _PACK.search(name) else 1) * 2 * 1024**3
 
 
 class _Indexer:
@@ -113,7 +117,7 @@ class _Whole(_Dubs):
         for old in self.job.iterdir():
             old.unlink()
         inside = [name]
-        if pack := re.search(r"\.S01(E01-E\d+)?\.", name):
+        if pack := _PACK.search(name):
             inside = [name.replace(pack[0], f".S01E{n:02d}.") for n in range(1, len(self.eps) + 1)]
         for file in inside:
             (self.job / f"{file}.mkv").write_bytes(f"new video|{name}|".encode().ljust(150, b"x"))
@@ -734,6 +738,15 @@ def test_a_season_named_by_its_first_and_last_episode_counts_as_a_pack(show):
     show.offer(*offered, minutes=offered)
     show.play(4)
     assert len(show.client.added) == namesakes.TRIES
+
+
+def test_the_right_copy_of_a_season_named_by_its_first_and_last_episode_comes(show):
+    _season(show, 12)
+    for n in range(1, 13):
+        show.dub(n)
+    right = PACK.replace("S01", "S01E01-E12")
+    assert show.fetch(right, minutes=23) == [right]
+    assert all(show.came(n) for n in range(1, 13))
 
 
 def test_an_episode_whose_file_went_is_not_shut_by_the_wrong_copies_it_had(show):
