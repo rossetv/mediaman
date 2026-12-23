@@ -476,66 +476,6 @@ def test_a_title_and_air_date_that_fit_more_than_one_episode_match_none(stored, 
     assert not any(i.get("title") == "Same" or i.get("frozen_new") for i in plan.episodes)
 
 
-_FILED = [(1, n, 100 + n, f"Part {n}", f"2020-01-{n:02d}") for n in (1, 2, 3)]
-
-
-@pytest.mark.parametrize(
-    ("wanted_rows", "listed", "tvdb_ids", "stays"),
-    [
-        # The source no longer has a fourth part: all it lists is tied.
-        ([(1, 4, 104, "Part 4", "2020-01-04")], [], {}, False),
-        # A special of another year is no doubt, dated or not.
-        ([(1, 4, 104, "Part 4", "2020-01-04")], [_ep(0, 1, air="2024-01-01", title="Extra"),
-                                                 _ep(0, 2, title="Extra 2")], {}, False),
-        # Another id and title, at its number, aired with it, a few days off, or not dated.
-        ([(1, 4, 104, "Part 4", "2020-01-04")], [_ep(1, 4, air="2020-01-04", title="New")], {}, True),
-        ([(1, 4, 104, "Part 4", "2020-01-04")], [_ep(1, 4, air="2020-01-08", title="New")], {}, True),
-        ([(1, 4, 104, "Part 4", None)], [_ep(1, 4, title="New")], {}, True),
-        # Two seasons here that the source has as one.
-        ([(2, 1, 104, "Part 4", "2021-01-04"), (2, 2, 105, "Part 5", "2021-01-05")],
-         [_ep(1, 4, tmdb=94, air="2021-01-04", title="Four"),
-          _ep(1, 5, tmdb=95, air="2021-01-05", title="Five")], {(1, 4): 104}, True),
-        # Under its old name, years off.
-        ([(1, 4, 104, "The Tide", "2020-01-04")],
-         [_ep(3, 1, air="2023-01-01", title="The Tide")], {}, True),
-        # One whose TVDB id is not read yet may be any.
-        ([(1, 4, 104, "Part 4", "2020-01-04")], [_ep(0, 1, air="2024-01-01", title="Extra")],
-         None, True),
-    ],
-)  # fmt: skip
-def test_a_frozen_episode_is_dropped_only_where_nothing_the_source_lists_may_be_it(
-    conn, wanted_rows, listed, tvdb_ids, stays
-):
-    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW,
-                           numbering_source="frozen")  # fmt: skip
-    ids = [
-        store.add_episode(conn, sid, s, n, tvdb_episode_id=tvdb, title=title, air_date_utc=air)
-        for s, n, tvdb, title, air in [*_FILED, *wanted_rows]
-    ]
-    source = _series(*(_ep(s, n, title=t, air=air) for s, n, _, t, air in _FILED), *listed)
-    fetched = {(s, n): tvdb for s, n, tvdb, _, _ in _FILED}
-    if tvdb_ids is not None:
-        fetched |= {(e.season_number, e.episode_number): None for e in listed} | tvdb_ids
-    for day in (1, 2, 3):
-        plan = plan_refresh(
-            source, "frozen", stored=store.list_episodes(conn, sid), tvdb_ids=fetched
-        )
-        store.refresh_episodes(
-            conn, sid, plan.episodes, f"2026-01-0{day}T12:00:00+00:00", untied=plan.untied
-        )
-
-    looked_for = {r["id"] for r in wanted.wanted_episodes(conn, lambda f, p: False)}
-    missing = set(ids[len(_FILED) :])
-    assert missing & looked_for == (missing if stays else set())
-
-
-def test_an_answer_that_is_not_whole_is_certain_of_nothing():
-    whole = _series(_ep(1, 1))
-    for source, stored in (("tmdb", ()), ("frozen", [_row(1, 1, 1, tmdb=101)])):
-        assert plan_refresh(whole, source, stored=stored).untied == ()
-        assert plan_refresh(replace(whole, whole=False), source, stored=stored).untied is None
-
-
 def test_a_title_ties_nothing_without_both_air_dates():
     stored = [_row(1, 1, 1, tvdb=501, title="One")]
     plan = plan_refresh(_series(_ep(1, 1, title="One", air="2020-01-01")), "frozen", stored=stored)

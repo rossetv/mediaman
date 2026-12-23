@@ -138,8 +138,7 @@ def test_every_reader_tells_a_stopped_season_as_not_on_its_way(conn, monkeypatch
 def test_asking_again_never_wants_an_episode_the_source_no_longer_lists(conn, monkeypatch, airing):
     engine = _stopped(conn, monkeypatch, filed=0, airing=airing)
     conn.execute(
-        "UPDATE engine_episodes SET gone_from_source_at = ?1, dropped_at = ?1"
-        " WHERE episode_number = 2",
+        "UPDATE engine_episodes SET gone_from_source_at = ? WHERE episode_number = 2",
         (NOW.isoformat(),),
     )
     conn.commit()

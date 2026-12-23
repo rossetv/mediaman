@@ -244,10 +244,6 @@ _ADDED_COLUMNS = (
     # The night the episode aired where it was shown, an ISO date and as its releases are named;
     # air_date_utc may be on the day after. NULL when that night is unsure.
     ("engine_episodes", "aired_on", "TEXT"),
-    # When a refresh was first certain that the source has no such episode, and when one was again
-    # on a later day; both NULL while it lists the episode or may.
-    ("engine_episodes", "lacked_at", "TEXT"),
-    ("engine_episodes", "dropped_at", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

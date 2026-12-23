@@ -69,7 +69,7 @@ VIEWER = {
     "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck"},
     "season": {
         "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
-        "airs", "evicted", "part", "coming",
+        "unlisted", "sought", "airs", "evicted", "part", "coming",
     },
     "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck"},
 }  # fmt: skip

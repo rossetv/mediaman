@@ -365,6 +365,9 @@ def _seasons(
                 "stopped": of.stopped if of else 0,
                 # Beside those counted: they wait for a person's check, and nothing looks for them.
                 "checks": of.held if of else 0,
+                # Beside those counted too: no longer listed by the guide, and looked for or not.
+                "unlisted": of.unlisted if of else 0,
+                "sought": of.sought if of else 0,
                 "airs": airs,
                 "evicted": {"said": say(gone)} if gone else None,
                 "part": _part(part, admin=admin) if part else None,

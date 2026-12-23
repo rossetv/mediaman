@@ -690,7 +690,7 @@ class LiveEngine:
         """One item per wanted movie or season with something missing and nothing on its way."""
         now = self._clock()
         dates: dict[Unit, datetime] = {}
-        missing = _missing(conn, now, dates=dates)
+        missing = _missing(conn, now, dates=dates, counted=True)
         if not missing:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
@@ -824,12 +824,13 @@ def _missing(
     title: Unit | None = None,
     *,
     dates: dict[Unit, datetime] | None = None,
+    counted: bool = False,
 ) -> dict[Unit, list[tuple[EpisodeRef, str]]]:
     """Each movie, or season of a show, with something missing, as ``planner.wanted_lists``
     lists it, with its missing episodes and their titles; of *title* alone when given. Only
     what has no file, or another show's, is read, so the cost follows what is missing, not the
     library. *dates* is given each season's newest air date and each film's release day, as the
-    planner reads them."""
+    planner reads them. *counted* leaves out what a season does not count (``reads.COUNTED``)."""
     found: dict[Unit, list[tuple[EpisodeRef, str]]] = {}
     one = () if title is None else (title.title_id,)
     if title is None or title.kind == "movie":
@@ -854,8 +855,9 @@ def _missing(
             + ("" if title is None else " AND e.series_id = ?")
             + f" AND (e.file_id IS NULL OR e.file_id IN ({NOT_THERE_SQL}))"
             " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
-            " WHERE i.active = 1 AND i.episode_id = e.id)",
-            one,
+            " WHERE i.active = 1 AND i.episode_id = e.id)"
+            + (f" AND {reads.COUNTED}" if counted else ""),
+            (*one, reads.sql_time(now)) if counted else one,
         ):
             aired = planner.aired_at(r["air_date_utc"])
             if aired is None or aired > now:

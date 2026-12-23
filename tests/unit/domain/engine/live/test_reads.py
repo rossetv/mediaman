@@ -14,8 +14,7 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownTitle,
 )
-from mediaman.domain.engine.decide import planner, search_state
-from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import reads
 from mediaman.domain.library import catalog
@@ -277,30 +276,55 @@ def test_the_calendar_reads_episodes_through_the_air_date_index(conn, show):
     assert "idx_engine_episodes_air_date" in plan
 
 
-def test_an_episode_the_source_dropped_leaves_a_season_it_lists_in_part_finished(conn, show):
-    listed = {"tmdb_episode_id": 1, "season_number": 1, "episode_number": 1}
-    conn.execute("UPDATE engine_episodes SET tmdb_episode_id = episode_number")
-    # A frozen series keeps every row the source lacks.
-    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
-    store.add_season(conn, show, 2, now=STAMP)
-    two_id = store.add_episode(conn, show, 2, 1, air_date_utc="2026-03-01")
+def _unlisted(conn, show, *numbers, season=1):
+    marks = ", ".join("?" for _ in numbers)
+    conn.execute(
+        "UPDATE engine_episodes SET gone_from_source_at = ? WHERE series_id = ?"
+        f" AND season_number = ? AND episode_number IN ({marks})",
+        (STAMP, show, season, *numbers),
+    )
     conn.commit()
-    store.refresh_episodes(conn, show, [listed], STAMP, untied=())
-    # After one answer that lacks them they are told as they are looked for.
-    assert reads.states(conn, [SHOW], NOW)[SHOW].seasons[0].missing == 1
-    store.refresh_episodes(conn, show, [listed], NOW.isoformat(), untied=())
 
-    one, two = reads.states(conn, [SHOW], NOW)[SHOW].seasons
 
-    assert (one.with_file, one.missing, one.episodes, one.next_airing) == (1, 0, 1, None)
-    assert reads.calendar(conn, date(2026, 3, 5), date(2026, 3, 20)) == ()
-    assert {(u.unit.season, u.slots) for u in planner.wanted_lists(conn, NOW).missing} == {
-        (2, (two_id,))
-    }
-    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE file_id IS NOT NULL")
-    assert not search_state.is_wanted(conn, Unit("tv", show, 1))
-    # A season the source lists none of is still told as missing what it is.
-    assert two.missing == 1
+def test_a_season_is_judged_by_what_the_source_lists_and_the_rest_is_told_apart(conn, show):
+    old = store.add_episode(conn, show, 1, 4, air_date_utc="2025-06-01")
+    unwanted = store.add_episode(conn, show, 1, 5, air_date_utc="2025-06-08", monitored=0)
+    undated = store.add_episode(conn, show, 1, 6)
+    conn.execute("DELETE FROM engine_episodes WHERE episode_number IN (2, 3)")
+    _unlisted(conn, show, 4, 5, 6)
+
+    state = reads.states(conn, [SHOW], NOW)[SHOW]
+    [season] = state.seasons
+
+    assert (state.status, season.episodes, season.missing) == (TitleStatus.IN_LIBRARY, 1, 0)
+    assert catalog.season_held(season)
+    assert (season.unlisted, season.sought) == (3, 1)
+    assert [e.episode.number for e in reads.episodes(conn, SHOW, NOW, 1)] == [1]
+    # The search for it goes on all the same.
+    assert planner.wanted_lists(conn, NOW).missing[0].slots == (old,)
+    assert {old, undated, unwanted} <= {r["id"] for r in store.list_episodes(conn, show)}
+
+
+@pytest.mark.parametrize(
+    ("air", "missing", "unlisted"),
+    [
+        ("2026-01-15", 1, 0),  # within 60 days: the source may only be behind
+        ("2026-01-08", 0, 1),
+        ("2026-04-01", 0, 0),  # still to air
+    ],
+)
+def test_an_unlisted_episode_of_late_counts_as_any_other(conn, show, air, missing, unlisted):
+    conn.execute("UPDATE engine_episodes SET air_date_utc = ? WHERE episode_number = 2", (air,))
+    _unlisted(conn, show, 2)
+    season = reads.states(conn, [SHOW], NOW)[SHOW].seasons[0]
+    assert (season.missing, season.unlisted) == (missing, unlisted)
+
+
+def test_a_season_the_source_lists_nothing_of_is_told_whole(conn, show):
+    conn.execute("UPDATE engine_episodes SET air_date_utc = '2025-01-01' WHERE episode_number = 2")
+    _unlisted(conn, show, 1, 2, 3)
+    season = reads.states(conn, [SHOW], NOW)[SHOW].seasons[0]
+    assert (season.episodes, season.missing, season.unlisted) == (3, 1, 0)
 
 
 def test_an_aired_episode_held_for_review_with_no_file_is_not_missing(conn, show):
