@@ -102,8 +102,9 @@ class Reading:
     point: Point
     sources: dict[str, str]  # plex, nzbget, docker: "ok", "down", "off" or "wait" (not asked)
     sessions: list[PlexSession] = field(default_factory=list)
-    # Titles playing on mediaman's own web player and TVs that Plex does not list.
-    own: list[str] = field(default_factory=list)
+    # Titles playing on mediaman's own web player and TVs that Plex does not list, each with the
+    # library key of its picture, "" where the library has none.
+    own: list[tuple[str, str]] = field(default_factory=list)
     nzb: NzbReading | None = None
     cores: int | None = None  # the server's, as Docker tells it
     mem_total: float | None = None  # bytes, as Docker tells it
@@ -136,23 +137,27 @@ def own_playing() -> frozenset[tuple[str, str]]:
     return frozenset(own_plays())
 
 
-def _own_titles(conn: sqlite3.Connection, plays: frozenset[tuple[str, str]]) -> list[str]:
+def _own_titles(
+    conn: sqlite3.Connection, plays: frozenset[tuple[str, str]]
+) -> list[tuple[str, str]]:
     """One title for each person and name: a show by its name, not each season or episode, so
     one person on two episodes is one. A key no library row has is still somebody watching."""
-    names: set[tuple[str, str]] = set()
+    names: dict[tuple[str, str], str] = {}  # (user, name) -> the key of its picture
     unknown = 0
     for user, key in sorted(plays):
         row = conn.execute(
-            "SELECT COALESCE(show_title, title) AS name FROM media_items WHERE id = ?"
+            "SELECT COALESCE(show_title, title) AS name, COALESCE(show_rating_key, id) AS art"
+            " FROM media_items WHERE id = ?"
             " OR EXISTS (SELECT 1 FROM json_each(media_items.episode_keys) e"
             " WHERE CAST(json_extract(e.value, '$.key') AS TEXT) = ?) LIMIT 1",
             (key, key),
         ).fetchone()
         if row is not None and row["name"]:
-            names.add((user, str(row["name"])))
+            names[user, str(row["name"])] = str(row["art"])
         else:
             unknown += 1
-    return sorted(name for _, name in names) + ["A title"] * unknown
+    titled = sorted((name, art) for (_, name), art in names.items())
+    return titled + [("A title", "")] * unknown
 
 
 def _read_plex(
@@ -221,9 +226,8 @@ class Sampler:
         playing: Callable[[], frozenset[tuple[str, str]]] = own_playing,
     ) -> None:
         self._playing = playing
-        self._titled: tuple[frozenset[tuple[str, str]], list[str]] | None = (
-            None  # the plays, and names
-        )
+        # The plays, and their titles.
+        self._titled: tuple[frozenset[tuple[str, str]], list[tuple[str, str]]] | None = None
         self._lock = threading.Lock()  # held while a reading is taken
         self._state = threading.Lock()  # held only to hand over a reading
         self._read_own = read_own
@@ -291,6 +295,16 @@ class Sampler:
             point={"at": round(now, 1), **dict.fromkeys(figures), "apps": {}},
             sources={source: "wait" if there else "off" for source, there in set_up.items()},
         )
+
+    def ask_again(self, source: str) -> None:
+        """Ask *source* at the next reading, and take no reading from before this for it."""
+        self._resting.pop(source, None)
+        self._last = None
+
+    @property
+    def mem_total(self) -> float | None:
+        """The server's memory in bytes, as last told by Docker; None while it is not known."""
+        return self._size[1].mem if self._size else None
 
     def recent(self) -> list[Point]:
         """The last minute of readings, oldest first."""

@@ -72,6 +72,10 @@ class DiskLine(NamedTuple):
     to: str = ""
     #: The words of the way to the titles the line only counts, or "".
     see_all: str = ""
+    #: "making_room", "waiting", "limit", "stopped", "cannot_tell" or "held_back".
+    kind: str = ""
+    #: The title it is about, or the disk where eviction has stopped; "" where it names none.
+    name: str = ""
 
 
 class _Notice(NamedTuple):
@@ -388,7 +392,9 @@ class Space:
             if detail in WAITS_FOR:
                 noticed.add(disk_key)
                 why = "It goes on by itself then"
-                said.append(DiskLine(key, WAITS_FOR[detail].rstrip("."), why, False))
+                said.append(
+                    DiskLine(key, WAITS_FOR[detail].rstrip("."), why, False, kind="held_back")
+                )
                 continue
             if key in self._pressed:
                 noticed.add(disk_key)
@@ -417,11 +423,12 @@ class Space:
         if notice.kind == MAKING_ROOM:
             line = f"Making room for {title}" if title else "Making room on a disk"
             why = "Removing titles as an admin asked" if key in self._pressed else ""
-            return DiskLine(key, line, why or "Evicting titles to free space", False)
+            why = why or "Evicting titles to free space"
+            return DiskLine(key, line, why, False, kind=MAKING_ROOM, name=title)
         if notice.kind == WAITING:
             line = f"{title} is waiting for space" if title else "A disk is short of space"
             why = "Undo a keep under Kept, or delete a title in your library"
-            return DiskLine(key, line, why, True, _KEPT)
+            return DiskLine(key, line, why, True, _KEPT, kind=WAITING, name=title)
         if notice.kind == "limit":
             line = (
                 f"{title} is held by today’s eviction limit"
@@ -429,15 +436,18 @@ class Space:
                 else "Today’s eviction limit is reached"
             )
             if self._coming(notice):
-                return DiskLine(key, line, "It goes on by itself tomorrow", False)
-            return DiskLine(key, line, "Allow more on the Storage tab", True, _STORAGE)
+                why, needs, to = "It goes on by itself tomorrow", False, ""
+            else:
+                why, needs, to = "Allow more on the Storage tab", True, _STORAGE
+            return DiskLine(key, line, why, needs, to, kind="limit", name=title)
         why = (
             "Check the disk again on the Storage tab"
             if notice.kind == "stopped"
             else "mediaman can’t trust a disk: see the Storage tab"
         )
-        line = f"Eviction has stopped on {disk_name(notice.disk, self._disks)}"
-        return DiskLine(None, line, why, True, _STORAGE)
+        disk = disk_name(notice.disk, self._disks)
+        line = f"Eviction has stopped on {disk}"
+        return DiskLine(None, line, why, True, _STORAGE, kind="stopped", name=disk)
 
     def _cannot_tell(self, held: str | None) -> list[DiskLine]:
         """Downloads that cannot be told for one reason share a line. Each goes ahead all the
@@ -457,6 +467,7 @@ class Space:
                     fixes,
                     _LIBRARIES if fixes else "",
                     f"See all {len(titles)}" if more else "",
+                    kind="cannot_tell",
                 )
             )
         return said

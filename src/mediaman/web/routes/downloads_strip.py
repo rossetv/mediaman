@@ -6,7 +6,7 @@ import logging
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -18,6 +18,7 @@ from mediaman.domain.downloads.strip import Answer, Strip, StripItem
 from mediaman.domain.engine import current as engine_current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.library import catalog
+from mediaman.domain.library.activity import needs
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -52,18 +53,19 @@ def api_downloads_strip(
     except strip.Unavailable:
         return respond_err("busy", status=503)
     admin = get_user_role(conn, username) == "admin"
-    return respond_ok(
-        {
-            **payload_for(conn, secret_key, username, answer),
-            **titles.glance(
-                conn,
-                secret_key,
-                username,
-                admin=admin,
-                row=asked_repo.row_keys(username),
-            ),
-        }
-    )
+    body = {
+        **payload_for(conn, secret_key, username, answer),
+        **titles.glance(
+            conn,
+            secret_key,
+            username,
+            admin=admin,
+            row=asked_repo.row_keys(username),
+        ),
+    }
+    if admin:
+        cast("dict[str, object]", body["chip"])["server"] = needs.something_needs_you(conn)
+    return respond_ok(body)
 
 
 def current(conn: sqlite3.Connection, secret_key: str) -> Answer:

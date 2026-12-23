@@ -18,7 +18,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, wait
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -31,7 +31,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.downloads import titles
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.library import activity
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
@@ -133,7 +135,7 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many checks.")
     if refused is not None:
         return refused
-    from mediaman.domain.engine import health_check, news_server
+    from mediaman.domain.engine import health_check, news_server, problems
     from mediaman.domain.engine.clients.checks import Level
 
     conn = get_db()
@@ -183,8 +185,9 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
                     if (client[f"category_{kind}"] or DEFAULT_CATEGORIES[kind]) in copied
                 }
             health_check.keep(conn, key, json.dumps({"ok_at": _iso(now_utc()), "kinds": slow}))
+            _nzbget_changed(request)
     body_now, found = _read(request)
-    failed = [_problem_json(p) for p in _failed(found, wanted, nzbget_wanted, asked)]
+    failed = [problems.as_json(p) for p in _failed(found, wanted, nzbget_wanted, asked)]
     return respond_ok({**body_now, "checked": checked, "unchecked": unchecked, "failed": failed})
 
 
@@ -250,9 +253,7 @@ def resume(request: Request, admin: str = Depends(get_current_admin)) -> Respons
         return respond_err(
             "nzbget_refused", status=502, message="NZBGet did not resume. Resume it in NZBGet."
         )
-    engine = getattr(request.app.state, "engine", None)
-    if engine is not None:
-        engine.client_resumed()
+    _nzbget_changed(request)
     logger.info("engine.client_resumed id=%d", client["id"])
     return respond_ok(_body(request))
 
@@ -330,6 +331,15 @@ async def _change_nzbget(
     finally:
         read_cache.forget_all()  # NZBGet's settings may be new ones now
     return respond_ok(await run_in_threadpool(_body, request))
+
+
+def _nzbget_changed(request: Request) -> None:
+    """NZBGet answers, or goes on, again: what was held of it before is read anew."""
+    engine = getattr(request.app.state, "engine", None)
+    if engine is not None:
+        engine.client_resumed()
+    activity.nzbget_changed()
+    titles.forget_built()
 
 
 def _client_in_use(request: Request) -> dict[str, Any] | Response:
@@ -443,7 +453,7 @@ def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Foun
         "now": _iso(now),
         "today": found.today.isoformat(),
         "email": _can_mail(conn, secret_key),
-        "problems": [_problem_json(p) for p in told],
+        "problems": [problems.as_json(p) for p in told],
         "indexers": [
             _indexer_json(row, status, fact, keyed, now, found.problems)
             for row, status, fact in found.indexers
@@ -525,12 +535,6 @@ def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list
         for folder in away
         if folder not in told
     ]
-
-
-def _problem_json(problem: Problem) -> dict[str, Any]:
-    out = asdict(problem)
-    out.update(since=_iso(problem.since), until=_iso(problem.until), kinds=list(problem.kinds))
-    return out
 
 
 def _indexer_json(

@@ -5,20 +5,18 @@ from __future__ import annotations
 import json
 import threading
 import time
-from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.activity import history
 from mediaman.domain.library.activity.sampler import Sampler
 from mediaman.web.models.settings import SettingsUpdate
 from mediaman.web.routes.activity import router
 from mediaman.web.routes.settings.core import validate_url_fields
 from mediaman.web.routes.settings.testers import test_docker as docker_tester
+from tests.helpers.factories import insert_media_item
 from tests.unit.domain.library.activity.fakes import DOCKER, NZB, Stack, configure
 
 
@@ -48,34 +46,28 @@ def test_the_server_now_says_which_sources_are_set_up_and_what_mediaman_is_busy_
 ):
     body = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()
     assert body["sources"] == {"plex": "off", "nzbget": "off", "docker": "off"}
-    assert [c["line"] for c in body["work"]["care"]] == [current.DOWNLOADS_OFF]
-    assert body["point"]["apps"]["mediaman"][1] > 0
+    assert [e["title"] for e in body["now"]] == ["Downloads are switched off"]
+    assert body["needs"] == [] and body["verdict"]["ok"]
     assert body["live"][-1]["at"] == body["point"]["at"]
+    assert body["why"]["cpu"] == "Plex isn’t set up"
 
 
-def test_the_first_titles_searched_for_are_named_once_each(
-    app_factory, authed_client, conn, monkeypatch
+def test_who_watches_has_the_poster_of_what_they_play(
+    app_factory, authed_client, conn, secret_key, stack
 ):
-    engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
-    # A show searched for two seasons of is one title.
-    past = [date(2026, 1, 1)]
-    engine.know_show(601, "Salt Road", tvdb_id=9701, seasons={1: past, 2: past})
-    engine.add_title(TitleKey("tv", 601))
-    for i, name in enumerate(("Paper Lanterns", "Heron Lake", "Kestrel Point"), 501):
-        engine.know_movie(i, name, year=2024)
-        engine.add_title(TitleKey("movie", i))
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(current, "_published", [engine])
-    monkeypatch.setattr("mediaman.domain.library.activity._engine_read", None)
+    configure(conn, secret_key)
+    client = authed_client(app_factory(router, conn=conn), conn)
 
-    work = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()["work"]
+    # Nothing of either is in the library: each keeps its plain tile.
+    assert [s["poster"] for s in client.get("/api/activity").json()["sessions"]] == [None, None]
 
-    assert work["searching"] == {"movies": 3, "shows": 1}
-    assert work["searching_titles"] == [
-        {"ref": "tmdb-tv-601", "title": "Salt Road"},
-        {"ref": "tmdb-movie-501", "title": "Paper Lanterns"},
-        {"ref": "tmdb-movie-502", "title": "Heron Lake"},
-    ]
+    insert_media_item(
+        conn, id="810", media_type="season", show_rating_key="800", plex_rating_key="810"
+    )
+    insert_media_item(conn, id="900", plex_rating_key="900")
+    episode, film = client.get("/api/activity").json()["sessions"]
+    assert episode["poster"].startswith("/api/poster/800?w=")
+    assert film["poster"].startswith("/api/poster/900?w=")
 
 
 @pytest.mark.parametrize("url", ["/api/activity", "/api/activity/history?period=1h"])
@@ -94,11 +86,11 @@ def test_a_request_of_the_open_tab_has_the_history_read_every_step(
 
 def test_a_tab_just_opened_gets_the_last_minute_from_the_history(app_factory, authed_client, conn):
     now = time.time()
-    history.store(conn, {"down": 5.0}, now - 40)
-    history.store(conn, {"down": 6.0}, now - 20)
-    history.store(conn, {"down": 7.0}, now - 600)  # older than the minute
+    history.store(conn, {"dl": 5.0}, now - 40)
+    history.store(conn, {"dl": 6.0}, now - 20)
+    history.store(conn, {"dl": 7.0}, now - 600)  # older than the minute
     body = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()
-    assert [p["down"] for p in body["live"][:-1]] == [5.0, 6.0]
+    assert [p["net"]["dl"] for p in body["live"][:-1]] == [5.0, 6.0]
 
 
 def test_a_period_answers_its_points_and_an_unknown_one_is_refused(
@@ -108,7 +100,7 @@ def test_a_period_answers_its_points_and_an_unknown_one_is_refused(
     history.store(conn, {"down": 5.0, "cpu": 40.0}, now - 30)
     client = authed_client(app_factory(router, conn=conn), conn)
     got = client.get("/api/activity/history?period=1h").json()
-    assert [p["cpu"] for p in got["points"]] == [40.0]
+    assert [p["cpu"]["total"] for p in got["points"]] == [40.0]
     # Each point is the bucket of the period's step that starts at its time.
     step = history.PERIODS["1h"][2]
     assert got["step"] == step
@@ -189,12 +181,12 @@ def test_what_is_known_is_answered_without_asking_a_source_or_the_engine(
         lambda method, url, **kwargs: asked.append(url) or stack(method, url, **kwargs)
     )
     monkeypatch.setattr(current, "engine", lambda: pytest.fail("the engine was read"))
-    history.store(conn, {"down": 5.0}, time.time() - 20)
+    history.store(conn, {"dl": 5.0}, time.time() - 20)
     client = authed_client(app_factory(router, conn=conn), conn)
 
     body = client.get("/api/activity?known=true").json()
 
     assert asked == []
     assert body["sources"] == {"plex": "wait", "nzbget": "wait", "docker": "wait"}
-    assert body["work"]["care"] is None and body["downloads"] is None
-    assert [p["down"] for p in body["live"]] == [5.0]
+    assert [body[k] for k in ("needs", "now", "verdict", "why")] == [None] * 4
+    assert [p["net"]["dl"] for p in body["live"]] == [5.0]
