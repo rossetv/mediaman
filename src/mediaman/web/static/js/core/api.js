@@ -284,7 +284,7 @@
   var KEEPALIVE_MAX = 60000; // the browser refuses more than 64 KB of a request that outlives its page
   var queued = []; // one for each held write, to send it as the page goes
   window.addEventListener('pagehide', function () {
-    queued.splice(0).forEach(function (go) { go(); });
+    queued.slice().forEach(function (go) { go(); });
   });
 
   /* *endpoint*'s answer, waited for as the head of this file says. */
@@ -295,13 +295,15 @@
     var lates = 0;
     var renewed = false;
     var out = null; // called as a held write goes out
+    var goes = null; // resolves where the page goes and a held write must go now
     var pressed = options.pressed || Date.now();
     function refused() {
       return unanswered(MM.reach.words().title + (isWrite ? '. Nothing was sent.' : '. Try again in a moment.'));
     }
+    function tooOld() { return unanswered('That wasn’t sent. Try again.'); }
     function send() {
       if (options.signal && options.signal.aborted) return Promise.reject(aborted());
-      if (isWrite && Date.now() - pressed > HELD_MS) return Promise.reject(unanswered('That wasn’t sent. Try again.'));
+      if (isWrite && Date.now() - pressed > HELD_MS) return Promise.reject(tooOld());
       if (options.onSend) options.onSend();
       if (out) out();
       return exchange(endpoint, Object.assign({}, fetchOpts), options.signal, limit, !isWrite && !atOnce && !renewed).then(function (got) {
@@ -323,7 +325,7 @@
     }
     function ask() {
       if (!MM.reach.gap() || atOnce) return send();
-      return back(options).then(function (ok) {
+      return (goes ? Promise.race([back(options), goes]) : back(options)).then(function (ok) {
         if (ok) return ask();
         throw refused();
       });
@@ -339,24 +341,39 @@
       clearTimeout(timer);
       if (turns[endpoint] === done) delete turns[endpoint];
     });
-    out = function () { timer = setTimeout(free, TURN_MS); };
-    // As the page goes, one that waits only for its turn is sent, to outlive it.
-    var goes = new Promise(function (resolve) {
-      queued.push(function () {
-        if (MM.reach.gap() || (fetchOpts.body && fetchOpts.body.length > KEEPALIVE_MAX)) return;
-        fetchOpts.keepalive = true;
-        resolve();
-      });
+    var expiry = null;
+    function leave() {
+      clearTimeout(expiry);
+      var at = queued.indexOf(go);
+      if (at >= 0) queued.splice(at, 1);
+    }
+    out = function () {
+      leave();
+      timer = setTimeout(free, TURN_MS);
+    };
+    // As the page goes it is sent, to outlive it, though mediaman does not answer yet.
+    var go;
+    goes = new Promise(function (resolve) {
+      go = function () {
+        if (fetchOpts.body && fetchOpts.body.length > KEEPALIVE_MAX) return;
+        atOnce = fetchOpts.keepalive = true;
+        resolve(true);
+      };
     });
+    queued.push(go);
     // Mediaman's return is waited for beside the turn, so that lost or given up is told at once.
     var there = MM.reach.gap() ? back({ signal: signal, now: true }).then(function (ok) { if (!ok) throw refused(); }) : null;
     var mine = Promise.race([
-      Promise.all([there, Promise.race([before, goes])]),
+      Promise.race([Promise.all([there, before]), goes]).then(ask),
       new Promise(function (_, reject) {
         if (signal) signal.addEventListener('abort', function () { reject(aborted()); });
+        expiry = setTimeout(function () { reject(tooOld()); }, pressed + HELD_MS + 1 - Date.now());
       }),
-    ]).then(ask);
-    function over() { before.then(free); }
+    ]);
+    function over() {
+      leave();
+      before.then(free);
+    }
     mine.then(over, over);
     return mine;
   }

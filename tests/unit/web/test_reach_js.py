@@ -91,6 +91,17 @@ def test_writes_waiting_their_turn_are_sent_as_the_page_goes(out) -> None:
     assert out["queuedWritesAsThePageGoes"] == {"before": 1, "gone": 3, "kept": 2, "after": 3}
 
 
+def test_a_held_write_is_sent_once_as_the_page_goes_though_the_silence_lasts(out) -> None:
+    # before the page goes, sent by its going, sent to outlive it, sent in all
+    assert out["heldWritesAsThePageGoesInASilence"] == {"one": [0, 1, 1, 1], "behind": [1, 1, 1, 1]}
+
+
+def test_a_held_write_is_refused_after_two_minutes_though_nothing_happens(out) -> None:
+    got = out["heldWriteInAHiddenTab"]
+    assert got["then"] == {"is": "failed", "said": "That wasn’t sent. Try again."}
+    assert got["sent"] == 0
+
+
 def test_a_change_still_held_as_the_page_goes_is_sent_then_and_only_then(out) -> None:
     assert out["heldChangeAsThePageGoes"] == {"before": 0, "gone": 1, "kept": ["/w"], "after": 1}
 

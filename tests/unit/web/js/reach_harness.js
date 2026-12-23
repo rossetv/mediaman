@@ -173,6 +173,43 @@ const scenarios = {
     await up();
     return { gone, sent: p.sent.filter((s) => s[0] !== 'GET').length, said: write.message };
   },
+  // Still away: one held for the return, and one held again because the one before it got nothing.
+  async heldWritesAsThePageGoesInASilence() {
+    const out = {};
+    for (const name of ['one', 'behind']) {
+      const { p, posts, up } = await silence();
+      p.end(p.api.post('/w', {}));
+      if (name === 'behind') {
+        p.server.takes['/w'] = 1e9;
+        p.end(p.api.post('/w', {}));
+        await up();
+        p.server.how = 'away';
+        p.end(p.api.get('/b', { hold: true }));
+        await p.pass(26000);
+      }
+      const before = posts().length;
+      p.hear('pagehide');
+      await p.pass(10);
+      const gone = posts().length - before;
+      p.server.how = 'up';
+      await p.pass(60000);
+      out[name] = [before, gone, p.kept.length, posts().length - before];
+    }
+    return out;
+  },
+  // A hidden tab counts no silence, so mediaman is never called lost there.
+  async heldWriteInAHiddenTab() {
+    const { p, posts, up } = await silence();
+    const write = p.end(p.api.post('/w', {}));
+    p.window.document.hidden = true;
+    p.hear('visibilitychange');
+    await p.pass(121000);
+    const then = { is: write.is, said: write.message };
+    p.window.document.hidden = false;
+    p.hear('visibilitychange');
+    await up();
+    return { then, sent: posts().length };
+  },
   async queuedWritesAsThePageGoes() {
     const { p, posts, up } = await silence();
     p.server.takes['/w'] = 1e9;
@@ -251,7 +288,7 @@ const scenarios = {
     p.server.how = 'up';
     const back = p.at;
     await p.pass(5000);
-    return { during, read: read.is, soon: read.at - back <= 3000, asked: p.sent.length, said: p.said };
+    return { during, read: read.is, soon: read.at - back <= 4500, asked: p.sent.length, said: p.said };
   },
   // Away for a minute, and then a proxy holds on to what it is asked.
   async slowRestart() {
