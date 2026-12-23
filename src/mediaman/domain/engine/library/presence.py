@@ -18,8 +18,9 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple
 
+from mediaman.domain.engine.library import plex_paths
 from mediaman.platform.storage.disk_reads import DiskReads
-from mediaman.shared.evicted import count_titles, has_titles
+from mediaman.shared.evicted import has_titles
 
 #: The file importing.run's ``mark_root`` leaves in a library folder.
 MARKER = ".mediaman-root"
@@ -52,6 +53,11 @@ LISTED = (
     "Plex still lists {titles} in this folder, so its disk may not be connected. Only say yes if"
     " it really is empty now."
 )
+#: The same where mediaman cannot place in a folder what Plex lists.
+UNPLACED = (
+    "Plex still lists {titles} that mediaman can’t place in a folder, so this one’s disk may not"
+    " be connected. Only say yes if it really is empty now."
+)
 #: What a person is told of one an earlier version found empty and could not mark, while
 #: mediaman still cannot write there.
 UNMARKED = (
@@ -70,6 +76,8 @@ SAID_UNMARKED = (
 _SEEN = "library_seen:"
 _WAS_SEEN, _WAS_EMPTY, _NOT_MARKED, _SAID_NOT_MARKED = "1", "empty", "unmarked", "said_unmarked"
 _CONFIRMED = "confirmed"
+# What was held since a yes lay where the yes's file does not: the yes was for a bare mount point.
+_BARE = "bare"
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 
 #: A disk that gives no answer is waking, or slow, until it has given none for this long.
@@ -92,14 +100,14 @@ class Look(NamedTuple):
     missing: bool = False
     #: mediaman may write in it; asked only of one that holds nothing.
     writable: bool = True
-    #: It has ``CONNECTED``; asked only of one that holds something.
+    #: It has ``CONNECTED``.
     connected: bool = False
 
 
 def look(folder: str) -> Look:
     """What *folder* holds; a missing one holds nothing. Raises OSError where it cannot be read."""
     real = os.path.realpath(folder)
-    marked = False
+    marked = connected = False
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
@@ -107,9 +115,11 @@ def look(folder: str) -> Look:
                     said = os.path.exists(os.path.join(folder, CONNECTED))
                     return Look(real, True, False, connected=said)
                 marked = marked or entry.name == MARKER
+                connected = connected or entry.name == CONNECTED
     except (FileNotFoundError, NotADirectoryError):
         return Look(real, False, False, missing=True)
-    return Look(real, False, marked, writable=os.access(folder, os.W_OK))
+    writable = os.access(folder, os.W_OK)
+    return Look(real, False, marked, writable=writable, connected=connected)
 
 
 def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
@@ -121,15 +131,16 @@ def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
         return False
     if seen.missing:
         return True
-    if seen.marked and _noted(conn, folder) == _CONFIRMED:
+    noted = _noted(conn, folder)
+    if seen.marked and noted == _CONFIRMED:
         return False
-    if has_titles(conn, folder, seen.real):
+    if (seen.connected and noted == _BARE) or plex_paths.may_hold(conn, folder, seen.real):
         return True
-    return not seen.marked and (_noted(conn, folder) is not None or _has_files(conn, folder))
+    return not seen.marked and (noted is not None or _has_files(conn, folder))
 
 
 def _was_used(conn: sqlite3.Connection, folder: str) -> bool:
-    return _noted(conn, folder) in (_WAS_SEEN, _CONFIRMED) or _has_files(conn, folder)
+    return _noted(conn, folder) in (_WAS_SEEN, _CONFIRMED, _BARE) or _has_files(conn, folder)
 
 
 def _noted(conn: sqlite3.Connection, folder: str) -> str | None:
@@ -214,7 +225,7 @@ def why_away(conn: sqlite3.Connection, folder: str) -> str:
             told = SAID_UNMARKED if _noted(conn, folder) == _SAID_NOT_MARKED else UNMARKED
         return told.format(folder=folder)
     never = found is not None and found.missing and not _was_used(conn, folder)
-    if never and not has_titles(conn, folder):
+    if never and not plex_paths.may_hold(conn, folder):
         return NOT_FOUND.format(folder=folder)
     return AWAY.format(folder=folder)
 
@@ -231,12 +242,17 @@ def library_away(conn: sqlite3.Connection, kind: str, title_id: int) -> str | No
 
 def _asks(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     """Whether only a person can tell that *folder* is the library: it is there, empty, without the
-    marker, and the engine records nothing in it. What Plex records keeps the question from being
-    opened, not from staying open."""
+    marker, and the engine records nothing in it. What Plex records there keeps the question from
+    being opened, not from staying open; what it only may record there does so only of a folder
+    mediaman has used. Of one it never used a person is asked, and warned."""
     if seen.holds or seen.marked or seen.missing or _has_files(conn, folder):
         return False
-    opened = _noted(conn, folder) in (_WAS_EMPTY, _NOT_MARKED, _SAID_NOT_MARKED)
-    return opened or not has_titles(conn, folder, seen.real)
+    noted = _noted(conn, folder)
+    if noted in (_WAS_EMPTY, _NOT_MARKED, _SAID_NOT_MARKED):
+        return True
+    if has_titles(conn, folder, seen.real):
+        return False
+    return noted is None or not plex_paths.may_hold(conn, folder, seen.real)
 
 
 def waiting(conn: sqlite3.Connection) -> list[str]:
@@ -255,15 +271,20 @@ def warning(
     found = _looks.read(folder, look)
     bases = (folder, found.real if found else folder)
     inside = tuple(base.rstrip("/") + "/" for base in bases)
+    mapper = plex_paths.path_mapper(conn)
     said = sum(
-        titles
-        for folders, titles in listed
+        count
+        for folders, count in listed
         # One with a folder elsewhere too does not say how many are in this one.
-        if folders and all(f"{f.rstrip('/')}/".startswith(inside) for f in folders)
+        if folders
+        and all(f"{plex_paths.as_mediaman_sees(mapper, f)}/".startswith(inside) for f in folders)
     )
-    count = max(said, count_titles(conn, *bases))
+    here, maybe = plex_paths.recorded(conn, *bases)
+    count = max(said, here) or maybe
+    if not count:
+        return ""
     titles = f"{count} title{'' if count == 1 else 's'}"
-    return LISTED.format(titles=titles) if count else ""
+    return (LISTED if max(said, here) else UNPLACED).format(titles=titles)
 
 
 def say_connected(
@@ -317,7 +338,11 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
         for folder, found in there.items():
             # A yes stands until something is held on another disk than it was given for: it
             # was then given on the bare mount point.
-            if _noted(conn, folder) != _CONFIRMED or (found.holds and not found.connected):
+            noted = _noted(conn, folder)
+            if noted == _CONFIRMED:
+                if found.holds and not found.connected:
+                    _note(conn, folder, _BARE)
+            elif noted != _BARE:
                 _note(conn, folder, _WAS_SEEN)
         # A note that its marker could not be written stands.
         conn.executemany(

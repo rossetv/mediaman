@@ -459,7 +459,10 @@ def test_saving_names_the_empty_folders_to_ask_about_and_leaves_them_unmarked(
     answer = _save(client, ("1", "movie", folders["films"]), ("2", "tv", folders["telly"]))
 
     telly = next(r for r in store.list_root_folders(conn) if r["path"] == folders["telly"])
-    assert answer.json()["empty"] == [{"id": telly["id"], "path": folders["telly"], "warning": ""}]
+    [asked] = answer.json()["empty"]
+    assert (asked["id"], asked["path"]) == (telly["id"], folders["telly"])
+    # Plex names it /data/telly: the same folder, as chosen here.
+    assert asked["warning"].startswith("Plex still lists 12 titles in this folder")
     assert (Path(folders["films"]) / ".mediaman-root").is_file()
     assert not (Path(folders["telly"]) / ".mediaman-root").exists()
 

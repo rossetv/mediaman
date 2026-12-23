@@ -6,10 +6,11 @@ import threading
 
 import pytest
 
+from mediaman.domain.engine import config_store
 from mediaman.domain.engine.importing.run import mark_root
 from mediaman.domain.engine.library import presence, store
 from mediaman.platform.storage import disk_reads
-from tests.helpers.factories import insert_media_item
+from tests.helpers.factories import insert_media_item, insert_settings
 
 ISO = "2026-03-01T12:00:00+00:00"
 
@@ -334,3 +335,119 @@ def test_a_yes_given_on_a_bare_mount_point_ends_once_the_disk_is_back(conn, libr
     mount_point.rename(library)  # and goes again
 
     assert presence.away(conn) == [str(library)]
+
+
+def _plex_elsewhere(conn, library, *, listed=True):
+    """A title Plex lists in *library*, which it sees as /data/tv; *listed*: mediaman knows that."""
+    [root] = store.list_root_folders(conn)
+    config_store.set_library_settings(conn, "1", kind="tv", root_folder_id=root["id"])
+    if listed:
+        insert_settings(conn, setup_plex_locations='{"1": ["/data/tv"]}')
+    insert_media_item(conn, id="p", plex_library_id=1, file_path="/data/tv/Show/s01e01.mkv")
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["mapped", "cannot-tell"])
+@pytest.mark.parametrize("marker", [True, False], ids=["marked", "bare"])
+def test_a_disk_is_away_though_plex_names_its_titles_at_paths_of_its_own(
+    conn, library, marker, listed
+):
+    (library / "Show").mkdir()
+    _plex_elsewhere(conn, library, listed=listed)
+    presence.note_seen(conn, mark_root)
+
+    _unplug(library, incoming=False)
+    if marker:
+        (library / presence.MARKER).touch()  # left on the mount point
+    presence.note_seen(conn, mark_root)
+
+    assert (presence.away(conn), presence.waiting(conn)) == ([str(library)], [])
+
+
+@pytest.mark.parametrize(
+    ("listed", "said"),
+    [
+        (True, "Plex still lists 1 title in this folder"),
+        (False, "mediaman can’t place in a folder"),
+    ],
+    ids=["mapped", "cannot-tell"],
+)
+def test_the_question_of_a_folder_never_used_warns_of_titles_plex_names_elsewhere(
+    conn, library, listed, said
+):
+    _plex_elsewhere(conn, library, listed=listed)
+
+    assert presence.waiting(conn) == [str(library)]
+    assert said in presence.warning(conn, str(library))
+
+
+def test_titles_of_another_library_that_cannot_be_placed_keep_no_folder_away(conn, library):
+    [root] = store.list_root_folders(conn)
+    config_store.set_library_settings(conn, "1", kind="tv", root_folder_id=root["id"])
+    insert_media_item(conn, id="h", plex_library_id=2, file_path="/data/home/a.mkv")
+    other = library.with_name("films")
+    other.mkdir()
+    config_store.set_library_settings(
+        conn,
+        "2",
+        kind="movie",
+        root_folder_id=store.add_root_folder(conn, "movie", str(other), ISO),
+    )
+    (library / "Show").mkdir()
+    presence.note_seen(conn, mark_root)
+    (library / "Show").rmdir()
+
+    assert str(library) not in presence.away(conn)
+
+
+def test_a_bare_mount_point_said_connected_by_mistake_stays_away_once_the_disk_was_seen(
+    conn, library
+):
+    presence.note_seen(conn, mark_root)
+    presence.say_connected(conn, str(library), mark_root)  # the disk is away: a wrong yes
+    mount_point = library.rename(library.with_name("mount-point"))
+    (library / "Show").mkdir(parents=True)  # the disk comes back over it
+    presence.note_seen(conn, mark_root)
+    library.rename(library.with_name("disk"))
+    mount_point.rename(library)  # and goes again, with nothing recorded of what it holds
+
+    presence.note_seen(conn, mark_root)
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == [str(library)]
+
+
+def test_a_yes_is_as_before_where_its_own_file_cannot_be_written(conn, library, monkeypatch):
+    real = presence.os.open
+
+    def refuse(path, *args, **kwargs):
+        if str(path).endswith(presence.CONNECTED):
+            raise PermissionError(path)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(presence.os, "open", refuse)
+    presence.note_seen(conn, mark_root)
+
+    assert presence.say_connected(conn, str(library), mark_root)
+
+    assert not (library / presence.CONNECTED).exists()
+    (library / "Show").mkdir()
+    presence.note_seen(conn, mark_root)
+    (library / "Show").rmdir()
+    assert presence.away(conn) == []
+
+
+def test_a_read_only_folder_takes_neither_file(conn, library):
+    presence.note_seen(conn, mark_root)
+    library.chmod(0o555)
+    try:
+        assert presence.say_connected(conn, str(library), mark_root) is False
+        assert list(library.iterdir()) == []
+    finally:
+        library.chmod(0o755)
+
+
+def test_the_files_of_mediamans_own_are_not_something_a_folder_holds(library):
+    (library / presence.MARKER).touch()
+    (library / presence.CONNECTED).touch()
+
+    assert not presence.look(str(library)).holds

@@ -189,6 +189,8 @@ def save_libraries(
             return _refused(exc.code, exc.library)
     if other:
         setup_import.forget_readings()
+    # Where Plex has each library, so that what it lists is known in the folders just chosen.
+    adopt_run.remember_locations(conn, sections)
     setup_import.mark_roots(conn)
     scan = None
     if first and adopt_run.needs_scan(conn):
