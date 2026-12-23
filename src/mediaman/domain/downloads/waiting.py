@@ -71,6 +71,9 @@ class WaitRow(TypedDict):
     percent: int
     #: Seconds until all of it that comes now is there; None where nothing tells.
     left: int | None
+    #: There, and true, where something of the row will not be there when ``left`` has run out:
+    #: it is looked for, found and in line, not out, or held.
+    not_all: NotRequired[bool]
     size: WaitSize | None
     #: What still has to be freed for it.
     room_bytes: int | None
@@ -372,6 +375,10 @@ def _row(
         "look": admin and "look" in can,
         "copies": admin and state not in ("placing", "later"),
     }
+    # Only a download on its way has a time.
+    moving = ("downloading", "waiting", "placing")
+    if any(p.download is None or _state(p, outage) not in moving for p in parts):
+        made["not_all"] = True
     if state == "later" and "comes" in item:
         made["comes"] = item["comes"]
     if engine and state not in ("placing", "later"):

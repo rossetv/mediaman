@@ -298,6 +298,27 @@ def test_a_title_whose_choice_cannot_be_read_costs_no_other_its_row(
     assert [r.exc_info[0] for r in caplog.records if r.exc_info] == [RuntimeError]
 
 
+@pytest.mark.parametrize(
+    ("beside", "not_all"),
+    [
+        ([], False),
+        (["downloading"], False),
+        (["queued"], False),
+        (["searching"], True),
+        (["needs_attention"], True),
+    ],
+    ids=["alone", "both-downloading", "one-waiting", "one-looked-for", "one-held"],
+)
+def test_a_row_says_when_not_all_of_it_comes_in_the_time_it_gives(
+    conn, people, fake, beside, not_all
+):
+    parts = [_queued("downloading", 1, 1)] + [_queued(state, 1, 2) for state in beside]
+
+    (row,) = _waited(conn, *parts).rows
+
+    assert row.get("not_all", False) == not_all
+
+
 def test_what_is_not_out_yet_is_listed_only_where_somebody_asked(conn, people, fake):
     fake.know_movie(
         FILM.tmdb_id, "Ember Coast", year=2027, release_date=NOW.date() + timedelta(days=30)
