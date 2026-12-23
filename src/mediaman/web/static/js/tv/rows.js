@@ -8,7 +8,7 @@
  * {wide: true} for 16:9 cards, chip (words beside the heading), open(card) as a card is pressed,
  * onFocus(card, button, how) as one takes the focus. A row with `after` fetches more from
  * app/row/{id} as the focus nears its end. TV.rows.coming(card) is what a card on its way is doing,
- * in words.
+ * in words, and TV.rows.doing(item, outage, setup) the same of a row of Downloads, for Find.
  *
  * Only the cards within LIVE of the row's focus, or of what a pointer paged to, hold their picture,
  * so a long row costs a weak TV little; TV.rows.wake(section, false) empties a whole row far from
@@ -36,8 +36,6 @@
   // As tv-rows.css draws them: a card's width, and the space to the next.
   var CARD = { poster: 240, wide: 420 }, SPACE = 28;
   var HEIGHT = { poster: 540, wide: 420 };
-  // What a card on its way says it is doing where the server gives no words of its page, by its state.
-  var COMING = { downloading: 'Downloading', importing: 'Nearly there', queued: 'Up next', needs_attention: 'Delayed', waiting_for_space: 'Waiting for space', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
 
   var MONTHS = { Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Oct: 'October', Nov: 'November', Dec: 'December' };
   var TOLD = { Coming: 'Coming, no date yet', 'Not out yet': 'Coming, no date yet' };
@@ -51,7 +49,34 @@
     return STOPPED[outage] && !/^(Couldn’t find it|Delayed)$|On hold$/.test(text) ? 'On hold' : text;
   }
 
-  function coming(card) { return COMING[card.state] ? card.says || COMING[card.state] : ''; }
+
+  /* {text, pct}: what stands of the row `item` of Downloads, in the words of the web's, and how far
+     its download has got, null where none runs. */
+  function doing(item, outage, setup) {
+    var it = {};
+    for (var name in item) if (item.hasOwnProperty(name)) it[name] = item[name];
+    it.play = null;
+    it.episodes = [];
+    it.setup = setup || '';
+    var out = { text: told(window.MM.downloads.pill(it, outage).text, outage), pct: null };
+    if (it.state === 'downloading' && typeof it.percent === 'number') {
+      out.pct = Math.min(100, Math.max(0, it.percent));
+      if (out.text === 'Downloading') out.text = Math.floor(out.pct) + '%';
+    }
+    // Some can be watched while the rest comes: as the web's list says it.
+    if (item.play && item.kind === 'show') {
+      out.text = typeof item.season !== 'number' ? 'Some ready' : item.ready > 0 && item.ready < item.of ? item.ready + ' of ' + item.of + ' ready' : 'Ready to watch';
+    }
+    return out;
+  }
+
+  /* What a card on its way says it is doing, with how far it has got; '' of one that is not. */
+  function coming(card) {
+    if (!card.state) return '';
+    if (!card.download) return card.outage ? 'On hold' : 'On its way';
+    var now = doing(card.download, card.outage, card.setup);
+    return now.pct === null || now.text.indexOf('%') >= 0 ? now.text : Math.floor(now.pct) + '% · ' + now.text;
+  }
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -144,11 +169,11 @@
     return button;
   }
   /* What a card draws of its data: one that still draws the same is not drawn again. */
-  function looks(data) { return [data.title, data.poster, data.state, data.progress, data.together && data.together.label].join('|'); }
+  function looks(data) { return [data.title, data.poster, data.state, coming(data), data.progress, data.together && data.together.label].join('|'); }
   function dress(button, data) {
     button.mmCard = data;
     button.setAttribute('aria-label', String(data.title || '') + (data.together && data.together.label ? ', ' + String(data.together.label).replace(/^W/, 'w') : ''));
-    if (COMING[data.state]) button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
+    if (data.state) button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
   }
 
   /* The card's picture, words and marks, as it comes near the focus. */
@@ -170,7 +195,7 @@
       img.src = String(data.poster);
       pic.appendChild(img);
     }
-    if (COMING[data.state]) pic.appendChild(element('span', 'tvc-st', coming(data)));
+    if (data.state) pic.appendChild(element('span', 'tvc-st', coming(data)));
     if (typeof data.progress === 'number' && data.progress > 0) {
       var bar = pic.appendChild(element('span', 'tvc-bar'));
       bar.appendChild(element('i')).style.width = Math.round(Math.min(1, data.progress) * 100) + '%';
@@ -301,6 +326,7 @@
     veil: veil,
     withMark: withMark,
     coming: coming,
+    doing: doing,
     make: function (row, opts) {
       opts = opts || {};
       var section = element('section', 'tvr' + (opts.wide ? ' tvr-w' : ''));

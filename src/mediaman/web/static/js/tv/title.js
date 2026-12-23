@@ -617,7 +617,8 @@
   /* The one button: the web's, but that something is always there for the focus to stand on. */
   function mainOf(s, stand) {
     if (stand.mode === 'way') {
-      stand.text = TV.rows.told(stand.text, s.now.outage);
+      // Home and Find say how far, with no word for it.
+      stand.text = TV.rows.told(stand.text, s.now.outage).replace(/% · Downloading$/, '%');
       if (stand.text === 'On hold') stand.icon = 'i-clock';
     }
     // A lost file is got again from the web alone.

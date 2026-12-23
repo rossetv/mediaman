@@ -1748,7 +1748,7 @@ const HOME_ROWS = () => ({
     { id: 'continue', title: 'Continue watching', items: [cardOf('c1', { progress: 0.4 }), cardOf('c2', { progress: 0.75 })], after: null },
     { id: 'broken', title: 'Broken', items: 'no' },
     { id: 'nothing', title: 'Nothing', items: [] },
-    { id: 'downloading', title: 'Downloading', items: [cardOf('d1', { rating_key: null, state: 'downloading' })], after: null },
+    { id: 'downloading', title: 'Downloading', items: [cardOf('d1', { rating_key: null, state: 'downloading', download: { group: 'way', kind: 'film', state: 'downloading' } })], after: null },
     { id: 'films', title: 'Films', items: cardsOf('f', 30), after: null },
   ],
 });

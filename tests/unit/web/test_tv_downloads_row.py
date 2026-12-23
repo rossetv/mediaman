@@ -12,12 +12,16 @@ from pathlib import Path
 
 import pytest
 
+from mediaman.domain.downloads import titles
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.shared.time import now_utc
 from mediaman.web.responses import respond_ok
 from mediaman.web.routes import tv_app
 from tests.helpers.node_batch import run_node
 from tests.unit.web._css import style
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
-from tests.unit.web.test_tv_app_routes import app  # noqa: F401
+from tests.unit.web.test_tv_app_routes import _DUNE, app, fresh_requests  # noqa: F401
 from tests.unit.web.test_tv_device_app import amy, bob, home, tv  # noqa: F401
 from tests.unit.web.test_tv_device_app import app as device_app  # noqa: F401
 
@@ -60,12 +64,12 @@ def test_a_downloads_card_says_whether_it_downloads_imports_or_waits(
 
 
 _SAID = [
-    "Downloading",
+    "38% · 12 min left",
     "Nearly there",
-    "Up next",
-    "Delayed",
+    "Getting it",
+    "Getting it",
     "Looking for a copy",
-    "Wanted",
+    "On its way",
     "Looking for a copy",
     None,
 ]
@@ -162,3 +166,19 @@ def test_a_title_no_search_runs_for_is_said_to_be_wanted(tv, home, monkeypatch, 
     )
     (card,) = tv.get("app/row/downloads").json()["items"]
     assert card["state"] == "wanted"
+
+
+def test_a_card_on_its_way_carries_its_row_of_downloads(tv, home, conn, monkeypatch):
+    fake = FakeEngine(now=now_utc())
+    fake.know_movie(_DUNE["tmdb_id"], "Dune", year=2021)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [fake])
+    tv.choose(conn, "amy")
+    assert tv.post("app/request", _DUNE).status_code == 200
+    titles.forget_built()
+
+    (card,) = tv.get("app/row/downloads").json()["items"]
+
+    assert card["download"]["state"] == "searching"
+    # No indexer is set up, which the card says as Find and the title's page do.
+    assert card["outage"] is None and card["setup"].endswith("setting up downloads.")

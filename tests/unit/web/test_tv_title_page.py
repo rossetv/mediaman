@@ -75,7 +75,10 @@ def test_ok_on_what_is_being_got_asks_nothing_of_anybody() -> None:
 
 @pytest.mark.parametrize(
     ("found", "said"),
-    [("found", "The new copy is in."), ("none", "No other copy was found yet. The one you have stays.")],
+    [
+        ("found", "The new copy is in."),
+        ("none", "No other copy was found yet. The one you have stays."),
+    ],
 )
 def test_another_copy_asked_for_on_the_title_page_is_followed_to_its_end(
     found: str, said: str
@@ -432,3 +435,7 @@ def test_after_asking_for_the_season_not_out_alone_the_line_offers_no_show() -> 
     assert out["line"] == "Season 3 is asked for. You can get the others below."
     # A tile has no room for a month spelt out.
     assert out["tile"] == "Coming 14\xa0Mar 2027"
+
+
+def test_a_download_with_no_time_left_to_say_is_said_by_how_far_it_is() -> None:
+    assert _run("untimed") == "34%"

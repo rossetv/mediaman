@@ -355,12 +355,10 @@ def _card(
     raw: dict[str, Any],
     strip_held: Held,
     here: Callable[[], frozenset[str]],
-    says: Callable[[tuple[object, ...]], str | None],
     drawn: int = _CARD_WIDTH,
 ) -> dict[str, Any] | None:
     """One card as the TV shows it, from a card of any of the Watch page's rows; None for one
-    that names no title the TV can open. *here* reads the names of the TV's people, and *says*
-    what the page of the title of some refs says of it."""
+    that names no title the TV can open. *here* reads the names of the TV's people."""
     ref = raw.get("library_ref") or raw.get("dismiss_ref") or raw.get("ref")
     href = raw.get("href")
     href = href if isinstance(href, str) else ""
@@ -400,28 +398,9 @@ def _card(
             else None
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
-        "state": (coming := _coming(state, done)),
-        "says": says(refs) if coming else None,
+        "state": _coming(state, done),
         "together": _watched_with(here, raw.get("together")),
     }
-
-
-def _says(username: str | None) -> Callable[[tuple[object, ...]], str | None]:
-    """What the page of a title on its way says of it to *username*, by its refs."""
-    view = cache(catalog.download_view)
-    admin = cache(lambda: bool(username) and get_user_role(get_db(), str(username)) == "admin")
-
-    def says(refs: tuple[object, ...]) -> str | None:
-        # A title the library holds plays, so no disk is looked at for it.
-        listed = any(isinstance(r, str) and r.startswith(("movie-", "show-")) for r in refs)
-        for ref in refs:
-            named = _TMDB_REF.fullmatch(ref) if isinstance(ref, str) else None
-            told = view().says(named[1], int(named[2]), listed=listed) if named else None
-            if told is not None:
-                return card_words.as_told(told, admin=admin())
-        return None
-
-    return says
 
 
 def _watched_with(here: Callable[[], frozenset[str]], shared: Any) -> dict[str, Any] | None:
@@ -447,21 +426,22 @@ def _cards(
     row: str = "",
 ) -> list[dict[str, Any]]:
     """*raws* as cards, said as the strip says them: as read once by the caller, or read now.
-    *found_fields* gives each card what else a found title says, from its raw. The cards of
-    the *row* Continue watching are the app's wide ones."""
+    *found_fields* gives each card what else a found title says, from its raw; a card on its way
+    that has none is given its row of Downloads, for the words of it. The cards of the *row*
+    Continue watching are the app's wide ones."""
     if strip_held is None:
         strip_held = _strip_held(request)
     # Read once for all the cards, and only where one is of a title watched together.
     here = cache(lambda: frozenset(repo.people(get_db(), held.id)))
-    says = _says(held.owner)
     drawn = _WIDE_WIDTH if row == "continue" else _CARD_WIDTH
+    coming = cache(lambda: _coming_fields(request, held.owner or ""))
     cards = []
     for raw in raws:
-        if isinstance(raw, dict) and (
-            card := _card(request, held, raw, strip_held, here, says, drawn)
-        ):
+        if isinstance(raw, dict) and (card := _card(request, held, raw, strip_held, here, drawn)):
             if found_fields is not None:
                 card |= found_fields(raw)
+            elif card["state"]:
+                card |= coming()(raw)
             cards.append(card)
     return cards
 
@@ -490,7 +470,7 @@ def _asked_card(
     names no title the TV can open."""
     # A season on its way of a show the library holds opens the library's show.
     shaped = {**raw, "library_ref": raw.get("library_ref") or raw.get("held_ref")}
-    card = _card(request, held, shaped, {}, here, lambda _refs: None)
+    card = _card(request, held, shaped, {}, here)
     if card is None:
         return None
     if play := _PLAY_HREF.fullmatch(raw.get("play") or ""):
@@ -548,6 +528,45 @@ def _group(card: Mapping[str, Any]) -> str:
     return "later" if state == "coming" else "way"
 
 
+def _built(request: Request) -> titles.Built:
+    """The list of downloads; one that says it is out of reach where it cannot be read."""
+    try:
+        return titles.built(get_db(), request.app.state.config.secret_key)
+    # rationale: the cards are shown where how their titles stand cannot be told.
+    except Exception:
+        logger.warning("tv.app downloads unread", exc_info=True)
+        return titles.Built(cast("DownloadsResponse", {}), outage="engine")
+
+
+def _rows_of(
+    built: titles.Built, raw: Mapping[str, Any], username: str
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The row of Downloads of the title of a card's *raw*, as a viewer is told it, and that of
+    a copy to take the place of what is there."""
+    ref = _TMDB_REF.fullmatch(str(raw.get("tmdb_ref") or raw.get("ref")))
+    if ref is None:
+        return None, None
+    there = bool(raw.get("library_ref")) or str(raw.get("ref")).startswith(("movie-", "show-"))
+    key = f"{ref[1]}-{ref[2]}"
+    return title_now._rows(get_db(), built, key, username, there, admin=False)
+
+
+def _coming_fields(
+    request: Request, username: str
+) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
+    """What a card on its way says beside itself, from its raw: its row of Downloads, and what
+    stops downloads."""
+    built = _built(request)
+    outage, _stops = titles.stopped(built, admin=False)
+    setup = setup_note(get_db(), "viewer") or ""
+
+    def said(raw: Mapping[str, Any]) -> dict[str, Any]:
+        item, copy = _rows_of(built, raw, username)
+        return {"download": _download(item or copy), "outage": outage or None, "setup": setup}
+
+    return said
+
+
 def _found(
     request: Request, username: str, raws: Sequence[Mapping[str, Any]]
 ) -> tuple[titles.Built, Callable[[Mapping[str, Any]], dict[str, Any]]]:
@@ -555,12 +574,7 @@ def _found(
     how it stands, as its own page tells a viewer, whoever asked for it; the day one not out
     yet comes out; why one that is held cannot play; and whether it was evicted."""
     conn = get_db()
-    try:
-        built = titles.built(conn, request.app.state.config.secret_key)
-    # rationale: a search goes on where how its titles stand cannot be told.
-    except Exception:
-        logger.warning("tv.app.found downloads unread", exc_info=True)
-        built = titles.Built(cast("DownloadsResponse", {}), outage="engine")
+    built = _built(request)
     named = [m for raw in raws if (m := _TMDB_REF.fullmatch(str(raw.get("ref"))))]
     gone = {
         ("movie" if e.kind == "movie" else "tv", e.tmdb_id)
@@ -583,8 +597,7 @@ def _found(
         kind, number = ref[1], int(ref[2])
         told["key"] = f"{kind}-{number}"
         there = bool(raw.get("library_ref")) or str(raw.get("ref")).startswith(("movie-", "show-"))
-        item, _copy = title_now._rows(conn, built, f"{kind}-{number}", username, there, admin=False)
-        told["download"] = _download(item)
+        told["download"] = _download(_rows_of(built, raw, username)[0])
         if not there and (kind, number) in gone:
             told["evicted"] = True
         return told

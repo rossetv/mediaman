@@ -102,19 +102,13 @@
     if (card.group === 'ready') { out.play = true; out.text = 'Play'; return out; }
     var it = coming(card, from);
     if (it) {
-      out.text = TV.rows.told(window.MM.downloads.pill(it, from.outage).text, from.outage);
-      if (it.state === 'downloading' && known(it.percent)) {
-        out.pct = Math.min(100, Math.max(0, it.percent));
-        if (out.text === 'Downloading') out.text = Math.floor(out.pct) + '%';
-      }
+      // `play` is off `it`: what can be watched is read of the row as it came.
+      var now = TV.rows.doing(card.download || it, from.outage, it.setup);
+      out.text = now.text;
+      out.pct = now.pct;
       out.warn = Boolean(it.stuck || it.state === 'needs_attention') && it.stuck !== 'room';
       out.quiet = it.state !== 'downloading' && it.state !== 'almost_ready' && !it.arriving;
-      // Some can be watched while the rest comes: as the web's list says it.
-      var d = card.download;
-      if (d && d.play && d.kind === 'show') {
-        out.text = !known(d.season) ? 'Some ready' : d.ready > 0 && d.ready < d.of ? d.ready + ' of ' + d.of + ' ready' : 'Ready to watch';
-        out.warn = out.quiet = false;
-      }
+      if (card.download && card.download.play && it.kind === 'show') out.warn = out.quiet = false;
       return out;
     }
     if (card.group === 'gone') { out.text = 'Couldn’t find it'; out.quiet = true; return out; }

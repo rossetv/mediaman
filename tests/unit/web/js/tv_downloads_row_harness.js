@@ -4,7 +4,11 @@
 const { tv, ready } = require('./tv_harness');
 
 const STATES = ['downloading', 'importing', 'queued', 'needs_attention', 'searching', 'wanted', 'stuck', null];
-const card = (n, state) => ({ ref: 'movie-' + n, rating_key: null, title: 'Title ' + n, year: 2024, kind: 'movie', poster: null, progress: null, state });
+// Each card's row of Downloads; one only wanted has none.
+const ROWS = [{ state: 'downloading', percent: 38, minutes: 12 }, { state: 'almost_ready' }, { state: 'queued' }, { state: 'needs_attention' },
+  { state: 'searching', looking: true }, null, { state: 'stuck', stuck: 'admin' }, null];
+const card = (n, state) => ({ ref: 'movie-' + n, rating_key: null, title: 'Title ' + n, year: 2024, kind: 'movie', poster: null, progress: null, state,
+  download: ROWS[n - 1] && { group: 'way', kind: 'film', title: 'Title ' + n, percent: null, minutes: null, season: null, ready: 0, of: 0, play: null, ...ROWS[n - 1] } });
 const cards = () => STATES.map((state, i) => card(i + 1, state));
 
 function opened() {

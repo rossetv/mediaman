@@ -254,6 +254,13 @@ const SCENARIOS = {
     const t = await titled(f);
     return { line: t.line(), buttons: t.look().buttons, tile: t.tiles()[2][1] };
   },
+  // A download that says nothing of how long is left, as Home and Find say it too.
+  async untimed() {
+    const f = fixture('ttl_coming');
+    Object.assign(f.now.item, { minutes: null });
+    const t = await titled(f);
+    return t.look().button;
+  },
   // What a press on Get sends for a show of `arg` seasons: `whole` keeps every tick, `pick` takes
   // the second off, `tracked` is a show already followed.
   async ask(how) {
