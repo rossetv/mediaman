@@ -707,6 +707,7 @@
     if (!to) return;
     if (!to.hasAttribute('tabindex')) to.setAttribute('tabindex', '-1');
     to.focus({ preventScroll: true });
+    return to;
   }
 
   /* Draws what has changed, with what was being looked at kept where it was. */
@@ -942,6 +943,9 @@
         stand: stand,
         lost: function (still) {
           if (still) near();
+          // What was answered has gone: the card by it is brought into sight, clear of the note.
+          else if (v.body.querySelector('[data-file], [data-show]')) hold(near(), reveal);
+          // With nothing left the heading is the place: the bar's, on a narrow page.
           else focusOn('');
         }
       });

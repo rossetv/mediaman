@@ -887,6 +887,23 @@ const scenarios = {
     return { there: await takeBack(true), gone: await takeBack(false) };
   },
 
+  /* Keep on the card of the only question, with a number in doubt above it. */
+  async mixedKeptLast() {
+    let kept = false;
+    const p = await mixedPage(() => ({ episodes: [episode(2, 'Tidewater', 1, 4)], shows: kept ? [] : [aQuestion()] }), {
+      'POST /api/engine/mixed-shows/812': () => { kept = true; return { ok: true, others: [], shows: [], moves: [] }; },
+    });
+    const button = p.top().querySelector('[data-k="keep"]');
+    button.focus();
+    const brought = [];
+    const usual = Node.prototype.scrollIntoView;
+    Node.prototype.scrollIntoView = function () { brought.push(this.getAttribute('data-show')); };
+    await p.press(button);
+    Node.prototype.scrollIntoView = usual;
+    const on = p.doc.activeElement.getAttribute('data-show');
+    return { on, inView: brought.includes(on) };
+  },
+
   /* Keep on the only film's row, with a question about a show that has the film's number. */
   async filmLanding() {
     let rows = [{ file_id: 7, title_id: 31, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true }];

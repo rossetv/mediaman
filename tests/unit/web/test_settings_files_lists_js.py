@@ -443,6 +443,11 @@ def test_keep_on_the_row_of_a_replacement_brings_the_question_back_and_says_so()
         assert seen["focus"].startswith("q|31|")
 
 
+def test_after_the_last_question_is_kept_the_focus_stays_by_where_it_was() -> None:
+    # The card above the one that went, brought into sight, not the heading at the page's top.
+    assert _run("mixedKeptLast") == {"on": "2", "inView": True}
+
+
 def test_after_the_last_film_the_focus_is_on_the_card_next_to_it() -> None:
     # A film's number says nothing about a show's: the show of the same number is not picked.
     assert _run("filmLanding").startswith("q|44|")
