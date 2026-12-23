@@ -62,19 +62,22 @@
 
   function withKey(list, key) { return list.filter(function (one) { return one.key === key; })[0]; }
 
-  /* *row*, which has left the answer because it is here, as the panel goes on showing it. */
-  function finished(row, item) {
-    var here = (item && item.episodes) || [];
-    var eps = (row.eps || []).map(function (e) {
-      var now = here.filter(function (h) { return h.n === e.n && h.state === 'ready'; })[0];
-      return now ? Object.assign({}, e, { state: 'there', play: now.play }) : e;
-    });
-    var ready = eps.filter(function (e) { return e.state === 'there'; }).length;
-    var first = eps.filter(function (e) { return e.play; })[0];
+  /* The list's row of the title *key*, where an item of the strip says it can be watched: the
+     answer's rows drop a title once it can. */
+  function here(news, key) {
+    var listed = (news.items || []).map(function (item) { return item.listed; })
+      .filter(function (row) { return row && row.key === key; })[0];
+    return listed && listed.state === 'ready' && !listed.arriving ? listed : null;
+  }
+
+  /* *row*, which has left the answer's rows because it is here as *listed* has it, as the panel
+     goes on showing it. The list's row has no episodes, so it has no numbers to press; and of
+     several seasons its counts are of one alone. */
+  function finished(row, listed) {
+    var counted = row.kind === 'show' && (row.seasons || []).length < 2;
     return Object.assign({}, row, {
-      state: 'ready', percent: 100, left: null, press: '', look: false, copies: false,
-      eps: eps, ready: ready || row.ready, of: ready || row.of,
-      play: (item && item.play) || (first && first.play) || row.play
+      state: 'ready', percent: 100, left: null, press: '', look: false, copies: false, eps: [],
+      ready: counted ? listed.ready : 0, of: counted ? listed.of : 0, play: listed.play || row.play
     });
   }
 
@@ -84,12 +87,15 @@
     if (!news.lost) asOf = news.at || Date.now();
     if (fresh) chosen = {};
     if (!isOpen()) return;
-    (news.rows || []).forEach(function (row) { delete done[row.key]; });
+    (news.rows || []).forEach(function (row) {
+      delete done[row.key];
+      // The header keeps quiet while the panel is open: what has landed is said here.
+      if (seen[row.key] && row.ready > seen[row.key].ready) parts.live.textContent = row.title + ': ' + D.ready(row);
+    });
     Object.keys(seen).forEach(function (key) {
-      if (withKey(news.rows || [], key)) return;
-      var item = (news.items || []).filter(function (i) { return i.key === key && i.state === 'ready' && !i.arriving; })[0];
-      if (!item) return;
-      done[key] = finished(seen[key], item);
+      var listed = !withKey(news.rows || [], key) && here(news, key);
+      if (!listed) return;
+      done[key] = finished(seen[key], listed);
       parts.live.textContent = seen[key].title + ' is ready';
       delete seen[key];
     });
@@ -172,7 +178,8 @@
       if (!isOpen()) window.UIFeedback.error(why);
       draw();
     },
-    finished: function (row) { done[row.key] = finished(row); draw(); },
+    // Too late to stop, it is watched for again: an answer will say it is here.
+    finished: function (row) { seen[row.key] = row; draw(); },
     busy: function (key, on) { busy[key] = on; draw(); },
     returned: function (key) { openKey = key; draw(); },
     /* Undo goes with its message, and the keyboard would be left on nothing. */
@@ -317,7 +324,7 @@
     parts.main = el('div', 'you-view is-on dl-main');
     parts.copies = el('div', 'you-view dlp__copies', null, { 'data-wide': '' });
     parts.copies.inert = true;
-    parts.live = el('p', 'sr-only', null, { role: 'status' });
+    parts.live = el('p', 'sr-only dlp__said', null, { role: 'status' });
     parts.bar = el('header', 'you__bar', [parts.back, parts.title, shut]);
     // A press of its buttons is no drag: the drag would take the click with it.
     [parts.back, shut].forEach(function (b) { b.addEventListener('pointerdown', function (e) { e.stopPropagation(); }); });

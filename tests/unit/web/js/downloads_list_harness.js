@@ -13,6 +13,8 @@ const MADE = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_rows.jso
 const copy = (x) => JSON.parse(JSON.stringify(x));
 const moment = (name, who = 'admin') => copy(MADE.moments[name][who]);
 // What of the chip is over the moments that have something over them.
+/* An item of the strip for a title that can be watched, as the route gives it. */
+const landed = (key, play) => ({ key: 'engine::' + key.split('-')[1], tmdb_ref: 'tmdb-' + key, state: 'ready', listed: { key, state: 'ready', play, ready: 0, of: 0 } });
 const CHIPS = {
   disk: { outage: 'paused', stops: ['nzbget_full'] },
   quota: { outage: '', stops: ['used_up 2026-01-06T02:00:00+00:00'] },
@@ -169,6 +171,23 @@ const scenarios = {
     return out;
   },
 
+  // What a season's time is of, where not all of it comes by then.
+  async whole() {
+    const told = async (change) => {
+      const answer = moment('season');
+      change(answer.rows[0]);
+      const notes = (await page({ name: 'season', more: answer }).open()).told('tv-201').notes;
+      return notes[notes.length - 1].split(' · ')[0];
+    };
+    const states = (row, from, state) => row.eps.slice(from).forEach((e) => { e.state = state; });
+    return {
+      all: await told(() => {}),
+      missing: await told((row) => { row.not_all = true; states(row, 6, 'missing'); }),
+      inLine: await told((row) => { row.not_all = true; states(row, 6, 'waiting'); }),
+      later: await told((row) => { row.not_all = true; }),
+    };
+  },
+
   async inside() {
     const p = await page({ name: 'season' }).open();
     const row = p.row('tv-201');
@@ -224,7 +243,7 @@ const scenarios = {
     // The first finishes, the rest come back the other way round with one more.
     const done = rows.find((r) => r.key === first);
     p.server.rows = [{ ...done, key: 'movie-999', title: 'New One' }].concat(rows.filter((r) => r !== done).reverse());
-    p.server.items = [{ key: first, state: 'ready', arriving: false, play: '/watch/play/5' }];
+    p.server.items = [landed(first, '/watch/play/5')];
     await p.advance(30000);
     const out = {
       before: [first, second, third], after: p.keys(), same: p.row(second) === node, focus: p.doc.activeElement === focused,
@@ -247,9 +266,9 @@ const scenarios = {
       if (answer.error) answered[1](Object.assign(new Error('no'), answer));
       else {
         if (!answer.all) p.server.rows = p.server.rows.filter((r) => r.key !== key);
-        else { p.server.rows = []; p.server.items = [{ key, state: 'ready', arriving: false, play: '/watch/play/5' }]; }
+        else { p.server.rows = []; p.server.items = [landed(key, '/watch/play/5')]; }
         // A show stopped with episodes that play is told as ready: it did not finish.
-        if (opts.readyAfter) p.server.items = [{ key, state: 'ready', arriving: false, play: '/watch/play/5' }];
+        if (opts.readyAfter) p.server.items = [landed(key, '/watch/play/5')];
         answered[0](answer);
       }
       await settle();
@@ -350,6 +369,44 @@ const scenarios = {
       await settle();
       out[way] = [p.panel.isOpen(), p.q('.dlp').hidden, p.doc.activeElement === chip];
     }
+    return out;
+  },
+
+  // The route's own answers as a title lands, one after another into an open panel.
+  async lands() {
+    const [who, ...answers] = process.argv.slice(3).map((a) => JSON.parse(a));
+    const p = await page({ who, more: answers[0] }).open();
+    const out = [];
+    for (const answer of answers) {
+      Object.assign(p.server, answer);
+      await p.advance(30000);
+      const li = p.doc.body.querySelectorAll('.la');
+      out.push(li.map((row) => {
+        const key = row.getAttribute('data-key');
+        const pic = row.querySelector('a.la__pic');
+        const t = p.told(key);
+        return { key, when: t.when, sub: t.sub, notes: t.notes, play: pic && pic.getAttribute('href'), said: p.q('.dlp__said').textContent };
+      }));
+    }
+    return out;
+  },
+
+  // No read has answered: refused, then signed out, then answered at last.
+  async refused() {
+    const p = page({ more: { status: 429 } });
+    p.panel.open(null, true);
+    const stands = () => [p.all('.dl-main > .sr-only'), p.all('.dl-stop h3'), p.all('.dl-none h3'), p.keys()];
+    await p.advance(0);
+    const out = { once: stands() };
+    await p.advance(60000);
+    out.twice = stands();
+    p.server.status = 200;
+    await p.advance(60000);
+    out.answered = stands();
+    const gone = page({ more: { status: 401 } });
+    gone.panel.open(null, true);
+    await gone.advance(2000);
+    out.signedOut = [gone.all('.dl-none h3'), gone.all('.dl-main > .sr-only')];
     return out;
   },
 

@@ -70,7 +70,6 @@
 
   function subLine(row, says, view) {
     var bits = [D.part(row), D.ready(row)];
-    if (row.kind === 'show' && row.state === 'ready') bits[1] = row.of ? 'All ' + row.of + ' ready' : bits[1];
     if (looked(row)) {
       var why = row.state === 'later' || !view.admin ? ''
         : row.hand_broken ? 'Your copy was broken. ' : row.hand_unfetched ? 'Your copy couldn’t be fetched. ' : row.none === 'rules' ? 'None fits your rules. ' : row.none === 'nothing' ? 'Nobody offers it yet. ' : '';
@@ -153,6 +152,17 @@
     return el('div', 'la__acts', out, { 'data-key': 'acts' });
   }
 
+  /* When a show is here. All of it has no time where some of it will not be there by then; how
+     many will is told only where none waits, which may be in its turn or for room. */
+  function wholeAt(row, line) {
+    if (line.indexOf('Ready around') !== 0) return line;
+    var when = line.replace('Ready', 'ready');
+    if (!row.not_all) return 'All ' + when;
+    var by = episodes(row, 'there').length + episodes(row, 'arriving').length;
+    var counted = by && !episodes(row, 'waiting').length && by < (row.eps || []).length;
+    return counted ? by + ' of ' + row.eps.length + ' ' + when : 'What’s coming is ' + when;
+  }
+
   function inside(row, says, view) {
     var look = looked(row);
     var out = [];
@@ -164,7 +174,7 @@
     out = out.concat(tiles(row));
     if (!look && !says.done) {
       var meta = [];
-      if (row.kind === 'show') meta.push(says.line.replace('Ready around', 'All ready around'));
+      if (row.kind === 'show') meta.push(wholeAt(row, says.line));
       if (view.admin) meta.push(askers(row), sizeOf(row));
       if (!row.press) meta.push('Too late to stop');
       meta = meta.filter(Boolean).join(' · ');

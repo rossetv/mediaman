@@ -78,12 +78,29 @@ def test_an_open_panel_is_read_for_every_few_seconds_and_a_shut_one_is_not() -> 
     assert seen["shut"] <= 1
 
 
+def test_a_season_s_time_is_all_of_it_only_where_all_of_it_comes_by_then() -> None:
+    assert _run("whole") == {
+        "all": "All ready around 18:50",
+        "missing": "6 of 9 ready around 18:50",
+        "inLine": "What’s coming is ready around 18:50",
+        "later": "What’s coming is ready around 18:50",
+    }
+
+
 def test_what_is_under_one_s_eyes_keeps_its_place_and_says_ready_until_the_panel_is_shut() -> None:
     seen = _run("kept")
     assert seen["after"] == [*seen["before"], "movie-999"]
     assert seen["same"] and seen["focus"]
     assert seen["done"] == ["Ready", "/watch/play/5", ["Play", "Open the film"]]
     assert seen["before"][0] not in seen["again"]
+
+
+def test_a_first_read_that_fails_is_told_and_gives_way_when_one_answers() -> None:
+    seen = _run("refused")
+    assert seen["once"][:3] == [["One moment"], [], []]
+    assert seen["twice"][1:] == [["Downloads aren’t available right now"], [], []]
+    assert seen["answered"][1:] == [[], [], ["movie-101"]]
+    assert seen["signedOut"] == [["You’re signed out"], []]
 
 
 def test_stop_goes_out_at_the_press_and_undo_asks_for_just_what_it_stopped() -> None:
