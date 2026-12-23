@@ -97,7 +97,7 @@ async function page(opts = {}) {
     }
     if (api.reject) throw api.reject;
     try {
-      const data = await call('GET', url, null, o);
+      const data = await call((o && o.method) || 'GET', url, o && o.body ? JSON.parse(o.body) : null, o);
       return { ok: true, status: 200, redirected: false, url: 'http://testserver' + url, json: async () => data };
     } catch (err) {
       if (!(err instanceof APIError)) throw err;
@@ -245,7 +245,7 @@ async function page(opts = {}) {
       dismissConfirm: () => { const was = !!pageState.answer; if (was) { pageState.answer(false); pageState.answer = null; } pageState.dismissed = (pageState.dismissed || 0) + 1; return was; },
     },
     ModalA11y: { register() {}, onOpened() {}, onClosed() {} },
-    MM: { api: { poll: (fn) => fn, APIError: RealAPIError, get: (u, o) => call('GET', u, null, o), post: (u, b, o) => call('POST', u, b, o), put: (u, b) => call('PUT', u, b), delete: (u) => call('DELETE', u, null), messageOf: (e, f) => f } },
+    MM: { api: { poll: (fn) => fn, APIError: RealAPIError, get: (u, o) => call('GET', u, null, o), put: (u, b) => call('PUT', u, b), delete: (u) => call('DELETE', u, null), messageOf: (e, f) => f } },
   };
   // What cast-sender.js tells and does; the tab that follows the play is another with `away`.
   const cast = { now: null, over: null, did: [], away: false, saved: true, hold: null, refuse: null, change() {}, ...opts.cast };
@@ -302,7 +302,7 @@ async function page(opts = {}) {
     win.crypto = { getRandomValues: (a) => a };
   }
   const ctx = vm.createContext({
-    fetch: (url, o) => (/^\/api\/(tvs|watch\/tracks\/|watch\/another-copy\/)/.test(url) ? answer(url, o) : new Promise((yes) => pages.push(() => yes({ text: async () => '' })))),
+    fetch: (url, o) => (/^\/api\/(tvs|cast|watch\/stream\/|watch\/tracks\/|watch\/another-copy\/)/.test(url) ? answer(url, o) : new Promise((yes) => pages.push(() => yes({ text: async () => '' })))),
     URL,
     DOMParser: class { parseFromString() { return { getElementById: () => ({ getAttribute: (k) => ({ 'data-item': '{"title":"Glass Orchard"}' }[k] || null) }) }; } },
     window: win, document: doc, AbortController,
@@ -327,10 +327,14 @@ async function page(opts = {}) {
   // Leaving, asking and its wait are the page's own.
   Object.defineProperty(apiWin.location, 'href', { get: () => 'http://testserver/watch', set: (to) => { win.location.href = to; } });
   Object.assign(apiWin, { UIFeedback: win.UIFeedback, setTimeout: ctx.setTimeout, clearTimeout: ctx.clearTimeout, addEventListener() {}, removeEventListener() {} });
-  require('./fake_reach')(apiWin);
+  // What the light ask finds is what every request finds.
+  Object.assign(apiWin, { document: doc, navigator: win.navigator, Date: ctx.Date });
+  require('./fake_reach')(apiWin, () => (api.hang ? null : !api.reject && !(api.fail && api.fail[0] === 'network_error')));
+  win.MM.reach = apiWin.MM.reach;
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/api.js'), 'utf8'), apiWin);
   apiWin.MM.api.hasUnsavedChanges = () => !!(win.MM.api.hasUnsavedChanges && win.MM.api.hasUnsavedChanges());
   win.MM.api.get = apiWin.MM.api.get;
+  win.MM.api.post = apiWin.MM.api.post;
   win.MM.api.APIError = apiWin.MM.api.APIError;
   // The sign-in address is built from the page's own place.
   const pageApi = { location: win.location, URL, console };
@@ -1539,14 +1543,63 @@ const scenarios = {
     await p.open();
     p.api.fail = ['network_error', 0];
     p.win.navigator.onLine = false;
-    await p.pass(1100);
+    await p.pass(2000);
     const out = { once: p.line() };
-    await p.pass(3100);
-    out.twice = p.line();
+    await p.pass(8000);
+    out.lasts = p.line();
     p.api.fail = null;
-    await p.pass(3100);
+    p.win.navigator.onLine = true;
+    await p.pass(5000);
     out.back = p.line();
     return out;
+  },
+  /* mediaman answers nothing for 100 s, with a pause pressed after 20; then it does again. */
+  async gap() {
+    const p = await page();
+    p.win.MM.api.messageOf = (e, f) => (e.error === 'network_error' ? e.message : f);
+    await p.pass(5100);
+    await p.open();
+    await p.pass(1100);
+    p.api.fail = ['network_error', 0];
+    await p.pass(5000);
+    const at = p.at();
+    await p.pass(15000);
+    const tried = p.sent().length;
+    await p.press('[data-play]');
+    const out = { press: p.line(), label: p.$('[data-play]').getAttribute('aria-label') };
+    await p.pass(25000);
+    Object.assign(out, { short: [p.line(), p.bar().says, !!p.$('[data-play]').disabled], stands: p.at() === at });
+    await p.pass(55000);
+    Object.assign(out, { long: [p.line(), p.bar().says] });
+    p.api.fail = null;
+    await p.pass(10000);
+    return Object.assign(out, { back: p.line(), sent: p.sent().length - tried });
+  },
+  /* A pause and then a seek are pressed as mediaman stops answering: the first gets no answer. */
+  async lateSteer() {
+    const p = await page();
+    await p.open();
+    await p.pass(1100);
+    p.api.hang = true;
+    await p.press('[data-play]');
+    await p.press('[data-fwd30]');
+    await p.pass(9000);
+    p.api.hang = false;
+    await p.pass(20000);
+    return p.sent().map((b) => b.kind);
+  },
+  /* Another audio and the sound's levelling, picked while mediaman does not answer. */
+  async lateTracks() {
+    const p = await page({ kept: { reduce_loud: false, loud_available: true }, tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO }) })] });
+    await p.open();
+    await p.openTracks();
+    p.api.fail = ['network_error', 0];
+    await p.pass(5000);
+    await p.press('[data-audio="62"]');
+    await p.pass(400);
+    p.api.fail = null;
+    await p.pass(20000);
+    return p.api.calls.filter((c) => c.method !== 'GET').length;
   },
   async signedOut() {
     const p = await page();
@@ -2063,11 +2116,13 @@ const scenarios = {
     await p.open();
     await p.pass(1100);
     p.api.hang = true;
-    await p.pass(11500);
-    const out = { card: p.card(), line: p.line() };
+    await p.pass(45000);
+    const out = { card: p.card(), short: p.line() };
     const at = p.at();
     await p.pass(20000);
     out.stands = p.at() === at;
+    await p.pass(55000);
+    out.line = p.line();
     p.api.hang = false;
     await p.pass(14000);
     out.back = p.line();
@@ -2593,9 +2648,9 @@ const scenarios = {
   async barOffline() {
     const p = await page();
     p.api.fail = ['network_error', 0];
-    await p.pass(5100);
+    await p.pass(45000);
     const says = [p.bar().says];
-    await p.pass(5100);
+    await p.pass(60000);
     says.push(p.bar().says);
     // Drawn, and of those which can be pressed.
     const buttons = () => ['[data-mini-play]', '[data-mini-back]', '[data-mini-fwd]', '[data-dismiss]'].filter((s) => !p.$(s).hidden && !p.$(s).disabled);

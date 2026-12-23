@@ -1909,9 +1909,9 @@ def test_a_film_that_ends_on_a_page_that_came_by_a_link_stays_in_the_app(tmp_pat
     assert out == {"through": 0, "at": "/watch/movie/7"}
 
 
-LOST = {"text": "Can’t reach mediaman. Check your connection.", "button": "Try again"}
+LOST = {"text": "Can’t reach mediaman. It tries again by itself.", "button": "Try again"}
 BUSY = "The server is busy right now. Try again in a moment."
-NOTICE_LOST = "Connection lost. Trying again…"
+NOTICE_LOST = "The video isn’t coming. Trying again…"
 STOPPED = {"text": "The video stopped loading.", "button": "Try again"}
 REPLACED = {"text": "Playing somewhere else.", "button": "Play here"}
 
@@ -1994,10 +1994,10 @@ def test_a_short_drop_keeps_the_stream_and_is_tried_again_with_longer_waits(mark
 def test_a_drop_is_said_only_once_the_picture_waits_for_it_and_to_a_screen_reader(markup):
     out = run(markup, "dropped", plays="offline")
     assert (out["whilePlaying"], out["atFirst"], out["waiting"]) == (False, False, True)
-    assert (out["role"], "Connection lost" in out["text"]) == ("status", True)
+    assert (out["role"], out["text"]) == ("status", NOTICE_LOST)
 
 
-def test_a_drop_that_lasts_about_a_minute_is_said_with_the_frame_kept(markup):
+def test_a_silence_is_said_only_once_it_lasts_and_with_the_frame_kept(markup):
     out = run(markup, "dropped_long")
     assert (out["before"], out["message"], out["notice"]) == (None, LOST, False)
     assert (out["destroyed"], out["mode"], out["triesUnderMessage"]) == (False, "inline", 0)
@@ -2005,15 +2005,36 @@ def test_a_drop_that_lasts_about_a_minute_is_said_with_the_frame_kept(markup):
 
 def test_try_again_and_coming_online_carry_on_with_the_same_stream(markup):
     out = run(markup, "dropped_long")
-    assert out["again"] == {"loads": 1, "message": None, "notice": True}
+    assert out["again"] == {"loads": 1, "message": None}
     assert out["messageAgain"] == LOST
     assert out["online"] == {"loads": 1, "message": None}
     assert (out["back"], out["starts"]) == (None, 1)
 
 
-def test_a_drop_is_no_error_while_there_is_video_left_to_play(markup):
-    out = run(markup, "dropped_playing_on")
-    assert out == {"playing": None, "waiting": None, "late": True, "starts": 1}
+@pytest.mark.parametrize(
+    ("silence", "said"),
+    [
+        ("45 full", []),
+        ("100 full", []),
+        ("45 dry", [NOTICE_LOST]),
+        ("100 dry", [NOTICE_LOST, LOST["text"]]),
+    ],
+)
+def test_a_silence_is_told_as_the_picture_stops_and_the_film_goes_on_by_itself(
+    markup, silence, said
+):
+    out = run(markup, "gap", plays=silence)
+    assert out == {
+        "said": said,
+        "tried": True,
+        "message": None,
+        # A segment that came is an answer of mediaman's.
+        "heard": True,
+        "notice": None,
+        "starts": 1,
+        "stayed": True,
+        "paused": False,
+    }
 
 
 def test_leaving_during_a_drop_saves_the_place_reached(markup):
@@ -2022,14 +2043,16 @@ def test_leaving_during_a_drop_saves_the_place_reached(markup):
 
 def test_coming_online_tries_at_once_and_never_plays_what_the_person_paused(markup):
     out = run(markup, "dropped_online")
-    assert (out["atOnce"], out["message"], out["after"]) == (1, True, None)
+    # Paused, it still has its picture: nothing is said.
+    assert (out["atOnce"], out["message"], out["after"]) == (1, False, None)
     assert (out["plays"], out["paused"]) == (0, True)
 
 
 @pytest.mark.parametrize("way", ["message", "asleep", "awake"])
 def test_a_connection_back_after_hours_waits_for_a_press(markup, way):
     out = run(markup, "dropped_hours", plays=way)
-    assert (out["tried"], out["message"]) == (0, LOST)
+    # It is there again, and waits: no word of trying by itself.
+    assert (out["tried"], out["message"]) == (0, STOPPED)
     assert out["byPress"] == {"tried": 1, "message": None, "paused": False}
     assert out["triedOn"] == 2
 
@@ -2043,7 +2066,7 @@ def test_a_next_episode_never_begins_by_itself_once_the_connection_is_back_after
     markup, season
 ):
     out = run(markup, "next_dropped_hours", pages=season)
-    assert out == {"starts": 1, "message": LOST, "byPress": 2}
+    assert out == {"starts": 1, "message": STOPPED, "byPress": 2}
 
 
 @pytest.mark.parametrize("how", ["offline", "gateway"])
@@ -2329,7 +2352,7 @@ def test_a_drop_that_says_nothing_is_a_lost_connection_and_comes_back(markup, li
     assert (out["starts"], out["startsAtEnd"], out["destroyed"]) == (1, 1, False)
     assert (out["message"], out["play"]) == (LOST, "Play")
     assert out["saves"] == 0
-    assert 50 <= out["at"] <= 75
+    assert 60 <= out["at"] <= 95
     assert out["online"] == {"tried": 1, "message": None}
     assert out["back"] is None
 
@@ -2384,10 +2407,6 @@ def test_a_wait_that_begins_before_the_video_has_moved_on_is_looked_at_too(marku
     assert run(markup, "waits_unmoved") == {"notice": NOTICE_LOST, "starts": 1}
 
 
-def test_the_light_request_carries_no_session(markup):
-    assert run(markup, "light_request") == ["omit"]
-
-
 @pytest.mark.parametrize(
     ("way", "then"),
     [
@@ -2395,39 +2414,31 @@ def test_the_light_request_carries_no_session(markup):
         ("hidden", {"tried": 0, "message": LOST}),
         ("left", {"tried": 0, "message": LOST}),
         # Nobody may be there after hours.
-        ("asleep", {"tried": 0, "message": LOST}),
+        ("asleep", {"tried": 0, "message": STOPPED}),
     ],
 )
 def test_a_server_that_comes_back_unsaid_is_found_while_the_message_is_seen(markup, way, then):
     out = run(markup, "back_unsaid", plays=way)
-    assert (out["message"], out["asked"]) == (LOST, 3)
-    assert out["then"] == then
+    assert (out["message"], out["then"]) == (LOST, then)
     if way == "hidden":
-        assert (out["askedThen"], out["seen"]) == (0, {"tried": 1, "message": None})
-    if way in ("left", "asleep"):
-        assert out["askedThen"] == 0
+        assert out["seen"] == {"tried": 1, "message": None}
 
 
 def test_a_server_that_answers_and_still_plays_nothing_is_left_to_a_press_after_three_rounds(
     markup,
 ):
     out = run(markup, "back_but_failing")
-    assert (out["rounds"], out["message"]) == (3, LOST)
-    # Neither asked nor tried any more, until the person says so: then three rounds again.
-    assert out["later"] == [0, 0, 0]
-    assert (out["pressed"], out["after"]) == ({"tried": 1, "message": None}, 4)
+    assert (out["gone"], out["rounds"], out["message"]) == (LOST, 3, STOPPED)
+    # Not tried any more, until the person says so: then three rounds again.
+    assert out["later"] == [0, 0]
+    assert (out["pressed"], out["after"]) == ({"tried": 1, "message": None}, 3)
 
 
 def test_a_server_that_played_again_is_tried_three_rounds_after_the_next_drop(markup):
     out = run(markup, "back_but_failing", plays="plays between")
     # The server answers through the second drop: only the video stopped loading.
     assert (out["before"], out["played"], out["dropped"]) == (1, None, STOPPED)
-    assert (out["rounds"], out["later"]) == (3, [0, 0, 0])
-
-
-def test_once_tried_again_by_hand_the_server_is_not_asked_for_any_more(markup):
-    out = run(markup, "back_unsaid", plays="again")
-    assert (out["then"]["tried"], out["askedThen"]) == (1, 0)
+    assert (out["rounds"], out["later"]) == (3, [0, 0])
 
 
 @pytest.mark.parametrize("what", ["start", "playlist"])
@@ -2445,7 +2456,7 @@ def test_a_start_that_hangs_in_a_drop_is_said_soon_and_comes_back_online(markup,
     out = run(markup, "hung", plays=f"{what} silent")
     assert (out["early"], out["later"]) == (None, NOTICE_LOST)
     assert out["message"] == LOST
-    assert 60 <= out["at"] <= 80
+    assert 95 <= out["at"] <= 120
     # Nothing is asked to start again and again of a server that does not answer.
     assert out["unattended"] == 0
     assert out["online"] == {"tried": True, "message": None}
@@ -4653,16 +4664,6 @@ def test_the_stopped_loading_card_stays_through_a_system_pause_or_a_stall_nudge(
     out = run(markup, "session_stopped_card", plays=what)
     assert (out["before"], out["after"]) == (STOPPED, STOPPED)
     assert out["back"] is None
-
-
-@pytest.mark.parametrize("light", ["gateway", "silent"])
-def test_a_server_unreached_while_segments_fail_is_asked_after_waits_that_grow(markup, light):
-    asked = run(markup, "segments_light_gone", plays=light)
-    late = [t for t in asked if t >= 15000]
-    gaps = [b - a for a, b in pairwise(late)]
-    assert len(late) >= 3
-    assert all(gap >= 1000 for gap in gaps)
-    assert gaps[-1] > gaps[0]
 
 
 def test_chapter_pictures_gone_with_the_stream_they_were_asked_of_are_asked_again(markup):
