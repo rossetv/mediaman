@@ -6,7 +6,7 @@ import pytest
 
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.parsed import parse_release
-from mediaman.domain.engine.release.profile import QualityProfile, validate_override
+from mediaman.domain.engine.release.profile import QualityProfile
 
 
 def _tv(**kw: object) -> QualityProfile:
@@ -192,12 +192,9 @@ def test_override_that_breaks_the_ladder_is_refused() -> None:
         _tv().merged({"max_quality": q.SDTV})
 
 
-def test_validate_override_accepts_a_good_one_and_refuses_a_bad_one() -> None:
-    validate_override(_tv(), {"dolby_vision_allowed": False})
+def test_override_of_an_unknown_field_is_refused() -> None:
     with pytest.raises(ValueError):
-        validate_override(_tv(), {"max_quality": q.SDTV})
-    with pytest.raises(ValueError):
-        validate_override(_tv(), {"nope": 1})
+        _tv().merged({"nope": 1})
 
 
 def test_dolby_vision_never_changes_the_language_score() -> None:

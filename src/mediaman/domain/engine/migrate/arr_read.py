@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -260,14 +260,6 @@ class ArrReader:
 def _file_id(movie: dict[str, Any]) -> int | None:
     file_id = movie.get("movieFileId") or (movie.get("movieFile") or {}).get("id")
     return int(file_id) if file_id else None
-
-
-def movie_file_ids(movies: list[dict[str, Any]]) -> Iterator[int]:
-    """The id of each movie's file, for the movies that have one."""
-    for movie in movies:
-        file_id = _file_id(movie)
-        if file_id is not None:
-            yield file_id
 
 
 class PerSeries:
