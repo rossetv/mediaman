@@ -41,7 +41,7 @@
   var MOVING = { downloading: 1, almost_ready: 1, queued: 1, waiting_for_space: 1 };
   // The steps of a swap for another copy that are not its end.
   var SWAPPING = { looking: 'Looking for another copy.', downloading: 'Another copy is coming.', replacing: 'Replacing the old copy.' };
-  var NO_OTHER = 'No other copy is available yet. Nothing was removed.';
+  var NO_OTHER = 'No other copy was found yet. The one you have stays.';
   var ROW = 88;               // a season's row in the panel
   var ROWS = 8;               // rows of the panel in view
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
@@ -725,7 +725,7 @@
       bad = true;
     } else if (s.swap && !s.now.copy) {
       // A copy on its way is listed by `now`; before that, and at the end, only the swap says.
-      text = SWAPPING[s.swap.step] || s.swap.reason || NO_OTHER;
+      text = swapSaid(s.swap);
     } else {
       // Where the web says that an email comes, whether this person gets one or not.
       var told = {};
@@ -883,6 +883,10 @@
   }
 
   /* ── another copy, followed ── */
+
+  /* The web's words for a search that found nothing speak of a copy that plays, as if the one
+     here did not. */
+  function swapSaid(swap) { return SWAPPING[swap.step] || (swap.step !== 'waiting' && swap.reason) || NO_OTHER; }
 
   function swapping(s) { return Boolean(s.swap && SWAPPING[s.swap.step]); }
 
@@ -1537,7 +1541,7 @@
           var under = Boolean(SWAPPING[got.step]);
           s.swap = under ? got : null;
           s.swapKey = key;
-          return { words: under ? SWAPPING.looking : got.reason || NO_OTHER, ok: true };
+          return { words: under ? SWAPPING.looking : swapSaid(got), ok: true };
         });
       } }, { label: 'Back' }],
     });

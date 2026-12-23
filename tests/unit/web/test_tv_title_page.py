@@ -75,7 +75,7 @@ def test_ok_on_what_is_being_got_asks_nothing_of_anybody() -> None:
 
 @pytest.mark.parametrize(
     ("found", "said"),
-    [("found", "The new copy is in."), ("none", "No copy that plays was found yet.")],
+    [("found", "The new copy is in."), ("none", "No other copy was found yet. The one you have stays.")],
 )
 def test_another_copy_asked_for_on_the_title_page_is_followed_to_its_end(
     found: str, said: str

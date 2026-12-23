@@ -161,7 +161,7 @@ const SCENARIOS = {
       swap = { step: 'done', reason: 'The new copy is in.', tried: true };
       f.now = { ...f.now, copy: null };
     } else {
-      swap = { step: 'waiting', reason: 'No copy that plays was found yet.', tried: true };
+      swap = { step: 'waiting', reason: 'No other copy that plays was found yet. mediaman keeps looking.', tried: true };
     }
     await t.step(45000);
     out.end = t.look();
