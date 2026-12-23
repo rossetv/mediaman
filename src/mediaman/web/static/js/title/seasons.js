@@ -27,6 +27,7 @@
   var host = null;
   var title = null;     // the title the state below is of
   var opened = {};      // by season number
+  var back = null;      // what was open of the title that a Back is about to draw
   var closing = {};
   var runsOpen = {};    // by the first season of the run
   var picked = {};      // the season shown under a run's tiles, by the run's first
@@ -130,18 +131,19 @@
     var d = page().data();
     title = page().ref();
     letRoomGo();
-    opened = {};
+    var was = back && back.ref === title ? back : {};
+    opened = was.opened || {};
     closing = {};
-    runsOpen = {};
-    picked = {};
+    runsOpen = was.runsOpen || {};
+    picked = was.picked || {};
     refused = {};
     sending = {};
     find = '';
     names = null;
     sought = null;
     clearTimeout(searching);
-    episodes().reset();
-    (d.seasons || []).forEach(function (s) { if (s.selected && d.play) opened[s.number] = true; });
+    episodes().reset(was.episodes);
+    if (!was.ref) (d.seasons || []).forEach(function (s) { if (s.selected && d.play) opened[s.number] = true; });
   }
 
   /* ── The section ── */
@@ -153,6 +155,7 @@
       reset();
       host.textContent = '';
     }
+    back = null;
     var list = all();
     var section = host.querySelector('.tl-seasons');
     if (!list.length) {
@@ -782,6 +785,9 @@
 
   MM.title.seasons = {
     draw: draw,
+    /* What is open of the title on show; null where the seasons drawn last are another's. */
+    kept: function () { return title === page().ref() ? { ref: title, opened: opened, runsOpen: runsOpen, picked: picked, episodes: episodes().kept() } : null; },
+    comeBack: function (was) { back = was; },
     open: function (n) { if (host && byNumber(n)) jump(n, null); },
     ref: ref,
     here: here,

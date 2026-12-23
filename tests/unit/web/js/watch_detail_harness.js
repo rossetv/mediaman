@@ -771,6 +771,32 @@ const scenarios = {
     return { second, first: { title: p.text('#ttl-title'), scroll: p.ttl().scrollTop, hidden: p.ttl().hidden, play: p.text('.watch-btn--play') } };
   },
 
+  // A season opened, another show looked at, and Back: once read through, once still being read.
+  async otherShowBetween() {
+    const run = async (slow) => {
+      const one = { key: '301', episodes: [{ ...LIB_SHOW.episodes[0], title: 'One One' }] };
+      let answer = null;
+      const season = () => (slow && !answer ? new Promise((resolve) => { answer = () => resolve(one); }) : Promise.resolve(one));
+      const p = load({ routes: { '/api/watch/title/show-300': LIB_SHOW, '/api/watch/title/show-300/season/1': season,
+        '/api/watch/title/show-400': { ...LIB_SHOW, ref: 'show-400', library_ref: 'show-400', title: 'Saltmarsh' } } });
+      p.run();
+      await openCard(p, 'show-300');
+      const head = (n) => p.q('#sl-' + n).querySelector('.sl__open');
+      click(p.doc, head(2));
+      click(p.doc, head(1));
+      await settle();
+      p.ctx.MMWatch.detail.open('show-400');
+      await settle();
+      if (answer) answer();
+      await settle();
+      p.ctx.history.back();
+      const atOnce = { title: p.text('#ttl-title'), open: openSeasons(p), shown: p.text('.ttl__seasons').includes('One One') };
+      await settle();
+      return { atOnce, then: p.text('.ttl__seasons').includes('One One') };
+    };
+    return { read: await run(false), reading: await run(true) };
+  },
+
   // Back from a person opened from a title leads to the title; from one opened anywhere else, to nothing of it.
   async waitingUnder() {
     const p = load({ routes: { '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, {

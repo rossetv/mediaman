@@ -29,8 +29,11 @@
 
   function at(number) { return loaded[number] || (loaded[number] = { gen: 0, range: null }); }
 
-  function reset() {
-    loaded = {};
+  /* *was*: what `kept` gave of a title left earlier, for a Back to it. */
+  function reset(was) {
+    loaded = was || {};
+    // What was still being read as it was left has gone unheard: it is read again.
+    Object.keys(loaded).forEach(function (n) { loaded[n].busy = loaded[n].error = false; });
     getting = {};
     fetching = {};
     looking = {};
@@ -747,5 +750,5 @@
       });
   }
 
-  MM.title.episodes = { draw: draw, reset: reset, stale: stale, show: show, stands: stands };
+  MM.title.episodes = { draw: draw, reset: reset, kept: function () { return loaded; }, stale: stale, show: show, stands: stands };
 })();

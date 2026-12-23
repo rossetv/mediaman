@@ -99,6 +99,15 @@ def test_back_from_a_title_opened_inside_another_finds_that_one_as_it_was_left()
     assert out["first"] == {"title": "Meridian", "scroll": 420, "hidden": False, "play": None}
 
 
+def test_back_from_another_show_finds_the_seasons_opened_and_their_episodes() -> None:
+    out = _run("otherShowBetween")
+    as_left = {"title": "Brightwater", "open": ["sl-1"]}
+    # The episodes are there as it comes back, so that the place in them can be found again.
+    assert out["read"]["atOnce"] == {**as_left, "shown": True}
+    # A season still being read as the show was left is read again.
+    assert out["reading"] == {"atOnce": {**as_left, "shown": False}, "then": True}
+
+
 def test_a_title_found_again_is_brought_up_to_date() -> None:
     out = _run("peopleAndBack")
     assert out["first"]["overview"] == "As it was."
