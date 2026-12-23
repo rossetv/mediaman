@@ -771,7 +771,7 @@ def test_health_names_a_new_library_folder_mediaman_cannot_write_to(conn, tmp_pa
     folder = tmp_path / "tv"
     folder.mkdir()
     store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
-    presence.choose(conn, lambda _: False)
+    presence.choose(conn, lambda _: False, [str(folder)])
 
     problems = _on(conn, _Client()).health().problems
 
@@ -1257,7 +1257,7 @@ def test_a_title_of_an_empty_library_waiting_for_a_yes_is_told_as_that_and_not_a
         (f"the root folder {folder} is not mounted",),
     )
     conn.commit()
-    presence.choose(conn, lambda _: False)
+    presence.choose(conn, lambda _: False, [str(folder)])
     engine = _on(conn, _Client())
     words = "mediaman can’t write to the films folder. Check its permissions."
     page = "settings/files/library-7"

@@ -212,7 +212,7 @@ class Item(TypedDict):
     can: list[Press]
     stuck: NotRequired[Stuck]
     why: NotRequired[str]
-    #: ``Asks`` of its library's empty folder; a viewer's has "" for the page.
+    #: ``Asks`` of its library's folder; a viewer's has "" for the page.
     asks: NotRequired[dict[str, str]]
     part: NotRequired[str]
     #: Nothing of what is paused is left to fetch: the client has only to unpack it.

@@ -555,9 +555,7 @@ def _root_folders(conn: sqlite3.Connection) -> set[str]:
     return {path for (path,) in conn.execute("SELECT path FROM engine_root_folders")}
 
 
-def mark_roots(
-    conn: sqlite3.Connection, named: Iterable[str] = (), again: Iterable[str] = ()
-) -> None:
+def mark_roots(conn: sqlite3.Connection, named: Iterable[str], again: Iterable[str] = ()) -> None:
     """Take the library folders *named* just now as right, empty or not, and the engine's look at
     all of them at once; *again* as ``presence.choose`` takes it."""
     if engine_mode() != "on":

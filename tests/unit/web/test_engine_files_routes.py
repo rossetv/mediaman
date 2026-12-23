@@ -542,18 +542,41 @@ def test_a_folder_that_takes_no_writing_is_told_so_and_tried_again(
     assert presence.away(conn) == []
 
 
-def test_a_folder_emptied_by_hand_is_used_again_when_a_library_leaves_it_and_comes_back(
+def _unplugged_with_a_film(conn, films, root):
+    """The library's disk, with a film the engine has on record, goes and leaves *films* bare."""
+    movie = store.add_movie(conn, tmdb_id=7, title="Film", now=NOW, root_folder_id=root, path="F")
+    store.add_movie_file(conn, movie, "film.mkv", NOW, size_bytes=1)
+    conn.commit()
+    (films / "F").mkdir()
+    (films / "F" / "film.mkv").write_bytes(b"x")
+    presence.note_seen(conn, run.mark_root)
+    films.rename(films.with_name("unplugged"))
+    films.mkdir()
+    return movie
+
+
+def _film_is_kept(conn, movie):
+    assert lost.let_go(conn, TitleKey("movie", 7)) is lost.Kept.AWAY
+    assert store.get_movie(conn, movie)["file_id"] is not None
+    assert not wanted.wanted_movies(conn, lambda *_: False)
+
+
+def test_the_first_save_of_a_library_leaves_an_away_folder_away_until_it_is_chosen_again(
     api, conn, tmp_path
 ):
-    films, _ = _empty_library(api, tmp_path)
-    _emptied(conn, films)
-    other = tmp_path / "other"
-    other.mkdir()
+    films = tmp_path / "films"
+    films.mkdir()
+    root = store.add_root_folder(conn, "movie", str(films), NOW)
+    movie = _unplugged_with_a_film(conn, films, root)
+    first = {"plex_library_id": "1", "kind": "movie", "root_folder_id": root}
 
-    for folder in (other, films):
-        api.post(URL, json={"libraries": [_setup("1", "movie", folder)]})
+    saved = api.post(URL, json={"libraries": [first]}).json()
 
-    assert presence.away(conn) == []
+    _film_is_kept(conn, movie)
+    assert saved["said"] == [presence.AWAY.format(folder=films)]
+    assert list(films.iterdir()) == []
+    again = api.post(URL, json={"libraries": [{"plex_library_id": "1", "root_folder_id": root}]})
+    assert not again.json()["roots"][0]["away"]
 
 
 def test_a_press_left_over_on_an_old_page_takes_no_bare_mount_point_for_the_library(
@@ -561,37 +584,31 @@ def test_a_press_left_over_on_an_old_page_takes_no_bare_mount_point_for_the_libr
 ):
     films, saved = _empty_library(api, tmp_path)
     root = saved["roots"][0]["id"]
-    movie = store.add_movie(conn, tmdb_id=7, title="Film", now=NOW, root_folder_id=root, path="F")
-    store.add_movie_file(conn, movie, "film.mkv", NOW, size_bytes=1)
-    conn.commit()
-    (films / "F").mkdir()
-    (films / "F" / "film.mkv").write_bytes(b"x")
-    presence.note_seen(conn, run.mark_root)
-    films.rename(tmp_path / "unplugged")
-    films.mkdir()
+    movie = _unplugged_with_a_film(conn, films, root)
 
     pressed = api.post(f"/api/engine/roots/{root}/connected")
 
     assert pressed.status_code == 409
     assert pressed.json()["message"] == presence.AWAY.format(folder=films)
     assert list(films.iterdir()) == []
-    # So a film of it is neither let go of nor looked for again.
-    assert lost.let_go(conn, TitleKey("movie", 7)) is lost.Kept.AWAY
-    assert store.get_movie(conn, movie)["file_id"] is not None
-    assert not wanted.wanted_movies(conn, lambda *_: False)
+    _film_is_kept(conn, movie)
 
 
-def test_a_library_that_takes_no_writing_is_marked_so_on_the_page_and_is_not_away(
-    api, conn, tmp_path
+@pytest.mark.parametrize("mode", [0o555, 0], ids=["read only", "closed"])
+def test_a_library_that_takes_no_writing_is_told_as_that_by_the_page_and_a_press(
+    api, conn, tmp_path, mode
 ):
     films, saved = _empty_library(api, tmp_path)
-    assert not saved["roots"][0]["unwritable"]
+    assert not saved["roots"][0]["unmarked"]
     (films / "Film").mkdir()
-    films.chmod(0o555)
+    films.chmod(mode)
     if run.os.access(films, run.os.W_OK):
         pytest.skip("root may write anywhere")
     try:
         [root] = api.get(URL).json()["roots"]
+        pressed = api.post(f"/api/engine/roots/{root['id']}/connected")
     finally:
         films.chmod(0o755)
-    assert (root["unwritable"], root["away"], root["asks"]) == (True, False, False)
+    assert (root["unmarked"], root["away"], root["asks"]) == (True, False, False)
+    assert pressed.status_code == 409 and "connected" not in pressed.json()["message"]
+    assert api.post(f"/api/engine/roots/{root['id']}/connected").status_code == 200
