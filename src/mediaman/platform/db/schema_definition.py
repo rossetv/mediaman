@@ -1230,6 +1230,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_show_moves_open ON show_moves(series_id)
 -- again with back = 1; or it is left, for the reason. Paths are relative to their show's folder.
 -- from_episodes holds [id, monitored] pairs and to_episodes ids; marks is what was known of it.
 -- waiting is why it alone cannot go on, as in show_moves, tried so often and again at retry_at.
+-- doubted_since is since when it waits for someone who may only be watching it.
 CREATE TABLE IF NOT EXISTS show_move_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     move_id INTEGER NOT NULL REFERENCES show_moves(id) ON DELETE CASCADE,
@@ -1246,6 +1247,7 @@ CREATE TABLE IF NOT EXISTS show_move_files (
     waiting TEXT,
     tries INTEGER NOT NULL DEFAULT 0,
     retry_at TEXT,
+    doubted_since TEXT,
     UNIQUE (move_id, file_id)
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_connections_user ON mcp_connections(user_id);

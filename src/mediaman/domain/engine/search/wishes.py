@@ -37,7 +37,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Candidate, Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
+from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
@@ -571,6 +571,9 @@ def _is_taken(
     if not offered or (may_fetch is not None and not may_fetch(unit, offered)):
         return False
     held = json.loads(row["parsed"] or "{}").get("episode_ids") or [title_id]
+    if _is_left_alone(conn, kind, held):
+        # Only the very release a person picked may take the place of such a file.
+        return chosen and bool(json.loads(row["parsed"])["picked"])
     if chosen:
         return True
     theirs = (
@@ -591,6 +594,24 @@ def _is_taken(
     return pressed or not allowance.held_back(
         conn, unit, tuple(held), row["size"], now, only_way=True
     )
+
+
+def _is_left_alone(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> bool:
+    """Whether a file of any of the film or episodes *slots* may be another title's, for a person
+    to say, or is one a person keeps."""
+    marks = ", ".join("?" for _ in slots)
+    titles, files, not_there = (
+        ("engine_movies", "engine_movie_files", FILMS_NOT_THERE_SQL)
+        if kind == "movie"
+        else ("engine_episodes", "engine_episode_files", NOT_THERE_SQL)
+    )
+    row = conn.execute(
+        # rationale: only names of tables and "?" placeholders are interpolated
+        f"SELECT 1 FROM {titles} t JOIN {files} f ON f.id = t.file_id WHERE t.id IN ({marks})"  # nosec B608
+        f" AND f.other_show_state IS NOT NULL AND f.id NOT IN ({not_there}) LIMIT 1",
+        (*slots,),
+    ).fetchone()
+    return row is not None
 
 
 def _own_files(conn: sqlite3.Connection, episodes: Collection[int]) -> bool:

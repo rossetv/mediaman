@@ -21,6 +21,8 @@ PLANNED, CLAIMED, RECORDED, MOVED, LEFT = "planned", "moving", "recorded", "move
 STOP, GO_ON, MOVE_BACK, GET_MISSING, CLOSE = "stop", "go_on", "move_back", "get_missing", "close"
 
 
+#: Why a file waits: someone may be watching it. Not told as stuck, for it only takes its time.
+WATCHED = "watched"
 #: Of a moved file: what lay beside it could not be moved, and stays.
 BESIDE = "beside"
 
@@ -206,9 +208,9 @@ def read(conn: sqlite3.Connection, row: sqlite3.Row) -> Move:
     left = [(at(f), f["reason"]) for f in files if f["step"] == LEFT]
     going = [f for f in files if f["step"] not in (LEFT, MOVED)]
     said = [(at(f), json.loads(f["waiting"])) for f in going if f["waiting"]]
-    stuck = [(places, str(why), str(text)) for places, (why, text) in said]
+    stuck = [(places, str(why), str(text)) for places, (why, text) in said if why != WATCHED]
     waiting = json.loads(row["waiting"]) if row["waiting"] else None
-    if waiting is None and stuck and len(stuck) == len(going):
+    if waiting is None and said and len(said) == len(going):
         waiting = said[0][1]
     moved = [f for f in files if f["step"] == MOVED]
     shown = moved and not row["back"] and row["state"] != RUNNING

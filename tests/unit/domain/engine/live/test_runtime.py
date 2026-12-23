@@ -28,7 +28,7 @@ from mediaman.domain.engine.clients.base import (
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.importing import workers
+from mediaman.domain.engine.importing import watching, workers
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.library import mixed, moves, namesakes, presence, store
@@ -1022,6 +1022,7 @@ def test_an_on_engine_goes_on_with_a_move_between_two_shows(conn, monkeypatch, t
     stopped(world)
     nobody = PlayingNow(frozenset(), frozenset(), readable=True)
     monkeypatch.setattr(runtime, "playing_now", lambda _conn, _sessions: nobody)
+    monkeypatch.setattr(watching, "COMING_BACK", timedelta(0))
     root = store.add_root_folder(conn, "tv", str(tmp_path / "shows"), ISO)
     episodes = []
     for tmdb_id, year in ((71, 2005), (72, 2024)):

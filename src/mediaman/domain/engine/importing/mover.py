@@ -19,13 +19,11 @@ import posixpath
 import sqlite3
 import stat
 import threading
-import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from mediaman.domain.engine.api import EngineError
 from mediaman.domain.engine.decide.profiles import file_quality
@@ -48,6 +46,7 @@ from mediaman.domain.engine.importing.transfer import (
     sync_placed,
     transfer,
 )
+from mediaman.domain.engine.importing.watching import Old, Playing, Watching
 from mediaman.domain.engine.library import mixed, moves, namesakes, store
 from mediaman.domain.engine.library.moves import CLAIMED, DONE, LEFT, MOVED, PLANNED, RECORDED
 from mediaman.domain.engine.release.parsed import parse_release
@@ -58,9 +57,6 @@ from mediaman.domain.library.scanner._sync_library import mark_replaced
 from mediaman.platform.storage import unavailable_folder
 from mediaman.shared.time import now_iso
 
-if TYPE_CHECKING:
-    from mediaman.domain.eviction.playing import PlayingNow
-
 logger = logging.getLogger(__name__)
 
 #: How long a move that cannot go on is left alone, and a file that alone cannot: twice as long
@@ -69,8 +65,6 @@ _WAIT = timedelta(minutes=1)
 _LONGEST_WAIT = timedelta(hours=1)
 #: How often what lies beside a file is tried before it is left where it was.
 _TRIES_BESIDE = 4
-#: How long an answer of who is watching holds: a rename takes no time.
-_PLAYING_S = 5.0
 
 GONE = "gone"
 #: Another file is at its place than the one whose length was read.
@@ -153,7 +147,7 @@ class Mover:
         connect: Callable[[], sqlite3.Connection],
         *,
         add_show: Callable[[sqlite3.Connection, int, int], object],
-        playing: Callable[[sqlite3.Connection], PlayingNow],
+        playing: Playing,
         request_scan: Callable[[str], object],
         clock: Callable[[], str] = now_iso,
         move: Callable[..., Outcome] = transfer,
@@ -163,13 +157,12 @@ class Mover:
         nothing of it wanted."""
         self._connect = connect
         self._add_show = add_show
-        self._playing = playing
+        self._watching = Watching(playing, clock, since=_doubted_since, note=_doubt_since)
         self._request_scan = request_scan
         self._clock = clock
         self._transfer = move
         self._should_stop = should_stop
         self._one_at_a_time = threading.Lock()
-        self._watched: tuple[float, list[str]] | None = None
 
     def due(self) -> bool:
         """Whether a move can be gone on with now."""
@@ -274,14 +267,17 @@ class Mover:
             fault = _fault("something went wrong")
             why = [fault.reason, fault.text]
         pause = min(_WAIT * 2 ** min(file["tries"], 10), _LONGEST_WAIT)
+        if why[0] == moves.WATCHED:
+            pause = _WAIT  # they may stop any moment
         retry = datetime.fromisoformat(self._clock()) + pause
         with own_transaction(conn):
             conn.execute(
-                "UPDATE show_move_files SET waiting = ?, tries = tries + 1, retry_at = ?"
+                "UPDATE show_move_files SET waiting = ?, tries = tries + ?, retry_at = ?"
                 # Unless it came to an end, or a person turned it back, meanwhile.
                 " WHERE id = ? AND step IN (?, ?, ?) AND back = ?",
                 (
                     json.dumps(why),
+                    int(why[0] != moves.WATCHED),
                     retry.isoformat(),
                     file["id"],
                     PLANNED,
@@ -378,7 +374,7 @@ class Mover:
         try:
             way = self._way(conn, move, file)
             self._mounts(conn, way)
-            self._nobody_watches(conn, way)
+            self._nobody_watches(conn, way, file)
             size = self._ready_to_go(conn, way, file)
             _may_leave(way)
             with own_transaction(conn):
@@ -442,26 +438,32 @@ class Mover:
                     whole=True,
                 )
 
-    def _nobody_watches(self, conn: sqlite3.Connection, way: _Way) -> None:
-        """Raises ``_Wait`` while something of either show is played."""
-        now = time.monotonic()
-        if self._watched is None or now - self._watched[0] > _PLAYING_S:
-            playing = self._playing(conn)
-            files = _files_playing(conn, playing) if playing.readable else None
-            if files is None:
-                raise _Wait(
-                    "plex",
-                    "Plex can’t say who is watching, so nothing is moved now. mediaman asks again.",
-                    whole=True,
-                )
-            self._watched = now, files
-        for side in (way.here, way.there):
-            if any(f"{path}/".startswith(f"{side.folder}/") for path in self._watched[1]):
-                raise _Wait(
-                    "watched",
-                    f"Someone is watching {side.label}. The move goes on once they stop.",
-                    whole=True,
-                )
+    def _nobody_watches(self, conn: sqlite3.Connection, way: _Way, file: sqlite3.Row) -> None:
+        """Raises ``_Wait`` while someone may be watching the file, by the rule of an import that is
+        to replace it."""
+        show = namesakes.load_show(conn, way.here.id)
+        held = json.loads(file["to_episodes"])
+        if not way.back:
+            held = [i for i, _ in json.loads(file["from_episodes"])]
+        episodes = [e for i in held if (e := store.get_episode(conn, i)) is not None]
+        old = Old(
+            title=way.here.series,
+            names=() if show is None else (show.title, *show.names),
+            places=[(e["season_number"], e["episode_number"]) for e in episodes],
+            paths=[way.at],
+        )
+        watched = self._watching.is_watched(conn, file["id"], old, at_last=True)
+        if watched is None:
+            raise _Wait(
+                "plex",
+                "Plex can’t say who is watching, so nothing is moved now. mediaman asks again.",
+                whole=True,
+            )
+        if watched:
+            raise _Wait(
+                moves.WATCHED,
+                f"Someone may be watching {way.here.label}. The move goes on once they stop.",
+            )
 
     @staticmethod
     def _ready_to_go(conn: sqlite3.Connection, way: _Way, file: sqlite3.Row) -> int:
@@ -544,7 +546,7 @@ class Mover:
         self._mounts(conn, way)
         if file["step"] == CLAIMED and not self._place(conn, way, file):
             return
-        bare = self._bring_along(conn, way, patient=file["tries"] < _TRIES_BESIDE)
+        bare = self._bring_along(conn, way, file, patient=file["tries"] < _TRIES_BESIDE)
         self._announce(conn, way)
         with own_transaction(conn):
             conn.execute(
@@ -572,9 +574,11 @@ class Mover:
             if not (outcome.failure is Failure.SOURCE_VANISHED and arrived):
                 self._stays(conn, way, file, outcome)
                 return False
+        # Not in the write transaction, which a disk that hangs would keep from everyone.
+        stamp = namesakes.stamp_of(way.to)
         try:
             with own_transaction(conn):
-                self._record(conn, way, file)
+                self._record(conn, way, file, stamp)
         except _Leave as stays:
             # Another file came in for the episode meanwhile.
             _put_back(way)
@@ -607,7 +611,7 @@ class Mover:
         raise _fault(str(outcome.failure).replace("_", " "))
 
     @staticmethod
-    def _record(conn: sqlite3.Connection, way: _Way, file: sqlite3.Row) -> None:
+    def _record(conn: sqlite3.Connection, way: _Way, file: sqlite3.Row, stamp: str | None) -> None:
         file_id = file["file_id"]
         if way.back:
             episodes = [(i, wanted) for i, wanted in json.loads(file["from_episodes"])]
@@ -624,7 +628,7 @@ class Mover:
                 way.there.id,
                 way.target,
                 file["size_bytes"],
-                namesakes.stamp_of(way.to),
+                stamp,
                 *marks,
                 file_id,
             ),
@@ -639,7 +643,9 @@ class Mover:
             conn.execute(_EVICTED_NO_MORE, (episode,))
         conn.execute("UPDATE show_move_files SET step = ? WHERE id = ?", (RECORDED, file["id"]))
 
-    def _bring_along(self, conn: sqlite3.Connection, way: _Way, *, patient: bool) -> bool:
+    def _bring_along(
+        self, conn: sqlite3.Connection, way: _Way, file: sqlite3.Row, *, patient: bool
+    ) -> bool:
         """Move after the file what lies beside it, and delete what a copy left at the old place.
         Whether something beside it stays, as it could not be moved: not while it is *patient*,
         which raises ``_Wait`` to try again."""
@@ -667,8 +673,7 @@ class Mover:
                 stays = str(outcome.failure).replace("_", " ")
         if os.path.lexists(way.at):
             # A copy takes minutes, in which someone may have begun to watch the first one.
-            self._watched = None
-            self._nobody_watches(conn, way)
+            self._nobody_watches(conn, way, file)
             _drop_copied(conn, way.at, way.to)
         self._mounts(conn, way)  # a first copy that cannot be seen now is still there
         if stays and patient:
@@ -746,18 +751,14 @@ def _dropped(conn: sqlite3.Connection, side: _Side, path: str) -> bool:
     )
 
 
-def _files_playing(conn: sqlite3.Connection, playing: PlayingNow) -> list[str]:
-    """The files and folders of the films and of the whole shows that something plays now."""
-    ids, shows = tuple(playing.media_ids), tuple(playing.show_keys)
-    found = []
-    for row in conn.execute(
-        "SELECT file_path, tracked_files FROM media_items"
-        f" WHERE id IN ({', '.join('?' for _ in ids)})"
-        f" OR show_rating_key IN ({', '.join('?' for _ in shows)})",
-        (*ids, *shows),
-    ):
-        found += [row["file_path"], *(f["path"] for f in json.loads(row["tracked_files"] or "[]"))]
-    return found
+def _doubted_since(conn: sqlite3.Connection, row_id: int) -> str | None:
+    since: str | None = _file(conn, row_id)["doubted_since"]
+    return since
+
+
+def _doubt_since(conn: sqlite3.Connection, row_id: int, since: str | None) -> None:
+    with own_transaction(conn):
+        conn.execute("UPDATE show_move_files SET doubted_since = ? WHERE id = ?", (since, row_id))
 
 
 def _free(conn: sqlite3.Connection, episodes: Collection[int]) -> None:

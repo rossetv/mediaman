@@ -17,6 +17,7 @@ from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.web.routes.settings import engine_media, router
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -427,10 +428,14 @@ def test_the_files_of_the_other_show_are_moved_there_and_the_missing_ones_fetche
     closed = api.post(f"/api/engine/show-moves/{move['id']}", json={"press": "close"})
     assert (closed.status_code, closed.json()["error"]) == (409, "not_now")
 
-    nobody = SimpleNamespace(readable=True, media_ids=frozenset(), show_keys=frozenset())
-    Mover(
-        lambda: conn, add_show=MagicMock(), playing=lambda _c: nobody, request_scan=MagicMock()
-    ).run()
+    nobody = PlayingNow(frozenset(), frozenset(), readable=True)
+    now = [datetime(2026, 1, 1, 12, tzinfo=UTC)]
+    mover = Mover(
+        lambda: conn, add_show=MagicMock(), playing=lambda _c: nobody, request_scan=MagicMock(),
+        clock=lambda: now[0].isoformat(),
+    )  # fmt: skip
+    now[0] += timedelta(minutes=6)
+    mover.run()
     move = _moving(api)
     assert (move["state"], move["moved"], move["left_files"]) == ("moved", 3, [])
     assert move["lacks"] == {
@@ -501,7 +506,7 @@ def test_files_that_are_stuck_and_what_was_left_beside_one_are_said_and_the_miss
     for n in (1, 2):
         (two_shows / f"{n}.en.srt").write_text("words")
     assert _say(api, "move").status_code == 200
-    nobody = SimpleNamespace(readable=True, media_ids=frozenset(), show_keys=frozenset())
+    nobody = PlayingNow(frozenset(), frozenset(), readable=True)
     now = [datetime(2026, 1, 1, 12, tzinfo=UTC)]
 
     def no_subtitles(src, dest, **kw):
@@ -513,6 +518,7 @@ def test_files_that_are_stuck_and_what_was_left_beside_one_are_said_and_the_miss
         lambda: conn, add_show=MagicMock(), playing=lambda _c: nobody, request_scan=MagicMock(),
         clock=lambda: now[0].isoformat(), move=no_subtitles,
     )  # fmt: skip
+    now[0] += timedelta(minutes=6)
     mover.run()
     move = _moving(api)
     assert (move["state"], move["moved"], move["to_go"]) == ("moving", 1, 2)
