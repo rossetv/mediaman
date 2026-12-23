@@ -991,6 +991,21 @@ def test_what_is_known_tells_of_what_nzbget_last_answered(api, working, net):
     assert "nzbget_never" in asked and "nzbget_never" in known
 
 
+def test_what_nzbget_last_said_is_still_known_after_a_restart(api, working, net, conn):
+    net.config["RenameAfterUnpack"] = "yes"
+    assert "nzbget_renames" in _codes(_read(api))
+    net.asked.clear()
+
+    known = _codes(_known(api))
+
+    assert net.asked == []
+    assert "nzbget_renames" in known
+    # It is told from the database alone, which is all that a restart leaves.
+    with conn:
+        conn.execute("DELETE FROM engine_meta WHERE key LIKE 'client_answer:%'")
+    assert "nzbget_renames" not in _codes(_known(api))
+
+
 def test_an_answer_to_another_login_is_not_told_as_known(api, working, net, conn, secret_key):
     net.broken = requests.ConnectionError("refused")
     _read(api)

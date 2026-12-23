@@ -447,7 +447,10 @@
       page().refresh();
       kit().redraw();
     }, function (err) {
-      if (done()) kit().fail(n, core().viewerRefusal(err) || MM.api.messageOf(err, 'Couldn’t get it again. Try again.'));
+      if (!done()) return;
+      // What it was pressed on may be stopped or gone since.
+      page().refresh();
+      kit().fail(n, core().viewerRefusal(err) || MM.api.messageOf(err, 'Couldn’t get it again. Try again.'));
     });
   }
 

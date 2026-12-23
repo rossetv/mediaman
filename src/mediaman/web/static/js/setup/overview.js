@@ -186,8 +186,16 @@
 
     function draw() {
       var s = ctx.state, lost = !!ctx.lost, downloading = ctx.downloading;
-      /* Past asking: nothing says it is being checked. */
-      if (lost && downloading) downloading = Object.assign({}, downloading, { checking: false });
+      /* Past asking: nothing says it is being checked, and what NZBGet was only last heard to fail
+         at is not claimed. */
+      if (lost && downloading && downloading.checking) {
+        /* One switched off or not connected was never to be asked. */
+        var unasked = !downloading.nzbget || downloading.nzbget.enabled === false;
+        downloading = Object.assign({}, downloading, {
+          checking: false,
+          problems: (downloading.problems || []).filter(function (p) { return unasked || p.about !== 'nzbget'; }),
+        });
+      }
       var parts = setup.partsOf(s, downloading, ctx.job,
         { libraries: ctx.libraries || (lost ? {} : null), tmdb: ctx.tmdb, busy: ctx.busy });
       var said = lost ? ['warn lost', UNCHECKED] : answer(parts, s);
@@ -202,9 +210,9 @@
       var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
       ORDER.forEach(function (name) {
         var where = place(name, parts, s);
-        /* A fault learned now is said where the row stands: a card coming in above would push what
-           is being read. */
-        if (where === 'left' && stood[name] && stood[name] !== 'left' && name !== open) where = stood[name];
+        /* A fault learned or passed now is said where the row stands: a card coming in above, or
+           going, would move what is being read. */
+        if (where && stood[name] && name !== open && (where === 'left' || stood[name] === 'left')) where = stood[name];
         if (where) stood[name] = where;
         if (!where) {
           if (rows[name]) {
@@ -224,7 +232,7 @@
         var own = OWN[name] && OWN[name](s);
         var p = own ? { title: own[0], line: own[1], state: where === 'on' ? 'ok' : '' } : parts[name];
         /* With nothing checked, nothing is ticked. */
-        row.set({ title: p.title, line: p.line, state: lost && p.state === 'ok' ? '' : p.state, bad: p.state === 'bad',
+        row.set({ title: p.title, line: p.line, state: lost && p.state === 'ok' ? 'wait' : p.state, bad: p.state === 'bad',
           act: where === 'on' || p.state ? null : ACT[name] });
         lists[where].push(row.el);
       });
@@ -250,6 +258,8 @@
 
     /* *away*: the person has been somewhere else, as in NZBGet's own settings. */
     function read(away) {
+      /* Back from mending it elsewhere: a row may leave the things left to do. */
+      if (away) Object.keys(stood).forEach(function (name) { if (stood[name] === 'left') delete stood[name]; });
       (away ? ctx.back() : ctx.reload()).catch(function () {
         if (ctx.state) return;
         ui.text(box.querySelector('[data-answer]'), UNCHECKED);

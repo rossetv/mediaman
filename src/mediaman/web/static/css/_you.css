@@ -227,6 +227,9 @@
 /* While a group's fragment is on its way. */
 .you__wait { display: none; flex-direction: column; gap: 12px; padding: 12px 20px; }
 .you.is-loading .you__wait { display: flex; }
+/* Where a group did not come. */
+.you__lost { display: none; flex-direction: column; align-items: center; gap: 14px; padding: 48px 20px; text-align: center; color: var(--t2); }
+.you.is-lost .you__lost { display: flex; }
 .you__wait > .skel { height: 52px; border-radius: 14px; }
 /* Profile's is drawn as its hub: the picture and two lines, two tiles, a group of rows. */
 .you[data-wait="profile"] .you__wait { gap: 20px; padding-top: 12px; }

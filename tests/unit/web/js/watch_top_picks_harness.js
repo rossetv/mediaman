@@ -163,6 +163,26 @@ const scenarios = {
     return out;
   },
 
+  // Get pressed by the keyboard closes the preview: the focus goes back to its card, which stays shut.
+  async getByKey() {
+    const p = open();
+    p.width(1000);
+    const link = p.scroller.querySelectorAll('.watch-card__link')[0];
+    focusKey(p, link);
+    run(p);
+    await settle();
+    key(p, 'ArrowDown');
+    const pressed = label(p.doc.activeElement);
+    // A browser tells of each focus as it comes.
+    link.focus = function () { Node.prototype.focus.call(this); fire(p.doc, this, 'focusin'); };
+    click(p.doc, p.doc.activeElement);
+    run(p);
+    const at = p.doc.activeElement === link;
+    run(p);
+    await settle();
+    return { pressed, at, open: isOpen(p) };
+  },
+
   // On a touch screen nothing grows: a tap is the card's own, which opens the title.
   async touch() {
     const p = open({ touch: true });

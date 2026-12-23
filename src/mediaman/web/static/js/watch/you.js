@@ -85,6 +85,7 @@
   var ready = {}; // the groups that are in
   var ahead = {}; // each group's fragment fetched ahead, by group: {h, got: Promise of its text}
   var fetched = {}; // each style and script asked for, by its address
+  var inserted = {}; // each group's markup once in the page, ready or not
   var guards = {};
   var cameFrom = {}; // the path each entry the pane pushed was stepped to from, by the entry's id
   var asking = null; // the question on show
@@ -277,17 +278,38 @@
     document.head.appendChild(link);
   }
 
+  /* What does not come is asked for once more: one dropped answer is no reason to stop. A refusal
+     is an answer. */
+  function twice(ask) {
+    return ask().catch(function (err) {
+      if (err && err.refused) throw err;
+      return ask();
+    });
+  }
+
+  function add(src) {
+    return new Promise(function (resolve, reject) {
+      var el = document.createElement('script');
+      el.src = src;
+      el.async = false;
+      el.onload = function () { resolve(); };
+      el.onerror = function () {
+        el.remove();
+        // What was fetched ahead and did not come is not to be taken as the answer again.
+        Array.prototype.forEach.call(document.querySelectorAll('link[rel="preload"]'), function (link) {
+          if (link.getAttribute('href') === src) link.remove();
+        });
+        reject(new Error(src));
+      };
+      document.head.appendChild(el);
+    });
+  }
+
   function script(src) {
     if (!ours(src)) return Promise.reject(new Error(src));
     if (!fetched[src]) {
-      fetched[src] = had('script', 'src', src) ? Promise.resolve() : new Promise(function (resolve, reject) {
-        var el = document.createElement('script');
-        el.src = src;
-        el.async = false;
-        el.onload = function () { resolve(); };
-        el.onerror = function () { delete fetched[src]; el.remove(); reject(new Error(src)); };
-        document.head.appendChild(el);
-      });
+      fetched[src] = had('script', 'src', src) ? Promise.resolve()
+        : twice(function () { return add(src); }).catch(function (err) { delete fetched[src]; throw err; });
     }
     return fetched[src];
   }
@@ -336,24 +358,32 @@
     ? function (fn) { window.requestIdleCallback(fn, { timeout: IDLE_MS * 2 }); }
     : function (fn) { setTimeout(fn, IDLE_MS); };
 
+  /* The group's markup is in the page: its styles, then its scripts in their order. */
+  function run(g, node) {
+    var scripts = words(node.getAttribute('data-scripts'));
+    scripts.forEach(preload);
+    return Promise.all(words(node.getAttribute('data-styles')).map(style)).then(function () {
+      return scripts.reduce(function (chain, src) {
+        return chain.then(function () { return script(src); });
+      }, Promise.resolve());
+    }).then(function () {
+      ready[g] = true;
+      return true;
+    });
+  }
+
   function fetchGroup(g) {
+    // Put in already, where one of its scripts did not come: those that did took hold of it.
+    if (inserted[g]) return run(g, inserted[g]);
     var h = hNow(g);
     var pre = ahead[g];
     delete ahead[g];
-    var text = pre && pre.h === h ? pre.got.catch(function () { return fetchText(g, h); }) : fetchText(g, h);
+    var ask = function () { return twice(function () { return fetchText(g, h); }); };
+    var text = pre && pre.h === h ? pre.got.catch(ask) : ask();
     return text.then(function (html) {
       if (html === null) return false;
-      var node = window.MM.you.insert(html);
-      var scripts = words(node.getAttribute('data-scripts'));
-      scripts.forEach(preload);
-      return Promise.all(words(node.getAttribute('data-styles')).map(style)).then(function () {
-        return scripts.reduce(function (chain, src) {
-          return chain.then(function () { return script(src); });
-        }, Promise.resolve());
-      }).then(function () {
-        ready[g] = true;
-        return true;
-      });
+      inserted[g] = window.MM.you.insert(html);
+      return run(g, inserted[g]);
     });
   }
 
@@ -372,27 +402,42 @@
     });
   }
 
+  /* Resolves true once the group is ready, false where there is nothing to show, and null where it
+     did not come. */
   function load(g) {
     if (!loads[g]) {
       loads[g] = fetchGroup(g).catch(function (err) {
         delete loads[g];
+        if (!err || !err.refused) return null;
         window.UIFeedback.error(FAILED);
-        fail(g, !!err.refused);
+        refused(g);
         return false;
       });
     }
     return loads[g];
   }
 
-  /* What did not load is not left on show: Profile is, else nothing, as for Settings refused. */
-  function fail(g, refused) {
+  /* What the server refused is not left on show: Profile is, else nothing, as for Settings. */
+  function refused(g) {
     if (!openNow || group(path) !== g) return;
-    if (g !== 'profile' && !(g === 'settings' && refused)) {
+    if (g !== 'profile' && g !== 'settings') {
       address.replace('you', addressOf('profile'));
       show('profile', 'replace');
     } else {
       address.close('you');
     }
+  }
+
+  /* What did not come is said where it would stand, the address kept, with a way to ask again. */
+  function lost() {
+    if (!views.querySelector('.you__lost')) {
+      views.appendChild(window.MM.dom.el('div', 'you__lost', [
+        window.MM.dom.el('p', null, 'That did not load.'),
+        window.MM.dom.el('button', 'btn btn--primary', 'Try again', { type: 'button', 'data-you-retry': '' })
+      ], { role: 'alert' }));
+    }
+    root.classList.remove('is-loading');
+    root.classList.add('is-lost');
   }
 
   /* ── On show ── */
@@ -659,6 +704,7 @@
     if (was && group(was) !== group(p)) tell('mm:you-hidden', group(was), was);
     path = p;
     var mine = ++turn;
+    root.classList.remove('is-lost');
     if (ready[group(p)]) { place(was, p, how); return; }
     var dir = dirOf(was, p, how);
     var on = views.querySelector('.you-view.is-on');
@@ -679,8 +725,10 @@
     if (on) setTimeout(wait, WAIT_MS); else wait();
     load(group(p)).then(function (ok) {
       if (path !== p || mine !== turn) return;
+      // The view that went is gone for good before it is said.
+      if (ok === null) wait();
       settled = true;
-      if (ok) place(was, p, how); else endWait();
+      if (ok === null) lost(); else if (ok) place(was, p, how); else endWait();
     });
   }
 
@@ -690,7 +738,7 @@
     endSizing();
     var was = path;
     path = null;
-    root.classList.remove('is-open', 'is-loading');
+    root.classList.remove('is-open', 'is-loading', 'is-lost');
     document.documentElement.classList.remove('has-you', 'has-you-form');
     navSheet();
     window.MM.inertPage.release(root);
@@ -806,6 +854,12 @@
     // A drag that began in the panel and ended on the veil closes nothing.
     if (t === veil && dragged) return;
     if (t.closest('[data-you-close]')) { close(); return; }
+    if (t.closest('[data-you-retry]')) {
+      // The button goes with the press.
+      title.focus({ preventScroll: true });
+      show(path, 'replace');
+      return;
+    }
     if (t.closest('[data-you-back]')) { up(); return; }
     var step = t.closest('[data-you-go]');
     if (step) {
