@@ -40,6 +40,7 @@ from mediaman.domain.engine.decide.whose import (
     Says,
     Show,
     fits,
+    known_title,
     length_would_tell,
     names_another,
     same_words,
@@ -583,7 +584,23 @@ def _unfit(candidate: Candidate, ctx: TitleContext, *, every: bool) -> list[Refu
             whys = list(islice(names.unfits_after(parsed, title), None if every else 1))
             if whys:
                 break
+    if not whys and _extra_of_its_episode(candidate, ctx):
+        whys = [names.EXTRAS]
     return [Refusal(_PROFILE, why, _UNFIT[why]) for why in whys]
+
+
+def _extra_of_its_episode(candidate: Candidate, ctx: TitleContext) -> bool:
+    """A trailer or featurette under an episode's number, told only where the episode's title is
+    known: else the words may be the title."""
+    series = candidate.parsed.series
+    if series is None or series.is_full_season:
+        return False
+    titles = [e.title or "" for e in ctx.episodes if e.id in candidate.episode_ids]
+    return (
+        bool(titles)
+        and all(map(known_title, titles))
+        and names.names_an_extra(series, " ".join(titles))
+    )
 
 
 def _sample(candidate: Candidate) -> list[Refusal]:

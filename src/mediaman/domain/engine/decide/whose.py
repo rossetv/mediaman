@@ -357,6 +357,42 @@ def places_in(
     return places
 
 
+def known_title(title: str | None) -> bool:
+    """Whether a guide's *title* is one, and not what stands for it until it has one."""
+    return not _is_stand_in(title)
+
+
+def titled(text: str, titles: Sequence[str | None]) -> int | None:
+    """Which of *titles* the words *text*, after an episode's numbers, give; None where none or
+    several do."""
+    found = _by_title(_words(text), [_title_keys(t) for t in titles])
+    return next(iter(found.who)) if len(found.who) == 1 else None
+
+
+def named_by_title(
+    name: str, shows: Iterable[str], titles: Sequence[str | None]
+) -> tuple[str, int] | None:
+    """For a *name* with no number: the show's name as it has it, and which of *titles* it gives
+    after that, with nothing between but years or words for a special. A title of one word is
+    too little to go by."""
+    words = _words(name)
+    keys = [
+        _title_keys(t) if known_title(t) and len(_words(t or "")) > 1 else set() for t in titles
+    ]
+    for show in shows:
+        lead = [f for _, f in _words(show)]
+        if not lead or [f for _, f in words[: len(lead)]] != lead:
+            continue
+        for start in range(len(lead), len(words)):
+            between = [f for _, f in words[len(lead) : start]]
+            if "special" not in between and not all(map(_YEAR.fullmatch, between)):
+                continue
+            ends = [_titled(words, start, k) for k in keys]
+            if (end := max(ends, default=0)) and ends.count(end) == 1:
+                return " ".join(raw for raw, _ in words[: len(lead)]), ends.index(end)
+    return None
+
+
 def places_titled(parsed: ParsedSeries, show: Show, *, loose: bool = False) -> frozenset[Place]:
     """The episodes of *show* that have the title the name gives, or *loose* a long one with other
     words after it; none for a title many shows give one."""

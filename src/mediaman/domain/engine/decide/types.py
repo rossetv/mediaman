@@ -47,6 +47,8 @@ class Episode:
     aired: bool = True
     #: The day it aired, or both it may have, where the show's releases are named by it.
     asked_days: tuple[date, ...] = ()
+    #: What the guide calls it; None where not loaded.
+    title: str | None = None
 
 
 @dataclass(frozen=True)

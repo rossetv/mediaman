@@ -2089,3 +2089,15 @@ def test_the_old_file_goes_only_once_the_new_one_and_its_folder_are_on_the_disk(
         monkeypatch.setattr(os, "fsync", real)
         _importer(conn, delete=delete).resume(gid)
         assert len(at_delete) == 1 and not Path(aside_path(str(old))).exists()
+
+
+def test_a_special_numbered_as_another_source_numbers_it_is_filed_by_its_title(conn, lib, show):
+    _, job = lib
+    series, _eps = show
+    store.add_episode(conn, series, 0, 1, title="Behind the Door")
+    supper = store.add_episode(conn, series, 0, 3, title="The Frost Supper")
+    release = "Example.Show.S00E01.The.Frost.Supper.1080p.WEB-DL.x264-GRP"
+    _video(job / f"{release}.mkv")
+    _grab(conn, [supper], release=release)
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _current(conn, supper) is not None
