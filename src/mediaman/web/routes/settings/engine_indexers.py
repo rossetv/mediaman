@@ -34,6 +34,8 @@ from mediaman.web.routes.settings.engine_common import (
     Url,
     indexers_changed,
     keyed_ids,
+    not_working,
+    place,
     reauth_refusal,
     require_engine,
     throttled,
@@ -172,10 +174,9 @@ def _one(conn: sqlite3.Connection, secret_key: str, indexer_id: int) -> dict[str
     return _shape(row, keyed, status, indexer_expiry.local_today(conn))
 
 
-def _place(base_url: str, api_path: str) -> tuple[str, str, str, str]:
+def _place(base_url: str, api_path: str) -> tuple[tuple[str, str, str], str]:
     """What makes two addresses the same indexer."""
-    url = urlsplit(base_url)
-    return url.scheme, url.netloc.lower(), url.path.rstrip("/"), api_path.rstrip("/")
+    return place(base_url), api_path.rstrip("/")
 
 
 def _saved_key(conn: sqlite3.Connection, secret_key: str, indexer_id: int) -> str | None:
@@ -206,11 +207,6 @@ def _ask(row: dict[str, Any], key: str) -> IndexerOutcome | None:
     return outcomes[0] if outcomes else None
 
 
-def _not_working(field: str, said: str, new: bool) -> JSONResponse:
-    message = f"{said}, so nothing was {'saved' if new else 'changed'}."
-    return respond_err("not_working", status=422, field=field, message=message)
-
-
 def _refusal(outcome: IndexerOutcome | None, base_url: str, new: bool) -> JSONResponse | None:
     """Why what was checked is not to be saved; None for one that works, or would but for a
     limit."""
@@ -229,16 +225,16 @@ def _refusal(outcome: IndexerOutcome | None, base_url: str, new: bool) -> JSONRe
         case "limited":
             return None
         case "key":
-            return _not_working("key", f"{site} refuses your key", new)
+            return not_working("key", f"{site} refuses your key", new)
         case "name":
-            return _not_working("address", f"There is no site called {site}", new)
+            return not_working("address", f"There is no site called {site}", new)
         case "refused":
-            return _not_working("address", f"mediaman may not connect to {site}", new)
+            return not_working("address", f"mediaman may not connect to {site}", new)
         case "path":
-            return _not_working("path", f"{site} has nothing at that path", new)
+            return not_working("path", f"{site} has nothing at that path", new)
         case "silent":
-            return _not_working("address", f"{site} isn’t answering right now", new)
-    return _not_working("address", f"{site} can’t be used: {plain_failure(reason)}", new)
+            return not_working("address", f"{site} isn’t answering right now", new)
+    return not_working("address", f"{site} can’t be used: {plain_failure(reason)}", new)
 
 
 def _save(
@@ -273,7 +269,7 @@ def _save(
             row["inside_address"] = None
         key = api_key or saved
         if key is None:
-            return _not_working("key", "The saved key cannot be read; type it again", new)
+            return not_working("key", "The saved key cannot be read; type it again", new)
         outcome = _ask(row, key)
         if (refused := _refusal(outcome, row["base_url"], new)) is not None:
             return refused
@@ -327,9 +323,9 @@ def add_indexer(
         return _bad(f"{null} cannot be empty")
     api_key = fields.pop("api_key")
     with _adding:
-        place = _place(body.base_url, body.api_path or "/api")
+        wanted = _place(body.base_url, body.api_path or "/api")
         rows = config_store.list_indexers(conn, request.app.state.config.secret_key)
-        there = next((r for r in rows if _place(r["base_url"], r["api_path"]) == place), None)
+        there = next((r for r in rows if _place(r["base_url"], r["api_path"]) == wanted), None)
         if there is not None:
             del fields["name"]
             fields.setdefault("enabled", True)

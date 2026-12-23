@@ -12,7 +12,6 @@ import logging
 import sqlite3
 import threading
 from typing import Annotated, Any, Literal
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -30,6 +29,8 @@ from mediaman.web.routes.settings.engine_common import (
     Secret,
     Url,
     keyed_ids,
+    not_working,
+    place,
     reauth_refusal,
     require_engine,
     throttled,
@@ -128,12 +129,6 @@ def list_clients(request: Request, admin: str = Depends(get_current_admin)) -> J
     return respond_ok({"clients": [_shape(r, keyed) for r in rows]})
 
 
-def _place(url: str) -> tuple[str, str, str]:
-    """What makes two addresses the same NZBGet."""
-    parts = urlsplit(url)
-    return parts.scheme, parts.netloc.lower(), parts.path.rstrip("/")
-
-
 def _saved_password(conn: sqlite3.Connection, secret_key: str, client_id: int) -> str | None:
     from mediaman.domain.engine import config_store
 
@@ -162,7 +157,7 @@ def _save(
     asked = (
         current is None
         or password not in (None, saved)
-        or _place(row["url"]) != _place(current["url"])
+        or place(row["url"]) != place(current["url"])
         or (row["username"] or "") != (current["username"] or "")
     )
     if asked:
@@ -171,9 +166,7 @@ def _save(
         got = _ask_all(row, lambda: [], [])[0]
         answer = "silent" if got is None else got.answer
         if answer != "ok":
-            field, said = _REFUSALS[answer]
-            message = f"{said}, so nothing was {'saved' if new else 'changed'}."
-            return respond_err("not_working", status=422, field=field, message=message)
+            return not_working(*_REFUSALS[answer], new)
     if current is None:
         client_id = config_store.add_client(
             conn, secret_key, kind=fields.pop("kind", "nzbget"), password=password, **fields
@@ -210,9 +203,9 @@ def add_client(
     if (null := _without_nulls(fields)) is not None:
         return _bad(f"{null} cannot be empty")
     with _adding:
-        place = _place(body.url)
+        wanted = place(body.url)
         rows = config_store.list_clients(conn, request.app.state.config.secret_key)
-        there = next((r for r in rows if _place(r["url"]) == place), None)
+        there = next((r for r in rows if place(r["url"]) == wanted), None)
         if there is not None:
             del fields["name"]
             fields.setdefault("enabled", True)
