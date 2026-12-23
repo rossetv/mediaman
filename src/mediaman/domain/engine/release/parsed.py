@@ -247,9 +247,14 @@ def _is_title_hint(tail: str, tag: re.Match[str]) -> bool:
 def hints_at_cinema(release: ParsedRelease) -> bool:
     """Whether a word behind the title says a cinema recording, which the quality read may miss."""
     end = _title_end(release.name, release.title)
-    tail = _after_title(release.name, end, release.release_group)
+    tail = _after_title(release.name, end, None)
+    # The group is no word of a title, so a title is looked for only before it.
+    titled = _after_title(release.name, end, release.release_group)
     episode = release.series is not None and not release.series.is_full_season
-    return any(not (episode and _is_title_hint(tail, tag)) for tag in _CINEMA_HINT.finditer(tail))
+    return any(
+        not (episode and tag.end() <= len(titled) and _is_title_hint(titled, tag))
+        for tag in _CINEMA_HINT.finditer(tail)
+    )
 
 
 def unfits_after(release: ParsedRelease, title: str) -> Iterator[str]:
