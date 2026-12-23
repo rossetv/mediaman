@@ -170,7 +170,7 @@ function load(opts = {}) {
           constructor(error, message, status, issues, data) { super(message); this.name = 'APIError'; this.error = error; this.status = status; this.data = data || {}; }
         },
       },
-      dom: { focusStillIn: (n) => { const a = doc.activeElement; return !a || a === doc.body || n.contains(a); } },
+      dom: { placed() {}, moving: () => () => {}, focusStillIn: (n) => { const a = doc.activeElement; return !a || a === doc.body || n.contains(a); } },
       modal: {
         setupDetail: (node, o) => ({
           open() { node.classList.add(o.activeClass); },
@@ -182,6 +182,7 @@ function load(opts = {}) {
     removeEventListener() {},
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
   ['core/dom.js', 'core/reauth.js', 'watch/core.js', 'watch/admin.js'].forEach(run);

@@ -28,6 +28,7 @@ function setUp(name, { admin = false, facts = null } = {}) {
   const timers = [];
   let clock = 0;
   const window = {
+    performance,
     matchMedia: () => ({ matches: false }),
     getComputedStyle: () => ({}),
     location: { href: '' },

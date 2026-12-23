@@ -1331,14 +1331,14 @@ def test_storage_delete_asks_first_then_the_title_leaves_its_kind(
         page.wait_for_selector(".ui-confirm-card")
         assert _text(page, ".ui-confirm-title") == f"Delete {title}?"
         assert "It can’t be undone." in _text(page, ".ui-confirm-body")
-        page.wait_for_timeout(350)
+        page.wait_for_timeout(450)
         page.click(".ui-confirm-card .btn--ghost")
         page.wait_for_selector(".ui-confirm-overlay", state="detached")
         assert gone == set()
         slot.hover()
         slot.locator(".space-heavy__del").click()
         page.wait_for_selector(".ui-confirm-card")
-        page.wait_for_timeout(350)
+        page.wait_for_timeout(450)
         page.click(".ui-confirm-card .btn--danger")
         page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
         page.wait_for_function(
@@ -1363,7 +1363,7 @@ def test_storage_a_list_at_its_end_stays_whole_above_the_toast_of_a_delete(
         page.evaluate(f"() => {{ const p = {pane}; p.scrollTop = p.scrollHeight; }}")
         page.locator(f"{_MOVIES} .space-heavy__del").last.click()
         page.wait_for_selector(".ui-confirm-card")
-        page.wait_for_timeout(350)
+        page.wait_for_timeout(450)
         page.click(".ui-confirm-card .btn--danger")
         page.wait_for_selector(".ui-toast.is-visible")
         capture.settle(page)
@@ -1416,7 +1416,7 @@ def test_storage_a_delete_the_server_refuses_leaves_the_title_where_it_was(
         slot.hover()
         slot.locator(".space-heavy__del").click()
         page.wait_for_selector(".ui-confirm-card")
-        page.wait_for_timeout(350)
+        page.wait_for_timeout(450)
         page.click(".ui-confirm-card .btn--danger")
         page.wait_for_selector(f".ui-toast--error:has-text('{title}: ')")
         capture.settle(page)
@@ -1480,7 +1480,7 @@ def _press_delete(page: Any, kind: str = "movie", many: bool = False) -> str:
     slot.hover()
     slot.locator(".space-heavy__del").click()
     page.wait_for_selector(".ui-confirm-card")
-    page.wait_for_timeout(350)
+    page.wait_for_timeout(450)
     page.click(".ui-confirm-card .btn--danger")
     return title
 
@@ -1535,7 +1535,7 @@ def test_storage_a_title_that_is_playing_is_deleted_only_after_a_second_yes(
             "() => document.querySelector('.ui-confirm-title')?.textContent === 'Playing now'"
         )
         assert "Delete it anyway?" in _text(page, ".ui-confirm-body")
-        page.wait_for_timeout(350)
+        page.wait_for_timeout(450)
         page.click(".ui-confirm-card .btn--danger")
         page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
         assert sent == [None, {"even_if_playing": True}]
@@ -1553,7 +1553,7 @@ def test_storage_saying_no_to_a_playing_title_puts_it_back_without_a_word(
         page.wait_for_function(
             "() => document.querySelector('.ui-confirm-title')?.textContent === 'Playing now'"
         )
-        page.wait_for_timeout(350)
+        page.wait_for_timeout(450)
         page.click(".ui-confirm-card .btn--ghost")
         page.wait_for_selector(".ui-confirm-overlay", state="detached")
         capture.settle(page)

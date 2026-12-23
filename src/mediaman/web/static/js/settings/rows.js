@@ -56,11 +56,13 @@
                  (sel && prev && prev.querySelector(sel)) ||
                  opts.fallback || null;
 
+    var still = MM.dom.moving();
     var finished = false;
     function finish() {
       if (finished) return;
       finished = true;
       row.remove();
+      still();
       if (opts.done) opts.done();
       if (hadFocus && target && document.body.contains(target)) target.focus({ preventScroll: true });
     }

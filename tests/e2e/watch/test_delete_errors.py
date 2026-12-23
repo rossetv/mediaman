@@ -36,7 +36,7 @@ def _open(browser: Any, app: WatchApp, viewport: str, path: str) -> Any:
 
 def _yes(page: Any) -> None:
     page.wait_for_selector(".ui-confirm-card")
-    page.wait_for_timeout(350)
+    page.wait_for_timeout(450)
     page.click(".ui-confirm-card .btn--danger")
 
 

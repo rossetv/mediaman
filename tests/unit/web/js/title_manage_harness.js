@@ -186,7 +186,7 @@ const scenarios = {
     await p.wait(100);
     const asked = p.doc.querySelectorAll('.ui-confirm-overlay').length;
     const yes = p.confirm().querySelectorAll('button')[1];
-    click(p.doc, yes);
+    click(p.doc, yes, { detail: 1 });
     await p.wait(100);
     const early = p.writes().length;
     await p.wait(200);
@@ -194,6 +194,20 @@ const scenarios = {
     click(p.doc, yes);
     await p.wait(10);
     return { asked, early, sent: p.writes().length };
+  },
+  /* A row pressed twice over: what its view brings under the finger is not chosen, and a moment later is. */
+  async twiceOnARow() {
+    const p = show();
+    p.replies['GET /api/show/1234/seasons'] = [[200, { show_kept: null, seasons: [{ id: '4401', season_number: 1, kept: false, keep: null }] }]];
+    const thirty = () => p.row('pick-30', p.sheet());
+    click(p.doc, p.row('keep'));
+    await p.wait(200);
+    click(p.doc, thirty(), { detail: 1 });
+    await p.wait(300);
+    const early = p.writes().length;
+    click(p.doc, thirty(), { detail: 1 });
+    await p.wait(10);
+    return { early, sent: p.writes().length };
   },
   async cancel() {
     const p = show();

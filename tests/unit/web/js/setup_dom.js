@@ -72,6 +72,7 @@ function load(files, answers = {}) {
     },
   };
   win.window = win;
+  win.performance = win.performance || performance;
   vm.createContext(win);
   for (const file of ['core/dom.js', ...files]) {
     if (typeof file === 'function') { file(win); continue; }

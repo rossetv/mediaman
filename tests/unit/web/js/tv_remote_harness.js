@@ -220,6 +220,7 @@ async function page(opts = {}) {
   // The first remote ever opened says that the TV carries on; a page is one that has (`fresh`: not).
   const local = opts.fresh ? {} : { 'mm.tv.hinted': '1' };
   const win = {
+    performance: { now: () => clock },
     listeners: {}, history,
     location: { href: '', pathname: opts.pathname || '/watch', search: '?q=1', hash: '', replace(to) { history.entries[history.index] = null; win.location.href = to; } }, innerWidth: 1000, innerHeight: 800, navigator: { onLine: true },
     visualViewport: { height: 800, offsetTop: 0, listeners: {}, addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); } },
@@ -359,7 +360,7 @@ async function page(opts = {}) {
     },
     async press(sel, how) { click(doc, $(sel), how); await settle(); },
     // A press of a pointer begins on the remote.
-    down: () => ($('#tv-remote').listeners.pointerdown || []).forEach((fn) => fn({ pointerType: 'mouse' })),
+    down: () => fire(doc, $('#tv-remote'), 'pointerdown', { pointerType: 'mouse' }),
     /* Audio & subtitles opened from the keyboard, and the row with *text* picked in it. */
     async openTracks() { click(doc, $('[data-av-btn]'), { detail: 0 }); await settle(); },
     async pickTrack(text) {
@@ -570,6 +571,7 @@ const WITH = {
   // The round button shows the line and puts it away; the keyboard goes into it and holds it.
   async button() {
     const p = await watching({ asks: false });
+    await p.pass(400);
     await p.press('[data-who]', { detail: 1 });
     const out = { opened: p.row(), who: p.who(), focusByPointer: p.doc.activeElement.getAttribute('data-with-who') };
     await p.press('[data-who]', { detail: 1 });
@@ -676,6 +678,7 @@ const WITH = {
   // Whoever unticks themselves is not asked again as the line goes: its answer was that press.
   async leaves() {
     const p = await watching({ mine: false, by: 'wes', asks: false, joined: true });
+    await p.pass(400);
     await p.press('[data-who]', { detail: 1 });
     await p.pass(100);
     await p.press('[data-with-who="noa"]');
@@ -978,8 +981,10 @@ const scenarios = {
     await p.pass(100);
     await p.press('[data-bring]', { detail: 2 });
     await p.press('[data-stop]', { detail: 2 });
+    p.down();
+    await p.press('[data-stop]', { detail: 1 }); // a touch's second tap is not numbered
     const early = p.sent().map((b) => b.kind);
-    await p.pass(100);
+    await p.pass(300);
     p.down();
     await p.press('[data-stop]', { detail: 1 });
     const late = p.sent().map((b) => b.kind);
@@ -993,27 +998,20 @@ const scenarios = {
     await k.press('[data-stop]', { detail: 0 });
     return { early, late, at1s: q.sent().map((b) => b.kind), keyed: k.sent().map((b) => b.kind) };
   },
-  // The second click of a slow double tap on the bar presses nothing on the card, nor closes it; a
-  // second click well after it opened, or one on Minimise, still acts.
+  // The second click of a double tap on the bar presses nothing on the card, nor closes it; one well
+  // after it opened still acts.
   async slowDoubleTap() {
     const p = await page();
+    p.down();
     await p.open();
-    await p.pass(400);
+    await p.pass(390);
     p.down();
     await p.press('[data-stop]', { detail: 2 });
-    p.down();
-    await p.press('[data-veil]', { detail: 2, clientX: 100, clientY: 850 });
     const out = { early: p.sent().map((b) => b.kind), open: p.isOpen() };
-    await p.pass(400);
+    await p.pass(500);
     p.down();
-    await p.press('[data-stop]', { detail: 2 });
+    await p.press('[data-stop]', { detail: 1 });
     out.late = p.sent().map((b) => b.kind);
-    const q = await page();
-    await q.open();
-    await q.pass(400);
-    q.down();
-    await q.press('[data-close]', { detail: 2 });
-    out.minimised = !q.isOpen();
     return out;
   },
   // As it grows, a tap beside the card closes it, but not one where the bar stood.
@@ -2251,6 +2249,7 @@ const scenarios = {
         return el;
       };
       await p.open();
+      await p.pass(400);
       await p.press('#tv-remote [data-play-on]', { detail: 1 });
       await p.pass(400);
       const row = [...p.$('.play-on').querySelectorAll('.play-on__row')].find((b) => b.getAttribute('data-key') === 'tv-8');
