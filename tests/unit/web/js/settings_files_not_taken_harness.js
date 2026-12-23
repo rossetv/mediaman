@@ -66,7 +66,8 @@ async function open(items, answers) {
     performance, document: doc, console, setTimeout: (f) => setImmediate(f), clearTimeout() {},
     matchMedia: () => ({ matches: true }), requestAnimationFrame: (f) => f(), addEventListener() {},
     UIFeedback: {
-      toast: (message, how) => toasts.push({ message, action: how && how.action }),
+      toast: (message, how) => { const made = { message, action: how && how.action, gone: false }; toasts.push(made); return made; },
+      dismiss: (made) => { made.gone = true; },
       error: (message) => errors.push(message),
     },
     MM: {
@@ -87,7 +88,7 @@ async function open(items, answers) {
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });
   run('core/dom.js');
   run('settings/views.js');
-  const frame = ctx.MM.settings.views({ base: 'settings/files', name: 'files', attr: 'data-files', ids: ['library'], load: () => {} });
+  const frame = ctx.MM.settings.views({ base: 'settings/files', name: 'files', attr: 'data-files', ids: ['library', 'title'], load: () => {} });
   const F = ctx.MM.settings.files = frame.page;
   Object.assign(F, {
     library: () => ({ profile_id: 1 }), profile: () => ({ min_quality: 'HDTV-720p', max_quality: 'Bluray-1080p' }),
@@ -106,6 +107,7 @@ async function open(items, answers) {
   const all = (selector) => top().querySelectorAll(selector);
   return {
     F, calls, toasts, errors, all, refreshed: () => refreshed,
+    go: (to) => ctx.MM.you.go(to), views: () => doc.querySelectorAll('[data-files]').length, focus: () => doc.activeElement,
     text: (selector) => all(selector).map((n) => n.textContent),
     press: async (el) => { click(doc, el); await settle(); },
     type: async (words) => { const el = all('input')[0]; el.value = words; fire(doc, el, 'input'); await settle(); },
@@ -114,19 +116,50 @@ async function open(items, answers) {
 
 const posted = (p) => p.calls.filter((c) => c !== 'read');
 const shown = (p) => ({
-  line: p.text('[data-line]')[0], rows: p.all('li.space-item').length, search: p.all('input').length,
+  line: p.text('[data-line]')[0], rows: p.all('.space-item').length, search: p.all('input').length,
   all: p.all('[data-all]').length, groups: p.text('.dlg-row__n'),
 });
 const KEPT = { title: 'Film 1', looking: true, undo: { ref: 'tmdb-movie-1', made: 9 } };
 
 const scenarios = {
+  // A setting's row opens its ladder below this view.
+  async ladder() {
+    const p = await open(titles(10), {});
+    const to = p.all('.dlg-row')[0].getAttribute('data-you-go');
+    p.go(to);
+    await settle();
+    return { to, views: p.views() };
+  },
+
+  async messages() {
+    const p = await open(titles(1), { allow: KEPT, undo: {} });
+    const button = () => p.all('[data-allow]')[0];
+    const showing = () => p.toasts.filter((t) => !t.gone).length;
+    const out = [];
+    for (let n = 0; n < 4; n += 1) {
+      await p.press(button());
+      out.push(showing());
+    }
+    return out;
+  },
+
+  // The list arrives with the keyboard on the heading.
+  async focused() {
+    let finish;
+    const p = await open(titles(1), { read: () => new Promise((done) => { finish = done; }) });
+    p.all('h2')[0].focus();
+    finish({ items: titles(1) });
+    await settle();
+    return p.focus() === p.all('h2')[0];
+  },
+
   async counted(count) {
     const p = await open(titles(Number(count)), {});
     const row = p.F.notTaken.row({ items: titles(Number(count)) });
     const out = { row: row && row.querySelector('.yo-row__sub').textContent, view: shown(p) };
     if (p.all('[data-all]').length) {
       await p.press(p.all('[data-all]')[0]);
-      out.opened = p.all('li.space-item').length;
+      out.opened = p.all('.space-item').length;
       await p.type('film ' + count);
       out.found = p.text('.space-item__title');
     }

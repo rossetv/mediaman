@@ -68,7 +68,7 @@ def test_titles_kept_out_by_their_own_quality_are_counted_apart_from_the_library
 
     assert got["one"] == [
         "Film 10’s own quality · Only in Dolby Vision",
-        "settings/files/title-movie-10",
+        "settings/files/not-taken/title-movie-10",
     ]
     assert got["several"] == ["Titles with their own quality · Only in Dolby Vision", None]
 
@@ -92,3 +92,15 @@ def test_a_refused_press_says_why_and_reads_the_list_again() -> None:
 
     assert got["errors"] == ["Film 1 isn’t missing any more."]
     assert (got["reads"], got["view"]["rows"]) == (2, 0)
+
+
+def test_a_setting_s_ladder_opens_below_the_list_so_back_returns_to_it() -> None:
+    assert _run("ladder") == {"to": "settings/files/not-taken/library-1", "views": 3}
+
+
+def test_undo_takes_its_message_away_and_allowing_again_shows_one() -> None:
+    assert _run("messages") == [1, 0, 1, 0]
+
+
+def test_the_heading_keeps_the_focus_when_the_list_arrives() -> None:
+    assert _run("focused") is True

@@ -44,7 +44,7 @@
     'settings/integrations/plex', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb'];
   // Quality & Files' views below its own: the ids in them are the server's, or a draft's.
-  var FILES_VIEW = /^settings\/files\/(library-[\w-]{1,64}|title-(movie|tv)-\d{1,18}|choose|paths|not-taken)$/;
+  var FILES_VIEW = /^settings\/files\/((not-taken\/)?(library-[\w-]{1,64}|title-(movie|tv)-\d{1,18})|choose|paths|not-taken)$/;
   var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|nzbget|library-(movie|tv|anime))$/;
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
   var TITLES = { profile: 'Profile', history: 'Activity', settings: 'Settings' };

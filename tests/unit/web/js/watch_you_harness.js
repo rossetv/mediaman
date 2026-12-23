@@ -373,7 +373,8 @@ const scenarios = {
       old: ['/settings/profiles', '/?you=settings/media', '/?you=settings#setg-profiles', '/settings#setg-media',
         '/settings/files/doubts', '/settings/files/turned', '/?you=settings/files/turned/library-2',
         '/?you=settings/files/new', '/?you=settings/files/rules-3'].map(at),
-      kept: ['/?you=settings/files/library-2', '/?you=settings/files/paths'].map(at),
+      kept: ['/?you=settings/files/library-2', '/?you=settings/files/paths',
+        '/?you=settings/files/not-taken/library-2'].map(at),
       unknown: at('/?you=settings/files/nothing'),
     };
     for (const wide of [false, true]) {

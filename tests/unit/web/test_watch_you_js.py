@@ -107,7 +107,11 @@ def test_quality_and_files_takes_the_old_pages_links_and_its_views_go_back_one_a
     out = _run("filesPlaces")
 
     assert out["old"] == ["/settings/files"] * 9
-    assert out["kept"] == ["/?you=settings%2Ffiles%2Flibrary-2", "/settings/files/paths"]
+    assert out["kept"] == [
+        "/?you=settings%2Ffiles%2Flibrary-2",
+        "/settings/files/paths",
+        "/?you=settings%2Ffiles%2Fnot-taken%2Flibrary-2",
+    ]
     assert out["unknown"] == "/profile"
     # A narrow pane names the view on show, and each way back leads one view up.
     assert [step[1:] for step in out["narrow"]] == [

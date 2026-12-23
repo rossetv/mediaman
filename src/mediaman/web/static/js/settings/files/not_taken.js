@@ -26,6 +26,7 @@
   var reads = 0;
   var allowed = {}; // by ref: what undoes each press made since that read
   var busy = {};
+  var said = {}; // by ref: the message on show about its press
   var view = null;
 
   function picture(quality) {
@@ -138,8 +139,9 @@
           '<span class="yo-row__sub">' + F.esc(whose + ' · ' + words(one).only) +
           '</span></span><span class="space-peek" aria-hidden="true">' + held.slice(0, 3).map(mini).join('') + '</span>' +
           '<span class="yo-row__value">' + F.plural(held.length, 'title') + '</span>';
+        // Below this view's address, so that going back comes here.
         return !to ? '<div class="yo-row dlg-row">' + inside + '</div>'
-          : '<button type="button" class="yo-row dlg-row" data-you-go="settings/files/' + F.esc(to) + '">' +
+          : '<button type="button" class="yo-row dlg-row" data-you-go="' + PATH + '/' + F.esc(to) + '">' +
             inside + F.ico('i-chevron-right', 'yo-row__chev') + '</button>';
       }).join('');
     return '<h3 class="yo-group__head">What keeps them out</h3><div class="yo-group">' + rows + '</div>';
@@ -151,14 +153,14 @@
     var kind = item.kind === 'movie' ? 'Film' : 'TV' + (item.what ? ' · ' + item.what : '');
     var after = done ? 'looking for it now' : when(item.next);
     if (done && !allowed[item.ref].looking) after = 'looks for it soon';
-    return '<li class="space-item" style="background:none">' + mini(item) + '<div class="space-item__text">' +
+    return '<div class="yo-row space-item stxf-title">' + mini(item) + '<div class="space-item__text">' +
       '<span class="space-item__title"><span>' + F.esc(item.title) + '</span></span>' +
       '<small class="space-item__when">' + (done ? F.ico('i-check') + '<span>' + F.esc(say.done) + ', for this title</span>'
         : '<span>' + F.esc(say.only) + '</span>') + '</small>' +
       '<small>' + F.esc(kind + (after ? ' · ' + after : '')) + '</small></div>' +
       '<button type="button" class="btn btn--secondary btn--sm" data-allow="' + F.esc(item.ref) + '" aria-label="' +
       F.esc((done ? 'Undo: ' : '') + say.allow + ' for ' + item.title) + '"' + (busy[item.ref] ? ' disabled' : '') + '>' +
-      F.esc(done ? 'Undo' : say.allow) + '</button></li>';
+      F.esc(done ? 'Undo' : say.allow) + '</button></div>';
   }
 
   function hits() {
@@ -171,11 +173,10 @@
     if (!box) return;
     var found = hits();
     var cut = !view.all && items.length >= SEARCHED_FROM && found.length > FIRST;
-    box.innerHTML = found.length ? (cut ? found.slice(0, FIRST) : found).map(itemHtml).join('')
-      : '<li class="tv-empty"><b>No missing title has that name</b></li>';
-    view.body.querySelector('[data-more]').innerHTML = cut
-      ? '<div class="yo-group"><button type="button" class="yo-row dlg-more" data-all><span class="yo-row__label">Show all</span>' +
-        '<span class="yo-row__value">' + found.length.toLocaleString('en-GB') + '</span></button></div>' : '';
+    box.innerHTML = (found.length ? (cut ? found.slice(0, FIRST) : found).map(itemHtml).join('')
+      : '<div class="tv-empty"><b>No missing title has that name</b></div>') +
+      (cut ? '<button type="button" class="yo-row stxf-link" data-all><span class="yo-row__label">Show all ' +
+        found.length.toLocaleString('en-GB') + '</span></button>' : '');
   }
 
   function paintTop() {
@@ -187,8 +188,18 @@
     view.body.querySelector('[data-groups]').innerHTML = items.length >= GROUPED_FROM && list.length ? groupsHtml(list) : '';
   }
 
+  /* Redraws all of it, and leaves a keyboard where it was: on the heading or a setting's row. */
   function paint() {
     if (!view || !view.body.isConnected) return;
+    var at = view.body.contains(document.activeElement) ? document.activeElement : null;
+    var to = at && at.getAttribute('data-you-go');
+    var held = !at ? null : at.tagName === 'H2' ? 'h2' : to ? '[data-you-go="' + to + '"]' : null;
+    draw();
+    var next = held && view.body.querySelector(held);
+    if (next) next.focus({ preventScroll: true });
+  }
+
+  function draw() {
     if (!items) {
       view.body.innerHTML = F.head(view) + (lost
         ? '<div class="setg-card"><div class="tv-empty"><b>These didn’t load.</b>' +
@@ -198,9 +209,9 @@
     }
     view.body.innerHTML = F.head(view, '<span data-line role="status"></span>') + '<div data-groups></div>' + (items.length
       ? '<h3 class="yo-group__head">' + (items.length === 1 ? 'The title' : 'The titles') + '</h3>' +
-        (items.length >= SEARCHED_FROM ? '<div class="hx-search">' + F.ico('i-magnifying-glass') +
-          '<input type="search" placeholder="Find a title" aria-label="Find a title" data-find></div>' : '') +
-        '<div class="setg-card"><ul class="space-list" data-rows></ul></div><div data-more></div>'
+        (items.length >= SEARCHED_FROM ? '<input class="inp inp--fluid stxf-search" type="search" maxlength="100"' +
+          ' placeholder="Find a title" aria-label="Find a title" autocomplete="off" spellcheck="false" data-find>' : '') +
+        '<div class="yo-group" data-rows></div>'
       : '');
     var find = view.body.querySelector('[data-find]');
     if (find) {
@@ -223,6 +234,17 @@
     if (free && button && !button.disabled) button.focus({ preventScroll: true });
   }
 
+  function unsay(ref) {
+    if (said[ref]) window.UIFeedback.dismiss(said[ref]);
+    delete said[ref];
+  }
+
+  /* One message about a title at a time. */
+  function tell(ref, message, how) {
+    unsay(ref);
+    said[ref] = window.UIFeedback.toast(message, how);
+  }
+
   function failed(ref, err) {
     delete busy[ref];
     window.UIFeedback.error(MM.api.messageOf(err, NO_ANSWER));
@@ -235,9 +257,10 @@
   function undo(ref, press) {
     if (press.undone || busy[ref]) return;
     busy[ref] = true;
+    unsay(ref);
     refresh(ref);
     MM.api.post(API + '/undo', press.undo).then(function (got) {
-      if (got.coming) window.UIFeedback.toast(press.title + ' is as before. The copy already found still arrives.');
+      if (got.coming) tell(ref, press.title + ' is as before. The copy already found still arrives.');
       press.undone = true;
       delete busy[ref];
       delete allowed[ref];
@@ -256,7 +279,7 @@
       delete busy[ref];
       var press = allowed[ref] = { undo: got.undo, looking: got.looking, title: item.title };
       refresh(ref);
-      window.UIFeedback.toast(words(item).done + ' for ' + item.title + '. ' +
+      tell(ref, words(item).done + ' for ' + item.title + '. ' +
         (got.looking ? 'Looking for it now.' : 'mediaman looks for it soon.'),
       { variant: 'success', action: { label: 'Undo', onClick: function () { undo(ref, press); } } });
     }, function (err) { failed(ref, err); });
