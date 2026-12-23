@@ -14,6 +14,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 import mediaman.domain
 from mediaman.app import _STATIC_DIR
+from mediaman.domain.downloads._notification_email import looking_line
 from mediaman.domain.mail.plaintext import html_to_text
 
 SITE = "https://media.example"
@@ -48,7 +49,6 @@ def _title(name: str = "Paper Lanterns", site: str = SITE, **more: object) -> di
         "band": "#35251d",
         "play_url": f"{site}/play/{slug}" if site else "",
         "title_url": f"{site}/title/{slug}" if site else "",
-        "others_carry_on": False,
         **more,
     }
 
@@ -58,7 +58,6 @@ def _request(
     *titles: dict[str, object],
     site: str = SITE,
     more: int = 0,
-    ready_mail: bool = True,
 ) -> str:
     return _ENV.get_template(name).render(
         subject="Ready: Paper Lanterns",
@@ -67,7 +66,7 @@ def _request(
         titles=titles or [_title(site=site)],
         count=(len(titles) or 1) + more,
         more=more,
-        ready_mail=ready_mail,
+        looking=looking_line([""], ready_mail=True),
         home_url=f"{site}/" if site else "",
         settings_url=f"{site}/settings" if site else "",
         stop_url=f"{site}/stop" if site else "",
@@ -167,10 +166,6 @@ MAILS = {
     "looking-many": lambda site=SITE: _request(
         "still_looking.html", *(_title(n, site) for n in _NAMES), site=site
     ),
-    "lost": lambda site=SITE: _request("not_found.html", site=site),
-    "lost-many": lambda site=SITE: _request(
-        "not_found.html", *(_title(n, site) for n in _NAMES), site=site
-    ),
     "ai-near": lambda site=SITE: _admin("ai_budget.html", site),
     "ai-full": lambda site=SITE: _admin("ai_budget.html", site, level="cap", percent=100),
     "indexers": lambda site=SITE: _admin("indexer_expiry.html", site),
@@ -269,7 +264,7 @@ def test_nothing_from_outside_is_read_as_markup(name: str) -> None:
         "confirm": lambda: _admin("email_confirm.html", email=hostile),
         "changed": lambda: _admin("email_changed.html", email=hostile),
     }
-    file = {"ready": "download_ready", "looking": "still_looking", "lost": "not_found"}
+    file = {"ready": "download_ready", "looking": "still_looking"}
     given = _title(
         hostile, poster_url="", season_label=hostile, facts=hostile, description=hostile, note=""
     )
@@ -364,7 +359,6 @@ def test_the_weekly_s_text_reads_in_order() -> None:
     [
         ("download_ready.html", "Ready to watch"),
         ("still_looking.html", "Still looking"),
-        ("not_found.html", "Couldn’t find this one"),
     ],
 )
 def test_a_long_name_steps_down_under_the_news(template: str, news: str) -> None:
@@ -396,17 +390,6 @@ def test_what_waits_beside_the_ready_part_is_in_the_small_line() -> None:
     assert f"Season 2 · 6 of 8 episodes are ready · {wait}" in _lines(wall)
 
 
-@pytest.mark.parametrize("titles", [("A",), ("A", "B")])
-def test_a_mail_when_it_is_here_is_promised_only_to_who_gets_one(titles: tuple[str, ...]) -> None:
-    told, untold = (
-        html_to_text(_request("still_looking.html", *(_title(t) for t in titles), ready_mail=gets))
-        for gets in (True, False)
-    )
-
-    assert "you get a mail when" in told
-    assert "mail when" not in untold and "mediaman keeps looking by itself." in untold
-
-
 def test_what_cannot_start_straight_away_is_opened_not_played() -> None:
     html = _request("download_ready.html", _title(play_url=""))
 
@@ -414,8 +397,8 @@ def test_what_cannot_start_straight_away_is_opened_not_played() -> None:
     assert ">Open</a>" in html and ">Play</a>" not in html
 
 
-@pytest.mark.parametrize("template", ["still_looking.html", "not_found.html"])
-def test_a_title_that_is_not_here_has_its_grey_poster(template: str) -> None:
+def test_a_title_that_is_not_here_has_its_grey_poster() -> None:
+    template = "still_looking.html"
     assert f'src="{SITE}/paper.jpg?grey=1"' in _request(template)
     assert f'src="{SITE}/paper.jpg"' in _request(template, _title(grey_url=""))
     assert _request(template, _title("A"), _title("B")).count("grey=1") == 2
@@ -426,14 +409,6 @@ def test_a_title_that_is_not_here_has_its_grey_poster(template: str) -> None:
 def test_a_poster_stands_on_its_own_colour_only_when_it_is_here() -> None:
     assert "#35251d" in _request("download_ready.html")
     assert "#35251d" not in _request("still_looking.html")
-
-
-def test_couldn_t_find_leads_back_to_asking_and_says_what_carries_on() -> None:
-    said = _lines(_request("not_found.html", _title(others_carry_on=True)))
-
-    assert f"Ask again for Paper Lanterns ({SITE}/title/paper)" in said
-    assert any("The other seasons carry on." in line for line in said)
-    assert "carry on" not in html_to_text(_request("not_found.html"))
 
 
 def test_many_at_once_are_a_wall_of_three_to_a_row_with_the_last_one_in_the_middle() -> None:

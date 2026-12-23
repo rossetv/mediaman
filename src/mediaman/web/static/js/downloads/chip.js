@@ -1,9 +1,7 @@
-/* The header's download chip, always there. Its ring is the next title to arrive, with how long; a
- * tick says one of this person's own is ready and not yet seen, "!" that an admin is needed or
- * downloads are out of order, in the colour of the list's own note. A press opens the Downloads panel
- * (panel.js), as every link to /?dl=1 does. It also says when one of theirs becomes ready: a
- * message, and a line in the profile menu. What was seen is kept in this browser, by the
- * download's key, while it is still ready.
+/* The header's download chip, always there: how many titles are arriving, how long until they are
+ * here, with a ring that fills as they come; and a mark where downloads are out of order. It tells
+ * of the very rows the Downloads panel (panel.js) lists, from the same answer. A press opens the
+ * panel, as every link to /?dl=1 does. It also says when one of this person's own becomes ready.
  *
  * Needs core/dom.js, downloading.js, ui-feedback.js, and say.js and panel.js beside it.
  */
@@ -19,74 +17,15 @@
   var el = window.MM.dom.el;
   var admin = chip.hasAttribute('data-admin');
   var pane = document.getElementById('you');
-  var shown = null; // the last state drawn
 
-  var name = button.getAttribute('aria-label');
-  // Kept for each person, since people share a browser.
-  var who = button.querySelector('.profile-btn-name');
-  var SEEN_KEY = 'mm:ready-seen:' + (who ? who.textContent.trim() : '');
-
-  // The menu's line of what is ready, there only while some is new: Downloads is not in the menu.
-  var readyLine = el('a', 'profile-item', null, { id: 'profile-ready', role: 'menuitem', tabindex: '-1', href: '/?dl=1', 'data-dl-open': '', hidden: '' });
-  readyLine.appendChild(window.MM.dom.icon('i-play'));
-  var readyWords = readyLine.appendChild(el('span'));
-  var menuItems = document.getElementById('profile-menu-items');
-  if (menuItems) menuItems.insertBefore(readyLine, menuItems.firstChild);
-
-  var seen = (function () {
-    try {
-      var kept = JSON.parse(window.localStorage.getItem(SEEN_KEY));
-      return Array.isArray(kept) ? kept : [];
-    } catch (e) { return []; }
-  })();
-
-  function keepSeen(keys) {
-    seen = keys;
-    try { window.localStorage.setItem(SEEN_KEY, JSON.stringify(keys)); } catch (e) { /* not kept */ }
-  }
-
-  // Only what this person asked for: everybody's is in the panel.
+  // Only what this person asked for.
   function ownOf(state) {
     return (state.items || []).filter(function (item) { return item.mine === true; });
   }
 
   function playable(item) { return item.state === 'ready' && item.playable !== false; }
 
-  // The title open now, by the address the Watch page gives it, or its own page's.
-  function isOpenNow(item) {
-    var address = window.MMWatch && window.MMWatch.address;
-    var at = /^#title=([^&]+)/.exec((address ? address.location() : window.location).hash || '');
-    var ref = null;
-    try { ref = at && decodeURIComponent(at[1]); } catch (e) { /* not a title */ }
-    if (ref && (ref === item.ref || ref === item.tmdb_ref)) return true;
-    return !!item.href && item.href.indexOf('#') < 0 && item.href === window.location.pathname;
-  }
-
-  /* How many of this person's own that are ready have not been seen, among those the answer lists. */
-  function unseenOf(state) {
-    var ready = ownOf(state).filter(playable);
-    var keys = ready.map(function (item) { return item.key; });
-    var now = seen.concat(ready.filter(isOpenNow).map(function (item) { return item.key; }));
-    // An answer that lists nothing while some are there says nothing of what is no longer ready.
-    var listed = !state.lost && Array.isArray(state.items) && (state.items.length > 0 || !state.summary.total);
-    if (listed) now = now.filter(function (key) { return keys.indexOf(key) >= 0; });
-    now = now.filter(function (key, i) { return now.indexOf(key) === i; });
-    if (now.join('\n') !== seen.join('\n')) keepSeen(now);
-    return keys.filter(function (key) { return seen.indexOf(key) < 0; }).length;
-  }
-
-  function see(keys) {
-    var more = (keys || []).filter(function (key) { return seen.indexOf(key) < 0; });
-    if (!more.length) return;
-    keepSeen(seen.concat(more));
-    if (shown) draw(shown);
-  }
-
-  /* The panel lists what is ready, so opening it is seeing it. */
-  function open(from) {
-    panel.open(chip, admin, from);
-    if (shown) see(ownOf(shown).filter(playable).map(function (item) { return item.key; }));
-  }
+  function open(from) { panel.open(chip, admin, from); }
 
   /* ── The chip ── */
 
@@ -95,43 +34,26 @@
   var words = say.firstElementChild;
   var was = '';
 
-  /* *state*: downloading.js's, whose chip is the strip's {next: {state, percent, minutes, left, soon}, needs}:
-   * the title that is all in first, its `left` only where several downloads of a show come, until all are in,
-   * or null where none can say; `soon` is when the next one of any title lands. */
-  function drawChip(state, fresh) {
-    var off = !!(state.lost || state.outage);
-    // With nothing moving, the server names one that only waits: that is no arrival to show.
-    var first = off || !state.chip ? null : state.chip.next;
-    var next = first && (first.state === 'downloading' || first.state === 'almost_ready') ? first : null;
+  function minutesOf(row) { return typeof row.minutes === 'number' ? row.minutes : Infinity; }
+
+  function draw(state) {
     var c = state.chip || {};
-    // The list's own notes, for their colour: the badge and the triangle are one rule.
-    var notes = state.lost ? [] : D.notes(c.outage || '', c.stops || [], admin);
-    var tones = notes.map(function (note) { return note.tone; });
-    var tone = tones.indexOf('bad') !== -1 ? 'bad' : tones.indexOf('care') !== -1 ? 'care' : tones.length ? 'off' : '';
-    var titles = c.needs || 0;
-    // What stops all downloading needs an admin too.
-    var needs = titles + (admin && c.stops && c.stops.length ? 1 : 0);
-    var there = !!next && next.state === 'almost_ready';
-    var timeOf = function (minutes) { return typeof minutes === 'number' ? D.time(minutes) : ''; };
-    var all = !next || there ? '' : timeOf(next.left === undefined ? next.minutes : next.left);
-    var soon = there ? 'nearly there' : next && (timeOf(next.soon) || timeOf(next.minutes));
-    var time = there ? 'Nearly there' : all;
-    var word = off ? '' : fresh ? 'Ready' : time || (needs && (!next || next.left === null) ? 'Needs you' : '');
-    var label = ['Downloads',
-      off && 'not available',
-      fresh && fresh + ' ready to watch',
-      soon && 'next one ' + (there ? soon : 'in ' + soon),
-      all && all !== soon && 'all of it in ' + all,
-      needs && needs + (needs > 1 ? ' need you' : ' needs you')
-    ].filter(Boolean).join(', ');
-    chip.setAttribute('aria-label', label);
-    chip.classList.toggle('is-going', !!next);
-    var share = !next ? 0 : there ? 100 : next.percent || 0;
-    ring.style.setProperty('--dl-p', String(share));
-    // The page's own first drawing has no chip: a badge from it would change colour under the eye.
-    var mark = !state.chip && !state.lost ? '' : tone === 'bad' ? 'stopped' : tone === 'care' ? 'off' : tone === 'off' ? (titles ? 'needs' : 'unset')
-      : off ? 'off' : needs ? 'needs' : fresh ? 'ready' : '';
-    chip.setAttribute('data-mark', mark);
+    // Not set up yet is nothing out of order.
+    var stopped = !state.lost && D.notes(c.outage || '', c.stops || [], admin).some(function (note) { return note.tone === 'bad'; });
+    var rows = state.lost ? [] : state.arriving || [];
+    var there = rows.length > 0 && rows.every(function (row) { return row.state === 'almost_ready'; });
+    var next = rows.reduce(function (least, row) { return Math.min(least, minutesOf(row)); }, Infinity);
+    var time = there ? 'Nearly there' : next < Infinity ? D.time(next) : '';
+    var word = [rows.length > 1 ? String(rows.length) : '', time].filter(Boolean).join(' · ');
+    chip.setAttribute('aria-label', ['Downloads',
+      (stopped || state.lost) && 'not available',
+      rows.length && rows.length + ' arriving',
+      time && (there ? 'nearly there' : (rows.length > 1 ? 'the next one in ' : 'here in ') + time)
+    ].filter(Boolean).join(', '));
+    chip.classList.toggle('is-going', rows.length > 0);
+    var share = rows.reduce(function (sum, row) { return sum + row.percent; }, 0) / (rows.length || 1);
+    ring.style.setProperty('--dl-p', String(Math.round(share)));
+    chip.toggleAttribute('data-stopped', stopped);
     if (word === was) return;
     var turned = !!was && !!word && /(min|h)$/.test(was) !== /(min|h)$/.test(word);
     was = word;
@@ -142,15 +64,6 @@
     if (turned && words.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       words.animate({ opacity: [0, 1], transform: ['translateY(4px)', 'none'] }, { duration: 200, easing: 'ease-out' });
     }
-  }
-
-  function draw(state) {
-    shown = state;
-    var fresh = state.lost ? 0 : unseenOf(state);
-    button.setAttribute('aria-label', name + (fresh ? ', ' + fresh + ' ready to watch' : ''));
-    readyLine.toggleAttribute('hidden', !fresh);
-    if (fresh) readyWords.textContent = fresh + ' ready to watch';
-    drawChip(state, fresh);
   }
 
   /* ── One just ready ── */
@@ -236,9 +149,6 @@
     if (panel.isOpen()) panel.close(true);
     else open(chip);
   });
-  // Read once as the pointer or the keyboard comes to it, so that it opens drawn.
-  chip.addEventListener('pointerenter', function () { panel.prefetch(); });
-  chip.addEventListener('focus', function () { panel.prefetch(); });
 
   // Every way to Downloads, <a href="/?dl=1" data-dl-open>, opens the panel over the page.
   document.addEventListener('click', function (e) {
@@ -264,13 +174,6 @@
 
   // Back brings the page as it was left; the first showing may be one that opened it.
   window.addEventListener('pageshow', function (e) { if (e.persisted) panel.close(false); });
-
-  document.addEventListener('mm:ready-shown', function (e) { see(e.detail && e.detail.keys); });
-  function looked() { if (shown) draw(shown); }
-  window.addEventListener('hashchange', looked);
-  window.addEventListener('popstate', looked);
-  // A title opened on Watch changes the address with no event of its own.
-  document.addEventListener('click', function () { window.setTimeout(looked, 0); });
 
   if (window.MM.downloading) {
     window.MM.downloading.subscribe(function (state) {

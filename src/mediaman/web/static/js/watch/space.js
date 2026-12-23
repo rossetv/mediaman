@@ -17,7 +17,6 @@
   var root = byId('space');
   if (!root) return;
   var panel = root.querySelector('.space__panel');
-  // The tabs the page has, in their order: Activity (watch/activity.js) is one where it is drawn.
   var TABS = toArray(root.querySelectorAll('[data-space-tab]')).map(function (t) { return t.getAttribute('data-space-tab'); });
   var panes = {};
   TABS.forEach(function (k) { panes[k] = byId('space-' + k); });
@@ -76,7 +75,6 @@
   var knownEvicted = null; // the evicted rows' ids already seen
   var pollTimer = null;
   var misses = 0; // failed asks in a row for the meter's first figures
-  var needed = false; // something other than a download needs an admin: Activity says what
 
   /* ── Small things ── */
 
@@ -388,9 +386,8 @@
   var refreshSeq = 0;
   var refreshWaiting = false;
 
-  /* On Activity, which says itself that one is signed out, nothing asked here leaves for the sign-in page. */
   function get(url) {
-    return MM.api.get(url, tab === 'activity' && isOpen ? { stay: true } : undefined).then(function (data) { return { data: data }; }, function () { return { error: true }; });
+    return MM.api.get(url).then(function (data) { return { data: data }; }, function () { return { error: true }; });
   }
 
   /* Ask again for everything that is, or will be, on show. Resolves true when the page shows the
@@ -400,7 +397,7 @@
     refreshWaiting = false;
     var seq = ++refreshSeq;
     var gen = keepGen;
-    var lists = isOpen && tab !== 'activity'; // it shows none of them
+    var lists = isOpen;
     return Promise.all([
       get('/api/dashboard/stats'),
       lists ? get('/api/dashboard/reclaimable?limit=' + (SHOW + 1)) : null,
@@ -580,11 +577,9 @@
       if (!stats && !failed.stats) return; // still loading
       b.removeAttribute('aria-busy');
       var s = stats && stats.storage;
-      var need = needed ? ' has-need' : '';
-      var needs = needed ? ', something needs you' : '';
       if (!s || !s.readable || !s.total_bytes) {
         b.textContent = '';
-        b.className = 'space-meter' + need;
+        b.className = 'space-meter';
         var unset = !!s && stats.show_storage && noPaths();
         // Figures that did not come are asked for again; meanwhile the meter says so.
         var cant = !s ? 'Can’t load' : stats.show_storage && !unset ? 'Can’t read' : '';
@@ -595,10 +590,10 @@
         // The words lie over the blank room the figures would fill, so nothing in the header moves.
         add(b, el('span', 'space-meter__bar space-meter__blank'), el('span', 'space-meter__free space-meter__room space-meter__blank'),
           add(el('span', 'space-meter__off'), MM.dom.icon('i-hard-drive'), said));
-        b.setAttribute('aria-label', (!s ? 'Storage: couldn’t load' : cant ? 'Storage: the disks can’t be read' : unset ? 'Storage, not set up' : words) + needs);
+        b.setAttribute('aria-label', (!s ? 'Storage: couldn’t load' : cant ? 'Storage: the disks can’t be read' : unset ? 'Storage, not set up' : words));
         return;
       }
-      b.className = 'space-meter' + (s.level ? ' space-meter--' + s.level : '') + need;
+      b.className = 'space-meter' + (s.level ? ' space-meter--' + s.level : '');
       var bar = b.querySelector('.space-meter__bar');
       var count = b.querySelector('.space-meter__free > .space-count');
       if (!bar || !count) {
@@ -612,17 +607,7 @@
       bar.firstChild.style.setProperty('--held', 1 - s.free_bytes / s.total_bytes);
       bar.lastChild.style.setProperty('--used', Math.max(0, 1 - (s.free_bytes + counted()) / s.total_bytes));
       countTo(count, s.available_bytes);
-      b.setAttribute('aria-label', meterLabel() + needs);
-    });
-  }
-
-  // The header's own asking says whether the meter has a dot: null is not known, and draws none.
-  if (MM.downloading) {
-    MM.downloading.subscribe(function (state) {
-      var now = !!state.chip && state.chip.server === true;
-      if (now === needed || state.lost) return;
-      needed = now;
-      renderMeters();
+      b.setAttribute('aria-label', meterLabel());
     });
   }
 
@@ -699,7 +684,6 @@
       });
     }
     refreshQuietly();
-    if (watch.activity && tab !== 'activity') watch.activity.peek();
   }
 
   /* A toast over the foot of the pane takes room there while it shows: the pane ends above it, so
@@ -762,7 +746,6 @@
     var to = !left ? null : root.contains(left.node) ? left.node : left.key ? root.querySelector(left.key) : null;
     if (!to) return;
     to.focus({ preventScroll: true });
-    if (watch.activity && panes.activity.contains(to) && document.activeElement !== to) watch.activity.refocus(to);
   }
 
   /* As it was left, with the focus where it was. */
@@ -789,7 +772,6 @@
     closeMenus();
     root.classList.remove('is-open');
     root.classList.toggle('is-under', !!under);
-    tellTab();
     panel.style.transform = '';
     releasePage();
     root.inert = true;
@@ -801,7 +783,7 @@
     if (to) to.focus({ preventScroll: true });
   }
 
-  var HEADINGS = { reclaimable: 'Reclaimable', evicted: 'Evicted', activity: 'Activity' };
+  var HEADINGS = { reclaimable: 'Reclaimable', evicted: 'Evicted' };
 
   watch.address.layer({
     name: 'storage',
@@ -810,11 +792,11 @@
     hash: true,
     heading: function (name) { return HEADINGS[name] || 'Storage'; },
     read: function (here) {
-      var m = /^storage(?:-(reclaimable|evicted|activity))?$/.exec(here.hash);
+      var m = /^storage(?:-(reclaimable|evicted))?$/.exec(here.hash);
       return m && (!m[1] || panes[m[1]]) ? m[1] || 'storage' : null;
     },
     open: function (name, how) {
-      if (isOpen) { goTab(name, true); return; }
+      if (isOpen) { setTab(name, true); return; }
       var from = how === 'pop' && gridNode() && !gridNode().hidden && gridNode().hasAttribute('inert') ? takeOff(gridSpots()) : null;
       // Back to the panel: address.js puts the focus where it was, if that is still there.
       if (how !== 'pop') opener = null;
@@ -1125,14 +1107,6 @@
     if (move) anim(ink, [{ transform: was }, { transform: to }], dur());
   }
 
-  /* The foot is the rule of evicting, which Activity has nothing to say of. */
-  function footFor() { foot.hidden = tab === 'activity'; }
-
-  /* Activity (watch/activity.js) draws itself while it is on show, and stops asking when it is not. */
-  function tellTab() {
-    if (watch.activity) watch.activity.shown(isOpen && tab === 'activity');
-  }
-
   var swapTimer = null;
 
   function setTab(name, focus) {
@@ -1160,21 +1134,12 @@
     tab = name;
     if (name === 'evicted') setCount(0);
     closeMenus();
-    footFor();
     placeInk(moved);
     if (focus) tabButton(name).focus({ preventScroll: true });
-    tellTab();
-  }
-
-  /* Activity asks for none of what the other tabs show. */
-  function goTab(name, focus) {
-    var behind = tab === 'activity' && name !== tab;
-    setTab(name, focus);
-    if (behind) refreshQuietly();
   }
 
   function chooseTab(name, focus) {
-    goTab(name, focus);
+    setTab(name, focus);
     watch.address.replace('storage', watch.address.url({}, hashOf(name)));
   }
 
@@ -1657,9 +1622,6 @@
           rest: data.rise_bytes > 0 ? ' Its free space rose by the ' + nb(size(data.rise_bytes)) + ', so eviction carries on there.' : ' Eviction carries on there.' };
       live.textContent = told[key].head;
       renderNotices();
-      // The header's dot was for this: it asks again now, not when its turn comes.
-      document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'storage' } }));
-      if (watch.activity) watch.activity.peek();
       refreshQuietly();
     }, function (err) {
       done();
@@ -3196,8 +3158,8 @@
     var small = el('small', '', evictedHead());
     small.__said = small.textContent;
     small.setAttribute('data-evicted-head', '');
-    var more = el('a', 'space-more', 'Full history');
-    more.href = '/history?action=evictions';
+    var more = el('a', 'space-more', 'Activity');
+    more.href = '/history';
     more.append(MM.dom.icon('i-chevron-right'));
     pane.append(add(head, add(words, t, small), more));
     if (stats.mode === 'off' && !evicted.groups.length) {

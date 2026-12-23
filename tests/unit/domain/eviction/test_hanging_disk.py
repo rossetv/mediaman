@@ -36,7 +36,7 @@ _unlink = os.unlink
 
 
 def _playing(title: str) -> PlexSession:
-    return PlexSession("ann", "tv", "tv", title, False, True, 0.0, rating_key=title)
+    return PlexSession(rating_key=title)
 
 
 class World:

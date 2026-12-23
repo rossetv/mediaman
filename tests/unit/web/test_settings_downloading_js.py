@@ -37,6 +37,19 @@ def test_the_page_has_words_for_every_code_the_server_gives(seen) -> None:
     assert set(seen["words"]["codes"]) == set(CODES)
 
 
+def test_what_keeps_downloads_out_of_the_library_says_its_cause_and_what_to_do(seen) -> None:
+    folder, unpack, write = seen["words"]["cannotFile"]
+    assert "category folders" in folder[2]
+    assert "Unpack" in unpack[2]
+    assert "/shows" in write[0] and "permissions" in write[2]
+    assert all("check:all" in acts for *_, acts in (folder, unpack, write))
+
+
+def test_a_pause_for_want_of_room_ends_by_itself_so_nothing_is_offered(seen) -> None:
+    _title, text, todo, acts = seen["words"]["noSpace"]
+    assert (text, todo, acts) == ("It goes on by itself once there is room.", "", [])
+
+
 def test_the_groups_are_not_drawn_before_it_is_known_what_they_hold(seen) -> None:
     assert seen["first"] == {"groups": [], "card": True}
 

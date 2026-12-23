@@ -179,21 +179,26 @@
 
   /* ── Another copy ── */
 
-  function admin() { return !!(T.page && T.page.admin); }
-
   /* A film's copy on its way has its percent in what the page reads. */
   function percent(item, v) {
     var copy = !item.episode && T.page && T.page.now() && T.page.now().copy;
     return v.kind === 'run' && v.at === 1 && !v.waits && copy && copy.percent != null ? ', ' + Math.round(copy.percent) + '%' : '';
   }
 
-  /* *failed*: the copy the swap brought did not play either, so another may be asked for. */
-  function follow(m, failed) {
+  /* A swap that was over before the sheet opened is old news: another copy is offered again. */
+  function follow(m) {
     if (follower) follower.close();
     follower = MM.anotherCopy.follow(m.item.key, function (v) {
       m.swap = v;
       T.sheet.render();
-    }, { poor: true, admin: admin(), failed: failed });
+    }, { poor: true, failed: true });
+  }
+
+  /* One press gets another copy: one that is on its way already is only followed. */
+  function another(m) {
+    if (m.swap && m.swap.kind === 'run') return;
+    if (m.swap && m.swap.kind === 'end') follow(m);
+    follower.press();
   }
 
   function copyView(m) {
@@ -208,7 +213,7 @@
     }
     return {
       id: 'copy',
-      title: function () { return 'Another copy'; },
+      title: function () { return 'Something’s wrong'; },
       draw: function (node) {
         var v = m.swap;
         var box = el('div', 'lp-copy');
@@ -219,24 +224,20 @@
           wait.appendChild(document.createTextNode('Looking…'));
           box.appendChild(wait);
         } else if (v.kind === 'offer') {
-          box.appendChild(el('p', '', v.line + ' ' + v.note));
-          if (v.error) box.appendChild(el('p', 'copy-error', v.error));
-          box.appendChild(press(v.label, 'btn btn--primary', function () { follower.press(); }));
+          // The press did not go through.
+          box.appendChild(el('p', 'copy-error', v.error || v.line));
+          box.appendChild(press('Try again', 'btn btn--primary', function () { follower.press(); }));
         } else if (v.kind === 'run') {
-          var steps = MM.anotherCopy.steps(v.at, v.steps);
-          var more = percent(m.item, v);
-          if (more) steps.querySelector('.is-now span').textContent += more;
-          box.appendChild(steps);
-          box.appendChild(el('p', '', v.note));
+          box.appendChild(el('p', '', v.line + percent(m.item, v)));
         } else {
-          box.appendChild(el('b', '', v.title));
           box.appendChild(el('p', '', v.line));
-          if (v.note) box.appendChild(el('p', '', v.note));
-          if (v.again) {
-            box.appendChild(press(v.again, 'btn btn--secondary', function () {
-              follow(m, true);
-              follower.press();
-            }));
+          if (v.done) {
+            var go = el('a', 'btn btn--primary lp-wide', 'Play');
+            var own = !m.item.episode && T.page && (T.page.data() || {}).play;
+            go.setAttribute('href', own ? own.href : '/watch/play/' + encodeURIComponent(m.item.key));
+            go.setAttribute('data-k', 'copy-play');
+            box.appendChild(go);
+            box.appendChild(press('That one didn’t play either', 'btn btn--ghost', function () { another(m); }));
           }
         }
         node.appendChild(box);
@@ -290,7 +291,8 @@
         }));
         node.appendChild(list);
         if (item.season) return;
-        var copy = row('i-rotate-right', 'It won’t play properly', m.swap ? m.swap.short + percent(item, m.swap) : 'Get another copy', 'copy', function () {
+        var copy = row('i-rotate-right', 'Something’s wrong', m.swap ? m.swap.short + percent(item, m.swap) : 'Get another copy', 'copy', function () {
+          another(m);
           T.sheet.push(copyView(m));
         });
         copy.setAttribute('data-opens', 'copy');

@@ -265,53 +265,12 @@ def test_the_page_is_marked_while_the_focus_is_in_the_bar_and_only_then() -> Non
     assert _run("barFocus") == [True, True, False, False, False, True]
 
 
-def test_the_chip_s_ring_and_word_are_of_the_next_title_to_arrive() -> None:
-    out = _run("chip")
-    assert (out["next"]["going"], out["next"]["fill"], out["next"]["say"]) == (True, "63", "12 min")
-    assert out["long"]["say"] == "1 h 15 min"
-    assert (out["there"]["fill"], out["there"]["say"]) == ("100", "Nearly there")
-    # no time is told where none is known
-    assert (out["noTime"]["going"], out["noTime"]["say"]) == (True, "")
-    assert (out["none"]["going"], out["none"]["say"], out["none"]["mark"]) == (False, "", "")
-    # one only waited or searched for is not arriving: no ring
-    assert (out["waiting"]["going"], out["waiting"]["label"]) == (False, "Downloads")
-
-
-def test_the_chip_tells_the_next_to_land_from_all_of_a_show() -> None:
-    out = _run("chip")
-    assert out["several"]["say"] == "4 h 20 min"
-    assert out["several"]["label"] == "Downloads, next one in 2 min, all of it in 4 h 20 min"
-    # Another title's lands before the one that is first all in.
-    assert out["others"]["say"] == "20 min"
-    assert out["others"]["label"] == "Downloads, next one in 2 min, all of it in 20 min"
-    # A part of it stands still: there is no time for all.
-    assert out["stopped"]["say"] == "Needs you"
-    assert out["stopped"]["label"] == "Downloads, next one in 2 min, 1 needs you"
-
-
-def test_the_chip_s_mark_says_what_wants_a_look_and_its_label_says_it_in_words() -> None:
-    out = _run("chip")
-    assert out["none"]["label"] == "Downloads"
-    assert out["next"]["label"] == "Downloads, next one in 12 min"
-    assert out["there"]["label"] == "Downloads, next one nearly there"
-    assert (out["needs"]["mark"], out["needs"]["say"]) == ("needs", "Needs you")
-    assert out["needs"]["label"] == "Downloads, 2 need you"
-    assert out["long"]["label"] == "Downloads, next one in 1 h 15 min, 1 needs you"
-    assert (out["ready"]["mark"], out["ready"]["say"]) == ("ready", "Ready")
-    assert out["ready"]["label"] == "Downloads, 1 ready to watch, next one in 12 min"
-    # Out of order or out of reach, nothing is promised.
-    for off in ("off", "lost"):
-        assert (out[off]["mark"], out[off]["going"], out[off]["say"]) == ("off", False, ""), off
-        assert out[off]["label"] == "Downloads, not available", off
-
-
-def test_a_press_opens_the_panel_another_shuts_it_and_opening_is_seeing_what_is_ready() -> None:
-    out = _run("press")
-    assert out["prefetched"] == 2
-    assert out["opened"] == [["chip", False, "chip"]]
-    assert (out["before"], out["after"]) == ("1 ready to watch", True)
-    assert out["closed"] == [True]
-    assert out["admin"] == [["chip", True, "chip"]]
+def test_a_press_opens_the_panel_and_another_shuts_it() -> None:
+    assert _run("press") == {
+        "opened": [["chip", False, "chip"]],
+        "closed": [True],
+        "admin": [["chip", True, "chip"]],
+    }
 
 
 def test_every_link_to_downloads_opens_the_panel_which_gives_the_link_its_focus_back() -> None:
@@ -344,17 +303,11 @@ def test_the_address_downloads_opens_the_panel_and_leaves_the_address_as_the_pag
     assert out["other"] is False
 
 
-def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offering_play() -> None:
+def test_one_of_theirs_that_becomes_ready_is_told_by_a_toast_offering_play() -> None:
     out = _run("readyMoment")
-    # ready already, the tick alone: nothing is announced
-    assert out["firstReady"] == {"mark": "ready", "toasts": 0}
-    assert out["theirs"] == 0
-    assert out["moment"] == {
-        "mark": "ready",
-        "say": "Ready",
-        "label": "Downloads, 1 ready to watch",
-        "toast": [["Dune is ready", "Play"]],
-    }
+    # ready already: nothing is announced
+    assert (out["firstReady"], out["theirs"]) == (0, 0)
+    assert out["moment"] == [["Dune is ready", "Play"]]
     assert out["toastPlayed"] == ["/watch/play/9?resume=1"]
 
 
@@ -367,10 +320,8 @@ def test_the_old_address_over_a_sheet_opens_the_panel_once_the_sheet_is_up() -> 
     assert _run("dlOverSheet") == {"early": False, "open": True, "address": ["/history"]}
 
 
-def test_an_admin_s_chip_says_ready_only_of_the_admin_s_own_downloads() -> None:
-    out = _run("adminReady")
-    assert out["theirs"] == {"mark": "", "toasts": 0}
-    assert out["own"] == {"mark": "ready", "toasts": ["Ta is ready"]}
+def test_an_admin_is_told_only_of_their_own_that_are_ready() -> None:
+    assert _run("adminReady") == {"theirs": 0, "own": ["Ta is ready"]}
 
 
 def test_the_ready_toast_shows_the_poster_when_they_asked_and_closes() -> None:
@@ -400,37 +351,6 @@ def test_the_ready_toast_says_by_the_day_when_they_asked() -> None:
         "You asked for it on 13 November",
         None,
     ]
-
-
-def test_the_menu_counts_only_the_person_s_own_ready_titles_not_yet_seen() -> None:
-    out = _run("unseen")
-    # two of three are new; one only added to the library, one downloading and one of
-    # somebody else's are not counted
-    assert out["first"] == {
-        "name": "Profile menu, robin, 2 ready to watch",
-        "menu": "2 ready to watch",
-    }
-    # what is no longer ready is forgotten
-    assert out["pruned"] == ["radarr::1"]
-
-
-def test_opening_a_title_or_seeing_it_in_downloading_takes_it_off_the_count() -> None:
-    out = _run("unseen")
-    assert out["opened"]["menu"] == "1 ready to watch"
-    assert out["shown"] == {"name": "Profile menu, robin", "menu": None}
-    assert out["kept"] == ["radarr::1", "radarr::2", "radarr::3"]
-
-
-def test_what_one_person_has_seen_leaves_the_count_of_another_on_the_same_browser() -> None:
-    assert _run("unseen")["otherPerson"] == "3 ready to watch"
-
-
-def test_a_browser_that_refuses_its_storage_still_counts_and_forgets_what_was_seen() -> None:
-    assert _run("noStorage") == {"first": "2 ready to watch", "seen": "1 ready to watch"}
-
-
-def test_the_menu_line_of_what_is_ready_is_reached_only_while_it_shows() -> None:
-    assert _run("readyKeys") == {"hidden": "account", "shown": "profile-ready", "href": "/?dl=1"}
 
 
 def test_a_long_name_on_the_profile_button_is_cut_short() -> None:
@@ -610,16 +530,3 @@ def test_the_swell_rests_a_few_per_cent_past_its_height_at_any_frame_rate() -> N
 def test_a_downloads_row_whose_pane_was_kept_open_opens_no_panel_on_a_later_close() -> None:
     assert _run("dlFromPaneAsked", kept=True)["open"] is False
     assert _run("dlFromPaneAsked", kept=False)["open"] is True
-
-
-def test_the_header_s_badge_has_the_colour_of_the_list_s_triangle() -> None:
-    assert _run("badge") == {
-        "noIndexer": "stopped",
-        "notSetUp": "unset",
-        "clientOut": "stopped",
-        "viewerFind": "stopped",
-        "viewerOut": "stopped",
-        "starting": "off",
-        "fine": "",
-        "untold": "",
-    }

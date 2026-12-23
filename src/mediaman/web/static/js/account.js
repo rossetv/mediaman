@@ -1068,52 +1068,15 @@
     });
   }
 
-  /* The tiles of the hub: History's latest event and, for an admin, how the services stood when Settings
-     last checked them. The hub never checks a service itself: the checks share one rate limit with Settings.
-     Each tile is said again as the hub shows; the newest answer wins. */
-
-  function lastWhen(iso) {
-    var at = new Date(iso);
-    if (isNaN(at)) return '';
-    var today = new Date(Date.now());
-    if (at.toDateString() === today.toDateString()) return at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    // Day and month stay together on a tile's line, so that a narrow tile never leaves the month alone.
-    return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).replace(' ', '\u00a0');
-  }
-
-  // The server's labels that read as a verb before a title; the others follow the title.
-  var VERBS = ['downloaded', 're-downloaded', 'deleted', 'kept', 'scheduled'];
-
-  // "marlowe finished Interstellar · 21:04", the dot held between its neighbours by no-break spaces so a wrapped line never starts or ends on it. A security event is named by its title, and an event whose
-  // label is no verb as "Title: label".
-  function eventLine(item, me) {
-    var name = item.who && item.who.name;
-    var mine = name === me;
-    var verb = item.action === 'play' ? (item.finished ? 'finished' : 'started') : item.action_label;
-    var words;
-    if (item.is_security) words = mine ? item.line_title : item.line_title + ' by ' + (name || 'a former user');
-    else if (item.action === 'play' || VERBS.indexOf(verb) >= 0) words = (mine ? 'You' : name || 'A former user') + ' ' + verb + ' ' + item.line_title;
-    else words = item.line_title + ': ' + verb;
-    var at = (item.fields || []).filter(function (f) { return f.at; })[0];
-    var time = at ? lastWhen(at.at) : '';
-    return time ? words + '\u00a0\u00b7\u00a0' + time : words;
-  }
+  /* The hub's tile of Settings, an admin's: how the services stood when Settings last checked them. The
+     hub never checks a service itself: the checks share one rate limit with Settings.
+     It is said again as the hub shows; the newest answer wins. */
 
   function initTiles() {
-    var history = document.getElementById('account-tile-history');
     var settings = document.getElementById('account-tile-settings');
-    var neutral = settings ? settings.textContent : '';
-    if (!history) return function () {};
+    if (!settings) return function () {};
+    var neutral = settings.textContent;
     var asked = 0;
-
-    function sayHistory(me) {
-      MM.api.get('/api/history?per_page=20').then(function (data) {
-        if (me !== asked) return;
-        var items = data.items || [];
-        var shown = items.filter(function (i) { return !i.is_security; })[0] || items[0];
-        history.textContent = shown ? eventLine(shown, history.getAttribute('data-me')) : 'Nothing yet';
-      }, function () { /* It keeps what it says. */ });
-    }
 
     // From the pills Settings' own checks left in the page. A check refused for the rate limit, or not yet
     // answered, says nothing either way; with any such, or Settings not yet loaded, the tile keeps its line.
@@ -1145,8 +1108,6 @@
 
     return function () {
       var me = ++asked;
-      sayHistory(me);
-      if (!settings) return;
       MM.api.get('/api/setup/state').then(function (state) {
         if (me === asked) saySettings((state.progress && state.progress.missing) || []);
       }, function () {

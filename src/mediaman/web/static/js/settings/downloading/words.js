@@ -284,6 +284,9 @@
         });
     },
     nzbget_paused: function (p) {
+      if (p.what === 'space') {
+        return alone('NZBGet is paused while the disk is full', 'It goes on by itself once there is room.');
+      }
       // A pause of what follows a download, which Resume does not end.
       if (p.what === 'post') {
         return alone('NZBGet isn’t finishing its downloads',
@@ -419,6 +422,27 @@
       return folder(p, 'mediaman can’t write to a library folder',
         'It can’t write to ' + (p.path || 'it') + ', so nothing finished can be filed there.', {
           todo: 'Give it the right to write to that folder where mediaman is installed, then restart it.',
+          acts: [check('all', 'Check again')]
+        });
+    },
+    // Finished downloads of several titles that could not be put in the library for one cause.
+    cannot_file: function (p) {
+      if (p.what === 'not_unpacked') {
+        return folder(p, 'NZBGet doesn’t unpack what it downloads', 'So nothing gets into the library.', {
+          todo: 'Switch Unpack on in NZBGet, under Settings, Unpack. Save, then reload NZBGet.',
+          acts: [check('all', 'Check again'), ['visit', 'Open NZBGet', 'ghost']]
+        });
+      }
+      if (p.what === 'no_folder') {
+        return folder(p, 'Finished downloads have no folder to go through',
+          'A folder they go through can’t be used, so nothing gets into the library.', {
+            todo: 'Check NZBGet’s category folders and that the disk is connected.',
+            acts: [check('all', 'Check again')]
+          });
+      }
+      return folder(p, 'mediaman can’t write to ' + (p.path || 'the library folder'),
+        'So finished downloads don’t get into the library there.', {
+          todo: 'Check the disk and the folder’s permissions.',
           acts: [check('all', 'Check again')]
         });
     },

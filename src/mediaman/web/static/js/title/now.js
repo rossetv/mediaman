@@ -30,11 +30,15 @@
 
   function looking(x) { return !!x.looking || (x.state === 'searching' && !x.told); }
 
+  /* A copy that took the place of a file changes no count: that it is over is its landing. */
   function landed(was, now) {
-    if (now.library_ref && now.library_ref !== was.library_ref) return true;
+    if (was.copy && !now.copy) return true;
     var had = {};
-    was.seasons.forEach(function (s) { had[s.number] = s.have; });
-    return now.seasons.some(function (s) { return s.have > had[s.number]; });
+    was.seasons.forEach(function (s) { had[s.number] = s; });
+    return now.seasons.some(function (s) {
+      var before = had[s.number];
+      return !!before && (s.have > before.have || (!!before.part && !s.part));
+    });
   }
 
   function watch(url, first, changed, arrived) {
@@ -67,7 +71,9 @@
 
     function take(next) {
       // Evicted as it was read, the title goes by another ref: the whole of it says which.
-      if (!next.seasons) { arrived(); return; }
+      // In the library now, it plays once the whole of it is read: till then it stands as it did, and
+      // a read that fails is made again, as this one is.
+      if (!next.seasons || (next.library_ref && next.library_ref !== now.library_ref)) { arrived(); return; }
       var was = now;
       if (next.outage !== 'starting') starts = 0;
       else if (++starts >= STARTING_READS) next.stalled = true;

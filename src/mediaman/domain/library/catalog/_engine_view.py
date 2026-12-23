@@ -306,7 +306,6 @@ class EngineView(DownloadView):
             return {
                 "text": unplayed_words(why, key.kind) if why else "Can’t play yet",
                 "icon": "i-circle-exclamation",
-                "stuck": wrong,
                 "arriving": True,
             }
         return said

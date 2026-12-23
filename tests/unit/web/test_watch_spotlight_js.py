@@ -218,9 +218,9 @@ def test_a_pick_already_asked_for_says_how_it_is_getting_on_and_cannot_be_asked_
     out = _run("alreadyAsked")
 
     assert out == {
-        "queued": ["Up next", True, 0],
+        "queued": ["Getting it", True, 0],
         "downloading": ["34% · 12 min left", True, 0],
-        "needs_attention": ["Delayed", True, 0],
+        "needs_attention": ["Getting it", True, 0],
     }
 
 

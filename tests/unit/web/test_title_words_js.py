@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import re
 from pathlib import Path
@@ -56,11 +57,8 @@ def test_a_copy_that_waits_for_room_is_said_to_wait_and_not_to_be_stuck(season):
     for told in (None, "no_space"):
         copy_ = {**ROOM, "told": told, "season": season, "episode": 2 if season else None}
         admins, viewers = (_line(name, admin, copy=copy_) for admin in (True, False))
-        for said in (admins, viewers):
-            assert "waits for space. " in said
-            assert "Looking" not in said and "stuck" not in said
-        assert "3 GB more" in admins and "Films" in admins
-        assert "Films" not in viewers
+        assert admins == viewers
+        assert "Another copy" in admins and admins.endswith("waits for space.")
 
 
 def test_a_season_all_here_says_beside_that_what_waits_for_space():
@@ -79,17 +77,44 @@ def test_a_season_all_here_says_beside_that_what_waits_for_space():
         "8 episodes · Another copy waits for space",
         "8 episodes · Another copy waits for space",
     ]
-    assert [(r["mark"], r["bad"]) for r in rows[1:]] == [("here", False)] * 2
+    assert [r["mark"] for r in rows[1:]] == ["here"] * 2
 
 
-def test_a_silent_indexer_is_told_and_never_said_to_be_looked_at_now():
-    part = {"state": "searching", "looking": False, "told": "unheard", "stuck": None}
-    text = "The place that had a copy didn’t answer. mediaman asks it again by itself."
-    assert _line("ttl_lost", item={**part, "mine": True}) == text
-    assert _stand("ttl_lost", item={**part, "mine": True})["text"] == "Not found yet"
-    gone = {"number": 1, "status": "asked", "have": 0, "out": 8, "all": 8, "coming": []}
-    [row] = _ask(["season", {**gone, "part": part}, True, {}])
-    assert row["text"] == "Not found yet"
+@pytest.mark.parametrize("admin", [True, False])
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"state": "searching", "looking": False, "told": "none_taken", "sought": True},
+        # Searched before, it only waits for tomorrow's searches.
+        {"state": "stuck", "looking": False, "told": "daily_limit", "sought": True},
+        {"state": "given_up", "looking": False, "told": None, "sought": True},
+    ],
+)
+def test_what_is_not_to_be_had_yet_is_said_so_with_the_mail_only_where_one_comes(item, admin):
+    item = {**TITLES["ttl_lost"]["now"]["item"], **item}
+    assert _stand("ttl_lost", admin, item=item)["text"] == "Not available yet"
+    told = "We’ll keep looking and tell you."
+    assert _line("ttl_lost", admin, item=item, mail="on", mailed=True) == told
+    for none in ({"mail": "on", "mailed": False}, {"mail": None, "mailed": True}):
+        assert _line("ttl_lost", admin, item=item, **none) == "We’ll keep looking."
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"state": "queued", "percent": None},
+        # Tried again, and dropped for the next copy where that does not help.
+        {"state": "needs_attention", "stuck": "other", "why": "It would not unpack", "percent": 40},
+        {"state": "needs_attention", "stuck": "admin", "percent": 40},
+    ],
+)
+def test_a_copy_that_waits_or_is_tried_again_is_being_got_with_no_time_and_no_reason(item) -> None:
+    said = _stand("ttl_coming", item={**TITLES["ttl_coming"]["now"]["item"], **item})
+    assert (said["text"], said["pct"], said["mode"]) == ("Getting it", None, "way")
+    d, now = _one_coming({**item, "looking": False})
+    line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], True, now])
+    assert line["text"] == "Season 3 is on its way."
+    assert (row["text"], row["press"]["text"]) == ("Getting it", "Cancel")
 
 
 BUTTONS = {
@@ -101,8 +126,8 @@ BUTTONS = {
     "ttl_here_show": ("play", "Play S1 E2"),
     "ttl_evicted": ("get", "Get it back"),
     "ttl_soon_asked": ("way", "Out 14 Mar 2027"),
-    "ttl_lost": ("way", "Not found yet"),
-    "ttl_stuck": ("stuck", "Needs you"),
+    "ttl_lost": ("way", "Not available yet"),
+    "ttl_stuck": ("way", "Getting it"),
     "ttl_room": ("way", "Waiting for space"),
     "ttl_empty": ("none", ""),
     "ttl_setup": ("way", "Not looking yet"),
@@ -125,24 +150,15 @@ def test_room_is_said_to_be_made_only_while_titles_are_going() -> None:
     assert going["text"] == "Making room"
 
 
-def test_a_viewer_is_told_no_reason_no_copy_counts_and_nothing_to_mend() -> None:
+def test_nobody_is_asked_to_mend_anything_whatever_is_so_of_a_title() -> None:
     calls = []
-    for title in TITLES.values():
-        calls += [["stand", title["d"], title["now"], False]]
-        calls += [["line", title["d"], title["now"], False]]
-        calls += [["season", s, False, title["now"]] for s in title["now"]["seasons"]]
-    said = _ask(*calls)
-    text = json.dumps(said)
-    for hidden in (
-        "password protected",
-        "copies seen",
-        "Looked ",
-        "Needs you",
-        '"act": "downloads"',
-    ):
-        assert hidden not in text
-    assert _stand("ttl_stuck", admin=False)["text"] == "Delayed"
-    assert _line("ttl_stuck", admin=False) == "An admin has to sort this one out."
+    for title, admin in itertools.product(TITLES.values(), (True, False)):
+        calls += [["stand", title["d"], title["now"], admin]]
+        calls += [["line", title["d"], title["now"], admin]]
+        calls += [["season", s, admin, title["now"]] for s in title["now"]["seasons"]]
+    text = json.dumps(_ask(*calls))
+    for never in ("password protected", "copies seen", "Looked ", "Needs you", "stuck", "Is this"):
+        assert never not in text
 
 
 @pytest.mark.parametrize(
@@ -188,20 +204,28 @@ def test_email_is_promised_before_asking_only_when_on_and_after_only_when_one_wa
     assert _line("ttl_coming", item=item) == ""
 
 
-def test_looking_is_said_only_until_the_first_search_has_ended() -> None:
-    item = TITLES["ttl_lost"]["now"]["item"]
-    fresh = {**item, "told": None, "group": "way", "next_look": None}
-    assert _stand("ttl_lost", item=fresh)["text"] == "Looking for a copy"
-    assert _stand("ttl_lost")["text"] == "Not found yet"
-
-
-def test_why_nothing_was_found_and_when_it_looks_next() -> None:
-    assert _line("ttl_lost") == (
-        "Looked 20 min ago. 14 copies seen. None fits its quality rules. Next look in 4 h."
-    )
-    assert _line("ttl_lost", admin=False) == "No good copy is out there yet. Next look in 4 h."
-    # Nothing is promised while the download program is out.
-    assert "Next look" not in _ask(["told", TITLES["ttl_lost"]["now"]["item"], True, "client"])[0]
+@pytest.mark.parametrize(
+    ("told", "next_look", "again"),
+    [
+        ("turn", None, ""),
+        ("daily_limit", "2026-12-23T00:00:00+00:00", "Looks again at 00:00. "),
+        ("unavailable", "2026-12-25T06:00:00+00:00", "Looks again on 25 December. "),
+        # A time that has passed says nothing.
+        ("daily_limit", "2026-12-22T14:00:00+00:00", ""),
+    ],
+)
+def test_what_no_search_has_ended_for_is_still_looked_for_and_says_when(
+    told, next_look, again
+) -> None:
+    waits = {"state": "searching", "looking": False, "told": told, "sought": False}
+    item = {**TITLES["ttl_lost"]["now"]["item"], **waits, "next_look": next_look}
+    for admin in (True, False):
+        assert _stand("ttl_lost", admin, item=item)["text"] == "Looking for a copy"
+        assert _line("ttl_lost", admin, item=item) == f"{again}You’ll get an email when it’s ready."
+    d, now = _one_coming({**waits, "next_look": next_look})
+    line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], False, now])
+    assert line["text"] == f"Season 3 is being looked for. {again}".strip()
+    assert row["text"] == "Looking for a copy"
 
 
 def test_a_title_others_asked_for_is_not_said_to_be_in_ones_downloads_and_can_be_told_of_by_mail():
@@ -237,7 +261,7 @@ def test_a_season_whose_copy_waits_for_the_news_server_is_on_hold_as_in_the_list
     ]
 
 
-def test_a_season_with_episodes_that_wait_for_a_check_is_not_said_to_be_all_here() -> None:
+def test_a_season_with_episodes_that_are_not_to_be_had_is_not_said_to_be_all_here() -> None:
     _, now = _title("ttl_mixed")
     held = {**next(s for s in now["seasons"] if s["number"] == 2), "checks": 2}
 
@@ -245,8 +269,8 @@ def test_a_season_with_episodes_that_wait_for_a_check_is_not_said_to_be_all_here
         ["season", held, True, now], ["episode", {"number": 9, "state": "check"}, held, now]
     )
 
-    assert (row["mark"], row["text"]) == ("part", "8 of 10 here · 2 wait for a check")
-    assert "check" in episode
+    assert (row["mark"], row["text"]) == ("part", "8 of 10 here")
+    assert episode == "Not available yet"
 
 
 def test_episodes_the_guide_lists_no_longer_are_told_apart_and_leave_the_season_whole() -> None:
@@ -268,22 +292,6 @@ def test_episodes_the_guide_lists_no_longer_are_told_apart_and_leave_the_season_
     assert (said(0, 0), said(6, 0, refusal="removed")) == ("", "")
     [row] = _ask(["season", {**whole, "unlisted": 6, "sought": 6}, True, now])
     assert row["mark"] == "here"
-
-
-def test_episodes_that_wait_for_a_check_are_told_beside_whatever_else_is_so_of_the_season() -> None:
-    _, now = _title("ttl_mixed")
-    seasons = {s["number"]: s for s in now["seasons"]}
-    looked = {"state": "searching", "looking": True, "told": None}
-    told = _ask(
-        ["season", {**seasons[14], "part": None, "all": 0, "out": 0, "checks": 8}, True, now],
-        ["season", {**seasons[3], "part": looked, "coming": [], "checks": 2}, True, now],
-        ["season", {**seasons[6], "part": looked, "checks": 1}, True, now],
-    )
-    assert [r["text"] for r in told] == [
-        "8 episodes · All wait for a check",
-        "6 of 12 here · The rest is looked for · 2 wait for a check",
-        "Looking for a copy · 1 waits for a check",
-    ]
 
 
 def test_a_title_that_is_in_place_offers_the_mail_of_the_season_that_came() -> None:
@@ -309,10 +317,20 @@ def test_a_season_an_admin_deleted_is_told_so_and_an_admin_may_get_it_back() -> 
         ["season", gone, True, now],
         ["season", {**gone, "askable": False}, False, now],
     )
-    assert line["text"] == "Season 9 was deleted by an admin."
+    assert line["text"] == "Season 9 was deleted."
     assert line["link"] == {"act": "get", "text": "Get it back", "seasons": [9]}
-    assert (row["text"], row["press"]["act"]) == ("Deleted by an admin", "get")
+    assert (row["text"], row["press"]["act"]) == ("Deleted", "get")
     assert (theirs["text"], theirs["press"]) == ("Deleted by an admin", None)
+    folds = _ask(["run", [gone, gone], now, True], ["run", [gone, gone], now, False])
+    assert [r["text"] for r in folds] == ["Deleted", "Deleted by an admin"]
+
+
+def test_a_show_all_of_which_was_deleted_tells_a_viewer_alone_who_did_it() -> None:
+    d, now = _title("ttl_none_show")
+    now = _deleted(now, 1, 2, 3)
+    admins, viewers = _ask(["line", d, now, True], ["line", d, now, False])
+    assert admins["text"] == "Deleted."
+    assert viewers["text"] == "An admin deleted this show, and only an admin can bring it back."
 
 
 def _deleted(now: dict, *numbers: int) -> dict:
@@ -381,7 +399,7 @@ def _copy(**more) -> dict:
 
 def test_a_copy_on_its_way_says_how_the_copy_stands_and_never_play() -> None:
     assert _line("ttl_here", copy=_copy()) == "A better copy: 34% · 12 min left."
-    assert _line("ttl_here", copy=_copy(state="queued")) == "A better copy: Up next."
+    assert _line("ttl_here", copy=_copy(state="queued")) == "A better copy: on its way."
 
 
 def test_a_season_whose_copy_is_to_be_replaced_says_so_in_its_row() -> None:
@@ -431,7 +449,7 @@ def _replaced(numbers: list[int], **part) -> tuple[dict, dict]:
         **now["seasons"][0], "status": "held", "have": 30, "out": 30, "all": 30, "coming": [],
         "airs": None, "part": {
             "state": "stuck", "percent": None, "minutes": None, "looking": False,
-            "told": "none_taken", "day": None, "stuck": None, "replacing": numbers, **part,
+            "told": "none_taken", "sought": True, "day": None, "stuck": None, "replacing": numbers, **part,
         },
     }]  # fmt: skip
     return d, now
@@ -442,8 +460,8 @@ def _replaced(numbers: list[int], **part) -> tuple[dict, dict]:
     [
         (
             [1, 2], {},
-            "30 episodes · Another copy of 2 episodes waits its turn",
-            "Another copy of 2 episodes of Season 1 is looked for when its turn comes.",
+            "30 episodes · There’s no other copy yet",
+            "There’s no other copy yet.",
         ),
         (
             [4], {"looking": True},
@@ -466,16 +484,7 @@ def test_a_season_that_lacks_episodes_speaks_before_one_that_is_all_here() -> No
     lacks["part"] = {**lacks["part"], "replacing": []}
     now["seasons"].append(lacks)
     (line,) = _ask(["line", d, now, True])
-    assert line["text"].startswith("Season 2: ")
-
-
-def test_a_stuck_season_says_which_of_its_episodes_and_why_in_a_sentence() -> None:
-    why = "Season 3, episode 11 runs 54 minutes, so it may hold two episodes."
-    d, now = _one_coming({"state": "needs_attention", "stuck": "other", "why": why})
-    line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], True, now])
-    said = "Episode 11 runs 54 minutes, so it may hold two episodes."
-    assert line["text"] == f"Season 3 is stuck. {said}"
-    assert row["text"] == f"Needs you. {said}"
+    assert line["text"] == "Season 2 isn’t available yet. We’ll keep looking."
 
 
 def test_a_season_that_comes_in_several_downloads_is_told_of_all_of_them() -> None:
@@ -520,8 +529,8 @@ def test_the_bar_of_a_season_is_the_season_s_and_not_that_of_its_next_episode() 
 
 def test_a_film_that_stands_still_for_the_news_server_says_so() -> None:
     item = {**TITLES["ttl_coming"]["now"]["item"], "told": "news_server"}
-    assert _line("ttl_coming", item=item).startswith("NZBGet gets nothing from its news server.")
-    assert _line("ttl_coming", False, item=item).startswith("An admin has to look")
+    for admin in (True, False):
+        assert _line("ttl_coming", admin, item=item).endswith("It goes on by itself.")
 
 
 def test_a_show_is_checked_while_mediaman_starts_as_a_film_is() -> None:
@@ -533,20 +542,19 @@ def test_a_show_is_checked_while_mediaman_starts_as_a_film_is() -> None:
 
 def test_an_admin_is_promised_the_mail_where_the_size_of_a_film_is_not_known() -> None:
     d, now = _title("ttl_none", mail="on")
-    (line,) = _ask(["line", d, now, True, {"low": None, "high": None, "free": None}])
+    (line,) = _ask(["line", d, now, True, {"low": None, "high": None, "spare": None}])
     assert line["text"] == "You’ll get an email when it’s ready."
 
 
 @pytest.mark.parametrize(
     ("stuck", "goes_on"),
-    [("disk", "once the disk is back"), ("room", "once there is"), ("admin", "sort this one out")],
+    [("disk", "once the disk is back"), ("room", "as soon as there is room")],
 )
 def test_a_viewer_is_told_whether_what_is_held_up_goes_on_by_itself(stuck, goes_on) -> None:
     item = {**TITLES["ttl_stuck"]["now"]["item"], "stuck": stuck}
     assert goes_on in _line("ttl_stuck", False, item=item)
     d, now = _one_coming({"state": "needs_attention", "stuck": stuck})
-    line, row = _ask(["line", d, now, False], ["season", now["seasons"][1], False, now])
-    assert goes_on in line["text"] and goes_on in row["text"]
+    assert goes_on in _ask(["line", d, now, False])[0]["text"]
 
 
 def test_specials_are_and_a_season_is() -> None:
@@ -579,20 +587,20 @@ def test_a_title_that_cannot_be_asked_for_now_says_why() -> None:
 SEASONS = {
     1: ("off", "Evicted yesterday to make room for Saltmarsh", "Get back"),
     2: ("here", "8 episodes", None),
-    3: ("part", "6 of 10 here · Episode 7 is coming, 71%", None),
-    4: ("dl", "34% · 12 min left", None),
-    5: ("lost", "Not found yet", None),
-    6: ("wait", "Up next", None),
-    7: ("room", "Waiting for space. It carries on by itself", None),
-    8: ("bad", "Needs you. The download is password protected.", "Downloads"),
+    3: ("part", "6 of 10 here · Episode 7 is coming, 71%", "Cancel"),
+    4: ("dl", "34% · 12 min left", "Cancel"),
+    5: ("lost", "Not available yet", "Cancel"),
+    6: ("wait", "Getting it", "Cancel"),
+    7: ("room", "Waiting for space. It carries on by itself", "Cancel"),
+    8: ("wait", "Getting it", "Cancel"),
     9: ("dl", "Nearly there", None),
     10: ("off", "Out 14 Mar 2027", "Get it then"),
-    11: ("off", "Deleted by an admin", None),
+    11: ("off", "Deleted", None),
     12: ("off", "Can’t be asked for yet", None),
-    13: ("part", "5 of 8 here · The rest isn’t fetched", None),
-    14: ("lost", "Couldn’t find it", None),
+    13: ("part", "5 of 8 here", None),
+    14: ("lost", "Not available yet", "Cancel"),
     15: ("off", "8 episodes", "Get"),
-    16: ("wait", "Out 14 Mar 2027", None),
+    16: ("wait", "Out 14 Mar 2027", "Cancel"),
     17: ("part", "6 of 10 here · The next one airs on 2 January 2027", None),
 }
 
@@ -612,7 +620,7 @@ def test_a_held_download_reads_on_hold_and_never_stuck() -> None:
     now = TITLES["ttl_mixed"]["now"]
     downloading = now["seasons"][4]
     row = _ask(["season", downloading, True, {**now, "outage": "paused"}])[0]
-    assert (row["text"], row["bad"]) == ("34% · On hold", False)
+    assert row["text"] == "34% · On hold"
 
 
 def test_a_fold_of_alike_seasons_says_how_they_all_stand_without_counting() -> None:
@@ -627,7 +635,7 @@ def test_a_fold_of_alike_seasons_says_how_they_all_stand_without_counting() -> N
         "Evicted yesterday",
         "Evicted",
         "On their way",
-        "Not found yet",
+        "Not available yet",
     ]
 
 
@@ -648,16 +656,30 @@ def test_a_missing_episode_says_whether_it_is_coming() -> None:
     ]
 
 
-def test_room_is_a_range_and_a_warning_only_where_it_may_not_fit() -> None:
-    gb = 1024**3
-    fits, tight, unknown = _ask(
-        ["room", {"low": 7 * gb, "high": 20 * gb, "free": 410 * gb}],
-        ["room", {"low": 50 * gb, "high": 90 * gb, "free": 40 * gb}],
-        ["room", {"low": None, "high": None, "free": None}],
-    )
-    assert fits == "Usually 7 to 20 GB. 410 GB is free."
-    assert tight == "Usually 50 to 90 GB, and 40 GB is free. It may have to wait for room."
-    assert unknown == ""
+@pytest.mark.parametrize(
+    ("low", "high", "spare", "evicts", "said"),
+    [
+        (7, 20, 410, False, "Usually 7 to 20 GB. 410 GB is spare."),
+        (
+            50, 90, 40, False,
+            "Usually 50 to 90 GB, and 40 GB is spare. It may have to wait for room.",
+        ),
+        (
+            7, 13, 5, True,
+            "Usually 7 to 13 GB, and 5 GB is spare. Older titles will be removed to make room.",
+        ),
+        (
+            7, 13, 10, True,
+            "Usually 7 to 13 GB, and 10 GB is spare. Older titles may be removed to make room.",
+        ),
+        (7, 13, 0, True, "Usually 7 to 13 GB. Older titles will be removed to make room."),
+        (None, None, None, False, ""),
+    ],
+)  # fmt: skip
+def test_room_is_what_is_spare_and_who_goes_for_it_is_said(low, high, spare, evicts, said) -> None:
+    size = {"low": low, "high": high, "spare": spare}
+    size = {k: None if v is None else v * 1024**3 for k, v in size.items()}
+    assert _ask(["room", {**size, "evicts": evicts}]) == [said]
 
 
 def test_the_words_keep_to_what_an_old_tv_browser_runs() -> None:
@@ -727,58 +749,15 @@ def test_a_season_with_one_episode_downloading_says_that_it_is_one() -> None:
     assert "episode 3, 71%" in _line("ttl_mixed", seasons=[held, one])
 
 
-def test_a_copy_in_doubt_is_asked_about_as_downloads_asks_whatever_is_here() -> None:
-    kept = {"download": "1", "file": "a.mkv", "videos": 1, "bytes": 1, "replaces": [1], "more": 0,
-            "why": "its name says Windward (1998)", "found": False}  # fmt: skip
-    item = {**TITLES["ttl_stuck"]["now"]["item"], "stuck": "doubt", "title": "Windward (2019)"}
-    for name in ("ttl_stuck", "ttl_here"):
-        said = _line(name, item={**item, "kept": kept})
-        assert said.startswith("Is this Windward (2019)? mediaman isn’t sure: its name says")
-    told = "A copy was found that may be another title’s. An admin has to look at it first."
-    assert _line("ttl_stuck", False, item=item) == told
-
-
-#: A search that only waits its turn, as the server tells of one never made and of one made before.
-_UNMADE = {"state": "searching", "looking": False, "told": "turn"}
-_MADE = {"state": "searching", "looking": False, "told": None}
-
-
-@pytest.mark.parametrize(
-    ("waits", "said"), [(_UNMADE, "Not looked for yet"), (_MADE, "Not found yet")]
-)
-def test_a_search_that_only_waits_is_not_said_to_be_looking_on_any_part_of_the_page(waits, said):
-    film = {**TITLES["ttl_lost"]["now"]["item"], **waits, "group": "looking"}
-    _, now = _title("ttl_mixed")
-    season = {s["number"]: s for s in now["seasons"]}[5]
-    season["part"] = {**season["part"], **waits}
-    missing = {"number": 1, "day": "2026-01-02", "state": "looking", "title": "One"}
-
-    button = _stand("ttl_lost", item=film)["text"]
-    line = _line("ttl_lost", item=film)
-    row, run, episode = _ask(
-        ["season", season, True, now], ["run", [season], now], ["episode", missing, season, now]
-    )
-
-    assert button == said
-    for words in (line, row["text"], run["text"], episode):
-        assert "Looking" not in words
-    assert "Looked 20 min ago." in line and "Next look in 4 h." in line
-    assert episode == "Wanted"
-
-
-def test_a_copy_that_only_waits_its_turn_is_not_said_to_be_looked_for_now():
+def test_a_better_copy_nobody_waits_for_is_told_of_only_once_it_comes():
     _, now = _title("ttl_mixed")
     season = {s["number"]: s for s in now["seasons"]}[2]
-    copy_ = {"copy": "better", "season": 2, "episode": None, "state": "searching", "looking": False}
+    copy_ = {"copy": "better", "season": 2, "episode": None, "state": "searching", "looking": True}
 
-    [said] = _ask(["copyOf", season, True, {**now, "copy": copy_}])
-    [asked] = _ask(["copyOf", season, True, {**now, "copy": {**copy_, "looking": True}}])
-
-    assert "Looking" not in said and "turn" in said
-    assert asked.startswith("Looking for a better copy")
+    assert _ask(["copyOf", season, {**now, "copy": copy_}]) == [""]
 
 
-def test_a_title_that_only_waits_for_a_yes_is_not_said_to_be_lost_or_without_a_good_copy() -> None:
+def test_a_title_whose_disk_is_away_is_on_hold_and_not_without_a_copy() -> None:
     asks = {"folder": "films", "page": "settings/files/library-7"}
     part = {"state": "given_up", "looking": False, "told": None, "asks": asks}
     _, now = _title("ttl_mixed")
@@ -789,14 +768,14 @@ def test_a_title_that_only_waits_for_a_yes_is_not_said_to_be_lost_or_without_a_g
     item = {"state": "searching", "looking": False, "told": "none_taken", "asks": asks}
 
     rows = _ask(["season", none, True, now], ["season", some, True, now], ["run", [none], now])
-    [told] = _ask(["told", {**item, "seen": {"n": 3, "why": None}}, True, ""])
 
     assert [r["text"] for r in rows] == [
         "On hold",
         "6 of 10 here · The rest is on hold",
         "On hold",
     ]
-    assert told == "The films folder is empty. Say whether its disk is connected."
+    line = _line("ttl_lost", item={**TITLES["ttl_lost"]["now"]["item"], **item})
+    assert line.endswith("It goes on once the disk is back.")
 
 
 def test_a_held_episode_says_why_it_does_not_play_whatever_comes_of_its_season() -> None:

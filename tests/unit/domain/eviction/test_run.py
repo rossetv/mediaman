@@ -240,7 +240,7 @@ def test_an_eviction_a_crash_cut_off_is_booked_by_the_next_pass(conn, disk):
 
 
 def _playing(rating_key: str) -> PlexSession:
-    return PlexSession("ann", "tv", "tv", rating_key, False, True, 0.0, rating_key=rating_key)
+    return PlexSession(rating_key=rating_key)
 
 
 def test_an_eviction_lined_up_but_never_begun_is_dropped_not_carried_out(conn, disk):

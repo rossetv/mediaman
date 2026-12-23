@@ -21,7 +21,11 @@ from mediaman.domain.library import catalog
 from mediaman.shared.format import format_bytes, time_left
 
 # Words for the states the list adds to those the poll's page knows.
-_LABELS = {"stuck": "Looking for a copy", "given_up": "Couldn’t find it", "coming": "Coming"}
+_LABELS = {
+    "stuck": "Not available yet",
+    "given_up": "Not available yet",
+    "coming": "Coming",
+}
 
 
 def engine_status(
@@ -105,7 +109,7 @@ def _listed(dl_id: str, name: str, media_type: str, listed: titles.Item) -> Down
     space = ""
     # The page tells a download that waits for room as one being put in its place, with the
     # wait in ``space``. Who holds the link can have no title removed for it.
-    if state == "waiting_for_space" or (state == "needs_attention" and listed.get("by_itself")):
+    if state == "waiting_for_space":
         state, space = "almost_ready", MAKING_ROOM if listed.get("making") else WAITING
     item = build_item(
         dl_id=dl_id,
@@ -122,6 +126,8 @@ def _listed(dl_id: str, name: str, media_type: str, listed: titles.Item) -> Down
     )
     if state in _LABELS:
         item["state_label"] = _LABELS[state]
+    if state in ("stuck", "given_up") and not listed.get("sought"):
+        item["state_label"] = "Looking for a copy"
     if space:
         item["space"] = space
         item["state_label"] = label(space == MAKING_ROOM)
@@ -150,7 +156,7 @@ def _with_list_fields(
         told["stuck"] = listed["stuck"] if listed["stuck"] in kept else "admin"
     if "asks" in listed:
         told["asks"] = {**listed["asks"], "page": ""}
-    for field in ("day", "looking", "arriving", "told", "coming"):
+    for field in ("day", "looking", "sought", "next_look", "arriving", "told", "coming"):
         if field in listed:
             told[field] = listed[field]
     return item

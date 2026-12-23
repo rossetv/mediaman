@@ -9,6 +9,7 @@ import pytest
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.arriving import row, stand_in
 
 pytestmark = pytest.mark.e2e
 
@@ -178,62 +179,44 @@ def test_a_double_tap_on_devices_signs_out_nobody(
 
 
 @both_motions
-def test_try_another_copy_is_not_pressed_on_the_title_that_took_the_place_of_the_first(
+def test_the_second_tap_on_cancel_does_not_cancel_the_row_that_slid_under_it(
     browser: Any, watch_state: WatchApp, still: bool
 ) -> None:
     page = _phone(browser, watch_state, still)
-
-    def stuck(key: str, title: str) -> dict[str, Any]:
-        return {
-            "key": key, "group": "needs", "state": "needs_attention", "kind": "film",
-            "title": title, "href": "/", "poster_url": "", "percent": None, "minutes": None,
-            "season": None, "episode": None, "ready": 0, "of": 0, "play": None, "mine": False,
-            "can": ["another", "stop"], "stuck": "other", "why": "It is password protected",
-            "who": [],
-        }  # fmt: skip
-
-    items = [stuck("movie-501", "Salt Lamp"), stuck("movie-502", "Copper Lane")]
+    # So many that the sheet is full: a short one hangs from its foot, and the rows below stay put.
+    rows = [row(501 + n, f"Film {n}") for n in range(14)]
     asked: list[str] = []
 
-    def said(route: Any) -> None:
-        route.fulfill(
-            json={"ok": True, "admin": True, "outage": "", "stops": [], "rate": 0, "items": items}
-        )
-
-    def another(route: Any) -> None:
+    def cancelled(route: Any) -> None:
         key = route.request.url.split("/")[-2]
         asked.append(key)
-        item = next(i for i in items if i["key"] == key)
-        item.update(group="way", state="searching", can=["stop"], stuck=None, why=None)
-        said(route)
+        rows[:] = [r for r in rows if r["key"] != key]
+        route.fulfill(json={"ok": True, "arrived": 0, "all": False, "again": [{}], "items": []})
 
     try:
-        page.route("**/api/downloads", said)
-        page.route("**/api/downloads/*/another", another)
+        stand_in(page, rows)
+        page.route("**/api/downloads/*/stop", cancelled)
         page.goto(f"{watch_state.url}/?dl=1")
-        first = page.locator("[data-k='movie-501'] [data-act='another']")
+        first = page.locator("[data-k='movie-501'] [data-act='cancel']")
         first.wait_for()
         capture.settle(page)
         where = _middle(first)
 
         _hold_clock(page)
         page.touchscreen.tap(*where)
-        next_one = page.locator("[data-k='movie-502'] [data-act='another']")
-        page.locator("[data-k='movie-501'] [data-act='another']").wait_for(state="detached")
-        # What slides is drawn in its place at once, and only looks to be on its way.
+        page.locator("[data-k='movie-501']").wait_for(state="detached")
         page.wait_for_function(
             "() => !document.querySelector('.dlp__list').getAnimations({subtree: true})"
             ".some((a) => a.playState === 'running' && isFinite(a.effect.getComputedTiming().endTime))"
         )
-        where = _middle(next_one)
-        # The slide has just come to its end, or there was none; its end is as the first frame
-        # sees it, the page's clock having stood while it slid.
+        following = page.locator("[data-k='movie-502'] [data-act='cancel']")
+        assert _middle(following) == pytest.approx(where, abs=2)
         page.clock.run_for(250)
         page.touchscreen.tap(*where)
         page.clock.run_for(450)
         assert asked == ["movie-501"]
 
-        with page.expect_request("**/api/downloads/movie-502/another"):
+        with page.expect_request("**/api/downloads/movie-502/stop"):
             page.touchscreen.tap(*where)
     finally:
         capture.close(page)
@@ -303,43 +286,5 @@ def test_a_slow_double_click_does_not_answer_the_question_it_asked(
         page.mouse.down()
         page.mouse.up()
         page.wait_for_function("() => window.said === true")
-    finally:
-        capture.close(page)
-
-
-@pytest.mark.parametrize("gap", [450, 600])
-def test_a_row_of_downloads_opens_soon_after_another_was_unfolded(
-    browser: Any, watch_state: WatchApp, gap: int
-) -> None:
-    context = capture.new_context(
-        browser, watch_state.url, viewport="1280", token=watch_state.token("amy")
-    )
-    page = context.new_page()
-    items = [
-        {
-            "key": f"movie-{n}", "group": "way", "state": "searching", "kind": "film",
-            "title": f"Film {n}", "href": "/", "poster_url": "", "percent": None, "minutes": None,
-            "season": None, "episode": None, "ready": 0, "of": 0, "play": None, "mine": False,
-            "can": ["stop"], "stuck": None, "why": None, "who": [],
-        }
-        for n in range(3)
-    ]  # fmt: skip
-    try:
-        page.route(
-            "**/api/downloads",
-            lambda route: route.fulfill(
-                json={"admin": True, "outage": "", "stops": [], "rate": 0, "items": items}
-            ),
-        )
-        page.goto(f"{watch_state.url}/?dl=1")
-        rows = page.locator(".dlp-row__main")
-        rows.nth(2).wait_for()
-        capture.settle(page)
-        _hold_clock(page)
-        page.mouse.click(*_middle(rows.first))
-        page.clock.run_for(gap)
-        page.wait_for_function("() => document.querySelector('.dlp-row.is-open')")
-        page.mouse.click(*_middle(rows.nth(1)))
-        assert rows.nth(1).get_attribute("aria-expanded") == "true"
     finally:
         capture.close(page)

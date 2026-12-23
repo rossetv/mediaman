@@ -472,6 +472,33 @@ const scenarios = {
     };
   },
 
+  // Nothing has the words as typed: what they may have meant is asked for after a pause, once.
+  async meant() {
+    const p = load(ADMIN);
+    const guesses = (q) => q.calls.filter((c) => c.url.includes('guess=1')).length;
+    await p.search('orchrd');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    const atOnce = guesses(p);
+    p.wait();
+    await settle();
+    const asked = guesses(p);
+    await p.answer('guess=1', { guesses: ['Orchard Road', 'Orchard'] });
+    const line = p.doc.querySelector('.watch-results__hint').textContent;
+    const offered = p.results.querySelectorAll('.watch-try');
+    const names = offered.map((n) => n.textContent);
+    const status = p.status.textContent;
+    offered[0].listeners.click.forEach((fn) => fn({}));
+    await settle();
+    const found = load(ADMIN);
+    await found.search('orchard');
+    await found.answer('/api/watch/search?', { items: [LIB] });
+    await found.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    found.wait();
+    await settle();
+    return { atOnce, asked, line, names, status, typed: p.input.value, whenFound: guesses(found) };
+  },
+
   // TMDB not set up: no request for it, a hint under the library, and the viewer never reads "TMDB".
   async notConfigured() {
     const out = {};
@@ -2090,11 +2117,11 @@ const scenarios = {
     const item = (n, title, state, listed, more) => ({ key: 'r::' + n, title, kind: 'movie', state, percent: 0, ref: null, href: '/?dl=1', poster_url: '', listed: listed && { key: 'movie-' + n, kind: 'film', can: [], ...listed }, ...more });
     const items = [
       item(1, 'Orchard Coming In', 'downloading', { group: 'way', state: 'downloading', percent: 42, minutes: 14 }, { percent: 42, minutes_left: 14 }),
-      item(2, 'Orchard Wanted', 'stuck', { group: 'looking', state: 'searching', looking: false, told: 'none_found' }, { looking: false, line: 'last tried 15h ago' }),
+      item(2, 'Orchard Wanted', 'stuck', { group: 'looking', state: 'searching', looking: false, told: 'none_found', sought: true }, { looking: false, line: 'last tried 15h ago' }),
       item(3, 'Orchard Sought', 'searching', { group: 'way', state: 'searching', looking: true }),
       item(4, 'Orchard Waiting', 'searching', { group: 'way', state: 'waiting_for_space', room: {} }),
       item(5, 'Orchard Held', 'queued', { group: 'way', state: 'paused' }),
-      item(6, 'Orchard Broke', 'searching', { group: 'looking', state: 'searching', looking: false, told: 'failed' }),
+      item(6, 'Orchard Broke', 'searching', { group: 'looking', state: 'searching', looking: false, told: 'failed', sought: true }),
       item(7, 'Orchard Unmade', 'searching', { group: 'coming', state: 'coming', day: '2099-03-10' }),
       item(8, 'Orchard Done', 'ready', null, { percent: 100, line: '' }),
       item(9, 'Orchard Stopped', 'needs_attention', { group: 'needs', state: 'needs_attention', stuck: 'other', why: 'The disk refused it.' }),
