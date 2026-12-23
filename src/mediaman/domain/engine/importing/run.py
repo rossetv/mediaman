@@ -1089,7 +1089,7 @@ class Importer:
             if keeps := _spared(conn, grab, file_id):
                 return Left(chosen.file, Reason.SPARED, f"{state.FILE_STAYS}{keeps}")
             if not self._may_go_for(conn, grab, file_id):
-                return Left(chosen.file, Reason.DUPLICATE, "a good file of it is there already")
+                return Left(chosen.file, Reason.DUPLICATE, "it is no better than the file there")
         why = self._strange(conn, grab, ids, chosen.seconds)
         if not why and chosen.file.path in selection.unproved:
             why = _nothing_tells(conn, grab, ids)
@@ -1097,21 +1097,25 @@ class Importer:
         return Left(chosen.file, Reason.WHOSE, why) if why else None
 
     def _may_go_for(self, conn: sqlite3.Connection, grab: GrabMatch, file_id: int) -> bool:
-        """Whether a file of the title may go for what *grab* brings: it is to be replaced, a person
-        chose the very release, this was sent for in its place, or this is better by the title's
-        rules."""
+        """Whether a file of the title may go for what *grab* brings: it is to be replaced, and not
+        for a language this is in too, a person chose the very release, this was sent for in its
+        place, or this is better by the title's rules."""
         # Imported here: the search leads back to this module.
         from mediaman.domain.engine.search.context import NoProfile, load_context
 
         row, fetched = _file_row(conn, grab.kind, file_id), state.get_grab(conn, grab.grab_id)
-        if row is None or fetched is None or _other_show_state(row) in namesakes.NOT_THERE:
+        if row is None or fetched is None or _a_person_says(fetched):
             return True
-        if _a_person_says(fetched) or row["imported_from_grab_id"] == grab.grab_id:
+        wrong = _other_show_state(row) in namesakes.NOT_THERE
+        dubbed = wrong and row["other_show_why"] == namesakes.DUBBED
+        if (wrong and not dubbed) or row["imported_from_grab_id"] == grab.grab_id:
             return True
         came = _good_files(conn, grab)
         # Where any of it had no good file, it was sent for that one.
-        if fetched["origin"] == "upgrade" and all(
-            at is not None and at <= fetched["created_at"] for _file, at in came.values()
+        if (
+            not dubbed
+            and fetched["origin"] == "upgrade"
+            and all(at is not None and at <= fetched["created_at"] for _file, at in came.values())
         ):
             return True
         kind: Kind = "movie" if grab.kind == "movie" else "tv"
@@ -1120,6 +1124,8 @@ class Importer:
             ctx = load_context(conn, Unit(kind, grab.title_id), now)
         except NoProfile:
             return True  # no rules to weigh the two by
+        if dubbed:
+            return not ctx.merged.is_foreign(_parsed(grab).languages, ctx.original_language)
         parsed, fields = _parsed(grab), _file_fields(conn, grab, 0)
         offered = Standing(
             quality=file_quality(fields),

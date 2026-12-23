@@ -224,6 +224,13 @@ def test_a_release_in_another_language_is_not_even_fetched_for_a_file_that_is_wr
     assert show.search(DANISH.format(1).replace("GRP", "NEW")) == []
 
 
+def test_a_dub_on_its_way_already_does_not_take_the_place_of_one_marked_for_its_language(show):
+    wrong = show.tagged(1)
+    _mark(show, wrong)
+    done, _ = _comes(show, 60, release=DANISH.format(1).replace("GRP", "NEW"))
+    assert done.result is Result.FAILED and _file_of(show) == wrong
+
+
 # --- A good file stays -------------------------------------------------------
 
 SHAPES = {
