@@ -70,6 +70,8 @@ NO_ROOM = "The library disk is full"
 #: What the ``attention`` of a season still searched for says when all that was found of it are packs
 #: left out for their videos' names.
 UNNAMED_PACKS = "Only packs whose videos’ names don’t say their episodes were found"
+#: What the ``attention`` of what is still searched for says when copies of it wait for an admin.
+MAYBE_ANOTHER = "A copy was found that may be another title. An admin has to say"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
 #: it, is no longer wanted.
 UNWANTED = "no longer wanted"
@@ -113,7 +115,7 @@ class DailyLimitUsed(EngineUnavailable):
 
 
 class PickNotServed(EngineUnavailable):
-    """The indexer did not hand over the release a person picked. The message says why in words
+    """The indexer did not hand over the release a person waits for. The message says why in words
     for them."""
 
 
@@ -301,7 +303,7 @@ class QueueItem:
     replaces_existing: bool = False
     #: What is wrong, in plain words, when it needs attention; while searching, ``NO_ROOM`` when
     #: the last search found a release the disk has no room for, ``UNNAMED_PACKS`` when what was
-    #: found is left out for that.
+    #: found is left out for that, ``MAYBE_ANOTHER`` when what was found waits for an admin.
     attention: str = ""
     #: Held only while a disk is away: it goes on by itself once that is back.
     disk_away: bool = False
@@ -398,7 +400,8 @@ class Landing:
     title: str
     folder: str
     bytes: int
-    #: A better copy of files there that nobody asked for: no title goes for its room.
+    #: A better copy of files there that nobody asked for, or one that may be another title's: no
+    #: title goes for its room.
     unasked: bool = False
 
 
@@ -733,7 +736,12 @@ class Engine(Protocol):
         ...
 
     def grab(
-        self, release: Release, *, replace_existing: bool = False, picked: bool = False
+        self,
+        release: Release,
+        *,
+        replace_existing: bool = False,
+        pressed: bool = False,
+        picked: bool = False,
     ) -> str:
         """Fetch *release* and return the download's ref.
 
@@ -746,10 +754,13 @@ class Engine(Protocol):
         ``EXISTING_FILE`` is taken. Raises ``ReleaseGone``, ``Evicted``, ``GrabRefused`` and
         ``EngineUnavailable``.
 
-        *picked* says a person chose this very release by hand: it is asked for even when so
-        many of the title's releases were just gone that no other would be, and though its
-        indexer is resting after a failure. Raises ``PickNotServed`` when the indexer does not
-        hand it over.
+        *pressed* says a person waits for this copy: it is asked for even when so many of the
+        title's releases were just gone that no other would be, and though its indexer is resting
+        after a failure. Raises ``PickNotServed`` when the indexer does not hand it over. *picked*
+        says the same, and that they chose this very release by hand, so that it is the title's:
+        any other takes the place of a file only where its name and length show it to be this
+        title's and not another's of the name, and is refused, or left for a person once down,
+        where in doubt.
         """
         ...
 

@@ -596,6 +596,18 @@ const scenarios = {
     return { queued, downloading: at() };
   },
 
+  // Two titles of one name, kind and year: a card follows the one of its own id, whatever its ref.
+  async titleChangedOfANamesake() {
+    const same = { title: 'Title tmdb-movie-5' };
+    const p = load({ items: [card('tmdb-movie-6', same), card('movie-100', { ...same, tmdb_ref: 'tmdb-movie-6' }),
+      card('movie-101', { title: 'Renamed', tmdb_ref: 'tmdb-movie-5' }), card('rec-9', { ...same, tmdb_ref: 'tmdb-movie-6' })] });
+    await settle();
+    const detail = { ref: 'rec-50', tmdb_ref: 'tmdb-movie-5', download_state: 'queued', download_pct: null,
+      title: same.title, kind: 'movie', year: 2024 };
+    (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail }));
+    return ['tmdb-movie-6', 'movie-100', 'movie-101', 'rec-9'].map((ref) => badgeOf(p.doc, ref));
+  },
+
   // TMDB fails: each discover row says so with Try again, which loads them in place.
   async discoverFailed() {
     let fail = true;

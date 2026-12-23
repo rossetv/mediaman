@@ -601,7 +601,12 @@ class FakeEngine:
         return tuple(found)
 
     def grab(
-        self, release: Release, *, replace_existing: bool = False, picked: bool = False
+        self,
+        release: Release,
+        *,
+        replace_existing: bool = False,
+        pressed: bool = False,
+        picked: bool = False,
     ) -> str:
         self._answering()
         tracked = self._tracked(release.key)

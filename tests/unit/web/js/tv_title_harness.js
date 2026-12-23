@@ -291,6 +291,13 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // A play the server refuses with `error`: what is said over the page.
+  async playRefused(error) {
+    const t = await titled('movie-101', { 'app/title/movie-101': MOVIE(), play: [error === 'unreachable' ? 502 : 422, { ok: false, error }] });
+    t.hit('Resume');
+    await t.step(50);
+    return { plays: t.paths('play').length, said: t.toast(), errors: t.errors };
+  },
   // What a title that mediaman cannot read says: `how` is the status and error answered for `ref`.
   async troubled(how) {
     const [status, error, ref = 'movie-101'] = how.split(':');

@@ -54,6 +54,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadNoAnswerError,
     DownloadRefusedError,
 )
+from mediaman.domain.engine.decide.specs import in_doubt, unsure
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import (
@@ -65,7 +66,7 @@ from mediaman.domain.engine.grab.nzb_fetch import (
 from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import presence
+from mediaman.domain.engine.library import namesakes, presence
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.time import now_utc
@@ -264,6 +265,7 @@ class Grabber:
         requested_by: int | None = None,
         asked: bool = False,
         only_way: bool = False,
+        pressed: bool = False,
         picked: bool = False,
     ) -> str:
         """Take the verdict's release for the title of *ctx* and return the grab's ref.
@@ -273,9 +275,10 @@ class Grabber:
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
         replaces files, be they another show's, is refused (``HeldBack``) while the allowance
-        holds it back. *only_way* says nothing else brought what is missing of it.
-        A *picked* release is asked for however many of the title's are gone, and though its
-        indexer is backing off.
+        holds it back. *only_way* says nothing else brought what is missing of it. One *pressed*
+        for is asked for however many of the title's are gone, and though its indexer is backing
+        off. *picked* says the same, and that a person chose this very release; any other takes the
+        place of a file only where it is surely the title's, whoever asked.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
@@ -299,18 +302,21 @@ class Grabber:
             if untold := _held_untold(conn, unit, candidate):
                 raise NamesNoEpisode(untold)
             raise GrabRefused("; ".join(r.text for r in verdict.rejections))
+        if not picked and in_doubt(candidate, ctx):
+            raise GrabRefused(f"{candidate.name}: it may be another title's than the file there")
         if origin != "press" and failures.deleted_by_hand(
             conn, unit.kind, unit.title_id, candidate.name
         ):
             raise GrabRefused(f"{candidate.name}: deleted by hand in the download client")
 
-        if not picked and blocked_everywhere(candidate, self._indexers, self._status):
+        pressed = pressed or picked
+        if not pressed and blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
             )
         offered = [c.indexer_id for c in (candidate, *candidate.fallbacks)]
-        if not picked and self._asked_enough(unit, offered):
+        if not pressed and self._asked_enough(unit, offered):
             raise TooManyGone(
                 f"{candidate.name}: too many releases of the title are gone from its indexers;"
                 " tried again later"
@@ -326,17 +332,28 @@ class Grabber:
                 raise LibraryWaking(presence.WAKING.format(folder=folder))
             raise LibraryAway(presence.why_away(conn, folder))
 
+        if namesakes.waits_for_another(conn, unit.kind, unit.title_id, ctx.mistaken & set(slots)):
+            raise GrabRefused(
+                f"{candidate.name}: the file there stays while the other show's disk is away"
+            )
+
         asked = asked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
+        # The right copy of what is there as another show's file is no more urgent than a better
+        # one, unless a person asked for it.
         upgrades = replace_existing and any(s in ctx.standings for s in slots)
         others = allowance.with_another_shows_file(conn, candidate.episode_ids)
+        if unit.kind == "movie":
+            # Another film's file is none of this one's, whoever said so.
+            others |= ctx.mistaken
         fills = any(s not in ctx.standings and s not in others for s in slots)
         limited = not asked and (upgrades or bool(others))
+        doubted = not picked and unsure(candidate, ctx)
         tracking_id = uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
         try:
             # Only these take turns: a person's grab never waits on a disk that hangs.
-            with self._record_lock if limited else contextlib.nullcontext():
+            with self._record_lock if limited or doubted else contextlib.nullcontext():
                 if limited:
                     size = candidate.size_bytes
                     alone = only_way and fills
@@ -350,6 +367,11 @@ class Grabber:
                         raise HeldBack(
                             f"{candidate.name}: {why}", for_room=why == allowance.NO_SPARE_ROOM
                         )
+                spare = allowance.spare_room(conn, unit) if doubted else None
+                if spare is not None and candidate.size_bytes > spare:
+                    raise HeldBack(
+                        f"{candidate.name}: it may be another title's, and no title goes for it"
+                    )
                 grab_id = state.begin_grab(
                     conn,
                     tracking_id=tracking_id,
@@ -372,18 +394,20 @@ class Grabber:
                     priority=priority,
                     requested_by=requested_by,
                     asked=int(asked),
+                    picked=int(picked),
+                    unsure=int(doubted),
                     client_id=target.client_id,
                 )
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
-        if not limited:
+        if not (limited or doubted):
             allowance.make_way(conn, self._clock())
 
         gone: list[Candidate] = []
         try:
             fetched = fetch_first(
                 candidate, self._indexers, self._status, self._pacer, on_gone=gone.append,
-                picked=picked,
+                pressed=pressed,
             )  # fmt: skip
         except Exception as exc:
             # A link may sit in an error this module did not raise, so only ours are kept.

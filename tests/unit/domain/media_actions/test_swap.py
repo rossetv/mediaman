@@ -663,6 +663,24 @@ def test_a_film_whose_file_changed_since_the_press_is_left_with_it_and_not_count
     assert coming(fake) == []
 
 
+def test_no_look_of_a_swap_says_a_person_picked_the_copy(monkeypatch, conn, plex):
+    """They pressed for another copy, and never saw which: the engine refuses one in doubt."""
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+
+    def in_doubt(_found, *, picked=False, pressed=False, **_how):
+        assert pressed and not picked
+        raise GrabRefused("it may be another title's")
+
+    monkeypatch.setattr(fake, "grab", in_doubt)
+    old = file_of(fake, FILM)
+    run(conn)
+    swap.look_again(conn, "secret")
+
+    assert file_of(fake, FILM) == old
+    assert swap.load(conn, "401").step in swap.AGAIN
+
+
 def test_a_mark_the_engine_did_not_take_is_tried_again_on_the_daily_look(monkeypatch, conn, plex):
     fake = film_engine()
     pressed_film(monkeypatch, conn, plex, fake)

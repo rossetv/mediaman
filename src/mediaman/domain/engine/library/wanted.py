@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from mediaman.domain.engine.api import STOPPED
-from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
+from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL, TAKEN
 from mediaman.domain.engine.library.store import (
     ALONE,
     _table,
@@ -75,7 +75,11 @@ def _needs_file(
 ) -> bool:
     if file_row is None:
         return True
-    if file_row["upgrades_stopped"] or unknown_quality_at_cutoff(file_row):
+    if file_row["upgrades_stopped"]:
+        return False
+    if file_row["other_show_state"] == TAKEN:
+        return True
+    if unknown_quality_at_cutoff(file_row):
         return False
     return below(file_row, profile)
 
@@ -128,7 +132,8 @@ def _wanted(
 
 def wanted_episodes(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[sqlite3.Row]:
     """Monitored episodes of monitored, non-evicted seasons with no file or a file below cutoff;
-    one that is another show's (``namesakes.NOT_THERE``) counts as none.
+    one that is another show's (``namesakes.NOT_THERE``) counts as none, and one that may be, taken
+    as the only one, is below it.
 
     Each row is the episode's, plus resolved_profile_id and resolved_overrides.
     """
@@ -150,7 +155,8 @@ def wanted_episodes(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list
 
 
 def wanted_movies(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[sqlite3.Row]:
-    """Monitored, non-evicted movies with no file or a file below cutoff.
+    """Monitored, non-evicted movies with no file or a file below cutoff; one a person has replaced
+    as another film's counts as none, and one that may be another's is below it.
 
     Each row is the movie's, plus resolved_profile_id and resolved_overrides.
     """
@@ -165,7 +171,8 @@ def wanted_movies(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[s
         "SELECT f.*"
         + _MOVIES_FROM
         + " JOIN engine_movie_files f ON f.id = m.file_id"
-        + _MOVIES_WHERE,
+        + _MOVIES_WHERE
+        + f" AND f.id NOT IN ({FILMS_NOT_THERE_SQL})",
         below_cutoff,
     )
 
@@ -326,8 +333,8 @@ _EPISODE_FILES = (
 
 def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
     """A person stopped this download: nothing takes the place of the files it was to replace
-    by itself until they are wanted again. An episode whose file is another show's counts as
-    having none, so it is the episode that is no longer wanted."""
+    by itself until they are wanted again. An episode or a film whose file is another title's
+    counts as having none, so it is what is no longer wanted."""
     with own_transaction(conn):
         items = conn.execute(
             "SELECT episode_id, movie_id FROM engine_grab_items WHERE grab_id = ?", (grab_id,)
@@ -335,6 +342,11 @@ def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
         for item in items:
             if item["movie_id"] is not None:
                 conn.execute(_MOVIE_FILES, (1, item["movie_id"]))
+                conn.execute(
+                    "UPDATE engine_movies SET monitored = 0"
+                    f" WHERE id = ? AND file_id IN ({FILMS_NOT_THERE_SQL})",
+                    (item["movie_id"],),
+                )
             else:
                 conn.execute(_EPISODE_FILES + "id = ?)", (1, item["episode_id"]))
                 conn.execute(

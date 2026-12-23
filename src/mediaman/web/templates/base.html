@@ -36,7 +36,7 @@
   {% block head %}{% endblock %}
 </head>
 {% set cast_on = request is defined and request.state and request.state.google_cast and request.state.google_cast_account %}
-<body data-page="{{ nav_active or '' }}"{% if cast_on %} data-cast-account="{{ request.state.google_cast_account() }}"{% endif %}>
+<body data-page="{{ nav_active or '' }}"{% if in_session and request.state.user_role|default('') == 'admin' %} data-admin{% endif %}{% if cast_on %} data-cast-account="{{ request.state.google_cast_account() }}"{% endif %}>
   {% include "_icons.html" %}
   <a class="skip-link" href="#main-content">Skip to content</a>
   {% block nav %}{% endblock %}

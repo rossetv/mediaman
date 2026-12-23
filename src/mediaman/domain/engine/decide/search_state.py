@@ -19,7 +19,12 @@ from typing import Any
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import presence, wanted
-from mediaman.domain.engine.state import SEARCH_REASONS, TRIED_ANOTHER, own_transaction
+from mediaman.domain.engine.state import (
+    LET_GO_SQL,
+    SEARCH_REASONS,
+    TRIED_ANOTHER,
+    own_transaction,
+)
 from mediaman.shared.time import parse_iso_utc
 
 #: How a search's job is ranked against others waiting. A person's press goes first.
@@ -46,6 +51,8 @@ MAX_INTERRUPTIONS = 3
 DAILY_LIMIT = "daily_limit"
 #: How a search ends that found a release only want of room kept out.
 NO_SPACE = "no_space"
+#: The same of one that may be another title's, which no title goes to make room for.
+UNSURE_NO_SPACE = "unsure_no_space"
 #: The ``engine_meta`` key of the turns the indexers owe, as [indexer id, unit, since when].
 _OWED_KEY = "owed_searches"
 #: What the ``engine_meta`` keys of the backlog's last ask by a name start with, one a unit.
@@ -250,6 +257,17 @@ def claim_next(
             )
 
 
+def keeps_in_doubt(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> bool:
+    """Whether a download of the title waits for a person, as it may be another title's."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    row = conn.execute(
+        f"SELECT 1 FROM engine_grabs g JOIN {table} t ON t.id = g.title_id"
+        " WHERE g.kind = ? AND t.tmdb_id = ? AND g.state = 'held' AND g.in_doubt = 1 LIMIT 1",
+        (kind, tmdb_id),
+    ).fetchone()
+    return row is not None
+
+
 def sweep_waits(conn: sqlite3.Connection, now: str) -> bool:
     """Whether a sweep's search waits to run. Only the oldest is left waiting: any beside it are
     closed unrun, as they would all run at once when the daily limits let them."""
@@ -269,6 +287,8 @@ def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> 
     """Close the title's searches for another copy still waiting, unrun: a person stopped
     them. Nothing takes the place of the files they were for by itself until they are wanted
     again."""
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
     table = "engine_movies" if kind == "movie" else "engine_series"
     with own_transaction(conn):
         conn.execute(
@@ -285,7 +305,8 @@ def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> 
             " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
             " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
             " JOIN engine_grabs n ON n.id = j.grab_id"
-            " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed')",
+            " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed'"
+            f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL} OR {LET_GO_SQL}))",
             (kind, TRIED_ANOTHER, tmdb_id),
         ).fetchall()
     for grab in grabs:

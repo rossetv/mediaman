@@ -96,6 +96,16 @@ def test_page_has_no_inline_script_or_style(name):
     assert [t for t, a in page.elements if "style" in a] == []
 
 
+@pytest.mark.parametrize(("role", "told"), [("admin", True), ("viewer", False)])
+def test_a_page_tells_its_scripts_when_an_admin_reads_it(role, told):
+    request = SimpleNamespace(
+        state=SimpleNamespace(username="maren", user_role=role, google_cast=False)
+    )
+    _, page = _render({**EPISODE, "request": request})
+    body = next(a for t, a in page.elements if t == "body")
+    assert ("data-admin" in body) is told
+
+
 def test_hls_loads_before_the_player_script():
     _, page = _render(EPISODE)
     srcs = [a["src"] for t, a in page.elements if t == "script" and a.get("src")]

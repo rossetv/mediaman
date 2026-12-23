@@ -336,7 +336,7 @@ function load(opts = {}) {
     if (e.detail.phase === 'done' && ctx.MM.title.page && ctx.MM.title.page.ref()) ctx.MM.title.page.refresh();
   });
   const run = () => {
-    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? 'watch/play-on.js' : [], 'core/later.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js', 'title/sheet.js').concat(opts.manage ? ['watch/admin.js', 'title/manage.js'] : [], 'title/episodes.js', 'title/seasons.js', 'watch/detail.js')
+    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? ['watch/another-copy.js', 'watch/play-on.js'] : [], 'core/later.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js', 'title/sheet.js').concat(opts.manage ? ['watch/admin.js', 'title/manage.js'] : [], 'title/episodes.js', 'title/seasons.js', 'watch/detail.js')
       .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
     explore();
     ctx.MMWatch.address.start();
@@ -1510,6 +1510,16 @@ const scenarios = {
     click(p.doc, p.q('[data-ttl-act="primary"]'));
     await settle();
     return p.text('.ttl__error');
+  },
+
+  // A pick's ref says nothing of which title it is: what the page tells of it does.
+  async eventOfAPickNamesItsTitle() {
+    const item = { state: 'searching', group: 'way', looking: true, told: null, mine: true, can: [] };
+    const p = load({ routes: { '/api/watch/title/rec-5': Object.assign({}, REC_DL, { tmdb_ref: 'tmdb-movie-78', now: nowOf({ item }) }) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('rec-5', {});
+    await settle();
+    return p.events.map((e) => [e.ref, e.tmdb_ref]);
   },
 
   // Opening a title tells its cards what its reply says, even where this page knew nothing: gone from

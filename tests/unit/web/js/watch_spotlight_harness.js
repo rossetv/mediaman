@@ -48,7 +48,7 @@ function load(opts = {}) {
   const posts = [];
   const told = [];
   const ctx = {
-    document: Object.assign(doc, { dispatchEvent: (e) => { told.push(e.detail.download_state); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); } }),
+    document: Object.assign(doc, { dispatchEvent: (e) => { told.push(e.detail); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); } }),
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } }, console, JSON, Array, Object, String, Promise,
     WeakMap, WeakSet, Date, Error, Map, Set, parseInt, parseFloat, encodeURIComponent,
     Math: Object.assign(Object.create(Math), { random: opts.seed ? seeded(opts.seed) : () => 0.999999 }),
@@ -101,6 +101,42 @@ function filled(p) {
 }
 
 const scenarios = {
+  // Another film of the pick's name, kind and year leaves it be; the pick's own film under another
+  // ref has the button read again, and so does its name where the event has no id.
+  async namesakes() {
+    const hero = async () => {
+      const p = load({ items: [pick(1)] });
+      const get = p.box.querySelector('.rec-spot__get');
+      get.wake();
+      await settle();
+      const reads = p.asked.length;
+      const send = (over) => p.doc.listeners['mm:title-changed'].forEach((fn) => fn({ detail:
+        { download_state: 'in_library', title: 'Pick 1', kind: 'movie', year: 2024, ...over } }));
+      return { get, send, follows: () => p.asked.length > reads };
+    };
+    let p = await hero();
+    p.send({ ref: 'tmdb-movie-9' });
+    const otherRef = p.follows();
+    p.send({ ref: 'pick-7', tmdb_ref: 'tmdb-movie-9' });
+    const otherPick = p.follows();
+    p.send({ ref: 'movie-100', tmdb_ref: 'tmdb-movie-1', title: 'Renamed' });
+    const same = p.follows();
+    p = await hero();
+    p.send({ ref: 'pick-7' });
+    return { otherRef, otherPick, same, noId: p.follows() };
+  },
+
+  // What it tells the page of a title it queued.
+  async tellsOfItsTitle() {
+    const p = load({ items: [pick(1)] });
+    const get = p.box.querySelector('.rec-spot__get');
+    get.wake();
+    await settle();
+    fire(p.doc, get, 'click');
+    await settle();
+    return p.told.map((d) => d.tmdb_ref);
+  },
+
   // What is on its way says how far it is and leads to Downloads; a press on it asks for nothing.
   async alreadyAsked() {
     const out = {};
@@ -152,7 +188,7 @@ const scenarios = {
     const label = get.textContent;
     fire(p.doc, get, 'click');
     await settle();
-    return { label, sent: p.posts.map((x) => x[1]), after: get.textContent, reads: p.asked.length, told: p.told };
+    return { label, sent: p.posts.map((x) => x[1]), after: get.textContent, reads: p.asked.length, told: p.told.map((d) => d.download_state) };
   },
 
   // The title's page tells of every step of a download: the pick is asked about only as it turns.

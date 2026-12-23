@@ -88,7 +88,7 @@ def fetch_first(
     *,
     clock: Callable[[], float] = time.monotonic,
     on_gone: Callable[[Candidate], object] = lambda _copy: None,
-    picked: bool = False,
+    pressed: bool = False,
 ) -> Fetched:
     """The NZB of *candidate*, else of the first of its fallbacks that serves one.
 
@@ -98,7 +98,7 @@ def fetch_first(
     or ``FETCH_BUDGET_S`` ran out before the copies left were tried. *on_gone* is told of each
     copy whose indexer said it no longer has it, however the fetch ends.
 
-    A release a person *picked* is asked for from an indexer that is backing off too, whose rest
+    A release a person *pressed* for is asked for from an indexer that is backing off too, whose rest
     neither ends nor grows by the answer; what keeps it from them is told as ``PickNotServed``.
     """
     gone: list[str] = []
@@ -113,10 +113,10 @@ def fetch_first(
             gone.append(f"indexer {copy.indexer_id} is not configured")
             continue
         resting = _blocked(slot, status)
-        if resting and picked and _over_limit(slot, status):
+        if resting and pressed and _over_limit(slot, status):
             unavailable.append(DAILY_LIMIT.format(name=slot.name, what="downloads"))
             continue
-        if resting and not picked:
+        if resting and not pressed:
             unavailable.append(f"{slot.name} is backing off or over its daily grab limit")
             continue
         host = _host(copy.item.link)
@@ -126,7 +126,7 @@ def fetch_first(
         except (NewznabError, SafeHTTPRateLimited) as exc:
             is_gone, why = _failure(exc, slot, None if resting else status)
             said = f"{slot.name}: {why}"
-            if picked and not is_gone:
+            if pressed and not is_gone:
                 said = f"{slot.name} did not hand over that copy: {plain_failure(why.removeprefix('failed: '))}."
             (gone if is_gone else unavailable).append(said)
             # A page that is not an NZB may be a passing fault of the indexer's: only its own
@@ -140,7 +140,7 @@ def fetch_first(
         status.record_grab(slot.id)
         logger.info("fetched the NZB of %s from %s (%s)", copy.name, slot.name, host)
         return Fetched(copy, nzb)
-    if unavailable and picked:
+    if unavailable and pressed:
         raise PickNotServed(" ".join(unavailable))
     if unavailable:
         raise EngineUnavailable("; ".join(unavailable + gone))

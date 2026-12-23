@@ -143,6 +143,12 @@ def test_choose_a_season_is_dimmed_and_asks_for_nothing_while_none_is_ticked() -
     assert float(style(".tvx .tvx-btn.is-off", "tv-title.css")["opacity"]) < 1
 
 
+def test_a_refusal_the_tvs_own_page_says_is_not_said_again_over_it() -> None:
+    for error in ("another_title", "unplayable", "unplayable_dolby_vision_5"):
+        assert _title("playRefused", error) == {"plays": 1, "said": "", "errors": []}
+    assert "Plex is not answering" in _title("playRefused", "unreachable")["said"]
+
+
 def test_a_toast_never_covers_the_top_bar() -> None:
     toast, bar = style(".tvx-toast", "tv-app.css"), style(".tva-bar", "tv-app.css")
     assert "top" not in toast or px(toast["top"]) >= px(bar["top"]) + px(bar["height"])

@@ -7,7 +7,8 @@ Order, first difference wins: quality, revision, language (Dolby Vision breaks a
 count (a season pack outranks any other release, then a standard show prefers fewer episodes and
 an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up to a week,
 then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
-A release that may be another show's of the same name comes after all that are not.
+A release that may be another show's of the same name comes after all that are not; one that only
+the indexer's id says is the title's comes after those as good that say so themselves, a pack too.
 Deliberate differences: torrent comparisons are gone, and one post that several indexers carry
 is merged first, so it is one candidate with the others as fallbacks.
 """
@@ -73,7 +74,7 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     taken: list[Candidate] = []
     covered: set[int] = set()
     missing = ctx.wanted - ctx.standings.keys()
-    while pick := _first_for_missing(ordered, missing - covered, covered):
+    while pick := _first_for_missing(ordered, missing - covered, covered, ctx):
         taken.append(pick)
         covered.update(pick.episode_ids)
     for candidate in ordered:
@@ -86,29 +87,33 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
 
 
 def _first_for_missing(
-    ordered: list[Candidate], missing: frozenset[int], covered: set[int]
+    ordered: list[Candidate], missing: frozenset[int], covered: set[int], ctx: TitleContext
 ) -> Candidate | None:
     """The best candidate that brings some of *missing* and overlaps nothing in *covered*. One
     is passed over when taking it would leave a missing episode out of reach that can be had
-    together with all it brings."""
+    together with all it brings, from a release as sure to be the title's."""
     free = [c for c in ordered if covered.isdisjoint(c.episode_ids)]
     holders: dict[int, list[frozenset[int]]] = {episode: [] for episode in missing}
-    for held in {frozenset(c.episode_ids) for c in free}:
+    doubts: dict[frozenset[int], tuple[int, bool]] = {}
+    for c in free:
+        held = frozenset(c.episode_ids)
+        doubts[held] = min(_doubt(c, ctx), doubts.get(held, (3, True)))
+    for held in doubts:
         for episode in held & missing:
             holders[episode].append(held)
 
-    def passed_over(held: frozenset[int]) -> bool:
+    def passed_over(held: frozenset[int], doubt: tuple[int, bool]) -> bool:
         return any(
             sets
             and all(held & other for other in sets)
-            and any(held & missing <= other for other in sets)
+            and any(held & missing <= other and doubts[other] <= doubt for other in sets)
             for episode, sets in holders.items()
             if episode not in held
         )
 
     for candidate in free:
         held = frozenset(candidate.episode_ids)
-        if held & missing and not passed_over(held):
+        if held & missing and not passed_over(held, _doubt(candidate, ctx)):
             return candidate
     return None
 
@@ -134,9 +139,19 @@ def _merge(group: list[Candidate]) -> Candidate:
     return replace(lead, fallbacks=tuple(fallbacks.values()))
 
 
+def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
+    """How far the release may be another title's of the name, and whether only the indexer's id
+    says that it is not."""
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import unsure
+
+    return _DOUBT.get(c.whose.says, 0), unsure(c, ctx)
+
+
 def _key(
     c: Candidate, ctx: TitleContext, numbers: dict[int, tuple[int, int]], now: datetime
 ) -> tuple[int | float | tuple[int, int], ...]:
+    doubt, by_id = _doubt(c, ctx)
     quality = ctx.merged.rank(c.quality)
     score = ctx.merged.ranking_score(list(c.languages), c.dolby_vision, ctx.original_language)
     lowest = min((numbers.get(i, (0, 0)) for i in c.episode_ids), default=(0, 0))
@@ -145,11 +160,12 @@ def _key(
         # Of the shows of one name, a release that proves it is this one's goes first, whatever
         # its quality: the other show's may come in a better one. One with a year that is no
         # show's comes last.
-        _DOUBT.get(c.whose.says, 0),
+        doubt,
         -(quality if quality is not None else -1),
         -c.revision.real,
         -c.revision.version,
         -score,
+        by_id,
         not c.season_pack,
         -count if ctx.series_type == "anime" else count,
         lowest,

@@ -987,7 +987,7 @@
       if (!r.setup) {
         telling = true;
         document.dispatchEvent(new CustomEvent('mm:title-changed', {
-          detail: { ref: p.card.ref, download_state: 'queued', download_pct: null, title: d.title, kind: d.kind, year: d.year }
+          detail: { ref: p.card.ref, download_state: 'queued', download_pct: null, title: d.title, kind: d.kind, year: d.year, tmdb_ref: cardOf(p.link).getAttribute('data-tmdb-ref') }
         }));
         telling = false;
       }

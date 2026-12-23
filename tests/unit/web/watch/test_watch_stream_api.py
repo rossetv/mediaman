@@ -21,6 +21,7 @@ from fastapi.routing import iter_route_contexts
 
 from mediaman.app import _start_stream_reaper, create_app
 from mediaman.config import Config
+from mediaman.domain.engine.library import store
 from mediaman.domain.library.metadata import plex_stream
 from mediaman.domain.library.metadata.plex_quality import Decodes
 from mediaman.domain.library.metadata.plex_stream import StreamManager
@@ -33,6 +34,7 @@ from mediaman.domain.library.metadata.plex_watch import (
     PlexUnavailable,
     PlexWatch,
 )
+from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import track_choices
@@ -397,6 +399,53 @@ def test_start_says_not_set_up_when_plex_has_no_token(alice, conn, plex):
     resp = _start(alice)
     assert resp.status_code == 503
     assert resp.json()["error"] == "not_set_up"
+
+
+@pytest.mark.parametrize(
+    ("tmdb_in_plex", "fetched", "error"),
+    [(7002, True, "another_title"), (7001, True, None), (None, True, None), (7002, False, None)],
+    ids=["another title's", "its own", "no id in Plex", "a file mediaman did not fetch"],
+)
+def test_a_file_fetched_for_one_title_does_not_play_as_the_one_plex_takes_it_for(
+    alice, conn, plex, monkeypatch, tmdb_in_plex, fetched, error
+):
+    now = "2026-03-01T12:00:00+00:00"
+    root = store.add_root_folder(conn, "tv", "/tv", now)
+    show = store.add_series(
+        conn, tmdb_id=7001, title="Harbour Lights", now=now, year=2001,
+        root_folder_id=root, path="Harbour Lights",
+    )  # fmt: skip
+    episode = store.add_episode(conn, show, 1, 1)
+    grab = (
+        conn.execute(
+            "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+            " state_since, created_at, updated_at)"
+            " VALUES ('t1', 'tv', ?, 'r', 'request', 'imported', ?, ?, ?)",
+            (show, now, now, now),
+        ).lastrowid
+        if fetched
+        else None
+    )
+    store.add_episode_file(conn, episode, "Season 1/one.mkv", now, imported_from_grab_id=grab)
+    path = "/tv/Harbour Lights/Season 1/one.mkv"
+    upsert_media_item(
+        conn,
+        item={
+            "plex_rating_key": "200", "title": "Harbour Lights", "season_number": 1,
+            "show_rating_key": "199", "tmdb_id": tmdb_in_plex,
+            "tracked_files": [{"path": path, "size": 1}],
+        },
+        library_id="1", media_type="tv", import_date=now,
+    )  # fmt: skip
+    conn.commit()
+    node = ET.fromstring(f'<Video><Media><Part file="{path}"/></Media></Video>')
+    monkeypatch.setattr(PlexWatch, "_metadata", lambda self, key, query="": (None, node))
+
+    resp = _start(alice, "201")
+
+    assert (resp.status_code, resp.json().get("error")) == (422 if error else 200, error)
+    if error:
+        assert not [c for c in plex.calls if c["path"].startswith(TRANSCODE)]
 
 
 @pytest.mark.parametrize(

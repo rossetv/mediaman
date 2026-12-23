@@ -281,6 +281,7 @@
     not_set_up: { text: "Plex isn’t set up yet.", retry: false },
     too_many_streams: { text: 'You have too many videos playing. Close one and try again.', retry: true },
     rate_limited: { text: 'Too many tries. Wait a moment and try again.', retry: true },
+    another_title: { text: MM.anotherCopy.WRONG_TITLE.line, retry: false },
     /* Said by the card of another copy, for whatever the cause. */
     unplayable: { retry: false },
   };
