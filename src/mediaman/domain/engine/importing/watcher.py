@@ -330,7 +330,7 @@ class Watcher:
                     if back or not self._recovered:
                         self._recovered = True
                         self._see_to_the_past(conn, read)
-                # Read again: what was seen to just now may be held for a person since.
+                # Read again: what was seen to just now may be over since.
                 self._sweep(conn, self._stray(conn), queue, read)
                 history = read or {}
                 busy += self._take_back(conn, late, queue, history)
@@ -1047,8 +1047,7 @@ class Watcher:
 
     def _hand_over_again(self, job: DownloadJob) -> None:
         """Hand the finished *job* over again: that of an imported grab, so its folder and
-        history entry go once the import has looked for what was left in them for a person,
-        or that of a held one, so its import is tried once more."""
+        history entry go, or that of a held one, so its import is tried once more."""
         tracking = job.tracking_id
         if tracking is None or tracking in self._pending or job.output_path is None:
             return
@@ -1764,8 +1763,7 @@ class Watcher:
 
     def _after_stand_in(self, tracking: str, result: ImportResult) -> None:
         """Clean up after an import handed over without its job, once the client's job is
-        found. An imported one is handed over again with it: the import does not know what
-        of the download it left for a person until it sees the download's folder."""
+        found. An imported one is handed over again with it, for its folder to go."""
         if result.result not in (Result.IMPORTED, Result.STOPPED):
             return
         client = self._client_for()
