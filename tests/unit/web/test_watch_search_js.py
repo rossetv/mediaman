@@ -1796,8 +1796,6 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     out = _run("downloading")
     gate = ["The Órchard Gate", "42% · 14 min left", "tmdb-movie-9", "/#title=tmdb-movie-9"]
     salt = ["Salt", "Up next", None, "/?dl=1"]
-    # Nothing is said of a title before the answer that says how Downloads has it.
-    assert out["unsaid"] == []
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
     assert out["calls"] == [0, 4]
@@ -1806,7 +1804,7 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     assert out["heads"] == ["Downloading", "In your library"]
     assert out["status"].startswith("1 downloading, 1 in your library")
     assert out["later"] == "50% · 14 min left"
-    assert out["allIn"] == "Nearly there", "all in, it imports, with no time left"
+    assert out["allIn"] == "100% · <1 min left"
     assert out["done"] == [[], ["In your library", "Available to download"]]
     # Found alone, it is not said that nothing matches.
     assert out["alone"] == [[salt], ["On the way"], False]
@@ -1828,6 +1826,12 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
         ["Orchard Sought", "Looking for a copy"],
         ["Orchard Waiting", "Waiting for space"],
         ["Orchard Held", "Paused"],
+        # All in is coming in no more, and says what Downloads says of it.
+        ["Orchard Nearly", "Nearly there"],
+        ["Orchard Unfiled", "Can’t be filed yet"],
+        ["Orchard Still Coming", "42% · Can’t be filed yet"],
+        ["Orchard Halted", "On hold"],
+        ["Orchard Unlisted", "Nearly there"],
         "Still looking",
         ["Orchard Wanted", "Not found yet"],
         ["Orchard Broke", "Last copy failed"],
@@ -1836,7 +1840,7 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
     ]
     # Read out under the same names, so a wanted title is never counted as downloading.
     assert out["status"].startswith(
-        "1 needs you, 1 ready to watch, 1 downloading, 3 on the way, 2 still looking, 1 coming up"
+        "1 needs you, 1 ready to watch, 1 downloading, 8 on the way, 2 still looking, 1 coming up"
     )
     assert out["held"] == ["On the way", ["Orchard Coming In", "42% · On hold"]]
 
@@ -1847,15 +1851,16 @@ def test_a_title_downloading_shows_what_critics_scored_it_over_its_name() -> Non
     assert out["later"][0] == ["B", ["Rotten Tomatoes 52%", "IMDb 7.4"]]
 
 
-def test_the_empty_search_leads_to_all_titles_and_to_downloading_with_its_live_number() -> None:
+def test_the_empty_search_leads_to_all_titles_and_to_downloads() -> None:
     out = _run("libraryBlock")
-    assert out["look"] == [["All 36 titles", None, False], ["Downloading · 5", "/?dl=1", True]]
+    # Downloads holds what is looked for and what is ready too: nothing is said to be downloading.
+    assert out["look"] == [["All 36 titles", None, False], ["Downloads", "/?dl=1", True]]
     assert out["before"] == "Browse by category"
-    assert out["none"] == "Downloading"
+    assert out["later"] == "Downloads"
     # All titles opens in place, with the sheet shut, and nothing is asked for.
     assert out["opened"] == [[["", "", {"fromSearch": True}]], False, 0]
     assert out["changed"] == ["All 1 title", None, "All 2 titles"]
-    assert out["bare"] == "Downloading"
+    assert out["bare"] == "Downloads"
 
 
 def test_titles_that_cannot_be_downloaded_are_not_called_available_to_download() -> None:

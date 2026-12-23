@@ -1,7 +1,7 @@
 /* Watch page: how a title of what is downloading is told and where it leads, for the search's
  * results (MMWatch.downloading). Its words and headings are Downloads' own, read from each item's
- * `listed`: the item of GET /api/downloads of its title.
- * Needs downloading.js, downloads/say.js, downloads/list.js and watch/core.js.
+ * `listed`: the item of GET /api/downloads of its title, with the list's `setup` and `outage`.
+ * Needs downloads/say.js, downloads/list.js and watch/core.js.
  */
 (function () {
   'use strict';
@@ -18,27 +18,29 @@
     return { state: item.state, group: waits ? 'looking' : 'way', kind: item.kind === 'movie' ? 'film' : 'show', percent: item.percent, minutes: item.minutes_left, looking: item.looking, can: [] };
   }
 
+  /* Whether *item* is done and listed: one that is done but not listed yet is still on its way. */
+  function isReady(item) { return item.state === 'ready' && !(item.listed && item.listed.arriving); }
+
   /* The heading *item* stands under: Downloads' own, but that what is coming in right now is
-     "downloading". */
-  function group(item, outage) {
-    if (item.state === 'ready') return 'ready';
+     "downloading": what Downloads says of that is how long it takes. */
+  function group(item) {
+    if (isReady(item)) return 'ready';
     var row = listed(item);
     if (window.MM.downloads.holds(row)) return 'needs';
-    var held = (!!outage && outage !== 'filing') || row.told === 'news_server';
-    if (!held && (row.state === 'downloading' || row.state === 'almost_ready')) return 'downloading';
+    if (row.state === 'downloading' && !(row.percent >= 100) && !row.outage && row.told !== 'news_server') return 'downloading';
     return row.group === 'back' ? 'way' : row.group;
   }
 
   /* *items* under their headings, as [{key, title, items}], each title once as Downloads lists
      it; what is ready of it is said beside what is still to come. */
-  function sections(items, outage) {
+  function sections(items) {
     var under = {};
     var seen = {};
     items.forEach(function (item) {
       var title = item.state !== 'ready' && item.listed && item.listed.key;
       if (title && seen[title]) return;
       if (title) seen[title] = true;
-      var key = group(item, outage);
+      var key = group(item);
       (under[key] = under[key] || []).push(item);
     });
     var heads = window.MM.downloads.GROUPS.slice();
@@ -48,13 +50,12 @@
   }
 
   /* What *item* is at, in the words of Downloads and the title's page. */
-  function line(item, outage) {
+  function line(item) {
     var D = window.MM.downloads;
-    if (item.state === 'ready') return item.line || 'Ready to watch';
-    if (window.MM.downloading.importing(item.state, item.percent)) return item.line || 'Nearly there';
+    if (isReady(item)) return item.line || 'Ready to watch';
     // What of it is here plays, which is no news of what is to come.
     var row = Object.assign({}, listed(item), { play: null, episodes: [] });
-    return D.why(row) || D.pill(row, outage, { percent: true }).text;
+    return D.why(row) || D.pill(row, row.outage, { percent: true }).text;
   }
 
   function ref(item) { return REF_RE.test(item.ref || '') ? item.ref : ''; }

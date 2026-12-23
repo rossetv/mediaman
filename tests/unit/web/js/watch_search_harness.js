@@ -1978,7 +1978,7 @@ const scenarios = {
     return { first: p.grids[0].titles, cards: got.cards.map((c) => c.textContent), next: got.next, calls: p.calls.length, last: [(await last).cards.length, (await last).next] };
   },
 
-  // The empty search leads to all of the library and to Downloads, whose number follows the page's own.
+  // The empty search leads to all of the library and to Downloads, which claims no download.
   async libraryBlock() {
     let tell = null;
     const strip = { items: [], summary: { total: 5 } };
@@ -1996,7 +1996,7 @@ const scenarios = {
     const calls = p.calls.length;
     strip.summary = { total: 0 };
     tell();
-    out.none = look()[1][0];
+    out.later = look()[1][0];
     click(p.doc, p.$('watch-option-library'));
     await settle();
     out.opened = [opened, p.sheet.classList.contains('is-on'), p.calls.length - calls];
@@ -2052,18 +2052,13 @@ const scenarios = {
     const items = [
       { key: 'r::1', title: 'The Órchard Gate', kind: 'movie', state: 'downloading', percent: 42, minutes_left: 14, ref: TM.ref, href: '/#title=' + TM.ref, poster_url: '' },
       { key: 's::2', title: 'Salt', kind: 'show', state: 'queued', percent: 0, ref: null, href: '/downloads', poster_url: '' },
-    ].map((i) => ({ listed: null, ...i }));
+    ];
     let tell = null;
-    // As the page comes, before any answer of the strip's own: nothing is said of how each stands.
-    const strip = { items: items.map((i) => ({ ...i, listed: undefined })) };
+    const strip = { items };
     const p = load(ADMIN, '', null, undefined, { downloading: { last: () => strip, subscribe(fn) { tell = fn; } } });
     const look = () => p.results.querySelectorAll('.results-dl').map((n) => [n.querySelector('b').textContent, n.querySelector('small').textContent, n.getAttribute('data-title-ref'), n.getAttribute('href')]);
     p.type('orchard');
-    const unsaid = look();
-    strip.items = items;
-    p.type('orchar');
-    p.type('orchard');
-    const out = { unsaid, typed: look(), calls: p.calls.length };
+    const out = { typed: look(), calls: p.calls.length };
     await p.search('orchard');
     out.asked = p.calls.map((c) => c.url);
     await p.answer('/api/watch/search?', { items: [LIB] });
@@ -2103,11 +2098,17 @@ const scenarios = {
       item(7, 'Orchard Unmade', 'searching', { group: 'coming', state: 'coming', day: '2099-03-10' }),
       item(8, 'Orchard Done', 'ready', null, { percent: 100, line: '' }),
       item(9, 'Orchard Stopped', 'needs_attention', { group: 'needs', state: 'needs_attention', stuck: 'other', why: 'The disk refused it.' }),
+      item(11, 'Orchard Nearly', 'almost_ready', { group: 'way', state: 'almost_ready' }),
+      item(12, 'Orchard Unfiled', 'almost_ready', { group: 'way', state: 'almost_ready', outage: 'filing' }),
+      item(13, 'Orchard Still Coming', 'downloading', { group: 'way', state: 'downloading', percent: 42, minutes: 14, outage: 'filing' }),
+      item(14, 'Orchard Halted', 'almost_ready', { group: 'way', state: 'almost_ready', outage: 'paused' }),
+      // In place, and only for Plex to list.
+      item(15, 'Orchard Unlisted', 'ready', { group: 'way', state: 'almost_ready', arriving: true }, { line: 'In your library soon' }),
       // A second download of the first title: Downloads has one row of it.
       item(1, 'Orchard Coming In', 'queued', { group: 'way', state: 'downloading', percent: 42, minutes: 14 }, { key: 'r::10' }),
     ];
     let tell = null;
-    const strip = { items, chip: null };
+    const strip = { items };
     const p = load(ADMIN, '', null, undefined, { downloading: { last: () => strip, subscribe(fn) { tell = fn; } } });
     const look = () => p.results.querySelectorAll('.results-group__title, .results-dl')
       .map((n) => (n.classList.contains('results-dl') ? [n.querySelector('b').textContent, n.querySelector('small').textContent] : n.textContent));
@@ -2115,8 +2116,7 @@ const scenarios = {
     await p.answer('/api/watch/search?', { items: [] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
     const out = { shown: look(), status: p.status.textContent };
-    strip.items = [items[0]];
-    strip.chip = { outage: 'client' };
+    strip.items = [{ ...items[0], listed: { ...items[0].listed, outage: 'client' } }];
     tell();
     out.held = look();
     return out;

@@ -53,20 +53,34 @@ def api_downloads_strip(
         return respond_err("busy", status=503)
     admin = get_user_role(conn, username) == "admin"
     payload = payload_for(conn, secret_key, username, answer)
-    # A title's key in the list is its tmdb_ref's, and a better copy of it has its own.
-    keys = [(item["tmdb_ref"] or "").removeprefix("tmdb-") for item in payload["items"]]
     glance = titles.glance(
         conn,
         secret_key,
         username,
         admin=admin,
         row=asked_repo.row_keys(username),
-        of={name for key in keys if key for name in (key, f"{key}:better")},
+        of=list_keys_of(payload),
     )
-    listed = cast("dict[str, object]", glance.pop("listed"))
-    for item, key in zip(payload["items"], keys, strict=True):
-        item["listed"] = listed.get(key) or listed.get(f"{key}:better")
+    add_listed(payload, cast("dict[str, object]", glance.pop("listed")))
     return respond_ok({**payload, **glance})
+
+
+def _list_key(item: dict[str, Any]) -> str:
+    """The key *item*'s title has in the list: its tmdb_ref's, "" without one."""
+    return str(item["tmdb_ref"] or "").removeprefix("tmdb-")
+
+
+def list_keys_of(payload: dict[str, Any]) -> set[str]:
+    """The keys the list may have the titles of *payload* under: a better copy has its own."""
+    keys = (_list_key(item) for item in payload["items"])
+    return {name for key in keys if key for name in (key, f"{key}:better")}
+
+
+def add_listed(payload: dict[str, Any], listed: dict[str, object]) -> None:
+    """Give each item of *payload* the list's row of its title as "listed", None without one."""
+    for item in payload["items"]:
+        key = _list_key(item)
+        item["listed"] = listed.get(key) or listed.get(f"{key}:better")
 
 
 def current(conn: sqlite3.Connection, secret_key: str) -> Answer:

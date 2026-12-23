@@ -107,7 +107,7 @@ const scenarios = {
       of('NoRow', { state: 'stuck', looking: false }, null),
     ];
     const lines = {};
-    all.forEach((i) => { lines[i.title] = p.watch.downloading.line(i, ''); });
+    all.forEach((i) => { lines[i.title] = p.watch.downloading.line(i); });
     return lines;
   },
   async links() {

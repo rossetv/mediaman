@@ -137,6 +137,17 @@ def test_on_the_strip_tells_each_title_as_the_downloads_list_has_it(fake, admin)
         assert "episodes" not in told
 
 
+def test_on_the_page_is_drawn_with_each_download_as_the_list_has_it(fake, admin, templates_stub):
+    _fill(fake)
+    told = {i["title"]: i["listed"] for i in admin.get("/api/downloads/strip").json()["items"]}
+
+    admin.app.state.templates = templates_stub
+    page = admin.get("/downloads").json()["page_data"]
+
+    drawn = {i["title"]: i["listed"] for i in page["downloading"]["items"]}
+    assert drawn == told and drawn["Ember Coast"]["group"] == "way"
+
+
 def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, conn):
     requested.record(conn, "alex", "movie", FILM.tmdb_id, NOW - timedelta(days=1))
 

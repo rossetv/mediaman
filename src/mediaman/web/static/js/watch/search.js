@@ -905,17 +905,6 @@
       window.MMWatch.expand.library('', '', { fromSearch: true });
     }
 
-    function downloadsWords() {
-      var state = downloads && window.MM.downloading.last();
-      var n = state ? state.summary.total : 0;
-      return 'Downloading' + (n ? ' · ' + n : '');
-    }
-
-    function sayDownloads() {
-      var link = byId('watch-option-downloads');
-      if (link) link.querySelector('span').textContent = downloadsWords();
-    }
-
     function allWords(n) { return 'All ' + core.plural(n, 'title'); }
 
     document.addEventListener('mm:watch-total', function (e) {
@@ -936,7 +925,7 @@
       link.setAttribute('href', '/?dl=1');
       link.setAttribute('data-dl-open', '');
       link.appendChild(MM.dom.icon('i-download'));
-      link.appendChild(el('span', '', downloadsWords()));
+      link.appendChild(el('span', '', 'Downloads'));
       nodes.push(link);
       drawPart('Your library', 'watch-tries', again ? nodes : nodes.map(function (b, i) { return staged(b, 130 + i * 22); }));
     }
@@ -1902,17 +1891,11 @@
     function downloadsFor(q) {
       var state = downloads && window.MM.downloading.last();
       var typed = folded(q);
-      // The answer the page came with does not say how the list has each (`listed`): the next does.
-      return state && typed ? state.items.filter(function (item) { return item.listed !== undefined && folded(item.title).indexOf(typed) !== -1; }) : [];
-    }
-
-    function downloadsOutage() {
-      var state = window.MM.downloading.last();
-      return state.chip && state.chip.outage;
+      return state && typed ? state.items.filter(function (item) { return folded(item.title).indexOf(typed) !== -1; }) : [];
     }
 
     function downloadRows(list) {
-      return [].concat.apply([], downloads.sections(list, downloadsOutage()).map(function (s) {
+      return [].concat.apply([], downloads.sections(list).map(function (s) {
         return [headRow('dl-' + s.key, s.title, s.items.length)].concat(titleRows(s.items));
       }));
     }
@@ -1940,7 +1923,7 @@
             text.appendChild(el('small'));
             return link;
           },
-          update: function (node) { node.querySelector('small').textContent = downloads.line(item, downloadsOutage()); }
+          update: function (node) { node.querySelector('small').textContent = downloads.line(item); }
         };
       });
     }
@@ -2247,7 +2230,7 @@
     function unasked() { return pillAs === 'wish'; }
 
     function readOut(c, all, coming) {
-      var parts = coming.length ? downloads.sections(coming, downloadsOutage()).map(function (s) { return s.items.length + ' ' + lower(s.title); }) : [];
+      var parts = coming.length ? downloads.sections(coming).map(function (s) { return s.items.length + ' ' + lower(s.title); }) : [];
       if (c.lib.state === 'ok' && all.lib.length) parts.push((all.total > all.lib.length ? all.lib.length + ' of ' : '') + all.total + ' in your library');
       if (all.out.length) parts.push(all.out.length + ' ' + outTitle.toLowerCase());
       status.textContent = [parts.length
@@ -2926,7 +2909,6 @@
     // They come in, or are there, while the search is on show.
     if (downloads) {
       window.MM.downloading.subscribe(function () {
-        sayDownloads();
         var c = current;
         if (!c || view !== 'results' || shownDownloads === downloadsOf(c.q)) return;
         paint(c);
