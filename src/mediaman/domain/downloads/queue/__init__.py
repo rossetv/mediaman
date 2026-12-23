@@ -16,6 +16,7 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
+    Health,
 )
 from mediaman.shared.time import now_utc
 
@@ -95,6 +96,9 @@ class DownloadsResponse(TypedDict):
     unfiled: bool
     #: The speed over everything that downloads, in bytes a second; 0 when not known.
     rate: NotRequired[int]
+    #: The engine's health as this was built; absent where the engine could not be read. For
+    #: what is told to admins alone, and never sent as it is.
+    health: NotRequired[Health]
     #: The failed downloads kept for a video nobody could place; on an admin's page alone.
     kept: NotRequired[list[dict[str, object]]]
 
@@ -138,10 +142,12 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     rate, outage, unreachable = 0, why, [ENGINE_NAME] if engine is None else []
     stops: list[str] = []
     unfiled = False
+    health = None
     if engine is not None:
         try:
             items, upcoming, recent, rate = engine_queue(engine, now_utc())
-            found = engine.health().found
+            health = engine.health()
+            found = health.found
             stopping = [p for p in found if p.level in ("stop", "setup")]
             holding = [p for p in stopping if p.code in _HOLDING]
             outage = " ".join(p.text for p in holding)
@@ -162,7 +168,7 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     hero, queue = select_hero(cast(list[dict[str, object]], items), kept)
     with _state_lock:
         _last_hero = cast(str, hero["id"]) if hero else ""
-    return {
+    response: DownloadsResponse = {
         "hero": hero,
         "queue": queue,
         "upcoming": cast(list[dict[str, object]], upcoming),
@@ -174,6 +180,9 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
         "unfiled": unfiled,
         "rate": rate,
     }
+    if health is not None:
+        response["health"] = health
+    return response
 
 
 def build_downloads_response(conn: sqlite3.Connection, *, hints: bool = True) -> DownloadsResponse:

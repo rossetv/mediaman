@@ -100,6 +100,8 @@ class CannotTell:
     reason: str
     #: Whether an admin can put it right, with the library's folder or its disk.
     admin_fixes: bool = False
+    #: The download's title, as a notice keys it.
+    key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -205,7 +207,7 @@ def foresee_engine(
         if why and wish:
             continue  # nothing goes for it, and it is told as having no room
         if why:
-            cannot.append(CannotTell(item.title, *why))
+            cannot.append(CannotTell(item.title, *why, key=notice_key(item.key)))
         away = home is not None and not home.trusted
         if home is not None and home.long_away:
             continue

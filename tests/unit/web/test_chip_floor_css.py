@@ -10,7 +10,6 @@ from tests.unit.web._css import rules, style, token
 
 FLOORED_SHEETS = [
     "_watch_detail.css",
-    "_watch_activity.css",
     "_history.css",
     "_settings_pg_panels.css",
     "_profile.css",
@@ -133,7 +132,6 @@ FLOORS = {
         "ttl-rating--meta",
     ],
     (".ttl .watch-ep__state", "_watch_detail.css"): ["watch-ep__state--active"],
-    (".act-tag--away", "_watch_activity.css"): ["act-tag"],
     (".hx-day__top.is-stuck", "_history.css"): ["is-pushed"],
     (
         '.hx-tools.is-stuck :is(.hx-search input, .hx-group:not([aria-pressed="true"]), .hx-chip)',

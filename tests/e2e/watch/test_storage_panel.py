@@ -1129,7 +1129,8 @@ def test_storage_allow_lets_the_held_download_go_on(
     page = _open(browser, app)
     try:
         _panel(page)
-        assert page.get_attribute(".space-meter", "class") == "space-meter space-meter--warn"
+        # Little is available, and an admin has to say whether more may go today.
+        page.wait_for_selector(".space-meter.space-meter--warn.has-need")
         assert "does not count while eviction is held there by today’s limit." in _text(
             page, ".space-fig__one.is-on .space-fig__line"
         )
@@ -1146,6 +1147,8 @@ def test_storage_allow_lets_the_held_download_go_on(
         assert _text(page, ".space-notice--ok").startswith(
             "Allowed 250 GB more today on TV & Anime."
         )
+        # Answered, it asks for nobody: well before the header would ask again by itself.
+        page.wait_for_selector(".space-meter:not(.has-need)", timeout=10000)
         page.wait_for_function(
             "() => document.querySelector('#space-rule').textContent.includes('Evicts only')",
             timeout=20000,

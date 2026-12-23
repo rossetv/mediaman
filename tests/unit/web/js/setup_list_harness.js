@@ -149,7 +149,7 @@ async function list(hash, real) {
   const location = { pathname: '/setup', get hash() { return history[at].hash; }, assign: (url) => went.push(url), replace: (url) => went.push(url) };
   const page = load([
     ...(real ? realApi(server) : []),
-    'setup/state.js', 'setup/ui.js',
+    'settings/downloading/words.js', 'setup/state.js', 'setup/ui.js',
     (win) => {
       const hashOf = (url) => (url.includes('#') ? url.slice(url.indexOf('#')) : '');
       win.location = location;

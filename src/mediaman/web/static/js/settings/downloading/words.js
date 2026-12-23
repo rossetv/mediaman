@@ -244,6 +244,7 @@
         ', so the fault is with NZBGet and nothing here needs changing.', {
           todo: (opts.again ? 'Still no answer just now. ' : '') +
             'Start NZBGet on the machine it runs on. mediaman tries again with each download.',
+          brief: 'The fault is with NZBGet.' + (p.since ? ' It last answered ' + at(p.since, data.now) + '.' : ''),
           acts: [check('nzbget', 'Try now'), go(BASE + '/nzbget', 'NZBGet settings', 'ghost')]
         });
     },

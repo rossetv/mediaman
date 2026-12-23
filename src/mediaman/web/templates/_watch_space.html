@@ -14,8 +14,8 @@
 <button type="button" role="tab" class="space-tab" id="space-tab-{{ id }}" data-space-tab="{{ id }}" aria-controls="space-{{ id }}" aria-selected="false" tabindex="-1">{{ label }}{% if count %}<span class="space-tab__count" aria-hidden="true"></span>{% endif %}</button>
 {%- endmacro %}
 
-{% macro pane(id) -%}
-<div class="space-pane" id="space-{{ id }}" role="tabpanel" aria-labelledby="space-tab-{{ id }}" inert></div>
+{% macro pane(id, words="") -%}
+<div class="space-pane" id="space-{{ id }}" role="tabpanel" aria-labelledby="space-tab-{{ id }}"{% if words %} data-words="{{ words }}"{% endif %} inert></div>
 {%- endmacro %}
 
 {# A direct child of <body>, so the page can be made inert under it. #}
@@ -30,7 +30,7 @@
         {{ tab("storage", "Storage") }}
         {{ tab("reclaimable", "Reclaimable") }}
         {{ tab("evicted", "Evicted", true) }}
-        {{ tab("activity", "Activity") }}
+        {{ tab("activity", "Activity", true) }}
       </div>
       <button type="button" class="space__close" data-space-close aria-label="Close storage">{{ icon("i-xmark") }}</button>
     </div>
@@ -38,15 +38,12 @@
       {{ pane("storage") }}
       {{ pane("reclaimable") }}
       {{ pane("evicted") }}
-      {{ pane("activity") }}
+      {# Its words for a problem are Settings' own, loaded once there is one to say. #}
+      {{ pane("activity", '/static/js/settings/downloading/words.js?v=' ~ static_v) }}
     </div>
     <footer class="space__foot">
       <p class="space__rule" id="space-rule"><span class="space__rule-dot" aria-hidden="true"></span><span class="space__rule-say">Evicts only when a disk needs&nbsp;room</span></p>
       <a class="btn btn--ghost space__settings" href="/settings#setg-cleanup">{{ icon("i-gear") }}<span>Cleanup settings</span></a>
-      <div class="act-foot" hidden>
-        <p class="act-foot__live"><span class="act-pulse" aria-hidden="true"></span><span class="act-foot__say">Updated live · every 2 s</span></p>
-        <p class="act-foot__who">{{ icon("i-lock") }}Only admins see this</p>
-      </div>
     </footer>
   </section>
   <p class="sr-only" id="space-live" role="status"></p>
