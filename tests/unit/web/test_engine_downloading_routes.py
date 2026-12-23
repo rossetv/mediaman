@@ -15,7 +15,7 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from mediaman.domain.engine import config_store, health_check, read_cache, state
+from mediaman.domain.engine import config_store, health_check, news_server, read_cache, state
 from mediaman.domain.engine.clients import checks, nzbget_setup
 from mediaman.domain.engine.indexers import search
 from mediaman.domain.engine.indexers.search import IndexerOutcome
@@ -355,7 +355,7 @@ def test_a_library_folder_that_is_gone_or_may_not_be_deleted_from_is_told(
     (folders / "films").rmdir()
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(folders / "downloads"))
     body = _read(api)
-    assert _libraries(body)["movie"]["state"] == "folder_missing"
+    assert _libraries(body)["movie"]["state"] == "library_away"
     refused = next(p for p in body["problems"] if p["code"] == "may_not_delete")
     assert refused["kinds"] == ["movie", "tv"]
 
@@ -641,6 +641,18 @@ def test_one_indexer_that_hangs_does_not_hold_the_others(
     assert rows[other]["state"] == "ok"
     status = config_store.get_indexer_status(conn, working["indexer"])
     assert status["last_failure_reason"] == "timeout"
+
+
+def test_checking_nzbget_again_looks_at_its_news_server_afresh(api, working, conn):
+    news_server.stalled(conn, now=NOW)
+    assert "nzbget_news_server" in _codes(_read(api))
+
+    body = _check(api, what="nzbget")
+
+    # Nothing is proven yet: not the all-green state until an article has got through.
+    assert _codes(body) == ["nzbget_news_unproven"] and body["state"] != "ready"
+    news_server.got_through(conn, now=NOW)
+    assert _codes(_read(api)) == []
 
 
 def test_many_indexers_cost_one_try_of_the_limit(api, working, conn, secret_key):

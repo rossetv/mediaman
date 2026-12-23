@@ -20,6 +20,7 @@ from mediaman.domain.engine.api import (
     IndexerFailure,
 )
 from mediaman.domain.engine.clients.path_mapping import shared_folder
+from mediaman.domain.engine.news_server import NOT_PROVEN as NEWS_NOT_PROVEN
 from mediaman.domain.engine.news_server import PROBLEM as NEWS_SERVER_PROBLEM
 
 Level = Literal["setup", "stop", "warn", "wait"]
@@ -36,6 +37,7 @@ LibraryTrouble = Literal[
     "folder_missing",
     "folder_slow",
     "folder_checking",
+    "library_away",
 ]
 
 #: Every code, with the part of a download it stops and what it is about.
@@ -55,6 +57,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "nzbget_no_history": ("get", "nzbget"),
     "nzbget_paused": ("get", "nzbget"),
     "nzbget_news_server": ("get", "nzbget"),
+    "nzbget_news_unproven": ("get", "nzbget"),
     "nzbget_renames": ("get", "nzbget"),
     "nzbget_second": ("get", "nzbget"),
     "indexer_key": ("find", "indexer"),
@@ -73,6 +76,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "folder_missing": ("file", "folder"),
     "folder_slow": ("file", "folder"),
     "folder_checking": ("file", "folder"),
+    "library_away": ("file", "folder"),
     "may_not_delete": ("file", "folder"),
     "not_moved_over": ("file", "engine"),
 }
@@ -178,6 +182,8 @@ class NzbgetFacts:
     renames: bool = False
     #: It gets nothing from its news server.
     news_server_down: bool = False
+    #: That was forgotten on an admin's word, and no article has got through since.
+    news_unproven: bool = False
 
 
 @dataclass(frozen=True)
@@ -188,6 +194,10 @@ class LibraryFacts:
     trouble: LibraryTrouble | None = None
     #: The folder in trouble; for ``folder_unseen`` as NZBGet names it.
     path: str | None = None
+    #: For ``library_away``, what a person is told of it.
+    why: str = ""
+    #: The folder away is not the one new files go to, so they are filed all the same.
+    other: bool = False
 
 
 @dataclass(frozen=True)
@@ -420,6 +430,8 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
         found.append(stop("nzbget_paused", CLIENT_PAUSED))
     if client.news_server_down:
         found.append(stop("nzbget_news_server", NEWS_SERVER_PROBLEM))
+    elif client.news_unproven:
+        found.append(_problem("nzbget_news_unproven", "warn", NEWS_NOT_PROVEN))
     return found
 
 
@@ -521,16 +533,22 @@ def _days(count: int) -> str:
 def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
     in_use = {lib.kind for lib in libraries if lib.folder}
     waiting = ("folder_slow", "folder_checking")
-    troubled = {lib.kind for lib in libraries if lib.folder and lib.trouble not in (None, *waiting)}
+    troubled = {
+        lib.kind
+        for lib in libraries
+        if lib.folder and lib.trouble not in (None, *waiting) and not lib.other
+    }
     silent = {lib.kind for lib in libraries if lib.folder and lib.trouble in waiting}
     # Nothing can be filed once every library in use is in some trouble, of whatever kind.
     level: Level = "stop" if in_use <= troubled | silent else "warn"
-    by_code: dict[str, list[LibraryFacts]] = {}
+    by_code: dict[tuple[str, str | None], list[LibraryFacts]] = {}
     for lib in libraries:
         if lib.folder and lib.trouble:
-            by_code.setdefault(lib.trouble, []).append(lib)
+            # Each disk that is away is told of by itself: its own folder has to come back.
+            apart_by = lib.path if lib.trouble == "library_away" else None
+            by_code.setdefault((lib.trouble, apart_by), []).append(lib)
     found = []
-    for code, group in by_code.items():
+    for (code, _), group in by_code.items():
         kinds = tuple(lib.kind for lib in group)
         folders = "folder" if len(kinds) == 1 else "folders"
         path = group[0].path
@@ -543,6 +561,10 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
                 path = shared
             else:
                 apart = tuple(zip(kinds, theirs, strict=True))
+        looked = path
+        if code in ("folder_slow", "folder_checking") and len(group) > 1:
+            apart = tuple((lib.kind, lib.path or "") for lib in group)
+            looked = " and ".join(dict.fromkeys(folder for _, folder in apart))
         text = {
             "category_missing": f"NZBGet has no category for {words}. Add it in NZBGet under"
             " Settings, Categories.",
@@ -552,16 +574,20 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
             "folder_missing": f"mediaman cannot find {path}, so it cannot file {words} there."
             " Check the folder mounts.",
             "folder_slow": f"The disk of the {words} {folders} is slow to answer, so mediaman"
-            f" cannot look at {path}. Check that the disk is connected and running, then check"
+            f" cannot look at {looked}. Check that the disk is connected and running, then check"
             " again.",
+            "library_away": group[0].why,
             "folder_checking": f"mediaman is still checking the {words} {folders}: the disk"
-            f" has not answered for {path} yet.",
+            f" has not answered for {looked} yet.",
         }[code]
         stops = level
+        what = None
+        if group[0].other:
+            stops, what = "warn", "other"
         if code == "folder_slow":
             # A disk may yet answer: it stops only when no library folder answers at all.
             stops = "stop" if in_use <= silent else "warn"
         elif code == "folder_checking":
             stops = "warn"
-        found.append(_problem(code, stops, text, kinds=kinds, path=path, folders=apart))
+        found.append(_problem(code, stops, text, kinds=kinds, path=path, folders=apart, what=what))
     return found

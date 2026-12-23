@@ -354,7 +354,14 @@
       say: say,
       label: function () { return part('[data-save]').textContent; },
       unsaved: function (message, note, label) { up(); say(message, note); button(label); tellPage(); },
-      saving: function (message) { up(); say(message, part('.stx-save__note').textContent); button('Saving…', true); tellPage(); },
+      saving: function (message) {
+        // What the last try said is not of this one.
+        var note = barEl.classList.contains('is-error') ? '' : part('.stx-save__note').textContent;
+        up();
+        say(message, note);
+        button('Saving…', true);
+        tellPage();
+      },
       // Nothing waits: the bar goes, unless it is saying that it saved.
       clear: function () { if (!barEl.classList.contains('is-saved')) hideBar(); tellPage(); },
       // Before the views redraw, so that one which then finds nothing to save does not take the bar away.

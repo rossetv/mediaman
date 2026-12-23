@@ -121,7 +121,7 @@ _TOLD = {
         "failed",
         "another",
     )
-} | {"grab_failed": "not_fetched"}
+} | {"grab_failed": "not_fetched", "grabbed": "failed"}  # nothing is on its way: it failed
 # How a search ends whose find could not be sent, and what is told of it while NZBGet's news server
 # is why: it goes on by itself once the server answers.
 _NOT_SENT = "client_busy"
@@ -273,7 +273,7 @@ class Built:
     #: The queue's cards, for what reads them by download.
     response: DownloadsResponse
     rows: tuple[Row, ...] = ()
-    #: "", off, starting, engine, client or paused.
+    #: "", off, starting, engine, client or paused; see `told_outage` for a viewer's.
     outage: str = ""
 
 
@@ -290,7 +290,11 @@ def _epoch(at: datetime | None) -> float:
 
 
 def _download_part(
-    q: QueueItem, room: Mapping[str, tuple[bool, dict[str, object]]], outage: str
+    q: QueueItem,
+    room: Mapping[str, tuple[bool, dict[str, object]]],
+    outage: str,
+    *,
+    server_down: bool,
 ) -> Part:
     waiting, needed = room.get(q.ref, (False, None))
     state: State = "waiting_for_space" if waiting else _STATUS_STATES[q.status]
@@ -319,6 +323,7 @@ def _download_part(
         added=_epoch(q.added_at),
         stuck=stuck,
         why=why,
+        told=_HELD_UP if server_down and state == "downloading" else "",
         another=q.replaces_existing and q.asked,
         room=needed if waiting or stuck == "room" else None,
         download=q,
@@ -450,6 +455,8 @@ def _item(
     told = next((p.told for p in lead if p.told), "")
     if any(p.told == "another" and p.looking for p in parts):
         told = "another"
+    elif told == "another" and state in _SEARCHED:
+        told = ""  # said only while a search for it runs or a person waits for one
     group: Group = "way"
     if better:
         group = "back"
@@ -478,6 +485,9 @@ def _item(
         item["room"] = first.room
     if state in _SEARCHED:
         item["looking"] = any(p.looking for p in parts)
+        # Never searched for yet, and no search of it runs: it waits for its turn.
+        if not (item["looking"] or told) and group == "way":
+            told = "turn"
         if since := min((p.since for p in parts if p.since), default=None):
             item["since"] = since.isoformat()
         if soonest := min((p.next_look for p in lead if p.next_look), default=None):
@@ -612,7 +622,9 @@ def gather(
             else:
                 # A better copy nobody asked for is no news of the title: it has its own row.
                 unasked = q.replaces_existing and not q.asked
-                (better if unasked else main)[q.key].append(_download_part(q, room, outage))
+                (better if unasked else main)[q.key].append(
+                    _download_part(q, room, outage, server_down=server_down)
+                )
             name(q.key, card)
     for card in response["upcoming"]:
         entry = cast("Any", card["entry"])
@@ -754,9 +766,12 @@ def _dress(
     engine: Engine,
     rows: Sequence[Row],
     today: date,
+    *,
+    ask_posters: bool,
 ) -> list[Row]:
     """*rows* with the address and poster of each title, the episodes of a show and what of it
-    plays; a title that arrived and that Plex does not list yet is almost ready, not ready."""
+    plays; a title that arrived and that Plex does not list yet is almost ready, not ready.
+    Without *ask_posters* a poster not held is left out, and TMDB is not waited for."""
     from mediaman.web.routes.downloads_strip import (
         SMALL_DRAWN_WIDTH,
         held_poster,
@@ -777,7 +792,8 @@ def _dress(
         media: held_ref(index, view, media.kind, media.tmdb_id, row.item["title"])
         for row, media in titled
     }
-    _hold_posters(conn, secret_key, [media for media, ref in refs.items() if ref is None])
+    if ask_posters:
+        _hold_posters(conn, secret_key, [media for media, ref in refs.items() if ref is None])
     years = {m: state.year for m, state in engine.states(refs).items()}
     keys = _episode_keys(
         conn,
@@ -856,7 +872,9 @@ def _outage(response: DownloadsResponse) -> str:
 
     if news_server.PROBLEM in said:
         return "news_server"
-    # Whatever else the queue names leaves nothing downloading: see its ``_CLIENT_DOWN``.
+    if response.get("unfiled"):
+        return "filing"
+    # Whatever else the queue names keeps downloads from arriving: see its ``_HOLDING``.
     return "client" if said else ""
 
 
@@ -936,7 +954,9 @@ def _tried(conn: sqlite3.Connection, now: datetime) -> list[tuple[TitleKey, str,
     return found
 
 
-def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
+def _gathered(conn: sqlite3.Connection) -> Built:
+    """The list before what only draws it is read: its rows have no address or poster, and one
+    that arrived is not told from one Plex lists."""
     response = build_downloads_response(conn)
     outage = _outage(response)
     if response["unreachable"]:
@@ -961,11 +981,23 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
             },
             server_down=bool(news_server.problems(conn)),
         )
-        rows = _dress(conn, secret_key, engine, rows, now.date())
-        rows = _ordered(_labelled(conn, engine, rows))
     except EngineError:
         return Built(response, outage="engine")
     return Built(response, tuple(rows), outage)
+
+
+def _build(conn: sqlite3.Connection, secret_key: str, *, ask_posters: bool = True) -> Built:
+    found = _gathered(conn)
+    if not found.rows:
+        return found
+    today = now_utc().date()
+    try:
+        engine = current.engine()
+        rows = _dress(conn, secret_key, engine, found.rows, today, ask_posters=ask_posters)
+        rows = _ordered(_labelled(conn, engine, rows))
+    except EngineError:
+        return Built(found.response, outage="engine")
+    return replace(found, rows=tuple(rows))
 
 
 _lock = threading.Lock()
@@ -1081,6 +1113,17 @@ def _names(row: Row, asked: _Asked) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def _asked_by_mail(
+    row: Row, names: Sequence[str], username: str, mailed: Mapping[str, bool]
+) -> list[str]:
+    """*names* with *username* too where their ask of the row's title is held only as a mail
+    notice, by what `list_keys` says of them."""
+    anyway = mailed.get(row.item["key"])
+    if anyway or (anyway is False and row.item["group"] == "coming"):
+        return [*names, username]
+    return list(names)
+
+
 def _tell(
     row: Row, names: Sequence[str], username: str | None, watched: set[str], *, admin: bool
 ) -> Item:
@@ -1128,9 +1171,7 @@ def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool)
     begun, watched = _watched(conn, username, keys)
     listed: list[tuple[Row, Item]] = []
     for row, names in named:
-        anyway = mailed.get(row.item["key"])
-        if anyway or (anyway is False and row.item["group"] == "coming"):
-            names = [*names, username]
+        names = _asked_by_mail(row, names, username, mailed)
         mine = username in names
         if not admin and (not mine or row.item["group"] == "back"):
             continue
@@ -1143,21 +1184,38 @@ def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool)
     return [item for _, item in listed]
 
 
+def told_outage(outage: str, *, admin: bool) -> str:
+    """*outage* as a person is told it. A viewer is told that downloads are switched off, that
+    nothing moves for now though asking works (``waiting``), that downloads go on but cannot be
+    filed, or only that they are unavailable."""
+    if admin or outage in ("", "off", "filing"):
+        return outage
+    return "waiting" if outage in ("client", "paused", "news_server") else "unavailable"
+
+
+def _stopped(found: Built, *, admin: bool) -> tuple[str, list[str]]:
+    """The outage and what stops all downloading, as *found* has them and this person is told."""
+    stops = list(found.response.get("stops", ()))
+    outage = told_outage(found.outage, admin=admin)
+    if admin:
+        return outage, stops
+    if outage == "off":
+        outage = "unavailable"
+    # Never which; with nothing held up, only that nothing new can be found.
+    return outage, ["find"] if stops and not outage else []
+
+
 def answer(
     conn: sqlite3.Connection, secret_key: str, username: str, *, admin: bool
 ) -> dict[str, object]:
     """The body of GET /api/downloads: what *username* may see of the list."""
     found = built(conn, secret_key)
-    outage = found.outage if admin or not found.outage else "unavailable"
-    stops: Sequence[str] = found.response.get("stops", ())
-    if not admin:
-        # That something is stopped, never which.
-        stops = ["unavailable"] if stops and not outage else []
+    outage, stops = _stopped(found, admin=admin)
     body: dict[str, object] = {
         "ok": True,
         "admin": admin,
         "outage": outage or None,
-        "stops": list(stops),
+        "stops": stops,
         "setup": setup_note(conn, "admin" if admin else "viewer") or "",
         "items": items(conn, found, username, admin=admin),
     }
@@ -1190,12 +1248,14 @@ def glance(
     how many need an admin, and *username*'s own titles, at most twenty. *row* is the keys of
     the cards of their home page's row, in its order: those come first."""
     place = {key: n for n, key in enumerate(row)}
-    listed = items(conn, built(conn, secret_key), username, admin=admin)
+    found = built(conn, secret_key)
+    listed = items(conn, found, username, admin=admin)
     own = sorted(
         (i for i in listed if i["mine"] and i["group"] != "back"),
         key=lambda i: place.get(i["key"], len(place)),
     )
     way = [i for i in listed if i["group"] == "way"]
+    outage, stops = _stopped(found, admin=admin)
     # A stuck part puts a title under Needs you while the rest of it still moves. A better copy
     # is nothing anybody waits for.
     moving = [
@@ -1211,6 +1271,9 @@ def glance(
             "next": first and {k: first[k] for k in ("state", "percent", "minutes")},
             # A better copy that needs a person keeps its place in the background.
             "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) if admin else 0,
+            # The header's badge takes its colour from these, as the list's notes do.
+            "outage": outage or None,
+            "stops": stops,
         },
         "own": [
             {
@@ -1242,9 +1305,15 @@ def _row_of(found: Built, key: str) -> Row | None:
     return next((row for row in found.rows if row.item["key"] == key), None)
 
 
+def standing(conn: sqlite3.Connection) -> Built:
+    """The list for how each title stands alone: as held, else read without what draws it."""
+    return _fresh() or _gathered(conn)
+
+
 def find(conn: sqlite3.Connection, secret_key: str, key: str) -> Row | None:
-    """The row *key* of a current build, for a press on it: None when there is none."""
-    return _row_of(built(conn, secret_key), key)
+    """The row *key* of a current build, for a press on it: None when there is none. A press
+    needs no poster, so it never waits for TMDB."""
+    return _row_of(_fresh() or _build(conn, secret_key, ask_posters=False), key)
 
 
 def one(
@@ -1252,11 +1321,17 @@ def one(
 ) -> Item | None:
     """The row *key* as *username*, None for whoever holds a link, is told it, whoever asked
     for the title; None when nothing of it is on its way or lately arrived."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.web.repository.asked import list_keys
+
     row = _row_of(found, key)
     if row is None:
         return None
+    names = _names(row, _asked(conn))
+    if username and username not in names:
+        names = _asked_by_mail(row, names, username, list_keys(conn, username, {key}))
     watched = _watched(conn, username, [k for _, k in row.plays])[1] if username else set()
-    return _tell(row, _names(row, _asked(conn)), username, watched, admin=admin)
+    return _tell(row, names, username, watched, admin=admin)
 
 
 def _of_season(row: Row, season: int) -> list[Part]:
@@ -1292,21 +1367,27 @@ def season(
         engine = current.engine()
     except EngineError:
         return None
-    (cut,) = _dress(conn, secret_key, engine, [cut], now_utc().date())
+    (cut,) = _dress(conn, secret_key, engine, [cut], now_utc().date(), ask_posters=False)
     return cut.item
 
 
-def parts(found: Built, key: str) -> dict[int, dict[str, object]]:
+def parts(
+    found: Built, key: str, out: Mapping[int, int] | None = None
+) -> dict[int, dict[str, object]]:
     """By season number, how each season of the row *key* stands: its state, percent, minutes,
-    looking, told, day, stuck, last_look and next_look, and ``coming``, each episode that
-    downloads with its percent."""
+    looking, told, day, stuck, why, room, last_look and next_look, and ``coming``, each episode
+    that downloads with its percent: none of a download with every episode of its season that
+    is out, by *out* (season to how many). A copy to take the place of one that is there brings
+    nothing of a season, and is left out."""
     row = _row_of(found, key)
     if row is None or row.media is None:
         return {}
+    out = out or {}
     said: dict[int, dict[str, object]] = {}
-    for number in sorted({e.season for p in row.parts for e in p.episodes}):
-        mine = _of_season(row, number)
+    for number in sorted({e.season for p in row.parts if not p.another for e in p.episodes}):
+        mine = [p for p in _of_season(row, number) if not p.another]
         item = _item(key, "show", row.item["title"], mine, outage=found.outage)
+        whole = out.get(number, 0)
         said[number] = {
             k: item.get(k)
             for k in (
@@ -1317,6 +1398,8 @@ def parts(found: Built, key: str) -> dict[int, dict[str, object]]:
                 "told",
                 "day",
                 "stuck",
+                "why",
+                "room",
                 "last_look",
                 "next_look",
             )
@@ -1324,7 +1407,7 @@ def parts(found: Built, key: str) -> dict[int, dict[str, object]]:
             "coming": [
                 {"n": e.number, "percent": p.percent}
                 for p in mine
-                if p.download is not None
+                if p.download is not None and not (whole and len(p.episodes) >= max(whole, 2))
                 for e in p.episodes
             ]
         }

@@ -23,6 +23,7 @@ const FILM = {
   runtime_min: 116, genres: ['Drama'], ratings: {}, overview: 'A field.', trailer_key: 'AbCdEfGhIjK',
   leaving: null, keep_allowed: false, seasons: [], download: null,
   play: { label: 'Play', href: '/watch/play/1', progress_pct: null, minutes_left: null },
+  now: { setup: '', outage: null, item: null, copy: null, evicted: null, airs: null, seasons: [] },
 };
 
 function card(id, ref) {
@@ -96,7 +97,7 @@ function load(opts = {}) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  ['core/dom.js', 'watch/core.js', 'watch/keep.js', 'watch/carry.js', 'watch/preview.js'].forEach((f) => {
+  ['core/dom.js', 'downloads/say.js', 'title/words.js', 'watch/core.js', 'watch/spotlight.js', 'watch/keep.js', 'watch/carry.js', 'watch/preview.js'].forEach((f) => {
     vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f });
     if (f === 'watch/core.js') {
       const html = doc.documentElement.classList;

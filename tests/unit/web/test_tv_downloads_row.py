@@ -61,9 +61,9 @@ def test_a_downloads_card_says_whether_it_downloads_imports_or_waits(
 
 _SAID = [
     "Downloading",
-    "Importing",
-    "Queued",
-    "Needs attention",
+    "Nearly there",
+    "Up next",
+    "Delayed",
     "Looking for a copy",
     "Wanted",
     "Looking for a copy",
@@ -144,64 +144,6 @@ def test_a_search_card_says_what_homes_downloads_row_says_of_the_same_title(tv, 
     ]
 
 
-@pytest.mark.parametrize(
-    ("tmdb_id", "state", "pct", "said"),
-    [
-        (501, "downloading", 100, ("needs_attention", 0)),
-        (502, "downloading", 25, ("queued", 0)),
-        (503, "queued", None, ("importing", 100)),
-        (504, "queued", None, ("wanted", None)),
-        (505, "downloading", 40, ("downloading", 40)),
-    ],
-)
-def test_a_title_page_says_what_homes_downloads_row_says_of_it(
-    tv, home, monkeypatch, tmdb_id, state, pct, said
-):
-    download = {"state": state, "pct": pct, "service": "radarr", "tmdb_id": tmdb_id}
-    monkeypatch.setattr(tv_app, "_strip_held", lambda request: _STRIP, raising=False)
-    monkeypatch.setattr(
-        tv_app,
-        "api_watch_title",
-        lambda ref, request, username: respond_ok({"title": "Dune", "download": download}),
-    )
-    got = tv.get(f"app/title/tmdb-movie-{tmdb_id}").json()["download"]
-    assert (got["state"], got["pct"]) == said
-
-
-def _show_seasons(tv, monkeypatch, strip_state: str, percent: int) -> list[object]:
-    monkeypatch.setattr(
-        tv_app,
-        "_strip_seasons",
-        lambda request: {"tmdb-tv-7": {2: (strip_state, percent)}},
-        raising=False,
-    )
-    seasons = [{"number": n, "status": "queued"} for n in (1, 2, 3)]
-    monkeypatch.setattr(
-        tv_app,
-        "api_watch_title",
-        lambda ref, request, username: respond_ok(
-            {
-                "kind": "show",
-                "tmdb_ref": "tmdb-tv-7",
-                "seasons": seasons[:2],
-                "more_seasons": [*seasons[2:], {"number": 4, "status": "not_asked"}],
-            }
-        ),
-    )
-    got = tv.get("app/title/tmdb-tv-7").json()
-    return [s["status"] for s in [*got["seasons"], *got["more_seasons"]]]
-
-
-def test_a_shows_seasons_are_said_as_the_downloads_row_says_them(tv, home, monkeypatch):
-    # A season Sonarr says is queued waits in the download queue, as the row's Queued says.
-    said = _show_seasons(tv, monkeypatch, "downloading", 54)
-    assert said == ["queued", "downloading", "queued", "not_asked"]
-
-
-def test_a_season_all_downloaded_is_importing_as_the_downloads_row_says(tv, home, monkeypatch):
-    assert _show_seasons(tv, monkeypatch, "downloading", 100)[1] == "importing"
-
-
 def test_a_library_show_found_says_what_the_downloads_row_says_of_it(tv, home, monkeypatch):
     monkeypatch.setattr(
         tv_app, "_strip_held", lambda request: {"show-77": ("downloading", 54)}, raising=False
@@ -215,3 +157,13 @@ def test_a_library_show_found_says_what_the_downloads_row_says_of_it(tv, home, m
     )
     cards = tv.get("app/search?q=gl&only=library").json()["library"]
     assert [c["state"] for c in cards] == ["downloading", None]
+
+
+@pytest.mark.parametrize("state", ["searching", "stuck"])
+def test_a_title_no_search_runs_for_is_said_to_be_wanted(tv, home, monkeypatch, state):
+    items = [{**_item(201, state, 0), "looking": False}]
+    monkeypatch.setattr(
+        tv_app, "api_downloads_strip", lambda request, username: respond_ok({"items": items})
+    )
+    (card,) = tv.get("app/row/downloads").json()["items"]
+    assert card["state"] == "wanted"

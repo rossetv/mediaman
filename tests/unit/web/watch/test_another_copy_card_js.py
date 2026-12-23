@@ -79,6 +79,8 @@ def test_a_copy_that_waits_for_room_is_not_said_to_be_downloading() -> None:
     assert _modes(out["first"]) == _modes(out["then"]) == ["done", "now", "next"]
     assert "room" in out["first"][1][1] and "Downloading" in out["then"][1][1]
     assert out["waited"] == out["after"], "nobody waits for it by the second"
+    poor = out["poor"]
+    assert "waits for room" in poor["short"] and "room" in poor["steps"][1]
 
 
 def test_a_swap_given_up_on_says_why_and_offers_to_try_again() -> None:

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.downloads.queue.from_engine import engine_queue
-from mediaman.domain.engine import state
+from mediaman.domain.engine import config_store, state
 from mediaman.domain.engine.api import (
     MAYBE_ANOTHER,
     UNNAMED_PACKS,
@@ -40,6 +40,11 @@ class _Runner:
 
     def __init__(self) -> None:
         self.pressed: list[object] = []
+        #: The jobs a person waits for.
+        self.waited: set[int] = set()
+
+    def waited_for(self) -> frozenset[int]:
+        return frozenset(self.waited)
 
     def press(self, unit, *, requested_by=None) -> int:
         self.pressed.append(unit)
@@ -501,6 +506,20 @@ def test_health_names_a_library_folder_whose_disk_is_away_until_it_is_back(conn,
     assert presence.AWAY.format(folder=folder) not in engine.health().problems
 
 
+def test_health_says_once_that_the_disk_of_a_chosen_library_is_away(conn, tmp_path):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    root = store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    config_store.set_library_settings(conn, "1", kind="tv", root_folder_id=root)
+    insert_media_item(conn, id="t", file_path=f"{folder}/Show/s01e01.mkv")
+
+    health = _on(conn, _Client()).health()
+
+    assert health.problems.count(presence.AWAY.format(folder=folder)) == 1
+    codes = [p.code for p in health.found]
+    assert codes.count("library_away") == 1 and "folder_missing" not in codes
+
+
 def test_health_says_a_library_folder_that_was_never_there_cannot_be_found(
     conn, tmp_path, monkeypatch
 ):
@@ -875,11 +894,28 @@ def test_a_search_for_a_copy_a_person_turned_down_says_another_is_looked_for(
         state.hold_failed_grab(
             conn, doubted, _at(2), error=not_placed_reason(1, "its name says"), in_doubt=True
         )
-    search_state.enqueue(conn, Unit("movie", movie), "retry", _at(1))
+    job = search_state.enqueue(conn, Unit("movie", movie), "retry", _at(1))
+    engine = _on_engine(conn)
+    engine._parts.runner.waited.add(job)
 
-    (item,) = _on_engine(conn).queue()
+    (item,) = engine.queue()
 
     assert (item.looking, item.outcome) == (True, outcome)
+
+
+def test_another_copy_a_person_asked_for_is_still_looked_for_after_a_restart(conn):
+    movie = _film(conn)
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
+        origin="press", now=_at(3), movie_id=movie, size_bytes=4_000,
+    )  # fmt: skip
+    state.cancel_grab(conn, grab, _at(2), error=state.TRIED_ANOTHER)
+    search_state.enqueue(conn, Unit("movie", movie), "retry", _at(1))
+
+    # A new engine remembers nobody's press: only what is saved says a person waits.
+    (item,) = _on_engine(conn).queue()
+
+    assert (item.looking, item.outcome) == (True, "another")
 
 
 @pytest.mark.parametrize(
@@ -963,3 +999,32 @@ def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn
     assert len(told) == 1 and "Harbour Lights, season 2" in told[0]
     [card] = engine_queue(engine, NOW)[0]
     assert card["search_hint"].startswith(UNNAMED_PACKS)
+
+
+@pytest.mark.parametrize(
+    ("reason", "started", "waited", "looking"),
+    [
+        # Waiting for its turn, or for the daily limit to start again, nothing looks yet.
+        ("backlog", False, False, False),
+        ("retry", False, False, False),
+        ("backlog", True, False, True),
+        # A person's press counts at once, though it queues behind others.
+        ("press", False, False, True),
+        ("retry", False, True, True),
+    ],
+)
+def test_a_waiting_search_counts_as_looking_only_once_it_runs_or_a_person_waits(
+    conn, reason, started, waited, looking
+):
+    movie = _film(conn)
+    job = search_state.enqueue(conn, Unit("movie", movie), reason, _at(1))
+    if started:
+        conn.execute("UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (_at(1), job))
+        conn.commit()
+    engine = _on_engine(conn)
+    if waited:
+        engine._parts.runner.waited.add(job)
+
+    (item,) = engine.queue()
+
+    assert item.looking is looking

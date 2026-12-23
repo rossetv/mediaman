@@ -18,8 +18,10 @@ function page({ gets, post = 'ok' }) {
   const timers = [];
   const delays = [];
   const calls = { get: 0, post: 0 };
+  doc.dispatchEvent = () => {};
   const ctx = {
     document: doc, Promise, Array, Object, encodeURIComponent,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     setTimeout: (fn, ms) => { timers.push(fn); delays.push(ms); return timers.length; },
     clearTimeout: (id) => { timers[id - 1] = null; },
   };
@@ -48,6 +50,7 @@ function page({ gets, post = 'ok' }) {
     open: (o = {}) => ctx.MM.anotherCopy.open(host, { key: '42', onBack: () => { seen.back++; }, onPlay: () => { seen.play++; }, ...o }),
     follow: (key = '42', o = {}) => { const views = []; const ctl = ctx.MM.anotherCopy.follow(key, (v) => views.push(v), o); return { ctl, views }; },
     host,
+    say: ctx.MM.anotherCopy.say,
     shown: () => host.children.length === 0 ? null : read(host.children[0]),
     button: (label) => host.querySelectorAll('button').find((b) => b.textContent === label).listeners.click[0],
     press: (label) => card.button(label)({}),
@@ -237,7 +240,9 @@ const scenarios = {
     const waited = p.delay();
     await p.tick();
     await p.tick();
-    return { first, waited, then: p.shown().steps, after: p.delay() };
+    // The same on a title's own page, where the file plays but poorly.
+    const poor = page({ gets: [waits] }).say(waits, '', { poor: true });
+    return { first, waited, then: p.shown().steps, after: p.delay(), poor };
   },
   async end() {
     const out = {};

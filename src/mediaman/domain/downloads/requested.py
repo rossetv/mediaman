@@ -138,6 +138,25 @@ def _asked_for(stored: str | None) -> frozenset[int]:
     return _WHOLE if stored is None else frozenset(json.loads(stored))
 
 
+def seasons_asked_for(
+    conn: sqlite3.Connection, tmdb_id: int, announced: frozenset[int], besides: str | None
+) -> frozenset[int]:
+    """The seasons of the show that an open request names, whoever's; one for the whole show asks
+    for those *announced* too, but the one of *besides*, who is done with the show."""
+    named: set[int] = set()
+    for row in conn.execute(
+        "SELECT u.username, r.asked_seasons FROM user_download_requests r"
+        " JOIN admin_users u ON u.id = r.user_id"
+        " WHERE r.media_type = 'tv' AND r.tmdb_id = ? AND r.done_at IS NULL",
+        (tmdb_id,),
+    ):
+        asked = _asked_for(row[1])
+        named |= {n for n in asked if n >= 0}
+        if TO_COME in asked and row[0] != besides:
+            named |= announced
+    return frozenset(named)
+
+
 def _set_claim(conn: sqlite3.Connection, row_id: int, claim: _Claim) -> None:
     conn.execute(
         "UPDATE user_download_requests SET started = ?, started_seasons = ? WHERE id = ?",

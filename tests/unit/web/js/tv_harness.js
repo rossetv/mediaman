@@ -16,7 +16,9 @@ const APP_MARKUP = template('tv.html').match(/<div id="tva".*?(?=\n\s*<script)/s
   .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
 // The classes the page's root opens with.
 const ROOT_CLASS = (template('tv.html').match(/<html[^>]* class="([^"]*)"/) || ['', ''])[1];
-const APP_FILES = fs.readFileSync(path.join(WEB, '../bundles.py'), 'utf8').match(/js\/tv\/[\w-]+\.js/g);
+// The files of the TV's script bundle that run after tv.js, in its order.
+const APP_FILES = fs.readFileSync(path.join(WEB, '../bundles.py'), 'utf8')
+  .match(/"tv\.js": \(([\s\S]*?)\),/)[1].match(/js\/[\w/-]+\.js/g).filter((f) => f !== 'js/tv.js');
 const { parse, appDocument } = require('./tv_dom');
 
 // `full`: the browser has the Fullscreen API and goes full screen a moment after it is asked;
@@ -245,6 +247,8 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       vm.runInContext(SOURCE, context);
       if (!app) vm.runInContext(fs.readFileSync(path.join(WEB, 'js/tv/adapt.js'), 'utf8'), context, { filename: 'js/tv/adapt.js' });
       if (app) {
+        // What a TV of 2016 lacks is taken away before the app's files run.
+        if (app.old) vm.runInContext('delete Object.assign; delete Array.prototype.includes; delete Array.prototype.find; this.Promise = undefined; this.fetch = undefined;', context);
         APP_FILES.filter((f) => f !== app.omit).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
         if (app.script) vm.runInContext(app.script, context);
         if (!late) this.parsed();
@@ -939,8 +943,8 @@ const APP = {
   async es5() {
     const acorn = require('internal/deps/acorn/acorn/dist/acorn');
     const out = {};
-    for (const f of fs.readdirSync(path.join(WEB, 'js/tv'))) {
-      try { acorn.parse(fs.readFileSync(path.join(WEB, 'js/tv', f), 'utf8'), { ecmaVersion: 5 }); out[f] = 'ES5'; } catch (e) { out[f] = e.message; }
+    for (const f of APP_FILES) {
+      try { acorn.parse(fs.readFileSync(path.join(WEB, f), 'utf8'), { ecmaVersion: 5 }); out[f] = 'ES5'; } catch (e) { out[f] = e.message; }
     }
     return out;
   },
@@ -1051,6 +1055,10 @@ const MOVIE = (more) => ({
   cast: [{ person_id: 7, name: 'Ana Lund', character: 'June', profile_url: '/api/tv/device/img/1/tmdb-w185/a.jpg?k=b' }, { person_id: 0, name: 'Nobody' }],
   ...more,
 });
+// How a title stands, and a season of it, as app/title's `now` says them.
+const NOW = (more) => ({ library_ref: 'movie-101', tracked: true, setup: '', outage: null, mail: null, mailed: false, item: null, copy: null, evicted: null, airs: null, follows: false, seasons: [], ...more });
+const STANDS = (n, more) => ({ number: n, status: 'held', asked: true, askable: false, refusal: null, have: 2, out: 2, all: 2, stopped: 0, airs: null, evicted: null, part: null, coming: [], ...more });
+const NOT_HERE = (n) => STANDS(n, { status: 'not_asked', asked: false, askable: true, have: 0, out: 8, all: 8 });
 const EPISODE = (n, more) => ({ number: n, title: 'Episode ' + n, minutes: 50, thumb_url: null, key: 'e' + n, state: 'none', watched: false, progress_pct: null, minutes_left: null, ...more });
 const SHOW = (more) => MOVIE({
   ref: 'show-5', kind: 'show', library_ref: 'show-5', title: 'Severed', season_count: 2,
@@ -1063,6 +1071,7 @@ const SHOW = (more) => MOVIE({
     { number: 4, name: 'Season 4', episode_count: 8, key: null, in_library: false, status: 'not_asked', askable: true }],
   episodes: [EPISODE(1, { watched: true, state: 'watched' }), EPISODE(2), EPISODE(3)],
   seasons_request: { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 55, title: 'Severed' } },
+  now: NOW({ library_ref: 'show-5', seasons: [STANDS(1), STANDS(2), NOT_HERE(3), NOT_HERE(4)] }),
   ...more,
 });
 
@@ -1091,7 +1100,7 @@ Object.assign(APP, {
   async titleFilm() {
     const t = await titled(MOVIE());
     const name = t.appDoc.querySelector('.tvt-name');
-    const out = { name: name.textContent, markup: name.children.length, buttons: t.labels(), focused: t.win.TV.focus.current().textContent };
+    const out = { name: name.textContent, markup: name.children.length, buttons: t.labels(), focused: t.win.TV.focus.current().textContent, line: t.appDoc.querySelector('.tvt-note').textContent };
     t.answers.play = { ok: true, id: 1 };
     t.key(OK);
     await t.step(20);
@@ -1128,7 +1137,7 @@ Object.assign(APP, {
     const doc = t.appDoc;
     const eps = () => doc.querySelectorAll('.is-eps .tvt-card').map((c) => c.querySelector('.tvt-cap').textContent);
     const out = {
-      buttons: t.labels(), tabs: t.labels('.tvt-tab'), on: doc.querySelector('.tvt-tab.is-on').textContent,
+      buttons: t.labels(), tabs: t.labels('.tvt-tile b'), on: doc.querySelector('.tvt-tile.is-at b').textContent,
       next: doc.querySelector('.tvt-next').parentNode.parentNode.querySelector('.tvt-cap').textContent, eps: eps(),
     };
     t.answers['app/title/show-5/season/2'] = { ok: true, episodes: [EPISODE(1, { key: 'f1', state: 'in_progress', progress_pct: 30, minutes_left: 20 }), EPISODE(2, { key: 'f2' })] };
@@ -1138,7 +1147,7 @@ Object.assign(APP, {
     await t.step(100);
     out.early = t.paths('app/title/show-5/season/2').length;
     await t.step(400);
-    out.later = { asked: t.paths('app/title/show-5/season/2').length, eps: eps(), on: doc.querySelector('.tvt-tab.is-on').textContent };
+    out.later = { asked: t.paths('app/title/show-5/season/2').length, eps: eps(), on: doc.querySelector('.tvt-tile.is-at b').textContent };
     t.answers.play = { ok: true, id: 1 };
     t.hit('Episode 1', '.tvt-card');
     await t.step(9000);
@@ -1155,77 +1164,49 @@ Object.assign(APP, {
       downloading: no(409, 'It has already been added', 'already_downloading'), repeat: no(429, 'Duplicate request', 'already_asked', { duplicate: true }),
       429: no(429, 'Too many download requests — slow down', 'over_quota'), 502: no(502, 'mediaman said no', 'refused', { retry: false }), 0: [502, null],
     }[status];
-    const t = await titled(MOVIE({ in_library: false, library_ref: null, play: null, cast: [], download: { state: null, tmdb_id: 77, request: { url: '/api/recommended/3/download' } } }));
+    const t = await titled(MOVIE({ in_library: false, library_ref: null, play: null, cast: [], download: { tmdb_id: 77, request: { url: '/api/recommended/3/download' } }, now: NOW({ library_ref: null }) }));
     t.answers['app/request'] = answer;
+    t.answers['app/title/movie-101/now'] = NOW({ library_ref: null });
     const before = t.labels();
-    t.hit('Request');
+    t.hit('Get this film');
     await t.step(20);
     const asked = t.dialog();
-    t.hit('Request', '.tvx-btn');
+    t.hit('Get it', '.tvx-btn');
     await t.step(50);
     const focused = t.win.TV.focus.current();
-    return { before, asked, bodies: t.bodies('app/request'), said: t.toast(), after: t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state'), focused: focused && focused.textContent };
+    return { before, asked, bodies: t.bodies('app/request'), said: t.toast(), line: t.appDoc.querySelector('.tvt-note').textContent, after: t.labels(), focused: focused && focused.textContent };
   },
   // A show of 24 seasons, laid out as a TV would: the focused tab's row slides to keep it whole.
   async titleTabs() {
     const many = [];
-    for (let n = 1; n <= 24; n++) many.push({ number: n, name: 'Season ' + n, episode_count: 2, key: 's' + n, selected: n === 1, in_library: true, status: 'held', askable: false });
-    const t = await titled(SHOW({ seasons: many, more_seasons: [] }), 'show-5');
-    const tabs = t.appDoc.querySelectorAll('.tvt-tab');
-    tabs.forEach((tab, i) => Object.defineProperties(tab, { offsetLeft: { value: i * 200 }, offsetWidth: { value: 188 } }));
+    for (let n = 1; n <= 24; n++) many.push({ number: n, name: 'Season ' + n, episode_count: 2, key: 's' + n, selected: n === 1, in_library: true });
+    const t = await titled(SHOW({ seasons: many, more_seasons: [], now: NOW({ seasons: many.map((s) => STANDS(s.number)) }) }), 'show-5');
+    const tiles = t.appDoc.querySelectorAll('.tvt-tile');
+    tiles.forEach((tile, i) => Object.defineProperties(tile, { offsetLeft: { value: i * 282 }, offsetWidth: { value: 262 } }));
     const out = {};
     for (const at of [1, 12, 23]) {
-      t.win.TV.focus.to(tabs[at]);
-      const x = Number((/translateX\((-?\d+)px\)/.exec(tabs[0].parentNode.parentNode.style.transform || '') || [0, 0])[1]);
-      out[at] = [tabs[at].offsetLeft + x, tabs[at].offsetLeft + tabs[at].offsetWidth + x];
+      t.win.TV.focus.to(tiles[at]);
+      const x = Number((/translateX\((-?\d+)px\)/.exec(tiles[0].parentNode.parentNode.style.transform || '') || [0, 0])[1]);
+      out[at] = [tiles[at].offsetLeft + x, tiles[at].offsetLeft + tiles[at].offsetWidth + x];
     }
     return out;
   },
   // Every season unticked: the ask is dimmed and asks for nothing.
   async titleSeasonsNone() {
     const t = await titled(SHOW(), 'show-5');
-    t.hit('Download seasons');
+    t.hit('Get more seasons');
     await t.step(20);
-    t.hit('Season 3', '.tvt-chip');
-    t.hit('Season 4', '.tvt-chip');
+    t.hit('Season 3', '.tvt-k');
+    t.hit('Season 4', '.tvt-k');
     const ask = t.appDoc.getElementById('tvx').querySelectorAll('.tvx-btn')[0];
     const out = { label: ask.textContent, off: /\bis-off\b/.test(ask.className), disabled: ask.getAttribute('aria-disabled') };
     ask.click();
     await t.step(50);
     out.sent = t.paths('app/request').length;
     out.open = Boolean(t.dialog());
-    t.hit('Season 3', '.tvt-chip');
+    t.hit('Season 3', '.tvt-k');
     out.after = { label: ask.textContent, off: /\bis-off\b/.test(ask.className) };
     return out;
-  },
-  async titleDownloading(pct = '40.4') {
-    const t = await titled(MOVIE({ in_library: false, play: null, download: { state: 'downloading', pct: Number(pct), tmdb_id: 77 } }));
-    return t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state');
-  },
-  // A library show with a season on its way: on its tab where it has one, under the title where not.
-  async titleSeasonComing() {
-    const s = SHOW();
-    s.seasons[1].status = 'downloading';
-    const tabbed = await titled(s, 'show-5');
-    const tabs = tabbed.labels('.tvt-tab');
-    const quiet = tabbed.appDoc.querySelector('.tvt-note').textContent;
-    const u = SHOW();
-    u.more_seasons[0].status = 'importing';
-    const untabbed = await titled(u, 'show-5');
-    return { tabs, quiet, note: untabbed.appDoc.querySelector('.tvt-note').textContent, buttons: untabbed.labels('.tvt-btns .tvt-btn') };
-  },
-  async titleSeasons() {
-    const t = await titled(SHOW(), 'show-5');
-    t.answers['app/request'] = { ok: true };
-    t.hit('Download seasons');
-    await t.step(20);
-    const chips = t.labels('.tvt-chip');
-    const ask = t.labels('.tvx-btn')[0];
-    t.hit('Season 3', '.tvt-chip');
-    const one = t.labels('.tvx-btn')[0];
-    t.hit('Ask for', '.tvx-btn');
-    await t.step(50);
-    return { chips, ask, one, bodies: t.bodies('app/request'), after: t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state') };
   },
   async titleCast() {
     const t = await titled(MOVIE());
@@ -5448,12 +5429,6 @@ Object.assign(APP, {
     return { popping, home: tab() };
   },
   // A show whose seasons are all still downloading, with nothing to play or ask for.
-  async titleComing(status = 'downloading') {
-    const t = await titled(SHOW({ play: null, episodes: [], more_seasons: [],
-      seasons: [{ number: 1, name: 'Season 1', episode_count: 8, key: null, in_library: false, status, askable: false }] }), 'show-5');
-    const f = t.win.TV.focus.current();
-    return { focused: f && f.className.replace(/ is-f$/, ''), text: f && f.textContent };
-  },
 });
 
 Object.assign(PEOPLE, {
@@ -6123,7 +6098,7 @@ const POINTER = {
   // drifting a pixel or three as a motion remote does: what is under it is found from where the
   // cards lie at each moment, as a browser finds it, and each moment is told of as a browser's
   // mousemove after a layout change is; or drifting over what an arrow paged under it, or after
-  // keys moved the focus. Home's row, a title's episodes, its season tabs and Search's results,
+  // keys moved the focus. Home's row, a title's episodes, its season tiles and Search's results,
   // which lie from 700 across.
   async heldAtEdge(spec) {
     const [where, how] = spec.split(':');
@@ -6147,8 +6122,8 @@ const POINTER = {
       const seasons = [];
       for (let n = 1; n <= 6; n++) seasons.push({ number: n, name: 'Season ' + n, episode_count: 14, key: 's' + n, selected: n === 1, watched: false, in_library: true, status: 'held', askable: false });
       t = await titled(SHOW({ episodes: eps, seasons, more_seasons: [] }), 'show-5');
-      track = t.appDoc.querySelector(where === 'tabs' ? '.tvt-tabs' : '.is-eps .tvt-track');
-      const [size, width] = where === 'tabs' ? [500, 460] : [446, 420];
+      track = t.appDoc.querySelector(where === 'tiles' ? '.is-tiles .tvt-track' : '.is-eps .tvt-track');
+      const [size, width] = where === 'tiles' ? [500, 460] : [446, 420];
       track.children.forEach((c, i) => Object.defineProperties(c, { offsetLeft: { value: i * size }, offsetWidth: { value: width } }));
       at = () => track.mmPager.x;
     }
@@ -6457,10 +6432,14 @@ Object.assign(APP, {
   // buttons lands on an episode.
   async titleOneSeason() {
     const one = SHOW().seasons.slice(0, 1);
-    const t = await titled(SHOW({ seasons: one, season_count: 1 }), 'show-5');
+    const t = await titled(SHOW({ seasons: one, more_seasons: [], season_count: 1, now: NOW({ seasons: [STANDS(1)] }) }), 'show-5');
+    const at = () => t.win.TV.focus.current().textContent;
     t.key(DOWN);
     await t.step(20);
-    return { tabs: t.labels('.tvt-tab'), heading: t.labels('.is-eps .tvt-h'), focused: t.win.TV.focus.current().textContent };
+    const tile = at();
+    t.key(DOWN);
+    await t.step(20);
+    return { tiles: t.labels('.tvt-tile b'), tile, focused: at() };
   },
   // A season changed to while its episodes load: the words stand at the row's start, its arrows gone,
   // and the tabs page under a pointer as a row of cards does.
@@ -6474,31 +6453,31 @@ Object.assign(APP, {
     t.win.TV.focus.to(track.children[7]);
     const slid = track.mmPager.x;
     t.answers['app/title/show-5/season/2'] = slow({ ok: true, episodes: [EPISODE(1)] }, 5000);
-    t.win.TV.focus.to(doc.querySelectorAll('.tvt-tab')[1]);
+    t.win.TV.focus.to(doc.querySelectorAll('.tvt-tile')[1]);
     await t.step(400);
     const strip = track.parentNode.parentNode;
     return {
       slid: slid > 0, loading: track.textContent, x: track.mmPager.x, look: track.parentNode.style.transform,
-      arrows: /can-[lr]/.test(strip.className), tabArrows: doc.querySelectorAll('.is-tabs .tvr-pg').length,
+      arrows: /can-[lr]/.test(strip.className), tileArrows: doc.querySelectorAll('.is-tiles .tvr-pg').length,
     };
   },
   // The tabs paged by a pointer leave the season chosen; a click on one chooses it.
   async titleTabsPaged() {
     const t = await titled(SHOW(), 'show-5');
     const doc = t.appDoc;
-    const tabs = doc.querySelectorAll('.tvt-tab');
-    tabs.forEach((tab, i) => Object.defineProperties(tab, { offsetLeft: { value: i * 1000 }, offsetWidth: { value: 900 } }));
-    const on = () => doc.querySelector('.tvt-tab.is-on').textContent;
-    t.win.TV.focus.to(tabs[0]);
+    const tiles = doc.querySelectorAll('.tvt-tile');
+    tiles.forEach((tile, i) => Object.defineProperties(tile, { offsetLeft: { value: i * 1000 }, offsetWidth: { value: 900 } }));
+    const on = () => doc.querySelector('.tvt-tile.is-at b').textContent;
+    t.win.TV.focus.to(tiles[0]);
     await t.step(1000);
     const before = on();
-    doc.querySelector('.is-tabs .tvr-pg-r').click();
+    doc.querySelector('.is-tiles .tvr-pg-r').click();
     await t.step(1500);
-    const paged = { on: on(), x: tabs[0].parentNode.mmPager.x, focused: t.win.TV.focus.current().textContent };
-    t.hover(tabs[1], 500, 400);
+    const paged = { on: on(), x: tiles[0].parentNode.mmPager.x };
+    t.hover(tiles[1], 500, 400);
     await t.step(1500);
     const hovered = on();
-    tabs[1].click();
+    tiles[1].click();
     await t.step(300);
     return { before, paged, hovered, clicked: on(), errors: t.errors };
   },
@@ -6523,6 +6502,7 @@ Object.assign(APP, {
     return t.appDoc.querySelectorAll('.is-eps .tvt-card').map((c) => ({
       none: c.querySelector('.tvt-pic').classList.contains('is-none'),
       lines: c.querySelectorAll('.tvt-cap, .tvt-sub').map((n) => [n.textContent, n.classList.contains('is-same')]),
+      number: c.querySelector('.tvt-num').textContent,
     }));
   },
   // A title scrolled down to its cast: the page is deep, under one veil.
@@ -7533,7 +7513,7 @@ Object.assign(APP, {
   async titleAfterPlay(on) {
     const t = await titled(SHOW(), 'show-5');
     const shown = (sel, text) => t.appDoc.querySelectorAll(sel).filter((n) => n.textContent.indexOf(text) >= 0).pop();
-    const target = on === 'button' ? shown('.tvt-btn', 'Download seasons') : shown('.tvt-card', 'Episode 3');
+    const target = on === 'button' ? shown('.tvt-btn', 'Get more seasons') : shown('.tvt-card', 'Episode 3');
     t.win.TV.focus.to(target);
     t.now = film();
     await t.step(3000);

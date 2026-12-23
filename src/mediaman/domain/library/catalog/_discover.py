@@ -523,4 +523,5 @@ def tmdb_card(
         library_ref=index.library_ref(kind, tmdb_id, title, view, year=year),
         download_state=state,
         download_pct=pct,
+        says=view.says(kind, tmdb_id),
     )

@@ -42,6 +42,9 @@
  *   MM.dom.minutes(n)
  *     "40 min", "2 h", "1 h 5 min": how long, as every page writes it.
  *
+ *   MM.dom.quality(name)
+ *     "HD 1080p, from the web" of a release's "WEBDL-1080p": a copy's quality, as every page writes it.
+ *
  *   MM.dom.rate(bytesPerSecond)
  *     "850 KB/s", "3 MB/s", "1.25 GB/s", the number and its unit kept together: a transfer's speed; "—" where it is not a number.
  *
@@ -96,6 +99,13 @@
   function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
 
   global.MM.dom = {
+
+    quality: function (name) {
+      var q = name || '';
+      var size = /2160/.test(q) ? '4K' : /1080/.test(q) ? 'HD 1080p' : /720/.test(q) ? 'HD 720p' : q || 'Not known';
+      var from = /web/i.test(q) ? ', from the web' : /blu-?ray|remux/i.test(q) ? ', from a disc' : /hdtv/i.test(q) ? ', from TV' : '';
+      return size + (size === q ? '' : from);
+    },
 
     minutes: function (n) {
       if (n < 60) return n + ' min';

@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1458,8 +1459,10 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
         "limit" if why == "over the limit" else "waiting",
         "for:Glass Harbour",
     )
+    # No person waits for a search of it.
+    runner = SimpleNamespace(waited_for=frozenset)
     parts = RuntimeParts(
-        mode="on", connect=lambda: world.conn, runner=None, grabber=None, watcher=None,
+        mode="on", connect=lambda: world.conn, runner=runner, grabber=None, watcher=None,
         workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     items, *_ = engine_queue(LiveEngine(parts, clock=lambda: NOW), NOW)
@@ -1866,7 +1869,8 @@ def test_the_right_copy_of_another_shows_file_waits_for_room_and_is_fetched_once
     hunt = _Hunt(world, ["replace"], indexer, _Sent(world))
     world.set_free(10 + spare)
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=None, grabber=None, watcher=None,
+        mode="on", connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
+        grabber=None, watcher=None,
         workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     engine = LiveEngine(parts, clock=lambda: world.now)

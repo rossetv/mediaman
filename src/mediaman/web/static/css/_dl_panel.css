@@ -151,9 +151,13 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 }
 
 /* Out of order, nothing, and not read yet */
-.dlp-outage { display: flex; align-items: center; gap: 14px; margin: 0 0 6px; padding: 12px 12px 12px 14px; border-radius: 14px; background: var(--s2); font-size: 14px; line-height: 1.4; }
+.dlp-outage { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 6px; padding: 12px 12px 12px 14px; border-radius: 14px; background: var(--s2); font-size: 14px; line-height: 1.4; }
 .dlp-outage > .ico { flex: none; font-size: 17px; color: var(--warning); }
-.dlp-outage__text { flex: 1; min-width: 0; }
+.dlp-outage.is-bad > .ico { color: var(--danger-text); }
+.dlp-outage.is-off > .ico { color: var(--t3); }
+/* Where the words would be squeezed, the buttons go under them. */
+.dlp-outage__text { flex: 1 1 12em; min-width: 0; }
+.dlp-outage__acts { display: flex; gap: 8px; margin-left: auto; }
 .dlp-outage__text b { display: block; font-weight: 600; }
 .dlp-outage__text span { display: block; font-size: 13px; color: var(--t2); text-wrap: balance; }
 .dlp-empty { padding: 34px 24px 40px; text-align: center; }

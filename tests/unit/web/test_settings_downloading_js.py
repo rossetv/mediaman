@@ -62,6 +62,15 @@ def test_red_is_where_nothing_can_download_and_amber_where_something_still_works
     assert [tone for _, tone in colours["nzbgetOff"]["get"]] == ["bad"]
 
 
+def test_a_library_whose_disk_is_away_is_told_on_the_card_and_on_its_row(seen) -> None:
+    away = seen["colours"]["away"]
+    assert away["title"] != "Ready to download"
+    assert "/media/movie isn’t connected" in away["card"]
+    assert (away["lead"], away["marks"][2]) == ("care", "care")
+    (films, tone), (_, other) = away["file"]
+    assert "can’t be reached" in films and (tone, other) == ("care", "ok")
+
+
 def test_a_code_the_page_does_not_know_shows_the_servers_words(seen) -> None:
     card = seen["verdicts"]["unknown"]
     assert "The disk is wearing out." in card["card"]

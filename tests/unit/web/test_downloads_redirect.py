@@ -172,6 +172,19 @@ def test_downloading_on_watch_lists_the_downloads_without_javascript(signed_in, 
     assert "coming soon" not in shown
 
 
+@pytest.mark.parametrize(("running", "said"), [(True, "Looking for a copy"), (False, "Wanted")])
+def test_downloading_on_watch_without_javascript_says_looking_only_of_a_search_that_runs(
+    signed_in, downloading, running, said
+):
+    from mediaman.domain.downloads import strip
+
+    film = StripItem(key="radarr:2", title="Quarry", kind="movie", state="searching", tmdb_id=12)
+    strip.shared.clear()
+    strip.shared.get(lambda _before: strip.Strip((replace(film, looking=running),)))
+
+    assert f"Quarry</span> · {said}<" in _noscript_downloads(signed_in("admin").get("/?dl=1").text)
+
+
 def test_downloading_on_watch_tells_an_admin_of_every_title_coming_soon(signed_in, downloading):
     assert "2 coming soon" in _noscript_downloads(signed_in("admin").get("/?dl=1").text)
 

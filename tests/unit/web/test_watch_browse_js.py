@@ -26,7 +26,7 @@ def test_the_skeleton_gives_way_to_the_discover_rows_with_their_badges() -> None
     # Trending is the one discover row the home draws: the popular ones are left to search.
     assert out["rows"] == ["recommended", "trending"]
     assert (out["skeleton"], out["busy"], out["label"]) == (False, None, None)
-    assert out["badges"] == ["Ready", "Queued", "Downloading 42%", None]
+    assert out["badges"] == ["Ready", "Up next", "Downloading 42%", None]
 
 
 def test_cards_open_by_title_ref_keep_a_link_and_drop_a_bad_ref() -> None:
@@ -61,21 +61,22 @@ def test_no_card_says_when_its_title_leaves_or_offers_a_keep() -> None:
 def test_a_title_change_updates_the_badge_on_its_cards() -> None:
     out = _run("titleChanged")
     assert out == {
-        "queued": "Queued",
+        "queued": "Up next",
+        "says": "Not found yet",
         "downloading": "Downloading 42%",
-        "importing": "Importing",
+        "importing": "Nearly there",
         "inLibrary": "Ready",
     }
 
 
 def test_a_title_change_reaches_the_pick_of_the_same_title_kind_and_year() -> None:
     out = _run("titleChangedOnAnotherRef")
-    assert out["queued"] == ["Queued", "Queued", None, None]
+    assert out["queued"] == ["Up next", "Up next", None, None]
     assert out["downloading"] == ["Downloading 42%", "Downloading 42%", None, None]
 
 
 def test_a_title_change_reaches_no_card_of_a_namesake_with_another_id() -> None:
-    assert _run("titleChangedOfANamesake") == [None, None, "Queued", None]
+    assert _run("titleChangedOfANamesake") == [None, None, "Up next", None]
 
 
 def test_a_failed_discover_row_says_which_and_try_again_loads_it_in_place() -> None:
@@ -287,7 +288,7 @@ def test_a_person_s_own_picks_open_by_their_own_refs_marked_as_ai_picks() -> Non
     assert out["chip"] == "AI picks"
     assert out["line"]["text"] == "From your plays."
     # The mark is no part of what a card of the same title is found by.
-    assert out["updated"] == "Queued"
+    assert out["updated"] == "Up next"
 
 
 def test_the_line_says_why_there_are_no_new_picks_to_be_had() -> None:
