@@ -798,8 +798,9 @@ class Importer:
             reason, now = not_placed_reason(*why_kept(done.flagged)), self._clock()
             doubts = [f for f in done.flagged if f.in_doubt or f.reason is Reason.WHOSE]
             in_doubt = bool(doubts)
-            by_length = all(f.reason is Reason.PART for f in doubts)
-            usable = self._usable(grab, done.flagged, by_length=by_length) if in_doubt else None
+            short = {f.file.relative for f in doubts if f.reason is Reason.PART}
+            by_length = short if len(short) == len(doubts) else set()
+            usable = self._usable(grab, done.flagged, by_length) if in_doubt else None
             if state.hold_failed_grab(
                 conn, done.grab_id, now, error=reason, in_doubt=in_doubt, kept_file=usable
             ):
@@ -807,17 +808,20 @@ class Importer:
                 if held is not None and in_doubt:
                     _trim_in_doubt(conn, held["kind"], held["title_id"], now)
 
-    def _usable(self, grab: GrabMatch, flagged: Sequence[Left], *, by_length: bool) -> str:
+    def _usable(self, grab: GrabMatch, flagged: Sequence[Left], by_length: Collection[str]) -> str:
         """What would be imported of *flagged*, all that is left of a download, were a person to say
-        that it is the title's, as ``engine_grabs.kept_file`` keeps it. *by_length* says that they
-        are asked for its length alone, which then no longer speaks against it."""
+        that it is the title's, as ``engine_grabs.kept_file`` keeps it. *by_length* are
+        the videos they are asked of for their length alone, which then no longer speaks against
+        these."""
         files = [f.file for f in flagged if f.reason is not Reason.DISC]
-        said = dataclasses.replace(grab, picked=True, used=True, whole=by_length)
+        said = dataclasses.replace(grab, picked=True, used=True, whole=frozenset(by_length))
         chosen = [c.file for c in select_files(files, said, read=self._read).chosen]
         shown = chosen or sorted(files, key=lambda f: -f.size)[:1]
         name = shown[0].path.name if len(shown) == 1 else grab.release_title
         size = sum(f.size for f in shown)
-        kept = {"file": name, "videos": len(chosen), "bytes": size, "by_length": by_length}
+        kept: dict[str, object] = {"file": name, "videos": len(chosen), "bytes": size}
+        if by_length:
+            kept["by_length"] = sorted(by_length)
         return json.dumps(kept)
 
     def _look_through(

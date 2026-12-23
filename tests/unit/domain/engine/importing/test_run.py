@@ -1978,6 +1978,38 @@ def test_a_video_far_shorter_than_listed_stays_unasked_about_once_another_copy_c
     assert _asked(conn) is None
 
 
+@pytest.mark.parametrize("minutes", [2, 8])
+@pytest.mark.parametrize("name", ["Example.Show.S01E02.mkv", "Example.Show.S01E02.sample.mkv"])
+def test_to_use_a_short_episode_files_no_sample_beside_it_as_another(
+    conn, lib, show, name, minutes
+):
+    _, job = lib
+    _, eps = show
+    whole = "Example.Show.S01E01.mkv"
+    read = _download(job, {whole: (90, 50), name: (9, minutes)})
+    _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    importer = _importer(conn, read=read, minutes=100)
+    importer.import_job(_job(), str(job))
+    assert (_asked(conn).file, _asked(conn).videos) == (whole, 1)
+
+    actions.use_kept(
+        conn, "on", "trk-1", replace=(), now=datetime.fromisoformat(NOW), client=None,
+        mapper=PathMapper([]),
+    )  # fmt: skip
+    importer.import_job(_job(), str(job))
+
+    assert _current(conn, eps[0]) is not None and _current(conn, eps[1]) is None
+
+
+def test_a_file_named_a_sample_is_not_asked_about_however_long_it_runs(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    read = _download(job, {"Example.Show.S01E01.sample.mkv": (90, 50)})
+    gid = _grab(conn, [eps[0]])
+    _importer(conn, read=read, minutes=100).import_job(_job(), str(job))
+    assert _current(conn, eps[0]) is None and state.get_grab(conn, gid)["in_doubt"] == 0
+
+
 def test_a_film_far_shorter_than_listed_replaces_a_file_like_it_only_where_a_person_was_told(
     conn, library_film
 ):

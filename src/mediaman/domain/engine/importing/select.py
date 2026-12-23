@@ -18,6 +18,7 @@ MediaFiles/DiskScanService.cs, Copyright (c) Team Sonarr, GPL-3.0.
 from __future__ import annotations
 
 import functools
+import json
 import os
 import re
 import sqlite3
@@ -85,7 +86,6 @@ from mediaman.domain.engine.library.namesakes import (
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.parsed import ParsedRelease, names_an_extra, parse_release
 from mediaman.domain.engine.release.quality import Kind, rank
-from mediaman.domain.engine.state import BY_LENGTH_SQL
 
 VIDEO_EXTENSIONS = frozenset(
     {
@@ -217,8 +217,9 @@ class GrabMatch:
     picked: bool = False
     #: They said so of what it holds, which names and lengths left in doubt.
     used: bool = False
-    #: They were told that it runs shorter than is listed, and nothing else spoke against it.
-    whole: bool = False
+    #: The videos, by ``VideoFile.relative``, they said so of though told that each runs shorter than
+    #: is listed.
+    whole: frozenset[str] = frozenset()
     #: The show's own title, and every episode it has, which a season said by a name is read in.
     name: str = ""
     show_episodes: tuple[ShowEpisode, ...] = ()
@@ -310,7 +311,8 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     """The grab *job* was added for, by its tracking id; None for a job mediaman did not add."""
     row = conn.execute(
         "SELECT id, kind, title_id, release_title, state, picked, used,"
-        f" used AND {BY_LENGTH_SQL} AS whole FROM engine_grabs"
+        " CASE WHEN used THEN json_extract(kept_file, '$.by_length') END AS whole"
+        " FROM engine_grabs"
         " WHERE tracking_id = ?",
         (job.tracking_id,),
     ).fetchone()
@@ -349,7 +351,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             filled=frozenset([movie["id"]] if movie and there else []),
             picked=bool(row["picked"]),
             used=bool(row["used"]),
-            whole=bool(row["whole"]),
+            whole=frozenset(json.loads(row["whole"] or "[]")),
         )
     episodes = conn.execute(
         "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
@@ -413,7 +415,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         filled=frozenset(e["id"] for e in episodes if e["filled"]),
         picked=bool(row["picked"]),
         used=bool(row["used"]),
-        whole=bool(row["whole"]),
+        whole=frozenset(json.loads(row["whole"] or "[]")),
         told=show.episodes if show else {},
         by_date=series is not None and posted_by_date(conn, series, daily=daily),
         daily=daily,
@@ -981,7 +983,7 @@ class Videos:
         ids = self.episodes(file)
         return self._may_be_whole(file) and (
             length >= WHOLE * expected
-            or (self._grab.whole and not self._beside_unmeasured(file))
+            or (file.relative in self._grab.whole and not self._beside_unmeasured(file))
             or any(
                 min(length, other) >= AGREES * max(length, other)
                 for other in self._elsewhere.lengths(file, ids)
@@ -1038,6 +1040,7 @@ class Videos:
         given up for that."""
         return (
             self.lone_short(file)
+            and _named_aside(file) is None
             and (self.length(file) or 0) >= WHOLE * self._in_library(file)
             and not self._beside_unmeasured(file)
             and self.other_title(file) is None

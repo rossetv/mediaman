@@ -599,7 +599,7 @@ def hold_failed_grab(
 
 
 #: Of a row of ``engine_grabs``: only the runtime that is listed speaks against what is kept of it.
-BY_LENGTH_SQL = "json_extract(kept_file, '$.by_length') IS 1"
+BY_LENGTH_SQL = "json_extract(kept_file, '$.by_length') IS NOT NULL"
 
 
 def kept_in_doubt(
