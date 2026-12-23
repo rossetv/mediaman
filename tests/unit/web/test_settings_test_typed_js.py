@@ -50,3 +50,12 @@ def test_another_mail_provider_is_tested_with_its_own_fields_and_says_why_it_fai
     assert body["smtp_password"] == ""
     assert not any(key.startswith("mailgun") for key in body)
     assert len(other["toasts"]) == 1 and "Can’t reach it." in other["toasts"][0]
+
+
+@pytest.mark.parametrize("when", ["whileTyped", "whileSaved", "afterTyped"])
+def test_another_read_does_not_take_the_place_of_a_pressed_test(out, when) -> None:
+    assert "err" in out[when].split()
+
+
+def test_another_read_is_shown_once_a_test_of_the_saved_values_is_over(out) -> None:
+    assert "ok" in out["afterSaved"].split()
