@@ -2023,6 +2023,25 @@ const scenarios = {
     out.push(p.trail());
     return { out, page: p.heardByPage, mark: p.history.state.mm };
   },
+  async backChooser() {
+    const p = await page();
+    await p.open();
+    await p.openTracks();
+    const now = () => ({ ...p.trail(), chooser: !!p.$('.player-av') && p.seen('.player-av') });
+    const out = [now()];
+    await p.step(-1);
+    await p.pass(400);
+    out.push(now());
+    await p.openTracks();
+    p.key('.player-av', 'Escape');
+    await p.pass(400);
+    out.push(now());
+    await p.openTracks();
+    await p.press('[data-close]');
+    await p.pass(400);
+    out.push(now());
+    return { out, page: p.heardByPage };
+  },
   async closedOtherwise() {
     const p = await page();
     await p.open();

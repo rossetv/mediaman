@@ -2569,6 +2569,7 @@
   /* While it is open what is under it is out of reach, as under the remote's menus. */
   function underTracks(open) {
     if (!open && grown && grown.card.classList.contains('player-av')) shrinkCard();
+    follow();
     els.mid.inert = els.top.inert = els.seekRow.inert = !!open;
     MM.dom.qa('.tv-rem__tp > *, .tv-rem__tools > *, .tv-rem__vol, .tv-rem__skip-slot, .tv-rem__sess', root).forEach(function (el) { if (el !== avWrap) el.inert = !!open; });
     if (!open) render();
@@ -2584,6 +2585,7 @@
     Promise.resolve().then(function () {
       var box = avWrap.querySelector('.player-av:not(.is-leaving)');
       if (!box || !chooser.isOpen()) return;
+      follow();
       var wide = narrow() ? global.innerWidth - 16 : Math.min(global.innerWidth - 24, 572);
       growCard($('.player-av-btn'), box, { width: wide, shut: function () { chooser.close(true); } });
     });
@@ -3078,7 +3080,7 @@
 
   /* ── Back ── */
 
-  /* The remote, and a menu in it, are each an entry of the history, so that Back closes them. Each is
+  /* The remote, and a menu or the chooser in it, are each an entry of the history, so that Back closes them. Each is
      a copy of the entry the remote was opened on, whose mark (base) it carries: a step between those
      changes nothing of the page, which does not hear of it. */
   function mine() { return (global.history.state || {}).mmTv || null; }
@@ -3095,7 +3097,7 @@
   /* Brings the history into line with what is open. */
   function follow() {
     if (moving) return;
-    var to = isOpen ? (menuOpen ? 2 : 1) : 0;
+    var to = isOpen ? (menuOpen || (chooser && chooser.isOpen()) ? 2 : 1) : 0;
     if (level() === to) return;
     if (level() > to) {
       moving = setTimeout(arrived, STEP_MS); // a step the browser never makes
@@ -3133,6 +3135,7 @@
     base = t && t.base;
     if (moving) { arrived(); return; }
     if (at < 2) closeMenu();
+    if (at === 1 && chooser) chooser.close(true);
     if (!at) close();
     else if (!isOpen) reopen();
     else follow();
@@ -3532,8 +3535,8 @@
   function close(opts) {
     if (!isOpen) return;
     opts = opts && typeof opts === 'object' ? opts : {};
-    if (chooser) chooser.close(false);
     isOpen = false;
+    if (chooser) chooser.close(false);
     if (MM.playOn && MM.playOn.isOpen()) MM.playOn.close();
     closeMenu();
     endCard(); // the card goes with the remote, not after it
