@@ -19,6 +19,8 @@ When a missing unit is searched:
 - weekly, once its failed downloads have reached the cap and it gave up;
 - weekly while a movie's release date is still to come, and again on that date.
 
+A season is searched at most ``namesakes.SEARCHES_A_DAY`` times a day unasked (``spent_until``).
+
 Cutoff-unmet units are searched by a sweep that takes at most one an hour, and none while its
 last one still waits to run, the ones searched longest ago first, and none searched within the
 last week. Indexers allow few queries a day, and a better copy posted from now on arrives by
@@ -39,7 +41,12 @@ from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import namesakes, wanted
-from mediaman.domain.engine.state import GAVE_UP_SQL, TRIED_ANOTHER, waiting_choices
+from mediaman.domain.engine.state import (
+    GAVE_UP_SQL,
+    TRIED_ANOTHER,
+    asked_anew,
+    waiting_choices,
+)
 from mediaman.shared.time import parse_iso_utc
 
 # Past the first day too: an evening show airs after its date has ended in UTC.
@@ -226,6 +233,49 @@ def next_search_at(
     return due
 
 
+def spent_until(conn: sqlite3.Connection, unit: Unit, now: datetime) -> datetime | None:
+    """Until when a season is not searched unless a person asks: it has had
+    ``namesakes.SEARCHES_A_DAY`` searches in a day that an indexer answered, since an episode of it
+    last came in or a person asked anew. None while it may be, for a film, and while an episode of
+    it is new, as its post may come at any hour."""
+    if unit.kind != "tv" or unit.season is None:
+        return None
+    for (value,) in conn.execute(
+        "SELECT air_date_utc FROM engine_episodes WHERE series_id = ? AND season_number = ?",
+        (unit.title_id, unit.season),
+    ):
+        air = may_air_at(value)
+        if air is not None and timedelta(0) <= now - air <= NEW_EPISODE_STEPS[-1]:
+            return None
+    (arrived,) = conn.execute(
+        "SELECT MAX(g.state_since) FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " JOIN engine_episodes e ON e.id = i.episode_id"
+        " WHERE g.kind = 'tv' AND g.title_id = ? AND e.season_number = ? AND g.state = 'imported'",
+        (unit.title_id, unit.season),
+    ).fetchone()
+    since = max(
+        (now - timedelta(days=1)).isoformat(),
+        arrived or "",
+        asked_anew(conn, unit.title_id).get(unit.season, ""),
+    )
+    heard = ("grabbed", "none_found", "none_taken", search_state.UNNAMED_PACKS)
+    searches = conn.execute(
+        "SELECT started_at FROM engine_search_jobs WHERE kind = 'tv' AND title_id = ?"
+        " AND season_number = ? AND reason NOT IN ('press', 'chosen') AND started_at > ?"
+        " AND outcome IN (SELECT value FROM json_each(?)) ORDER BY started_at DESC LIMIT ?",
+        (
+            unit.title_id,
+            unit.season,
+            since,
+            json.dumps([*heard, search_state.ALL_LEFT_OUT]),
+            namesakes.SEARCHES_A_DAY,
+        ),
+    ).fetchall()
+    if len(searches) < namesakes.SEARCHES_A_DAY:
+        return None
+    return datetime.fromisoformat(searches[-1][0]) + timedelta(days=1)
+
+
 def _weekly_slot(unit: Unit, earliest: datetime) -> datetime:
     """The first of the unit's weekly times from *earliest*; they differ between titles, so
     that a library taken in on one day is not all searched on one weekday."""
@@ -282,6 +332,15 @@ def attempts(conn: sqlite3.Connection) -> dict[Unit, sqlite3.Row]:
     }
 
 
+def held_until(
+    conn: sqlite3.Connection, unit: Unit, record: sqlite3.Row | None, now: datetime
+) -> datetime | None:
+    """The time before which *unit* is not searched unasked, by its failure *record* and by the
+    searches it has had (``spent_until``)."""
+    failed = parse_iso_utc(record["next_search_at"]) if record else None
+    return max(filter(None, (failed, spent_until(conn, unit, now))), default=None)
+
+
 def _missing_due(
     conn: sqlite3.Connection, items: Iterable[WantedUnit], now: datetime
 ) -> list[DueSearch]:
@@ -298,7 +357,7 @@ def _missing_due(
             last_searched_at=progress.last_searched_at,
             searches=progress.searches,
             gave_up_at=parse_iso_utc(record["gave_up_at"]) if record else None,
-            not_before=parse_iso_utc(record["next_search_at"]) if record else None,
+            not_before=held_until(conn, item.unit, record, now),
             out_at=item.out_at,
             unit=item.unit,
             asked_at=asked_at(item.unit),

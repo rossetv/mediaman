@@ -1024,7 +1024,7 @@ class LiveEngine:
                         last_searched_at=progress.last_searched_at,
                         searches=progress.searches,
                         gave_up_at=gave_up_at,
-                        not_before=parse_iso_utc(record["next_search_at"]) if record else None,
+                        not_before=planner.held_until(conn, unit, record, now),
                         out_at=dates.get(unit) if unit.kind == "movie" else None,
                         unit=unit,
                         asked_at=asked_at(unit),

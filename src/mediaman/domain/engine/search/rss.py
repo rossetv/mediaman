@@ -544,6 +544,7 @@ class RssLoop:
                 last_searched_at=progress.last_searched_at,
                 searches=progress.searches,
                 out_at=w.out_at,
+                not_before=planner.spent_until(conn, w.unit, now),
                 unit=None if outage else w.unit,
                 asked_at=asked_at(w.unit),
                 counted_from=progress.counted_from,
