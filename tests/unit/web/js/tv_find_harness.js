@@ -115,6 +115,12 @@ const scenarios = {
     await t.step(800);
     return { usual, off: read(), heads: t.seen().filter((x) => x[0] === '#'), errors: t.errors };
   },
+  // Asked for, not out yet, and with no row of Downloads: downloads are off.
+  async unlisted() {
+    const later = (title, comes) => asked(title, null, { asked_state: 'coming', release_date: '2026-03-14', comes });
+    const t = await onFind({}, { asked: { later: [later('Home', 'At home from 14\u00a0Mar'), later('Cinema', 'In cinemas from 14\u00a0Mar'), later('Unsaid', null)], outage: 'unavailable' } });
+    return t.seen();
+  },
   // A show of which an episode can be watched while the rest is looked for.
   async partly() {
     const show = asked('Orchard', { kind: 'show', state: 'searching', looking: true, season: 1, ready: 1, of: 8, play: '4711' }, { kind: 'show' });

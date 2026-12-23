@@ -488,6 +488,7 @@ def _asked_card(
         key=raw["key"],
         asked_state=raw.get("state"),
         release_date=raw.get("release_date"),
+        comes=raw.get("comes"),
         ready_note=raw.get("ready_note") or "",
         arrival=raw.get("arrival"),
         arrivals=raw.get("arrivals"),

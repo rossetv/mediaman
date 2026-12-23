@@ -83,10 +83,10 @@
   /* What brings it, as say.js takes it, with no word of what plays already; null where nothing does,
      or where it only replaces what is here. */
   function coming(card, from) {
-    var d = card.download, day = card.release_date;
+    var d = card.download;
     if (!d) {
       if (card.asked_state === 'arriving') d = { state: 'ready', arriving: true };
-      else if (card.group === 'later' || card.asked_state === 'coming') d = { state: 'coming', day: day };
+      else if (card.group === 'later' || card.asked_state === 'coming') d = { state: 'coming', says: card.comes || 'Not out yet' };
       else return null;
     } else if ((d.copy && LIBRARY.test(card.ref)) || (d.state === 'ready' && !d.arriving)) return null;
     var it = {};

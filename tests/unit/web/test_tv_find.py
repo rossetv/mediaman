@@ -57,6 +57,14 @@ def test_a_show_with_an_episode_to_watch_says_so_while_the_rest_comes():
     assert _run("partly")["seen"][-1] == "Orchard [1 of 8 ready]"
 
 
+def test_an_asked_title_not_out_with_no_download_says_the_servers_words_or_no_date():
+    assert [line for line in _run("unlisted") if line.endswith("]")] == [
+        "Home [At home from 14 Mar]",
+        "Cinema [In cinemas from 14 Mar]",
+        "Unsaid [Not out yet]",
+    ]
+
+
 def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_it_has_not_come():
     out = _run("stands")
     assert out["usual"] == [
