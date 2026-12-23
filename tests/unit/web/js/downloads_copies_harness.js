@@ -134,7 +134,7 @@ const scenarios = {
       eps: [{ season: 0, n: 1, state: 'there' }, { season: 1, n: 3, state: 'missing' }, { season: 2, n: 1, state: 'missing' }, { season: 2, n: 2, state: 'missing' }] });
     const shows = () => ({
       on: p.all('.cp-seasons .fpill').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent),
-      copy: p.all('.cp').map((li) => li.getAttribute('data-id')), head: p.words('.cp-head p'),
+      copy: p.all('.cp').map((li) => li.getAttribute('data-id')), head: p.words('.cp-head p').filter(Boolean),
     });
     const out = { buttons: p.words('.cp-seasons .fpill'), first: shows() };
     await p.press(p.byWords('.cp-seasons .fpill', 'Season 2'));
