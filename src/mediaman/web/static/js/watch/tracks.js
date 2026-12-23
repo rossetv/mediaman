@@ -782,6 +782,8 @@
         stops[next].focus();
         return true;
       }
+      /* C is the player's, which closes the chooser by it, unless a language is being typed. */
+      if ((e.key === 'c' || e.key === 'C') && !e.target.classList.contains('lp-input')) return false;
       /* The arrows seek, Space plays, and the rest is the page's, except within the chooser. */
       return box.contains(e.target);
     }

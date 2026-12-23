@@ -1267,6 +1267,8 @@
 @media (max-height: 520px) and (orientation: landscape) {
   /* Above the bar too, which would read through the foot of a menu over it. */
   .player:not(.is-away) .player-menu--up { bottom: calc(100% + 52px); max-height: calc(100vh - 184px); max-height: calc(100dvh - 184px); }
+  /* The quality menu's name gives its line to the last quality: the button under it says what it is. */
+  .player:not(.is-away) .player-menu[data-quality-menu] > .player-menu-title { display: none; }
   .player-rate--beside.player-rate--above { bottom: calc(var(--player-foot) + 154px); max-width: calc(100% - 32px); }
 }
 @media (max-width: 600px) and (max-height: 520px) and (orientation: landscape) {
