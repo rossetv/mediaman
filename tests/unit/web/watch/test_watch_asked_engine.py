@@ -11,10 +11,13 @@ import pytest
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library.metadata.tmdb import TmdbClient
 from tests.unit.web.watch.test_watch_asked_api import (  # noqa: F401 - fixtures
     NOW,
     _ask,
+    _audit,
     _body,
+    _film,
     _fresh,
     _season,
     aoife,
@@ -53,6 +56,20 @@ def _film_release() -> Release:
         size_bytes=4_000,
         age_days=2,
         episodes=(),
+    )
+
+
+def _episode_release() -> Release:
+    return Release(
+        key=SHOW,
+        guid="s1",
+        indexer_id=1,
+        indexer="Indexer A",
+        name="Salt.Road.S01E01.1080p.WEB-DL-s1",
+        quality="WEBDL-1080p",
+        size_bytes=1_000,
+        age_days=2,
+        episodes=(EpisodeRef(1, 1),),
     )
 
 
@@ -109,17 +126,7 @@ def test_while_the_engine_starts_nothing_on_its_way_is_shown_and_the_row_is_inco
 def test_a_season_the_engine_just_imported_whole_is_arriving(conn, aoife, fake):
     _ask(conn, "Salt Road", tvdb_id=9701, season_number=1)
     fake.add_title(SHOW, frozenset({1}))
-    release = Release(
-        key=SHOW,
-        guid="s1",
-        indexer_id=1,
-        indexer="Indexer A",
-        name="Salt.Road.S01E01.1080p.WEB-DL-s1",
-        quality="WEBDL-1080p",
-        size_bytes=1_000,
-        age_days=2,
-        episodes=(EpisodeRef(1, 1),),
-    )
+    release = _episode_release()
     fake.offer(release)
     fake.finish(fake.grab(release))
     # There, and not yet in Plex's library.
@@ -209,3 +216,26 @@ def test_with_some_episodes_to_watch_and_more_coming_the_row_says_how_the_rest_s
 
     assert (card["state"], card["download_state"]) == said
     assert card["held_ref"] == "show-show1"
+
+
+def test_a_show_just_asked_for_again_stands_first_with_the_percent_downloads_gives(
+    conn, aoife, fake, monkeypatch
+):
+    monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
+    _film(conn, "1", "Paper Lanterns", FILM.tmdb_id, added=NOW - timedelta(hours=1))
+    _ask(conn, "Paper Lanterns", FILM.tmdb_id, at=NOW - timedelta(days=2))
+    # Asked for, stopped, and asked for again: the second ask is held by the audit log alone.
+    asked_at = NOW - timedelta(minutes=2)
+    _ask(conn, "Salt Road", SHOW.tmdb_id, tvdb_id=9701, season_number=1, at=asked_at, notified=0)
+    _audit(conn, "tvdb:9701:s1", at=NOW, detail="Added season 1 of 'Salt Road' by aoife")
+    fake.add_title(SHOW, frozenset({1}))
+    release = _episode_release()
+    fake.offer(release)
+    fake.progress(fake.grab(release), 750)
+
+    first = _body(aoife)["items"][0]
+    (listed,) = [
+        i for i in aoife.get("/api/downloads").json()["items"] if i["key"] == f"tv-{SHOW.tmdb_id}"
+    ]
+    assert (first["title"], first["state"]) == ("Salt Road", "downloading")
+    assert first["download_pct"] == listed["percent"] == 25

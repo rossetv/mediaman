@@ -517,7 +517,7 @@ class TestWatched:
 
 
 class TestOnItsWay:
-    def test_what_is_there_comes_first_then_downloads_then_what_is_not_out(
+    def test_downloads_come_first_then_what_is_there_then_what_is_not_out(
         self, aoife, conn, engine
     ):
         _film(conn, "101", "Older", 11, added=_ago(days=9))
@@ -537,15 +537,15 @@ class TestOnItsWay:
         items = _body(aoife)["items"]
 
         assert [(i["key"], i["state"]) for i in items] == [
+            ("movie-24", "downloading"),
             ("movie-12", "ready"),
             ("movie-11", "ready"),
-            ("movie-24", "downloading"),
             ("movie-25", "queued"),
             ("movie-23", "coming"),
             ("movie-22", "coming"),
         ]
         assert [i["release_date"] for i in items[4:]] == [soon.isoformat(), later.isoformat()]
-        assert items[2]["download_pct"] == 40
+        assert items[0]["download_pct"] == 40
 
     def test_a_show_whose_download_waits_its_turn_is_on_its_way(self, aoife, conn, engine):
         engine.show(70, tvdb_id=77, seasons={1: "queued"})
