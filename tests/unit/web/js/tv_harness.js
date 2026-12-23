@@ -1162,7 +1162,8 @@ Object.assign(APP, {
       200: { ok: true, message: 'mediaman took it.', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
       none: { ok: true, message: 'Season 3 is already on its way.', outcome: 'already_asked' },
       downloading: no(409, 'It has already been added', 'already_downloading'), repeat: no(429, 'Duplicate request', 'already_asked', { duplicate: true }),
-      429: no(429, 'Too many download requests — slow down', 'over_quota'), 502: no(502, 'mediaman said no', 'refused', { retry: false }), 0: [502, null],
+      429: no(429, 'Too many download requests — slow down', 'over_quota'),
+      limited: [429, { ok: false, error: 'rate_limited' }, '40'], unsaid: [500, { ok: false, error: 'internal_error' }], 502: no(502, 'mediaman said no', 'refused', { retry: false }), 0: [502, null],
     }[status];
     const t = await titled(MOVIE({ in_library: false, library_ref: null, play: null, cast: [], download: { tmdb_id: 77, request: { url: '/api/recommended/3/download' } }, now: NOW({ library_ref: null }) }));
     t.answers['app/request'] = answer;
@@ -4458,9 +4459,19 @@ const scenarios = {
     u.answers.poll = [503, { ok: false }];
     await u.step(15000);
     const idle = u.says();
+    await u.step(120000);
+    const long = u.says();
+    u.win.navigator = { onLine: false };
+    await u.step(10000);
+    const offline = u.says();
+    u.win.navigator = { onLine: true };
     u.answers.poll = ready();
     await u.step(4000);
-    return { whilePlaying, stuck, idle, kept: u.store, back: u.says() };
+    const back = u.says();
+    // Away again: the two minutes are counted afresh.
+    u.answers.poll = [502, null];
+    await u.step(20000);
+    return { whilePlaying, stuck, idle, long, offline, kept: u.store, back, again: u.says() };
   },
   // mediaman restarts between two polls, none of them failing: the polls from the first answer
   // from its new run on, and whether each said what the TV decodes.

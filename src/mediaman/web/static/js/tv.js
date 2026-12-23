@@ -20,6 +20,7 @@
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
   var RESTARTED_MS = 8000;
   var LOST_AFTER = 8000;
+  var LASTING_MS = 120000;     // out of reach this long, the TV's own network is worth a look
   var TOLD_GAP_MS = 10000;   // longer than any wait between polls: the page slept, and mediaman may have restarted
   var OVERLAY_MS = 4000;
   var CTL_OUT_MS = 300;      // that they take to go, as tv.css fades them (.ov.hide)
@@ -316,7 +317,6 @@
       var answer = null;
       try { answer = JSON.parse(xhr.responseText); } catch (e) { answer = null; }
       var status = xhr.status;
-      reached = status > 0;
       // A proxy's own page is not an answer.
       if (!answer || typeof answer !== 'object') { answer = {}; status = 0; }
       done(status, answer, status === 429 ? Number(xhr.getResponseHeader('Retry-After')) || 10 : 0);
@@ -325,7 +325,6 @@
     var late = setTimeout(function () {
       if (over) return;
       over = true;
-      reached = false;
       xhr.abort();
       done(0, {}, 0);
     }, wait);
@@ -358,7 +357,7 @@
   var waitUntil = 0;         // no new code before
   var heardAt = now();
   var away = false;
-  var reached = true;        // whether mediaman's address gave the last answer, though not one of its own
+  var missedSince = 0;       // the first miss since mediaman last answered, or 0
 
   /* ── pairing ── */
 
@@ -480,8 +479,10 @@
   function heard() {
     heardAt = now();
     away = false;
+    missedSince = 0;
   }
   function missed(always) {
+    if (!missedSince) missedSince = now();
     if (always || now() - heardAt > LOST_AFTER) away = true;
     show();
   }
@@ -956,13 +957,13 @@
       // The countdown is held here whether or not mediaman heard of it.
       if (same && what !== 'hold' && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
-        if (stopping && !status) stopping = 'mediaman isn’t answering. Press Stop again.';
+        if (stopping && !status) stopping = 'Can’t reach mediaman. Press Stop again.';
       }
       if (waitAsk === id) {
         waitAsk = null;
         if (status === 200) waitWhy = '';
         else if (got.error === 'unreachable') waitWhy = 'mediaman couldn’t reach Plex';
-        else if (!status || status >= 500) waitWhy = 'mediaman isn’t answering';
+        else if (!status || status >= 500) waitWhy = 'Can’t reach mediaman';
         else if (same) broken = true;
       }
       tell();
@@ -2281,7 +2282,7 @@
   var WHY = {
     tv: 'The TV couldn’t open the picture. Your place is kept.<br>Try again, or watch it on your phone or computer.',
     gone: 'It stopped on the server. Your place is kept.<br>Try again, or watch it on your phone or computer.',
-    silent: 'mediaman isn’t answering.<br>Try again in a moment.',
+    silent: 'Can’t reach mediaman.<br>Try again in a moment.',
     unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Try again in a moment.',
     cut_off: 'mediaman couldn’t get the rest of it from Plex. Your place is kept.<br>Try again in a moment.',
     not_coming: 'mediaman couldn’t get it from Plex. Your place is kept.<br>Try again in a moment.',
@@ -2764,7 +2765,7 @@
       return page(middle('mediaman restarted', over ? 'The TV is ready for something else.' : 'Your place in ' + esc(endedWith.title) + ' is kept.', [['OK', 'i']]));
     },
     lost: function () {
-      return page(middle(offline() ? 'Waiting for the network' : 'mediaman isn&rsquo;t answering', 'Trying again by itself. If it stays like this,<br>check the TV is on the internet.', [], SPIN));
+      return page(middle('Can’t reach mediaman', awayWords(), [], SPIN));
     },
     old: function () {
       return page(middle('This TV&rsquo;s browser can&rsquo;t play films', 'It is missing what mediaman needs.<br>Ask an admin to add this TV by its address.', [['Try anyway', 'a']]));
@@ -2952,10 +2953,14 @@
     if (waitWhy && !away) return [waitWhy, 'Your place is kept. Trying again by itself.'];
     if (cutAt && !away) return ['Plex stopped sending the picture', 'Your place is kept. Trying again by itself.'];
     if (!away) return ['Waiting for the network', ''];
-    return ['Waiting for the network', offline() ? 'Trying again by itself.' : 'mediaman isn&rsquo;t answering yet. Trying again by itself.'];
+    return ['Can’t reach mediaman', awayWords()];
   }
-  /* Only where mediaman's address answered, though not as mediaman, is mediaman to blame. */
-  function offline() { return !reached || Boolean(window.navigator && window.navigator.onLine === false); }
+  /* Whose network is at fault is not known, unless the browser itself says it is offline. */
+  function awayWords() {
+    if (window.navigator && window.navigator.onLine === false) return 'This TV is offline. Trying again by itself.';
+    var lasting = missedSince && now() - missedSince >= LASTING_MS;
+    return 'Trying again by itself.' + (lasting ? '<br>If this lasts, check that this TV is online.' : '');
+  }
   function mayLetGo() { return waitLong && Boolean(play); }
   function waiting(name) {
     var pill = document.getElementById('nw');

@@ -110,9 +110,11 @@ def test_a_show_marks_next_up_switches_season_on_focus_rest_and_plays_episodes()
         ("409", "said", "asked for already"),
         ("repeat", "said", "asked for already"),
         ("downloading", "said", "downloading already"),
-        ("429", "line", "Too many download requests"),
+        ("429", "line", "Too many download requests — slow down."),
+        ("limited", "line", "Too many requests from this TV. Try again in 40 seconds."),
+        ("unsaid", "line", "Couldn’t ask for it. Press OK to try again."),
         ("502", "line", "Not asked for: mediaman said no"),
-        ("0", "line", "not answering"),
+        ("0", "line", "Can’t reach mediaman. Press OK to try again."),
     ],
 )
 def test_a_film_request_is_sent_at_once_and_its_outcome_told(
@@ -126,6 +128,9 @@ def test_a_film_request_is_sent_at_once_and_its_outcome_told(
     ]
     # Taken, a toast says so; turned down, the line under the title does.
     assert said in out[where]
+    # A refusal for too many never says to press again at once.
+    if status in ("429", "limited"):
+        assert "Press OK" not in out[where]
     # The one button stays, with the focus on it.
     assert out["after"] == ["Get this film"] and out["focused"] == "Get this film"
 

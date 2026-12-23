@@ -42,7 +42,7 @@
   var ROW = 88;               // a season's row in the panel
   var ROWS = 8;               // rows of the panel in view
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
-  var OFFLINE = 'mediaman is not answering. Check the TV’s connection.';
+  var OFFLINE = 'Can’t reach mediaman.';
   // A TV is everyone's in the room: it says where the title turns up, not whom an email goes to.
   var MAILED = /You’ll get an email when it’s ready\.$/;
   var TURNS_UP = 'You’ll find it under Find when it’s ready.';
@@ -1413,7 +1413,7 @@
         if (told.words) TV.toast(told.words);
       } else if (told && s.parts) {
         // Said under the title, with its button as it was.
-        var again = s.main.mode === 'get' && got.retry !== false ? ' Press OK to try again.' : '';
+        var again = s.main.mode === 'get' && status !== 429 && got.retry !== false ? ' Press OK to try again.' : '';
         s.refused = { text: dot(told.words) + again, mode: W.stand(s.data, s.now, !!s.data.admin).mode };
       }
       if (s.gone) return;
@@ -1470,6 +1470,11 @@
     });
   }
 
+  function waitSaid(seconds) {
+    if (seconds > 1 && seconds < 60) return seconds + ' seconds';
+    return seconds > 60 ? Math.ceil(seconds / 60) + ' minutes' : 'a minute';
+  }
+
   /* What came of a request: words for the person, and whether the server took it. */
   function askedOf(status, got, title) {
     var sentence = typeof got.message === 'string' && got.message.length < 200 ? got.message : '';
@@ -1484,10 +1489,10 @@
     if (outcome === 'already_asked' || (!outcome && (status === 409 || (status === 429 && got.duplicate)))) {
       return { words: title + ' was asked for already.', ok: true };
     }
-    if (status === 429 && got.error === 'rate_limited') return { words: 'Too many requests from this TV. Wait a moment.' };
-    if (outcome === 'over_quota' || status === 429) return { words: sentence || 'You have asked for as many as you may for now.' };
+    // The TV's own limit says when in Retry-After alone; the server's other refusals say it in words.
+    if (status === 429) return { words: sentence || 'Too many requests from this TV. Try again in ' + waitSaid(got.retry_after) + '.' };
     if (status === 0) return { words: OFFLINE };
-    return { words: 'Not asked for: ' + (sentence || 'the download service said no.') };
+    return { words: sentence ? 'Not asked for: ' + sentence : 'Couldn’t ask for it.' };
   }
 
   TV.screen.add('title', {
