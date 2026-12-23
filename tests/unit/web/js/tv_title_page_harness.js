@@ -390,6 +390,19 @@ const SCENARIOS = {
     for (let i = 0; i < 4; i += 1) await t.press(LEFT, 500);
     return { tile: new Map(t.tiles()).get('Season 1'), at: t.at(), line: t.all('.tvt-none').filter((n) => !n.hasAttribute('hidden')).map((n) => n.textContent)[0] || '', errors: t.errors };
   },
+  // A season's tile whose words the page says at more length than it has room for, focused.
+  async longSaid(what) {
+    const f = fixture('ttl_mixed');
+    const n = what === 'unlisted' ? 1 : 4;
+    const season = f.now.seasons.find((s) => s.number === n);
+    if (what === 'unlisted') Object.assign(season, { status: 'not_asked', asked: false, askable: false, refusal: 'not_listed', evicted: null, part: null });
+    if (what === 'filing') { f.now.outage = 'filing'; Object.assign(season, { coming: [] }); }
+    if (what === 'nearly') { season.part.state = 'almost_ready'; season.coming = [{ n: 10, percent: 100 }]; }
+    const t = await titled(f);
+    t.win.TV.focus.to(t.all('.tvt-tile').filter((b) => b.querySelector('b').textContent === 'Season ' + n)[0]);
+    await t.step(600);
+    return { tile: new Map(t.tiles()).get('Season ' + n), line: t.all('.tvt-none').filter((b) => !b.hasAttribute('hidden')).map((b) => b.textContent)[0] || '', errors: t.errors };
+  },
   // A season an admin deleted, as an admin sees it with the focus on its tile.
   async removed() {
     const f = fixture('ttl_mixed');
