@@ -8,6 +8,7 @@ import os
 import struct
 import sys
 import threading
+import time
 from pathlib import Path
 
 import defusedxml.ElementTree as ET
@@ -16,6 +17,7 @@ import pytest
 from mediaman.domain.library.metadata import subtitle_files
 from mediaman.domain.library.metadata.subtitle_files import Busy, Unreadable
 from mediaman.domain.tv.cast.tracks import tracks_of
+from mediaman.platform.storage import disk_cache
 
 SRT_OUT = (
     "1\n00:04:58,000 --> 00:04:59,000\nBefore the window.\n\n"
@@ -31,6 +33,22 @@ with open({log!r}, "a") as log:
 if {fail!r}:
     sys.exit(1)
 sys.stdout.write({out!r})
+"""
+
+
+# Reads the window from 300 s for as long as the file to go on is not there.
+_FAKE_LONG = """\
+#!{python} -S
+import json, os, sys, time
+with open({log!r}, "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+to = int(sys.argv[sys.argv.index("-to") + 1])
+for _ in range(1000):
+    if to != 600 or os.path.exists({go_on!r}):
+        break
+    time.sleep(0.01)
+at = to - 100
+print(f"1\\n{{at // 3600:02}}:{{at // 60 % 60:02}}:{{at % 60:02}},000 --> 09:00:00,000\\nCue\\n")
 """
 
 
@@ -236,6 +254,55 @@ def test_only_so_many_files_are_read_at_once(tmp_path, monkeypatch, video):
 
     with pytest.raises(Busy):
         subtitle_files.window(str(video), 3, 0)
+
+
+@pytest.mark.parametrize(("film", "start_s"), [("Other (2021).mkv", 0), ("Film (2020).mkv", 3600)])
+def test_a_long_read_ahead_keeps_no_other_film_and_no_jump_waiting(
+    tmp_path, monkeypatch, video, film, start_s
+):
+    disk_cache.init(tmp_path / "cache")
+    monkeypatch.setattr(disk_cache, "sync", False)
+    monkeypatch.setattr(subtitle_files, "_WAIT_S", 0.5)
+    log = tmp_path / "calls"
+    go_on = tmp_path / "go on"
+    script = tmp_path / "ffmpeg"
+    script.write_text(_FAKE_LONG.format(python=sys.executable, log=str(log), go_on=str(go_on)))
+    script.chmod(0o755)
+    monkeypatch.setattr(subtitle_files, "find_ffmpeg", lambda: str(script))
+    asked = tmp_path / film
+    asked.write_bytes(video.read_bytes())
+    try:
+        subtitle_files.window(str(video), 3, 0)
+        for _ in range(500):
+            if len(_calls(log)) == 2:
+                break
+            time.sleep(0.01)
+
+        assert "Cue" in subtitle_files.window(str(asked), 3, start_s)
+        assert len(_calls(log)) == 3
+    finally:
+        go_on.touch()
+    # The one made ready is the one its viewer then gets.
+    assert "Cue" in subtitle_files.window(str(video), 3, 300)
+    ends = [call[call.index("-to") + 1] for call in _calls(log)]
+    assert ends.count("600") == 1
+
+
+def test_a_window_is_not_made_ready_beside_another_read_and_is_read_when_asked_for(
+    tmp_path, monkeypatch, video
+):
+    disk_cache.init(tmp_path / "cache")
+    monkeypatch.setattr(disk_cache, "sync", True)
+    log = _fake(tmp_path, monkeypatch)
+    subtitle_files._SLOTS.acquire()
+    try:
+        subtitle_files.window(str(video), 3, 0)
+        assert len(_calls(log)) == 1
+
+        assert "In it." in subtitle_files.window(str(video), 3, 300)
+        assert len(_calls(log)) == 2
+    finally:
+        subtitle_files._SLOTS.release()
 
 
 def test_sources_say_where_each_text_subtitle_is_read_from(tmp_path, monkeypatch, video):

@@ -39,12 +39,11 @@ WINDOW_S = 300
 UNREADABLE_S = 3600.0
 _TIMEOUT_S = 60.0
 _MAX_BYTES = 4 * 1024 * 1024
-# Each run reads the file from disk and can keep a core busy; two would slow the streams being
-# played and leave the pages none.
-_SLOTS = threading.BoundedSemaphore(1)
-# A window someone waits for waits a while for a slot; one made ready ahead waits longer.
+# Each run reads the file from disk and can keep a core busy; more at once would slow the streams
+# being played.
+_SLOTS = threading.BoundedSemaphore(2)
+# How long a window someone waits for waits for a slot.
 _WAIT_S = 20.0
-_AHEAD_WAIT_S = 60.0
 _KEEP_S = 30 * 86400.0
 # The image installs its own ffmpeg in /usr/local/bin.
 _ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
@@ -142,7 +141,7 @@ def window(file: str, index: int, start_s: int) -> str:
     def key(at: int) -> str:
         return f"subtitle:{file}:{stat.st_size}:{stat.st_mtime_ns}:{index}:{at}"
 
-    def fetch(at: int, wait_s: float) -> disk_cache.Image:
+    def fetch(at: int, wait_s: float | None) -> disk_cache.Image:
         return _extract(file, index, at, wait_s).encode(), {"mime": "text/vtt"}
 
     try:
@@ -152,15 +151,19 @@ def window(file: str, index: int, start_s: int) -> str:
     except disk_cache.Refused:
         raise Busy("another read of it takes long") from None
     after = start_s + WINDOW_S
-    disk_cache.img().peek(key(after), _KEEP_S, _KEEP_S, lambda: fetch(after, _AHEAD_WAIT_S))
+    if readable(file, index):
+        # Brief: one that could not start is not held against whoever asks for that window.
+        disk_cache.img().peek(key(after), _KEEP_S, _KEEP_S, lambda: fetch(after, None), brief=True)
     return body.decode()
 
 
-def _extract(file: str, index: int, start_s: int, wait_s: float) -> str:
+def _extract(file: str, index: int, start_s: int, wait_s: float | None) -> str:
+    """The window's cues, read once there is a slot: *wait_s* is how long somebody waits for
+    one, or None for a window made ready ahead, which starts now or not at all."""
     ffmpeg = find_ffmpeg()
     if ffmpeg is None:
         raise Unreadable("no ffmpeg that reads subtitles")
-    if not _SLOTS.acquire(timeout=wait_s):
+    if not (_only_run() if wait_s is None else _SLOTS.acquire(timeout=wait_s)):
         raise Busy("every slot is taken")
     # The seek comes before the input, so only the window is read; -copyts keeps the cues'
     # times as they are in the title. The first window is not sought: a seek to 0 in a
@@ -202,6 +205,15 @@ def _extract(file: str, index: int, start_s: int, wait_s: float) -> str:
     if done.returncode not in (0, _READ_ENOUGH) or len(done.stdout) > _MAX_BYTES:
         _failed(file, index, f"ffmpeg exit {done.returncode}")
     return to_webvtt(done.stdout, (start_s, start_s + WINDOW_S))
+
+
+def _only_run() -> bool:
+    """Take a slot if both are free, so that nobody waits for a window made ready ahead."""
+    if not _SLOTS.acquire(blocking=False):
+        return False
+    alone = _SLOTS.acquire(blocking=False)
+    _SLOTS.release()
+    return alone
 
 
 @contextlib.contextmanager
