@@ -3805,6 +3805,45 @@ const scenarios = {
   },
 
 
+  // Overview's figures and the strip follow the server until it has no newer ones to come.
+  async storageFollows() {
+    const h = build();
+    ['ov-storage-chips', 'ov-storage-big', 'ov-storage-note', 'ov-storage-key', 'set-now-key', 'set-now-words',
+      'ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free', 'set-now-bar'].forEach((id) => h.add('div', { id }));
+    const card = h.add('div', { className: 'ov-storage' });
+    h.add('div', { id: 'ov-storage-bar', className: 'skel' }, card);
+    const strip = h.add('div', { id: 'set-now', className: 'set-now is-loading' });
+    let watching = null;
+    h.ctx.IntersectionObserver = function (fn) { this.observe = () => { watching = fn; }; this.disconnect = () => { watching = null; }; };
+    const G = 1 << 30;
+    const kind = { size_bytes: 0, reclaimable_bytes: 0 };
+    const says = (free, more) => ({ mode: 'on', ...more, storage: { configured: true, readable: true, total_bytes: 900 * G, free_bytes: free * G,
+      available_bytes: free * G, stays_bytes: 0, reclaimable_bytes: 0, disks: [], kinds: { movie: kind, tv: kind, anime: kind, other: kind } } });
+    const answers = [says(100, { reading: true, outdated: true }), null, says(200, { reading: true }), 500, says(300, {}), says(400, {})];
+    const asked = [], out = [];
+    h.ctx.MM.api = { poll: (fn) => fn, get: (u, o) => { asked.push(o && o.recent ? 'recent' : 'new'); const a = answers.shift(); return a && a !== 500 ? Promise.resolve(a) : Promise.reject({ status: a || 503 }); } };
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
+    const look = async () => { await h.flush(); out.push([h.doc.getElementById('ov-storage-big').textContent, h.doc.getElementById('set-now-words').textContent.includes('can’t be read'),
+      [card, strip].map((b) => b.classList.contains('is-outdated')), asked.length, h.timers.map((t) => t.ms)]); };
+    const due = () => h.timers.splice(0).forEach((t) => t.fn());
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    await look();
+    due();
+    watching([{ isIntersecting: false }, { isIntersecting: false }]);
+    await h.flush();
+    const unseen = asked.length;
+    for (let i = 0; i < 4; i++) {
+      if (!watching) due();
+      watching([{ isIntersecting: false }, { isIntersecting: true }]);
+      await look();
+    }
+    // a save asks anew, and nothing from before it asks beside it
+    h.ctx.MM.settings.savebar = { isEdited: () => false };
+    h.ctx.MM.settings.overview.refreshOverviewHero();
+    await look();
+    return { out, unseen, asked, watching: !!watching };
+  },
+
   // The height each of the two drawings keeps once the figures of a fresh install are painted.
   async storageKeepsRoom() {
     const h = build();
