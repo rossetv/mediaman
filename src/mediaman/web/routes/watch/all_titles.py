@@ -258,12 +258,13 @@ def _looked_for(
     tmdb_id: int | None,
     season: int | None = None,
 ) -> tuple[AgainStep, int | None]:
-    """*step*, or searching where it is queued only for a copy still to be found."""
+    """*step*, or searching where it is queued only for a copy that is looked for now."""
     if (
         step[0] == "queued"
         and tmdb_id
         and isinstance(view, EngineView)
         and view.brought(kind, tmdb_id, season) == "asked"
+        and view.looks_now(kind, tmdb_id, season)
     ):
         return "searching", None
     return step

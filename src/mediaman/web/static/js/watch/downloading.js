@@ -21,8 +21,9 @@
     if (item.state === 'needs_attention') return label.needs_attention + (item.attention ? ' · ' + item.attention : '');
     // One paused in NZBGet says so on its line.
     if (item.state === 'queued') return item.line || label.queued;
-    if (item.state === 'stuck') return label.stuck + (item.line ? ' · ' + item.line : '');
-    if (item.state === 'searching') return label.searching;
+    var idle = item.looking === false && 'Wanted';  // no search runs for it just now
+    if (item.state === 'stuck') return (idle || label.stuck) + (item.line ? ' · ' + item.line : '');
+    if (item.state === 'searching') return idle || label.searching;
     return item.percent + '%' + (typeof item.minutes_left === 'number' ? ' · ' + shared.left(item.minutes_left) : '');
   }
 
