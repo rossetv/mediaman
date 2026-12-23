@@ -189,6 +189,13 @@ class PlexShow:
     seasons: list[PlexSeason]
     # The last season's episodes, read for the year it last aired; None without a season.
     last_episodes: list[PlexEpisode] | None = None
+    # Its season 0, which is in no order with *seasons*.
+    specials: PlexSeason | None = None
+
+    @property
+    def every_season(self) -> list[PlexSeason]:
+        """The seasons in order, then the specials."""
+        return [*self.seasons, *([self.specials] if self.specials else [])]
 
 
 @dataclass(frozen=True)
@@ -508,11 +515,14 @@ class PlexWatch:
 
     def _seasons(self, show_key: str) -> list[PlexSeason]:
         """The show's seasons in order, specials (index 0) excluded."""
+        return [s for s in self._with_specials(show_key) if s.index]
+
+    def _with_specials(self, show_key: str) -> list[PlexSeason]:
         _, nodes = self._children(show_key)
         seasons = []
         for n in nodes:
             index = _int(n.get("index"))
-            if n.get("type") == "season" and index:
+            if n.get("type") == "season" and index is not None:
                 seasons.append(
                     PlexSeason(
                         rating_key=n.get("ratingKey", ""),
@@ -528,7 +538,8 @@ class PlexWatch:
         container, node = self._metadata(show_key)
         if node.get("type") != "show":
             raise PlexItemNotFound("Item not found in Plex")
-        seasons = self._seasons(show_key)
+        listed = self._with_specials(show_key)
+        seasons = [s for s in listed if s.index]
         genre = node.find("Genre")
         year_first = _int(node.get("year"))
         year_last, last_episodes = self._last_season(seasons[-1]) if seasons else (None, None)
@@ -545,6 +556,7 @@ class PlexWatch:
             thumb=node.get("thumb"),
             seasons=seasons,
             last_episodes=last_episodes,
+            specials=next((s for s in listed if not s.index), None),
         )
 
     def _last_season(self, season: PlexSeason) -> tuple[int | None, list[PlexEpisode]]:

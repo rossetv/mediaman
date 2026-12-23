@@ -19,7 +19,6 @@ from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine.api import Engine, EngineError, Title
-from mediaman.domain.engine.search.last_look import last_looks
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library import catalog
@@ -382,7 +381,7 @@ def _part(part: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
     if admin:
         said.update({k: part[k] for k in _ADMIN_PART if part[k]})
     elif said["stuck"]:
-        said["stuck"] = "room" if said["stuck"] == "room" else "admin"
+        said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk") else "admin"
     return said
 
 
@@ -426,6 +425,9 @@ def _last_look(
     row = _engine_row(conn, title.kind, title.tracked.key.tmdb_id)
     if row is None:
         return
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.search.last_look import last_looks
+
     looks = last_looks(conn, title.kind, row["id"], now_utc())
     for number, told in searched:
         look = looks.get(number) or looks.get(None)

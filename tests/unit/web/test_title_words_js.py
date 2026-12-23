@@ -375,6 +375,35 @@ def test_an_admin_is_promised_the_mail_where_the_size_of_a_film_is_not_known() -
     assert line["text"] == "You’ll get an email when it’s ready."
 
 
+@pytest.mark.parametrize(
+    ("stuck", "goes_on"),
+    [("disk", "once the disk is back"), ("room", "once there is"), ("admin", "sort this one out")],
+)
+def test_a_viewer_is_told_whether_what_is_held_up_goes_on_by_itself(stuck, goes_on) -> None:
+    item = {**TITLES["ttl_stuck"]["now"]["item"], "stuck": stuck}
+    assert goes_on in _line("ttl_stuck", False, item=item)
+    d, now = _one_coming({"state": "needs_attention", "stuck": stuck})
+    line, row = _ask(["line", d, now, False], ["season", now["seasons"][1], False, now])
+    assert goes_on in line["text"] and goes_on in row["text"]
+
+
+def test_specials_are_and_a_season_is() -> None:
+    d, now = _one_coming({"state": "searching", "looking": True})
+    now["seasons"][1]["number"] = 0
+    searched = _ask(["line", d, now, True])[0]["text"]
+    now["seasons"][1]["part"].update(state="queued", looking=False)
+    assert searched == "Specials are being looked for."
+    assert _ask(["line", d, now, True])[0]["text"] == "Specials are on their way."
+
+
+def test_the_rest_of_a_season_is_on_hold_while_nothing_can_be_asked_of_the_downloader() -> None:
+    d, now = _title("ttl_mixed", outage="engine", item=None)
+    partly = next(s for s in now["seasons"] if s["status"] == "partly_held")
+    partly.update(part=None, coming=[], asked=True, stopped=0, airs=None)
+    (row,) = _ask(["season", partly, True, now])
+    assert row["text"].endswith("The rest is on hold")
+
+
 def test_a_title_that_cannot_be_asked_for_now_says_why() -> None:
     assert "switched off" in _line("ttl_off")
     assert _line("ttl_off", admin=False) == "This isn’t in the library yet."

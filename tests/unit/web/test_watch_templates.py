@@ -1195,3 +1195,10 @@ def test_a_card_the_server_draws_words_a_download_as_the_script_s_does(state, pc
     badge = _grid(_evicted(state, pct)).split("watch-badge--state", 1)[1].split("</span>", 1)[0]
 
     assert badge.endswith(f"</svg>{said}")
+
+
+def test_a_card_the_server_draws_says_that_a_download_stands_still() -> None:
+    held = {**_evicted("downloading", 34), "download_says": {"text": "On hold", "icon": "i-clock"}}
+    badge = _grid(held).split("watch-badge--state", 1)[1].split("</span>", 1)[0]
+
+    assert badge.endswith("</svg>34% · On hold")

@@ -263,6 +263,14 @@ def test_a_show_an_admin_deleted_is_asked_to_come_back_whole() -> None:
     assert out["errors"] == []
 
 
+def test_a_viewer_is_told_why_a_deleted_show_has_nothing_and_a_tile_keeps_its_number() -> None:
+    out = _run("viewerDeleted")
+    assert out["button"] == "Back"
+    assert out["line"] == "An admin deleted this show, and only an admin can bring it back."
+    assert out["tile"] == "Next · 41%"
+    assert out["errors"] == []
+
+
 def test_a_title_with_nothing_on_its_way_is_read_as_the_tv_comes_back_from_standby() -> None:
     assert _run("standby") == [0, 1]
 

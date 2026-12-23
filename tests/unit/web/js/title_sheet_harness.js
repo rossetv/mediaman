@@ -24,6 +24,7 @@ async function run(inSheet) {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), context, { filename: file });
   }
   const { MM, ModalA11y } = context;
+  context.MMWatch = { core: { clearErrors() {} } };
   const heading = document.body.appendChild(MM.dom.el('h2', '', 'Harbour Lights', { id: 'ttl-title', tabindex: '-1' }));
   const opener = document.body.appendChild(MM.dom.el('button', '', 'Manage'));
   const page = document.body.appendChild(document.createElement('aside'));

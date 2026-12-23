@@ -816,6 +816,19 @@ class TestLibraryTitle:
             assert (first["watched"], first.get("kept_place")) == (True, None)
             assert (second["state"], second["kept_place"]) == ("in_progress", 900)
 
+    def test_the_specials_play_and_are_no_part_of_whether_the_show_was_watched(
+        self, viewer, library, no_tmdb, arr, plex
+    ):
+        plex.add_show("500", "Glass Coast", {0: ("509", ["591"]), 1: ("501", ["511"])})
+
+        show = viewer.get("/api/watch/title/show-500").json()
+        specials = viewer.get("/api/watch/title/show-500/season/0").json()
+
+        assert [(s["number"], s["key"]) for s in show["seasons"]] == [(1, "501"), (0, "509")]
+        assert (show["season_count"], show["play"]["label"]) == (1, "Play S1 · E1")
+        assert specials["episodes"][0]["href"].startswith("/watch/play/591")
+        assert specials["missing"] == []
+
     def test_a_place_set_aside_for_another_episode_or_given_back_is_not_offered(
         self, viewer, library, no_tmdb, arr, plex
     ):

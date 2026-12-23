@@ -20,6 +20,7 @@ from mediaman.domain.downloads import card_words, strip, titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import NO_ROOM, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.importing.run import DISK_AWAY
 from mediaman.domain.library import catalog
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
@@ -113,6 +114,10 @@ def _held(w: World) -> None:
     w.fake.hold(w.grab(), "NZBGet did not unpack this download")
 
 
+def _disk_away(w: World) -> None:
+    w.fake.hold(w.grab(), DISK_AWAY)
+
+
 def _paused(w: World) -> None:
     w.fake.pause(w.grab())
 
@@ -192,6 +197,7 @@ STATES = {
     "waiting-for-room": (_no_room, "no room"),
     "held": (_held, "stuck"),
     "paused": (_paused, "waits"),
+    "disk-away": (_disk_away, "stuck"),
     "failed": (_failed, "waits"),
     "given-up": (_given_up, "off"),
     "in-library": (_in_library, "here"),

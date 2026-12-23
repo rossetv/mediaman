@@ -242,6 +242,19 @@ const SCENARIOS = {
     out.errors = t.errors.concat(u.errors);
     return out;
   },
+  // A viewer opens a show all of which an admin deleted; and how a season of several episodes reads
+  // on its tile.
+  async viewerDeleted() {
+    const f = showOf(2);
+    f.now.tracked = true;
+    f.now.seasons.forEach((s) => { s.refusal = 'removed'; s.askable = false; });
+    const t = await titled(f);
+    const g = showOf(2);
+    Object.assign(g.now.seasons[0], { status: 'asked', asked: true, part: { state: 'downloading', percent: 41, minutes: 12, looking: false, told: null, day: null, stuck: null },
+      coming: [{ n: 1, percent: 41 }, { n: 2, percent: 12 }] });
+    const u = await titled(g);
+    return { button: t.button().textContent, line: t.look().line, tile: u.all('.tvt-tile')[0].querySelector('small').textContent, errors: t.errors.concat(u.errors) };
+  },
   // A show all of which an admin deleted.
   async allDeleted() {
     const f = showOf(3);

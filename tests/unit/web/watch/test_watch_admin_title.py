@@ -14,6 +14,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.search import space
 from mediaman.domain.library import catalog
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
@@ -566,7 +567,7 @@ def held(monkeypatch):
     answers: dict[tuple[str, int], dict] = {}
     monkeypatch.setattr(catalog, "held_details", lambda kind, tmdb_id: answers.get((kind, tmdb_id)))
     free = {"/library/tv": 400, "/library/movie": 90}
-    monkeypatch.setattr(title_admin, "room_in", lambda _conn, root: free.get(root))
+    monkeypatch.setattr(space, "room_in", lambda _conn, root: free.get(root))
     return answers
 
 

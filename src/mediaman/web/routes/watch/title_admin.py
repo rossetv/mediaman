@@ -16,12 +16,9 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.engine import config_store, current, quality_files
+from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineUnavailable, Kind, Title, UnknownTitle
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.library.store import list_root_folders
-from mediaman.domain.engine.live import reads
-from mediaman.domain.engine.search.space import room_in
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.copies import is_fresh
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
@@ -295,6 +292,9 @@ def _library_settings(
 ) -> dict[str, Any] | None:
     """The settings of the library the title is in, or that a request for it goes to: None
     where there is none, or where only TMDB could say whether a show goes with the anime."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine import config_store
+
     settings = config_store.list_library_settings(conn)
     library = title.library_id if title else None
     if library is None and not ref.startswith("tmdb-"):
@@ -327,6 +327,9 @@ def _engine_block(
 ) -> dict[str, Any]:
     """What the engine holds of the title, with every season of it the library has, those the
     engine does not track too."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine import config_store
+
     settings = _library_settings(conn, ref, title)
     kind = "movie" if _is_film(ref) else "tv"
     profiles = {p["id"]: p for p in config_store.list_profiles(conn)}
@@ -369,6 +372,9 @@ def _is_starting_with(conn: sqlite3.Connection, ref: str) -> bool:
     """Whether the engine is still starting, and will track the TMDB title *ref* once it runs."""
     if engine_mode() != "on" or _running_engine() is not None:
         return False
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.live import reads
+
     kind: Kind = "movie" if _is_film(ref) else "tv"
     return reads.title_for(conn, kind, tmdb_id=int(ref.rpartition("-")[2])) is not None
 
@@ -463,6 +469,9 @@ def _minutes(
 
 def _size_range(profile: dict[str, Any], minutes: int) -> tuple[int, int] | None:
     """What *minutes* of the quality *profile* aims for usually take, within its own limits."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine import quality_files
+
     aims_for = profile["cutoff_quality"].casefold()
     rate = next(
         (x["mb_min"] for x in quality_files.qualities(profile["kind"])
@@ -480,6 +489,9 @@ def _folder_of(
     conn: sqlite3.Connection, title: Title | None, settings: dict[str, Any] | None
 ) -> str | None:
     """The library folder a download of the title goes to: the one it is in, else its library's."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.library.store import list_root_folders
+
     for root in list_root_folders(conn):
         if title and title.folder.startswith(root["path"].rstrip("/") + "/"):
             return str(root["path"])
@@ -498,6 +510,10 @@ def api_watch_admin_title_size(
         return not_found()
     if seasons and not _SEASONS_RE.fullmatch(seasons):
         return respond_err("invalid", message="Seasons are numbers with a comma between.")
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine.search.space import room_in
+
     picked = {int(n) for n in seasons.split(",")} if seasons else None
     conn = get_db()
     engine = _running_engine()

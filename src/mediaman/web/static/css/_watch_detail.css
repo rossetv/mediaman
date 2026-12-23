@@ -8,15 +8,16 @@ html.has-ttl { overflow: hidden; }
 html.has-ttl .watch-keep-menu { z-index: var(--z-modal); }
 html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* An error can be tall and stay long: over a title it stands at the top, under the close button,
-   so it never lies over Keep or Delete further down. The player, the remote and the language
-   sheet keep their own places for it. */
+   so it never lies over Keep or Delete further down. The other messages stay at the foot, where
+   an Undo may be about to be pressed. The player, the remote and the language sheet keep their
+   own places for it. */
 html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) body .ui-toast-host:has(.ui-toast--error) {
   --toast-top: calc(env(safe-area-inset-top, 0px) + 104px);
   top: var(--toast-top);
-  bottom: auto;
-  justify-content: flex-start;
   max-height: calc(100dvh - var(--toast-top) - 16px);
 }
+html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) .ui-toast--error { order: -1; }
+html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) .ui-toast--error:not(:has(~ .ui-toast--error)) { margin-bottom: auto; }
 
 .ttl {
   --ttl-bar: 56px;  /* holds Close, over a trailer on a phone */

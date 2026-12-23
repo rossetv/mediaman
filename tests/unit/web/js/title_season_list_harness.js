@@ -46,6 +46,7 @@ function setUp(name, { admin = false, facts = null } = {}) {
   window.MM.downloads = {
     pill: (item) => ({ state: item.state, text: `${Math.floor(item.percent)}% · ${item.minutes} min left`, pct: item.percent, live: false, play: null }),
     why: (item) => item.why || 'It stopped',
+    say: () => ({ when: 'Delayed', sub: 'An admin has to sort this one out.' }),
     facts: (item) => (item.told ? 'None taken.' : ''),
     outage: () => ({ title: 'Down', line: '' }),
     gb: (n) => `${Math.round(n / 1e9)} GB`,

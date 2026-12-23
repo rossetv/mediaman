@@ -111,6 +111,9 @@
     return stopped(D().why(it));
   }
 
+  /* The same as a viewer is told it: whether it goes on by itself, or waits for an admin. */
+  function stuckTold(x, admin) { return admin ? whyStuck(x) : D().say(asItem(x, {}, false)).sub; }
+
   function leading(seasons) {
     var best = null;
     for (var i = 0; i < seasons.length; i++) {
@@ -271,7 +274,7 @@
     if (d.kind !== 'movie' && known(copy.season)) {
       name += ' of ' + nameOf(d, copy.season) + (known(copy.episode) ? ', episode ' + copy.episode : '');
     }
-    if (isStuck(copy)) return say(name + ' is stuck. ' + (admin ? whyStuck(copy) : 'An admin has to sort this one out.'), { bad: admin });
+    if (isStuck(copy)) return say(name + ' is stuck. ' + stuckTold(copy, admin), { bad: admin });
     if (SEARCHED[copy.state]) return say('Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) + '.');
     return say(name + ': ' + ownPill(copy, now, admin) + '.');
   }
@@ -297,7 +300,7 @@
     }
     if (isStuck(item)) {
       return admin ? say(whyStuck(item), { bad: true, link: { act: 'downloads', text: 'See it in Downloads' } })
-        : say('An admin has to sort this one out.');
+        : say(stuckTold(item, false));
     }
     var mail = mailOf(now, true, item.mine);
     if (item.state === 'coming' || (now.airs && AWAITED[item.state])) return withMail('It’s looked for by itself once it’s out.', mail);
@@ -317,6 +320,9 @@
     var note = D().outage(now.outage, admin);
     return ' ' + (note.line || stopped(note.title));
   }
+
+  /* "Season 3 is", "Specials are". */
+  function thatIs(d, number) { return nameOf(d, number) + (number === 0 ? ' are' : ' is'); }
 
   function showLine(d, now, admin, playing) {
     var seasons = now.seasons;
@@ -343,13 +349,14 @@
       if (s.status === 'not_out' && !soon) soon = s;
     }
     if (stuck) {
-      var held = nameOf(d, stuck.number) + ' is stuck. ';
+      var held = thatIs(d, stuck.number) + ' stuck. ';
       return admin ? say(held + whyStuck(stuck.part), { bad: true, link: { act: 'downloads', text: 'See it in Downloads' } })
-        : say(held + 'An admin needs to look at it.');
+        : say(held + stuckTold(stuck.part, false));
     }
     var job = leading(seasons);
     if (job && job.part.state !== 'coming') {
       var name = nameOf(d, job.number);
+      var is = thatIs(d, job.number);
       if (SEARCHED[job.part.state] && !isLooking(job.part)) {
         return say((have ? name + ': ' : '') + W.told(job.part, admin, now.outage));
       }
@@ -358,13 +365,13 @@
         var more = seasons.some(function (s) { return s !== job && !!s.part; });
         return withMail(job.number && more ? name + ' comes first.' : '', mailOf(now, true, !now.item || now.item.mine));
       }
-      if (SEARCHED[job.part.state]) return say(name + ' is being looked for.' + outageNote(now, admin));
-      if (onHold(job.part.state, now.outage)) return say(name + ' is on hold.' + outageNote(now, admin));
-      if (job.part.state === 'paused') return say(name + ' is paused.');
+      if (SEARCHED[job.part.state]) return say(is + ' being looked for.' + outageNote(now, admin));
+      if (onHold(job.part.state, now.outage)) return say(is + ' on hold.' + outageNote(now, admin));
+      if (job.part.state === 'paused') return say(is + ' paused.');
       var one = lone(job);
       var far = job.part.state === 'downloading'
         ? ': ' + (one ? 'episode ' + one.n + ', ' : severalWays(job) ? 'the next episode, ' : '') + pill(job.part, now, admin).text.replace(' · ', ', ') : '';
-      return say(name + ' is on its way' + far + '.');
+      return say(is + (job.number === 0 ? ' on their way' : ' on its way') + far + '.');
     }
     if (now.copy) return copyLine(d, now.copy, now, admin);
     // In place, and only for Plex to list.
@@ -381,6 +388,9 @@
       var later = soon && soon.airs ? ', and ' + nameOf(d, soon.number) + ' when it comes out on ' + day(soon.airs) : '';
       if (out > 5) return say('It’s a long one, so it starts at the beginning. Get more below.');
       if (out) return say(plural(out, 'season') + ' now' + later + '. Or pick below.');
+    }
+    if (!have && seasons.every(function (one) { return !one.number || one.refusal === 'removed'; })) {
+      return say(admin ? 'An admin deleted this show.' : 'An admin deleted this show, and only an admin can bring it back.');
     }
     if (!soon) return now.follows ? say('New seasons come by themselves.') : null;
     var when = soon.airs ? ' comes out on ' + day(soon.airs) + '.' : ' isn’t out yet.';
@@ -436,7 +446,7 @@
   function onHold(state, outage) { return !!outage && outage !== 'unreached' && outage !== 'signedout' && HELD[state] === true; }
 
   function stuckRow(p, admin, mark, before) {
-    if (!admin) return row(mark, before + 'Delayed. An admin has to sort this one out.');
+    if (!admin) return row(mark, before + 'Delayed. ' + stuckTold(p, false));
     return row(mark, before + 'Needs you. ' + whyStuck(p), { bad: true, press: { act: 'downloads', text: 'Downloads' } });
   }
 
@@ -502,7 +512,8 @@
     if (next && s.have >= s.out) return next;
     if (s.checks && s.have >= s.out) return next;
     if (s.stopped && (!s.asked || s.out - s.have <= s.stopped)) return 'The rest isn’t fetched';
-    return s.asked ? 'The rest is looked for' : next;
+    // With no list of downloads what brings it cannot be told, only that it does not move.
+    return !s.asked ? next : W.takes(now) ? 'The rest is looked for' : 'The rest is on hold';
   }
 
   /* *checks* of a season's episodes, beside those it counts, wait for a person to look at their
@@ -613,6 +624,6 @@
       if (onHold('downloading', now.outage)) return 'On hold';
       return p && p.state === 'downloading' && !coming.length ? 'Coming with the season' : 'On its way';
     }
-    return now.setup ? 'Not looking yet' : 'Looking for it';
+    return now.setup ? 'Not looking yet' : W.takes(now) ? 'Looking for it' : 'On hold';
   };
 })();

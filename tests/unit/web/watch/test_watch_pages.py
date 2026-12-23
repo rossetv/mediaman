@@ -99,7 +99,10 @@ class FakePlex:
             genre="Drama",
             library_section_id=section,
             thumb=None,
-            seasons=[PlexSeason(sk, n, f"Season {n}") for n, (sk, _) in sorted(seasons.items())],
+            seasons=[
+                PlexSeason(sk, n, f"Season {n}") for n, (sk, _) in sorted(seasons.items()) if n
+            ],
+            specials=PlexSeason(seasons[0][0], 0, "Specials") if 0 in seasons else None,
         )
         for number, (season_key, episode_keys) in sorted(seasons.items()):
             self.episodes[season_key] = []

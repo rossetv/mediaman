@@ -162,7 +162,7 @@ def test_get_item_refuses_kinds_watch_cannot_show() -> None:
         watch.get_item("5")
 
 
-def test_get_show_excludes_specials_and_reads_details() -> None:
+def test_get_show_keeps_specials_apart_and_reads_details() -> None:
     watch, _ = _watch(_show_routes())
 
     show = watch.get_show("10")
@@ -171,6 +171,8 @@ def test_get_show_excludes_specials_and_reads_details() -> None:
         ("11", 1, "Season 1"),
         ("12", 2, "Season 2"),
     ]
+    assert show.specials is not None and show.specials.index == 0
+    assert [s.index for s in show.every_season] == [1, 2, 0]
     assert (show.title, show.genre, show.year_first, show.year_last) == ("Foo", "Drama", 2008, 2010)
     assert show.library_section_id == "3"
 

@@ -55,6 +55,8 @@
   {%- set pct = item.download_pct if item.download_state == "downloading" else none -%}
   {%- if says and pct is none and not (item.in_library and item.download_state in ("in_library", "partial")) -%}
 <span class="watch-badge watch-badge--state watch-badge--{{ "downloading" if item.download_state == "downloading" else "queued" }}">{{ icon(says.icon) }}{{ says.text }}</span>
+  {%- elif says and says.text == "On hold" -%}
+<span class="watch-badge watch-badge--state watch-badge--downloading">{{ icon("i-arrow-down") }}{{ pct }}% · On hold</span>
   {%- elif item.download_state == "downloading" and item.download_pct is not none and item.download_pct >= 100 -%}
 <span class="watch-badge watch-badge--state watch-badge--downloading">{{ icon("i-arrow-down") }}Nearly there</span>
   {%- elif item.download_state == "downloading" -%}

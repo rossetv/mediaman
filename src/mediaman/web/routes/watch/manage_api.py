@@ -29,10 +29,7 @@ from mediaman.domain.engine.api import (
     Title,
     UnknownTitle,
 )
-from mediaman.domain.engine.config_store import list_library_settings
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.release.parsed import parse_release
-from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.eviction.disks import disk_of_path, library_disks
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
@@ -113,6 +110,9 @@ def manage_files(
         return not_found()
     except ValueError:
         files = ()  # a season only the library has
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.config_store import list_library_settings
+
     disks = _disk_names(conn, files)
     library = next(
         (
@@ -146,6 +146,10 @@ def manage_files(
 def _place(name: str, title: Title) -> tuple[int | None, list[int], str]:
     """The season and episodes a release's name says it holds, and its quality: None for a season
     it does not say, or for several, and no episodes for a whole season."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.release.parsed import parse_release
+    from mediaman.domain.engine.release.quality import UNKNOWN
+
     kind = title.key.kind
     parsed = parse_release(name, kind, "anime" if title.anime else "standard")
     series = parsed.series

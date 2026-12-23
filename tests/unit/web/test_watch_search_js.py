@@ -296,6 +296,10 @@ def test_a_download_badge_names_its_percentage_and_a_library_one_its_class() -> 
     assert out["owned"].endswith("watch-badge--in")
 
 
+def test_a_download_that_stands_still_says_so_beside_how_far_it_got() -> None:
+    assert _run("stateBadges")["held"] == ["34% · On hold", "On hold"]
+
+
 def test_a_badge_says_importing_by_the_rule_every_page_shares() -> None:
     assert _run("stateBadges")["shared"] == "Nearly there"
 

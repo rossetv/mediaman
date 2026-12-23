@@ -99,6 +99,7 @@
 
   function show(view, from) {
     if (root) close(true);
+    global.MMWatch.core.clearErrors();
     opener = from || document.activeElement;
     // As Safari does not on a press: it is who has the focus back.
     if (opener && opener !== document.activeElement) opener.focus({ preventScroll: true });

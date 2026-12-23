@@ -716,7 +716,7 @@
   /* OK on a state: when it can be watched. */
   function whenSaid(s) {
     if (s.now.setup) TV.toast(s.now.setup);
-    else if (s.main.mode === 'stuck') TV.toast(s.data.admin && W.line(s.data, s.now, true) ? W.line(s.data, s.now, true).text : 'An admin has to sort this one out.');
+    else if (s.main.mode === 'stuck') TV.toast((W.line(s.data, s.now, !!s.data.admin) || {}).text || 'An admin has to sort this one out.');
     else if (s.now.airs) TV.toast(ONCE_OUT);
     else TV.toast(s.data.title + ': ' + s.main.text + '. You can watch it here as soon as it’s ready.');
   }
@@ -913,7 +913,8 @@
     var n = season.now;
     if (!n) return '';
     var row = W.season(n, !!s.data.admin, s.now);
-    if (row.mark === 'dl') return row.text;
+    // Its number says more than which episode it is of.
+    if (row.mark === 'dl') return row.text.replace(/^(?:Next episode|(Episode \d+)) · (\d+%).*$/, function (all, one, far) { return (one || 'Next') + ' · ' + far; });
     // The rest of the words has no room.
     if (row.mark === 'off' && deleted(season)) return 'Deleted';
     if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
@@ -1348,7 +1349,7 @@
       // A show not followed yet is followed for these, and for those the library holds.
       if (!s.now.tracked) {
         body.monitored_seasons = numbers.concat((d.seasons || []).filter(function (season) {
-          return season.in_library && numbers.indexOf(season.number) < 0;
+          return season.in_library && season.number && numbers.indexOf(season.number) < 0;
         }).map(function (season) { return season.number; }));
       }
     }

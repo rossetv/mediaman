@@ -906,7 +906,7 @@ def _read_show(
         if any(n == s.index for n, _ in kept):
             _with_kept(progress, kept, episodes_of(s.rating_key), s.index, show_key)
     primary, primary_season = _primary_episode(plex, show, progress, episodes_of, origin, counted)
-    selected = next((s for s in show.seasons if s.index == primary_season), None)
+    selected = next((s for s in show.every_season if s.index == primary_season), None)
     if selected is None and show.seasons:
         selected = show.seasons[0]
     episodes = episodes_of(selected.rating_key) if selected else []
@@ -963,10 +963,10 @@ def _show_title(
     if show is not None:
         season_watched = {
             s.rating_key: _season_watched(episodes_cache.get(s.rating_key), progress, counted, s)
-            for s in show.seasons
+            for s in show.every_season
         }
         out.update(
-            watched=bool(season_watched) and all(season_watched.values()),
+            watched=bool(show.seasons) and all(season_watched[s.rating_key] for s in show.seasons),
             title=show.title or listed.title,
             year=show.year_first,
             year_end=show.year_last if show.year_last != show.year_first else None,
@@ -984,7 +984,7 @@ def _show_title(
             seasons=[
                 {
                     "number": s.index,
-                    "name": s.title or f"Season {s.index}",
+                    "name": s.title or (f"Season {s.index}" if s.index else "Specials"),
                     "episode_count": len(episodes_cache[s.rating_key])
                     if s.rating_key in episodes_cache
                     else s.episode_count,
@@ -994,7 +994,7 @@ def _show_title(
                     "watched": season_watched[s.rating_key],
                     **_season_about(s, episodes_cache.get(s.rating_key, ()), None),
                 }
-                for s in show.seasons
+                for s in show.every_season
             ],
             episodes=_described_rows(episodes, progress, origin, None),
         )
@@ -1607,14 +1607,14 @@ def api_watch_title_season(
         show = plex.get_show(key)
         if not is_in_libraries(show, libraries):
             return not_found()
-        season = next((s for s in show.seasons if s.index == number), None)
+        season = next((s for s in show.every_season if s.index == number), None)
         if season is None:
             # One on its way that Plex lists nothing of yet.
             coming = missing(())
             return respond_ok({"episodes": [], "missing": coming}) if coming else not_found()
         episodes = (
             show.last_episodes
-            if season is show.seasons[-1] and show.last_episodes is not None
+            if show.last_episodes is not None and season is show.seasons[-1]
             else plex.get_season_episodes(season.rating_key)
         )
     except PlexItemNotFound:
