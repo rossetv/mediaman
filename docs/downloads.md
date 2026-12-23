@@ -28,7 +28,7 @@ NZBGet sees another path? Give both under Settings → Quality & Files → Finis
 
 "Isn’t connected" means a library folder is empty or gone where it held titles before. Its disk is taken to be away: nothing downloads there, nothing counts as deleted, and it goes on by itself once the disk is back. If you emptied it yourself, choose the folder again in Settings, Quality & Files.
 
-A download that says it waits for space is explained in [Storage](storage.md#make-room-by-hand).
+A download that says it waits for space goes on by itself once there is room. [Storage](storage.md) says when titles are evicted to make it.
 
 ## Coming from another app
 

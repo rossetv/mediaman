@@ -396,12 +396,9 @@ def remember_disks(
     conn: sqlite3.Connection,
     disks: Sequence[LibraryDisk],
     now: datetime | None = None,
-    *,
-    keep: bool = True,
 ) -> list[LibraryDisk]:
     """Keep what names and places each of *disks*, for a page that must not read a disk; returns
-    them, each that is untrusted with whether it has long been so. Commits. Without *keep* it
-    writes nothing."""
+    them, each that is untrusted with whether it has long been so. Commits."""
     now = now or now_utc()
     before = {d["disk_key"]: d for d in _remembered(conn)}
     found, kept = [], []
@@ -419,8 +416,6 @@ def remember_disks(
                 "looked_at": now.isoformat(),
             }
         )
-    if not keep:
-        return found
     conn.execute(
         "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
         (_KNOWN_KEY, json.dumps(kept)),
