@@ -178,7 +178,7 @@ def why_away(conn: sqlite3.Connection, folder: str) -> str:
     """What to tell a person of a library folder that is away."""
     found = _looks.read(folder, look)
     if found is not None and _asks(conn, folder, found):
-        return EMPTY.format(folder=folder)
+        return (UNMARKED if is_unmarked(conn, folder) else EMPTY).format(folder=folder)
     never = found is not None and found.missing and not _was_used(conn, folder)
     if never and not has_titles(conn, folder):
         return NOT_FOUND.format(folder=folder)

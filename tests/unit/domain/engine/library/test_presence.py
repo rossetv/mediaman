@@ -183,6 +183,7 @@ def test_a_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library):
     presence.note_seen(conn, mark_root)  # no yes of its own: the disk may have gone since
     assert (presence.unmarked(conn), presence.away(conn)) == ([str(library)], [str(library)])
     assert not (library / presence.MARKER).exists()
+    assert presence.why_away(conn, str(library)) == presence.UNMARKED.format(folder=library)
 
     presence.say_connected(conn, str(library), mark_root)
     assert (presence.unmarked(conn), presence.away(conn)) == ([], [])

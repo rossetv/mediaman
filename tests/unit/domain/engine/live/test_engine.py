@@ -538,7 +538,7 @@ def test_health_names_a_new_library_folder_mediaman_cannot_write_to(conn, tmp_pa
     folder = tmp_path / "tv"
     folder.mkdir()
     store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
-    presence.note_seen(conn, lambda _: False)
+    presence.say_connected(conn, str(folder), lambda _: False)
 
     problems = _on(conn, _Client()).health().problems
 
