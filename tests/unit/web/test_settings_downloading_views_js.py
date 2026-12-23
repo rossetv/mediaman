@@ -388,3 +388,8 @@ def test_leaving_sends_what_waits_and_a_read_under_a_held_row_waits(seen) -> Non
     assert got["held"] == {"same": True, "places": [["Harbor"], ["Beacon"], ["Copper"]]}
     assert got["after"] == [["Harbor Two"], ["Beacon"], ["Copper"]]
     assert got["writes"] == 0
+
+
+
+def test_where_all_take_turns_the_line_says_who_hands_it_over(seen) -> None:
+    assert "most of its day left" in seen["orderPlaces"]["level"]["line"]

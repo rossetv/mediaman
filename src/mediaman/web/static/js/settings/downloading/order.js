@@ -153,7 +153,7 @@
 
   function line(levels) {
     var shared = levels.length === 1 && levels[0].length > 1;
-    return TOP_LINE + (shared ? 'the one used least today hands it over' : 'the highest one here hands it over') +
+    return TOP_LINE + (shared ? 'the one with the most of its day left hands it over' : 'the highest one here hands it over') +
       ', or the next if it can’t.';
   }
 

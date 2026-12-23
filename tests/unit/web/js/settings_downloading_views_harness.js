@@ -207,7 +207,7 @@ const scenarios = {
       const o = await ordering(priorities);
       out[name] = {
         places: o.places(), caps: o.caps(), hints: o.p.top().querySelectorAll('[data-place]').map((n) => n.textContent),
-        all: !!o.p.$('[data-act="all"]'),
+        all: !!o.p.$('[data-act="all"]'), line: o.p.$('.sub').textContent,
       };
     }
     const o = await ordering([10, 25, 40]);
