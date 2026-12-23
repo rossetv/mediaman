@@ -735,3 +735,24 @@ def test_dolby_vision_alone_never_replaces_a_file() -> None:
     assert _sized("Example.Show.S01E02.1080p.DV.HDR.WEB-DL-GRP", 2000, **there).accepted
     # A person may still have it.
     assert _as_release(_sized(alone, 2000, **there)).takeable(replace_existing=True)
+
+
+@pytest.mark.parametrize(
+    ("tags", "mb_a_minute", "thin"),
+    [
+        ("1080p.WEB-DL.x265", 9.8, False),
+        ("1080p.WEB-DL.H.265", 6, False),
+        ("1080p.WEB-DL.HEVC", 5.9, True),
+        ("1080p.WEB-DL.AV1", 9, False),
+        ("720p.WEB-DL.x265", 3, False),
+        ("720p.WEB-DL.h265", 2.9, True),
+        ("1080p.WEB-DL.x264", 9.8, True),
+        ("1080p.WEB-DL", 9.8, True),
+        ("720p.WEB-DL.x264", 4.9, True),
+        ("2160p.WEB-DL.x265", 24, True),
+    ],
+)
+def test_a_copy_in_a_leaner_codec_is_thin_only_at_a_smaller_size(tags, mb_a_minute, thin) -> None:
+    name = f"Example.Show.S01E02.{tags}-GRP"
+    there = {"standings": {102: Standing(q.SDTV)}}
+    assert _sized(name, mb_a_minute * 40, **there).accepted is not thin

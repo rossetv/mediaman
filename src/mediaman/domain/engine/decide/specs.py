@@ -78,6 +78,9 @@ _PROFILE = RejectionKind.PROFILE
 _SIZE_BOUNDS = {720: (3, 150), 1080: (4, 300), 2160: (10, 500)}
 #: MB a minute under which a copy is taken only where there is no other.
 _THIN = {720: 5, 1080: 10, 2160: 25}
+# The same for a codec that needs about half the room; at 4K nearly every copy is in one.
+_THIN_LEAN = {720: 3, 1080: 6, 2160: 25}
+_LEAN_CODEC = re.compile(r"(?<![a-z0-9])(?:x265|h[-_. ]?265|hevc|av1)(?![a-z0-9])", re.I)
 # Anime groups that post the broadcast as it was; Erai-raws adds subtitles despite its name.
 # Without the hyphen only "Raws" as written so: "Straws" is no raw.
 _RAW_GROUP = re.compile(r"(?i:(?<!erai)-raws?)$|(?<![Ee]rai)(?<![Ee]rai-)(?:Raws|RAWS)$")
@@ -452,7 +455,8 @@ def awkward(candidate: Candidate, ctx: TitleContext) -> str:
         # An anime is small for its length, so its size says nothing.
         return "it is a raw, with no subtitles" if raw else ""
     per_minute = _mb_per_minute(candidate, ctx)
-    floor = _THIN.get(candidate.quality.resolution)
+    floors = _THIN_LEAN if _LEAN_CODEC.search(candidate.name) else _THIN
+    floor = floors.get(candidate.quality.resolution)
     if per_minute is None or floor is None or per_minute >= floor:
         return ""
     return "it is a very small file for how long it runs"
