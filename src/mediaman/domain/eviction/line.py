@@ -80,7 +80,8 @@ class Candidate:
     for a title whose files have other links (removing it frees no space), shared_file for one whose
     every file another item tracks (none would be removed), or later_season_stays for a
     season whose show has a later season that cannot go; queue_unreadable when what
-    downloads could not be read; dates_unread for a title unreadable only in its watch history
+    downloads could not be read; cannot_delete for a title unreadable because a file in the delete
+    folders by name is still refused; dates_unread for a title unreadable only in its watch history
     or added date; else None.
     ``untouched_at`` is the title's own last touch, None when its dates cannot be read.
     """
@@ -501,9 +502,13 @@ def line_for(
         if r["id"] in lost:
             return "unreadable", None
         if r["id"] not in within:
-            # One inside by name and still refused is a link, on another disk or not readable.
-            inside = all(_under(p, roots) for p in _files(r))
-            return "unreadable" if inside else "outside_folders", None
+            of_title = _paths(r)
+            if of_title is None or not all(isinstance(p, str) for p in of_title):
+                return "unreadable", None
+            if not all(_under(p, roots) for p in _files(r)):
+                return "outside_folders", None
+            # Inside by name: behind a link, on another disk or in a folder that cannot be used.
+            return "unreadable", "cannot_delete"
         if disk.trusted and linked[r["id"]] is None:
             return "unreadable", None
         if not place_readable:

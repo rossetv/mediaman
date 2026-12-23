@@ -706,7 +706,7 @@ def test_a_title_on_another_disk_than_its_delete_root_is_outside_the_folders(
 
     status = _status(conn)
 
-    assert status["mounted"][0] == "unreadable"
+    assert status["mounted"] == ("unreadable", "cannot_delete")
     assert status["same-disk"][0] == "reclaimable"
 
 
@@ -781,8 +781,8 @@ def test_a_title_whose_path_goes_round_in_a_loop_of_links_holds_back_only_itself
 
     assert _status(conn) == {
         "kept": ("kept", None),
-        "other": ("unreadable", None),
-        "inside": ("unreadable", None),
+        "other": ("unreadable", "cannot_delete"),
+        "inside": ("unreadable", "cannot_delete"),
         "sound": ("reclaimable", None),
     }
 
