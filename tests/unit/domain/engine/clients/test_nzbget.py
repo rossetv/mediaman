@@ -773,6 +773,7 @@ def test_an_error_reply_to_a_read_of_the_settings_is_not_quoted(
         ("VERIFYING_REPAIRED", True),
         ("RENAMING", True),
         ("UNPACKING", True),
+        ("QS_QUEUED", True),
         ("MOVING", True),
         ("POST_UNPACK_RENAMING", True),
         ("POST_DOWNLOAD_RENAMING", True),

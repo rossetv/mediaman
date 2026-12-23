@@ -231,6 +231,9 @@ _FINISHING = frozenset(
         "POST_DOWNLOAD_RENAMING",
         "EXECUTING_SCRIPT",
         "PP_FINISHED",
+        # Its own scripts run first.
+        "QS_QUEUED",
+        "QS_EXECUTING",
     }
 )
 
