@@ -845,11 +845,14 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-heavy { --row-pad: 8px; }
   .space-cat__size { min-width: 0; width: 124px; }
   .space-cat__size > small { white-space: normal; text-wrap: balance; }
+}
+@media (max-width: 480px) {
   /* Words win: the posters have what the words leave, a gap away, and one that does not fit whole
      wraps out of sight. */
   .space-cat { grid-template-columns: 12px minmax(0, max-content) minmax(0, 1fr) minmax(66px, auto) 14px; }
-  .space-cat > span:nth-child(2) { white-space: normal; }
-  .space-peek { flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; height: 44px; padding: 1px; overflow: hidden; }
+  .space-peek { flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; row-gap: 4px; height: 44px; padding: 1px; overflow: hidden; }
+  /* Takes the line, so that even the first poster wraps away whole where it does not fit. */
+  .space-peek::before { content: ""; width: 0; height: 42px; }
   .space-peek .space-mini { flex: none; }
   .space-peek .space-mini:first-child { margin-left: 0; }
 }

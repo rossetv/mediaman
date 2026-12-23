@@ -357,8 +357,20 @@ def test_cleanup_is_served_with_the_words_of_each_switchs_position(on: bool) -> 
         eviction_mode="on" if on else "off", daily_limit_on=on, evict_only_recoverable=on
     )
     for switch in ("eviction_mode", "daily_limit_on", "evict_only_recoverable"):
-        assert (f'data-while="{switch}" hidden' in html) is not on
-        assert (f'data-unless="{switch}" hidden' in html) is on
+        assert (f'data-while="{switch}" data-away' in html) is not on
+        assert (f'data-unless="{switch}" data-away' in html) is on
+
+
+def test_cleanups_rows_say_the_decided_words() -> None:
+    html = _cleanup()
+    for words in (
+        "Deletes the longest untouched titles when a disk runs short.",
+        "Nothing is deleted. Downloads wait when their disk is full.",
+        "A download that needs more waits.<",
+    ):
+        assert words in html
+    assert 'data-say-range="Enter 1 to 1,000 GB."' in _tag(html, "input", id="keep_free_gb")
+    assert 'data-say-range="Enter 10 to 10,000 GB."' in _tag(html, "input", id="daily_limit_gb")
 
 
 @pytest.mark.parametrize("engine_on", [True, False])

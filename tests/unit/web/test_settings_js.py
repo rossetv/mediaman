@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.web.bundles import BUNDLES
 from mediaman.web.models.settings import SettingsUpdate
 from tests.helpers.node_batch import run_node
@@ -1446,7 +1447,8 @@ def test_off_says_would_be_reclaimable_and_counts_only_free_space() -> None:
     out = _run("storageFigures")["off"]
     assert _plain(out["big"]) == "45 GB available of 0.98 TB"
     assert out["key"][1] == "Would be reclaimable"
-    assert _plain(out["nowKey"][1][1]) == "Would be reclaimable 300 GB"
+    # one word in both positions, so the strip is no taller with eviction off
+    assert _plain(out["nowKey"][1][1]) == "Reclaimable 300 GB"
     assert out["idle"] is True
 
 
@@ -1510,7 +1512,7 @@ def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
 
 
 def test_cleanups_line_says_how_the_disks_stand_one_state_at_a_time() -> None:
-    out = _run("cleanupLines")
+    out = _run("cleanupLines", str(MIN_FREE_AFTER_BYTES))
     assert {name: case["line"] for name, case in out.items()} == {
         "well": "All disks have room.",
         "short": "Disk 2 is short of room. See why in Storage.",
@@ -1518,7 +1520,10 @@ def test_cleanups_line_says_how_the_disks_stand_one_state_at_a_time() -> None:
         "limitIdle": "All disks have room.",
         "limitWaits": "Disk 2 is short of room. See why in Storage.",
         "offShort": "Disk 2 is short of room, and eviction is off.",
-        "offWell": "All disks have room.",
+        "offWell": "Eviction is off.",
+        "offWaits": "Disk 2 is short of room, and eviction is off.",
+        "offStopped": "Eviction is off.",
+        "offAtLeast": "Eviction is off.",
         "downloadsOff": "Downloads are off, so nothing is evicted.",
         "unread": "Disk 2 can’t be read.",
         "none": "The disks can’t be read. Try again",
@@ -1551,6 +1556,8 @@ def test_cleanups_rows_follow_their_switches_and_a_save_sends_only_what_was_chan
     assert "evict_only_recoverable unless" in out["anyCopy"]["said"]
     assert out["typed"] == {"eviction_mode": "off", "keep_free_gb": 30, "daily_limit_gb": 400}
     assert out["wrong"] == ["keep_free_gb"]
+    # the field's own words, without its name
+    assert out["ranges"] == ["range of keep_free_gb", "range of daily_limit_gb"]
 
 
 def test_each_library_card_says_which_libraries_share_its_disk() -> None:
