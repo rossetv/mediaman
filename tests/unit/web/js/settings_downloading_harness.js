@@ -9,7 +9,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.j
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const SCRIPTS = ['core/api.js', 'core/dom.js', 'settings/views.js'].concat(
-  ['words', 'core', 'fix', 'home', 'connect', 'indexer'].map((n) => 'settings/downloading/' + n + '.js'),
+  ['words', 'core', 'fix', 'order', 'home', 'connect', 'indexer'].map((n) => 'settings/downloading/' + n + '.js'),
 );
 
 /* Enough of innerHTML for what the views write: tags, attributes and text. */

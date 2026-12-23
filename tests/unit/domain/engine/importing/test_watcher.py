@@ -2169,6 +2169,34 @@ def test_a_download_the_client_cannot_finish_twice_with_room_there_gives_way_to_
     assert _state(conn, film.gid) == "failed"
 
 
+def test_a_stop_of_nzbget_and_a_full_disk_are_each_forgiven_for_themselves(client, finishing):
+    film = finishing(JobStatus.FAILED, "unpack FAILURE")
+    client.finished = [replace(client.finished[0], ended_at=1000)]
+    client.disk = (10**13, 10**12)
+    client.started_at = lambda: 1000
+    assert film.rounds(1) == 1  # it was stopped at it
+
+    client.started_at = lambda: 100
+    film.free["folder"] = 0
+    film.rounds(3)
+    assert film.held_for == NO_ROOM
+    film.free["folder"] = 10**12
+    assert film.rounds(1) == 2
+
+
+def test_a_stop_of_nzbget_is_forgiven_after_a_full_disk_was(client, finishing):
+    film = finishing(JobStatus.FAILED, "unpack FAILURE")
+    client.finished = [replace(client.finished[0], ended_at=1000)]
+    client.disk, client.started_at = (10**13, 10**12), lambda: 100
+    film.free["folder"] = 0
+    film.rounds(3)
+    film.free["folder"] = 10**12
+    assert film.rounds(1) == 1
+
+    client.started_at = lambda: 1000
+    assert film.rounds(1) == 2
+
+
 # --- held for room, and gone from the client's history -------------------------------------
 
 
@@ -2401,15 +2429,19 @@ def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
 
 
 @pytest.mark.parametrize("said", ["unpack FAILURE", "par FAILURE"])
-@pytest.mark.parametrize("stopped", [True, False])
+@pytest.mark.parametrize(
+    ("started_at", "stopped"),
+    [(1002, True), (998, True), (900, False)],
+    ids=["written off as it stopped", "written off as it came back", "failed as it ran"],
+)
 def test_a_download_nzbget_was_stopped_at_is_finished_again_and_a_bad_one_fails(
-    conn, client, make, said, stopped
+    conn, client, make, said, started_at, stopped
 ):
     gid = _grab(conn, "trk-cut")
     _at(conn, gid, "downloading")
     cut = _done(tracking="trk-cut", message=said, ended_at=1000)
     client.finished = [replace(cut, status=JobStatus.FAILED)]
-    client.started_at = lambda: 1002 if stopped else 900
+    client.started_at = lambda: started_at
     w = make()
     w.poll()
     assert client.finished_again == (client.finished if stopped else [])
@@ -2417,6 +2449,21 @@ def test_a_download_nzbget_was_stopped_at_is_finished_again_and_a_bad_one_fails(
     w.poll()  # stopped at it again
     assert len(client.finished_again) == stopped
     assert _state(conn, gid) == "failed"
+
+
+def test_a_download_is_finished_again_after_each_of_a_few_restarts_and_not_for_ever(
+    conn, client, make
+):
+    gid = _grab(conn, "trk-cut")
+    _at(conn, gid, "downloading")
+    w, states = make(), []
+    for start in (1000, 2000, 3000, 4000):
+        cut = _done(tracking="trk-cut", message="unpack FAILURE", ended_at=start)
+        client.finished = [replace(cut, status=JobStatus.FAILED)]
+        client.started_at = lambda start=start: start
+        w.poll()
+        states.append(_state(conn, gid))
+    assert states == ["downloading"] * 3 + ["failed"]
 
 
 def test_a_download_stopped_as_the_client_unpacked_it_loses_the_folder_left_behind(

@@ -529,6 +529,7 @@ def test_a_part_that_will_not_stop_does_not_hold_the_stop_past_its_deadline(
 ):
     world = World(conn, monkeypatch, tmp_path, "on")
     stuck = threading.Event()
+    real_stop = SearchRunner.stop
     monkeypatch.setattr(SearchRunner, "stop", lambda self: stuck.wait(WAIT))
     assert world.runtime.start() is not None
 
@@ -537,6 +538,7 @@ def test_a_part_that_will_not_stop_does_not_hold_the_stop_past_its_deadline(
 
     assert time.monotonic() - began < 2
     stuck.set()
+    real_stop(world.runtime.runner)
 
 
 def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
@@ -544,7 +546,7 @@ def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
 ):
     world = World(conn, monkeypatch, tmp_path, "on")
     stuck, told = threading.Event(), threading.Event()
-    real_stop = Ticker.stop
+    real_stop, real_runner_stop = Ticker.stop, SearchRunner.stop
     monkeypatch.setattr(Ticker, "stop", lambda self, timeout: stuck.wait(WAIT))
     monkeypatch.setattr(SearchRunner, "stop", lambda self: told.set())
     assert world.runtime.start() is not None
@@ -554,6 +556,7 @@ def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
     assert told.is_set()
     stuck.set()
     assert real_stop(world.runtime.ticker, WAIT)
+    real_runner_stop(world.runtime.runner)
 
 
 def test_a_part_that_reports_it_did_not_stop_in_time_is_warned_about(

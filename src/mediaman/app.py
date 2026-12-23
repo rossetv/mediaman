@@ -733,6 +733,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.download import router as download_router
     from mediaman.web.routes.downloads import router as downloads_router
     from mediaman.web.routes.downloads_act import router as downloads_act_router
+    from mediaman.web.routes.downloads_copies import router as downloads_copies_router
     from mediaman.web.routes.downloads_strip import router as downloads_strip_router
     from mediaman.web.routes.force_password_change import router as force_pw_router
     from mediaman.web.routes.history import router as history_router
@@ -790,6 +791,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(download_router)
     app.include_router(downloads_router)
     app.include_router(downloads_act_router)
+    app.include_router(downloads_copies_router)
     app.include_router(downloads_strip_router)
     app.include_router(history_router)
     app.include_router(keep_router)

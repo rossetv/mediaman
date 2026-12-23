@@ -13,6 +13,7 @@ from mediaman.domain.downloads import space, titles
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
     Asks,
+    ChoiceWaits,
     DailyLimitUsed,
     EngineError,
     EngineUnavailable,
@@ -719,6 +720,18 @@ def test_a_copy_the_engine_does_not_take_is_not_kept(alice, engine, monkeypatch,
     if refusal in (GrabRefused, EngineError):
         # What the search found is kept, so the same copy can be tried again.
         assert _ask(alice).status_code == 200
+
+
+def test_a_pick_while_a_chosen_copy_waits_says_that_one_waits(alice, engine, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise ChoiceWaits("no")
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", refuse)
+
+    said = _ask(alice)
+
+    assert said.status_code == 409 and "has been chosen" in said.json()["message"]
 
 
 def test_the_copy_a_person_takes_from_the_list_is_their_own_pick(alice, engine, monkeypatch):

@@ -184,6 +184,11 @@ ANEW_SECONDS = 86400.0
 #: How long a download may stand with only repair files left before it is resumed: each does for a
 #: moment before the client unpacks it.
 REPAIR_SECONDS = 10.0
+#: How long after it started the client may still write off, as failed, what it was stopped at.
+WRITE_OFF_SECONDS = 60
+#: Of how many starts of the client a download is finished again: one that ends the client itself as
+#: it is unpacked is not to do so for ever.
+STOPS_FORGIVEN = 3
 #: How often an import may raise, some half an hour in all, before it is held as any that fails.
 IMPORT_TRIES = 10
 #: How the reason started in an earlier version of a download waiting for room that the client no
@@ -357,6 +362,8 @@ class Watcher:
         self._silent: set[str] = set()
         # When the client was last told to finish a grab's download again.
         self._finished_again: dict[int, float] = {}
+        # Of each finished again as the client was stopped at it, the starts of the client after it.
+        self._stopped_at: dict[int, list[int]] = defaultdict(list)
         # The finished downloads handed over only to have their folder looked through, and those
         # whose folder could not be judged yet.
         self._looking: set[str] = set()
@@ -1087,19 +1094,23 @@ class Watcher:
         return after
 
     def _finishes_what_it_was_stopped_at(self, grab: sqlite3.Row, job: DownloadJob) -> bool:
-        """Whether the client is told to finish *job* again, which it is once: it was stopped as it
-        repaired or unpacked it, and says no more of that than that it failed."""
-        client = self._client_for()
-        if client is None or not job.ended_at or grab["id"] in self._finished_again:
+        """Whether the client is told to finish *job* again, which it is once for each of a few
+        starts: it was stopped as it repaired or unpacked it, and says no more of that than that it
+        failed."""
+        client, starts = self._client_for(), self._stopped_at[grab["id"]]
+        if client is None or not job.ended_at or len(starts) >= STOPS_FORGIVEN:
             return False
         try:
-            if job.ended_at > client.started_at():
+            started = client.started_at()
+            # The two times it is worked out from may be a second apart.
+            same = starts and started <= starts[-1] + 5
+            if not started or same or job.ended_at > started + WRITE_OFF_SECONDS:
                 return False
             client.finish_again(job)
         except DownloadClientError as exc:
             logger.warning("%s was not finished again: %s", job.name, exc)
             return False
-        self._finished_again[grab["id"]] = self._clock()
+        starts.append(started)
         logger.info("%s is finished again: NZBGet was stopped at it", job.name)
         return True
 

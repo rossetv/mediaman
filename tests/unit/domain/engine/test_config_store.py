@@ -304,3 +304,13 @@ def test_what_a_request_found_is_noted_only_for_the_address_it_asked(conn):
     assert _inside(conn, iid) == 0
     cs.note_inside_address(conn, iid, "https://idx.example", True)
     assert _inside(conn, iid) == 0
+
+
+@pytest.mark.parametrize(
+    ("there", "added"), [([1], 1), ([10, 10], 10), ([1, 2], 25)], ids=["one", "old", "several"]
+)
+def test_a_new_indexer_joins_the_others_where_they_all_stand_level(conn, there, added):
+    for priority in there:
+        _indexer(conn, priority=priority)
+
+    assert cs.get_indexer(conn, KEY, _indexer(conn))["priority"] == added

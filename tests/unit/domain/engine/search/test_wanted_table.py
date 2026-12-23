@@ -31,7 +31,6 @@ MISSES = {
     for why, cases in {
         "a German title with no language word is taken as the original": "L24",
         "a web copy is taken days after the cinema opening": "F4",
-        "a failed release posted again with a poster's tail is taken": "L17 W2",
         "a pack that holds an episode already here is refused": "S5 S6",
         "a pack that holds an episode not asked for is refused": "S4 S14 S15",
         "the name Complete Series is not read": "S11",
@@ -40,7 +39,6 @@ MISSES = {
         "a years-old post is taken for last night's episode": "N5+alias",
         "another show's old post with the same title is the next pick": "N29",
         "a film name without a year is not read": "F22 N8 N19",
-        "a date written with the month's name is not read": "N24",
         "a special is not matched by its title": "N25",
         "a post named with the next episode's title is taken": "S27",
         "untagged anime at 1080p ranks under a 720p web copy": "N17",

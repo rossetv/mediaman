@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import NamedTuple
 
 from mediaman.domain.engine import state
@@ -40,7 +42,7 @@ from mediaman.domain.engine.api import DELETED_BY_HAND as DELETED_BY_HAND
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
-from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
+from mediaman.domain.engine.decide.types import TRY_AGAIN, Candidate, TitleContext, Unit
 from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.news_server import SET_ASIDE
@@ -61,7 +63,9 @@ CUT_SHORT = "the download's file was cut short as the disk was full"
 #: Why a grab failed whose download NZBGet could have gone on with and did not.
 STOOD_STILL = "NZBGet stopped working on the download"
 #: The reasons that say nothing against a release the first time: it is only blocked for a second.
-_FORGIVEN_ONCE = (CUT_SHORT, STOOD_STILL)
+FORGIVEN_ONCE = (CUT_SHORT, STOOD_STILL)
+#: The reasons of a release a person asked for another copy in place of.
+_BY_A_PERSON = (state.REFUSED, state.TRIED_ANOTHER)
 #: How soon after the first the second must come to say something: months apart they are chance.
 AGAIN_WITHIN = timedelta(days=7)
 #: Why a grab failed that NZBGet turned away as one it has or had already, with no files of it left.
@@ -121,6 +125,10 @@ class BadUploads(NamedTuple):
     shut: dict[int, str]
     #: Of its seasons those whose packs are, as ``_shut_packs``.
     packs: dict[int, str]
+    #: The size, and when the entry was made, of each that came to nothing and was not another title's.
+    dropped: Mapping[tuple[str, ...], list[tuple[int, str]]] = MappingProxyType({})
+    #: Those a person asked for another copy in place of.
+    refused: frozenset[tuple[str, ...]] = frozenset()
 
 
 def articles_missing(job: DownloadJob) -> bool:
@@ -152,7 +160,7 @@ def release_failed(
     if grab is None:
         return None
     # Once is the disk's or the client's doing; again, it was posted so.
-    blamed = reason not in _FORGIVEN_ONCE or _ended_so_before(conn, grab, reason, now)
+    blamed = reason not in FORGIVEN_ONCE or _ended_so_before(conn, grab, reason, now)
     gave_up = state.fail_release(
         conn,
         grab_id,
@@ -385,6 +393,8 @@ def blameless(
         return
     if not cannot_file(conn):
         grab_next(conn, grab_id, now=now, next_release=next_release)
+    else:
+        _choose_again(conn, grab_id, now)
 
 
 def skipped(
@@ -446,12 +456,39 @@ def grab_next(
     conn: sqlite3.Connection, grab_id: int, *, now: str, next_release: NextRelease | None
 ) -> None:
     """Have the next release grabbed for each season, or the movie, of a failed grab that has
-    not given up."""
+    not given up; the same one where a person chose it by hand and nothing speaks against it."""
+    if _choose_again(conn, grab_id, now):
+        return
     for kind, title_id, season in state.grab_units(conn, grab_id):
         if _given_up(conn, kind, title_id, season):
             continue  # searched weekly only, by the planner
         unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
         _next(conn, unit, now, next_release)
+
+
+def _choose_again(conn: sqlite3.Connection, grab_id: int, now: str) -> bool:
+    """Whether the failed grab is of a copy a person chose by hand, over rules that keep a search
+    from taking it again, and it is to be fetched once more, as its release is not blocked."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.search import wishes
+
+    grab = state.get_grab(conn, grab_id)
+    if grab is None or grab["guid"] is None or grab["indexer_id"] is None:
+        return False
+    kind, title_id, name = grab["kind"], grab["title_id"], grab["release_title"]
+    own = {"guid": grab["guid"], "indexer_id": grab["indexer_id"], "title_id": title_id}
+    if not wishes.is_by_hand(conn, grab["tracking_id"]) or state.is_blocklisted(
+        conn, kind, name, **own
+    ):
+        return False
+    copy, *others = (_candidate(entry, kind) for entry in _blocklist_entries(conn, grab))
+    held = tuple(sorted(state.grab_slots(conn, grab_id))) if kind == "tv" else ()
+    seasons = {season for _, _, season in state.grab_units(conn, grab_id)}
+    unit = Unit(kind, title_id, min(seasons) if kind == "tv" and len(seasons) == 1 else None)
+    return wishes.choose_again(
+        conn, unit, replace(copy, episode_ids=held, fallbacks=tuple(others)), grab["tracking_id"],
+        datetime.fromisoformat(now),
+    )  # fmt: skip
 
 
 def hold(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bool:
@@ -512,16 +549,30 @@ def deleted_by_hand(conn: sqlite3.Connection, kind: str, title_id: int, release:
 
 
 def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUploads:
-    """The title's blocklisted releases proved bad, or another title's, read once for a whole pass of
+    """The title's releases that came to nothing or were another title's, read once for a pass of
     judging."""
-    marks = ", ".join("?" for _ in PROVED_BAD)
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
+
+    # These say nothing of the post itself, which another may well have whole.
+    not_the_post = (GONE, SUSPECT, SKIPPED, SET_ASIDE)
     broken: dict[tuple[str, ...], list[int]] = {}
-    for title, size in conn.execute(
-        "SELECT release_title, size_bytes FROM engine_blocklist WHERE kind = ? AND title_id = ?"
-        f" AND size_bytes IS NOT NULL AND reason IN ({marks})",
-        (kind, title_id, *PROVED_BAD),
+    dropped: dict[tuple[str, ...], list[tuple[int, str]]] = {}
+    refused: set[tuple[str, ...]] = set()
+    for title, size, reason, made in conn.execute(
+        "SELECT release_title, size_bytes, reason, created_at FROM engine_blocklist WHERE kind = ?"
+        " AND title_id = ? AND reason NOT LIKE ? AND reason NOT LIKE ?",
+        (kind, title_id, *(f"{start}%" for start in _ANOTHERS)),
     ):
-        broken.setdefault(release_key(title), []).append(size)
+        if reason in _BY_A_PERSON:
+            refused.add(release_key(title, with_year=True))
+            continue
+        if size is None:
+            continue
+        if reason in PROVED_BAD:
+            broken.setdefault(release_key(title), []).append(size)
+        if reason not in not_the_post:
+            dropped.setdefault(release_key(title, with_year=True), []).append((size, made))
     others: dict[tuple[str, ...], list[int]] = {}
     for title, size in conn.execute(
         "SELECT release_title, size_bytes FROM engine_blocklist WHERE kind = ? AND title_id = ?"
@@ -530,8 +581,9 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
     ):
         others.setdefault(release_key(title, with_year=True), []).extend([size] if size else [])
     if kind == "movie":
-        return BadUploads(broken, others, {}, {})
-    return BadUploads(broken, others, _shut(conn, title_id), _shut_packs(conn, title_id))
+        return BadUploads(broken, others, {}, {}, dropped, frozenset(refused))
+    shut, packs = _shut(conn, title_id), _shut_packs(conn, title_id)
+    return BadUploads(broken, others, shut, packs, dropped, frozenset(refused))
 
 
 def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], str | None]:
@@ -738,9 +790,31 @@ def is_blocked(
             candidate.parsed.release_group or _is_near(candidate.size_bytes, sizes)
         ):
             return True
+        if candidate.parsed.release_group and _is_repost(ctx, candidate, bad):
+            return True
     if not bad.broken or not candidate.parsed.release_group:
         return False
     return _is_near(candidate.size_bytes, bad.broken.get(release_key(candidate.name), ()))
+
+
+def _is_repost(ctx: TitleContext, candidate: Candidate, bad: BadUploads) -> bool:
+    """Whether *candidate* is one of *bad.dropped* under another name, "-xpost" and the like. One
+    posted since is a new upload, which may well be whole. An older one is tried after
+    ``TRY_AGAIN``, as it may be the only copy left: its own failure blocks it, so once at most.
+    One of a release a person turned down is what they did not want, whenever posted."""
+    key = release_key(candidate.name, with_year=True)
+    if key in bad.refused:
+        return True
+    if candidate.published_at is None:
+        return False
+    posted = datetime.fromisoformat(candidate.published_at)
+    there = []
+    for size, made in bad.dropped.get(key, ()):
+        at = datetime.fromisoformat(made)
+        lapsed = ctx.read_at is not None and ctx.read_at - at >= TRY_AGAIN
+        if posted <= at and not lapsed:
+            there.append(size)
+    return _is_near(candidate.size_bytes, there)
 
 
 def _is_near(size: int | None, sizes: Iterable[int]) -> bool:
@@ -773,6 +847,48 @@ def _is_shut(ctx: TitleContext, candidate: Candidate, bad: BadUploads) -> bool:
     if any(e not in bad.shut for e in lacking):
         return False
     return too_early(bad.shut[e] for e in lacking or held if e in bad.shut)
+
+
+def why_blocked(
+    conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate, bad: BadUploads
+) -> str:
+    """Why ``is_blocked`` holds *candidate*, in words for a person."""
+    # Imported here: the grabber leads back to this module.
+    from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
+
+    said = set(
+        state.block_reasons(
+            conn,
+            ctx.unit.kind,
+            candidate.name,
+            guid=candidate.guid,
+            indexer_id=candidate.indexer_id,
+            published_at=candidate.published_at,
+            title_id=ctx.unit.title_id,
+        )
+    )
+    if (
+        name_key(candidate.name) in ctx.refused
+        or not said.isdisjoint(_BY_A_PERSON)
+        or (
+            candidate.parsed.release_group
+            and release_key(candidate.name, with_year=True) in bad.refused
+        )
+    ):
+        return "a person asked for another copy in its place"
+    if said & {GONE, SUSPECT}:
+        return "the indexer no longer had it"
+    if SET_ASIDE in said:
+        return "the news server had nothing of it"
+    if SKIPPED in said:
+        return "the download program skipped it as one it had before"
+    if any(map(cannot_tell, said)):
+        return "its files did not say which episode each one is"
+    if not said and too_many_untold(conn, candidate):
+        return "other packs of the season did not say which episode each file is"
+    if any(reason.startswith(_ANOTHERS) for reason in said):
+        return "a download of it was of another show, or may have been"
+    return "a download of it failed before"
 
 
 def blocked_for_its_names(

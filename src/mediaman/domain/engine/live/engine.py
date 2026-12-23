@@ -41,6 +41,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import LacksRoom
@@ -58,6 +59,7 @@ from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
+from mediaman.domain.engine.search.runner import ToTake
 from mediaman.domain.engine.state import (
     GRAB_STATES,
     IMPORT_WAITS_SQL,
@@ -98,6 +100,7 @@ _CAME_TO_NOTHING = frozenset(
     {
         "none_found",
         "none_taken",
+        search_state.ALL_LEFT_OUT,
         search_state.UNNAMED_PACKS,
         search_state.CHOSEN_GONE,
         search_state.CHOSEN_OVER,
@@ -138,6 +141,7 @@ class LiveEngine:
         self._resumed: dict[str, float] = {}
         # Web threads read and resume at once.
         self._resumed_lock = threading.Lock()
+        self._choosing = threading.Lock()
         # A client's last answer on whether it is paused, and when (the clock's seconds).
         self._paused_kept: tuple[float, DownloadClient, bool] | None = None
         # A client's folders, None when it did not answer, and until when they are kept.
@@ -326,7 +330,7 @@ class LiveEngine:
                     size_bytes=wish.size,
                     remaining_bytes=wish.size,
                     added_at=parse_iso_utc(wish.chosen.since),
-                    replaces_existing=True,
+                    replaces_existing=wish.chosen.replaces,
                     asked=True,
                     attention=NO_ROOM,
                     unfetched=True,
@@ -510,6 +514,134 @@ class LiveEngine:
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         return self._parts.runner.can_redownload(key, season)
+
+    def offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> api.Offers:
+        return self._parts.runner.offers(key, season, episode)
+
+    def last_choice(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> api.LastChoice | None:
+        return wishes.last_choice(self._conn(), key, season, episode)
+
+    def choose(
+        self,
+        key: TitleKey,
+        copy_id: str,
+        season: int | None = None,
+        episode: int | None = None,
+        *,
+        by: str | None = None,
+    ) -> api.Choice:
+        _require_on(self._parts.mode)
+        grabber = self._parts.grabber
+        if grabber is None:
+            raise EngineUnavailable("no download client is set up")
+        runner = self._parts.runner
+        # Presses take turns, so that a second sees what the first set going.
+        with self._choosing:
+            conn = self._conn()
+            take = runner.chosen_copy(key, copy_id, season, episode)
+            if here := self._on_its_way(conn, take):
+                return here
+            release = take.release
+            if any(r.reason is api.Reason.NOTHING_NEW for r in release.rejections):
+                raise api.GrabRefused(api.NOTHING_NEW)
+            verdict, ctx = runner.verdict_for(release, replace_existing=take.replaces, by_hand=True)
+            its = verdict.candidate.episode_ids if key.kind == "tv" else (ctx.unit.title_id,)
+            try:
+                ref = grabber.grab(
+                    verdict, ctx, origin="press", replace_existing=take.replaces, pressed=True,
+                    picked=True, by_hand=True,
+                )  # fmt: skip
+            except LacksRoom:
+                if release.size_bytes > allowance.room_after_removals(conn, ctx.unit, key)(its):
+                    raise api.NoRoom from None
+                ref = wishes.keep(
+                    conn, ctx.unit, verdict.candidate, self._clock(), picked=True, by_hand=True
+                )
+                wishes.record_choice(conn, ctx.unit, key, season, release, ref, by)
+                return self._choice(conn, ctx.unit, release.name, ref, its, waits=True)
+            except GrabRefused:
+                # A search of the engine's own may have been quicker.
+                if here := self._on_its_way(
+                    conn, runner.chosen_copy(key, copy_id, season, episode)
+                ):
+                    return here
+                raise
+            wishes.record_choice(conn, ctx.unit, key, season, release, ref, by)
+            wishes.give_way(conn, ctx.unit, its, self._clock())
+            wishes.tidy(conn, self._clock())
+            return self._choice(conn, ctx.unit, release.name, ref, its)
+
+    def _on_its_way(self, conn: sqlite3.Connection, take: ToTake) -> api.Choice | None:
+        """The copy of *take* as it is already coming for what was asked, or waits, chosen by
+        hand; None where it is to be fetched. Raises ``AlreadyComing`` where nothing of what was
+        asked is free of another copy's download."""
+        release, unit, asked, free, _ = take
+        item = "movie_id" if unit.kind == "movie" else "episode_id"
+        rows = conn.execute(
+            # rationale: only "?" placeholders are interpolated; every value is bound
+            "SELECT g.tracking_id, g.release_title FROM engine_grabs g"  # nosec B608
+            " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
+            f" WHERE i.{item} IN ({_marks(asked)}) ORDER BY g.id",
+            asked,
+        ).fetchall()
+        for row in rows:
+            if name_key(row["release_title"]) == name_key(release.name):
+                held = conn.execute(
+                    f"SELECT i.{item} FROM engine_grab_items i"  # nosec B608
+                    " JOIN engine_grabs g ON g.id = i.grab_id WHERE g.tracking_id = ?",
+                    (row["tracking_id"],),
+                )
+                its = [found[0] for found in held]
+                return self._choice(conn, unit, release.name, row["tracking_id"], its)
+        if rows and not free:
+            raise api.AlreadyComing(rows[0]["release_title"], rows[0]["tracking_id"])
+        post = (release.indexer_id, release.guid)
+        for wish in wishes.chosen(conn, self._clock()):
+            chosen = wish.chosen
+            if (
+                chosen is not None
+                and chosen.by_hand
+                and (wish.unit.kind, wish.unit.title_id) == (unit.kind, unit.title_id)
+                and not wish.slots.isdisjoint(asked)
+                and post in chosen.posts
+            ):
+                return self._choice(conn, unit, release.name, wish.ref, wish.slots, waits=True)
+        return None
+
+    def _choice(
+        self,
+        conn: sqlite3.Connection,
+        unit: Unit,
+        release: str,
+        ref: str,
+        its: Collection[int],
+        *,
+        waits: bool = False,
+    ) -> api.Choice:
+        """The answer of a press that has the episodes *its*, or the film, on the way as *ref*."""
+        if unit.kind == "movie":
+            found = conn.execute(
+                "SELECT file_id FROM engine_movies WHERE id = ?", (unit.title_id,)
+            ).fetchone()
+            there = found["file_id"] is not None
+            return api.Choice(release, ref, waits, replaces_film=there)
+        rows = conn.execute(
+            # rationale: only "?" placeholders are interpolated; every value is bound
+            "SELECT season_number, episode_number, file_id FROM engine_episodes"  # nosec B608
+            f" WHERE id IN ({_marks(its)}) ORDER BY season_number, episode_number",
+            (*its,),
+        ).fetchall()
+        takes = tuple(api.EpisodeRef(r["season_number"], r["episode_number"]) for r in rows)
+        replaces = tuple(
+            api.EpisodeRef(r["season_number"], r["episode_number"])
+            for r in rows
+            if r["file_id"] is not None
+        )
+        return api.Choice(release, ref, waits, takes, replaces)
 
     def grab(
         self,

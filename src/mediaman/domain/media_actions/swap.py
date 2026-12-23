@@ -39,6 +39,7 @@ from mediaman.domain.engine.api import (
     ANOTHER_COPY,
     DELETED_BY_HAND,
     NO_ROOM_CAME,
+    NOT_FETCHED,
     STOPPED,
     UNWANTED,
     AlreadyImporting,
@@ -255,7 +256,9 @@ def state(swap: Swap) -> dict[str, object]:
     # One a person stopped, or that mediaman gave up on, is told as none under way: nothing
     # tries it again by itself, so a press is offered.
     over = swap.step == "not_in_arr"
-    gave_up = over and any(said in (swap.reason or "") for said in (_GAVE_UP, _NO_ROOM_CAME))
+    gave_up = over and any(
+        said in (swap.reason or "") for said in (_GAVE_UP, _NO_ROOM_CAME, _NOT_FETCHED)
+    )
     stopped = over and (swap.reason or "").startswith(_STOPPED)
     said: dict[str, object] = {
         "step": None if gave_up or stopped else swap.step,
@@ -849,6 +852,7 @@ _GAVE_UP = "mediaman got three copies it couldn’t use, so it stopped looking."
 _NO_ROOM_CAME = (
     "In a week there was no room for the copy that was found, so mediaman stopped waiting."
 )
+_NOT_FETCHED = "The copy that was found could not be fetched, so mediaman stopped waiting."
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
 # A sample or an extra is named for its title and is no copy of it.
 _NOT_THE_TITLE = re.compile(
@@ -1210,6 +1214,8 @@ def _follow_engine(
                 )  # fmt: skip
             if end is not None and end.reason == NO_ROOM_CAME:
                 return _close_stopped(conn, swap, _NO_ROOM_CAME)
+            if end is not None and end.reason == NOT_FETCHED:
+                return _close_stopped(conn, swap, _NOT_FETCHED)
             if end is not None and end.kind is EventKind.FAILED and _out_of_tries(conn, swap):
                 _cancel_retry(conn, engine, swap, key, end)
                 return _give_up(conn, swap)

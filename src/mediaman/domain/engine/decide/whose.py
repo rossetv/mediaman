@@ -35,7 +35,7 @@ from functools import cached_property
 from typing import NamedTuple
 
 from mediaman.domain.engine.release.language import is_release_word, names_a_language
-from mediaman.domain.engine.release.parse_movie import normalise_title
+from mediaman.domain.engine.release.parse_movie import LATIN_SPELT, normalise_title
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_title
 from mediaman.domain.engine.release.quality_parse import is_release_tag
 
@@ -58,6 +58,9 @@ _IN_BRACKETS = re.compile(r"\s*[(\[](?:(?:19|20)\d{2}|[A-Z]{2,3})[)\]]\s*$")
 _YEAR = re.compile(r"(?:19|20)\d{2}")
 _ACRONYM = re.compile(r"\b(?:[^\W\d_]\.){2,}(?:[^\W\d_]\b)?")
 _WORD = re.compile(r"[^\W_]+")
+#: Letters parted only by asterisks or dots, which posts may write as one word.
+_PARTED = re.compile(r"(?<![^\W_])(?:[^\W\d_][*.])+[^\W\d_](?![^\W_])")
+_UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue"})
 #: The number of its part at the end of an episode's title.
 _PART = re.compile(
     r"[\s,:-]*(?:\((?:\d+|[ivx]+)\)|\b(?:part|pt)\.?\s*(?:\d+|[ivx]+|one|two))\s*$", re.I
@@ -308,6 +311,17 @@ def name_of(title: str) -> str:
 def film_name_of(title: str) -> str:
     """The same for films."""
     return normalise_title(plain_name(title))
+
+
+def as_posted(name: str, language: str | None, *, dotted: bool = True) -> str:
+    """*name* with its parted letters as one word, those parted by dots alone only if *dotted*,
+    and, of a title in German, its umlauts written out, as German posts write them."""
+    name = unicodedata.normalize("NFC", name)
+    if language == "de":
+        name = name.translate(_UMLAUTS)
+    return _PARTED.sub(
+        lambda run: re.sub(r"[*.]", "", run[0]) if dotted or "*" in run[0] else run[0], name
+    )
 
 
 def forms_of(name: str, year: int | None, *, film: bool = False) -> frozenset[str]:
@@ -858,7 +872,7 @@ def length_would_tell(
 
 def _folded(text: str) -> str:
     plain = unicodedata.normalize("NFKD", re.sub(r"['’`]", "", text))
-    return "".join(c for c in plain if not unicodedata.combining(c)).lower()
+    return "".join(c for c in plain if not unicodedata.combining(c)).translate(LATIN_SPELT).lower()
 
 
 def _words(text: str) -> list[tuple[str, str]]:

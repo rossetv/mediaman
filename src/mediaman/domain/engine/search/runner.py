@@ -57,28 +57,35 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import zip_longest
 from operator import itemgetter
-from typing import Any
+from typing import Any, NamedTuple
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
+    HOME_RULES,
+    NOTHING_NEW,
     STOPPED,
     DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
     Evicted,
     GrabRefused,
+    Offers,
     Rejection,
     RejectionKind,
     Release,
     ReleaseGone,
+    SearchAgain,
     TitleKey,
+    Unheard,
     UnknownTitle,
+    copy_id,
 )
 from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate, iso_utc
 from mediaman.domain.engine.decide.rank import (
     are_one_upload,
+    behind,
     best_set,
     merge_twins,
     name_key,
@@ -87,6 +94,7 @@ from mediaman.domain.engine.decide.rank import (
 from mediaman.domain.engine.decide.reading import scene_season
 from mediaman.domain.engine.decide.specs import (
     a_surer_may_come,
+    bettered,
     chosen,
     doubt_of,
     evaluate,
@@ -187,8 +195,10 @@ _NOT_THIS_TITLE = frozenset(
 _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
+#: Refusals for what was downloaded before, which no file there bears on.
+_SHUNNED = frozenset({Reason.BLOCKLISTED, Reason.REPOST, Reason.GROUP_DOUBT, Reason.SEASON_DOUBT})
 #: How a search ends that looked and found nothing it would take.
-_NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS)
+_NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS, search_state.ALL_LEFT_OUT)
 #: Why one a person chose is not taken now and may be later.
 #: One chosen in a search of the whole show is also seen in those of its other seasons.
 _PASSES = frozenset(
@@ -252,6 +262,113 @@ def searches_wait(conn: sqlite3.Connection) -> bool:
     """Whether searches are held back: with no indexer to ask or no client to send to, one
     would fetch nothing and still count as a try."""
     return any(gap.startswith(("indexer", "client")) for gap in download_gaps(conn))
+
+
+#: What is said against a copy that is of one file, which ``bettered`` weighs episode by episode, or
+#: of the room. Any other reason is against the whole copy.
+_OF_ONE_FILE = frozenset(
+    {
+        Reason.NOT_AN_UPGRADE,
+        Reason.SAME_RELEASE,
+        Reason.COPY_STOPPED,
+        Reason.FILE_KEPT,
+        Reason.PASSED_OVER,
+        Reason.NO_SPACE,
+        Reason.NO_SPARE_ROOM,
+    }
+)
+
+
+def _taking(
+    verdict: Verdict,
+    ctx: TitleContext,
+    live: TitleContext,
+    season: int | None,
+    episode: int | None,
+) -> tuple[Candidate, list[int], list[int], bool]:
+    """What choosing the judged copy for a season or episode, or the film, takes: the copy, holding
+    only those episodes, what was asked for, and those of it no download is under way for. *ctx*
+    is what the copy is judged in, where all is wanted; *live* has what is wanted and coming. The
+    last says that choosing it would fetch nothing, though none of it is on its way."""
+    candidate = verdict.candidate
+    if ctx.unit.kind == "movie":
+        asked = [ctx.unit.title_id]
+        held: tuple[int, ...] = (ctx.unit.title_id,)
+    else:
+        asked = [
+            e.id
+            for e in ctx.episodes
+            if (season is None or e.season == season)
+            and (
+                e.id in candidate.episode_ids and e.id not in ctx.dropped
+                if episode is None
+                else e.number == episode
+            )
+        ]
+        held = candidate.episode_ids
+    coming = live.active
+    free = [i for i in asked if i not in coming]
+    nothing = False
+    if candidate.season_pack and ctx.unit.kind == "tv":
+        seasons = {e.season for e in ctx.episodes if e.id in asked}
+        missing = {
+            e.id
+            for e in ctx.episodes
+            if e.season in seasons and e.id in live.wanted and e.id not in ctx.standings
+        }
+        taken = (set(free) | missing) - coming
+        lacks = any(
+            e.aired and e.season in seasons and e.id not in {*ctx.standings, *ctx.dropped}
+            for e in ctx.episodes
+        )
+        if episode is None and lacks:
+            # While one is missing, a file goes only for a copy with nothing against it.
+            barred = any(r.reason not in _OF_ONE_FILE for r in verdict.rejections)
+            better = set() if barred else bettered(candidate, ctx)
+            taken &= {i for i in asked if i not in ctx.standings} | better
+            if not taken:
+                nothing = coming.isdisjoint(candidate.episode_ids)
+                free = []  # nothing of it is to be fetched
+        kept = tuple(i for i in candidate.episode_ids if i in (taken or asked))
+        candidate = replace(candidate, episode_ids=kept)
+    else:
+        # One post is taken whole: what else it holds is asked for with it.
+        asked = [*dict.fromkeys([*asked, *held])]
+        free = [] if coming.intersection(held) else free
+    return candidate, asked, free, nothing
+
+
+#: What is said of such a copy.
+_NOTHING_NEW = Rejection(RejectionKind.PROFILE, NOTHING_NEW, Reason.NOTHING_NEW)
+
+
+def _with_takes(
+    release: Release, candidate: Candidate, ctx: TitleContext, free: list[int]
+) -> Release:
+    """*release* with what choosing it fetches and which files go for it; nothing where all of it
+    that was asked for is on its way already."""
+    if ctx.unit.kind == "movie":
+        return replace(release, replaces_film=bool(free) and ctx.unit.title_id in ctx.sources)
+    numbers = {e.id: EpisodeRef(e.season, e.number) for e in ctx.episodes}
+    takes = [i for i in candidate.episode_ids if i in numbers] if free else []
+    return replace(
+        release,
+        takes=tuple(numbers[i] for i in takes),
+        replaces=tuple(numbers[i] for i in takes if i in ctx.sources),
+    )
+
+
+class ToTake(NamedTuple):
+    """A copy chosen by hand, as it is to be taken."""
+
+    #: Holding only the episodes choosing it takes.
+    release: Release
+    unit: Unit
+    #: The episodes, or the film, asked for, and those of them no download is under way for.
+    asked: list[int]
+    free: list[int]
+    #: It takes the place of a file.
+    replaces: bool
 
 
 class SearchRunner:
@@ -1160,7 +1277,7 @@ class SearchRunner:
         # Only a file the release would take the place of can change the verdict, and only
         # what the files refuse, so the blocklist is not asked again.
         if not replacing & set(_slots(candidate, ctx)) or any(
-            r.reason is Reason.BLOCKLISTED for r in verdict.rejections
+            r.reason in _SHUNNED for r in verdict.rejections
         ):
             return False
         offered = ctx.merged.rank(candidate.quality)
@@ -1235,6 +1352,7 @@ class SearchRunner:
         *,
         replace_existing: bool = False,
         posts: Collection[tuple[int, str]] = (),
+        by_hand: bool = False,
     ) -> tuple[Verdict, TitleContext]:
         """*release* judged now for its title, and the context it was judged in, as a grab of
         it takes them. It is found among what searches kept, else looked for again, in every way
@@ -1242,6 +1360,8 @@ class SearchRunner:
         *replace_existing* it holds only the episodes with no file, when it has any of them:
         the grab fills those and leaves the files there alone. Its other posts follow it, for when
         one is gone: *posts* are those known of it, as (indexer id, guid), any of which will do.
+        What a copy chosen by hand waits for counts as on its way, unless this one is chosen
+        *by_hand* too; a pack so chosen holds only the episodes *release* names.
 
         Raises ``UnknownTitle`` when the title is not tracked, ``ReleaseGone`` when no indexer
         offers the release, and ``EngineUnavailable`` when none answered, or not its own.
@@ -1253,7 +1373,7 @@ class SearchRunner:
         seasons = sorted({e.season for e in release.episodes})
         unit = unit_for(conn, release.key, seasons[0] if len(seasons) == 1 else None)
         try:
-            ctx = load_context(conn, unit, now)
+            ctx = load_context(conn, unit, now, holds_waiting=False)
         except NoProfile as exc:
             raise EngineUnavailable(str(exc)) from exc
         wanted = frozenset(posts or [(release.indexer_id, release.guid)])
@@ -1271,14 +1391,37 @@ class SearchRunner:
         # still count.
         slots = [e.id for e in ctx.episodes] if unit.kind == "tv" else [unit.title_id]
         picked = replace(ctx, wanted=frozenset(slots), awaiting_xem=frozenset())
+        waiting: frozenset[int] = frozenset()
+        if not by_hand:
+            theirs = (
+                one.slots
+                for one in state.waiting_choices(conn, now).values()
+                if one.by_hand and (one.kind, one.title_id) == (unit.kind, unit.title_id)
+            )
+            waiting = frozenset().union(*theirs) - ctx.active
+            picked = replace(picked, active=picked.active | waiting)
         candidate = self._with_twins(conn, picked, wanted, now)
+        if by_hand and candidate.season_pack and release.episodes:
+            numbered = {EpisodeRef(e.season, e.number): e.id for e in ctx.episodes}
+            named = {numbered.get(e) for e in release.episodes}
+            its_own = tuple(i for i in candidate.episode_ids if i in named)
+            candidate = replace(candidate, episode_ids=its_own)
         empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
         if unit.kind == "tv" and not replace_existing and empty:
             candidate = replace(candidate, episode_ids=empty)
         aired = aired_ids(conn, unit, now)
         bad = failures.bad_uploads(conn, unit.kind, unit.title_id)
         free = free_bytes_for(conn, unit)
-        return self._verdict(conn, candidate, picked, aired, free, bad), ctx
+        verdict = self._verdict(conn, candidate, picked, aired, free, bad, every=True)
+        its = set(_slots(candidate, picked))
+        if its & waiting and not its & ctx.active:
+            why = "another copy was chosen for it and waits for room"
+            said = tuple(
+                replace(r, reason=Reason.CHOICE_WAITS, text=why) if r.reason is Reason.QUEUED else r
+                for r in verdict.rejections
+            )
+            verdict = replace(verdict, rejections=said)
+        return verdict, ctx
 
     def _with_twins(
         self,
@@ -1344,11 +1487,12 @@ class SearchRunner:
         assert chosen is not None  # only such a one is taken by itself
         try:
             verdict, ctx = self.verdict_for(
-                chosen.release, replace_existing=True, posts=chosen.posts
-            )
+                chosen.release, replace_existing=chosen.replaces, posts=chosen.posts,
+                by_hand=chosen.by_hand,
+            )  # fmt: skip
             self._grabber.grab(
-                verdict, ctx, origin="press", replace_existing=True, pressed=True,
-                picked=chosen.picked, spared=wish.spared, ref=wish.ref,
+                verdict, ctx, origin="press", replace_existing=chosen.replaces, pressed=True,
+                picked=chosen.picked, spared=wish.spared, by_hand=chosen.by_hand, ref=wish.ref,
             )  # fmt: skip
         except (LacksRoom, HeldBack):
             return  # another took the room meanwhile
@@ -1371,9 +1515,82 @@ class SearchRunner:
     def search_releases(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> tuple[Release, ...]:
+        """What the indexers offer, as ``offers`` finds it, each with what the engine says of
+        it now, want of room among it."""
+        return self._offered(key, season, episode)[2].releases
+
+    def offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> Offers:
+        """What ``Engine.offers`` answers."""
+        conn, ctx, offers = self._offered(key, season, episode, by_hand=True)
+        lacking = [
+            r for r in offers.releases if any(x.reason is Reason.NO_SPACE for x in r.rejections)
+        ]
+        if not lacking:
+            return offers
+        free = free_bytes_for(conn, ctx.unit)
+        most = allowance.room_after_removals(conn, ctx.unit, key)
+        told: dict[Release, Release] = {}
+        for release in lacking:
+            said = tuple(r for r in release.rejections if r.reason is not Reason.NO_SPACE)
+            waits = False
+            if not has_room(free, release.size_bytes):
+                its = [
+                    e.id for e in ctx.episodes if EpisodeRef(e.season, e.number) in release.takes
+                ]
+                if release.size_bytes > most(its if ctx.unit.kind == "tv" else [ctx.unit.title_id]):
+                    why = "no room can be made for it"
+                    said = (*said, Rejection(RejectionKind.ROOM, why, Reason.NO_ROOM))
+                else:
+                    waits = all(r.reason in HOME_RULES for r in said)
+            told[release] = replace(release, rejections=said, waits_for_room=waits)
+        return replace(offers, releases=tuple(told.get(r, r) for r in offers.releases))
+
+    def chosen_copy(
+        self, key: TitleKey, wanted: str, season: int | None, episode: int | None
+    ) -> ToTake:
+        """The copy whose ``Release.id`` is *wanted* among what searches kept, for what was asked
+        of the title. Raises ``SearchAgain``."""
+        if episode is not None and season is None:
+            raise ValueError("an episode needs its season")
+        conn, now, ctx = self._looking(key, season)
+        kept = self._kept_hits(ctx.unit, now)
+        hit = next((h for h in kept if copy_id(*_hit_key(h)) == wanted), None)
+        if hit is None:
+            raise SearchAgain
+        candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
+        numbers = {e.id: e for e in ctx.episodes}
+        its = [e for e in ctx.episodes if season is None or e.season == season]
+        if episode is not None and not any(e.number == episode for e in its):
+            raise ValueError(f"{key} has no episode {episode} in season {season}")
+        live = load_context(conn, ctx.unit, now, holds_waiting=False)
+        aired = aired_ids(conn, ctx.unit, now)
+        bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
+        verdict = self._verdict(conn, candidate, ctx, aired, None, bad, every=True)
+        if ctx.unit.kind == "tv" and not any(
+            e.id in candidate.episode_ids and episode in (None, e.number) for e in its
+        ):
+            raise SearchAgain
+        candidate, asked, free, nothing = _taking(verdict, ctx, live, season, episode)
+        release = self._release(key, candidate, (_NOTHING_NEW,) if nothing else (), numbers, now)
+        release = _with_takes(release, candidate, ctx, free)
+        replaces = any(slot in ctx.standings for slot in _slots(candidate, ctx))
+        return ToTake(release, ctx.unit, asked, free, replaces)
+
+    def _offered(
+        self,
+        key: TitleKey,
+        season: int | None = None,
+        episode: int | None = None,
+        *,
+        by_hand: bool = False,
+    ) -> tuple[sqlite3.Connection, TitleContext, Offers]:
         """What the indexers offer for the title, or one season or episode of it: what the
-        engine would take first, best first, then the rest with their rejections. Eviction,
-        wanting and downloads under way are left to ``grab``, as the contract has it."""
+        engine would take first, best first, then the rest with every rejection, and which
+        indexers have not been heard in full. Eviction, wanting and downloads under way are left
+        to ``grab``, as the contract has it. Only a list to choose from *by_hand* says of a pack
+        that it would bring nothing: whoever asks for another language wants the files it has."""
         if episode is not None and season is None:
             raise ValueError("an episode needs its season")
         conn, now, ctx = self._looking(key, season)
@@ -1390,31 +1607,51 @@ class SearchRunner:
         else:
             requests = season_queries(ctx, episodes)
         if not requests:
-            return ()
+            return conn, ctx, Offers()
         found = self._answered(requests)
         found, _ = self._look_further(
             conn, found, ctx, aired, [e for e in episodes if e.id in aired], asked=True
         )
         self._settle(found.rests)
-        hits = found.hits
+        hits, heard = found.hits, found.heard
         if again := self._beside_its_year(conn, hits, ctx, aired):
-            hits = [*hits, *self._answered([again]).hits]
+            second = self._answered([again])
+            hits, heard = [*hits, *second.hits], heard & second.heard
         self._keep(ctx.unit, hits, now)
         verdicts = [
             v
-            for v in self._judge(conn, hits, ctx, aired)
+            for v in self._judge(conn, hits, ctx, aired, every=True)
             if not any(r.reason in _NOT_THIS_TITLE for r in v.rejections)
             and (episode is None or episodes[0].id in v.candidate.episode_ids)
         ]
+        missing = {e.id for e in episodes if e.id in aired and e.id not in ctx.standings}
+        verdicts = [_filling(v, missing) for v in verdicts]
         by_key = {_key(v.candidate): v for v in verdicts}
         listed = [
             *rank((v.candidate for v in verdicts if v.accepted), ctx, now=now),
             *rank((v.candidate for v in verdicts if not v.accepted), ctx, now=now),
         ]
         numbers = {e.id: e for e in ctx.episodes}
-        return tuple(
-            self._release(key, c, by_key[_key(c)].rejections, numbers, now) for c in listed
+        # Once for all the copies: there may be hundreds.
+        live = load_context(conn, ctx.unit, now, holds_waiting=False)
+        releases = []
+        for c in listed:
+            verdict = by_key[_key(c)]
+            taken, _, free, nothing = _taking(verdict, ctx, live, season, episode)
+            said = (
+                (*verdict.rejections, _NOTHING_NEW) if nothing and by_hand else verdict.rejections
+            )
+            release = self._release(key, c, said, numbers, now)
+            releases.append(_with_takes(release, taken, ctx, free))
+        unheard = tuple(
+            Unheard(
+                slot.name,
+                "day_used" if slot.id in found.limited or self._used_up(slot) else "no_answer",
+            )
+            for slot in self._searching()
+            if slot.id not in heard
         )
+        return conn, ctx, Offers(tuple(releases), unheard)
 
     def _beside_its_year(
         self,
@@ -1519,7 +1756,8 @@ class SearchRunner:
             languages=c.languages,
             dolby_vision=c.dolby_vision,
             season_pack=c.season_pack,
-            rejections=tuple(Rejection(r.kind, r.text) for r in rejections),
+            rejections=tuple(Rejection(r.kind, r.text, r.reason, r.own_short) for r in rejections),
+            age_unknown=posted is None,
         )
 
     # --- Asking the indexers ------------------------------------------------
@@ -1636,7 +1874,9 @@ class SearchRunner:
                     and self._may_take(conn, v, ctx, aired, replacing)
                     and (parts or not self._deleted(conn, v.candidate, ctx))
                 ):
-                    found_for = doubtful if a_surer_may_come(v.candidate, ctx) else takes
+                    # One of a failing group is taken only for want of another's.
+                    ask_on = a_surer_may_come(v.candidate, ctx) or behind(v.candidate, ctx)
+                    found_for = doubtful if ask_on else takes
                     found_for.update(_slots(v.candidate, ctx))
             needed -= takes
             calls = more() if needed else []
@@ -1897,6 +2137,7 @@ class SearchRunner:
         *,
         any_size: bool = False,
         fills: bool = False,
+        every: bool = False,
     ) -> list[Verdict]:
         """A verdict on each release, once however many queries found it. One with no guid is
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
@@ -1920,7 +2161,10 @@ class SearchRunner:
                     judged = ctx
                     if fills and empty and candidate.season_pack and chosen(candidate, ctx):
                         judged = replace(ctx, standings={})
-                    verdict = self._verdict(conn, candidate, judged, aired, room(candidate), bad)
+                    free_left = room(candidate)
+                    verdict = self._verdict(
+                        conn, candidate, judged, aired, free_left, bad, every=every
+                    )
                     if judged is not ctx:
                         # Only now, as its size is that of the whole season.
                         filling = replace(candidate, episode_ids=empty)
@@ -1955,10 +2199,24 @@ class SearchRunner:
         aired: frozenset[int],
         free: int | None,
         bad: failures.BadUploads,
+        *,
+        every: bool = False,
     ) -> Verdict:
         blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
-        verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
-        if holds_unaired(ctx.unit, candidate, aired):
+        verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free, every=every)
+        if blocklisted:
+            why = failures.why_blocked(conn, ctx, candidate, bad)
+            theirs = replace(ctx, chosen=ctx.chosen | {_key(candidate)})
+            reason = Reason.BLOCKLISTED
+            if not failures.is_blocked(conn, theirs, candidate, bad):
+                reason = Reason.REPOST  # a guess, which a person's choice overrules
+            said = tuple(
+                replace(r, text=why, reason=reason) if r.reason is Reason.BLOCKLISTED else r
+                for r in verdict.rejections
+            )
+            verdict = replace(verdict, rejections=said)
+        told = any(r.reason is Reason.NOT_AIRED for r in verdict.rejections)
+        if not told and holds_unaired(ctx.unit, candidate, aired):
             verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
         return verdict
 
@@ -2216,7 +2474,7 @@ def _none_taken(
 ) -> str:
     """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
     one out of those still *tried*, ``UNSURE_NO_SPACE`` when it may be another title's, as any such,
-    ``UNNAMED_PACKS`` when there was nothing else."""
+    ``ALL_LEFT_OUT`` when only its group did, ``UNNAMED_PACKS`` when there was nothing else."""
     full = [
         v.candidate
         for v in tried
@@ -2229,6 +2487,8 @@ def _none_taken(
         v.rejections and {r.reason for r in v.rejections} == {Reason.NO_SPARE_ROOM} for v in tried
     ):
         return search_state.NO_SPACE
+    if any(v.rejections and {r.reason for r in v.rejections} == {Reason.DEAD_GROUP} for v in tried):
+        return search_state.ALL_LEFT_OUT
     only = _only_unnamed_packs(conn, ctx, verdicts)
     return search_state.UNNAMED_PACKS if only else "none_taken"
 
@@ -2310,6 +2570,14 @@ def _goes_ahead(c: Candidate, ctx: TitleContext, soon: Collection[int]) -> bool:
 
 def _slots(c: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+
+
+def _filling(verdict: Verdict, missing: set[int]) -> Verdict:
+    """A pack that brings an episode there is no file of is not refused for the files of others."""
+    if not verdict.candidate.season_pack or missing.isdisjoint(verdict.candidate.episode_ids):
+        return verdict
+    said = tuple(r for r in verdict.rejections if r.reason is not Reason.NOT_AN_UPGRADE)
+    return replace(verdict, rejections=said)
 
 
 def _replaces(c: Candidate, ctx: TitleContext, slots: frozenset[int]) -> bool:

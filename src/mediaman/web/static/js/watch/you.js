@@ -45,7 +45,7 @@
     'settings/integrations/tmdb', 'settings/integrations/omdb'];
   // Quality & Files' views below its own: the ids in them are the server's, or a draft's.
   var FILES_VIEW = /^settings\/files\/(library-[\w-]{1,64}|rules-\d+|new|paths)$/;
-  var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|nzbget|library-(movie|tv|anime))$/;
+  var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|order|nzbget|library-(movie|tv|anime))$/;
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
   var TITLES = { profile: 'Profile', history: 'Activity', settings: 'Settings' };
   var FAILED = 'That did not load. Try again.';

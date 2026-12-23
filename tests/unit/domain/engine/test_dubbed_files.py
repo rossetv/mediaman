@@ -7,11 +7,14 @@ import os
 
 import pytest
 
+from mediaman.domain.engine import state
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import Result, _tracking
 from mediaman.domain.engine.importing.select import find_grab
 from mediaman.domain.engine.library import dubbed, namesakes, store
 from tests.unit.domain.engine.test_mixed_shows import Home, _videos
-from tests.unit.domain.engine.test_shows_of_one_name import RIGHT
+from tests.unit.domain.engine.test_shows_of_one_name import ISO, RIGHT
 
 DANISH = "Harbour.Lights.S01E{:02d}.DANISH.1080p.WEB.H264-GRP"
 GERMAN = "Harbour.Lights.S01E{:02d}.GERMAN.1080p.WEB.H264-GRP"
@@ -181,3 +184,15 @@ def test_a_file_of_a_bare_dub_is_not_marked(show):
     show.tagged(1, "Harbour.Lights.S01E{:02d}.DUBBED.1080p.WEB.H264-GRP", '["en"]')
     show.show_is(original_language="ja", profile_overrides='{"preferred_language": "de"}')
     assert _marked(show) == []
+
+
+@pytest.mark.parametrize("outcome", ["none_taken", search_state.ALL_LEFT_OUT])
+def test_a_search_that_took_nothing_says_that_the_right_copy_is_not_offered(show, outcome):
+    job = search_state.enqueue(show.conn, Unit("tv", show.old, 1), "backlog", ISO)
+    show.conn.execute("UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (ISO, job))
+    show.conn.commit()
+    state.finish_search_job(show.conn, job, outcome, ISO)
+
+    rows = [{"episode": show.eps[0], "season": 1}]
+
+    assert namesakes._is_over(show.conn, show.old, rows, ISO, {})
