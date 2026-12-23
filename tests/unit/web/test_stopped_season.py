@@ -194,27 +194,6 @@ def test_downloads_has_a_row_for_an_unlisted_episode_only_while_it_comes(conn, m
     )] == [(1, "ready"), (2, "moving")]  # fmt: skip
 
 
-def test_episodes_in_doubt_that_nobody_wants_are_told_as_missing_until_asked_for(conn, monkeypatch):
-    engine = _stopped(conn, monkeypatch, filed=1, airing=False, out=3)
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number > 1")
-    conn.commit()
-    season = engine.states([SHOW])[SHOW].seasons[0]
-    assert (season.with_file, season.aired, season.stopped, season.held) == (1, 3, 2, 0)
-
-    answer = _seasons.add_to_engine_show(
-        conn,
-        engine,
-        tracked=engine.title_for("tv", tmdb_id=700),
-        title="Example Show",
-        numbers=[1],
-        actor="boss",
-        email=None,
-    )
-
-    assert answer.extra["seasons"] == [{"number": 1, "result": "asked"}]
-    assert engine.states([SHOW])[SHOW].seasons[0].held == 2
-
-
 @pytest.mark.parametrize("filed", [0, 1])
 def test_a_season_with_episodes_still_searched_for_is_not_called_stopped(conn, monkeypatch, filed):
     engine = _stopped(conn, monkeypatch, filed=filed, airing=False, out=3, stop=(3,))

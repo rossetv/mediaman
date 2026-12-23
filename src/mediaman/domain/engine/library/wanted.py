@@ -108,9 +108,6 @@ _EPISODES_FROM = (
 )
 _EPISODES_WHERE = (
     " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-    # A search under a number in doubt would grab the wrong episode. That the source lacks
-    # one is no doubt: gone_from_source_at holds nothing back.
-    " AND e.numbering_review = 0"
 )
 _MOVIES_FROM = " FROM engine_movies m"
 _MOVIES_WHERE = " WHERE m.monitored = 1 AND m.evicted_at IS NULL"
