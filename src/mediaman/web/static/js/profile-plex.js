@@ -529,11 +529,6 @@
 
     MM.dom.fold(byId('plex-more'), byId('plex-more-toggle'));
 
-    /* A key held down presses whatever button the focus has moved to. */
-    card.addEventListener('keydown', function (e) {
-      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
-    });
-
     byId('plex-moved-dismiss').addEventListener('click', function () {
       var button = this;
       if (isBusy(button)) return;

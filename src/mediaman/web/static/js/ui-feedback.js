@@ -423,7 +423,7 @@
       overlay.id = id;
       open.push(cancel);
       // The rest of a double tap on what asked lands on the dialog: it answers nothing.
-      window.MM.dom.placed(overlay);
+      window.MM.dom.placed(overlay, 'question');
       cancelBtn.addEventListener('click', cancel);
       confirmBtn.addEventListener('click', function () { cleanup(true); });
       overlay.addEventListener('click', function (e) { if (e.target === overlay) cancel(); });

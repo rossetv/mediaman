@@ -619,7 +619,7 @@
       leave(from, dir);
       to.classList.add('is-on');
       to.inert = false;
-      window.MM.dom.placed(to, true);
+      window.MM.dom.placed(to, 'mine');
     }
     root.classList.toggle('is-wide', to.hasAttribute('data-wide'));
     root.classList.toggle('is-wider', to.hasAttribute('data-wider'));

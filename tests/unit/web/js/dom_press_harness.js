@@ -25,11 +25,16 @@ function page() {
   };
   const press = (target, e) => { const was = heard; fire(doc, target, 'click', e); return heard > was; };
   return {
-    clock, dom, button,
+    doc, clock, dom, button,
     pass: (ms) => { clock.now += ms; },
     // A press that begins *after* ms from now and lets go 60 ms later. Whether it reached its button.
-    tap(target, after) { clock.now += after || 0; fire(doc, target, 'pointerdown'); clock.now += 60; return press(target, { detail: 1 }); },
-    key(target, repeat) { fire(doc, target, 'keydown', { repeat }); return press(target, { detail: 0 }); },
+    tap(target, after, detail = 1) { clock.now += after || 0; fire(doc, target, 'pointerdown'); clock.now += 60; return press(target, { detail }); },
+    // Enter on *target*: whether it reached it, by the click a browser makes of a key nobody stopped.
+    key(target, repeat, key = 'Enter') {
+      let stopped = false;
+      fire(doc, target, 'keydown', { key, repeat, preventDefault() { stopped = true; } });
+      return !stopped && press(target, { detail: 0 });
+    },
     letGo(target) { fire(doc, target, 'keyup'); },
     click: (target) => press(target, { detail: 1 }),
   };
@@ -85,7 +90,7 @@ const scenarios = {
     for (let i = 0; i < 5; i += 1) { p.pass(100); p.dom.moving()(); }
     return p.tap(b);
   },
-  /* Enter opens it, held down or let go; then a tap after a key, and a held key on what has been there all along. */
+  /* Enter opens it, held down or let go; then a tap after a key, a held key on a row that never moved, and on a stepper. */
   keys() {
     const p = page();
     const b = p.button(0);
@@ -93,8 +98,17 @@ const scenarios = {
     p.dom.placed(b);
     const held = [p.key(b, true), (p.pass(5000), p.key(b, true))];
     p.letGo(b);
-    const other = p.button(70);
-    const stepper = [p.key(other, false), p.key(other, true)];
+    const row = p.button(70);
+    const above = p.button(140);
+    const rows = [p.key(row, false), p.key(row, true), p.key(above, true), (p.letGo(row), p.key(above, false))];
+    p.letGo(above);
+    const step = p.button(210);
+    step.setAttribute('data-repeats', '');
+    const stepper = [p.key(step, false), p.key(step, true), p.key(step, true), p.key(above, true)];
+    p.letGo(step);
+    const field = p.doc.body.appendChild(p.doc.createElement('textarea'));
+    field.addEventListener('click', () => {});
+    const typed = (() => { const seen = []; field.addEventListener('keydown', () => seen.push(1)); p.key(field, false); p.key(field, true); p.key(field, true, ' '); return seen.length; })();
     const q = page();
     const c = q.button(0);
     q.tap(c);
@@ -102,7 +116,34 @@ const scenarios = {
     c.top = 70;
     q.key(c, false);
     still();
-    return { opened, held, afresh: p.key(b, false), stepper, tapAfterKey: q.tap(c, 310) };
+    return { opened, held, afresh: p.key(b, false), rows, stepper, typed, tapAfterKey: q.tap(c, 310) };
+  },
+  /* A question asked by a click: the second click of a double click, *gap* ms after the first, and one of its own. */
+  question() {
+    const second = (gap, detail) => { const p = page(); const b = p.button(0); p.tap(b); p.dom.placed(b.parentNode, 'question'); return p.tap(b, gap - 60, detail); };
+    return { doubled: [407, 461, 600].map((gap) => second(gap, 2)), own: second(461, 1) };
+  },
+  /* Taps every 350 ms on what the first of them opened. */
+  steady() {
+    const p = page();
+    const b = p.button(0);
+    p.tap(b);
+    p.dom.placed(b);
+    return [1, 2, 3, 4].map(() => p.tap(b, 290));
+  },
+  /* A row unfolded, which slides those below for 340 ms: a button of one pressed, and a row that only unfolds. */
+  unfolded() {
+    const go = (how, opener, gap) => {
+      const p = page();
+      const [row, below] = [p.button(0), p.button(70)];
+      if (opener) below.setAttribute('aria-expanded', 'false');
+      p.tap(row);
+      const still = p.dom.moving(how);
+      below.top = 170;
+      if (gap > 400) { p.pass(340); still(); }
+      return p.tap(below, gap > 400 ? gap - 400 : gap - 60);
+    };
+    return { mine: [250, 450, 600].map((gap) => go('mine', false, gap)), answer: go(undefined, false, 600), opener: go(undefined, true, 450) };
   },
   /* A screen reader's click, with no pointer event of its own, long after the last press. */
   reader() {

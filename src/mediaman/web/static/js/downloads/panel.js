@@ -150,7 +150,8 @@
     });
   }
 
-  function draw(quiet) {
+  /* *how*: 'mine' where the press only unfolds something (MM.dom.moving). */
+  function draw(quiet, how) {
     if (!isOpen()) return;
     var outage = cut || (data ? data.outage : '');
     var items = D.visible(data ? data.items : []);
@@ -160,7 +161,7 @@
     var rate = admin && down && data.rate > 0 ? window.MM.dom.rate(data.rate) : '';
     if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
     var was = list.stands();
-    var still = window.MM.dom.moving();
+    var still = window.MM.dom.moving(how);
     list.draw({
       items: items, admin: admin, outage: outage, stops: data ? data.stops : [], setup: data ? data.setup : '', asOf: readAt,
       loading: !data && !cut, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, answered: state.answered, all: all
@@ -233,8 +234,8 @@
     return !!r && r.bottom > b.top && r.top < b.bottom;
   }
 
-  function toView(row) {
-    var still = window.MM.dom.moving();
+  function toView(row, how) {
+    var still = window.MM.dom.moving(how);
     row.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
     if (calm()) still();
     else window.setTimeout(still, MOVED_MS);
@@ -243,11 +244,11 @@
   function fold(row, key) {
     state.open = state.open === key ? null : key;
     delete state.plans[key];
-    draw();
+    draw(false, 'mine');
     if (state.open !== key) return;
     // Once it has unfolded.
     window.setTimeout(function () {
-      if (row.isConnected) toView(row);
+      if (row.isConnected) toView(row, 'mine');
     }, 240);
   }
 
@@ -268,7 +269,7 @@
       var group = button.getAttribute('data-g');
       all[group] = !all[group];
       if (!all[group]) state.pressed = null;
-      draw();
+      draw(false, 'mine');
       if (group === 'back' && all.back) parts.body.scrollTo({ top: parts.body.scrollHeight, behavior: calm() ? 'auto' : 'smooth' });
     } else if (act === 'search') search();
     else if (act === 'reach') reach();

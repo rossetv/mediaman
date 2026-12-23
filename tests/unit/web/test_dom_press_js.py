@@ -47,11 +47,31 @@ def test_a_list_drawn_again_with_nothing_moved_starts_no_new_wait():
     assert _out()["polled"] is True
 
 
-def test_a_key_pressed_afresh_acts_at_once_and_one_held_down_not_on_what_it_brought():
+def test_one_press_of_a_key_acts_once_wherever_the_focus_goes_until_it_is_let_go():
     out = _out()["keys"]
     assert (out["opened"], out["held"], out["afresh"]) == (True, [False, False], True)
-    assert out["stepper"] == [True, True]
+    assert out["rows"] == [True, False, False, True]
     assert out["tapAfterKey"] is True
+
+
+def test_a_stepper_and_typing_go_on_while_the_key_is_down_and_nothing_else_does():
+    out = _out()["keys"]
+    assert out["stepper"] == [True, True, True, False]
+    assert out["typed"] == 3
+
+
+def test_a_question_takes_no_click_of_the_double_click_that_asked_it_however_slow():
+    assert _out()["question"] == {"doubled": [False, False, False], "own": True}
+
+
+def test_quick_steady_taps_wait_once_and_not_for_ever():
+    assert _out()["steady"] == [False, True, True, True]
+
+
+def test_what_only_unfolds_makes_nobody_wait_but_a_double_tap():
+    out = _out()["unfolded"]
+    assert out["mine"] == [False, True, True]
+    assert (out["answer"], out["opener"]) == (False, True)
 
 
 def test_a_click_with_no_press_of_its_own_is_not_dead_for_good():

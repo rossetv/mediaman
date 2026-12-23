@@ -243,14 +243,6 @@ const scenarios = {
     await tick();
     return state();
   },
-  async heldKey() {
-    await load(NONE);
-    return [['Enter', true], [' ', true], ['Enter', false], ['Tab', true]].map(([key, repeat]) => {
-      let stopped = false;
-      card.listeners.keydown.forEach((f) => f({ key, repeat, preventDefault() { stopped = true; } }));
-      return stopped;
-    });
-  },
   async moved() {
     await load({ ...NONE, moved_at: '2026-03-01T12:00:00+00:00' });
     const first = { shown: shown(), note: !at('plex-moved').hidden, when: at('plex-moved-when').textContent };

@@ -414,7 +414,7 @@
     unveil();
     MM.inertPage.hold(root, cardHolders);
     isOpen = true;
-    MM.dom.placed(root, true);
+    MM.dom.placed(root, 'mine');
     growFrom(origin);
     root.classList.add('is-entering');
     if (box) grow(box);
@@ -568,7 +568,7 @@
     var c = cur;
     drawn = null;
     isOpen = true;
-    MM.dom.placed(root, true);
+    MM.dom.placed(root, 'mine');
     notePickOpened(c);
     address.push('title', titleUrl(c.ref));
     keepPick();
@@ -654,7 +654,7 @@
     dropPicture();
     var wasOpen = isOpen;
     isOpen = true;
-    MM.dom.placed(root, true);
+    MM.dom.placed(root, 'mine');
     afterClose = false;
     if (leaving) leaving(); // it turns round from where it is
     closeDialogs();
@@ -763,7 +763,7 @@
     isOpen = false;
     letPageOn();
     // What is under Close comes under the finger.
-    MM.dom.placed(document.body, true);
+    MM.dom.placed(document.body, 'mine');
     stopNow();
     closeTrailer(false);
     MM.inertPage.release(root);

@@ -16,10 +16,10 @@
     </div>
     <div class="aio-ctl">
       <div class="aio-step">
-        <button type="button" class="aio-step-b" data-aio-by="-1" tabindex="-1" aria-label="Less: {{ label | lower }}" aria-controls="{{ key }}"{% if n <= low %} disabled{% endif %}><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8h9"/></svg></button>
+        <button type="button" class="aio-step-b" data-aio-by="-1" data-repeats tabindex="-1" aria-label="Less: {{ label | lower }}" aria-controls="{{ key }}"{% if n <= low %} disabled{% endif %}><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8h9"/></svg></button>
         <input class="aio-step-v" type="number" id="{{ key }}" value="{{ n }}" min="{{ low }}" max="{{ high }}" step="1" inputmode="numeric"
                data-default="{{ default }}" aria-label="{{ label }}" aria-describedby="{{ key }}-unit {{ key }}-sub">
-        <button type="button" class="aio-step-b" data-aio-by="1" tabindex="-1" aria-label="More: {{ label | lower }}" aria-controls="{{ key }}"{% if n >= high %} disabled{% endif %}><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8h9M8 3.5v9"/></svg></button>
+        <button type="button" class="aio-step-b" data-aio-by="1" data-repeats tabindex="-1" aria-label="More: {{ label | lower }}" aria-controls="{{ key }}"{% if n >= high %} disabled{% endif %}><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8h9M8 3.5v9"/></svg></button>
       </div>
       <span class="aio-unit" id="{{ key }}-unit" data-one="{{ one }}" data-many="{{ many }}" data-off="{{ off }}">{{ off if (off and n == 0) else (one if n == 1 else many) }}</span>
     </div>

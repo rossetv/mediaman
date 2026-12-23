@@ -129,6 +129,7 @@ def test_a_menu_closed_on_the_page_leaves_no_step_behind(
     if way == "escape":
         page.keyboard.press("Escape")
     elif way == "outside":
+        page.wait_for_timeout(450)  # a person's next press
         page.mouse.click(10, 10)
     else:
         page.locator('#title-sheet [data-k="lang"]').click()

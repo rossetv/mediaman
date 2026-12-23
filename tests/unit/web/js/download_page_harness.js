@@ -458,7 +458,7 @@ const SCENARIOS = {
   },
   // Each way to close the trailer, twice before the browser has gone back once.
   async twice() {
-    const key = (p, e) => p.doc.listeners.keydown.forEach((fn) => fn(e));
+    const key = (p, e) => p.doc.listeners.keydown.forEach((fn) => fn(Object.assign(e, { stopPropagation() {} })));
     const ends = (p, event, info) => p.hear('message', { source: p.one('iframe').contentWindow,
       origin: 'https://www.youtube-nocookie.com', data: JSON.stringify({ event, info }) });
     const WAYS = {

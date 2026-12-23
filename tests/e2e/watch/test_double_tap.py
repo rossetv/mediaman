@@ -236,3 +236,109 @@ def test_try_another_copy_is_not_pressed_on_the_title_that_took_the_place_of_the
             page.touchscreen.tap(*where)
     finally:
         capture.close(page)
+
+
+def test_enter_held_on_sign_out_signs_out_one_device(browser: Any, watch_state: WatchApp) -> None:
+    page = _phone(browser, watch_state)
+    signed_out: list[str] = []
+
+    def answer(route: Any) -> None:
+        signed_out.append(route.request.url.rsplit("/", 1)[1])
+        route.fulfill(json={"ok": True})
+
+    try:
+        _devices(page, watch_state, answer)
+        page.locator("#account-sessions button").last.focus()
+        page.keyboard.down("Enter")
+        _left(page, 2)
+        # The focus is on the row above, which never moved, and the key still repeats.
+        page.wait_for_function("() => document.activeElement.closest('#account-sessions button')")
+        for _ in range(12):
+            page.keyboard.down("Enter")
+            page.wait_for_timeout(40)
+        assert signed_out == ["device-3"]
+
+        page.keyboard.up("Enter")
+        page.keyboard.press("Enter")
+        _left(page, 1)
+        assert signed_out == ["device-3", "device-2"]
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("gap", [407, 461])
+def test_a_slow_double_click_does_not_answer_the_question_it_asked(
+    browser: Any, watch_state: WatchApp, gap: int
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy")
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        page.evaluate(
+            """() => {
+              const ask = document.createElement('button');
+              ask.id = 'ask';
+              ask.textContent = 'Delete';
+              ask.style.cssText = 'position: fixed; top: 200px; left: 200px; z-index: 9';
+              ask.onclick = () => UIFeedback.confirm({ title: 'Delete it?' }).then((yes) => { window.said = yes; });
+              document.body.append(ask);
+            }"""
+        )
+        _hold_clock(page)
+        page.mouse.move(*_middle(page.locator("#ask")))
+        page.mouse.down()
+        page.mouse.up()
+        yes = page.locator(".ui-confirm-actions button").last
+        page.mouse.move(*_middle(yes))
+        page.clock.run_for(gap)
+        page.mouse.down(click_count=2)
+        page.mouse.up(click_count=2)
+        page.clock.run_for(100)
+        assert page.evaluate("() => window.said") is None
+
+        page.mouse.down()
+        page.mouse.up()
+        page.wait_for_function("() => window.said === true")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("gap", [450, 600])
+def test_a_row_of_downloads_opens_soon_after_another_was_unfolded(
+    browser: Any, watch_state: WatchApp, gap: int
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy")
+    )
+    page = context.new_page()
+    items = [
+        {
+            "key": f"movie-{n}", "group": "way", "state": "searching", "kind": "film",
+            "title": f"Film {n}", "href": "/", "poster_url": "", "percent": None, "minutes": None,
+            "season": None, "episode": None, "ready": 0, "of": 0, "play": None, "mine": False,
+            "can": ["stop"], "stuck": None, "why": None, "who": [],
+        }
+        for n in range(3)
+    ]  # fmt: skip
+    try:
+        page.route(
+            "**/api/downloads",
+            lambda route: route.fulfill(
+                json={"admin": True, "outage": "", "stops": [], "rate": 0, "items": items}
+            ),
+        )
+        page.goto(f"{watch_state.url}/?dl=1")
+        rows = page.locator(".dlp-row__main")
+        rows.nth(2).wait_for()
+        capture.settle(page)
+        _hold_clock(page)
+        page.mouse.click(*_middle(rows.first))
+        page.clock.run_for(gap)
+        page.wait_for_function("() => document.querySelector('.dlp-row.is-open')")
+        page.mouse.click(*_middle(rows.nth(1)))
+        assert rows.nth(1).get_attribute("aria-expanded") == "true"
+    finally:
+        capture.close(page)

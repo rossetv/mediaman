@@ -58,7 +58,7 @@
     button.addEventListener('keydown', function (e) {
       if (button.hasAttribute('href') || (e.key !== 'Enter' && e.key !== ' ')) return;
       e.preventDefault();
-      if (!e.repeat) press();
+      press();
     });
     more.addEventListener('click', function () { window.MM.title.more.open(film, more); });
 

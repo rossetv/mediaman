@@ -83,21 +83,29 @@
  *     For a dialog that stops the page scrolling: keeps the room of the page's
  *     scrollbar. Returns the function that lets go.
  *
- *   MM.dom.placed(el, asked)
- *     el was drawn just now, maybe under a finger that is still tapping. *asked*:
- *     the press itself brought it, as the next view of a pane or the page under
- *     what closed, and not an answer that came when it came: so it only takes no
- *     second tap of a double tap.
+ *   MM.dom.placed(el, how)
+ *     el was drawn just now, maybe under a finger that is still tapping. *how*
+ *     is 'mine' where the press itself brought it, as the page under what it
+ *     closed, and not an answer that came when it came; and 'question' where a
+ *     yes in it does harm.
  *
- *   MM.dom.moving()
+ *   MM.dom.moving(how)
  *     The page's buttons begin to slide, or a list is drawn again, as when a
  *     row goes from it. Returns the function to call once they are still.
+ *     *how* as above.
  *
  * What is told to these two takes no press that was not meant for it, anywhere
  * on the page and with no more to do: neither within a moment of being drawn,
- * or of coming to a stop, nor by the second tap of a double tap that began
- * before it came, nor by a key held down since. Only the buttons that did move
- * wait, not those beside them. A key pressed afresh acts at once.
+ * or of coming to a stop, unless it is 'mine', nor by the second tap of a
+ * double tap that began before it came. The wait is over for good after that,
+ * however quick the taps go on. A question takes no click of a double click that
+ * began before it, however slow. Only the buttons that did move wait, not those
+ * beside them, and none that only opens what is folded.
+ *
+ * One press of Enter or Space acts once: held down, it does nothing more until
+ * it is let go, wherever the focus has gone. What repeats on purpose is typing,
+ * scrolling with Space, and a button marked data-repeats: a stepper, or a skip
+ * in a player.
  *
  * No external dependencies. Safe to load in any order relative to other
  * core modules — no cross-module calls.
@@ -119,21 +127,28 @@
   // A click this long after the last press seen had none of its own, as some screen readers send it.
   var PRESS_MS = 1000;
   var PRESSED = 'button, a, [role="switch"]';
-  var drawnAt = new WeakMap(); // each: { at, asked }
-  var movedAt = new WeakMap();
-  var sliding = []; // where all stood as each slide under way began
-  var NEVER = { at: -Infinity, run: -Infinity };
-  // The last press: when it began, and the first of the quick presses it is one of; the one before it; a key or not.
-  var press = { at: -Infinity, run: -Infinity, before: NEVER, key: false, held: false };
+  // What Space presses where it would scroll elsewhere.
+  var CONTROLS = 'input, select, ' + ['button', 'switch', 'checkbox', 'radio', 'option', 'menuitem', 'menuitemradio', 'tab', 'link']
+    .map(function (role) { return '[role="' + role + '"]'; }).join(', ');
+  var drawnAt = new WeakMap(); // each: { at, how }
+  var movedAt = new WeakMap(); // the same
+  var sliding = []; // where all stood as each slide under way began, and its how
+  var NEVER = { at: -Infinity };
+  // The last press: when it began, the one before it, a key or not, what the key went down on, and whether it is held on.
+  var press = { at: -Infinity, before: NEVER, key: false, on: null, held: false };
+  var clicksFrom = -Infinity; // when the first click of a double click began
 
   document.addEventListener('pointerdown', function () {
-    var now = global.performance.now();
-    var before = press.key ? NEVER : { at: press.at, run: press.run };
-    press = { at: now, run: now - before.at < DOUBLE_TAP_MS ? before.run : now, before: before, key: false, held: false };
+    press = { at: global.performance.now(), before: press.key ? NEVER : { at: press.at }, key: false, on: null, held: false };
   }, true);
   document.addEventListener('keydown', function (e) {
-    if (e.repeat) press.held = true;
-    else press = { at: global.performance.now(), run: -Infinity, before: NEVER, key: true, held: false };
+    if (!e.repeat) {
+      press = { at: global.performance.now(), before: NEVER, key: true, on: e.target, held: false };
+    } else if ((e.key === 'Enter' || e.key === ' ') && !repeats(e)) {
+      press.held = true;
+      e.preventDefault();
+      e.stopPropagation();
+    }
   }, true);
   document.addEventListener('keyup', function () { press.held = false; }, true);
   document.addEventListener('click', function (e) {
@@ -141,6 +156,15 @@
     e.preventDefault();
     e.stopPropagation();
   }, true);
+
+  /* Whether Enter or Space held down is meant to go on: only on what it went down on. */
+  function repeats(e) {
+    var on = e.target;
+    if (on !== press.on || !on.closest) return false;
+    if (on.closest('[data-repeats]') || on.isContentEditable || on.tagName === 'TEXTAREA') return true;
+    if (e.key !== ' ' || on.closest('button, a, summary')) return false;
+    return !on.matches(CONTROLS) || (on.tagName === 'INPUT' && !/^(button|checkbox|radio|submit|reset|file|color|range)$/.test(on.type));
+  }
 
   function nameOf(button) { return button.getAttribute('aria-label') || button.textContent; }
 
@@ -166,21 +190,30 @@
 
   /* Whether the click *e* is not meant for what it landed on. */
   function tooSoon(e) {
-    var button = e.target.closest ? e.target.closest(PRESSED) : null;
-    var came = (button && movedAt.get(button)) || -Infinity;
-    var unread = came; // the last to come by itself
-    for (var node = e.target; node; node = node.parentNode) {
-      var its = drawnAt.get(node);
-      if (its) came = Math.max(came, its.at);
-      if (its && !its.asked) unread = Math.max(unread, its.at);
-    }
-    if (!e.detail) return press.held && came >= press.at;
-    if (button && sliding.some(function (was) { return moved(button, was); })) return true;
+    if (!e.detail) return press.held;
     var now = global.performance.now();
     var own = !press.key && now - press.at <= PRESS_MS;
     var began = own ? press.at : now;
     var before = own ? press.before : press.key ? NEVER : press;
-    return began < unread + UNREAD_MS || (began - before.at < DOUBLE_TAP_MS && came >= before.run);
+    if (e.detail === 1) clicksFrom = began;
+    var came = -Infinity;
+    var unread = -Infinity;
+    function brought(at, how) {
+      came = Math.max(came, at);
+      if (how !== 'mine') unread = Math.max(unread, at);
+    }
+    for (var node = e.target; node; node = node.parentNode) {
+      var its = drawnAt.get(node);
+      if (its) brought(its.at, its.how);
+      if (its && its.how === 'question' && e.detail > 1 && its.at >= clicksFrom) return true;
+    }
+    var button = e.target.closest ? e.target.closest(PRESSED) : null;
+    // What only opens what is folded does no harm.
+    if (button && button.getAttribute('aria-expanded') === null) {
+      if (movedAt.has(button)) brought(movedAt.get(button).at, movedAt.get(button).how);
+      sliding.forEach(function (was) { if (moved(button, was)) brought(now, was.how); });
+    }
+    return began < unread + UNREAD_MS || (began - before.at < DOUBLE_TAP_MS && came >= before.at);
   }
 
   function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
@@ -416,17 +449,18 @@
       return null;
     },
 
-    placed: function (el, asked) {
-      drawnAt.set(el, { at: global.performance.now(), asked: !!asked });
+    placed: function (el, how) {
+      drawnAt.set(el, { at: global.performance.now(), how: how });
     },
 
-    moving: function () {
+    moving: function (how) {
       var was = places();
+      was.how = how;
       sliding.push(was);
       return function () {
         sliding.splice(sliding.indexOf(was), 1);
         global.MM.dom.qa(PRESSED).forEach(function (b) {
-          if (moved(b, was)) movedAt.set(b, global.performance.now());
+          if (moved(b, was)) movedAt.set(b, { at: global.performance.now(), how: how });
         });
       };
     },
