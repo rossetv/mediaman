@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 
 import pytest
@@ -495,3 +496,41 @@ def test_the_files_of_mediamans_own_are_not_something_a_folder_holds(library):
     (library / presence.MARKER).touch()
 
     assert not presence.look(str(library)).holds
+
+
+def _chosen_while_shut(conn, library):
+    """A library whose recorded file is gone, chosen while it took no writing, then mended."""
+    _film(conn, library)
+    (library / "Show").rmdir()
+    library.chmod(0o555)
+    try:
+        if os.access(library, os.W_OK):
+            pytest.skip("root may write anywhere")
+        presence.choose(conn, mark_root, [str(library)])
+    finally:
+        library.chmod(0o755)
+
+
+def test_a_mended_folder_whose_recorded_files_are_gone_is_away_and_not_unwritable(conn, library):
+    _chosen_while_shut(conn, library)
+    presence.note_seen(conn, mark_root)
+
+    assert presence.unwritable(conn) == []
+    assert presence.away(conn) == [str(library)]
+    assert presence.why_away(conn, str(library)) == presence.AWAY.format(folder=library)
+    assert not (library / presence.MARKER).exists()
+
+
+def test_a_disk_back_with_its_files_is_not_unwritable_before_the_next_look(conn, library):
+    _chosen_while_shut(conn, library)
+    (library / "Show").mkdir()
+
+    assert presence.unwritable(conn) == presence.away(conn) == []
+
+
+def test_choosing_a_mended_folder_again_once_is_enough(conn, library):
+    _chosen_while_shut(conn, library)
+
+    presence.choose(conn, mark_root, [str(library)], [str(library)])
+
+    assert presence.away(conn) == presence.unwritable(conn) == []

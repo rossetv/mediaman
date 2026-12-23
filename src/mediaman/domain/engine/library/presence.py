@@ -172,6 +172,16 @@ def may_try_again(conn: sqlite3.Connection, folder: str) -> bool:
     return is_unmarked(conn, folder) and not _has_files(conn, folder)
 
 
+def _still_unmarked(conn: sqlite3.Connection, folder: str, seen: Look | None) -> bool:
+    """Whether a folder that could not be marked is still to be called one that takes no writing.
+    One with files, there or recorded, is not once it can be written: it is there or away."""
+    if not is_unmarked(conn, folder):
+        return False
+    if seen is None or not seen.writable:
+        return True
+    return not (seen.holds or _has_files(conn, folder))
+
+
 def unwritable(conn: sqlite3.Connection) -> list[str]:
     """The library folders that mediaman cannot write to now, or could not when they were
     chosen; not one that is away."""
@@ -179,7 +189,7 @@ def unwritable(conn: sqlite3.Connection) -> list[str]:
     return [
         f
         for f, found in looks.items()
-        if is_unmarked(conn, f)
+        if _still_unmarked(conn, f, found)
         or (found and not found.writable and (found.closed or not is_away(conn, f, found)))
     ]
 
@@ -245,7 +255,10 @@ def waking(folder: str) -> bool:
 def why_away(conn: sqlite3.Connection, folder: str) -> str:
     """What to tell a person of a library folder that is away."""
     found = _looks.read(folder, _look)
-    words = CLOSED if found and found.closed else UNMARKED if is_unmarked(conn, folder) else AWAY
+    if found and found.closed:
+        words = CLOSED
+    else:
+        words = UNMARKED if _still_unmarked(conn, folder, found) else AWAY
     return words.format(folder=folder)
 
 
@@ -287,7 +300,11 @@ def choose(
             _looks.forget(folder)
             if done is None:
                 continue
-            taken = _CHOSEN if _noted(conn, folder)[0] in _NEW else _CHOSEN_AGAIN
+            # One that took no writing, named once more, was chosen before.
+            first = _noted(conn, folder)[0] in _NEW and not (
+                folder in again and is_unmarked(conn, folder)
+            )
+            taken = _CHOSEN if first else _CHOSEN_AGAIN
             _note(conn, folder, f"{taken}:{done[1]}" if done[0] else _NOT_MARKED)
 
 

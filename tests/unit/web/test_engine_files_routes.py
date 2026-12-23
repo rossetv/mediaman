@@ -645,3 +645,31 @@ def test_the_page_draws_each_folders_note_from_what_the_server_sends(
     assert "can’t write to this folder" in notes["1"]
     assert "isn’t connected" in notes["2"]
     assert notes["3"] == "", json.loads(sent)["roots"]
+
+
+def test_a_mended_folder_with_files_gone_is_told_as_away_and_one_choice_takes_it(
+    api, conn, tmp_path
+):
+    films, saved = _empty_library(api, tmp_path)
+    root = saved["roots"][0]["id"]
+    movie = store.add_movie(conn, tmdb_id=7, title="Film", now=NOW, root_folder_id=root, path="F")
+    store.add_movie_file(conn, movie, "film.mkv", NOW, size_bytes=1)
+    conn.commit()
+    (films / presence.MARKER).unlink()
+    again = {"libraries": [{"plex_library_id": "1", "root_folder_id": root}]}
+    films.chmod(0o555)
+    try:
+        if run.os.access(films, run.os.W_OK):
+            pytest.skip("root may write anywhere")
+        assert api.post(URL, json=again).json()["roots"][0]["unmarked"]
+    finally:
+        films.chmod(0o755)
+
+    [read] = api.get(URL).json()["roots"]
+    pressed = api.post(f"/api/engine/roots/{root}/connected")
+
+    assert (read["unmarked"], read["away"]) == (False, True)
+    assert pressed.json()["message"] == presence.AWAY.format(folder=films)
+    assert not (films / presence.MARKER).exists()
+    [chosen] = api.post(URL, json=again).json()["roots"]
+    assert (chosen["unmarked"], chosen["away"]) == (False, False)
