@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from mediaman.domain.engine.api import DELETED_BY_HAND, STOPPED
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import presence, wanted
@@ -616,14 +617,29 @@ def backlog_waits(conn: sqlite3.Connection, indexer_id: int) -> bool:
 def failed_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
     """The episodes (or the film) of the unit's title whose last download failed, by a fault of
     its own."""
+    return _last_ended(conn, unit, "g.state = 'failed' AND NOT g.our_fault")
+
+
+def stopped_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
+    """The episodes (or the film) of the unit's title whose last download a person stopped: here,
+    or by deleting it in the download client."""
+    by_them = (STOPPED, DELETED_BY_HAND, "cancelled by request")
+    marks = ", ".join("?" for _ in by_them)
+    return _last_ended(conn, unit, f"g.state = 'cancelled' AND g.last_error IN ({marks})", by_them)
+
+
+def _last_ended(
+    conn: sqlite3.Connection, unit: Unit, so: str, params: tuple[str, ...] = ()
+) -> frozenset[int]:
+    """The episodes (or the film) of the unit's title whose latest download ended *so*, a
+    condition on ``engine_grabs g`` with *params*."""
     return frozenset(
         row[0]
         for row in conn.execute(
             "SELECT COALESCE(i.episode_id, i.movie_id) AS slot FROM engine_grab_items i"
             " JOIN engine_grabs g ON g.id = i.grab_id WHERE g.kind = ? AND g.title_id = ?"
-            " GROUP BY slot"
-            " HAVING MAX(g.id) = MAX(CASE WHEN g.state = 'failed' AND NOT g.our_fault THEN g.id END)",
-            (unit.kind, unit.title_id),
+            f" GROUP BY slot HAVING MAX(g.id) = MAX(CASE WHEN {so} THEN g.id END)",  # nosec B608
+            (unit.kind, unit.title_id, *params),
         )
     )
 

@@ -8,8 +8,9 @@ from datetime import timedelta
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import EpisodeRef, GrabRefused
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
@@ -17,6 +18,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import actions
 from mediaman.domain.engine.live import engine as live_engine
 from mediaman.domain.engine.search import few, runner
 from mediaman.domain.engine.search.context import load_context
@@ -481,3 +483,116 @@ def test_a_stopped_show_has_nothing_more_fetched(home):
 
     _all_arrive(home)
     assert len(home.client.sent) == 4
+
+
+# --- What a person stopped ---------------------------------------------------
+
+
+def _latest_grab(home, name: str):
+    return home.conn.execute(
+        "SELECT id, tracking_id FROM engine_grabs WHERE release_title = ? ORDER BY id DESC", (name,)
+    ).fetchone()
+
+
+def _deleted_in_the_client(home, name: str) -> None:
+    home.now += timedelta(minutes=1)
+    assert failures.job_deleted(home.conn, _latest_grab(home, name)["id"], now=home.now.isoformat())
+
+
+def _cancelled(home, name: str) -> None:
+    home.now += timedelta(minutes=1)
+    ref = _latest_grab(home, name)["tracking_id"]
+    actions.cancel(home.conn, "on", ref, now=home.now, client=None, mapper=PathMapper(()))
+
+
+def _restart(home) -> None:
+    home.close()
+    home._parts = None
+    _hold(home)
+
+
+@pytest.mark.parametrize("stop", [_deleted_in_the_client, _cancelled])
+@pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted"])
+@pytest.mark.parametrize("pressed", [True, False], ids=["pressed", "by itself"])
+def test_a_stopped_download_is_not_sent_again_from_the_line(home, stop, restarted, pressed):
+    home.indexer(*_season(1, 8), *_season(1, 8, "BRAVO", gb=1.4))
+    show = home.show(episodes=_episodes((1, 8)))
+    if pressed:
+        home.press(Unit("tv", show, 1))
+    else:
+        home.search_due()
+    first = home.client.sent[0]
+
+    stop(home, first)
+    if restarted:
+        _restart(home)
+    home.run_waiting()
+
+    # Its place goes to the next one waiting; neither it nor another copy of it comes back.
+    assert _places(home.client.sent[4:]) == ["S01E05"]
+    _all_arrive(home)
+    assert _places(home.client.sent[4:]) == ["S01E05", "S01E06", "S01E07", "S01E08"]
+    # The next planned search looks for it again, as it did before there was a line.
+    home.now += timedelta(days=2)
+    home.search_due()
+    assert _places(home.client.sent[8:]) == ["S01E01"]
+
+
+def test_a_new_press_takes_a_stopped_episode_at_once_though_the_title_is_full(home):
+    home.indexer(*_season(1, 8))
+    show = home.show(episodes=_episodes((1, 8)))
+    unit = Unit("tv", show, 1)
+    home.press(unit)
+    _deleted_in_the_client(home, home.client.sent[0])
+    home.run_waiting()
+    assert len(_under_way(home)) == 4
+    _hold(home)
+
+    home.now += timedelta(minutes=1)
+    home.parts[0].run_job(home.parts[0].press(unit))
+
+    assert _places(home.client.sent[5:]) == ["S01E01"]
+
+
+def test_a_stopped_season_pack_is_not_sent_again_from_the_line(home):
+    packs = [
+        post(f"Example.Show.S{s:02d}.1080p.WEB-DL.x264-ALPHA", gb=3, hours=300) for s in (1, 2)
+    ]
+    home.indexer(*packs, *_season(3, 5))
+    show = home.show(episodes=_episodes((1, 2), (2, 2), (3, 5)))
+    for season in (1, 2, 3):
+        home.press(Unit("tv", show, season))
+        home.now += timedelta(seconds=1)
+    assert len(_under_way(home)) == 4
+    home.press(Unit("tv", show, 1))  # pressed again while it comes: a search of it waits
+    home.now += timedelta(seconds=1)
+
+    _deleted_in_the_client(home, packs[0].name)
+    _restart(home)
+    home.run_waiting()
+    _all_arrive(home)
+
+    assert home.client.sent.count(packs[0].name) == 1
+
+
+def test_a_stopped_download_leaves_its_place_free_where_nothing_else_is_missing(home):
+    home.indexer(*_season(1, 4))
+    show = home.show(episodes=_episodes((1, 4)))
+    home.press(Unit("tv", show, 1))
+    home.press(Unit("tv", show, 1))  # a search of it waits, with nothing else to take
+
+    _deleted_in_the_client(home, home.client.sent[0])
+    home.run_waiting()
+
+    assert len(home.client.sent) == 4
+
+
+def test_a_failure_after_a_stop_does_not_bring_the_stopped_one_back(home):
+    home.indexer(*_season(1, 8), *_season(1, 8, "BRAVO", gb=1.4))
+    home.show(episodes=_episodes((1, 8)))
+    home.search_due()
+    _cancelled(home, home.client.sent[0])
+
+    home.fail()  # its own next copy follows, and the freed place is not the stopped one's
+
+    assert "S01E01" not in _places(home.client.sent[4:])

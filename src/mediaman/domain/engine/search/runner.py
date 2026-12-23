@@ -350,6 +350,8 @@ class SearchRunner:
             self._count_anew(unit)
         self._pressed.add(unit)
         conn = self._connect()
+        if anew:  # what they stopped and now ask for again goes ahead, as a pressed episode does
+            first |= _refs(conn, unit, search_state.stopped_items(conn, unit))
         with self._asked_lock:
             job_id = search_state.enqueue(
                 conn, unit, "press", self._clock().isoformat(), requested_by=requested_by
@@ -533,6 +535,8 @@ class SearchRunner:
             replacing -= state.imported_since(conn, unit.kind, unit.title_id, job["created_at"])
         chosen = replacing
         next_copy = (next_copy or job["reason"] == "retry") and not rest
+        # Only a search planned or pressed anew takes what a person stopped, not one that waited.
+        lined = job["outcome"] == search_state.IN_LINE or job["reason"] == "retry"
         if job["reason"] == "retry" and not rest:
             # A restart forgets what went with a queued job; the download it follows does not.
             theirs = state.asked_items(
@@ -554,7 +558,7 @@ class SearchRunner:
                 conn, unit, hits, now,
                 replacing=replacing, asked=asked, chosen=chosen, sooner=sooner,
                 reason=job["reason"], requested_by=job["requested_by"], since=job["created_at"],
-                next_copy=next_copy,
+                next_copy=next_copy, lined=lined,
             )  # fmt: skip
             if outcome in ("grabbed", search_state.IN_LINE):
                 return outcome
@@ -620,7 +624,7 @@ class SearchRunner:
             outcome = self._take(
                 conn, job, found, ctx, aired, now,
                 replacing=replacing, asked=asked, chosen=chosen, follows=not rest, sooner=sooner,
-                next_copy=next_copy,
+                next_copy=next_copy, lined=lined,
             )  # fmt: skip
         finally:
             self._settle(found.rests)
@@ -652,6 +656,7 @@ class SearchRunner:
         follows: bool,
         sooner: frozenset[EpisodeRef],
         next_copy: bool,
+        lined: bool,
     ) -> str:
         """Judge what a search found, keep it and grab the best of it; how the search ended.
         *follows* says a retry is for a download that failed."""
@@ -662,6 +667,8 @@ class SearchRunner:
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
             stopped = state.given_up_items(conn, unit.kind, unit.title_id)
+        if lined:
+            stopped |= _stopped_by_them(conn, ctx, sooner)
         follows = follows and asked and job["reason"] == "retry"
         enough = allowance.failed_enough(conn, unit) if follows else frozenset()
         verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
@@ -1038,6 +1045,7 @@ class SearchRunner:
         requested_by: int | None = None,
         since: str | None = None,
         next_copy: bool = False,
+        lined: bool = True,
     ) -> str:
         try:
             ctx = load_context(conn, unit, now)
@@ -1054,6 +1062,8 @@ class SearchRunner:
         hits = _of_its_season(hits, ctx)
         verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
+        if lined:
+            stopped |= _stopped_by_them(conn, ctx, sooner)
         enough = allowance.failed_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
         ranked = rank(
@@ -2267,6 +2277,27 @@ def _file_sources(conn: sqlite3.Connection, unit: Unit) -> set[tuple[int, str]]:
         )
         params = (unit.title_id, unit.season or 0)
     return {(r[0], r[1]) for r in conn.execute(sql, params) if r[1] is not None}
+
+
+def _stopped_by_them(
+    conn: sqlite3.Connection, ctx: TitleContext, sooner: frozenset[EpisodeRef]
+) -> frozenset[int]:
+    """What a person stopped the latest download of, but for what they have pressed for since
+    (*sooner*)."""
+    pressed = {e.id for e in ctx.episodes if EpisodeRef(e.season, e.number) in sooner}
+    return search_state.stopped_items(conn, ctx.unit) - pressed
+
+
+def _refs(conn: sqlite3.Connection, unit: Unit, ids: frozenset[int]) -> frozenset[EpisodeRef]:
+    """Those of *ids* that are episodes of the unit's season."""
+    if not ids or unit.kind == "movie":
+        return frozenset()
+    rows = conn.execute(
+        "SELECT season_number, episode_number FROM engine_episodes WHERE series_id = ?"
+        " AND season_number = ? AND id IN (SELECT value FROM json_each(?))",
+        (unit.title_id, unit.season, json.dumps(sorted(ids))),
+    )
+    return frozenset(EpisodeRef(r[0], r[1]) for r in rows)
 
 
 def _stopped_since(conn: sqlite3.Connection, unit: Unit, since: str) -> frozenset[int]:
