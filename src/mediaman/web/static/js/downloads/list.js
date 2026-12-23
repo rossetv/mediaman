@@ -214,8 +214,8 @@
   function seasonsOf(item) {
     if (!item.seasons || item.seasons.length < 2) return null;
     return el('ul', 'dlp-seasons', item.seasons.map(function (s) {
-      var missing = s.missing === 1 ? '1 episode missing' : s.missing + ' episodes missing';
-      return el('li', '', [el('b', '', s.n === 0 ? 'Specials' : 'Season ' + s.n), el('span', '', missing)]);
+      var name = s.n === 0 ? 'Specials' : 'Season ' + s.n;
+      return el('li', '', [el('b', '', name), el('span', '', D.seasonCount(item, s))]);
     }));
   }
 

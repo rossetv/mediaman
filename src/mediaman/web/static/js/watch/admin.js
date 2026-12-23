@@ -1162,10 +1162,29 @@
   }
 
   /* What a delete is asked about with: *bytes* is what the library last saw, so it is said as about so
-     much; *stays*: the numbers of the seasons still to come, which it leaves. */
-  function goesBody(bytes, many, stays) {
+     much; *stays*: the numbers of the seasons still to come, which it leaves; *ends*: what is fetched no
+     more, as fetchedNoMore gives it. */
+  function goesBody(bytes, many, stays, ends) {
     return (many ? 'They go' : 'It goes') + ' for everyone' + (bytes ? ', and about ' + sizeOf(bytes, true) + ' comes free' : '') + '. ' +
-      (stays && stays.length ? seasonNames(stays) + (stays.length > 1 ? ' are still on their way and stay. ' : ' is still on its way and stays. ') : '') + 'This can’t be undone.';
+      (stays && stays.length ? seasonNames(stays) + (stays.length > 1 ? ' are still on their way and stay. ' : ' is still on its way and stays. ') : '') +
+      (ends === true ? 'New episodes are no longer fetched. ' : ends && ends.length ? 'New episodes of ' + seasonNames(ends) + ' are no longer fetched. ' : '') +
+      'This can’t be undone.';
+  }
+
+  /* What deleting *seasons* ends the fetching of: true where the show goes *whole* and anything of
+     it was still to come, else the numbers of those among them with more to come. */
+  function fetchedNoMore(seasons, whole) {
+    var page = MM.title && MM.title.page;
+    var now = (page && page.now()) || {};
+    var engine = ((page && page.facts()) || {}).engine || {};
+    var numberOf = function (s) { return s.number; };
+    var wanted = (engine.seasons || []).filter(function (s) { return s.wanted; }).map(numberOf);
+    var gone = seasons.map(numberOf);
+    var more = (now.seasons || []).filter(function (s) {
+      /* One with no episode listed yet has them all to come; one stopped by hand is not fetched. */
+      return (whole || gone.indexOf(s.number) !== -1) && wanted.indexOf(s.number) !== -1 && (!s.all || s.all > s.have + s.stopped || s.sought > 0);
+    }).map(numberOf);
+    return whole && (now.follows || more.length > 0) ? true : more;
   }
 
   /* Deletes *seasons* ({id, number}) of the show *showRk*, after one question that names them all, by one
@@ -1209,7 +1228,7 @@
       core.clearErrors();
       return window.UIFeedback.confirm({
         title: 'Delete ' + names + ' of ' + title + '?',
-        body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1, all),
+        body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1, all, fetchedNoMore(seasons, whole)),
         confirmLabel: 'Delete',
         confirmVariant: 'danger'
       }).then(function (ok) {

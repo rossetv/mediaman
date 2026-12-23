@@ -7,6 +7,8 @@ import json
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "downloads_list_harness.js"
@@ -405,6 +407,68 @@ def test_stop_of_a_show_names_its_season_and_of_a_film_none() -> None:
     assert _body(show) == {"seasons": [0]}
     assert _body(show | {"season": None, "seasons": [{"n": 1, "missing": 2}]}) == {"seasons": [1]}
     assert _body(show | {"kind": "film"} | {"season": None}) == {}
+
+
+def test_an_opened_row_says_of_each_season_what_arrived_or_what_is_missing() -> None:
+    show = {
+        "key": "tv-9",
+        "group": "ready",
+        "state": "ready",
+        "kind": "show",
+        "title": "T",
+        "href": "",
+        "poster_url": "",
+        "percent": 100,
+        "minutes": None,
+        "season": None,
+        "episode": None,
+        "ready": 0,
+        "of": 0,
+        "play": None,
+        "mine": True,
+        "can": [],
+    }
+    here = [{"n": 1, "arrived": 8}, {"n": 2, "arrived": 1}]
+    coming = [{"n": 1, "missing": 8}, {"n": 2, "missing": 1}]
+
+    assert _run("seasonLines", json.dumps(show | {"seasons": here})) == [
+        "Season 18 episodes arrived",
+        "Season 21 episode arrived",
+    ]
+    assert _run("seasonLines", json.dumps(show | {"seasons": coming})) == [
+        "Season 18 episodes missing",
+        "Season 21 episode missing",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("copy", "words"), [("better", "Better copy of"), ("another", "Another copy of")]
+)
+def test_a_season_being_replaced_says_so_in_the_row_and_in_stops_dialog(copy, words) -> None:
+    show = {
+        "key": "tv-9",
+        "group": "way",
+        "state": "queued",
+        "kind": "show",
+        "title": "T",
+        "href": "",
+        "poster_url": "",
+        "percent": None,
+        "minutes": None,
+        "season": None,
+        "episode": None,
+        "ready": 0,
+        "of": 0,
+        "play": None,
+        "mine": False,
+        "can": ["stop"],
+        "copy": copy,
+        "seasons": [{"n": 1, "replacing": 8}, {"n": 2, "replacing": 1}],
+    }
+    row = json.dumps(show)
+
+    assert _run("seasonLines", row) == [f"Season 1{words} 8 episodes", f"Season 2{words} 1 episode"]
+    assert _run("stopLines", row) == [f"{words} 8 episodes", f"{words} 1 episode"]
 
 
 def test_before_the_first_answer_it_is_loading_and_with_nothing_it_says_so() -> None:
