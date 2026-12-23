@@ -321,12 +321,20 @@ class SearchRunner:
     def press(self, unit: Unit, *, requested_by: int | None = None) -> int:
         """Queue a search a person asked for, start that search at once and return its job id;
         a search left waiting from before does not go ahead of it."""
+        self._count_anew(unit)
         self._pressed.add(unit)
         job_id = search_state.enqueue(
             self._connect(), unit, "press", self._clock().isoformat(), requested_by=requested_by
         )
         self._start_now(job_id)
         return job_id
+
+    def _count_anew(self, unit: Unit) -> None:
+        """A person asks for *unit* again: the wrong copies it had do not hold it back any more."""
+        if unit.kind == "tv" and unit.season is not None:
+            conn = self._connect()
+            with state.own_transaction(conn):
+                state.count_anew(conn, unit.title_id, unit.season, self._clock().isoformat())
 
     def _start_now(self, job_id: int) -> None:
         if self._pool is not None and not searches_wait(self._connect()):
@@ -798,6 +806,7 @@ class SearchRunner:
         searches kept before it asks the indexers, and start it at once. The caller waits
         for neither, since judging a long show's releases and fetching one take seconds.
         *first* runs before the search, on its thread."""
+        self._count_anew(unit)
         job_id = self._queue_retry(
             unit, self._clock(), replacing, asked=True, kept_first=True, first=first
         )

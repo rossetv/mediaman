@@ -4,6 +4,8 @@ one's. The British one gets its own, and still gets what does not say whose it i
 
 from __future__ import annotations
 
+import time
+from collections.abc import Iterable
 from datetime import timedelta
 
 import pytest
@@ -355,7 +357,7 @@ def test_what_is_under_way_by_such_a_group_is_stopped_and_searched_for_again(due
     next(held)
 
     stopped = state.get_grab(duel.conn, theirs)
-    assert (stopped["state"], stopped["last_error"]) == ("cancelled", state.ANOTHERS_GROUP)
+    assert (stopped["state"], stopped["last_error"]) == ("cancelled", state.LIKE_ANOTHERS)
     assert state.get_grab(duel.conn, others)["state"] == "downloading"
     # Its own season first, then that of what was stopped, still as the person's.
     assert duel.next == [Unit("tv", duel.old, 1), Unit("tv", duel.old, 2)]
@@ -518,3 +520,134 @@ def test_a_season_that_gave_up_through_them_alone_comes_back_by_itself(duel, own
         # It gives up, and is told of, once one more fails by itself.
         assert _fails(duel, 9, "par FAILURE") == [1]
         assert not _is_due(duel, timedelta(days=1))
+
+
+# --- One wrong copy after another --------------------------------------------------
+
+
+def _all_taken(duel, names: Iterable[str], inside="Cooking.Duel.2010.S01E01.mkv", minutes=45):
+    """What is fetched for the first episode, one after another, until nothing more is, each
+    download's file being named *inside*."""
+    names, fetched = list(names), []
+    while new := [n for n in duel.search(*names) if n not in fetched]:
+        fetched.append(new[0])
+        duel.download(
+            new[0], inside, minutes=minutes, episodes=[duel.eps[0]], tracking=f"w{len(fetched)}"
+        )
+        (duel.job / inside).unlink(missing_ok=True)
+    return fetched
+
+
+def _copies(n: int, group: str = "") -> list[str]:
+    return [_name(1, what=f"v{i}x.720p.WEB-DL.x264{group.format(i=i)}") for i in range(n)]
+
+
+@pytest.mark.parametrize("group", ["", "-GR{i:02d}"], ids=["no group", "a group each"])
+def test_after_eight_wrong_copies_a_season_takes_only_what_says_whose_it_is(duel, group):
+    assert len(_all_taken(duel, _copies(12, group))) == 8
+    silent, by_id_alone = _name(2, what=GOOD), f"BBC.{_uk(3)}"
+    assert duel.search(silent) == duel.search(by_id_alone) == duel.feed(by_id_alone) == []
+    assert duel.search(_uk(2)) == duel.feed(_uk(2)) == [_uk(2)]
+    # It is no failure of the season, which is searched for as ever.
+    assert state.given_up_items(duel.conn, "tv", duel.old) == set()
+    assert _is_due(duel, timedelta(days=1))
+    # Another season has a count of its own.
+    store.add_episode(duel.conn, duel.new, 2, 1, title="Pilot", air_date_utc="2011-02-21")
+    duel.conn.commit()
+    duel.unit = Unit("tv", duel.old, 2)
+    second = silent.replace("S01E02", "S02E01")
+    assert duel.search(second) == [second]
+
+
+def test_eight_wrong_seasons_are_enough_for_the_one_episode_missing(duel):
+    for episode in duel.eps[:3]:
+        duel.file(duel.old, [episode], _uk(1), name=f"{episode}.mkv", quality="WEBDL-1080p")
+    names = [f"Cooking.Duel.S01.v{i}x.1080p.WEB-DL.x264-GR{i:02d}" for i in range(12)]
+    fetched = []
+    while new := [n for n in duel.search(*names) if n not in fetched]:
+        fetched.append(new[0])
+        inside = [f"Cooking.Duel.2010.S01E{n:02d}.mkv" for n in range(1, 5)]
+        duel.download(
+            new[0], *inside, minutes=45, there=45, episodes=duel.eps[3:],
+            tracking=f"p{len(fetched)}",
+        )  # fmt: skip
+        for name in inside:
+            (duel.job / name).unlink(missing_ok=True)
+    assert len(fetched) == 8
+
+
+def test_a_person_who_asks_again_lifts_it(duel):
+    assert len(_all_taken(duel, _copies(8))) == 8
+    silent = _name(2, what=GOOD)
+    assert duel.search(silent) == []
+    runner, grabber = duel.runner(silent)
+    runner._clock = lambda: NOW + timedelta(minutes=1)
+    runner.press(duel.unit)
+    until = time.monotonic() + 5
+    while not grabber.names and time.monotonic() < until:
+        time.sleep(0.01)
+    assert grabber.names == [silent]
+    assert duel.search(silent) == [silent]
+
+
+def test_what_a_season_waits_for_in_doubt_is_stopped_with_its_eighth_wrong_copy(duel):
+    for n in range(7):
+        _fails(duel, n, MAYBE)
+    queued = [
+        _under_way(duel, _name(2, what=GOOD), duel.eps[1]),
+        _under_way(duel, _name(3, what=GOOD), duel.eps[2], picked=1),
+        _under_way(duel, _uk(4), duel.eps[3], unsure=0),
+    ]
+    _fails(duel, 7, MAYBE)
+    states = [state.get_grab(duel.conn, grab)["state"] for grab in queued]
+    assert states == ["cancelled", "downloading", "downloading"]
+
+
+@pytest.mark.parametrize("how", ["its names contradict", "how long it runs"])
+def test_every_reason_that_names_the_other_show_counts_against_a_group(duel, how):
+    inside, minutes = "Cooking.Duel.2005.S01E01.Nine.Cooks.Compete.mkv", 45
+    if how == "how long it runs":
+        # The other show has the name as an alias alone, so a length leaves it open.
+        inside, minutes = "Cooking.Duel.S01E01.mkv", 60
+        store.add_alias(duel.conn, "series", duel.new, "Cooking Duel", "tmdb")
+        duel.conn.execute(
+            "UPDATE engine_series SET title = 'Kitchen Trial', runtime_minutes = 60 WHERE id = ?",
+            (duel.new,),
+        )
+        duel.conn.execute("UPDATE engine_series SET runtime_minutes = 23 WHERE id = ?", (duel.old,))
+        namesakes.link(duel.conn)
+        duel.conn.commit()
+    assert len(_all_taken(duel, _copies(6, "-ELSE"), inside, minutes)) == 3
+
+
+def test_a_doubt_that_names_no_show_counts_against_no_group(duel):
+    for n in range(4):
+        state.add_blocklist(
+            duel.conn, "tv", duel.old, _name(n + 1, what=BAD), ISO,
+            reason=f"{state.MAYBE_OTHER_SHOW}a person has it replaced",
+        )  # fmt: skip
+    assert failures.groups_of_others(duel.conn, duel.old) == {}
+
+
+def test_clearing_the_blocked_releases_starts_the_counts_again(duel):
+    for n in range(8):
+        _fails(duel, n, MAYBE)
+    # As an earlier version left it, which counted them all.
+    duel.conn.execute("UPDATE engine_wanted_attempts SET failures = 8, gave_up_at = ?", (ISO,))
+    duel.conn.commit()
+    silent = _name(2, what=GOOD)
+    assert duel.search(silent) == []
+
+    actions.unblock(duel.conn, "on", TitleKey("tv", 911), None, now=NOW + timedelta(minutes=1))
+
+    assert state.given_up_items(duel.conn, "tv", duel.old) == set()
+    assert _is_due(duel, timedelta(days=1))
+    assert duel.search(silent) == [silent]
+    assert _fails(duel, 50, "par FAILURE") == []
+
+
+def test_clearing_what_was_no_other_shows_leaves_a_season_given_up(duel):
+    for n in range(8):
+        _fails(duel, n, "par FAILURE")
+    actions.unblock(duel.conn, "on", TitleKey("tv", 911), None, now=NOW + timedelta(minutes=1))
+    assert state.given_up_items(duel.conn, "tv", duel.old) == set(duel.eps)

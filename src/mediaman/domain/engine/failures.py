@@ -83,8 +83,8 @@ PACKS_KEPT = 2
 #: Once so many of a release group's downloads for a show were another's, or say so inside, no more
 #: of the group's are taken for it, but for one whose own name says it is the show's.
 OTHERS_BY_A_GROUP = 3
-#: How the reasons of those start, up to the name of the other show.
-_ANOTHERS = (state.OTHER_SHOW, f"{state.MAYBE_OTHER_SHOW}{state.NAMES}")
+#: How the reasons of those start.
+_ANOTHERS = (state.OTHER_SHOW, state.MAYBE_OTHER_SHOW)
 
 #: The sizes of a title's unplayable releases, by the words of their names (``_upload_key``).
 BadUploads = dict[tuple[str, ...], list[int]]
@@ -120,10 +120,10 @@ def release_failed(
         _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
     stopped: list[Unit] = []
     try:
-        stopped = _stop_its_group(conn, grab, reason, now)
+        stopped = _stop_those_like(conn, grab, reason, now)
     except Exception:
         # rationale: what is under way is judged as it comes in too, and the next must follow.
-        logger.exception("stopping the others by the group of %s failed", grab["release_title"])
+        logger.exception("stopping the others like %s failed", grab["release_title"])
     grab_next(conn, grab_id, now=now, next_release=next_release)
     for unit in stopped:
         if not _given_up(conn, unit.kind, unit.title_id, unit.season or 0):
@@ -285,8 +285,8 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
 
 def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]:
     """The release groups, in lower case, ``OTHERS_BY_A_GROUP`` of whose downloads for the show were
-    another's, or held as the file inside names another, with that show; not counting one a person
-    said is the show's, nor any group a file of the show is by which its name proves to be the
+    another's, or may be by a reason that names it, with that show; not counting one a person said
+    is the show's, nor any group a file of the show is by which its name proves to be the
     show's, or a person said is."""
     rows = conn.execute(
         "SELECT release_title, reason FROM engine_blocklist WHERE kind = 'tv' AND title_id = ?"
@@ -304,7 +304,9 @@ def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]
     if ours is None:
         return {}
     others = {show.label for show in namesakes.namesakes(conn, series_id)}
-    others.discard(Show(*ours).label)
+    label = Show(*ours).label
+    others.discard(label)
+    longest = sorted(others, key=len, reverse=True)
     said = {
         name_key(name)
         for (name,) in conn.execute(
@@ -315,8 +317,8 @@ def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]
     }
     held: dict[str, dict[str, str]] = {}
     for release, reason in rows:
-        said_of = (o for o in others if reason.startswith(tuple(f"{a}{o}, " for a in _ANOTHERS)))
-        other = None if name_key(release) in said else next(said_of, None)
+        named = (o for o in longest if o in reason.replace(label, ""))
+        other = None if name_key(release) in said else next(named, None)
         group = parse_release(release, "tv").release_group
         if other and group:
             # The same release is blocked once for each indexer that has it.
@@ -329,17 +331,17 @@ def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]
     return found
 
 
-def _stop_its_group(
+def _stop_those_like(
     conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, now: str
 ) -> list[Unit]:
-    """Stop the show's downloads that would be refused now for their release group, as *grab*, over
-    for *reason*, may have been the one too many: none a person picked. The watcher takes their
+    """Stop the show's downloads that would be refused now for others like them, as *grab*, over for
+    *reason*, may have been the one too many: none a person picked. The watcher takes their
     jobs out of the client. Returns the other seasons they were for."""
     if not reason.startswith(_ANOTHERS):
         return []
     # Imported here: these lead back to this module.
     from mediaman.domain.engine.decide.candidate import build_candidate
-    from mediaman.domain.engine.decide.specs import refused_group
+    from mediaman.domain.engine.decide.specs import only_picked
     from mediaman.domain.engine.search.context import load_context
 
     under_way = conn.execute(
@@ -347,16 +349,16 @@ def _stop_its_group(
         " AND state IN ('sending', 'queued', 'downloading') AND picked = 0",
         (grab["title_id"],),
     ).fetchall()
-    if not under_way or not groups_of_others(conn, grab["title_id"]):
+    if not under_way:
         return []
     ctx = load_context(conn, Unit("tv", grab["title_id"]), datetime.fromisoformat(now))
     units = []
     for other in under_way:
         entry = {**dict(other), "indexer_id": other["indexer_id"] or 0}
-        if refused_group(build_candidate(_candidate(entry, "tv").item, ctx), ctx) and (
-            state.cancel_grab(conn, other["id"], now, error=state.ANOTHERS_GROUP)
+        if only_picked(build_candidate(_candidate(entry, "tv").item, ctx), ctx) and (
+            state.cancel_grab(conn, other["id"], now, error=state.LIKE_ANOTHERS)
         ):
-            logger.info("%s is stopped: %s", other["release_title"], state.ANOTHERS_GROUP)
+            logger.info("%s is stopped: %s", other["release_title"], state.LIKE_ANOTHERS)
             units += state.grab_units(conn, other["id"])
     own = state.grab_units(conn, grab["id"])
     return [Unit("tv", title, season) for _, title, season in sorted(set(units) - set(own))]

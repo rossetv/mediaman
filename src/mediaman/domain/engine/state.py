@@ -24,7 +24,7 @@ from typing import Any, NamedTuple
 
 from mediaman.domain.eviction.removed import await_stopped
 from mediaman.platform.db import write_transaction
-from mediaman.shared.time import parse_iso_utc
+from mediaman.shared.time import now_iso, parse_iso_utc
 
 GRAB_ORIGINS = frozenset({"press", "rss", "upgrade", "backlog", "retry"})
 SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"})
@@ -39,8 +39,8 @@ OTHER_SHOW = "the download is of another show: "
 MAYBE_OTHER_SHOW = "the download may be of another show: "
 #: What follows it where the file names a title, with that title.
 NAMES = "its name says "
-#: Why a download was stopped whose release group's others were another show's.
-ANOTHERS_GROUP = "other downloads by its release group were of another show"
+#: Why a download was stopped whose season's others, or release group's, were another show's.
+LIKE_ANOTHERS = "too many downloads like it were of another show"
 #: The most downloads of a film, or of an episode, kept for a person to say whether they are another
 #: title's: each takes the room of a film.
 MOST_IN_DOUBT = 3
@@ -83,14 +83,26 @@ _FINISHED = frozenset({"imported", "failed", "cancelled"})
 _SENT = frozenset({"queued", "downloading", "completed"})
 
 FAILURE_CAP = 8
+#: Once so many of a season's downloads were another show's, or may be, only a release that says it is
+#: the show's is taken for it, until a person asks for it again.
+WRONG_CAP = 8
+_WRONG_SQL = f"(b.reason LIKE '{OTHER_SHOW}%' OR b.reason LIKE '{MAYBE_OTHER_SHOW}%')"
+#: The downloads behind the title's entries b of the blocklist, with their episodes.
+_BLOCKED_SQL = (
+    " FROM engine_blocklist b"
+    " JOIN engine_grabs g ON g.kind = b.kind AND g.title_id = b.title_id AND g.guid = b.guid"
+    " JOIN engine_grab_items i ON i.grab_id = g.id JOIN engine_episodes e ON e.id = i.episode_id"
+)
+#: From when a season's wrong copies count, in ``engine_meta``.
+_COUNT_ANEW_SQL = (
+    "INSERT INTO engine_meta (key, value) VALUES ('wrong_from:' || ? || ':' || ?, ?)"
+    " ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+)
 #: The failures counted for a row of ``engine_wanted_attempts`` named a that were none of the
 #: season's: the download was another show's, or may be.
 _ANOTHERS_SQL = (
-    "(SELECT COUNT(DISTINCT g.id) FROM engine_blocklist b"
-    " JOIN engine_grabs g ON g.kind = b.kind AND g.title_id = b.title_id AND g.guid = b.guid"
-    " JOIN engine_grab_items i ON i.grab_id = g.id JOIN engine_episodes e ON e.id = i.episode_id"
-    " WHERE a.kind = 'tv' AND b.kind = a.kind AND b.title_id = a.title_id"
-    f" AND (b.reason LIKE '{OTHER_SHOW}%' OR b.reason LIKE '{MAYBE_OTHER_SHOW}%')"
+    f"(SELECT COUNT(DISTINCT g.id){_BLOCKED_SQL}"
+    f" WHERE a.kind = 'tv' AND b.kind = a.kind AND b.title_id = a.title_id AND {_WRONG_SQL}"
     " AND b.created_at > COALESCE(a.reset_at, '') AND e.season_number = a.season_number"
     # An upgrade is never counted, and one imported was no failure.
     " AND g.origin != 'upgrade' AND g.state != 'imported')"
@@ -321,14 +333,14 @@ def asked_items(
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
         (kind, title_id, TRIED_ANOTHER, season, season),
     ).fetchone()
-    # What was stopped for its group is still asked for until anything else is sent for it.
+    # What was stopped for others like it is still asked for until anything else is sent for it.
     stopped = conn.execute(
         "SELECT DISTINCT g.id FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
         " JOIN engine_episodes e ON e.id = i.episode_id WHERE g.kind = ? AND g.title_id = ?"
         " AND g.state = 'cancelled' AND g.last_error = ? AND g.asked"
         " AND (? IS NULL OR e.season_number = ?) AND NOT EXISTS (SELECT 1"
         "  FROM engine_grab_items n WHERE n.episode_id = i.episode_id AND n.grab_id > g.id)",
-        (kind, title_id, ANOTHERS_GROUP, season, season),
+        (kind, title_id, LIKE_ANOTHERS, season, season),
     ).fetchall()
     grabs = [*([row[0]] if row is not None and row[1] else []), *(r[0] for r in stopped)]
     return frozenset().union(*(asked_of(conn, grab_id) for grab_id in grabs))
@@ -1073,13 +1085,29 @@ def blocklist_of(conn: sqlite3.Connection, kind: str, title_id: int) -> list[sql
 
 
 def remove_blocklist(
-    conn: sqlite3.Connection, kind: str, title_id: int, ids: Iterable[int] | None = None
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    ids: Iterable[int] | None = None,
+    *,
+    now: str | None = None,
 ) -> int:
     """Remove these entries of the title (None: all of them); how many went. An id of another
-    title is left alone."""
+    title is left alone. A season they tell of another show's downloads for starts its counts
+    again: without them those would read as failures of its own."""
     _check(kind, _KINDS, "kind")
     picked = None if ids is None else sorted(set(ids))
     with own_transaction(conn):
+        seasons = conn.execute(
+            f"SELECT DISTINCT e.season_number{_BLOCKED_SQL}"
+            f" WHERE b.kind = 'tv' AND b.kind = ? AND b.title_id = ? AND {_WRONG_SQL}"
+            " AND (? IS NULL OR b.id IN (SELECT value FROM json_each(?)))",
+            (kind, title_id, *(2 * [None if picked is None else json.dumps(picked)])),
+        ).fetchall()
+        stamp = now or now_iso()
+        for (season,) in seasons:
+            conn.execute(RESET_ATTEMPTS_SQL, (kind, title_id, season, stamp))
+            count_anew(conn, title_id, season, stamp)
         if picked is None:
             cur = conn.execute(
                 "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ?", (kind, title_id)
@@ -1414,6 +1442,31 @@ def _count_failure(
     if gave_up:
         _gave_up_event(conn, kind, title_id, season_number, now, grab_id, reason)
     return gave_up
+
+
+def count_anew(conn: sqlite3.Connection, series_id: int, season: int, now: str) -> None:
+    """A person asks for the season again: of its wrong copies only those from now on count. Lands
+    with the caller's change, so only inside its transaction."""
+    if not conn.in_transaction:
+        raise OpenTransactionError("count anew inside the transaction of what is asked for")
+    conn.execute(_COUNT_ANEW_SQL, (series_id, season, now))
+
+
+def seasons_with_wrong_copies(
+    conn: sqlite3.Connection, series_id: int | None = None
+) -> frozenset[tuple[int, int]]:
+    """The seasons, each as its show's id and number, for which ``WRONG_CAP`` downloads were another
+    show's, or may be, since a person last asked for it; those of one show, or of all."""
+    rows = conn.execute(
+        f"SELECT g.title_id, e.season_number{_BLOCKED_SQL} LEFT JOIN engine_meta m"
+        " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
+        f" WHERE b.kind = 'tv' AND (? IS NULL OR b.title_id = ?) AND {_WRONG_SQL}"
+        # Not one a person said is the show's.
+        " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
+        " GROUP BY g.title_id, e.season_number HAVING COUNT(DISTINCT g.id) >= ?",
+        (series_id, series_id, WRONG_CAP),
+    )
+    return frozenset((row[0], row[1]) for row in rows)
 
 
 def reset_attempts(
