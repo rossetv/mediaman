@@ -513,6 +513,7 @@ def tmdb_card(
     if not poster:
         # A list can lack a poster that the title's page, once read, has.
         poster = (held_details(kind, tmdb_id) or {}).get("poster_url")
+    library_ref = index.library_ref(kind, tmdb_id, title, view, year=year)
     return discover_card(
         ref=f"tmdb-{kind}-{tmdb_id}",
         kind="movie" if kind == "movie" else "show",
@@ -520,8 +521,8 @@ def tmdb_card(
         year=year,
         poster_url=tmdb_image_url(poster, "w342"),
         rating=tmdb_rating(item.get("vote_average")),
-        library_ref=index.library_ref(kind, tmdb_id, title, view, year=year),
+        library_ref=library_ref,
         download_state=state,
         download_pct=pct,
-        says=view.says(kind, tmdb_id),
+        says=view.says(kind, tmdb_id, listed=library_ref is not None),
     )

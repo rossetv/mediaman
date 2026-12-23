@@ -18,6 +18,21 @@ ACTION_NEEDS_ATTENTION: Final = "needs_attention"
 #: Item is downloaded and held until there is room for it, which is on its way.
 ACTION_WAITING_FOR_SPACE: Final = "waiting_for_space"
 
+#: Why a file that is here does not play, in the words a card and an episode have room for.
+UNPLAYED: Final = {
+    "unlisted": "Not listed yet",
+    "unset": "Plex isn’t set up",
+    "away": "Disk isn’t connected",
+    "lost": "File can’t be found",
+    "misfiled": "Filed as another show",
+}
+
+
+def unplayed_words(why: str, kind: str) -> str:
+    """``UNPLAYED``'s words for *why*, of a title of *kind* (``movie`` or ``tv``)."""
+    return "Filed as another film" if (why, kind) == ("misfiled", "movie") else UNPLAYED[why]
+
+
 #: The states of downloads, the most telling first: what really moves, then what needs a person,
 #: then what only waits. A page has its own words for some of them, or none.
 TELLING_ORDER: Final = (

@@ -720,17 +720,11 @@ def test_a_title_that_only_waits_for_a_yes_is_not_said_to_be_lost_or_without_a_g
 
 def test_a_held_episode_says_why_it_does_not_play_whatever_comes_of_its_season() -> None:
     season = {"number": 1, "part": {"state": "downloading"}, "coming": [{"n": 1, "percent": 40}]}
-    states = ("unlisted", "unset", "away", "lost", "misfiled")
+    episode = {"number": 1, "state": "unset", "why": "Plex isn’t set up"}
 
-    said = _ask(*(["episode", {"number": 1, "state": s}, season, {}] for s in states))
+    [said] = _ask(["episode", episode, season, {}])
 
-    assert said == [
-        "Not listed yet",
-        "Plex isn’t set up",
-        "Disk isn’t connected",
-        "File can’t be found",
-        "Filed as another show",
-    ]
+    assert said == "Plex isn’t set up"
 
 
 def test_a_film_plex_keeps_from_playing_is_told_why_and_is_not_got_again() -> None:
