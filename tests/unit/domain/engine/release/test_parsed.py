@@ -278,3 +278,21 @@ def test_the_lone_tag_of_an_anime_name_says_nothing_of_the_sound(name, kind, ser
 )
 def test_upscaled_and_program_names_are_told_from_titles(name, kind, unfit):
     assert parse_release(name, kind).unfit == unfit
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "series_type", "expected"),
+    [
+        ("[Grp] Moon Tide (1080p) [CHS]", "movie", "standard", ["unknown"]),
+        ("[Grp] Moon Tide [ENG] [1080p]", "movie", "standard", ["unknown"]),
+        ("[Grp] Moon Tide [ENG DUB] [1080p]", "movie", "standard", ["en"]),
+        ("[Grp.moe] Moon Tide - 05 [ENG] [1080p]", "tv", "anime", ["unknown"]),
+        ("Moon.Tide.2019.1080p.BluRay.MultiSubs.ENG.x264-GRP", "movie", "standard", ["unknown"]),
+        ("Moon.Tide.2019.1080p.BluRay.ENG.Multi-Subs.x264-GRP", "movie", "standard", ["unknown"]),
+        ("Moon.Tide.2019.KOREAN.ENG.Multi-Subs.1080p-GRP", "movie", "standard", ["ko", "en"]),
+    ],
+)
+def test_a_tag_for_subtitles_alone_is_not_heard_as_english_or_chinese(
+    name, kind, series_type, expected
+):
+    assert parse_release(name, kind, series_type).languages == expected
