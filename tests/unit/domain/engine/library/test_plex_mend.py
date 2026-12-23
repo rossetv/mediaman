@@ -880,3 +880,88 @@ def test_a_match_whose_ids_do_not_come_is_put_back_twice_at_most(conn, show, run
     _over_a_year(run)
 
     assert (show.matched, _said(conn)) == ([SHOW, OTHER_SHOW] * 2, [])
+
+
+def _since_1970() -> timedelta:
+    return datetime(1970, 1, 1, tzinfo=UTC) - NOON
+
+
+@pytest.mark.parametrize(
+    "syncs",
+    [[_since_1970(), timedelta(0)], [timedelta(days=500), timedelta(0)], [timedelta(days=430)]],
+    ids=["a clock far behind for one sync", "a clock far ahead for one", "no sync for 14 months"],
+)
+def test_the_note_of_an_item_a_sync_finds_is_never_dropped(conn, film, run, syncs):
+    _synced(conn, "300", OURS, FILM)
+    run()
+    film.person("300", THEIRS)
+    _synced(conn, "300", THEIRS, FILM)
+
+    for after in syncs:
+        run(after=after)
+
+    assert film.matched == []
+
+
+def test_a_new_note_is_dropped_a_year_after_it_was_made(conn, film, run):
+    film.found = {}
+    run()
+    conn.execute("DELETE FROM media_items")
+    conn.commit()
+
+    run(after=timedelta(days=430))
+
+    assert plex_match.notes(conn) == {}
+
+
+def _at_the_second_look(film, happens) -> None:
+    """*happens* in Plex while mediaman waits to look at the item again."""
+    known = film.answer
+    looks = []
+
+    def answer(method, path, asked):
+        if method == "GET" and path == "/library/metadata/300":
+            looks.append(path)
+            if len(looks) == 2:
+                happens()
+        return known(method, path, asked)
+
+    film.answer = answer
+
+
+@pytest.mark.parametrize("guid", [OURS, THEIRS], ids=["the new match", "the old one"])
+def test_an_item_plex_matches_during_the_wait_is_never_merged(conn, film, run, guid):
+    _at_the_second_look(film, lambda: film.add("400", guid, "/films/Salt Road 2/other.mkv"))
+
+    run()
+
+    assert (film.matched, set(film.items)) == ([], {"300", "400"})
+
+
+def test_a_persons_change_whose_ids_have_not_come_is_not_forgotten(conn, film, run):
+    _at_the_second_look(
+        film, lambda: film.items["300"].update(guid=THIRD, ids=[], ids_at=film.time + 5)
+    )
+    run()
+    _synced(conn, "300", THIRD, FILM)
+
+    run(after=timedelta(days=100))
+
+    assert film.matched == []
+
+
+def test_an_old_match_a_person_puts_back_after_a_lost_answer_stays(conn, film, run):
+    known = film._match
+
+    def match(key, guid):
+        known(key, guid)
+        raise requests.ReadTimeout("slow")
+
+    film._match = match
+    run()
+    film.person("300", THEIRS)
+
+    for day in (0, 1, 30):
+        run(after=timedelta(days=day))
+
+    assert (film.matched, film.items["300"]["guid"]) == ([OURS], THEIRS)

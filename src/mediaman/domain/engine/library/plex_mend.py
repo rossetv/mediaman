@@ -18,6 +18,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from plexapi.exceptions import PlexApiException
+
 from mediaman.domain.engine.library import plex_match, plex_paths
 from mediaman.platform.db import write_transaction
 from mediaman.shared.audit import log_audit
@@ -120,7 +122,9 @@ def _remember(conn: sqlite3.Connection, now: datetime) -> None:
     for key, note in (notes | new).items():
         if note["item"] in listed and note.get("seen") != month:
             new[key] = {**note, "seen": month}
-    gone = [(key,) for key, note in notes.items() if (note.get("seen") or month) < a_year_ago]
+    gone = [
+        (key,) for key, note in (notes | new).items() if (note.get("seen") or month) < a_year_ago
+    ]
     if new or gone:
         with write_transaction(conn):
             conn.executemany(
@@ -148,6 +152,7 @@ def _due(conn: sqlite3.Connection, now: datetime) -> list[tuple[str, _Note]]:
                     theirs="another title of the same name"
                     if found.theirs == found.ours
                     else found.theirs,
+                    seen=f"{now:%Y-%m}",
                 )
         elif kept["state"] != "left":
             due[found.note] = _Note(**kept)
@@ -194,21 +199,34 @@ class _Mend:
             # A person's change of a moment ago shows by the ids that come after it.
             self._sleep(2)
             again = self._plex.read_match(note.item)
-            if again is None or not again.ids:
+            if again is None:
                 return
-            if (again.guid, again.ids) != (live.guid, live.ids):
+            if again.guid != live.guid:
+                self._keep("left")
+                return
+            if not again.ids:
+                return
+            if again.ids != live.ids:
                 self._keep("left")
                 return
             note.was = [live.guid, live.title, str(live.year or "")]
-            if right is None:
+            # Nothing slow from this look for a merge to the write: Plex may match another any time.
+            if right is None or self._is_anothers(right[0]) or self._is_anothers(live.guid):
                 self.wait()
             elif again == live:
                 if note.right != right[0]:
                     note.right, note.put_back = right[0], 0
                 note.had, note.due = sorted(live.ids), ""
-                note.took = False
+                # Noted before the write: its answer may be lost.
+                note.took = True
                 self._keep("trying")
-                self._plex.set_match(note.item, *right)
+                try:
+                    self._plex.set_match(note.item, *right)
+                except PlexApiException as error:
+                    if str(error).startswith("(4"):
+                        note.took = False
+                        self._keep("trying")
+                    raise
                 self._settle(self._plex.read_match(note.item), just_told=True)
 
     def wait(self, state: str = "waits") -> None:
@@ -248,9 +266,7 @@ class _Mend:
 
     def _candidate(self, live: PlexMatched) -> list[str] | None:
         """The one match Plex has for an id of the title, or that two of its ids share; a TVDB id
-        only narrows down what the TMDB id led to. None where the library has another item of that
-        match, or of the one it has now, which may have to be put back: Plex would merge the two,
-        which cannot be undone and forgets what was watched of a show."""
+        only narrows down what the TMDB id led to. None where that is the one it has."""
         title, kind = self._title, "movie" if self._note.kind == "movie" else "show"
         terms = [f"tmdb-{title['tmdb_id']}"]
         if kind == "show" and title["tvdb_id"]:
@@ -270,13 +286,15 @@ class _Mend:
                 found = {guid: found[guid] for guid in found.keys() & shared.keys()}
             if len(found) == 1:
                 [(guid, named)] = found.items()
-                if guid == live.guid or self._is_anothers(guid) or self._is_anothers(live.guid):
+                if guid == live.guid:
                     return None
                 return [guid, *named]
             shared = found or shared
         return None
 
     def _is_anothers(self, guid: str) -> bool:
+        """Plex merges two items of one match, which cannot be undone and forgets what was watched
+        of a show; so neither the new match nor the one to put back may be another's."""
         return self._plex.has_match(self._note.library, guid, but=self._note.item)
 
     def _settle(self, live: PlexMatched | None, *, just_told: bool = False) -> None:
