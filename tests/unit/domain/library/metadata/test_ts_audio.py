@@ -259,6 +259,32 @@ def test_a_damaged_packet_deep_inside_a_picture_is_refused():
         ts_audio.parse(tables + bytes(picture) + sound)
 
 
+@pytest.mark.parametrize(
+    ("at", "byte", "said"),
+    [(0, 0x46, "sync"), (1, 0x80, "damaged"), (3, 0x00, "reserved"), (4, 184, "too long")],
+    ids=["no sync byte", "marked as damaged", "reserved control", "adaptation field too long"],
+)
+def test_a_damaged_packet_that_nothing_reads_is_refused(at, byte, said):
+    tables, sound = _tables_and_sound()
+    picture = packets(VIDEO_PID, pes(0xE0, 0, b"\x09" * 100))
+    stray = bytearray(b"\x47\x1f\xff\x30\xb7" + b"\xff" * 183)
+    assert ts_audio.parse(tables + picture + bytes(stray) + sound).video_pts == (0,)
+    stray[at] = byte
+
+    with pytest.raises(TsAudioError, match=said):
+        ts_audio.parse(tables + picture + bytes(stray) + sound)
+
+
+def test_sound_and_picture_on_one_pid_are_both_read():
+    data = segment(
+        [(126000, frames(3))], video_pts=(), streams=((0x1B, AUDIO_PID), (0x0F, AUDIO_PID))
+    )
+
+    seg = ts_audio.parse(data)
+
+    assert (seg.video_pts, seg.audio.frames) == ((126000,), tuple(frames(3)))
+
+
 def test_reading_a_segment_holds_far_less_than_the_segment_beside_it():
     tables, sound = _tables_and_sound()
     data = tables + packets(VIDEO_PID, pes(0xE0, 126000, b"\x09" * 2_000_000)) + sound

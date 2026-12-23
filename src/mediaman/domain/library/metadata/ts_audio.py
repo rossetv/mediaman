@@ -8,11 +8,13 @@ caller never rewrites a segment it has not understood.
 
 from __future__ import annotations
 
-import sys
+import struct
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 PACKET = 188
+#: A packet's sync byte, flags and PID, control byte, and the length of its adaptation field.
+_HEADER = struct.Struct(">BHBB183x")
 #: PTS ticks per second.
 CLOCK = 90_000
 #: Samples in one AAC frame.
@@ -115,21 +117,17 @@ def parse(data: bytes) -> Segment:
     """Read *data*, one whole TS segment."""
     if not data or len(data) % PACKET:
         raise TsAudioError("not whole TS packets")
-    # A damaged packet anywhere is refused, also one that nothing below reads.
-    for at in range(0, len(data), PACKET):
-        _place(data, at)
     pmt_pid = _program_map_pid(_packets(data))
     video_pid, audio_pid = _streams(_packets(data), pmt_pid)
-    video = _pes(data, video_pid, keep=_PES_HEADER_MAX)
-    audio = _pes(data, audio_pid)
-    first_pts, adts = _audio(audio)
+    video_pts, audio = _units(data, video_pid, audio_pid)
+    first_pts, adts = _audio(_pes(audio))
     return Segment(
         pmt_pid=pmt_pid,
         video_pid=video_pid,
         audio_pid=audio_pid,
         first_pts=first_pts,
         audio=adts,
-        video_pts=tuple(pts for pts, _ in video),
+        video_pts=video_pts,
     )
 
 
@@ -236,21 +234,46 @@ def _kinds(packets: Iterable[tuple[int, bool, bytes]], pmt_pid: int) -> list[tup
     return kinds
 
 
-def _pes(data: bytes, pid: int, keep: int = sys.maxsize) -> list[tuple[int | None, bytes]]:
-    """(PTS, elementary bytes) of each PES on *pid*; a PES is read no further once *keep* bytes
-    of it are held."""
-    units: list[bytearray] = []
-    for at in range(0, len(data), PACKET):
-        packet_pid, start, begins = _place(data, at)
-        if packet_pid != pid:
-            continue
-        if start:
-            units.append(bytearray(data[begins : at + PACKET]))
-        elif not units:
-            raise TsAudioError("stream starts inside a packet")
-        elif len(units[-1]) < keep:
-            units[-1] += data[begins : at + PACKET]
-    out: list[tuple[int | None, bytes]] = []
+def _units(
+    data: bytes, video_pid: int, audio_pid: int
+) -> tuple[tuple[int | None, ...], list[bytearray]]:
+    """The PTS of each PES of the picture, and the PES of the sound. A damaged packet is refused
+    on any PID."""
+    video: list[bytearray] = []
+    audio: list[bytearray] = []
+    in_header = True
+    # Most packets are the inside of a picture: they cost no call and no copy.
+    for index, (sync, flags, control, filled) in enumerate(_HEADER.iter_unpack(data)):
+        if (
+            sync != 0x47
+            or flags & 0x8000
+            or not control & 0x30
+            or (control & 0x20 and filled > PACKET - 5)
+        ):
+            _place(data, index * PACKET)  # raises, saying which
+        pid = flags & 0x1FFF
+        if pid == video_pid and (in_header or flags & 0x4000):
+            _add(video, data, index * PACKET)
+            in_header = len(video[-1]) < _PES_HEADER_MAX
+        if pid == audio_pid:
+            _add(audio, data, index * PACKET)
+    return tuple(pts for pts, _ in _pes(video)), audio
+
+
+def _add(units: list[bytearray], data: bytes, at: int) -> None:
+    """Add the packet at *at* to *units*, the PES of its PID so far."""
+    _, start, payload = _payload(data, at)
+    if start:
+        units.append(bytearray(payload))
+    elif units:
+        units[-1] += payload
+    else:
+        raise TsAudioError("stream starts inside a packet")
+
+
+def _pes(units: list[bytearray]) -> list[tuple[int | None, bytearray]]:
+    """(PTS, elementary bytes) of each PES of *units*, whose headers are taken off in place."""
+    out: list[tuple[int | None, bytearray]] = []
     for unit in units:
         if len(unit) < 9 or unit[:3] != b"\x00\x00\x01":
             raise TsAudioError("PES header missing")
@@ -258,13 +281,14 @@ def _pes(data: bytes, pid: int, keep: int = sys.maxsize) -> list[tuple[int | Non
         if body > len(unit):
             raise TsAudioError("PES header cut short")
         pts = _pts(unit[9:14]) if unit[7] & 0x80 else None
-        out.append((pts, bytes(unit[body:])))
+        del unit[:body]
+        out.append((pts, unit))
     if not out:
         raise TsAudioError("stream has no data")
     return out
 
 
-def _pts(field: bytes | bytearray) -> int:
+def _pts(field: bytearray) -> int:
     if len(field) < 5:
         raise TsAudioError("PTS cut short")
     return (
@@ -276,7 +300,7 @@ def _pts(field: bytes | bytearray) -> int:
     )
 
 
-def _audio(units: list[tuple[int | None, bytes]]) -> tuple[int, Adts]:
+def _audio(units: list[tuple[int | None, bytearray]]) -> tuple[int, Adts]:
     """First PTS and frames of the audio PES, checked to run on without a gap."""
     first_pts = units[0][0]
     if first_pts is None:
