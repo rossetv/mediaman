@@ -323,10 +323,6 @@
           acts: [check('nzbget', 'Check again'), ['visit', 'Open NZBGet', 'ghost']]
         });
     },
-    nzbget_second: function (p, data) {
-      return alone('Two NZBGets came over', '',
-        { brief: data.nzbget ? 'mediaman uses ' + host(data.nzbget.url) + '.' : '' });
-    },
 
     indexer_key: function (p, data) {
       var it = idx(p, data);
@@ -546,7 +542,7 @@
      is no trouble. */
   function tone(p) {
     if (p.level === 'stop') return 'bad';
-    return p.level === 'setup' || p.code === 'nzbget_second' ? 'off' : 'care';
+    return p.level === 'setup' ? 'off' : 'care';
   }
 
   /* The line above a lead's title. */
@@ -633,7 +629,7 @@
     var state = client.state;
     if (!client.enabled || state === 'off') return [offTone(data, 'nzbget_off'), 'Switched off'];
     if (data.checking) return ['', 'Checking…'];
-    if (state === 'ok' || state === 'nzbget_second') return ['ok', host(client.url)];
+    if (state === 'ok') return ['ok', host(client.url)];
     if (state === 'nzbget_renames') return ['care', 'Can lose episodes'];
     if (state === 'nzbget_down') {
       var down = problemsOf(data, 'nzbget').filter(function (p) { return p.code === state; })[0];

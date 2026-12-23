@@ -244,6 +244,16 @@ def test_a_client_without_a_password_says_so(client):
     assert _new_client(client, password="").json()["client"]["has_password"] is False
 
 
+def test_adding_an_nzbget_at_another_address_never_makes_a_second(client, conn, secret_key):
+    _new_client(client)
+
+    refused = _new_client(client, url="http://other.lan:6789", password=None)
+
+    assert refused.status_code == 409
+    (row,) = config_store.list_clients(conn, secret_key)
+    assert row["url"] == "http://nzbget.lan:6789"
+
+
 def test_an_empty_password_keeps_the_stored_one(client, conn, secret_key):
     client_id = _new_client(client).json()["client"]["id"]
     url = f"/api/engine/clients/{client_id}"

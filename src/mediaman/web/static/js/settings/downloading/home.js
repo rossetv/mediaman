@@ -170,7 +170,7 @@
 
   function ready(data, waits) {
     var proven = data.proven_at ? 'A real download last went through on ' + W.dayOf(data.proven_at) + '.' : '';
-    var unheard = waits.filter(function (p) { return p.code !== 'nzbget_second' && (p.at === 'find' || p.at === 'get'); });
+    var unheard = waits.filter(function (p) { return p.at === 'find' || p.at === 'get'; });
     var text = [];
     if (checked === data) {
       text.push((data.unchecked || []).length ? 'Not everything could be checked just now.'

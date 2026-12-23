@@ -23,7 +23,7 @@ function state() {
   const ready = STATE.ready_for_a_title;
   for (const [code, level, about] of [
     ['nzbget_down', 'stop', 'nzbget'], ['category_missing', 'stop', 'library'], ['folder_unseen', 'stop', 'folder'], ['no_folders', 'setup', 'library'],
-    ['category_missing', 'warn', 'library'], ['nzbget_second', 'wait', 'nzbget'], ['indexer_key', 'stop', 'indexer'], ['indexer_key', 'warn', 'indexer'],
+    ['category_missing', 'warn', 'library'], ['indexer_key', 'stop', 'indexer'], ['indexer_key', 'warn', 'indexer'],
     ['indexer_used_up', 'wait', 'indexer'], ['no_tmdb', 'setup', 'tmdb'],
   ]) {
     const parts = of(ready, downloading([problem(code, level, about)]));
