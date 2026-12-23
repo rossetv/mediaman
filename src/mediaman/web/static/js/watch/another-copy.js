@@ -10,14 +10,12 @@
  *                                  (the card is here because a play failed: a swap that is done already
  *                                  is the last copy, which did not play either, and is offered again)
  *   MM.anotherCopy.follow(key, on, o)  the same with no card: on(said) is called as the swap changes,
- *                                  said being say()'s; o.reason and o.failed as above, o.poor and
- *                                  o.admin as for say(). Returns {press(), close()}
+ *                                  said being say()'s; o.reason and o.failed as above, o.poor as
+ *                                  for say(). Returns {press(), close()}
  *   MM.anotherCopy.say(data, why, o)  what is said of the server's answer: {name, kind, title, line,
  *                                  note}, and `at`, `done`, `label`, as the kind has them. With o.poor
- *                                  the file plays but looks or sounds poor: the words say so (for an
- *                                  admin where o.admin), with `short` for a row, `steps` for a run and
- *                                  `again` where a done swap may be asked for once more
- *   MM.anotherCopy.steps(at, words)   the list of a run's steps, the one under way marked
+ *                                  the file plays but looks or sounds poor: `line` is one line of how
+ *                                  it goes, and `short` the same for a row
  *   MM.anotherCopy.WRONG_TITLE     {title, line}: what is said of a file that no other copy mends, as Plex has
  *                                  it under another title. tv.js, which cannot load this page's scripts, has it too
  *
@@ -60,15 +58,10 @@
 
   /* Where the file plays, but poorly. */
   var POOR = {
-    line: 'If it stops, stutters, or looks or sounds wrong, mediaman can get a different copy.',
-    note: 'The one here stays until the new one is in.',
-    steps: ['Look for a copy', 'Download it', 'Swap it in'],
-    rows: ['Looking for another copy…', 'Another copy is coming', 'Swapping it in'],
-    // The second of each while the copy found is not fetched yet for want of room.
-    waitsStep: 'Wait for space',
+    rows: ['Looking for another copy', 'Another copy is coming', 'Swapping it in'],
+    // The second of them while the copy found is not fetched yet for want of room.
     waitsRow: 'Another copy waits for space',
-    leave: 'You can close this. The one here plays on until the new one is in.',
-    twice: 'It has been replaced twice, which is the most it does by itself. ',
+    none: 'There’s no other copy to get right now. The one here stays.'
   };
 
   /* What is said of the server's answer *data*, whatever draws it: {name, kind, title, line,
@@ -76,7 +69,7 @@
      the file cannot play where it is given. */
   function say(data, why, o) {
     var said = plain(data, why);
-    return o && o.poor ? poorly(said, data, o.admin) : said;
+    return o && o.poor ? poorly(said, data) : said;
   }
 
   function plain(data, why) {
@@ -104,32 +97,17 @@
     return { name: 'offer', kind: 'offer', title: OFFER_TITLE, line: line, note: /Dolby Vision/.test(cause || '') ? OFFER_NOTE_DOLBY : OFFER_NOTE, label: data && data.tried ? 'Try again' : 'Get another copy' };
   }
 
-  function poorly(v, data, admin) {
-    var twice = POOR.twice + (admin ? 'Allow a refused copy, or change the quality it aims for.' : 'If it still won’t play, an admin needs to look at it.');
-    if (v.kind === 'offer') {
-      v.title = 'Another copy';
-      v.line = POOR.line;
-      v.note = POOR.note;
-      v.label = v.short = 'Get another copy';
-    } else if (v.kind === 'run') {
-      v.steps = v.waits ? [POOR.steps[0], POOR.waitsStep, POOR.steps[2]] : POOR.steps;
-      v.line = v.short = v.waits ? POOR.waitsRow : POOR.rows[v.at];
-      v.note = POOR.leave;
-    } else if (v.done) {
-      v.title = 'The new copy is in';
-      v.line = data.reason || 'Press play to try it.';
-      v.note = data.spent ? twice : '';
-      v.again = data.spent ? null : 'That one didn’t play either';
-      v.short = 'Replaced. Press play to try it';
-    } else if (v.name === 'limit') {
-      v.line = twice;
-      v.short = 'Replaced as often as it may be';
-    } else if (v.name === 'waiting') {
-      v.line = 'No other copy yet. Nothing was removed.';
-      v.short = 'No other copy yet. It looks again every day';
-    } else {
-      v.short = v.name === 'retry' ? 'It couldn’t finish. It tries again daily' : v.title;
-    }
+  function poorly(v, data) {
+    if (v.kind === 'offer') v.short = 'Get another copy';
+    else if (v.kind === 'run') v.line = v.short = v.waits ? POOR.waitsRow : POOR.rows[v.at];
+    else if (v.done) {
+      var changed = data.reason && !/^The new copy is in\.?$/.test(data.reason);
+      v.line = changed ? data.reason : 'The new copy is in.';
+      v.short = 'The new copy is in';
+    } else if (v.name === 'limit' || v.name === 'waiting') {
+      v.line = POOR.none;
+      v.short = 'There’s no other copy right now';
+    } else v.short = v.name === 'retry' ? 'It couldn’t finish. It tries again daily' : v.title;
     return v;
   }
 
@@ -189,6 +167,8 @@
     /* *quiet*: the answer was asked for before a press, or while one is on its way, and may not know of it. */
     function apply(data, quiet) {
       var s = data && data.step;
+      // How an earlier swap ended, asked for before the press.
+      if (quiet && ENDS[s]) return;
       if (UNDER_WAY[s] !== undefined || s === 'done' || ENDS[s]) {
         if (s === 'done' || ENDS[s]) stop();
         emit(data);
@@ -363,5 +343,5 @@
       ? 'Put it right in Plex with Fix Match.' : 'An admin can put it right in Plex with Fix Match.'),
   };
 
-  MM.anotherCopy = { open: open, follow: follow, say: say, steps: steps, WRONG_TITLE: WRONG_TITLE };
+  MM.anotherCopy = { open: open, follow: follow, say: say, WRONG_TITLE: WRONG_TITLE };
 })(window);
