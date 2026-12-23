@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import requests
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.mail import indexer_expiry
@@ -223,6 +224,22 @@ def test_a_mail_that_could_not_be_sent_is_tried_at_the_next_check(conn, mailer):
     mailer.down = False
     assert _check(conn, _before(13)) == 1
     assert _check(conn, _before(12)) == 0
+
+
+def test_a_mail_that_got_no_answer_may_be_out_and_is_not_sent_again(conn, mailer, monkeypatch):
+    _indexer(conn)
+    tries = []
+
+    def silence(**mail):
+        tries.append(mail["to"])
+        raise requests.exceptions.ReadTimeout("no answer")
+
+    monkeypatch.setattr(mailer, "send", silence)
+
+    _check(conn, _before(14))
+    _check(conn, _before(13))
+
+    assert tries == ["amy@example.test"]
 
 
 def test_one_admins_failed_mail_is_tried_again_without_mailing_the_others_twice(conn, mailer):

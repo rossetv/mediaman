@@ -9,7 +9,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, Template
 
-from mediaman.domain.mail.sending import MailSender, describe_refusal
+from mediaman.domain.mail.sending import MailSender, describe_refusal, may_have_gone
 from mediaman.shared.format import mask_email
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,7 @@ def mail_template(name: str) -> Template:
 
 
 def send_logged(mailer: MailSender, to: str, subject: str, html: str, what: str) -> bool:
+    """Whether the mail is out, or may be: one that got no answer is not to be sent again."""
     # rationale: these run after the answer has gone, so a failure has no one to tell but the log.
     try:
         mailer.send(to=to, subject=subject, html=html)
@@ -39,7 +40,7 @@ def send_logged(mailer: MailSender, to: str, subject: str, html: str, what: str)
         logger.warning(
             "mail.%s_failed to=%s reason=%s", what, mask_email(to), describe_refusal(exc)
         )
-        return False
+        return may_have_gone(exc)
     logger.info("mail.%s_sent to=%s", what, mask_email(to))
     return True
 

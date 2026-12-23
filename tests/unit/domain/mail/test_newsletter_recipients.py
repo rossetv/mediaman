@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.mail.choices import set_choices
@@ -98,6 +99,27 @@ def test_an_address_mailed_is_not_mailed_again_that_week_written_another_way(con
 
     assert set(first) == {"Ana@Example.com"}
     assert later == {}
+
+
+@pytest.mark.parametrize(
+    ("failure", "sends"),
+    [
+        (requests.exceptions.ReadTimeout("no answer"), 1),
+        (requests.exceptions.ConnectTimeout("no route"), 2),
+    ],
+)
+def test_a_copy_is_sent_again_only_when_the_provider_surely_has_not_taken_it(conn, failure, sends):
+    _user(conn, "ana", "ana@example.com")
+    mailgun = MagicMock()
+    mailgun.send.side_effect = [failure, None]
+    with (
+        patch("mediaman.domain.mail.mailgun.MailgunClient", return_value=mailgun),
+        patch("mediaman.domain.mail.newsletter.now_utc", return_value=_MONDAY),
+    ):
+        send_newsletter(conn, _SECRET_KEY)
+        send_newsletter(conn, _SECRET_KEY)
+
+    assert mailgun.send.call_count == sends
 
 
 def _plays(conn, username: str) -> None:

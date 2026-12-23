@@ -14,7 +14,7 @@ from requests.exceptions import RequestException
 from mediaman.domain.library.pictures import library_band
 from mediaman.domain.mail.choices import weekly_recipients
 from mediaman.domain.mail.links import settings_url, signed_in_url, stop_url
-from mediaman.domain.mail.sending import MailTransportError, describe_refusal
+from mediaman.domain.mail.sending import MailTransportError, describe_refusal, may_have_gone
 from mediaman.platform.crypto import generate_download_token
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.format import mask_email
@@ -222,10 +222,13 @@ def _send_to_recipients(
                 describe_refusal(exc),
                 extra={"recipient": mask_email(email)},
             )
-            continue
-        except (RequestException, ValueError):
+            if not may_have_gone(exc):
+                continue
+        except (RequestException, ValueError) as exc:
             logger.exception("newsletter.send_failed", extra={"recipient": mask_email(email)})
-            continue
+            if not may_have_gone(exc):
+                continue
+        # One that got no answer may be out, so it counts as sent rather than go twice.
         sent += 1
         on_sent(email, week.invite)
     return sent, attempted

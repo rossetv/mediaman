@@ -231,7 +231,7 @@ class TestSendNewsletterWithNewTitles:
         _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
-        mock_mailgun_instance.send.side_effect = requests.ConnectionError("Mailgun is down")
+        mock_mailgun_instance.send.side_effect = requests.ConnectTimeout("Mailgun is down")
 
         with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
             result = send_newsletter(conn, _SECRET_KEY)
@@ -303,7 +303,7 @@ class TestSendNewsletterWithNewTitles:
         _add_new_title(conn)
 
         down = MagicMock()
-        down.send.side_effect = requests.ConnectionError("Mailgun is down")
+        down.send.side_effect = requests.ConnectTimeout("Mailgun is down")
         with patch(_PATCH_MAILGUN, return_value=down):
             send_newsletter(conn, _SECRET_KEY)
 
