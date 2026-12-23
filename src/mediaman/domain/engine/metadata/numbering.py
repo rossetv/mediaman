@@ -73,13 +73,15 @@ class RefreshPlan:
     episodes, marked ``unplaced``, so the store never deletes their rows. runtime_minutes
     is the series' typical episode length: TMDB's, else the middle one of the episodes'.
     new_unplaced holds a frozen series' unmatched regular episodes that aired no earlier than
-    its newest stored one, for a person to see."""
+    its newest stored one, for a person to see. untied is what refresh_episodes takes as such;
+    None where the source's answer may not be whole."""
 
     episodes: tuple[dict[str, Any], ...]
     disputes: tuple[Dispute, ...]
     unmatched: tuple[EpisodeInfo, ...] = ()
     runtime_minutes: int | None = None
     new_unplaced: tuple[EpisodeInfo, ...] = ()
+    untied: tuple[dict[str, Any], ...] | None = None
 
 
 def check_numbering_source(value: str) -> str:
@@ -235,7 +237,14 @@ def plan_refresh(
         disputes=tuple(disputes),
         unmatched=tuple(unplaced),
         runtime_minutes=_series_runtime(tmdb, items),
+        untied=tuple(map(_untied, unplaced)) if tmdb.whole else None,
     )
+
+
+def _untied(ep: EpisodeInfo, *, unread: bool = False) -> dict[str, Any]:
+    return {
+        **_ids_and_number(ep), "title": ep.title, "air_date_utc": ep.air_date_utc, "unread": unread,
+    }  # fmt: skip
 
 
 def _ids_and_number(ep: EpisodeInfo) -> dict[str, Any]:
@@ -541,7 +550,19 @@ def _plan_frozen(
     unmatched: list[EpisodeInfo] = []
     in_group = _group_positions(absolute_group, _episodes(tmdb.seasons))
     absolutes = _Absolutes(rows, in_group) if anime else None
+    # One whose id a stored episode still has, though it is tied to another, is not sure of either.
+    untied = [
+        _untied(ep)
+        for ep in _episodes(tmdb.seasons)
+        if any(
+            r["id"] not in used
+            for c in ("tvdb_episode_id", "tmdb_episode_id")
+            for r in by_id.get((c, getattr(ep, c)), ())
+        )
+    ]
     for ep, candidates in zip(left, near, strict=True):
+        if not (len(candidates) == 1 and claims[candidates[0]["id"]] == 1):
+            untied.append(_untied(ep, unread=_place(ep) in unfetched))
         if len(candidates) == 1 and claims[candidates[0]["id"]] == 1:
             matched.append((_place(ep), candidates))
             items += _frozen_items(ep, candidates, used, theirs, anime, nights=nights)
@@ -594,23 +615,6 @@ def _plan_frozen(
         moving = {row["id"] for _, row in nightly if row is not None}
         kept = [r for r in rows if r["id"] not in moving]
         items += _nights_by_year(nightly, kept, aired, tvmaze)
-    # The episode the source has at a stored one's number, aired with it, under other ids and
-    # another title: it is listed, though nothing else said of it is to be trusted.
-    there = {_place(ep): ep for ep in unmatched}
-    items += [
-        {
-            "season_number": r["season_number"],
-            "episode_number": r["episode_number"],
-            "tmdb_episode_id": r["tmdb_episode_id"],
-            "tvdb_episode_id": r["tvdb_episode_id"],
-        }
-        for r in rows
-        if r["id"] not in used
-        and r["id"] not in shown
-        and (same := there.get(_place_of(r))) is not None
-        and _within_a_day(same.air_date_utc, r["air_date_utc"])
-        and (r["tmdb_episode_id"] or r["tvdb_episode_id"])
-    ]
     newest = max(
         (r["air_date_utc"][:10] for r in proven if r["season_number"] > 0 and r["air_date_utc"]),
         default=None,
@@ -635,6 +639,7 @@ def _plan_frozen(
                 for r in rows
             )
         ),
+        untied=tuple(untied) if tmdb.whole else None,
     )
 
 

@@ -101,6 +101,8 @@ class SeriesInfo:
     alt_titles: tuple[AltTitle, ...] = ()
     #: News or a talk show, whose episodes are posted by the day they aired.
     by_date: bool = False
+    #: Every episode the source counts is among them, as far as it says.
+    whole: bool = True
 
     def __post_init__(self) -> None:
         _positive(

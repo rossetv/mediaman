@@ -14,8 +14,8 @@ import json
 import posixpath
 import re
 import sqlite3
-from collections.abc import Iterable, Mapping
-from datetime import date, timedelta
+from collections.abc import Callable, Iterable, Mapping
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from mediaman.domain.engine.state import IMPORT_STEPS, own_transaction
@@ -904,21 +904,74 @@ def _number(place: tuple[int, int]) -> str:
     return f"S{place[0]:02d}E{place[1]:02d}"
 
 
+# Of an episode {e}: a person asked for it alone or picked a release of it, or a download of it is
+# under way or waits to be imported.
+_SPOKEN_FOR = (
+    "(EXISTS (SELECT 1 FROM engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id"
+    " WHERE i.episode_id = {e}.id AND (i.active = 1 OR g.state = 'held' OR g.picked = 1))"
+    " OR EXISTS (SELECT 1 FROM engine_meta m"
+    f" WHERE m.key = '{ALONE}' || {{e}}.series_id || ':' || {{e}}.season_number))"
+)
+
+
 def dropped_sql(e: str) -> str:
     """The SQL condition of an episode *e* (an alias of ``engine_episodes``) the source has dropped:
-    it has no file, and nobody looks for it, counts it or shows it until the source lists it again.
+    nobody looks for it, counts it or shows it until the source lists it again.
 
-    One refresh that lacks it says little, as an answer can come in half: a later one must lack it
-    too. A season the source lacks altogether came with the library and is real, and one a person
-    kept is theirs."""
+    Never one with a file, one a person kept, nor one that is _SPOKEN_FOR. A season the source lacks altogether came
+    with the library and is real."""
     return (
-        f"({e}.gone_from_source_at IS NOT NULL AND {e}.file_id IS NULL"
-        f" AND {e}.numbering_settled = 0"
-        f" AND EXISTS (SELECT 1 FROM engine_series d WHERE d.id = {e}.series_id"
-        f" AND d.last_refreshed_at > {e}.gone_from_source_at)"
+        f"({e}.dropped_at IS NOT NULL AND {e}.file_id IS NULL AND {e}.numbering_settled = 0"
         f" AND EXISTS (SELECT 1 FROM engine_episodes l WHERE l.series_id = {e}.series_id"
-        f" AND l.season_number = {e}.season_number AND l.gone_from_source_at IS NULL))"
+        f" AND l.season_number = {e}.season_number AND l.gone_from_source_at IS NULL)"
+        f" AND NOT {_SPOKEN_FOR.format(e=e)})"
     )
+
+
+#: Two answers no further apart may be one poor answer, read twice.
+_LACKS_APART = timedelta(hours=20)
+#: How far apart two sources may date one episode.
+_DATED_APART = timedelta(days=31)
+
+
+def _may_be_listed(untied: Iterable[Mapping[str, Any]]) -> Callable[[sqlite3.Row], bool]:
+    """Whether one of the source's episodes *untied* to any stored one may be the episode of a
+    row: one whose TVDB id is not read yet may be any."""
+    unread = False
+    ids: set[tuple[str, int]] = set()
+    seasons: set[int] = set()
+    names: set[str] = set()
+    days: list[date | None] = []
+    for ep in untied:
+        unread = unread or bool(ep.get("unread"))
+        ids |= {(c, ep[c]) for c in _ID_COLUMNS if ep.get(c) is not None}
+        seasons.add(ep["season_number"])
+        names.add(normalise_alias(ep.get("title") or ""))
+        day = _day(ep.get("air_date_utc"))
+        # Many specials are never dated: that says nothing of a regular episode.
+        if day is not None or ep["season_number"] > 0:
+            days.append(day)
+    names.discard("")
+
+    def may_be(row: sqlite3.Row) -> bool:
+        own = _day(row["air_date_utc"])
+        return (
+            unread
+            or row["season_number"] in seasons
+            or all(row[c] is None for c in _ID_COLUMNS)
+            or any((c, row[c]) in ids for c in _ID_COLUMNS)
+            or normalise_alias(row["title"] or "") in names
+            or any(own is None or d is None or abs(own - d) <= _DATED_APART for d in days)
+        )
+
+    return may_be
+
+
+def _day(text: str | None) -> date | None:
+    try:
+        return date.fromisoformat((text or "").strip()[:10])
+    except ValueError:
+        return None
 
 
 _DISPUTED = "the sources number this episode differently"
@@ -998,6 +1051,8 @@ def refresh_episodes(
     series_id: int,
     episodes: Iterable[Mapping[str, Any]],
     now: str,
+    *,
+    untied: Iterable[Mapping[str, Any]] | None = None,
 ) -> None:
     """Bring the series' episodes in line with the source's list.
 
@@ -1030,9 +1085,12 @@ def refresh_episodes(
 
     An episode the source no longer lists is deleted only when it is monitored, has no
     file and no active grab, outside an evicted season of a series that is not frozen, and
-    when an earlier refresh lacked it too or its number is another's now.
-    A kept one has gone_from_source_at set and keeps its number; it is wanted as before until
-    it counts as dropped (see dropped_sql). It is flagged only when another episode has its number (see
+    when its number is another's now or two refreshes, a day apart, were certain it is gone.
+    A kept one has gone_from_source_at set and keeps its number, and those two refreshes drop it
+    (see dropped_sql); until then it is wanted as before. *untied* holds the source's episodes the
+    caller could tie to no stored one, or not for certain: one that may be the missing episode
+    leaves its absence uncertain. None says the answer may not be whole: it is certain of nothing.
+    A kept one is flagged only when another episode has its number (see
     _flag_conflicts). An item marked ``unplaced`` (an episode the picked episode group
     leaves out) is not added, and the row it matches is never deleted. An episode a
     person kept while unlisted is not deleted. A filed episode reissued under other ids
@@ -1213,18 +1271,46 @@ def refresh_episodes(
                 _flag_shared(conn, row, items)
         reissued: set[tuple[str, str]] = set()
         given = {(ep["season_number"], ep["episode_number"]) for ep in items}
+        seasons_listed = {row["season_number"] for row, _ in pairs}
+        spoken_for = {
+            r[0]
+            for r in conn.execute(
+                "SELECT e.id FROM engine_episodes e WHERE e.series_id = ?"
+                f" AND {_SPOKEN_FOR.format(e='e')}",
+                (series_id,),
+            )
+        }
+        may_be_listed = _may_be_listed(
+            (*(untied or ()), *new, *(e for e in listed if e.get("unplaced")))
+        )
+        conn.executemany(
+            "UPDATE engine_episodes SET lacked_at = NULL, dropped_at = NULL WHERE id = ?",
+            [(row["id"],) for row in rows if row["id"] in seen and row["lacked_at"]],
+        )
         for row in rows:
             if row["id"] in seen:
                 continue
             first_gone = row["gone_from_source_at"] is None
             kept_by_person = not first_gone and row["numbering_settled"]
             unplaced = any((c, row[c]) in left_out for c in _ID_COLUMNS)
+            certain = (
+                untied is not None
+                and not unplaced
+                and row["file_id"] is None
+                and row["id"] not in spoken_for
+                and (not frozen or row["season_number"] in seasons_listed)
+                and not may_be_listed(row)
+            )
+            again = bool(row["lacked_at"]) and (
+                datetime.fromisoformat(now) - datetime.fromisoformat(row["lacked_at"])
+                >= _LACKS_APART
+            )
             if (
                 not (frozen or unplaced or kept_by_person or row["season_number"] in evicted)
                 and row["file_id"] is None
                 and row["monitored"]
                 and row["id"] not in held
-                and (not first_gone or _place(row) in given)
+                and (_place(row) in given or (certain and again))
             ):
                 conn.execute("DELETE FROM engine_episodes WHERE id = ?", (row["id"],))
                 continue
@@ -1234,6 +1320,15 @@ def refresh_episodes(
                     "UPDATE engine_episodes SET gone_from_source_at = ?, numbering_settled = 0"
                     " WHERE id = ?",
                     (now, row["id"]),
+                )
+            if untied is not None and (certain or row["lacked_at"]):
+                conn.execute(
+                    "UPDATE engine_episodes SET lacked_at = ?, dropped_at = ? WHERE id = ?",
+                    (
+                        (row["lacked_at"] or now) if certain else None,
+                        (row["dropped_at"] or (now if again else None)) if certain else None,
+                        row["id"],
+                    ),
                 )
             key = _reissue_key(row["title"], row["air_date_utc"])
             if row["season_number"] in evicted and key is not None:

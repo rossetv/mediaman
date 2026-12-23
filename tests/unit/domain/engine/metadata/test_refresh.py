@@ -10,7 +10,7 @@ import pytest
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLookup
 from mediaman.domain.engine.metadata.refresh import (
     RETRY_AFTER,
@@ -626,6 +626,36 @@ def test_an_ended_series_with_nothing_recent_is_not_refreshed_again_soon(conn):
     assert store.get_series(conn, series)["status"] == "Ended"
 
 
+def test_an_ended_series_that_lacks_a_wanted_episode_is_asked_once_more_a_day_later(conn):
+    series = _series(conn)
+    sources = _sources(conn, tmdb=FakeTmdb(conn))
+    sources.tmdb.infos[1] = _info(status="Ended")
+    run_due_refreshes(conn, NOW, 5, sources)
+    sources.tmdb.infos[1] = _info(status="Ended", episodes=2)
+    first = NOW + timedelta(days=40)
+    assert run_due_refreshes(conn, first, 5, sources) == 1
+    assert len(store.list_episodes(conn, series)) == 3
+
+    assert run_due_refreshes(conn, first + timedelta(hours=23), 5, sources) == 0
+    assert run_due_refreshes(conn, first + timedelta(hours=25), 5, sources) == 1
+    # A series numbered by TMDB has only what TMDB lists.
+    assert len(store.list_episodes(conn, series)) == 2
+    assert run_due_refreshes(conn, first + timedelta(days=3), 5, sources) == 0
+
+
+@pytest.mark.parametrize("source", ["tmdb", "frozen"])
+def test_an_empty_answer_of_tmdb_counts_for_nothing(conn, source):
+    series = _series(conn, numbering_source=source)
+    for n in (1, 2, 3):
+        store.add_episode(conn, series, 1, n, tmdb_episode_id=100 + n, air_date_utc="2020-01-01")
+    sources = _sources(conn, tmdb=FakeTmdb(conn))
+    for day, answer in enumerate((_info(episodes=1), replace(_info(), seasons=()), _info())):
+        sources.tmdb.infos[1] = answer
+        refresh_title(conn, "series", series, NOW + timedelta(days=day), sources)
+        looked_for = wanted.wanted_episodes(conn, lambda *_a: False)
+        assert [r["episode_number"] for r in looked_for] == [1, 2, 3]
+
+
 def test_a_movie_read_before_is_not_due_until_its_release_dates_say_so(conn):
     movie = _movie(conn)
     tmdb = FakeTmdb(conn)
@@ -852,8 +882,8 @@ def test_nothing_is_put_up_for_an_episode_that_is_not_a_followed_shows_new_one(
 
 def _rested_movies(conn, *monitored):
     """Films refreshed two days ago and long since out, which the schedule leaves alone."""
-    for n, wanted in enumerate(monitored):
-        _movie(conn, 500 + n, monitored=wanted)
+    for n, looked_for in enumerate(monitored):
+        _movie(conn, 500 + n, monitored=looked_for)
     conn.execute(
         "UPDATE engine_movies SET release_date = '2020-01-01', last_refreshed_at = ?",
         ((NOW - timedelta(days=2)).isoformat(),),

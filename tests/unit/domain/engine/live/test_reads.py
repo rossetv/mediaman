@@ -279,16 +279,16 @@ def test_the_calendar_reads_episodes_through_the_air_date_index(conn, show):
 
 def test_an_episode_the_source_dropped_leaves_a_season_it_lists_in_part_finished(conn, show):
     listed = {"tmdb_episode_id": 1, "season_number": 1, "episode_number": 1}
-    conn.execute("UPDATE engine_episodes SET tmdb_episode_id = 1 WHERE episode_number = 1")
+    conn.execute("UPDATE engine_episodes SET tmdb_episode_id = episode_number")
     # A frozen series keeps every row the source lacks.
     conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     store.add_season(conn, show, 2, now=STAMP)
     two_id = store.add_episode(conn, show, 2, 1, air_date_utc="2026-03-01")
     conn.commit()
-    store.refresh_episodes(conn, show, [listed], STAMP)
+    store.refresh_episodes(conn, show, [listed], STAMP, untied=())
     # After one answer that lacks them they are told as they are looked for.
     assert reads.states(conn, [SHOW], NOW)[SHOW].seasons[0].missing == 1
-    store.refresh_episodes(conn, show, [listed], NOW.isoformat())
+    store.refresh_episodes(conn, show, [listed], NOW.isoformat(), untied=())
 
     one, two = reads.states(conn, [SHOW], NOW)[SHOW].seasons
 

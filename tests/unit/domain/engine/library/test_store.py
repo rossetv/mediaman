@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -129,13 +129,13 @@ def test_an_episode_the_source_lacks_keeps_its_number_and_asks_nothing(conn, ser
     store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2), _ep(102, 1, 3)], NOW)
     with_file, without, _ = (r["id"] for r in store.list_episodes(conn, series))
     store.add_episode_file(conn, with_file, "a.mkv", NOW)
-    store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATER)
+    store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATER, untied=())
     kept = store.get_episode(conn, with_file)
     assert (kept["gone_from_source_at"], kept["numbering_review"]) == (LATER, 0)
     # A TMDB-numbered series drops a wanted episode with no file, as TMDB is its numbering, once
     # a second answer lacks it too: the first may have come in half.
     assert store.get_episode(conn, without) is not None and without in _wanted_ids(conn)
-    store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATEST)
+    store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATEST, untied=())
     assert store.get_episode(conn, without) is None
 
 
@@ -712,35 +712,77 @@ def _listed(*numbers):
     return [{"tvdb_episode_id": 10 + n, "season_number": 1, "episode_number": n} for n in numbers]
 
 
+def _answers(conn, sid, *answers):
+    """Refreshes a day apart from NOW, each with the episodes of season 1 listed; None for an answer
+    that may not be whole."""
+    for days, numbers in enumerate(answers):
+        at = (datetime.fromisoformat(NOW) + timedelta(days=days)).isoformat()
+        whole = numbers is not None
+        listed = _listed(*(numbers if whole else (1,)))
+        store.refresh_episodes(conn, sid, listed, at, untied=() if whole else None)
+
+
 def test_an_episode_the_source_drops_is_not_looked_for_until_it_is_listed_again(conn):
     sid, (first, dropped, filed) = _frozen(conn, 1, 2, 3)
     store.add_episode_file(conn, filed, "a.mkv", NOW)
-    store.refresh_episodes(conn, sid, _listed(1, 2, 3), NOW)
-    store.refresh_episodes(conn, sid, _listed(1), LATER)
-    store.refresh_episodes(conn, sid, _listed(1), LATEST)
+    _answers(conn, sid, (1, 2, 3), (1,), (1,))
     assert dropped not in _wanted_ids(conn) and first in _wanted_ids(conn)
     assert store.get_episode(conn, filed)["file_id"] is not None
-    store.refresh_episodes(conn, sid, _listed(1, 2), "2026-04-01T12:00:00+00:00")
+    _answers(conn, sid, (1, 2))
+    assert dropped in _wanted_ids(conn)
+    _answers(conn, sid, (1,))
     assert dropped in _wanted_ids(conn)
 
 
-@pytest.mark.parametrize("answers", [[(1,)], [(1,), (1, 2, 3)], [(1,), ()], [(), ()]])
+@pytest.mark.parametrize(
+    "answers", [[(1,)], [(1,), (1, 2, 3), (1,)], [(1,), ()], [(1,), None], [None, None, (1,)]]
+)
 def test_one_poor_answer_of_the_source_drops_no_episode(conn, answers):
     sid, ids = _frozen(conn, 1, 2, 3)
-    store.refresh_episodes(conn, sid, _listed(1, 2, 3), NOW)
-    for numbers, at in zip(answers, (LATER, LATEST), strict=False):
-        store.refresh_episodes(conn, sid, _listed(*numbers), at)
+    _answers(conn, sid, (1, 2, 3), *answers)
     assert set(ids) <= _wanted_ids(conn)
 
 
-def test_an_episode_a_person_kept_is_looked_for_though_the_source_dropped_it(conn):
-    sid, (_, kept) = _frozen(conn, 1, 2)
-    store.refresh_episodes(conn, sid, _listed(1), LATER)
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (kept,))
+def test_two_answers_on_one_day_drop_no_episode_nor_do_those_of_an_older_version(conn, series):
+    sid, (_, lacked) = _frozen(conn, 1, 2)
+    for hour in (12, 18):
+        store.refresh_episodes(conn, sid, _listed(1), f"2026-01-01T{hour}:00:00+00:00", untied=())
+    assert lacked in _wanted_ids(conn)
+    # An older version noted only since when it was not listed.
+    conn.execute("UPDATE engine_episodes SET lacked_at = NULL, gone_from_source_at = '2025-01-01'")
+    store.refresh_episodes(conn, sid, _listed(1), LATER, untied=())
+    assert lacked in _wanted_ids(conn)
+
+
+@pytest.mark.parametrize("spared", ["kept", "alone", "sending", "held", "picked", "filed"])
+def test_an_episode_a_person_or_a_download_holds_is_not_dropped(conn, spared):
+    sid, (_, episode) = _frozen(conn, 1, 2)
+    _answers(conn, sid, (1,), (1,))
+    assert episode not in _wanted_ids(conn)
+    if spared == "kept":
+        conn.execute("UPDATE engine_episodes SET numbering_settled = 1 WHERE id = ?", (episode,))
+    elif spared == "alone":
+        conn.execute("INSERT INTO engine_meta VALUES (?, '1')", (f"{store.ALONE}{sid}:1",))
+    elif spared == "filed":
+        store.add_episode_file(conn, episode, "b.mkv", NOW)
+    else:
+        grab = state.begin_grab(
+            conn, tracking_id="t1", kind="tv", title_id=sid, release_title="Example.S01E02",
+            origin="press", now=NOW, episode_ids=[episode], picked=int(spared == "picked"),
+        )  # fmt: skip
+        if spared != "sending":
+            conn.execute("UPDATE engine_grab_items SET active = 0")
+            conn.execute(
+                "UPDATE engine_grabs SET state = ? WHERE id = ?",
+                ("held" if spared == "held" else "failed", grab),
+            )
     conn.commit()
-    store.accept_source_numbering(conn, kept)
-    store.refresh_episodes(conn, sid, _listed(1), LATEST)
-    assert kept in _wanted_ids(conn)
+    dropped = f"SELECT e.id FROM engine_episodes e WHERE {store.dropped_sql('e')}"
+    assert conn.execute(dropped).fetchall() == []
+    # Nor is it deleted of a show that TMDB numbers.
+    conn.execute("UPDATE engine_series SET numbering_source = 'tmdb'")
+    _answers(conn, sid, (1,), (1,), (1,))
+    assert store.get_episode(conn, episode) is not None
 
 
 def test_an_episode_a_frozen_source_no_longer_lists_is_still_wanted_and_not_asked_about(conn):

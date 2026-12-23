@@ -75,6 +75,9 @@ logger = logging.getLogger(__name__)
 RETRY_AFTER = timedelta(hours=1)
 #: A title refreshed within this long is not picked again, however the schedule reads.
 MIN_GAP = timedelta(hours=1)
+#: A series whose last refresh first missed an episode that is looked for is asked again after
+#: this long, once, so that it is not looked for until the next one is due.
+_LACKED_AGAIN = timedelta(days=1)
 _RATE_LIMIT_PAUSE = timedelta(minutes=15)
 _AUTH_PAUSE = timedelta(hours=1)
 #: Most per-episode TVDB id reads one frozen series' refresh makes; the rest wait for the next.
@@ -253,11 +256,24 @@ def _due(
     asked = namesakes.films_asked(conn)
     recent = _recent_episodes(conn, at)
     awaited = _keys(conn, _XEM_AWAITED)
+    lacking = {
+        row[0]
+        for row in conn.execute(
+            "SELECT s.id FROM engine_series s WHERE s.last_refreshed_at <= ? AND EXISTS (SELECT 1"
+            " FROM engine_episodes e WHERE e.series_id = s.id AND e.monitored = 1"
+            " AND e.dropped_at IS NULL AND e.lacked_at = s.last_refreshed_at)",
+            ((at - _LACKED_AGAIN).isoformat(),),
+        )
+    }
     for row in conn.execute("SELECT id, last_refreshed_at, status FROM engine_series"):
         if _skip(sources, ("series", row["id"]), row["last_refreshed_at"], at):
             continue
-        if f"{_XEM_AWAITED}{row['id']}" in awaited or schedule.series_due(
-            row["last_refreshed_at"], row["status"], recent.get(row["id"], ()), at
+        if (
+            f"{_XEM_AWAITED}{row['id']}" in awaited
+            or row["id"] in lacking
+            or schedule.series_due(
+                row["last_refreshed_at"], row["status"], recent.get(row["id"], ()), at
+            )
         ):
             found.append((row["last_refreshed_at"] or "", "series", row["id"]))
     dated = _keys(conn, _HOME_DATE_KNOWN)
@@ -636,7 +652,7 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
     row = store.get_series(conn, series_id)
     if row is None:
         raise LookupError(f"no series {series_id}")
-    store.refresh_episodes(conn, series_id, read.plan.episodes, stamp)
+    store.refresh_episodes(conn, series_id, read.plan.episodes, stamp, untied=read.plan.untied)
     conn.execute(
         "UPDATE engine_series SET status = COALESCE(?, status),"
         " tvdb_id = COALESCE(tvdb_id, ?), imdb_id = COALESCE(imdb_id, ?),"

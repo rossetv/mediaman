@@ -185,7 +185,7 @@ def test_a_redownload_searches_a_given_up_season_again(conn, series):
 def test_a_redownload_leaves_episodes_the_source_dropped_unmonitored(conn, series):
     wanted.mark_evicted(conn, "series", series, 1, LATER)
     for at in (NOW, LATER):
-        store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], at)
+        store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], at, untied=())
     wanted.redownload(conn, "series", series, 1, now=LATER)
     gone = next(r for r in store.list_episodes(conn, series) if r["tmdb_episode_id"] == 10)
     assert gone["monitored"] == 0
