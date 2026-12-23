@@ -131,7 +131,7 @@ class Refresher:
 
 
 class Pressed(list):
-    def __call__(self, unit):
+    def __call__(self, unit, first=frozenset()):
         self.append(unit)
 
 
