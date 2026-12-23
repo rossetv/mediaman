@@ -479,7 +479,7 @@ def install_root_filter(secrets: Iterable[str] = ()) -> ScrubFilter:
                 _root_filter.register_secret(s)
         local_ref = _root_filter
 
-        if not any(isinstance(h, _StderrHandler) for h in mediaman_logger.handlers):
+        if not mediaman_logger.handlers:
             mediaman_logger.addHandler(_stderr_handler(logging.INFO))
         # Under uvicorn the effective level is root's WARNING, which would
         # drop every INFO line; an explicitly set level is left alone.
@@ -506,7 +506,9 @@ def _install_server_filters(scrub: ScrubFilter) -> None:
     """Scrub what uvicorn and APScheduler print outside the mediaman logger.
 
     The app starts uvicorn with no logging config, so the handler here writes
-    its lines.  Started another way, uvicorn applies its own config after the
+    its lines.  A logger that already has a handler, as under the server's own
+    command line, keeps it and gets no second one; that handler scrubs too.
+    Started another way, uvicorn applies its own config after the
     app is created, replacing the handlers of its loggers but keeping their
     filters, so the uvicorn filters go on the loggers, where every uvicorn
     record is logged directly.  APScheduler logs from child loggers that nothing configures
@@ -532,10 +534,10 @@ def _install_server_filters(scrub: ScrubFilter) -> None:
     scheduler_logger = logging.getLogger("apscheduler")
     with _root_filter_lock:
         for logger, level in ((server_logger, logging.INFO), (scheduler_logger, logging.WARNING)):
-            if not any(isinstance(h, _StderrHandler) for h in logger.handlers):
-                handler = _stderr_handler(level)
+            if not logger.handlers:
+                logger.addHandler(_stderr_handler(level))
+            for handler in logger.handlers:
                 handler.addFilter(scrub)
-                logger.addHandler(handler)
 
 
 def register_secret(secret: str) -> None:

@@ -127,6 +127,7 @@ def _set_up_logging() -> None:
     logging.captureWarnings(True)
     sys.excepthook = _log_unhandled
     threading.excepthook = _log_unhandled_in_thread
+    sys.unraisablehook = _log_unraisable
 
 
 class _SaidOnce(logging.Filter):
@@ -160,6 +161,20 @@ def _log_unhandled_in_thread(args: threading.ExceptHookArgs) -> None:
         name,
         exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
     )
+
+
+def _log_unraisable(unraisable: sys.UnraisableHookArgs) -> None:
+    said = unraisable.err_msg or "Exception ignored in"
+    if unraisable.object is not None:
+        # Made into text here: a record holding the object would keep it alive.
+        try:
+            about = repr(unraisable.object)
+        except Exception:  # rationale: the line must be written whatever the object does
+            about = "<object with no repr>"
+        said = f"{said}: {about}"
+    error = unraisable.exc_value
+    trace = (unraisable.exc_type, error, unraisable.exc_traceback) if error else None
+    logger.error("%s", said, exc_info=trace)
 
 
 def _resolve_bind_host() -> str:

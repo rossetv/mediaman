@@ -574,6 +574,17 @@ class TestServerLogs:
         )
         assert (f'" {status}' in server_logs[0].getvalue()) is kept
 
+    def test_set_up_after_the_servers_own_writes_a_line_once_and_scrubbed(
+        self, server_logs, capsys
+    ) -> None:
+        _, err = server_logs
+        install_root_filter()
+        install_root_filter()
+        logging.getLogger("uvicorn.error").error("refused %s", self.SECRET)
+        written = err.getvalue() + capsys.readouterr().err
+        assert written.count("refused") == 1
+        assert self.SECRET not in written
+
     def test_access_log_keeps_tokenless_target(self, server_logs) -> None:
         logging.getLogger("uvicorn.access").info(
             '%s - "%s %s HTTP/%s" %d', "10.0.0.1:5000", "GET", "/downloads?page=2", "1.1", 200
