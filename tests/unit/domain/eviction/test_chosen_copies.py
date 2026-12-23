@@ -988,7 +988,7 @@ def test_a_copy_chosen_by_hand_waits_one_day_even_beside_a_file(chosen):
 
 # --- What may take the place of a chosen copy once it is here ----------------------------------
 
-PASSED_OVER = "you chose the copy that is here, and this one was on offer then"
+PASSED_OVER = "a copy chosen by hand is here, and this one was on offer then"
 
 
 @pytest.mark.parametrize(
