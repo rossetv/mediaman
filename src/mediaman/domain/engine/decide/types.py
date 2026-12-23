@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 
 from mediaman.domain.engine.api import Kind, Rejection
@@ -133,6 +133,8 @@ class TitleContext:
     active: frozenset[int] = frozenset()
     #: Slots whose file a person stopped a copy of: nothing takes its place by itself.
     stopped: frozenset[int] = frozenset()
+    #: Slots whose file a person chose, and when: what was on offer then, they passed over.
+    chosen_at: Mapping[int, datetime] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import replace
+from datetime import UTC, datetime
 
 from mediaman.domain.engine.api import Kind, RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
@@ -49,6 +50,7 @@ from mediaman.domain.engine.release.quality import Modifier
 from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.tv.cast.tracks import LANGUAGES
+from mediaman.shared.time import parse_iso_utc
 
 _MB = 1024 * 1024
 #: A release named "sample" and smaller than this is a sample, not the episode or film.
@@ -539,6 +541,11 @@ def _wanted(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     return found
 
 
+def _posted(candidate: Candidate) -> datetime:
+    """When it was posted; one that does not say counts as long on offer."""
+    return parse_iso_utc(candidate.published_at) or datetime.min.replace(tzinfo=UTC)
+
+
 def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     """Every file it would replace must be worth replacing (Sonarr's season pack rule "all"), and
     none is by the release it came from, whatever is stored of it: that would bring it back."""
@@ -569,7 +576,8 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         stopped = slot in ctx.stopped
         better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
         sure = not _cannot_tell(candidate, ctx)
-        if better and not stopped and not own and not only_alone and sure:
+        passed = slot in ctx.chosen_at and _posted(candidate) <= ctx.chosen_at[slot]
+        if better and not stopped and not own and not only_alone and sure and not passed:
             continue
         text = "it is no better than the file already there"
         if stopped:
@@ -578,6 +586,8 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "it is the release the file already there came from"
         elif better and only_alone:
             text = f"{only_alone}, so it does not replace the file there"
+        elif better and passed:
+            text = "you chose the copy that is here, and this one was on offer then"
         elif better:
             text = "it may be another title, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
