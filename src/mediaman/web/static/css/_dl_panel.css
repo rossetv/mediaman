@@ -116,7 +116,7 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp-acts .dlp-quiet { padding: 0 10px; }
 .dlp-acts .dlp-quiet:last-child { margin-right: -10px; margin-left: auto; }
 @media (hover: hover) { .dlp-quiet:hover { background: var(--s2); color: var(--t1); } }
-.dlp-acts .btn[data-as] { display: inline-grid; flex: none; }
+.dlp-acts .btn[data-as] { display: inline-grid; flex: none; grid-template-rows: 1fr 0; row-gap: 0; }
 .dlp-acts .btn[data-as]::before { content: attr(data-as); grid-row: 2; height: 0; overflow: hidden; visibility: hidden; }
 .dlp-as { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
 /* Delete stays beside Not now, never on a line of its own under it: a long name breaks inside. */
