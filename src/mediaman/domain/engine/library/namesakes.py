@@ -1206,14 +1206,23 @@ def _is_over(
     wrong: Mapping[int, Sequence[str]],
 ) -> bool:
     """Whether nobody offers the right copy of the file of *rows*, looked for *since* then: enough
-    that came were wrong, or a search brought nothing for it."""
+    that came were wrong, or a search brought nothing for it. While another search waits or runs
+    nothing says so yet: what was found for it may wait for a place among the show's downloads."""
     if _last_try(conn, rows, since)[0]:
         return False
-    return any(
-        sum(at >= since for at in wrong.get(row["episode"], ())) >= TRIES for row in rows
-    ) or all(
-        _was_searched(conn, series_id, season, rows, since, answered=True)
-        for season in {row["season"] for row in rows}
+    if any(sum(at >= since for at in wrong.get(row["episode"], ())) >= TRIES for row in rows):
+        return True
+    seasons = {row["season"] for row in rows}
+    searching = {
+        season
+        for (season,) in conn.execute(
+            "SELECT season_number FROM engine_search_jobs WHERE kind = 'tv' AND title_id = ?"
+            " AND finished_at IS NULL",
+            (series_id,),
+        )
+    }
+    return searching.isdisjoint({None, *seasons}) and all(
+        _was_searched(conn, series_id, season, rows, since, answered=True) for season in seasons
     )
 
 
