@@ -583,7 +583,7 @@ class SearchRunner:
             stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         follows = follows and asked and job["reason"] == "retry"
         enough = allowance.kept_enough(conn, unit) if follows else frozenset()
-        verdicts = self._judge(conn, hits, ctx, aired)
+        verdicts = self._judge(conn, hits, ctx, aired, fills=True)
         tried = _still_tried(verdicts, ctx, stopped, enough)
         ranked = rank(
             (v.candidate for v in tried if self._may_take(conn, v, ctx, aired, replacing)),
@@ -894,7 +894,7 @@ class SearchRunner:
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
         aired = aired_ids(conn, unit, now)
-        verdicts = self._judge(conn, hits, ctx, aired)
+        verdicts = self._judge(conn, hits, ctx, aired, fills=True)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         enough = allowance.kept_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
@@ -1663,11 +1663,13 @@ class SearchRunner:
         aired: frozenset[int],
         *,
         any_size: bool = False,
+        fills: bool = False,
     ) -> list[Verdict]:
         """A verdict on each release, once however many queries found it. One with no guid is
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
         season pack is refused while an episode it holds has not aired. With *any_size* none is
-        refused for want of room."""
+        refused for want of room. With *fills* a season a person chose holds only the episodes with
+        no file, as their word has it take no file's place."""
         free = None if any_size else free_bytes_for(conn, ctx.unit)
         room = allowance.room_for(conn, ctx, free)
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
@@ -1679,9 +1681,16 @@ class SearchRunner:
             try:
                 candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
                 if _key(candidate) not in verdicts:
-                    verdicts[_key(candidate)] = self._verdict(
-                        conn, candidate, ctx, aired, room(candidate), bad
-                    )
+                    empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
+                    judged = ctx
+                    if fills and empty and candidate.season_pack and chosen(candidate, ctx):
+                        judged = replace(ctx, standings={})
+                    verdict = self._verdict(conn, candidate, judged, aired, room(candidate), bad)
+                    if judged is not ctx:
+                        # Only now, as its size is that of the whole season.
+                        filling = replace(candidate, episode_ids=empty)
+                        verdict = replace(verdict, candidate=filling)
+                    verdicts[_key(candidate)] = verdict
             except sqlite3.Error:
                 # The database failing is no fault of this post's.
                 raise

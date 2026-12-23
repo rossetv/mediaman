@@ -1150,6 +1150,65 @@ def test_a_second_yes_for_an_episode_claims_no_room_beside_the_first(world, sear
         assert claims() == [13], "the other may still come"
 
 
+def test_the_rest_of_a_chosen_season_is_still_fetched_once_one_of_its_episodes_came(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    """It was missed once, as a release of that episode was said yes to, and is back."""
+    conn, had = world.conn, _Episodes({"S01": 12})
+    with _Hunt(world, ["", ""], had, _Sent(world)) as hunt:
+        # The season is of a fit size for its two episodes, though not for one.
+        conn.execute("UPDATE engine_quality_profiles SET max_mb_per_min = 0.012")
+        conn.execute("UPDATE engine_series SET runtime_minutes = 45")
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        title = hunt.unit.title_id
+        first, second = (e["id"] for e in store.list_episodes(conn, title))
+        _yes_to_it(world, hunt)
+        as_ever, had.search = had.search, lambda *_, **__: []
+        world.now += timedelta(days=1)
+        assert hunt.search() == "none_found"
+        store.record_episode_file(conn, (first,), "1.mkv", ISO, size_bytes=UNIT)
+        world.listed(world.library / "Quiet Engines" / "1.mkv", 1)
+        wishes.search_again(conn, world.now)
+        assert state.titles_chosen_for(conn) != [] and world.engine.wishes() == ()
+
+        had.search = as_ever
+        world.now += timedelta(hours=1)
+        assert hunt.search() == "no_space"
+        assert wishes.in_question(conn, world.now) == []
+        assert [landing.bytes for landing, _ in world.engine.wishes()] == [12 * UNIT]
+        world.set_free(40)
+        assert wishes.search_again(conn, world.now) == 1
+        assert hunt.search() == "grabbed"
+
+        # The file that came is not for it to replace.
+        items = conn.execute("SELECT episode_id FROM engine_grab_items").fetchall()
+        assert [tuple(row) for row in items] == [(second,)]
+        assert state.titles_chosen_for(conn) == []
+
+
+def test_a_word_on_the_rest_of_a_season_ends_its_choice_and_nothing_less_does(world, search):  # noqa: F811
+    """One of its episodes came, and then a release of the other is said yes to."""
+    conn, had = world.conn, _Episodes({"S01": 12})
+    with _Hunt(world, ["", ""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        title = hunt.unit.title_id
+        _yes_to_it(world, hunt)
+        first = store.list_episodes(conn, title)[0]["id"]
+        store.record_episode_file(conn, (first,), "1.mkv", ISO, size_bytes=UNIT)
+        wishes.search_again(conn, world.now)
+        [season] = state.chosen_releases(conn, "tv", title)
+
+        had.offered = {"S01E02": 13}
+        world.now += timedelta(days=1)
+        asked = _yes_to_it(world, hunt)
+
+        [left] = state.chosen_releases(conn, "tv", title)
+        assert left["wish"]["ref"] == asked.ref != season["wish"]["ref"]
+
+
 SILENT = "gone, and the first queries never get an answer"
 
 

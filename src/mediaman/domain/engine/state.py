@@ -1107,13 +1107,13 @@ GONE_AFTER = timedelta(hours=6)
 
 def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
     """The releases a person said are the title's, each as its ``season`` (of the search that found
-    it), the ``episodes`` it holds, ``copies``, the (indexer id, guid) of each post of it,
-    ``ways``, of each the queries that brought it, and ``wish``, all it takes to wait for its room
-    whatever later searches find; one an earlier version kept lacks the last two. ``looked``,
-    ``missing``, since when each post is, ``gone``, whether it is, ``tried``, the queries answered
-    without it since it was last missed or seen, ``seen``, when a search last saw one, and ``told``,
-    when one last told of any, are kept by ``look_for_chosen``; ``silent``, when each query last got
-    no answer, by ``note_silent``."""
+    it), the ``episodes`` it is to bring, ``pack``, whether it is a season's, ``copies``, the
+    (indexer id, guid) of each post of it, ``ways``, of each the queries that brought it, and
+    ``wish``, all it takes to wait for its room whatever later searches find; one an earlier version
+    kept lacks the last two. ``looked``, ``missing``, since when each post is, ``gone``, whether it
+    is, ``tried``, the queries answered without it since it was last missed or seen, ``seen``, when
+    a search last saw one, and ``told``, when one last told of any, are kept by ``look_for_chosen``;
+    ``silent``, when each query last got no answer, by ``note_silent``."""
     row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
     return [
         {**one, "copies": [(i, g) for i, g in one["copies"]]}
@@ -1137,7 +1137,7 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
             return
         posts = [(c["indexer_id"], c["guid"]) for c in copies]
         kept = [json.loads(c["parsed"] or "{}") for c in copies]
-        episodes = kept[0].get("episode_ids") or []
+        episodes, pack = kept[0].get("episode_ids") or [], bool(kept[0].get("season_pack"))
         ways = [one.get("ways") or [] for one in kept]
         wish = {
             "ref": f"wish-{job_id}-{rank}",
@@ -1157,8 +1157,8 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
         ]
         _set_chosen(
             conn, job["kind"], job["title_id"],
-            [*others, {"season": job["season_number"], "episodes": episodes, "copies": posts,
-                       "ways": ways, "wish": wish}],
+            [*others, {"season": job["season_number"], "episodes": episodes, "pack": pack,
+                       "copies": posts, "ways": ways, "wish": wish}],
         )  # fmt: skip
         conn.execute(
             "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.unsure', json('false'))"
@@ -1312,6 +1312,22 @@ def refuse_release(
             "UPDATE engine_release_candidates SET rank = NULL WHERE search_job_id = ? AND rank = ?",
             (job_id, rank),
         )
+
+
+def narrow_chosen(
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    posts: Collection[tuple[int | None, str]],
+    episodes: Sequence[int],
+) -> None:
+    """The choice of *posts* stands for these of its *episodes* alone, as the others came."""
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        for one in chosen:
+            if set(posts) == set(one["copies"]):
+                one["episodes"] = list(episodes)
+        _set_chosen(conn, kind, title_id, chosen)
 
 
 def forget_chosen(

@@ -341,6 +341,7 @@ _WRITES = {
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
     "choose_release": lambda c: state.choose_release(c, 1, 0, outcome="no_space"),
     "refuse_release": lambda c: state.refuse_release(c, 1, 0, NOW, reason="x"),
+    "narrow_chosen": lambda c: state.narrow_chosen(c, "tv", 1, [(1, "g")], [2]),
     "forget_chosen": lambda c: state.forget_chosen(c, "tv", 1, [(1, "g")]),
     "look_for_chosen": lambda c: state.look_for_chosen(
         c, "tv", 1, [(1, "g")], datetime.now(UTC), [state.Look()]

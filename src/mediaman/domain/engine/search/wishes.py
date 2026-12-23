@@ -184,7 +184,8 @@ def said_yes(
 ) -> list[Wish]:
     """The releases a person said are their title's that are still to be fetched, by what was kept
     of each as they said so. One that a search looked for where it was, and did not see, waits for
-    nothing until another sees it again, nor does one that nothing was heard of for long. Of two
+    nothing until another sees it again, nor does one that nothing was heard of for long. A
+    season's waits for what of it has not come another way (``_still_to_bring``). Of two
     that bring one episode the one that brings more waits, and the other may once that is gone."""
     found: list[Wish] = []
     there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
@@ -198,7 +199,8 @@ def said_yes(
             seen = parse_iso_utc(one.get("seen"))
             if kept is None or (seen is not None and now - seen >= state.CHOICE_LASTS):
                 continue
-            if kind == "tv" and _own_files(conn, one["episodes"]):
+            episodes = _still_to_bring(conn, one) if kind == "tv" else []
+            if kind == "tv" and not episodes:
                 continue
             missing = one.get("missing") or [None] * len(kept["posts"])
             posts = [
@@ -212,7 +214,7 @@ def said_yes(
                 "kind": kind,
                 "title_id": title_id,
                 "season_number": one["season"],
-                "parsed": json.dumps({"episode_ids": one["episodes"]}),
+                "parsed": json.dumps({"episode_ids": episodes}),
                 "release_title": kept["name"],
                 **{k: kept[k] for k in ("size", "reason", "requested_by")},
             }
@@ -738,16 +740,23 @@ def _is_left_alone(conn: sqlite3.Connection, kind: str, slots: Collection[int]) 
     return row is not None
 
 
-def _own_files(conn: sqlite3.Connection, episodes: Collection[int]) -> bool:
-    """Whether any of *episodes* has a file that is not known to be another show's."""
+def _own_files(conn: sqlite3.Connection, episodes: Collection[int]) -> frozenset[int]:
+    """Those of *episodes* that have a file which is not known to be another show's."""
     marks = ", ".join("?" for _ in episodes)
-    row = conn.execute(
+    rows = conn.execute(
         # rationale: only "?" placeholders are interpolated; every value is bound
-        "SELECT 1 FROM engine_episodes WHERE file_id IS NOT NULL"  # nosec B608
-        f" AND file_id NOT IN ({NOT_THERE_SQL}) AND id IN ({marks}) LIMIT 1",
+        "SELECT id FROM engine_episodes WHERE file_id IS NOT NULL"  # nosec B608
+        f" AND file_id NOT IN ({NOT_THERE_SQL}) AND id IN ({marks})",
         (*episodes,),
-    ).fetchone()
-    return row is not None
+    )
+    return frozenset(row[0] for row in rows)
+
+
+def _still_to_bring(conn: sqlite3.Connection, one: Mapping[str, Any]) -> list[int]:
+    """What the choice *one* of a show's release is still to bring: of a season's the episodes with
+    no file, and of any other, which may be one file of them all, nothing once one of them has."""
+    came = _own_files(conn, one["episodes"])
+    return [e for e in one["episodes"] if e not in came] if one.get("pack") or not came else []
 
 
 def answer(conn: sqlite3.Connection, ref: str, now: datetime, *, use: bool) -> Wish:
@@ -898,7 +907,7 @@ def size_found(conn: sqlite3.Connection, unit: Unit) -> int:
 
 def _end_choices(conn: sqlite3.Connection, now: datetime) -> None:
     """End each choice of a release for what has come another way, or is not wanted any more, and
-    look at once for what of it is still missing."""
+    look at once for what of it is still missing. A season's stands for the rest of it."""
     for kind, title_id in state.titles_chosen_for(conn):
         for one in state.chosen_releases(conn, kind, title_id):
             unit = Unit(cast(Kind, kind), title_id, one["season"])
@@ -906,7 +915,10 @@ def _end_choices(conn: sqlite3.Connection, now: datetime) -> None:
                 sql = "SELECT 1 FROM engine_movies WHERE id = ? AND file_id IS NOT NULL"
                 came = conn.execute(sql, (title_id,)).fetchone() is not None
             else:
-                came = _own_files(conn, one["episodes"])
+                left = _still_to_bring(conn, one)
+                came = not left
+                if left and left != one["episodes"]:
+                    state.narrow_chosen(conn, kind, title_id, one["copies"], left)
             wanted = search_state.is_wanted(conn, unit)
             if wanted and not came:
                 continue

@@ -2089,8 +2089,9 @@ def test_no_title_goes_for_a_dead_release_beside_a_right_copy_held_for_room(worl
 def test_a_choice_ends_and_no_title_goes_for_it_once_part_of_it_came_another_way(
     world, search, told_by
 ):
+    """Of a release that is likely one file of both episodes."""
     conn = world.conn
-    with _Hunt(world, ["", ""], _Episodes({"S01": 23}), _Sent(world)) as hunt:
+    with _Hunt(world, ["", ""], _Episodes({"S01E01E02": 23}), _Sent(world)) as hunt:
         store.add_series(conn, tmdb_id=901, title="Quiet Engines", year=2024, now=ISO)
         namesakes.link(conn)
         conn.commit()
