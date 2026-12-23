@@ -23,6 +23,7 @@ from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
     book_removed_files,
+    is_kept_under_another_key,
     is_protected,
     is_show_kept_pure,
 )
@@ -205,7 +206,11 @@ def _refuse_if_not_deletable(
 
     A delete racing the deletion pass would book the item deleted twice.
     """
-    if is_protected(conn, media_id) or is_show_kept_pure(conn, show_rating_key):
+    if (
+        is_protected(conn, media_id)
+        or is_show_kept_pure(conn, show_rating_key)
+        or is_kept_under_another_key(conn, media_id)
+    ):
         raise Kept(media_id)
     running = conn.execute(
         "SELECT 1 FROM scheduled_actions WHERE media_item_id = ? AND delete_status = 'deleting'",

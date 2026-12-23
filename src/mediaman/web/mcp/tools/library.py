@@ -155,7 +155,7 @@ def _seasons_of(conn: sqlite3.Connection, row: dict[str, Any]) -> list[dict[str,
             "size_bytes": s.file_size_bytes,
             "kept": s.kept,
         }
-        for s in fetch_seasons_for_show(conn, str(key))
+        for s in fetch_seasons_for_show(conn, str(key), elsewhere=False)
     ]
 
 

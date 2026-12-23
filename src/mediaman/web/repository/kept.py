@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
 
+from mediaman.domain.eviction.kept import kept_under_another_key
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
     book_removed_files,
@@ -20,6 +21,7 @@ from mediaman.domain.library.scanner.repository import (
     fetch_protected_media_ids,
     is_show_kept_pure,
 )
+from mediaman.domain.library.scanner.repository.rekeyed import keeps_under_another_key
 from mediaman.shared.time import now_iso
 from mediaman.web.repository.library_query import ALL_SEASON_TYPES
 
@@ -135,7 +137,9 @@ def fetch_protected_items(conn: sqlite3.Connection, now: str) -> list[ProtectedR
     ]
 
 
-def fetch_seasons_for_show(conn: sqlite3.Connection, show_rating_key: str) -> list[SeasonRow]:
+def fetch_seasons_for_show(
+    conn: sqlite3.Connection, show_rating_key: str, *, elsewhere: bool = True
+) -> list[SeasonRow]:
     """Return all seasons of a show ordered by season_number.
 
     Matches the rows the Library groups into one show row: the key is
@@ -159,6 +163,10 @@ def fetch_seasons_for_show(conn: sqlite3.Connection, show_rating_key: str) -> li
     now = now_iso()
     kept_set = fetch_protected_media_ids(conn, [r["id"] for r in rows], now)
     keeps = fetch_keeps(conn, sorted(kept_set), now)
+    if elsewhere:
+        others = fetch_keeps_elsewhere(conn, [r["id"] for r in rows if r["id"] not in kept_set])
+        kept_set |= others.keys()
+        keeps |= others
 
     return [
         SeasonRow(
@@ -191,8 +199,20 @@ def fetch_keeps(conn: sqlite3.Connection, media_ids: list[str], now: str) -> dic
 
 
 def fetch_keep(conn: sqlite3.Connection, media_id: str) -> KeepRow | None:
-    """The keep in force of one item: of several, the longest."""
-    return fetch_keeps(conn, [media_id], now_iso()).get(media_id)
+    """The keep in force of one item: its own before another key's, of several the longest."""
+    own = fetch_keeps(conn, [media_id], now_iso()).get(media_id)
+    return own or fetch_keeps_elsewhere(conn, [media_id]).get(media_id)
+
+
+def fetch_keeps_elsewhere(conn: sqlite3.Connection, media_ids: list[str]) -> dict[str, KeepRow]:
+    """The strongest keep that holds each of *media_ids* from under another key."""
+    return {
+        media_id: max(
+            (KeepRow(*keep) for keep in keeps_under_another_key(conn, media_id)),
+            key=lambda k: (k.action == "protected_forever", k.execute_at or "", k.kept_at or ""),
+        )
+        for media_id in kept_under_another_key(conn, media_ids)
+    }
 
 
 def fetch_show_kept_status(conn: sqlite3.Connection, show_rating_key: str) -> KeepRow | None:

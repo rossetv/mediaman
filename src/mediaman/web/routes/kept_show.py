@@ -19,7 +19,11 @@ from pydantic import BaseModel, Field
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.library.scanner.repository import delete_show_scheduled_deletions
+from mediaman.domain.library.scanner.repository import (
+    delete_show_scheduled_deletions,
+    is_kept_under_another_key,
+)
+from mediaman.domain.library.scanner.repository.rekeyed import other_keys
 from mediaman.domain.scheduled_actions import resolve_keep_decision
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -33,6 +37,7 @@ from mediaman.web.repository.kept import (
     delete_kept_show,
     delete_protections,
     fetch_existing_actions_for_seasons,
+    fetch_keeps,
     fetch_owned_season_ids,
     fetch_seasons_for_show,
     fetch_show_keep_row,
@@ -171,6 +176,27 @@ def _hold_seasons(
             actor=admin,
         )
     return set_protected_state(conn, to_update=to_update, to_insert=to_insert, to_delete=to_delete)
+
+
+def end_keeps(conn: sqlite3.Connection, media_id: str, admin: str) -> int:
+    """Stop keeping the title *media_id*, under whichever key its keep stands, and tell the
+    history; return how many keeps ended, 0 where it was not kept."""
+    elsewhere = is_kept_under_another_key(conn, media_id)
+    # A key with the same files cannot be let go while another keeps them.
+    ids = [media_id, *(other["id"] for other in other_keys(conn, media_id, ()))]
+    ended = {each: n for each in ids if (n := delete_protections(conn, each))}
+    if elsewhere:
+        # The line on this title is what overrules a copy's keep and another key's show keep.
+        ended.setdefault(media_id, 1)
+    for each, removed in ended.items():
+        log_audit(
+            conn,
+            each,
+            "unprotected",
+            f"Protection removed by {admin} ({removed} keep{'s' if removed != 1 else ''})",
+            actor=admin,
+        )
+    return sum(ended.values())
 
 
 def _validate_keep_show_input(
@@ -392,7 +418,11 @@ def api_remove_show_keep(
         show_keep = fetch_show_kept_status(conn, show_rating_key)
         if drops is not None and show_keep is not None:
             until = _ends(show_keep, _NEVER)
-            held = [s.id for s in seasons if s.id not in drops and _ends(s.keep, _ENDED) < until]
+            # Another key's show keep ends with this one, so only a season's own keep counts.
+            own = fetch_keeps(conn, [s.id for s in seasons], now.isoformat())
+            held = [
+                s.id for s in seasons if s.id not in drops and _ends(own.get(s.id), _ENDED) < until
+            ]
             deletion_running = _hold_seasons(conn, held, show_keep, now, admin)
         delete_kept_show(conn, kept_id)
         log_audit(
@@ -403,15 +433,7 @@ def api_remove_show_keep(
             actor=admin,
         )
         for season_id in dict.fromkeys(drops or ()):
-            removed = delete_protections(conn, season_id)
-            if removed:
-                log_audit(
-                    conn,
-                    season_id,
-                    "unprotected",
-                    f"Protection removed by {admin} ({removed} keep{'s' if removed != 1 else ''})",
-                    actor=admin,
-                )
+            end_keeps(conn, season_id, admin)
 
     logger.info(
         "Removed show keep for %s by %s",

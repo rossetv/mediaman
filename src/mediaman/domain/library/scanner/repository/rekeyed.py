@@ -23,7 +23,7 @@ import json
 import os
 import re
 import sqlite3
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -663,17 +663,29 @@ def is_kept_under_another_key(conn: sqlite3.Connection, media_id: str) -> bool:
     A film or season with its files keeps it. So does another copy of it, or
     another key of the season's show, unless someone removed its own keep since.
     """
+    return next(keeps_under_another_key(conn, media_id), None) is not None
+
+
+def keeps_under_another_key(
+    conn: sqlite3.Connection, media_id: str
+) -> Iterator[tuple[str, str | None, str | None]]:
+    """Yield each keep that makes is_kept_under_another_key say yes: its action, when it
+    ends and when it was made."""
     title = fetch_title(conn, media_id)
     if title is None:
-        return False
-    return (
-        any(is_protected(conn, other["id"]) for other in other_keys(conn, media_id, ()))
-        or any(not _keep_removed_since(conn, keep, media_id) for keep in _copy_keeps(conn, title))
-        or any(
-            not _show_keep_removed_since(conn, keep, title["show_rating_key"])
-            for keep in _other_show_keeps(conn, title)
-        )
-    )
+        return
+    for other in other_keys(conn, media_id, ()):
+        for keep in _live_item_keeps(conn, other["id"]):
+            yield keep["action"], keep["execute_at"], keep["snoozed_at"]
+    for keep in _copy_keeps(conn, title):
+        if not _keep_removed_since(conn, keep, media_id):
+            yield keep["action"], keep["execute_at"], keep["snoozed_at"]
+    for keep in _other_show_keeps(conn, title):
+        if not (
+            _show_keep_removed_since(conn, keep, title["show_rating_key"])
+            or _removed_since(conn, media_id, keep["created_at"])
+        ):
+            yield keep["action"], keep["execute_at"], keep["created_at"]
 
 
 def _copy_keeps(conn: sqlite3.Connection, title: sqlite3.Row) -> list[sqlite3.Row]:
@@ -769,11 +781,15 @@ def delete_unclaimed(conn: sqlite3.Connection, where: str, params: tuple[object,
 
 def _keep_removed_since(conn: sqlite3.Connection, keep: sqlite3.Row, media_id: str) -> bool:
     """Return True if someone removed a keep from *media_id* since *keep* was made."""
+    return _removed_since(conn, media_id, keep["snoozed_at"] or keep["scheduled_at"])
+
+
+def _removed_since(conn: sqlite3.Connection, media_id: str, made: str) -> bool:
     # Undoing a Keep is audited as 'unprotected' too, but only puts back the deletion it replaced.
     removed_since = conn.execute(
         "SELECT 1 FROM audit_log WHERE media_item_id = ? AND action = 'unprotected' "
         "AND detail LIKE 'Protection removed %' AND created_at > ? LIMIT 1",
-        (media_id, keep["snoozed_at"] or keep["scheduled_at"]),
+        (media_id, made),
     ).fetchone()
     return removed_since is not None
 
