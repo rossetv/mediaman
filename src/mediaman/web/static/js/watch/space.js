@@ -625,23 +625,22 @@
   function closePanel() { watch.address.close('storage'); }
 
   var hideTimer = null;
+  var letPageGo = null;
   var left = null; // what had the focus as the panel went under something, and the key it is drawn again by
 
   /* The page is out of reach under the panel; its menus and toasts are not, so the
      panel is no aria-modal, which would hide them from a screen reader. */
   function holdPage() {
     MM.inertPage.hold(root);
-    var html = document.documentElement;
-    // The scrollbar goes with the page's scroll; its width is held so nothing shifts.
-    var bar = window.innerWidth - html.clientWidth || parseFloat(html.style.paddingRight) || 0;
-    if (bar > 0) document.body.style.paddingRight = bar + 'px';
-    html.classList.add('has-space');
+    letPageGo = MM.dom.holdPage();
+    document.documentElement.classList.add('has-space');
   }
 
   function releasePage() {
     MM.inertPage.release(root);
     document.documentElement.classList.remove('has-space');
-    document.body.style.paddingRight = '';
+    if (letPageGo) letPageGo();
+    letPageGo = null;
   }
 
   function expanded(on) {

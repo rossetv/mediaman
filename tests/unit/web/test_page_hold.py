@@ -46,11 +46,10 @@ def _rules(marker: str) -> list[tuple[str, str]]:
     ]
 
 
-def test_a_page_that_had_a_scrollbar_keeps_its_room_so_what_is_fixed_stays_too() -> None:
+def test_a_browser_that_cannot_keep_the_scrollbar_s_room_keeps_the_page_s_width() -> None:
     marked = dict(_rules("page-bar"))
-    assert "scrollbar-gutter: stable" in marked["html.page-bar"]
-    # where the room cannot be kept, the page keeps its width, and only there, or both would act
-    assert set(marked) == {"html.page-bar", "html.page-bar body"}
+    # only there: beside a kept gutter the padding would move what it is to hold still
+    assert set(marked) == {"html.page-bar body"}
     assert "padding-right: var(--page-bar" in marked["html.page-bar body"]
     css = (CSS_DIR / "_ui_feedback.css").read_text()
     assert "html.page-bar body" in css.split("@supports not (scrollbar-gutter: stable) {")[1]

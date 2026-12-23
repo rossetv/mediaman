@@ -386,16 +386,17 @@
 
   /* ── Opening and closing ── */
 
+  var letPageGo = null;
+
   function lockPage(on) {
     var html = document.documentElement;
     if (on) {
-      // The scrollbar goes with the page's scroll; its width is held so nothing shifts.
-      var bar = window.innerWidth - html.clientWidth;
-      if (bar > 0) html.style.paddingRight = bar + 'px';
+      if (!letPageGo) letPageGo = MM.dom.holdPage();
       html.classList.add('has-ttl');
     } else {
       html.classList.remove('has-ttl');
-      html.style.paddingRight = '';
+      if (letPageGo) letPageGo();
+      letPageGo = null;
     }
   }
 
