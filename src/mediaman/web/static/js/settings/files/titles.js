@@ -224,10 +224,7 @@
   function back(v) {
     var t = info(v.arg);
     var library = libraryOf(t);
-    if (unset(t)) {
-      v.body.querySelector('[data-back]').innerHTML = '<p class="stxf-foot">Not set yet, so nothing is downloaded. Choose a quality to set it.</p>';
-      return;
-    }
+    v.body.querySelector('[data-unset]').textContent = unset(t) ? 'Not set yet, so nothing is downloaded. Choose a quality to set it.' : '';
     v.body.querySelector('[data-back]').innerHTML = (t.profile_id || t.overrides) && library && library.profile_id
       ? '<button type="button" class="btn yo-wide-btn" data-same-as>Same as ' + F.esc(F.libraryName(t.library)) + '</button>' : '';
   }
@@ -237,7 +234,7 @@
 
   function ladder(v) {
     v.pid = rulesFor(info(v.arg));
-    v.body.innerHTML = F.head(v) + '<div data-rules></div><div data-back></div>';
+    v.body.innerHTML = F.head(v) + '<p class="stxf-foot stxf-foot--top" data-unset></p><div data-rules></div><div data-back></div>';
     v.card = F.rulesCard({ pid: function () { return v.pid; } });
     v.body.querySelector('[data-rules]').replaceWith(v.card.el);
     // With nothing set, a press on the choice the card starts at is a choice too.

@@ -598,13 +598,13 @@ const scenarios = {
     const idle = quiet();
     await idle();
     const on = () => (p.top().querySelector('[data-seg="pick"] [aria-checked="true"]') || {}).textContent;
-    const out = { heading: p.top().querySelector('h2').textContent, on: on(), says: p.text('p.stxf-foot'), dirty: p.F.isDirty() };
+    const out = { heading: p.top().querySelector('h2').textContent, on: on(), says: p.text('p.stxf-foot').filter(Boolean), dirty: p.F.isDirty() };
     if (pick) {
       await p.press(p.top().querySelector('[data-seg="pick"] [aria-checked="true"]'));
       out.pressed = p.F.isDirty();
       await p.press(p.doc.getElementById('setg-files-bar').querySelector('[data-save]'));
       await idle();
-      Object.assign(out, { left: p.F.isDirty(), after: p.text('p.stxf-foot'), errors: p.errors });
+      Object.assign(out, { left: p.F.isDirty(), after: p.text('p.stxf-foot').filter(Boolean), errors: p.errors });
     }
     return out;
   },

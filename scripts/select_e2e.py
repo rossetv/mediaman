@@ -202,7 +202,12 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}static/js/activity.js",
             f"{W}static/css/_you.css",
         ),
-        (f"{E2E}watch/test_you_*.py", f"{E2E}watch/test_top_bar_panels.py", PICTURE_TESTS),
+        (
+            f"{E2E}watch/test_you_*.py",
+            f"{E2E}watch/test_top_bar_panels.py",
+            f"{E2E}watch/test_title_quality.py",
+            PICTURE_TESTS,
+        ),
     ),
     (
         (f"{W}templates/_watch_bar.html",),

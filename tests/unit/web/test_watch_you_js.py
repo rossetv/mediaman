@@ -259,11 +259,12 @@ def test_the_pane_opened_over_a_title_closes_it() -> None:
 
 def test_every_way_back_from_a_view_opened_from_a_title_leads_to_the_title() -> None:
     out = _run("fromATitle")
-    for width in ("", " wide"):
+    # Beside the list it is named after the title; a narrow pane is called that itself.
+    for width, name in (("", "Back"), (" wide", "Quarry")):
         for way in ("up", "escape", "view", "x"):
-            # Named after it, there again, the pane shut, and no entry left behind to step through.
-            assert out[way + width] == ["Quarry", True, False, 3], way + width
-        assert out["within" + width] == ["/settings/files", "Quarry", True]
+            # There again, the pane shut, and no entry left behind to step through.
+            assert out[way + width] == [name, True, False, 3], way + width
+        assert out["within" + width] == ["/settings/files", name, True]
 
 
 def test_unsaved_changes_are_asked_about_on_the_way_back_to_a_title() -> None:

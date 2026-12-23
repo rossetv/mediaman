@@ -1,8 +1,12 @@
 """A quality of its own for one title, in real browsers: chosen in Settings, kept for that title
-alone, told on its page, and gone once it gets what its library gets again."""
+alone, told on its page, and gone once it gets what its library gets again; and the way there from
+the title's page and back to it."""
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -11,9 +15,17 @@ from playwright.sync_api import expect
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
 
-pytestmark = pytest.mark.e2e
+pytestmark = [
+    pytest.mark.e2e,
+    pytest.mark.usefixtures("watch_state"),
+    pytest.mark.parametrize("watch_state", ["files_titles"], indirect=True),
+]
 
 VIEW = ".stx__body--view:not(.is-ahead)"
+FILM = ("movie-1021", "Copper Lane")
+SHOW = ("show-3014", "Brightwater")
+#: The quick choice the view of a title stands at.
+PICKED = f"{VIEW} .stxf-rules [data-seg='pick'] [aria-checked='true']"
 
 
 def _press(page: Any, what: str) -> None:
@@ -29,17 +41,16 @@ def _title_page(page: Any, app: WatchApp, path: str) -> Any:
     return page.locator(".adm-card [data-k='quality'] .yo-row__value")
 
 
-@pytest.mark.parametrize("watch_state", ["files_titles"], indirect=True)
 @pytest.mark.parametrize(
-    ("name", "path", "library", "rules"),
+    ("name", "path"),
     [
-        ("Copper Lane", "/movie/copper-lane-2021-1021", "Films", "1080p films"),
-        ("Brightwater", "/show/brightwater-3014", "TV", "1080p TV"),
+        ("Copper Lane", "/movie/copper-lane-2021-1021"),
+        ("Brightwater", "/show/brightwater-3014"),
     ],
     ids=["film", "show"],
 )
 def test_a_title_keeps_a_quality_of_its_own_until_it_gets_its_library_s_again(
-    browser: Any, watch_state: WatchApp, name: str, path: str, library: str, rules: str
+    browser: Any, watch_state: WatchApp, name: str, path: str
 ) -> None:
     def stored() -> dict[str, Any]:
         return watch_state.get_json("/api/engine/quality-files", who="amy")
@@ -72,7 +83,7 @@ def test_a_title_keeps_a_quality_of_its_own_until_it_gets_its_library_s_again(
 
         page.reload()
         expect(chosen).to_have_text("4K")
-        expect(_title_page(page, watch_state, path)).to_have_text(name)
+        expect(_title_page(page, watch_state, path)).to_have_text("4K, its own")
 
         page.goto(f"{watch_state.url}/?you=settings/files/title-{own[0]['ref'][5:]}")
         _press(page, "[data-same-as]")
@@ -81,6 +92,147 @@ def test_a_title_keeps_a_quality_of_its_own_until_it_gets_its_library_s_again(
         page.goto(f"{watch_state.url}/?you=settings/files")
         page.wait_for_selector("[data-you-go='settings/files/choose']")
         assert page.locator("[data-files] .stxf-title", has_text=name).count() == 0
-        expect(_title_page(page, watch_state, path)).to_have_text(rules)
+        expect(_title_page(page, watch_state, path)).to_have_text("Full HD")
+    finally:
+        capture.close(page)
+
+
+@pytest.fixture(params=["390", "1280"])
+def page(request: Any, browser: Any, watch_state: WatchApp) -> Iterator[Any]:
+    context = capture.new_context(
+        browser,
+        watch_state.url,
+        viewport=request.param,
+        token=watch_state.token("amy"),
+        clock=False,
+    )
+    page = context.new_page()
+    yield page
+    capture.close(page)
+
+
+def _open(page: Any, app: WatchApp, ref: str) -> None:
+    """The title over Watch, as a press on its card opens it."""
+    page.goto(f"{app.url}/")
+    page.wait_for_function("() => window.MMWatch && MMWatch.detail")
+    page.evaluate("(ref) => MMWatch.detail.open(ref, {})", ref)
+    page.wait_for_selector(
+        ".adm-side [data-k='manage']:visible, .adm-side [data-k='quality']:visible"
+    )
+
+
+def _press_row(page: Any) -> None:
+    """The Quality row, in the card beside the text or, on a phone, in its sheet."""
+    if page.locator(".adm-one").is_visible():
+        page.locator(".adm-one").click()
+        page.wait_for_selector("#title-sheet")
+        page.locator("#title-sheet [data-k='quality']").click()
+    else:
+        page.locator(".adm-card [data-k='quality']").click()
+
+
+def _back_on_the_page(page: Any, says: str) -> None:
+    page.wait_for_selector("#you", state="hidden")
+    page.wait_for_selector("#title-sheet", state="detached")
+    page.wait_for_selector(
+        f".adm-side :is(.adm-one, .adm-card [data-k='quality']):visible:has-text('{says}')"
+    )
+    # Neither the page nor the profile button behind it: the control that led away has the focus.
+    page.wait_for_function(
+        "() => ['manage', 'quality'].includes(document.activeElement.getAttribute('data-k'))"
+    )
+
+
+@pytest.mark.parametrize(("ref", "name"), [FILM, SHOW])
+def test_the_row_opens_the_title_in_settings_and_back_shows_what_it_gets_now(
+    page: Any, watch_state: WatchApp, ref: str, name: str
+) -> None:
+    _open(page, watch_state, ref)
+    at = page.url
+    # Where it was scrolled to as the row was pressed.
+    page.evaluate(
+        "() => addEventListener('click', (e) => { if (e.target.closest('[data-k=quality]'))"
+        " window.stood = document.getElementById('ttl').scrollTop; }, true)"
+    )
+    page.wait_for_selector(".adm-side:has-text('Full HD')")
+
+    _press_row(page)
+    page.wait_for_selector(f"{PICKED}:has-text('Full HD')")
+    wide = page.viewport_size["width"] > 999
+    assert page.locator(".you__back-label").inner_text() == (name if wide else "Back")
+    assert page.evaluate("() => !!document.activeElement.closest('#you')")
+    page.locator(f"{VIEW} [data-seg='pick'] button:text-is('4K')").click()
+    page.locator("#setg-files-bar [data-save]").click()
+    page.wait_for_selector("#setg-files-bar.is-saved")
+
+    page.go_back()
+    _back_on_the_page(page, "4K, its own")
+    assert page.url == at
+    assert page.evaluate(
+        "() => Math.abs(document.getElementById('ttl').scrollTop - window.stood) < 2"
+    )
+    # One step more and the title is closed: nothing was left between.
+    page.go_back()
+    page.wait_for_selector("#ttl", state="hidden")
+
+
+def test_the_panes_own_back_leads_to_the_title_after_a_reload_too(
+    page: Any, watch_state: WatchApp
+) -> None:
+    _open(page, watch_state, FILM[0])
+    at = page.url
+    _press_row(page)
+    page.wait_for_selector(PICKED)
+    page.locator("[data-you-back]").click()
+    _back_on_the_page(page, "Full HD")
+
+    _press_row(page)
+    page.wait_for_selector(PICKED)
+    page.reload()
+    page.wait_for_selector(PICKED)
+    page.wait_for_selector(f"#you h2:visible:text-is('{FILM[1]}')")
+    page.locator("[data-you-back]").click()
+    page.wait_for_selector("#you", state="hidden")
+    page.wait_for_selector("#ttl-title:has-text('Copper Lane')")
+    assert page.url == at
+
+
+def test_a_library_with_no_rules_is_no_dead_end(page: Any, watch_state: WatchApp) -> None:
+    with contextlib.closing(sqlite3.connect(watch_state.data / "mediaman.db", timeout=20)) as conn:
+        conn.execute("UPDATE engine_library_settings SET profile_id = NULL")
+        conn.commit()
+    _open(page, watch_state, FILM[0])
+    _press_row(page)
+    page.wait_for_selector(f"{VIEW} :text('Not set yet, so nothing is downloaded')")
+    page.locator(PICKED).click()
+    page.locator("#setg-files-bar [data-save]").click()
+    page.wait_for_selector("#setg-files-bar.is-saved")
+    page.go_back()
+    _back_on_the_page(page, "Full HD, its own")
+
+
+def test_a_viewer_has_no_row_and_the_server_refuses_them(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    facts = watch_state.get_json(f"/api/watch/admin/title/{FILM[0]}", who="amy")
+    place = facts["engine"]["quality_page"]
+    title = place.rpartition("title-")[2]
+    assert watch_state.get(f"/api/watch/admin/title/{FILM[0]}", who="bob")[0] == 403
+    assert watch_state.get(f"/api/engine/quality-files/titles/tmdb-{title}", who="bob")[0] == 403
+    change = {"profile_id": None}
+    assert watch_state.post(f"/api/watch/manage/{FILM[0]}/profile", change, who="bob")[0] == 403
+
+    context = capture.new_context(
+        browser, watch_state.url, token=watch_state.token("bob"), clock=False
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/movie/copper-lane-2021-1021")
+        page.wait_for_selector("#ttl .ttl-go")
+        capture.settle(page)
+        assert page.locator(".adm-side, [data-k='quality']").count() == 0
+        page.goto(f"{watch_state.url}/?you={place}")
+        page.wait_for_selector("#watch-browse")
+        assert page.locator("#you").is_hidden()
     finally:
         capture.close(page)

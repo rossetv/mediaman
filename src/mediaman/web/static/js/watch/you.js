@@ -494,7 +494,8 @@
     // Faded by a class, as the page's [hidden] would cut it; its label stays while it fades.
     backBtn.classList.toggle('is-off', !up);
     backBtn.inert = !up;
-    if (up) say(backLabel, over || titleOf(up), dir, false);
+    // On a narrow pane the view beside it is called after the title already.
+    if (up) say(backLabel, over ? (wide() ? over : 'Back') : titleOf(up), dir, false);
     say(title, titleOf(p), dir, true);
   }
   // Up and the title of a Settings section depend on the width.
