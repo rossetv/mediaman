@@ -54,6 +54,9 @@ const scenarios = {
   },
   // One whose title plays, so that Play stands where the list says its state.
   playsAndWaits: () => [false, true].map((making) => D.say({ ...find('admin', 'movie-513'), making, copy: 'another', play: '/play', room: {} }).sub),
+  // What a yes to a copy in doubt ends.
+  yesEnds: () => [[[], false], [[1], false], [[], true], [[1], true]].map(([replaces, stopsPick]) => D.why(
+    { title: 'Example', group: 'needs', stuck: 'doubt', kept: { why: 'x', videos: 1, replaces, stops_pick: stopsPick } })),
   filing: () => {
     const moving = { ...find('admin', 'movie-512'), minutes: null };
     return {

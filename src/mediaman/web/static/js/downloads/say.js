@@ -313,7 +313,8 @@
     var text = 'Is this ' + item.title + '? mediaman isn’t sure: ' + (kept.why || 'it may be another title’s') + '.';
     if (kept.found) return text + ' There’s no room for it, so using it may remove titles.';
     if (!kept.videos) return text + ' Nothing in it can be put in its place, so it can only be removed.';
-    return text + (kept.replaces.length ? ' Using it replaces the copy you have.' : '');
+    var ends = [kept.replaces.length ? 'replaces the copy you have' : '', kept.stops_pick ? 'stops the copy someone picked' : ''].filter(Boolean);
+    return text + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
   }
 
   /* The very copy a row asks about; *answered* is how many of the title's were just answered for. */

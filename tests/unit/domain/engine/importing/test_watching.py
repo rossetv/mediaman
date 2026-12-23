@@ -634,6 +634,69 @@ def test_a_file_that_comes_while_the_copy_said_to_be_used_waits_stays_and_it_is_
     assert home.new(1) and not (home.season / "came 1.mkv").exists()
 
 
+def test_the_yes_that_answers_for_what_came_meanwhile_is_not_asked_for_again(home):
+    """The plan of an episode still watched names the file it had when the plan was written."""
+    _kept(home)
+    _use(home)
+    importer = home.importer()
+    home.later(hours=1)
+    home.watched = ["e1", "e2"]
+    importer.import_job(JOB, str(home.job))
+    for n in (1, 2):
+        _another_file(home, n)
+    home.later(minutes=1)
+    home.watched = ["e1"]
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    assert importer.import_job(JOB, str(home.job)).result is Result.HELD
+
+    _use(home)
+    home.later(minutes=1)
+    home.watched = []
+
+    assert importer.import_job(JOB, str(home.job)).result is Result.IMPORTED
+    assert home.new(1) and home.new(2)
+
+
+@pytest.mark.parametrize("picked", [True, False])
+def test_the_question_names_a_picked_copy_that_a_yes_would_stop(home, picked):
+    """It is downloaded, and waits only for who watches the old file."""
+    _kept(home)
+    other = state.begin_grab(
+        home.conn, tracking_id="trk-2", kind="tv", title_id=home.series, release_title="Better",
+        origin="upgrade", now=NOW, episode_ids=home.eps,
+    )  # fmt: skip
+    home.conn.execute("UPDATE engine_grabs SET picked = ? WHERE id = ?", (picked, other))
+    home.conn.commit()
+    state.set_grab_state(home.conn, other, "completed", NOW)
+    home.later(hours=1)
+    home.watched = ["e1", "e2"]
+    job = dataclasses.replace(JOB, tracking_id="trk-2")
+    assert home.importer().import_job(job, str(home.job)).result is Result.WATCHED
+
+    assert _asked(home).stops_pick is picked
+
+    _use(home)
+    assert state.get_grab(home.conn, other)["state"] == "cancelled"
+
+
+def test_asking_again_drops_only_the_plans_of_files_not_yet_touched(home):
+    """What is in or half way in stays, and so does an old file still to go once its new one is."""
+    for source, target, step in (
+        ("in", "/x/in", "recorded"),
+        ("in", None, "planned"),
+        ("moving", "/x/moving", "transferring"),
+        ("waiting", "/x/waiting", "planned"),
+    ):
+        made = state.begin_import_step(home.conn, home.grab, source, NOW, target_path=target)
+        home.conn.execute("UPDATE engine_import_steps SET step = ? WHERE id = ?", (step, made))
+        home.conn.commit()
+
+    state.ask_again(home.conn, home.grab, NOW)
+
+    steps = home.conn.execute("SELECT step FROM engine_import_steps ORDER BY id")
+    assert [row[0] for row in steps] == ["recorded", "planned", "transferring", "failed"]
+
+
 def test_the_hours_of_a_doubt_begin_anew_with_what_an_admin_says_again(home):
     _kept(home)
     _use(home)

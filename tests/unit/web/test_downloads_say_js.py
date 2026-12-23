@@ -74,6 +74,16 @@ def test_a_row_with_play_says_in_its_line_that_the_other_copy_waits() -> None:
     ]
 
 
+def test_the_question_about_a_copy_names_what_a_yes_ends() -> None:
+    asked = "Is this Example? mediaman isn’t sure: x."
+    assert _run("yesEnds") == [
+        asked,
+        f"{asked} Using it replaces the copy you have.",
+        f"{asked} Using it stops the copy someone picked.",
+        f"{asked} Using it replaces the copy you have and stops the copy someone picked.",
+    ]
+
+
 def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed() -> None:
     whys = {key: told["why"] for key, told in _run("admin").items() if told["why"]}
     assert whys == {

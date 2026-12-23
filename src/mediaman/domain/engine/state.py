@@ -508,6 +508,12 @@ def ask_again(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
             (now, now, grab_id),
         )
         conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        # A plan not begun names the file there was then: the next yes plans anew.
+        conn.execute(
+            "UPDATE engine_import_steps SET step = ?, updated_at = ?"
+            " WHERE grab_id = ? AND step = 'planned' AND target_path IS NOT NULL",
+            (IMPORT_FAILED, now, grab_id),
+        )
 
 
 def hold_failed_grab(

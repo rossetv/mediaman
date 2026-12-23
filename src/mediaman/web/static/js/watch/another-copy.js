@@ -37,7 +37,7 @@
   var UNDER_WAY = { looking: 0, downloading: 1, replacing: 2 };
   var STEPS = ['Looking for a copy that plays', 'Downloading it', 'Replacing the old copy'];
   // The second of them while the copy found is not fetched yet for want of room.
-  var WAITS = 'Waiting for room on the disk';
+  var WAITS = 'Waiting for space';
   var LEAVE = 'You can leave this page — the copy keeps coming.';
   var OFFER_TITLE = 'This file can’t play here';
   // Only a Dolby Vision 5 file has a rule for a copy that plays; any other is a different release, with no proof.
@@ -65,8 +65,8 @@
     steps: ['Look for a copy', 'Download it', 'Swap it in'],
     rows: ['Looking for another copy…', 'Another copy is coming', 'Swapping it in'],
     // The second of each while the copy found is not fetched yet for want of room.
-    waitsStep: 'Wait for room on the disk',
-    waitsRow: 'Another copy waits for room on the disk',
+    waitsStep: 'Wait for space',
+    waitsRow: 'Another copy waits for space',
     leave: 'You can close this. The one here plays on until the new one is in.',
     twice: 'It has been replaced twice, which is the most it does by itself. ',
   };

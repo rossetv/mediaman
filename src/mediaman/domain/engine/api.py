@@ -303,6 +303,8 @@ class KeptCopy:
     #: It is a release that was only found, and not downloaded for want of room: titles go to make
     #: room for it once a person says that it is this one's.
     found: bool = False
+    #: Using it also stops a copy a person picked, downloaded and waiting only for who watches.
+    stops_pick: bool = False
 
 
 @dataclass(frozen=True)

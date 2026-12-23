@@ -2262,7 +2262,7 @@
   var COPY_POLL_MS = 3000;
   var COPY_DOWNLOAD_POLL_MS = 30000;  // a download takes minutes to hours: nobody waits on it by the second
   var COPY_STEPS = ['Looking for a copy that plays', 'Downloading it', 'Replacing the old copy'];
-  var COPY_WAITS = 'Waiting for room on the disk';  // while the copy found is not fetched yet
+  var COPY_WAITS = 'Waiting for space';  // while the copy found is not fetched yet
   var COPY_UNDER_WAY = { looking: 0, downloading: 1, replacing: 2 };
   var COPY_LEAVE = 'You can leave this page &mdash; the copy keeps coming.';
   var COPY_OFFER = 'Get another copy fetches a different copy of this title. It takes a few minutes.';

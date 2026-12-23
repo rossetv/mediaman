@@ -154,8 +154,8 @@ def test_back_leaves_the_swap_going_and_asks_the_server_no_more() -> None:
 
 def test_the_tv_says_that_a_copy_waits_for_room_until_it_downloads() -> None:
     out = _run("anotherCopyWaits")
-    assert "Waiting for room" in out["waiting"] and "Downloading it" not in out["waiting"]
-    assert "Downloading it" in out["then"] and "Waiting for room" not in out["then"]
+    assert "Waiting for space" in out["waiting"] and "Downloading it" not in out["waiting"]
+    assert "Downloading it" in out["then"] and "Waiting for space" not in out["then"]
 
 
 def test_a_tv_with_nobody_chosen_sends_the_person_to_their_phone() -> None:

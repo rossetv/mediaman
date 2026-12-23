@@ -192,6 +192,8 @@ class Kept(TypedDict):
     why: str
     #: Which copies that are there using it takes the place of.
     replaces: list[int]
+    #: Using it also stops a copy a person picked.
+    stops_pick: bool
     #: How many more of the title wait after this one.
     more: int
     #: Only found, and not downloaded: titles may go to make room for it.
@@ -657,6 +659,7 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem]) -> Row:
         "bytes": first.size_bytes,
         "why": first.why,
         "replaces": list(first.replaces),
+        "stops_pick": first.stops_pick,
         "more": len(waits) - 1,
         "found": first.found,
     }
