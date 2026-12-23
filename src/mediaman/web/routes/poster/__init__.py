@@ -485,8 +485,10 @@ def _serve_poster(
                 if isinstance(poster, Response):
                     return None if poster.status_code == 503 else False
                 content, mime, sized, outage, from_plex = poster
-                # Plex's original, for want of a resized copy, replaces only another's.
-                if from_plex and outage and not _is_stand_in(path):
+                # Plex's original, for want of a resized copy, replaces only another's, and so
+                # does another's picture, save over a bare-key one.
+                worse = outage if from_plex else path != bare
+                if worse and not _is_stand_in(path):
                     return False
                 stored = _write_poster_cache(
                     cache_dir,

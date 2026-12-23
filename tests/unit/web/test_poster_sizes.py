@@ -603,7 +603,7 @@ class TestFallbackWidths:
 
         assert len(plex.urls) == tried
 
-    def test_an_old_plex_poster_plex_no_longer_has_gives_way_to_the_one_from_elsewhere(
+    def test_an_old_plex_poster_plex_no_longer_has_is_kept_over_one_from_elsewhere(
         self, client, plex, fallback_poster, tmp_path
     ):
         fallback_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
@@ -622,7 +622,7 @@ class TestFallbackWidths:
             answers.append(_get(client, "&w=100").content)
             _refreshed()
 
-        assert answers == [b"elsewhere"] * 2
+        assert answers == [b"plex"] * 2
         assert len(plex.urls) == tried
 
     @pytest.mark.parametrize(
@@ -766,6 +766,43 @@ def test_an_original_that_got_no_answer_after_the_resizer_broke_is_plex_away(
         plex.stub.get.side_effect = get
 
     assert _get(client).status_code == 503
+
+
+_REFUSED_ORIGINAL = [
+    pytest.param(403, "refused", id="403"),
+    pytest.param(200, "response body exceeded cap of 9 bytes", id="too-large"),
+]
+
+
+@pytest.mark.parametrize(
+    ("status", "said"), [*_REFUSED_ORIGINAL, pytest.param(404, "not found", id="404")]
+)
+def test_a_held_plex_poster_is_not_replaced_when_plex_gives_no_new_one(
+    client, plex, fallback_poster, tmp_path, status, said
+):
+    plex.fails = False
+    _get(client)
+    _age(_cache_file(tmp_path, "12345:w600"), 31)
+    plex.resizer_refuses, plex.body = 500, b"tmdb"
+    plex.original_refuses, plex.original_says = status, said
+
+    _get(client)
+    _refreshed()
+
+    assert _get(client).content == b"picture"
+
+
+@pytest.mark.parametrize(("status", "said"), _REFUSED_ORIGINAL)
+def test_a_stand_in_taken_as_the_resizer_broke_is_kept_only_for_minutes(
+    client, plex, fallback_poster, status, said
+):
+    plex.fails, plex.resizer_refuses = False, 500
+    plex.original_refuses, plex.original_says = status, said
+
+    answer = _get(client)
+
+    assert answer.status_code == 200
+    assert answer.headers["cache-control"] == "public, max-age=300"
 
 
 class TestCacheAge:

@@ -255,6 +255,14 @@ class Unresized(NamedTuple):
     content_type: str
 
 
+class Stumbled(NamedTuple):
+    """No picture, as Plex refused the original after its resizer met a server error, which
+    may pass."""
+
+    content: None
+    content_type: str
+
+
 def _is_no_picture(declared: str) -> bool:
     """True for a declared type that is plainly text, JSON or XML. Anything else may be a
     picture: a real one can be declared as plain bytes."""
@@ -325,7 +333,7 @@ def _fetch_plex_image(
             if exc.status_code == 404:
                 # A stale key is normal; the transcoder's 404 is not worth a line of its own.
                 if url == original:
-                    unreachable = False
+                    unreachable = resizer_broke = False
                     logger.info("Plex %s not found for rating_key=%s", image, rating_key)
             else:
                 logger.warning(
@@ -346,7 +354,7 @@ def _fetch_plex_image(
                 break
     if unreachable:
         raise PlexUnreachable(rating_key)
-    return None, "image/jpeg"
+    return Stumbled(None, "image/jpeg") if resizer_broke else (None, "image/jpeg")
 
 
 def fetch_plex_poster(
@@ -520,8 +528,8 @@ def resolve_poster_content(
 
     Returns (content, content_type, None, sized, outage, from_plex), *sized* False for a poster
     that came at its uploaded size rather than *width*, *outage* True for one only standing in,
-    from the fallback while Plex could not be reached or Plex's original while its resizer
-    would not serve; (None, '', 404_response, False, False, False) when no source has a
+    from the fallback while Plex could not be reached or its resizer failed, or Plex's
+    original while its resizer would not serve; (None, '', 404_response, False, False, False) when no source has a
     poster, or a 503 one when Plex cannot be reached and the fallback has none, or is not
     asked as *fallback_when_unreachable* is False.
 
@@ -550,7 +558,8 @@ def resolve_poster_content(
         conn, rating_key, config, width=width, http_client=poster_client
     )
     if content is not None:
-        return content, fallback_type or "image/jpeg", None, sized, unreachable, False
+        outage = unreachable or isinstance(found, Stumbled)
+        return content, fallback_type or "image/jpeg", None, sized, outage, False
     if unreachable:
         return None, "", unreachable_response(), False, False, False
     logger.info("Poster unavailable for rating_key=%s — returning 404", rating_key)
