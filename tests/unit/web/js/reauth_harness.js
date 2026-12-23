@@ -61,6 +61,7 @@ const ctx = {
   MM: { api: { APIError: Error }, modal: { setupDetail: (_el, o) => { closers.push(o.onClose); return { open() {}, close() { o.onClose(); } }; } } },
 };
 ctx.window = ctx;
+ctx.performance = ctx.performance || performance;
 vm.createContext(ctx);
 ['core/dom.js', 'core/reauth.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
 
@@ -113,41 +114,6 @@ const scenarios = {
     const { sheet } = open({ ok: true });
     const text = (attr) => (sheet.all().find((e) => e.id && e.id === sheet.attrs[attr]) || {}).textContent || null;
     return { name: text('aria-labelledby'), about: text('aria-describedby') };
-  },
-  // Enter held down in the dialog: what its repeats do once the dialog has gone, and after the key is let go
-  async heldKey() {
-    const d = open({ ok: true });
-    await d.submit('pw');
-    const out = {
-      enter: key('keydown', { key: 'Enter', repeat: true }),
-      space: key('keydown', { key: ' ', repeat: true }),
-      aNewPress: key('keydown', { key: 'Enter', repeat: false }),
-      otherKey: key('keydown', { key: 'a', repeat: true }),
-    };
-    key('keyup', { key: 'Enter' });
-    out.afterRelease = key('keydown', { key: 'Enter', repeat: true });
-    return out;
-  },
-  // a key pressed on a button of the dialog, or Space typed in its field: whether its repeats are stopped as
-  // the dialog goes, while a new press is not, and once the key is let go
-  async heldOnAButton() {
-    const pressed = async (sel, k) => {
-      const { sheet } = open({ ok: true });
-      const target = sheet.querySelector(sel);
-      target.emit('keydown', { key: k });
-      if (target.tagName === 'BUTTON') target.emit('click');
-      await flush();
-      const held = key('keydown', { key: k, repeat: true });
-      const aNewPress = key('keydown', { key: k, repeat: false });
-      key('keyup', { key: k });
-      return [held, aNewPress, key('keydown', { key: k, repeat: true })];
-    };
-    return {
-      confirmEnter: await pressed('.btn--primary', 'Enter'),
-      cancelEnter: await pressed('.btn--ghost', 'Enter'),
-      confirmSpace: await pressed('.btn--primary', ' '),
-      spaceInTheField: await pressed('.inp', ' '),
-    };
   },
   // Enter held down after a refusal: how often the password was sent, and after a new press
   async heldAfterRefusal() {

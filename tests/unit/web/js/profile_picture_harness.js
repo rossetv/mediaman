@@ -71,6 +71,7 @@ function page({ attrs = { 'data-choice': '', 'data-default': '2' }, api = {}, fe
     getComputedStyle: () => ({ getPropertyValue: (n) => (n === '--dur-slow' ? ' .25s' : ' ease-out') }),
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   // The shell's pane, as watch/you.js gives it, at the view it shows; null while it is closed.
   const you = { at: null, went: [], shown: (group) => group === 'profile' && you.at !== null, go: (to) => { you.went.push(to); you.at = to; } };
   const tell = (type) => (doc.listeners[type] || []).forEach((fn) => fn({ detail: { group: 'profile', view: you.at } }));
