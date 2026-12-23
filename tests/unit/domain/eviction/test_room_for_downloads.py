@@ -7,6 +7,7 @@ import json
 import os
 import random
 import shutil
+import sqlite3
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -49,7 +50,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
-from mediaman.domain.eviction import removed, run
+from mediaman.domain.eviction import forecast, removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
@@ -57,6 +58,7 @@ from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.eviction.removed import WAITS_FOR
 from mediaman.domain.library.scanner import deletions, removal
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
+from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import disk_reads
 from mediaman.platform.storage.deletion import delete_tracked_files
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -135,7 +137,8 @@ class World:
     *second*; and a fast disk that holds no library."""
 
     def __init__(self, conn, base: Path) -> None:
-        self.conn = conn
+        self._conn, self._others = conn, threading.local()
+        self._path = conn.execute("PRAGMA database_list").fetchone()[2]
         self.library, self.beside = base / "media", base / "beside"
         self.second, self.fast = base / "second", base / "fast"
         self.disks = {
@@ -171,6 +174,15 @@ class World:
         self.taken_out: dict[str, str] = {}
         #: Whether the grabber would ask any of these indexers for a release of a title now.
         self.may_fetch = lambda unit, indexers: True
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        """The database, on another thread by a connection of its own, as ``get_db`` gives it."""
+        if threading.current_thread() is threading.main_thread():
+            return self._conn
+        if not hasattr(self._others, "conn"):
+            self._others.conn = open_thread_connection(self._path)
+        return self._others.conn
 
     def disk_of(self, path) -> Path:
         path = str(path)
@@ -433,6 +445,7 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(run, "GB", UNIT)
     monkeypatch.setattr(allowance, "GB", UNIT)
     monkeypatch.setattr(allowance, "library_disks", lambda conn: run.library_disks(conn))
+    monkeypatch.setattr(forecast, "library_disks", lambda conn: run.library_disks(conn))
     monkeypatch.setattr(run, "_SLACK", 0)
     monkeypatch.setattr(run, "_free_now", found.free)
     monkeypatch.setattr(unwritten, "ROOM_MARGIN", UNIT)

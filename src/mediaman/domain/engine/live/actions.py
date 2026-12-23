@@ -30,6 +30,7 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     Evicted,
     Kind,
+    Landing,
     MediaFile,
     Overrides,
     RoomLeft,
@@ -273,9 +274,10 @@ def use_kept(
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
-) -> bool:
-    """Have this download kept in doubt imported, as a person said that it is its title's; whether
-    it waits for room first. What else is on its way for no more than it holds is stopped first."""
+    short: bool = False,
+) -> None:
+    """Have this download kept in doubt imported, as a person said that it is its title's, *short*
+    of room to begin with. What else is on its way for no more than it holds is stopped first."""
     _require_on(mode)
     row = _download(conn, ref, kept=True)
     slots = state.grab_slots(conn, row["id"])
@@ -308,24 +310,22 @@ def use_kept(
         raise AlreadyImporting(f"another copy than {ref} is being imported")
     if _stop_grabs(conn, stop, now.isoformat(), STOPPED, client=client, mapper=mapper):
         raise AlreadyImporting(f"another copy than {ref} is being imported")
-    short = room_for_kept(conn, ref) == "short"
     at = now.isoformat()
     if not state.use_kept(conn, row["id"], at, why=USED, replace=replace, short=short):
         raise UnknownDownload(f"no download {ref}")
-    return short
 
 
-def room_for_kept(conn: sqlite3.Connection, ref: str) -> RoomLeft:
-    """``Engine.room_for_kept``, reckoned as the evictor does once it is used."""
+def room_for_kept(conn: sqlite3.Connection, ref: str, now: datetime) -> RoomLeft:
+    """``Engine.room_for_kept``. It reads the disks."""
     # Imported here: what they read leads back to this module.
-    from mediaman.domain.engine.grab import allowance
     from mediaman.domain.engine.search import wishes
+    from mediaman.domain.eviction.forecast import room_left
 
     grab = _download(conn, ref, kept=True)
     unit = Unit(grab["kind"], grab["title_id"])
     table = "engine_movies" if unit.kind == "movie" else "engine_series"
     title = conn.execute(
-        f"SELECT r.path AS root, t.path FROM {table} t"  # nosec B608
+        f"SELECT t.tmdb_id, t.title, r.path AS root, t.path FROM {table} t"  # nosec B608
         " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.id = ?",
         (unit.title_id,),
     ).fetchone()
@@ -339,13 +339,8 @@ def room_for_kept(conn: sqlite3.Connection, ref: str) -> RoomLeft:
     uses = (unwritten.to_copy(root, size),)
     slots = state.grab_slots(conn, grab["id"])
     use = wishes.beside_old_files(conn, unit, slots, root, uses)[0]
-    stays_free, left = allowance.left_beside_kept(conn, root)
-    if left is None:
-        return "unknown"
-    if use.at_once > left + stays_free:
-        return "short"
-    gives = sum(old.bytes for old in use.replaces if not old.doubt)
-    return "tight" if size - gives > left else "enough"
+    key = TitleKey(unit.kind, title["tmdb_id"])
+    return room_left(conn, Landing(ref, key, title["title"], into, size), use, now)
 
 
 def remove_kept(

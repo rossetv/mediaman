@@ -5,6 +5,8 @@ files."""
 from __future__ import annotations
 
 import json
+import os
+import threading
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -26,17 +28,17 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
-from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import GONE
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.newznab import NewznabError, NewznabIndexerError
 from mediaman.domain.engine.library import namesakes, store
-from mediaman.domain.engine.live import actions, reads, unwritten
+from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.eviction import press, run
 from mediaman.domain.media_actions import jobs
+from mediaman.platform.storage import disk_reads
 from mediaman.web.repository.history import Filters, history_page, viewer_for
 from mediaman.web.routes import downloads_room
 from mediaman.web.routes.history import _build_item
@@ -469,6 +471,70 @@ def test_make_room_is_offered_only_on_a_row_a_title_may_go_for(
 # --- a copy or a release in doubt that an admin says is the title's, and room for it ---------------
 
 
+def _amber_in_doubt(world, old: int = 0) -> int:  # noqa: F811
+    """A copy of 8 units of a film, with a file of *old*, on another disk and kept in doubt."""
+    conn = world.conn
+    grab = world.download("Amber", 8, copied=True)
+    if old:
+        world.has_file("Amber", old)
+    conn.execute("UPDATE engine_grabs SET unsure = 1, state = 'failed' WHERE id = ?", (grab,))
+    conn.commit()
+    assert state.hold_failed_grab(
+        conn, grab, ISO, error=not_placed_reason(8 * UNIT, "it may be another film's"),
+        in_doubt=True, kept_file=json.dumps({"file": "a.mkv", "videos": 1, "bytes": 8 * UNIT}),
+    )  # fmt: skip
+    return grab
+
+
+@pytest.mark.parametrize(("free", "goes"), [(25, 7), (32, 0)])
+def test_the_forecast_counts_the_release_of_another_film_that_waits_for_room(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    free,
+    goes,
+):
+    """It waits for 14 units, where 10 are to stay free."""
+    with _Hunt(world, [], _Offers(14), _Sent(world)) as hunt:
+        world.set_free(12)
+        assert hunt.search() == "no_space"
+        _amber_in_doubt(world)
+        world.set_free(free)
+        assert world.evicts() == 0
+        left = _live(world).room_for_kept("Amber")
+
+        _live(world).use_kept("Amber")
+        world.imports("Amber", [8], error=NO_ROOM_LEFT)
+
+        assert (world.evicts(), left) == (goes, "tight" if goes else "enough")
+
+
+def test_a_disk_that_hangs_holds_up_no_page_and_the_question_warns(world, monkeypatch):  # noqa: F811
+    _amber_in_doubt(world, old=3)
+    world.set_free(40)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.2)
+    monkeypatch.setattr(downloads_space, "library_disks", lambda conn: run.library_disks(conn))
+    monkeypatch.setattr(titles, "now_utc", lambda: world.now)
+    monkeypatch.setattr(current, "_published", [_live(world)])
+    answers, looked, lstat = threading.Event(), set(), os.lstat
+
+    def hangs(path, **where):
+        if str(path).endswith("old.mkv"):
+            looked.add(threading.current_thread() is threading.main_thread())
+            answers.wait(5)
+        return lstat(path, **where)
+
+    monkeypatch.setattr(os, "lstat", hangs)
+    titles.reset()
+    try:
+        rows = titles.built(world.conn, "0" * 64).rows
+    finally:
+        answers.set()
+        titles.reset()
+    [asked] = [row.item["kept"] for row in rows if "kept" in row.item]
+    assert looked == {False}, "a page's own thread read the disk"
+    assert asked["evicts"] is True
+
+
 @pytest.mark.parametrize(
     ("free", "old", "goes", "left"),
     [
@@ -491,28 +557,15 @@ def test_room_is_made_for_a_copy_kept_in_doubt_once_an_admin_says_to_use_it(
     """It was fetched as one that may be another film's, for which nothing goes. What they are told
     before they say so is what then happens."""
     conn = world.conn
-    monkeypatch.setattr(downloads_space, "GB", UNIT)
-    monkeypatch.setattr(allowance, "MIN_FREE_AFTER_BYTES", 0)
-    monkeypatch.setattr(unwritten, "free_on", world.free)
     for _ in range(12):
         world.title()
-    grab = world.download("Amber", 8, copied=True)
-    if old:
-        world.has_file("Amber", old)
-    conn.execute("UPDATE engine_grabs SET unsure = 1, state = 'failed' WHERE id = ?", (grab,))
-    conn.commit()
-    assert state.hold_failed_grab(
-        conn, grab, ISO, error=not_placed_reason(8 * UNIT, "it may be another film's"),
-        in_doubt=True, kept_file=json.dumps({"file": "a.mkv", "videos": 1, "bytes": 8 * UNIT}),
-    )  # fmt: skip
+    grab = _amber_in_doubt(world, old)
     world.set_free(free)
     assert world.evicts() == 0
     assert _live(world).room_for_kept("Amber") == left
 
     there = reads.kept_copy(conn, state.get_grab(conn, grab)).replaces
-    waits = actions.use_kept(
-        conn, "on", "Amber", replace=there, now=NOW, client=None, mapper=PathMapper([])
-    )
+    waits = _live(world).use_kept("Amber", replace=there)
     # Its row says at once that it waits, and not only once the import finds that out.
     [row] = [q for q in _live(world).queue() if q.ref == "Amber"]
     assert (waits, row.status, row.attention == NO_ROOM) == (
@@ -702,6 +755,58 @@ def test_an_admins_yes_outlasts_the_searches_that_do_not_ask_as_the_release_was_
             world.now += timedelta(hours=9)
             ended.append(hunt.search())
         assert ended.count("chosen_gone") == 1 and state.titles_chosen_for(conn) == []
+
+
+@pytest.mark.parametrize(
+    "why", ["chosen before it was kept how", "its show has an id since", "too many posts to read"]
+)
+def test_a_choice_no_search_can_tell_to_be_gone_ends_once_unseen_for_two_weeks(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    why,
+):
+    conn, had = world.conn, _Episodes({"S01E01": 12})
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        assert hunt.search() == "unsure_no_space"
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        title = hunt.unit.title_id
+        if why == "chosen before it was kept how":
+            [one] = state.chosen_releases(conn, "tv", title)
+            state._set_chosen(
+                conn, "tv", title, [{k: one[k] for k in ("season", "episodes", "copies")}]
+            )
+        elif why == "its show has an id since":
+            conn.execute("UPDATE engine_series SET tvdb_id = 4242 WHERE id = ?", (title,))
+        conn.commit()
+        offers = had.search
+
+        def none_of_it(kind, *, offset=0, **_):
+            had.offered = {"S01E01": 1}
+            [post] = offers(kind)
+            return [
+                replace(post, title=f"Other.Show.{offset + n}.S01E01.1080p", guid=f"{offset + n}")
+                for n in range(100 if why == "too many posts to read" else 0)
+            ]
+
+        def looks(days: int) -> str | None:
+            for _ in range(days):
+                world.now += timedelta(days=1)
+                ended = hunt.search()
+            return ended
+
+        had.search = none_of_it
+        looks(10)
+        # The days its indexer does not answer tell nothing.
+        had.search = _no_answer
+        looks(3)
+        had.search = none_of_it
+        assert looks(4) != "chosen_gone" and state.titles_chosen_for(conn) != []
+
+        assert "chosen_gone" in [looks(1) for _ in range(5)]
+        assert state.titles_chosen_for(conn) == []
 
 
 def test_a_release_said_to_be_it_is_fetched_by_the_first_search_there_is_room_for(

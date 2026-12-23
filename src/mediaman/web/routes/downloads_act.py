@@ -64,8 +64,9 @@ class UseBody(BaseModel):
     download: str = Field(max_length=200)
     #: The copies that are there which the page said it takes the place of.
     replaces: list[int] = Field(default_factory=list, max_length=1000)
-    #: Whether the page said that titles may be deleted to make room for it.
-    evicts: bool = False
+    #: Whether the page said that titles may be deleted to make room for it; None where it sent
+    #: nothing, as one left open over an update.
+    evicts: bool | None = None
 
 
 def _press(
@@ -97,7 +98,7 @@ def _press(
         with _PRESS_LOCK:
             act(conn, jobs.find_row(conn, secret_key, key))
     except jobs.JobError as exc:
-        return respond_err(exc.code, status=_STATUS[exc.code], message=exc.message)
+        return respond_err(exc.code, status=_STATUS[exc.code], message=exc.message, **exc.extra)
     logger.info("downloads.pressed path=%r by=%r", request.url.path, username)
     return JSONResponse({**titles.answer(conn, secret_key, username, admin=admin), **more()})
 

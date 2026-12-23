@@ -171,6 +171,9 @@ _NOT_AIRED = Refusal(
 _NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS)
 #: Why one a person chose is not taken now and may be later.
 _PASSES = frozenset({Reason.NO_SPACE, Reason.QUEUED, Reason.NOT_AIRED})
+#: How long a release a person chose is looked for that no search sees any more, and none can tell
+#: to be gone.
+CHOICE_LASTS = timedelta(days=14)
 #: The searches that keep to an even spread over the day.
 _SPREAD = frozenset({"backlog", "cutoff"})
 #: The grab origin of a search's reason; one replacing a file is stored as an upgrade.
@@ -514,6 +517,7 @@ class SearchRunner:
         answered = frozenset(o.indexer_id for o in found.outcomes if o.status == "ok")
         self._turns[job["id"]] = answered, frozenset() if asked else found.limited
         if not found.answered:
+            _choices_unheard(conn, job, now)
             self._settle(found.rests)
             return search_state.DAILY_LIMIT if asked and self._limits_used_up() else "unavailable"
         self._keep(unit, found.hits, now)
@@ -526,10 +530,11 @@ class SearchRunner:
             self._settle(found.rests)
         had = roomy.indexers & {s.id for s in self._searching()}
         if outcome in _NOTHING and had - found.heard:
+            _choices_unheard(conn, job, now)
             return search_state.UNHEARD
         waits = (search_state.NO_SPACE, search_state.UNSURE_NO_SPACE)
         if outcome in (*_NOTHING, "grab_failed", *waits):
-            ended = _end_choices(conn, job, found)
+            ended = _end_choices(conn, job, found, now)
             # What waits for room now is told of before what waited.
             outcome = ended if ended and outcome not in waits else outcome
         if left_out and outcome == "grabbed":
@@ -1650,11 +1655,21 @@ def _kept_for_chosen(verdicts: Iterable[Verdict], ctx: TitleContext) -> frozense
     )
 
 
-def _end_choices(conn: sqlite3.Connection, job: sqlite3.Row, found: _Found) -> str:
+def _choices_unheard(conn: sqlite3.Connection, job: sqlite3.Row, now: datetime) -> None:
+    """A search that told nothing of the releases chosen for the job's unit counts for none of the
+    time they are not seen."""
+    for one in state.chosen_releases(conn, job["kind"], job["title_id"]):
+        if one["season"] == job["season_number"]:
+            state.look_for_chosen(
+                conn, job["kind"], job["title_id"], one["copies"], now, seen=False, answered=False
+            )
+
+
+def _end_choices(conn: sqlite3.Connection, job: sqlite3.Row, found: _Found, now: datetime) -> str:
     """End each choice of a release a person made for the job's unit that this search showed to be
     gone or to be taken no more; how the search ended then, or "". One stands while any post of it
     may still be had: only a search that asked for a post in a way that brought it before, and read
-    all of the answer, tells that it is gone."""
+    all of the answer, tells that it is gone, or ``CHOICE_LASTS`` of searches that did not see it."""
     there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
     offered = {_hit_key(h) for h in found.hits}
     said = {
@@ -1680,6 +1695,13 @@ def _end_choices(conn: sqlite3.Connection, job: sqlite3.Row, found: _Found) -> s
             and not found_gone(conn, job["kind"], guid)
             and ((indexer, guid) in offered or all((indexer, w) not in found.read for w in ways))
         ]
+        unseen = state.look_for_chosen(
+            conn, job["kind"], job["title_id"], posts, now,
+            seen=not offered.isdisjoint(posts),
+            answered={indexer for indexer, _ in posts} & there <= found.heard,
+        )  # fmt: skip
+        if unseen >= CHOICE_LASTS:
+            left = []
         # With nothing said against it, it was not taken all the same: the grab was refused.
         if all(post in said and (not said[post] or said[post] - _PASSES) for post in left):
             state.forget_chosen(conn, job["kind"], job["title_id"], posts)

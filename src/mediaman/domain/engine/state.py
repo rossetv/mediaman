@@ -19,7 +19,7 @@ import json
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from mediaman.domain.eviction.removed import await_stopped
@@ -1065,13 +1065,16 @@ def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: s
 #: to the download client, is refused or is offered no more, so it outlives a restart and the
 #: searches made meanwhile.
 _CHOSEN = "chosen:"
+#: Searches further apart than this, as while mediaman was off, tell nothing of the time between.
+UNWATCHED = timedelta(days=8)
 
 
 def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
     """The releases a person said are the title's, each as its ``season`` (of the search that found
     it), the ``episodes`` it holds, ``copies``, the (indexer id, guid) of each post of it,
     ``ways``, of each the queries that brought it, and ``wish``, all it takes to wait for its room
-    whatever later searches find; one an earlier version kept lacks the last two."""
+    whatever later searches find; one an earlier version kept lacks the last two. ``looked`` and
+    ``unseen`` are kept by ``look_for_chosen``."""
     row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
     return [
         {**one, "copies": [(i, g) for i, g in one["copies"]]}
@@ -1119,6 +1122,37 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
             (job_id, rank),
         )
         conn.execute("UPDATE engine_search_jobs SET outcome = ? WHERE id = ?", (outcome, job_id))
+
+
+def look_for_chosen(
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    posts: Iterable[tuple[int | None, str]],
+    now: datetime,
+    *,
+    seen: bool,
+    answered: bool,
+) -> timedelta:
+    """How long the choice of any of *posts* has not been seen, with the search made *now*, which saw
+    it or not. The time before a search that those who have it did not answer, or that came long
+    after the one before, does not count."""
+    of, unseen = set(posts), timedelta(0)
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        for one in chosen:
+            if of.isdisjoint(one["copies"]):
+                continue
+            since, looked = parse_iso_utc(one.get("unseen")), parse_iso_utc(one.get("looked"))
+            gap = now - looked if looked else timedelta(0)
+            if since is None or seen:
+                since = None if seen or not answered else now
+            elif not answered or not timedelta(0) <= gap <= UNWATCHED:
+                since += max(gap, timedelta(0))
+            unseen = now - since if since else timedelta(0)
+            one |= {"looked": now.isoformat(), "unseen": since.isoformat() if since else None}
+        _set_chosen(conn, kind, title_id, chosen)
+    return unseen
 
 
 def put_off_chosen(

@@ -560,7 +560,10 @@ def test_a_yes_is_asked_again_where_titles_may_go_for_it_by_now(fake, admin, con
         409,
         "changed",
     )
-    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+    # A page left open over the update can only be loaded again.
+    old = _press(admin, "movie-501", "use", download=ref)
+    assert _refused(old) == (409, "changed") and old.json()["evicts"] is True
+    assert "Reload this page" in old.json()["message"]
     asked = next(q.kept for q in (*fake.queue(), *fake.kept_downloads()) if q.kept is not None)
     assert asked.ref == ref, "nothing was done"
 

@@ -62,10 +62,12 @@ class JobError(Exception):
     invalid, changed, not_cancellable, not_retryable, importing, not_stuck, none_smaller,
     client_paused, failed."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, **extra: object) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        #: What the answer tells besides.
+        self.extra = extra
 
 
 def _require_admin(role: str) -> None:
@@ -609,6 +611,7 @@ def retry(
 _NOT_LISTED = "It’s no longer listed."
 _CHANGED = "It has changed since you looked."
 _NOT_STUCK = "It isn’t stuck any more."
+_OLD_PAGE = "Titles may be deleted to make room for it. Reload this page before you use it."
 _MAY_EVICT = "Titles may now be deleted to make room for it. Look again before you use it."
 _HAS_A_COPY = "It has a copy now, which this one would replace. Look again before you use it."
 
@@ -882,15 +885,16 @@ def _kept_shown(row: Row, press: Press, download: str) -> Kept:
     return kept
 
 
-def use_row(row: Row, download: str, *, replaces: Collection[int], evicts: bool) -> bool:
+def use_row(row: Row, download: str, *, replaces: Collection[int], evicts: bool | None) -> bool:
     """Put the kept copy *download* in its title's place, as an admin said that it is the title's;
     whether it waits for room first. *replaces* holds the copies that the page told them it takes
-    the place of, and *evicts* says that it told them titles may be deleted to make room."""
+    the place of, and *evicts* whether it told them titles may be deleted to make room: None for a
+    page of before it could, which nothing but loading it anew teaches."""
     kept = _kept_shown(row, "use", download)
     if not set(kept["replaces"]) <= set(replaces):
         raise JobError("changed", _HAS_A_COPY)
     if kept["evicts"] and not evicts:
-        raise JobError("changed", _MAY_EVICT)
+        raise JobError("changed", _OLD_PAGE if evicts is None else _MAY_EVICT, evicts=True)
     if kept["found"]:
         _answer_found(download, use=True)
         return True

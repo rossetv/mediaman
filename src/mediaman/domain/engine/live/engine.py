@@ -67,6 +67,7 @@ from mediaman.domain.engine.state import (
     TRIED_ANOTHER,
     own_transaction,
 )
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 if TYPE_CHECKING:
@@ -74,6 +75,9 @@ if TYPE_CHECKING:
     from mediaman.domain.engine.live.runtime import RuntimeParts
 
 logger = logging.getLogger(__name__)
+
+# One for the process: a disk that hangs keeps a thread a download, and is waited for once.
+_room_reads: DiskReads[api.RoomLeft] = DiskReads(4, keeps=False)
 
 #: A read of the download client older than this is not shown: the client stopped answering.
 FRESH_S = 120.0
@@ -553,7 +557,8 @@ class LiveEngine:
         )
 
     def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> bool:
-        waits = actions.use_kept(
+        short = self.room_for_kept(ref) == "short"
+        actions.use_kept(
             self._conn(),
             self._parts.mode,
             ref,
@@ -561,13 +566,19 @@ class LiveEngine:
             now=self._clock(),
             client=self._client(),
             mapper=self._parts.mapper,
+            short=short,
         )
         if self._parts.watcher is not None:
             self._parts.watcher.wake()  # its next round imports it
-        return waits
+        return short
 
     def room_for_kept(self, ref: str) -> api.RoomLeft:
-        return actions.room_for_kept(self._conn(), ref)
+        actions._download(self._conn(), ref, kept=True)
+        # Apart, on a connection of its own: a page asks this, and a disk may hang.
+        look = _room_reads.read(
+            ref, lambda ref: actions.room_for_kept(self._conn(), ref, self._clock())
+        )
+        return look or "unknown"
 
     def answer_found(self, ref: str, *, use: bool) -> None:
         _require_on(self._parts.mode)
