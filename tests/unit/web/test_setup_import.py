@@ -13,8 +13,8 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.engine import config_store, current
-from mediaman.domain.engine.library import on_disk, store, wanted
+from mediaman.domain.engine import adopt_plex, config_store, current, state
+from mediaman.domain.engine.library import on_disk, presence, store, wanted
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
@@ -432,8 +432,8 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
     assert _setting(conn, "setup_source") == "plex"
 
 
-def test_an_empty_folder_set_up_from_plex_counts_as_there_without_a_restart(
-    client_for, plex_set_up, tmp_path, monkeypatch
+def test_an_empty_folder_set_up_from_plex_waits_for_a_yes_without_a_restart(
+    client_for, plex_set_up, conn, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     summary = {
@@ -452,7 +452,8 @@ def test_an_empty_folder_set_up_from_plex_counts_as_there_without_a_restart(
     resp = client.post("/api/setup/import/plex", json={"choices": [choice]})
     _until(_job(resp.json()["id"]), "done")
 
-    assert (tmp_path / "films" / ".mediaman-root").is_file()
+    assert presence.waiting(conn) == [str(tmp_path / "films")]
+    assert not (tmp_path / "films" / ".mediaman-root").exists()
 
 
 def test_a_plex_choice_the_engine_would_refuse_ends_the_job_in_its_words_and_frees_the_slot(
@@ -780,7 +781,7 @@ def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
     assert carried == [True]
 
 
-def test_an_empty_folder_moved_in_from_the_apps_is_marked_as_a_library(
+def test_an_empty_folder_moved_in_from_the_apps_waits_for_a_yes(
     client_for, conn, monkeypatch, tmp_path
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
@@ -801,7 +802,8 @@ def test_an_empty_folder_moved_in_from_the_apps_is_marked_as_a_library(
     client.post(f"/api/setup/import/{job_id}/apply")
     _until(_job(job_id), "done")
 
-    assert (folder / ".mediaman-root").is_file()
+    assert presence.away(conn) == [str(folder)]
+    assert not (folder / ".mediaman-root").exists()
 
 
 @pytest.mark.parametrize("which", range(3))
@@ -1758,6 +1760,68 @@ def test_a_reading_at_a_start_is_tried_again_a_few_times_while_plex_is_not_up(
     setup_import._read_at_start(app)
 
     assert len(ran) == tries
+
+
+def _readings_with_a_download_slipping_in(conn, tmp_path, monkeypatch, times):
+    """An owed reading under which a film's download starts again after each of the first
+    *times* stoppings; holds the film, the grabs and the readings run."""
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: plex_fakes.FakeTmdb({}))
+    # With a size, Plex's file is known to be whole, so a download of the film is stopped.
+    setup_import.build_plex_from_db().movies["1"][0]["tracked_files"][0]["size"] = 1
+    (root,) = [r["id"] for r in store.list_root_folders(conn) if r["path"].endswith("films1")]
+    film = store.add_movie(
+        conn, tmdb_id=1, title="Film 1", now="2026-03-01", root_folder_id=root, path="Film 1"
+    )
+    conn.commit()
+    stop, grabs, read = adopt_plex.stop_downloads, [], []
+
+    def stop_then_press(own, now, **items):
+        stopped = stop(own, now, **items)
+        if len(grabs) < times:
+            grab = state.begin_grab(
+                own, tracking_id=f"late{len(grabs)}", kind="movie", title_id=film,
+                release_title="R", origin="press", now=now, movie_id=film,
+            )  # fmt: skip
+            grabs.append(grab)
+        return stopped
+
+    run = setup_import._run_plex
+    monkeypatch.setattr(adopt_plex, "stop_downloads", stop_then_press)
+    monkeypatch.setattr(setup_import, "_run_plex", lambda *args: (read.append(1), run(*args)))
+    monkeypatch.setattr(setup_import, "_start", lambda work, *args: work(*args))
+    monkeypatch.setattr(setup_import, "_AGAIN_AFTER", (0, 0, 0))
+    return film, grabs, read
+
+
+@pytest.mark.parametrize("at_a_start", [False, True])
+def test_a_title_owed_for_a_download_gets_a_reading_of_its_own(
+    app, conn, tmp_path, monkeypatch, at_a_start
+):
+    film, grabs, read = _readings_with_a_download_slipping_in(
+        conn, tmp_path, monkeypatch, adopt_plex.TRIES
+    )
+
+    if at_a_start:
+        setup_import._read_at_start(app)
+    else:
+        setup_import.read_if_owed(app, "amy", "")
+
+    assert len(read) == 2
+    assert store.get_movie(conn, film)["file_id"] is not None
+    assert {state.get_grab(conn, g)["state"] for g in grabs} == {"cancelled"}
+    assert _setting(conn, "setup_source") == "plex"
+
+
+def test_a_download_that_never_stops_slipping_in_is_read_for_only_a_few_times(
+    app, conn, tmp_path, monkeypatch
+):
+    _, _, read = _readings_with_a_download_slipping_in(conn, tmp_path, monkeypatch, 99)
+
+    setup_import.read_if_owed(app, "amy", "")
+
+    assert len(read) == 1 + len(setup_import._AGAIN_AFTER)
+    assert _setting(conn, "setup_source") == "plex_pending"  # so the next start reads it
 
 
 def test_a_reading_mediaman_started_is_the_admins_own_and_not_another_sign_ins(

@@ -182,6 +182,15 @@
     return Object.assign({ title: title, text: text, to: BASE + '/library-' + ((p.kinds || [])[0] || 'movie') }, more);
   }
 
+  /* A folder that is empty waits for a yes, not for a disk: *p.asks* is {folder, page,
+   * unwritable}, the last where the yes was given and the folder could not be written to. */
+  function emptyFolder(p) {
+    var title = p.asks.unwritable ? 'mediaman can’t write to the ' + p.asks.folder + ' folder. Check its permissions.'
+      : 'The ' + p.asks.folder + ' folder is empty. Say whether its disk is connected.';
+    return folder(p, title, p.text,
+      { to: p.asks.page, acts: [go(p.asks.page, 'Open the library'), check('all', 'Check again', 'ghost')] });
+  }
+
   function alone(title, text, more) { return Object.assign({ title: title, text: text }, more); }
 
   var PROBLEMS = {
@@ -443,6 +452,7 @@
         (many ? 'They' : 'It') + ' may be waking up.', { acts: [check('all', 'Check again')] });
     },
     folder_missing: function (p) {
+      if (p.asks) return emptyFolder(p);
       if (p.what === 'away') {
         return folder(p, 'A library folder isn’t connected', p.text, { acts: [check('all', 'Check again')] });
       }
@@ -452,6 +462,7 @@
       });
     },
     library_away: function (p) {
+      if (p.asks) return emptyFolder(p);
       // The server's words name the folder and what brings it back.
       var other = p.what === 'other';
       return folder(p, 'mediaman can’t reach ' + (other ? 'another ' : 'the ') + (kindsOf(p) || 'library') + ' folder', p.text, {
@@ -626,6 +637,7 @@
       return x.code === state && (!(x.kinds || []).length || x.kinds.indexOf(library.kind) !== -1);
     })[0];
     if (p && p.what === 'other' && state === 'library_away') known = 'Another of its folders can’t be reached';
+    if (p && p.asks) known = p.asks.unwritable ? 'Can’t write to it. Check its permissions.' : 'Empty. Say whether its disk is connected.';
     return [p ? tone(p) : 'care', known || (p && p.text ? p.text : 'Needs a look')];
   }
 
