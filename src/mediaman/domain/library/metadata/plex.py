@@ -55,6 +55,7 @@ from mediaman.domain.library.metadata._plex_types import (  # noqa: F401
     PlexListedSeason,
     PlexMovieItem,
     PlexSeasonItem,
+    PlexTrackedFile,
     PlexWatchEntry,
     _movie_to_item,
     _season_to_item,
@@ -464,6 +465,13 @@ class PlexClient:
         for element in self._listing(library_id, {"type": 1}):
             if key := element.get("ratingKey"):
                 yield key
+
+    def some_files(self, library_id: str, *, shows: bool) -> Iterator[PlexTrackedFile]:
+        """Yield the file of each film, or episode, of a library as its listing gives it."""
+        for element in self._listing(library_id, {"type": 4 if shows else 1}):
+            for part in element.iter("Part"):
+                if path := part.get("file"):
+                    yield {"path": path, "size": int(part.get("size") or 0)}
 
     def list_seasons(self, library_id: str) -> Iterator[PlexListedSeason]:
         """Yield each season of a TV library but the specials, as its listing of seasons gives it."""

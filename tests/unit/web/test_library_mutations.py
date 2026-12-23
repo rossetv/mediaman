@@ -54,7 +54,8 @@ def _file(relative: str, size: int) -> dict:
     path = Path(root or "/media") / relative
     if root:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"x")
+        path.touch()
+        os.truncate(path, size)
     return {"path": str(path), "size": size}
 
 

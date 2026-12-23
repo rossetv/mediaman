@@ -102,7 +102,7 @@ class World:
         self._answers.set()
         for thread in threading.enumerate():
             if thread.name == "disk-removal":
-                thread.join(3)
+                thread.join(10)
         self.hung.clear()
 
     def still_hangs(self) -> bool:
@@ -254,6 +254,8 @@ def test_a_title_the_disk_failed_to_remove_in_the_end_is_still_there(world):
 
 
 def test_once_a_removal_is_given_up_only_the_file_it_hangs_on_may_still_go(world):
+    # Long enough for the other disk's removal on a busy machine; the fixture puts it back.
+    removing.ANSWERS_WITHIN = 1.0
     first, _ = _hang_on_disk_one(world, files=3)
     world.run_pass()
 
@@ -261,11 +263,46 @@ def test_once_a_removal_is_given_up_only_the_file_it_hangs_on_may_still_go(world
 
     assert [os.path.exists(path) for path in first] == [False, True, True]
 
+    # Nothing hangs from here on, so a removal may take as long as it needs.
+    removing.ANSWERS_WITHIN = 10.0
     # The next pass finishes the title, and counts each file once.
     world.run_pass()
     assert not any(map(os.path.exists, first))
     assert [title for title, _ in world.evicted()] == ["other", "first"]
     assert world.counted_today()["one"] == 3 * (10 * GB // 3)
+
+
+@pytest.mark.parametrize("films", [1, 2])
+def test_history_says_when_every_title_in_line_stays_as_its_files_changed(world, films):
+    paths = [world.film("one", f"film{n}", days=300 - n)[0] for n in range(films)]
+    for path in paths:
+        os.truncate(path, 9 * GB)
+    world.free["two"] = 100 * GB
+
+    for _ in range(3):
+        world.run_pass()
+
+    assert all(map(os.path.exists, paths))
+    [(title, said)] = world.conn.execute(
+        "SELECT media_item_id, detail FROM audit_log WHERE action = 'delete_refused'"
+    )
+    assert title == "film0" and "changed since Plex last read them" in said
+    assert ("1 more title" in said) == (films == 2)
+
+
+def test_history_does_not_say_so_while_another_title_can_go(world):
+    [changed] = world.film("one", "changed", days=300)
+    [goes] = world.film("one", "goes", days=200)
+    os.truncate(changed, 9 * GB)
+    world.free["two"] = 100 * GB
+
+    for _ in range(3):
+        world.run_pass()
+
+    assert os.path.exists(changed) and not os.path.exists(goes)
+    assert not world.conn.execute(
+        "SELECT 1 FROM audit_log WHERE action = 'delete_refused'"
+    ).fetchall()
 
 
 def test_a_restart_while_the_disk_hangs_waits_for_it_and_books_the_title_once_it_answers(

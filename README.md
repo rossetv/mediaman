@@ -32,7 +32,7 @@ services:
       MEDIAMAN_DELETE_ROOTS: /media/films:/media/tv
     volumes:
       - mediaman-data:/data
-      # On the right, the path Plex uses for the same folder.
+      # On the right, best the path Plex uses for the same folder.
       - /path/to/your/media:/media
 
 volumes:

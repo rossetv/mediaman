@@ -13,7 +13,7 @@ Nothing is deleted on a calendar. Titles go only when a download needs the room.
    ```
 
    Name library folders, not a whole disk: one refused entry, such as `/media` or `/mnt`, stops all eviction.
-2. Give each library its folder in Settings → Libraries & Paths.
+2. Give each library its folder, as mediaman sees it, in Settings → Libraries & Paths. [Plex sees another path?](install.md#folders)
 3. Switch on **Automatic eviction** in Settings → Cleanup.
 
 | In Cleanup | Default |
@@ -34,6 +34,7 @@ A download waiting for space has **Make room** on its row in Downloads, for admi
 ## Good to know
 
 - Only admins can keep a title, for 7, 30 or 90 days or for good, or delete one.
+- A file that changed since Plex last read it stays until Plex has scanned it again.
 - An automatic upgrade never evicts anything. It waits for spare room.
 - If a disk gives no space back after an eviction (a snapshot can hold it), nothing more goes from it until it does.
 - On ZFS and btrfs, keep about a tenth of the pool free.
