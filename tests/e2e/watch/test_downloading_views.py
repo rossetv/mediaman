@@ -218,17 +218,17 @@ def test_enter_in_a_field_saves_once_as_the_save_button_does(
 
 
 @pytest.mark.parametrize("size", list(SIZES))
-def test_what_is_wrong_with_an_empty_name_is_told_in_sight(
+def test_what_is_wrong_with_a_field_is_told_in_sight(
     browser: Any, watch_state: WatchApp, size: str
 ) -> None:
     with _opened(browser, watch_state, size, f"{HOME}/indexer-1", "usual") as (page, _):
-        field = page.locator(f"{VIEW} [data-f=name]")
-        field.fill("")
+        field = page.locator(f"{VIEW} [data-f=lq]")
+        field.fill("many")
         # As low as it can stand while still in sight.
         field.evaluate("el => el.scrollIntoView({block: 'end', behavior: 'instant'})")
         page.focus("#setg-downloading-bar [data-save]")
         page.keyboard.press("Enter")
-        expect(page.get_by_text("It needs a name.")).to_be_in_viewport(ratio=1)
+        expect(page.get_by_text("A whole number, up to 1,000,000.")).to_be_in_viewport(ratio=1)
 
 
 @pytest.mark.parametrize("width", [820, 1440])

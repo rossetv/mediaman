@@ -76,6 +76,7 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_WHERE,
 )
 from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -610,6 +611,7 @@ class RssLoop:
         room = allowance.room_for(conn, ctx, free)
         aired = aired_ids(conn, ctx.unit, now)
         accepted: list[Candidate] = []
+        verdicts: list[Verdict] = []
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         for item, slot, _ in members:
             try:
@@ -618,6 +620,7 @@ class RssLoop:
                 verdict = evaluate(
                     candidate, ctx, blocklisted=blocklisted, free_bytes=room(candidate)
                 )
+                verdicts.append(verdict)
                 if verdict.accepted and a_surer_may_come(candidate, ctx):
                     logger.info(
                         "RSS: %s is left to a search: its name does not say whose it is", item.title
@@ -635,6 +638,7 @@ class RssLoop:
                 raise
             except Exception as exc:
                 logger.warning("RSS: %s could not be judged: %s", item.title, type(exc).__name__)
+        turned_down.note(conn, verdicts, ctx, now)
         grabs = 0
         ranked = rank(accepted, ctx, now=now)
         for candidate in best_set(ranked, ctx):

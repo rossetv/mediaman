@@ -177,7 +177,7 @@ def test_many_saves_without_a_password_check_shut_nobody_out_for_the_day(
 
 def test_saves_with_a_refused_address_count(client, conn) -> None:
     grant_recent_reauth(conn, client.cookies[HOST_SESSION_COOKIE], "admin")
-    body = {"json": {"docker_proxy_url": "http://169.254.169.254/"}}
+    body = {"json": {"plex_url": "http://169.254.169.254/"}}
     answers = [client.put("/api/settings", **body).status_code for _ in range(21)]
     assert answers == [400] * 20 + [429]
 
@@ -249,12 +249,6 @@ def test_a_refused_base_url_is_named_as_the_page_names_it(client) -> None:
     assert body["error"] == "invalid_url"
     assert body["message"].startswith("Base URL ")
     assert "base_url" not in body["message"]
-
-
-def test_a_blocked_address_is_still_refused_by_the_page_name(client) -> None:
-    resp = client.put("/api/settings", json={"docker_proxy_url": "http://169.254.169.254/"})
-    assert resp.status_code == 400
-    assert resp.json()["message"].startswith("Docker proxy URL ")
 
 
 def test_an_address_with_a_password_in_it_is_refused_for_that(client) -> None:
@@ -398,3 +392,19 @@ def test_the_page_is_given_whether_the_engine_is_on(client, monkeypatch) -> None
     assert client.get("/settings?pane=1").json()["engine_on"] is False
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     assert client.get("/settings?pane=1").json()["engine_on"] is True
+
+
+@pytest.mark.parametrize("section", ["_sec_integrations.html", "_sec_overview.html"])
+def test_settings_offers_no_docker_connection(section) -> None:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    html = env.get_template(f"settings/{section}").render(settings={})
+    assert "docker" not in html.lower()
+
+
+def test_a_page_left_open_that_still_sends_the_docker_address_saves_the_rest(client, conn) -> None:
+    body = {"docker_proxy_url": "http://169.254.169.254/", "base_url": "https://media.example.org"}
+    resp = client.put("/api/settings", json=body)
+    assert resp.status_code == 200, resp.json()
+    rows = dict(conn.execute("SELECT key, value FROM settings"))
+    assert rows["base_url"] == body["base_url"]
+    assert "docker_proxy_url" not in rows

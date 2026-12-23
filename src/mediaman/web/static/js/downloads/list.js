@@ -6,8 +6,8 @@
  *   MM.downloads.list(box, home).draw(view, quiet)
  *
  * *box* is a <ul>; *home* takes the keyboard where its row has gone; *quiet* draws with no motion.
- * *view*: {rows, admin, outage, stops, asOf, loading, errors}: the rows as GET /api/downloads/strip
- * gives them as `arriving`, in the order to show them, and errors by key.
+ * *view*: {rows, looked, setup, admin, outage, stops, asOf, loading, errors}: the rows as
+ * downloading.js gives them as `arriving` and `looked`, in the order to show them, and errors by id.
  *
  *   MM.downloads.flow(box, wants, make, fill, quiet)
  *
@@ -57,35 +57,42 @@
 
   /* ── One row ── */
 
-  function makeRow() {
-    return el('li', 'dlp-row', [
+  function makeRow(looked) {
+    var press = function (act, words) { return el('button', 'btn btn--sm dlp-cancel', words, { type: 'button', 'data-act': act }); };
+    return el('li', 'dlp-row' + (looked ? ' is-looked' : ''), [
       el('div', 'dlp-row__main', [
         el('span', 'dlp-row__art', null, { 'aria-hidden': 'true' }),
-        el('div', 'dlp-row__text', [el('span', 'dlp-row__name'), el('span', 'dlp-row__when'), el('span', 'dlp-row__sub')])
+        el('div', 'dlp-row__text', [el('span', 'dlp-row__name'), el('span', 'dlp-row__when'), el('span', 'dlp-row__sub'),
+          looked ? el('div', 'dlp-row__acts', [press('look', 'Look now'), press('cancel', 'Stop looking')]) : null])
       ]),
-      el('button', 'btn btn--sm dlp-cancel', 'Cancel', { type: 'button', 'data-act': 'cancel' }),
+      looked ? null : press('cancel', 'Cancel'),
       el('p', 'dlp-error', null, { role: 'alert' })
     ]);
   }
 
   function fillRow(row, item, view) {
     var part = function (name) { return row.querySelector('.dlp-row__' + name); };
-    var says = D.arrival(item, view.outage);
+    var looked = !!item.seasons;
+    var says = looked ? D.looked(item, view.outage, view.setup, view.admin) : D.arrival(item, view.outage);
     put(part('art'), [item.title, item.kind, item.poster_url], function () {
       return [poster(item.title, item.kind, item.poster_url, 'dlp-poster is-grey'), poster(item.title, item.kind, item.poster_url, 'dlp-poster is-colour')];
     });
-    part('art').style.setProperty('--fill', String(Math.max(0, Math.min(100, item.percent))));
+    part('art').style.setProperty('--fill', String(Math.max(0, Math.min(100, item.percent || 0))));
     put(part('name'), [item.title, item.href], function () {
       return [local(item.href) ? el('a', '', item.title, { href: item.href, 'data-act': 'open' }) : el('span', '', item.title)];
     });
     text(part('when'), says.when);
     text(part('sub'), says.sub);
-    var cancel = row.querySelector('.dlp-cancel');
-    cancel.hidden = !item.cancel;
-    cancel.setAttribute('aria-label', 'Cancel ' + item.title);
+    var button = function (act, there, name) {
+      var node = row.querySelector('[data-act="' + act + '"]');
+      node.hidden = !there;
+      node.setAttribute('aria-label', name);
+    };
+    button('cancel', item.cancel, (looked ? 'Stop looking for ' : 'Cancel ') + item.title);
+    if (looked) button('look', item.look, 'Look now for ' + item.title);
     var error = row.querySelector('.dlp-error');
-    text(error, view.errors[item.key] || '');
-    error.hidden = !view.errors[item.key];
+    text(error, view.errors[item.id] || '');
+    error.hidden = !view.errors[item.id];
   }
 
   /* ── What the list holds ── */
@@ -96,12 +103,14 @@
     });
     if (view.loading) return wants.concat([0, 1].map(function (i) { return { k: 'skel' + i, t: 'skel' }; }));
     // Under a note that something is out, an invitation to find something would jar.
-    if (!view.rows.length) return wants.length ? wants : [{ k: 'none', t: 'none' }];
-    return wants.concat(view.rows.map(function (item) { return { k: item.key, t: 'row', item: item }; }));
+    if (!view.rows.length && !view.looked.length) return wants.length ? wants : [{ k: 'none', t: 'none' }];
+    var row = function (item) { return { k: item.id, t: 'row', item: item }; };
+    return wants.concat(view.rows.map(row), view.looked.length ? [{ k: 'still', t: 'still' }] : [], view.looked.map(row));
   }
 
   function make(want) {
-    if (want.t === 'row') return makeRow();
+    if (want.t === 'row') return makeRow(!!want.item.seasons);
+    if (want.t === 'still') return el('li', 'dlp-still', el('h3', '', 'Still looking'));
     if (want.t === 'skel') return el('li', 'dlp-skel', [el('span', 'skel'), el('span', '', [el('span', 'skel skel--line'), el('span', 'skel skel--line')])], { 'aria-hidden': 'true' });
     return el('li');
   }
@@ -159,7 +168,7 @@
     }
     var gone = before.filter(function (k) { return keys.indexOf(k) < 0; }).map(function (k) { return have[k]; });
     // The next row's button comes to where the one of a row that goes stood.
-    var pressable = !quiet && gone.some(function (node) { return !!node.querySelector('button'); });
+    var pressable = !quiet && gone.some(function (node) { return !!node.querySelector('.dlp-cancel'); });
     var still = pressable ? window.MM.dom.moving(undefined, box) : null;
     var at = null;
     wants.forEach(function (w) {

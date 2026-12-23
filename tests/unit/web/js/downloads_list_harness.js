@@ -45,7 +45,10 @@ const film = (n, over) => ({ key: 'movie-' + n, kind: 'film', title: 'Film ' + n
   state: 'downloading', percent: 40, minutes: 12, season: null, episodes: [], copy: '', who: [], cancel: 'stop', ...over });
 const show = (over) => film(9, { key: 'tv-9', kind: 'show', title: 'Small Hours', season: 1, episodes: [[1, 1], [1, 2], [1, 3], [1, 4]], ...over });
 
-function page({ phone = false, admin = true, arriving = [film(1)], chip = {} } = {}) {
+const looked = (n, over) => ({ id: 'movie-' + n + ':looked', key: 'movie-' + n, kind: 'film', title: 'Film ' + n, href: '/title/film-' + n, poster_url: '/api/poster/' + n,
+  seasons: [], since: '2026-03-03T10:00:00+00:00', who: [], looking: false, sought: true, told: 'none_found', asks: null, next_look: '2026-03-06T00:00:00+00:00', look: true, cancel: 'stop', ...over });
+
+function page({ phone = false, admin = true, arriving = [film(1)], looked = [], chip = {} } = {}) {
   asABrowser();
   const doc = makeDocument();
   doc.animated = [];
@@ -67,7 +70,7 @@ function page({ phone = false, admin = true, arriving = [film(1)], chip = {} } =
     static now() { return clock; }
   }
   const sent = { got: 0, posted: [], toasts: [], undos: [], errors: [] };
-  const server = { arriving, chip, rate: 0, status: 200, post: () => ({}) };
+  const server = { arriving, looked, setup: '', chip, rate: 0, status: 200, post: () => ({}) };
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const setTimeout = (fn, ms) => { timers.push({ fn, at: clock + (ms || 0), ms }); return timers.length; };
   const clearTimeout = (id) => { if (id) timers[id - 1] = null; };
@@ -84,7 +87,7 @@ function page({ phone = false, admin = true, arriving = [film(1)], chip = {} } =
       get: async () => {
         sent.got += 1;
         const status = server.status;
-        const body = copy({ summary: { active: 0 }, items: [], own: [], arriving: server.arriving, rate: server.rate, chip: { outage: null, stops: [], ...server.chip } });
+        const body = copy({ summary: { active: 0 }, items: [], own: [], arriving: server.arriving, looked: server.looked, setup: server.setup, rate: server.rate, chip: { outage: null, stops: [], ...server.chip } });
         if (server.held) await new Promise((go) => { server.held.push(go); });
         if (status !== 200) throw Object.assign(new Error('no'), { status });
         return body;
@@ -125,7 +128,8 @@ function page({ phone = false, admin = true, arriving = [film(1)], chip = {} } =
     },
     async start() { await p.advance(0); return p; },
     async open() { click(doc, dl); await settle(); },
-    async cancel(key) { click(doc, p.row(key).querySelector('[data-act="cancel"]')); await settle(); },
+    async press(id, act) { click(doc, p.row(id).querySelector('[data-act="' + act + '"]')); await settle(); },
+    cancel: (id) => p.press(id, 'cancel'),
     row: (key) => q('[data-k="' + key + '"]'),
     keys: () => doc.body.querySelectorAll('.dlp__list > li').map((li) => li.getAttribute('data-k')),
     told: (key) => {
@@ -146,6 +150,81 @@ const scenarios = {
       film(3, { state: 'almost_ready', percent: 100, minutes: null, cancel: '', copy: 'better' })] }).start();
     await p.open();
     return { rows: p.keys().map(p.told), chip: p.chip() };
+  },
+
+  // What is still looked for stands under what arrives, and the chip tells nothing of it.
+  async still() {
+    const of = async (rows, more = {}) => {
+      const p = await page({ arriving: [film(1)], looked: rows, ...more }).start();
+      p.server.setup = more.setup || '';
+      await p.advance(5000);
+      await p.open();
+      return p;
+    };
+    const says = (p, id) => {
+      const shows = (act) => !p.row(id).querySelector('[data-act="' + act + '"]').hidden;
+      const { when, sub, fill } = p.told(id);
+      return { when, sub, fill, look: shows('look'), stop: shows('cancel') };
+    };
+    const as = async (over, more) => says(await of([looked(5, over)], more), 'movie-5:looked');
+    const many = await of([looked(5), looked(6)]);
+    const none = await page({ arriving: [], looked: [looked(5)] }).start();
+    await none.open();
+    return {
+      keys: many.keys(), chip: many.chip(), alone: none.keys(), quiet: none.chip(),
+      found: await as({}),
+      never: await as({ sought: false, told: 'turn', next_look: null }),
+      spent: await as({ sought: false, told: 'daily_limit' }),
+      past: await as({ next_look: '2026-03-05T17:00:00+00:00' }),
+      looking: await as({ looking: true }),
+      room: await as({ told: 'no_space' }),
+      others: await as({ told: 'anothers' }),
+      show: await as({ kind: 'show', seasons: [2, 3], who: ['mia'] }),
+      viewer: await as({ told: 'anothers', look: false, cancel: 'forget' }, { admin: false }),
+      setup: await as({}, { setup: 'Add an indexer in Settings and it starts looking.' }),
+    };
+  },
+
+  async lookNow() {
+    const p = await page({ arriving: [], looked: [looked(5)] }).start();
+    await p.open();
+    let answer;
+    p.server.post = () => new Promise((resolve) => { answer = resolve; });
+    await p.press('movie-5:looked', 'look');
+    const row = p.row('movie-5:looked');
+    const out = { atOnce: p.told('movie-5:looked').when, again: !row.querySelector('[data-act="look"]').hidden };
+    p.server.looked = [looked(5, { looking: true, look: false })];
+    answer({ stops: [] });
+    await settle();
+    await p.advance(1000);
+    out.after = p.told('movie-5:looked').when;
+    out.sent = p.sent.posted;
+    // The searches turn out to be used up, or are known to be.
+    const until = 'used_up 2026-03-06T00:00:00+00:00';
+    const late = await page({ arriving: [], looked: [looked(5)] }).start();
+    await late.open();
+    late.server.post = () => ({ stops: [until] });
+    await late.press('movie-5:looked', 'look');
+    out.late = [late.sent.toasts, late.told('movie-5:looked').when];
+    const spent = await page({ arriving: [], looked: [looked(5)], chip: { stops: [until] } }).start();
+    await spent.open();
+    await spent.press('movie-5:looked', 'look');
+    out.spent = [spent.sent.toasts, spent.sent.posted, spent.told('movie-5:looked').when];
+    return out;
+  },
+
+  async stopLooking() {
+    const p = await page({ arriving: [film(1)], looked: [looked(5), looked(6), looked(7)] }).start();
+    await p.open();
+    p.server.post = () => ({ again: [{}] });
+    p.server.looked = [looked(5), looked(7)];
+    await p.press('movie-6:looked', 'cancel');
+    const out = { atOnce: p.keys(), said: p.sent.toasts.slice() };
+    p.sent.undos[0]();
+    await settle();
+    p.server.looked = [looked(6), looked(5), looked(7)];
+    await p.advance(5000);
+    return { ...out, back: p.keys(), toasts: p.sent.toasts, sent: p.sent.posted };
   },
 
   // What the server says next is on the chip and in the open panel at once, by the one read.
@@ -302,10 +381,10 @@ const scenarios = {
   // What Cancel sends for one row, and then its Undo, once the server answered as given.
   async undo() {
     const [row, answer] = process.argv.slice(3).map((a) => JSON.parse(a));
-    const p = await page({ arriving: [row] }).start();
+    const p = await page(row.seasons ? { arriving: [], looked: [row] } : { arriving: [row] }).start();
     await p.open();
     p.server.post = () => answer;
-    await p.cancel(row.key);
+    await p.cancel(row.id || row.key);
     if (p.sent.undos[0]) p.sent.undos[0]();
     await settle();
     return p.sent.posted;

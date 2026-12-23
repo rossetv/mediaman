@@ -218,7 +218,7 @@
     <div class="yo-group nt-group{% if not email %} is-off{% endif %}" id="account-notify" role="group" aria-labelledby="account-notify-head">
       {{ choice("weekly", "i-envelope", "orange", "Weekly email", "What’s new and what’s leaving, once a week.") }}
       {{ choice("ready", "i-circle-check", "green", "When something I asked for is ready", "One email when it’s in the library.") }}
-      {{ choice("updates", "i-magnifying-glass", "blue", "Updates while it’s being searched for", "Only if it’s still looking after an hour, or can’t be found.") }}
+      {{ choice("updates", "i-magnifying-glass", "blue", "When it isn’t available yet", "One email, while mediaman keeps looking.") }}
     </div>
     <p class="yo-note nt-why" id="account-notify-why">{{ "Each one saves as you switch it." if email else "Add an email to get these." }}</p>
       <div class="yo-foot"><button class="btn btn--primary" type="submit" id="account-submit-email" disabled>Save email</button></div>

@@ -43,7 +43,7 @@ def test_arrived_13_days_ago_shows_whole(
     ("note", "shown"),
     [
         ("10 of 12 episodes are ready", "10 of 12 ready"),
-        ("12 episodes are still missing and wait for a check", "12 still missing"),
+        ("12 episodes are still missing", "12 still missing"),
     ],
     ids=["count", "missing"],
 )

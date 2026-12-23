@@ -188,6 +188,8 @@ def test_smoke_stopped_state_clears_once_the_disk_is_checked_again(watch_app: Wa
 
 def test_smoke_a_title_playing_on_plex_leaves_the_line(watch_app: WatchApp) -> None:
     watch_app.state("usual")
+    log = watch_app.data / "server.log"
+    before = len(log.read_text())
 
     def head_and_tag() -> tuple[str, str]:
         line = _api(watch_app, "/api/dashboard/reclaimable?limit=1")["disks"][0]["items"]
@@ -205,7 +207,7 @@ def test_smoke_a_title_playing_on_plex_leaves_the_line(watch_app: WatchApp) -> N
         ("Brass Sparrow", "reclaimable"),
     )
     # Nothing playing is still an answer from Plex: none of the warnings an unread one gives.
-    assert "Plex did not answer" not in (watch_app.data / "server.log").read_text()
+    assert "Plex did not answer" not in log.read_text()[before:]
 
 
 def test_smoke_history_has_the_admin_deletions_apart_from_evictions(watch_app: WatchApp) -> None:

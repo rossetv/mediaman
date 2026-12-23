@@ -141,7 +141,7 @@ def test_no_card_header_is_a_button_holding_another_button() -> None:
 def test_each_cards_title_is_the_button_that_folds_it() -> None:
     tree = _tree()
     folds = tree.find(lambda el: _has_class(el, "intg-fold"))
-    assert len(folds) == 6
+    assert len(folds) == 5
     for fold, around in folds:
         assert fold["tag"] == "button" and fold.get("aria-expanded") == "false"
         assert fold["aria-controls"].startswith("intg-body-")
@@ -157,7 +157,7 @@ def test_each_test_button_is_named_for_its_service() -> None:
     assert names["plex"] == "Test Plex"
     assert names["email"] == "Test Email"
     # The AI card tests the key it shows, beside that key.
-    assert len(names) == 5
+    assert len(names) == 4
 
 
 def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
@@ -168,7 +168,7 @@ def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
     assert ">Server</button>" not in _integrations()
 
 
-SERVICES = ["plex", "docker", "email", "ai", "tmdb", "omdb"]
+SERVICES = ["plex", "email", "ai", "tmdb", "omdb"]
 # Email wears its provider's mark: Mailgun's, while no other provider has been chosen.
 MARKS = {"email": "mailgun"}
 
@@ -204,7 +204,7 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
 
 def test_the_overview_shows_each_extra_service_s_logo_and_links_to_its_row() -> None:
     # Plex, TMDB and email are rows of their own, drawn by the page.
-    extras = ("omdb", "ai", "docker")
+    extras = ("omdb", "ai")
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
@@ -329,7 +329,7 @@ def test_every_tile_says_how_its_service_stands() -> None:
 
 
 def test_an_unset_optional_service_is_shown_as_not_set_up_and_not_as_a_problem() -> None:
-    out = _overview({**dict.fromkeys(SERVICES, "ok"), "docker": "off", "ai": "off"})
+    out = _overview({**dict.fromkeys(SERVICES, "ok"), "ai": "off"})
     assert out["tiles"]["ai"] == {
         "href": "#intg-ai",
         "word": "Not set up",
@@ -346,13 +346,13 @@ def test_one_service_down_is_named_in_the_line_above_the_tiles() -> None:
         "tone": "err",
         "dot": "err",
     }
-    assert out["summary"] == "TMDB not answering · 5 of 6 connected"
+    assert out["summary"] == "TMDB not answering · 4 of 5 connected"
 
 
 def test_a_needed_service_left_unset_is_a_problem_and_named() -> None:
     out = _overview({**dict.fromkeys(SERVICES, "ok"), "email": "off"})
     assert out["tiles"]["email"]["word"] == "Not set up"
-    assert out["summary"] == "Email not set up · 5 of 6 connected"
+    assert out["summary"] == "Email not set up · 4 of 5 connected"
 
 
 def test_several_problems_are_counted_apart_from_what_is_not_set_up() -> None:
@@ -367,18 +367,18 @@ def test_several_problems_are_counted_apart_from_what_is_not_set_up() -> None:
     )
     assert out["tiles"]["ai"]["word"] == "Key refused"
     # Plex down, email needed and unset, AI's key refused; TMDB can be done without.
-    assert out["summary"] == "3 services need attention · 2 connected · 1 not set up"
+    assert out["summary"] == "3 services need attention · 1 connected · 1 not set up"
     # A narrow line breaks between its parts and never inside one.
     tones = {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "tmdb": "off"}
     raw = _cards("overview", json.dumps({"tones": tones}))
     assert raw["list"] == (
-        "Plex\u00a0not\u00a0answering ·\u00a04\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
+        "Plex\u00a0not\u00a0answering ·\u00a03\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
     )
 
 
 def test_the_list_keeps_its_words_when_nothing_is_set_up_at_all() -> None:
     out = _overview(dict.fromkeys(SERVICES, "off"))
-    assert len(out["tiles"]) == 6
+    assert len(out["tiles"]) == 5
     assert out["list"] == "Plex, email, AI"
 
 
@@ -556,26 +556,26 @@ def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_red
 def test_the_list_s_row_changes_once_when_every_service_has_answered() -> None:
     seen = _cards("oneChange")
     lines = [line for line, _ in seen]
-    said = "2 services need attention · 4 of 6 connected"
+    said = "2 services need attention · 3 of 5 connected"
 
-    assert lines == ["Plex, email, AI"] * 5 + [said, said]
+    assert lines == ["Plex, email, AI"] * 4 + [said, said]
     # Its spoken name counts the failures meanwhile.
     assert seen[0][1] == "Integrations, 1 service is not answering"
-    assert seen[5][1] == f"Integrations, {said}"
+    assert seen[4][1] == f"Integrations, {said}"
 
 
 def test_the_list_counts_only_the_services_the_integrations_page_lists() -> None:
     tones = {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"}
     line = _cards("besideDownloading", json.dumps(tones)).replace("\u00a0", " ")
 
-    assert line == "TMDB not answering · 5 of 6 connected"
+    assert line == "TMDB not answering · 4 of 5 connected"
 
 
 @pytest.mark.parametrize(
     "tones",
     [
         dict.fromkeys(SERVICES, "ok"),
-        {**dict.fromkeys(SERVICES, "ok"), "docker": "off", "omdb": "off"},
+        {**dict.fromkeys(SERVICES, "ok"), "ai": "off", "omdb": "off"},
         {**dict.fromkeys(SERVICES, "ok"), "email": "untested"},
     ],
 )

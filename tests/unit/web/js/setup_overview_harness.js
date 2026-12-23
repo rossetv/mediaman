@@ -331,7 +331,23 @@ async function keptAnswers() {
   return { old: two(old), none: two(none), reads, refused: [markOf(refused, 'plex'), refused.heard], heals: [failing, markOf(heals, 'tmdb')] };
 }
 
-const scenarios = { lastWell, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
+/* The requests for Plex and TMDB get no answer from either: mediaman itself is away, or turns them down. */
+async function notAsked() {
+  const lost = { fail: { status: 0, error: 'network_error', data: {} } };
+  const limited = { fail: { status: 429, error: 'too_many_requests', data: { ok: false, error: 'too_many_requests' } } };
+  const answers = { 'GET /api/setup/libraries': lost, 'POST /api/settings/test/tmdb?auto=1': limited };
+  const two = (t) => [markOf(t, 'plex'), markOf(t, 'tmdb')];
+  const asks = (t) => t.calls.filter((c) => c[1] === '/api/settings/test/tmdb?auto=1').length;
+  const none = await open({}, nzbget([]), answers, { known: nzbget([]), kept: {} });
+  const first = { rows: two(none), answer: none.q('[data-answer]').textContent, heard: none.heard.length, asks: asks(none) };
+  await none.tick();
+  const kept = await open({}, nzbget([]), answers, { known: nzbget([]) });
+  const before = two(kept);
+  kept.doc.listeners['mm:service-answered'].forEach((fn) => fn({ detail: { service: 'plex', answer: { ok: false, status: 0, error: 'network_error' } } }));
+  return { ...first, again: asks(none), kept: before, pressed: two(kept) };
+}
+
+const scenarios = { notAsked, lastWell, stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

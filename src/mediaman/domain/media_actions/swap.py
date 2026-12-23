@@ -588,7 +588,7 @@ def _note_grab(conn: sqlite3.Connection, swap: Swap, guid: str) -> None:
     """Show the copy with the person's downloads, and in History."""
     try:
         row = conn.execute(
-            "SELECT tmdb_id FROM media_items WHERE id = ?", (swap.media_id,)
+            "SELECT tmdb_id, season_number FROM media_items WHERE id = ?", (swap.media_id,)
         ).fetchone()
     except sqlite3.Error:  # what it was asked as is only noted: the copy is asked for
         logger.warning("swap: the title's TMDB id could not be read", exc_info=True)
@@ -597,7 +597,13 @@ def _note_grab(conn: sqlite3.Connection, swap: Swap, guid: str) -> None:
         kind = "movie" if swap.service == "radarr" else "tv"
         # A copy of a file asks for no season of a show.
         requested.record(
-            conn, swap.username, kind, row["tmdb_id"], now_utc(), asked_for=frozenset()
+            conn,
+            swap.username,
+            kind,
+            row["tmdb_id"],
+            now_utc(),
+            asked_for=frozenset(),
+            copy_of=frozenset({row["season_number"]} - {None}),
         )
     without = " without Dolby Vision" if swap.dolby_vision else ""
     by = f" by {swap.username}" if swap.username else ""  # none once the account is deleted

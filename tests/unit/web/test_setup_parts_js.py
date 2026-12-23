@@ -287,6 +287,43 @@ def test_with_nothing_read_no_reading_and_no_new_episodes_are_claimed():
     assert "New episodes" not in words
 
 
+def test_a_reading_that_took_everything_in_says_it_is_not_fetched_again():
+    assert (
+        "mediaman knows your 28 films and 2 shows. Nothing you have is fetched again."
+        " New episodes come by themselves."
+    ) in _out()["plexRead"]["all"]
+
+
+def test_a_reading_that_left_titles_out_says_how_many_and_why_and_claims_only_the_rest():
+    words = _out()["plexRead"]["some"]
+    assert "10 films or series couldn’t be taken in: mediaman couldn’t match them in TMDB." in words
+    assert "Nothing it took in is fetched again." in words
+    assert "Nothing you have" not in words and "New episodes" not in words
+
+
+def test_a_reading_that_could_take_nothing_in_does_not_say_plex_holds_nothing():
+    words = _out()["plexRead"]["everything"]
+    assert "10 films or series couldn’t be taken in" in words
+    assert "found no films" not in words and "What to check" not in words
+    assert "fetched" not in words
+
+
+def test_a_library_left_out_is_not_counted_as_a_film_or_series():
+    words = _out()["plexRead"]["library"]
+    assert (
+        "1 film or series couldn’t be taken in: mediaman couldn’t find or use its files." in words
+    )
+    assert "1 Plex library couldn’t be taken in" in words
+
+
+@pytest.mark.parametrize("name", ["owed", "noneRead"])
+def test_a_reading_that_could_not_read_everything_yet_says_so(name):
+    words = _out()["plexRead"][name]
+    assert "Not everything could be read yet." in words
+    assert "Nothing you have" not in words and "New episodes" not in words
+    assert "has read your Plex library" not in words and "found no films" not in words
+
+
 def test_a_library_still_owed_is_not_said_to_be_wholly_unread():
     assert "hasn’t read all of your Plex library" in _out()["oneOfEach"]["later"]
 

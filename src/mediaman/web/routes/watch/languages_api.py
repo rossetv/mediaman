@@ -840,7 +840,7 @@ def _asked(
     movie = item.type == "movie"
     try:
         row = conn.execute(
-            "SELECT tmdb_id FROM media_items WHERE id = ?",
+            "SELECT tmdb_id, season_number FROM media_items WHERE id = ?",
             (item.rating_key if movie else item.parent_rating_key,),
         ).fetchone()
     except sqlite3.Error:  # what it was asked as is only noted: the copy is asked for
@@ -855,6 +855,7 @@ def _asked(
             now_utc(),
             # A copy of a file asks for no season of a show.
             asked_for=frozenset(),
+            copy_of=frozenset({row["season_number"]} - {None}),
         )
     with conn:
         log_audit(
