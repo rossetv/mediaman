@@ -39,7 +39,7 @@ function asABrowser() {
   };
 }
 
-function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = false, reduced = false } = {}) {
+function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = false, reduced = false, drawn = null } = {}) {
   asABrowser();
   const doc = makeDocument();
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
@@ -94,6 +94,12 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
   });
   const lose = require('./fake_reach')(ctx);
+  // What a page is drawn with stands on it before any script runs.
+  if (drawn) {
+    const data = doc.body.appendChild(doc.createElement('script'));
+    data.id = 'watch-page-data';
+    data.textContent = JSON.stringify({ downloading: drawn });
+  }
   ['core/dom.js', 'downloading.js', 'downloads/say.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   if (copies) {
@@ -352,6 +358,12 @@ const scenarios = {
     const first = page();
     first.panel.open(null, true);
     out.first = first.all('.dl-main > .sr-only');
+    // A page drawn with the header's answer, which has no rows: nothing is known of what comes,
+    // however long the first read takes to answer.
+    const drawn = page({ drawn: { summary: { active: 1 }, items: [], chip: {} }, more: { status: 429 } });
+    drawn.panel.open(null, true);
+    await drawn.advance(2000);
+    out.drawn = [drawn.all('.dl-main > .sr-only'), drawn.all('.dl-none h3')];
     return out;
   },
 

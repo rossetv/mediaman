@@ -144,7 +144,7 @@
       notes: notes,
       speed: admin && !over.stopped && moving && state.rate > 0 ? window.MM.dom.rate(state.rate) : '',
       signedOut: signedOut,
-      loading: !state && !outage,
+      loading: (!state || state.unread) && !outage,
       // The only one is open from the start.
       open: openKey === null && rows.length === 1 ? rows[0].key : openKey,
       all: all,

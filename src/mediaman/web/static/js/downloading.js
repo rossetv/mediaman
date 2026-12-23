@@ -5,7 +5,8 @@
  *                  now, when something is known, and on every answer; returns
  *                  what ends it. The first one starts the asking. chip, own, rows
  *                  (what is waited for) and quiet (the copies fetched by itself) are the
- *                  answer's, null and [] where it has none; at is when it came.
+ *                  answer's, null and [] where it has none; unread where it has no rows at
+ *                  all, as what a page is drawn with; at is when it came.
  *   last()         the same, or null.
  *   now()          ask soon: something was just asked for.
  *   panel(open)    while the Downloads panel is open, ask for the episodes too.
@@ -77,7 +78,7 @@
     age = data.age_ms || 0;
     answered = { rows: data.rows || [], quiet: data.quiet || [] };
     Object.keys(hidden).forEach(function (key) { if (asked > hidden[key]) delete hidden[key]; });
-    state = { summary: data.summary, items: data.items, chip: data.chip || null, own: data.own || [], rows: showing('rows', ''), quiet: showing('quiet', 'quiet:'), setup: data.setup || '', rate: data.rate || 0, outage: data.outage || '', soon: data.soon || 0, lost: false, at: Date.now() };
+    state = { summary: data.summary, items: data.items, chip: data.chip || null, own: data.own || [], rows: showing('rows', ''), quiet: showing('quiet', 'quiet:'), setup: data.setup || '', unread: !data.rows, rate: data.rate || 0, outage: data.outage || '', soon: data.soon || 0, lost: false, at: Date.now() };
     return true;
   }
 
