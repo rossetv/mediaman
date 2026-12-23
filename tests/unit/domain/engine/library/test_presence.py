@@ -305,3 +305,32 @@ def test_the_question_warns_where_plex_still_lists_titles_in_the_folder(conn, li
         "Plex still lists 2 titles in this folder, so its disk may not be connected. Only say yes"
         " if it really is empty now."
     )
+
+
+def test_a_yes_stands_when_the_only_title_put_into_the_folder_goes_again(conn, library):
+    presence.note_seen(conn, mark_root)
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")  # Plex still lists it
+    presence.say_connected(conn, str(library), mark_root)
+    (library / "Film").mkdir()
+    presence.note_seen(conn, mark_root)
+
+    (library / "Film").rmdir()
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == []
+    _unplug(library, incoming=False)
+    assert presence.away(conn) == [str(library)]
+
+
+def test_a_yes_given_on_a_bare_mount_point_ends_once_the_disk_is_back(conn, library):
+    presence.note_seen(conn, mark_root)
+    presence.say_connected(conn, str(library), mark_root)  # the disk is away: a wrong yes
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
+
+    mount_point = library.rename(library.with_name("mount-point"))
+    (library / "Show").mkdir(parents=True)  # the disk comes back over it
+    presence.note_seen(conn, mark_root)
+    library.rename(library.with_name("disk"))
+    mount_point.rename(library)  # and goes again
+
+    assert presence.away(conn) == [str(library)]

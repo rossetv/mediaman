@@ -11,6 +11,7 @@ nothing goes into it until a person says its disk is connected.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import time
@@ -22,6 +23,8 @@ from mediaman.shared.evicted import count_titles, has_titles
 
 #: The file importing.run's ``mark_root`` leaves in a library folder.
 MARKER = ".mediaman-root"
+#: Left beside it by a person's yes: what a folder holds is then on the disk the yes was for.
+CONNECTED = ".mediaman-connected"
 #: What a person is told of one, of ``{folder}``.
 AWAY = (
     "The library folder {folder} isn’t connected, so nothing is downloaded for it. Check its"
@@ -89,6 +92,8 @@ class Look(NamedTuple):
     missing: bool = False
     #: mediaman may write in it; asked only of one that holds nothing.
     writable: bool = True
+    #: It has ``CONNECTED``; asked only of one that holds something.
+    connected: bool = False
 
 
 def look(folder: str) -> Look:
@@ -99,7 +104,8 @@ def look(folder: str) -> Look:
         with os.scandir(folder) as entries:
             for entry in entries:
                 if not entry.name.startswith("."):
-                    return Look(real, True, False)
+                    said = os.path.exists(os.path.join(folder, CONNECTED))
+                    return Look(real, True, False, connected=said)
                 marked = marked or entry.name == MARKER
     except (FileNotFoundError, NotADirectoryError):
         return Look(real, False, False, missing=True)
@@ -254,10 +260,20 @@ def say_connected(
     """Take a person's word that the disk of the empty library *folder* is connected, and have
     *mark* leave the marker in it. Returns whether it is marked, None where the disk is too slow
     to tell."""
-    marked = _marks.read(folder, mark)
+    marked = _marks.read(folder, lambda root: _mark_connected(root, mark))
     if marked is not None:
         with conn:
             _note(conn, folder, _CONFIRMED if marked else _SAID_NOT_MARKED)
+    return marked
+
+
+def _mark_connected(folder: str, mark: Callable[[str], bool]) -> bool:
+    marked = mark(folder)
+    if marked:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW
+        # Without it the yes still counts, only no longer once the folder has held something.
+        with contextlib.suppress(OSError):
+            os.close(os.open(os.path.join(folder, CONNECTED), flags, 0o644))
     return marked
 
 
@@ -287,8 +303,9 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     _marks.read_all([f for f, found in there.items() if found.holds], mark)
     with conn:
         for folder, found in there.items():
-            # Its marker alone does not show a title: a person's yes stands until it holds one.
-            if found.holds or _noted(conn, folder) != _CONFIRMED:
+            # A yes stands until something is held on another disk than it was given for: it
+            # was then given on the bare mount point.
+            if _noted(conn, folder) != _CONFIRMED or (found.holds and not found.connected):
                 _note(conn, folder, _WAS_SEEN)
         # A note that its marker could not be written stands.
         conn.executemany(
