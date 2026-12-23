@@ -141,7 +141,8 @@
 
 .tvt-sec.is-eps { margin-top: 8px; }
 .is-eps .tvt-strip { padding-top: 18px; margin-top: 0; }
-.tvt-old { margin: 24px 0 0; padding: 0 96px; font-size: 26px; color: rgba(255, 255, 255, .74); white-space: normal; }
+/* Under the names of the cards, and still on the screen. */
+.tvt-old { margin: 0; padding: 0 96px; font-size: 24px; line-height: 1.2; color: rgba(255, 255, 255, .74); white-space: nowrap; }
 .tvt-old:empty { display: none; }
 .tvt-sec.tvt-none { height: 300px; margin-top: 8px; padding: 40px 96px 0; -webkit-box-sizing: border-box; box-sizing: border-box; }
 .tvt-none h2 { max-width: 1300px; margin: 0; font-size: 36px; font-weight: 700; letter-spacing: -.01em; }

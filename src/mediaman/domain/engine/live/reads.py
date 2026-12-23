@@ -50,11 +50,12 @@ _AIRED = (
     " THEN datetime(trim(e.air_date_utc), '+1 day') ELSE datetime(e.air_date_utc) END <= ?)"
 )
 # A season is judged by the episodes the source lists now. One it lists no longer, with no file, is
-# told apart (``unlisted``), unless it aired of late or is to: the source may only be behind. Of a
-# season it lists nothing of, all are counted.
+# told apart (``unlisted``), unless it aired of late or is to, as the source may only be behind, or
+# is on its way. Of a season it lists nothing of, all are counted.
 COUNTED = (
     "NOT (e.gone_from_source_at IS NOT NULL AND e.file_id IS NULL"
     " AND NOT COALESCE(datetime(e.air_date_utc) > datetime(?, '-60 days'), 0)"
+    " AND NOT EXISTS (SELECT 1 FROM engine_grab_items d WHERE d.episode_id = e.id AND d.active = 1)"
     " AND EXISTS (SELECT 1 FROM engine_episodes l"
     " WHERE l.series_id = e.series_id AND l.season_number = e.season_number"
     " AND l.gone_from_source_at IS NULL))"
