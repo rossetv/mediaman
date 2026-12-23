@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING
 
+from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine.api import (
     NO_ROOM,
@@ -182,7 +183,12 @@ class EngineView(DownloadView):
         found = self.title_state(kind, tmdb_id)
         if found is None or found.status is TitleStatus.NOT_WANTED:
             return None, None
-        status: str = whole_status(found).value
+        whole = whole_status(found)
+        if whole is not found.status:
+            # Only here does it turn on them whether an open request names the Specials.
+            asked = requested.seasons_asked_for(get_db(), tmdb_id, frozenset(), None)
+            whole = whole_status(found, asked)
+        status: str = whole.value
         if found.status in (TitleStatus.DOWNLOADING, TitleStatus.NEEDS_ATTENTION):
             # The engine's word says only that there are downloads: they say how they stand.
             live = [
