@@ -79,6 +79,8 @@ const scenarios = {
       nearly: ['almost_ready', 'queued', 'paused'].map((state) => says({ ...show, state, play: '/p' })),
       held: says({ ...show, play: '/p' }, 'client'),
       still: { say: says({ ...show, left: null }), facts: D.facts({ ...show, left: null }), pill: D.pill({ ...show, left: null }).text },
+      stuck: ['Season 1, episode 2: The copy is locked.', ''].map((why) => D.why({ ...show, group: 'needs', stuck: 'other', part: 'Episode 2', why })),
+      replaced: says({ ...show, seasons: [{ n: 1, replacing: 2 }], season: 1, state: 'stuck', group: 'looking', copy: 'another', told: 'none_taken', looking: false }),
       paused: D.why({ ...asks, title: 'Example', paused: 'Episode 2' }),
       apart: D.episodes({ ...show, season: 1, episodes: [1, 2].map((n) => ({ n, name: '', state: 'moving', play: null })) }).note,
       last: says({ ...show, season: 1, episode: 5, left: 4, coming: 1, seasons: undefined }),

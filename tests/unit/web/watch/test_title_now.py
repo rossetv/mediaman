@@ -91,7 +91,7 @@ VIEWER = {
     },
     "part": {
         "state", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck",
-        "making",
+        "making", "replacing",
     },
 }  # fmt: skip
 
@@ -663,7 +663,7 @@ def test_an_admin_is_told_why_a_season_is_stuck(client, fake):
 
     part = _seasons(client)[2]["part"]
 
-    assert (part["stuck"], part["why"]) == ("other", "It would not unpack")
+    assert (part["stuck"], part["why"]) == ("other", "Season 2: It would not unpack.")
 
 
 @pytest.mark.parametrize(("who", "page"), [("alex", "settings/files/library-7"), ("mia", "")])

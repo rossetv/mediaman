@@ -97,6 +97,18 @@ def test_a_question_says_beside_it_how_much_else_of_the_show_is_on_its_way() -> 
     assert _run("busy")["asks"][1] == "2 seasons · 45% · 84 on the way"
 
 
+def test_the_reason_of_a_stuck_part_names_its_episode_once() -> None:
+    assert _run("busy")["stuck"] == [
+        "Season 1, episode 2: The copy is locked.",
+        "Episode 2: It stopped and can’t go on by itself.",
+    ]
+
+
+def test_a_title_that_is_here_never_reads_as_not_found() -> None:
+    when, sub, _ = _run("busy")["replaced"]
+    assert when == "No other copy yet" and sub.startswith("Season 1")
+
+
 def test_a_question_says_beside_it_which_part_is_paused() -> None:
     assert _run("busy")["paused"].endswith("isn’t sure: x. Episode 2: Paused in NZBGet.")
 
@@ -136,7 +148,7 @@ def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed()
         "movie-502": "Films is full. This one needs 24 GB more. "
         "It goes on by itself once there is room.",
         "tv-602": "Paused in NZBGet.",
-        "tv-603": "Episode 2: The copy is locked with a password",
+        "tv-603": "Season 1, episode 2: The copy is locked with a password.",
         "movie-506": "Two went, 13 GB. Hollow Summer was kept meanwhile. 11 GB more is needed.",
     }
     assert _run("made")["plexSilent"] == "Nothing was removed: Plex didn’t answer."

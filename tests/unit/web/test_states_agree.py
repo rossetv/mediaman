@@ -675,6 +675,7 @@ def _in_words(text: str) -> str:
         ("waits for space", SPACE), ("Waiting for space", SPACE), ("Nearly there", NEARLY),
         ("being put in its place", NEARLY), ("looked for", LOOKED), ("Looking for", LOOKED),
         ("Not found yet", LOOKED), ("Not looking yet", LOOKED),  # no setup here
+        ("waits its turn", LOOKED), ("No other copy", LOOKED),
         ("so nothing is removed", LOOKED),
     ):  # fmt: skip
         if word in text:

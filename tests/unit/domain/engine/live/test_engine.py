@@ -577,6 +577,35 @@ def test_the_episode_of_this_week_starts_a_go_of_its_own(conn, percent_at):
     assert percent_at(1) is None
 
 
+def test_a_season_that_is_all_here_is_told_as_one_whose_files_are_to_be_replaced(conn, percent_at):
+    """A person wants two of its files replaced, for which the engine looks as if none were there."""
+    show, ids = _show_of_three(conn)
+    for n, episode in enumerate(ids, 1):
+        store.add_episode_file(conn, episode, f"e{n}.mkv", _at(400))
+    store.add_episode(conn, show, 2, 1, air_date_utc=_at(300))  # not here at all
+    conn.execute(
+        "UPDATE engine_episode_files SET other_show_state = 'asked' WHERE id IN"
+        " (SELECT file_id FROM engine_episodes WHERE id IN (?, ?))",
+        ids[:2],
+    )
+    conn.commit()
+    for season in (1, 2):
+        unit = Unit("tv", show, season)
+        _searched(conn, unit, _at(5), started=_at(5), finished=_at(5))
+    percent_at(1)
+
+    found = titles._gathered(conn)
+    parts = titles.parts(found, "tv-77")
+
+    assert found.rows[0].item["seasons"] == [{"n": 1, "replacing": 2}, {"n": 2, "missing": 1}]
+    assert (parts[1]["replacing"], parts[2]["replacing"]) == ([1, 2], [])
+    # With nothing else to look for it is another copy, though still looked for.
+    conn.execute("DELETE FROM engine_episodes WHERE series_id = ? AND season_number = 2", (show,))
+    conn.commit()
+    (row,) = titles._gathered(conn).rows
+    assert (row.item["copy"], row.item["group"]) == ("another", "looking")
+
+
 def _week_of_ten(conn, *, lacks: int | None = None) -> tuple[int, dict[int, int]]:
     """A show whose ten episodes, but *lacks*, landed three days ago: its id and theirs."""
     show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=_at(900))

@@ -315,6 +315,8 @@
         if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
         if (item.told === 'failed' && state !== 'given_up') return said('Last copy failed', line(kind, who));
         if (item.told === 'turn') return said('Not looked for yet', line(kind, who));
+        // Of a title that is here nothing is lacking.
+        if (copy) return said('No other copy yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
         if (state === 'given_up') return said('Couldn’t find it', line(kind, 'still looks once a week', who));
         return said('Not found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
@@ -426,7 +428,8 @@
     else if (room.said) text = shortfall(room);
     else if (known(room.need)) text = D.waitsWhy(item);
     else text = 'There’s no room for it on ' + disk + '. It goes on by itself once there is room.';
-    return item.part ? item.part + ': ' + text : text;
+    // The server's own reason names the part it is of.
+    return item.part && text !== item.why ? item.part + ': ' + text : text;
   };
 
   // A viewer's title offers nothing but Cancel request.

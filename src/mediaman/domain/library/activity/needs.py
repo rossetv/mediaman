@@ -21,7 +21,6 @@ from mediaman.domain.engine.api import (
     ROOM_GOES_ON,
     EngineError,
     EngineUnavailable,
-    EpisodeRef,
     QueueStatus,
     TitleKey,
 )
@@ -294,38 +293,6 @@ def _line_entries(lines: Iterable[str], *, needs: bool) -> list[Entry]:
         )
         entries.append(entry)
     return entries
-
-
-def _place(episodes: Sequence[EpisodeRef]) -> str:
-    """Which part of a show *episodes* are; "" of a film."""
-    seasons = {e.season for e in episodes}
-    if len(seasons) != 1:
-        return "Several seasons" if seasons else ""
-    season = seasons.pop()
-    if len(episodes) > 1:
-        return f"Season {season}" if season else "Specials"
-    number = episodes[0].number
-    return f"Season {season}, episode {number}" if season else f"Special {number}"
-
-
-def _why(row: Row) -> str:
-    """Why *row* is stuck, as a sentence that says of itself which episode it is about."""
-    why = row.item.get("why", "")
-    if not why:
-        return ""
-    stuck = next((p for p in row.parts if p.stuck and p.why == why), None)
-    episodes = stuck.episodes if stuck else ()
-    place = _place(episodes)
-    end = "" if why.endswith((".", "!", "?")) else "."
-    if why.startswith("it "):
-        # The reason of a video, whose name is told beside it elsewhere.
-        video = f"A video of {place[0].lower()}{place[1:]}" if place else "The video"
-        return f"{place if len(episodes) == 1 else video}{why[2:]}{end}"
-    if place:
-        return f"{place}: {why}{end}"
-    # The name of mediaman has a small letter everywhere.
-    first = why[0] if why.startswith("mediaman") else why[0].upper()
-    return f"{first}{why[1:]}{end}"
 
 
 def _by_one_name(built: Built, read: _Read) -> tuple[Built, _Read]:
@@ -653,8 +620,6 @@ def say(
     unread = built.outage == "engine"
     read = _read(conn, built) or _Read((), (), ())
     built, read = _by_one_name(built, read)
-    rows = (replace(r, item=cast("Item", {**r.item, "why": _why(r)})) for r in built.rows)
-    built = replace(built, rows=tuple(rows))
 
     first = [p for p in read.problems if p.level in ("stop", "setup")]
     rest = [p for p in read.problems if p.level not in ("stop", "setup")]

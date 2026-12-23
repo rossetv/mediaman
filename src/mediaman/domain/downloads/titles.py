@@ -460,8 +460,11 @@ def _search_part(
     server_down: bool,
     costs_none: bool = False,
     replaces: bool = False,
+    there: Collection[EpisodeRef] = (),
 ) -> Part:
     waiting, needed = room.get(q.ref, (False, None))
+    here = frozenset(e for e in q.episodes if replaces or e in there)
+    replaces = replaces or (bool(here) and here.issuperset(q.episodes))
     state: State = (
         "given_up" if q.gave_up else "stuck" if q.searches >= STUCK_AFTER_SEARCHES else "searching"
     )
@@ -483,7 +486,7 @@ def _search_part(
         next_look=q.next_search_at,
         search=q,
         replaces=replaces,
-        here=frozenset(q.episodes) if replaces else frozenset(),
+        here=here,
     )
     if q.attention != NO_ROOM:
         return part
@@ -507,6 +510,35 @@ def _part_name(episodes: Sequence[EpisodeRef]) -> str:
         season = seasons.pop()
         return f"Season {season}" if season else "Specials"
     return f"{len(seasons)} seasons"
+
+
+def _full_name(episodes: Sequence[EpisodeRef]) -> str:
+    """Which part of a show *episodes* are, in full; "" of a film."""
+    seasons = {e.season for e in episodes}
+    if len(seasons) != 1:
+        return "Several seasons" if seasons else ""
+    season = seasons.pop()
+    if len(episodes) > 1:
+        return f"Season {season}" if season else "Specials"
+    number = episodes[0].number
+    return f"Season {season}, episode {number}" if season else f"Special {number}"
+
+
+def _why(part: Part) -> str:
+    """Why *part* is stuck, as a sentence that says of itself which episode it is about."""
+    why, place = part.why, _full_name(part.episodes)
+    if not why:
+        return ""
+    end = "" if why.endswith((".", "!", "?")) else "."
+    if why.startswith("it "):
+        # The reason of a video, whose name is told beside it elsewhere.
+        video = f"A video of {place[0].lower()}{place[1:]}" if place else "The video"
+        return f"{place if len(part.episodes) == 1 else video}{why[2:]}{end}"
+    if place:
+        return f"{place}: {why}{end}"
+    # The name of mediaman has a small letter everywhere.
+    first = why[0] if why.startswith("mediaman") else why[0].upper()
+    return f"{first}{why[1:]}{end}"
 
 
 def _can(state: State, parts: Sequence[Part], *, outage: str, makes_room: bool) -> list[Press]:
@@ -603,7 +635,7 @@ def _item(
     another = (
         by_itself
         or all(p.another for p in lead)
-        or (state == "waiting_for_space" and all(p.replaces for p in lead))
+        or ((state == "waiting_for_space" or state in _SEARCHED) and all(p.replaces for p in lead))
     )
     told = next((p.told for p in lead if p.told), "")
     if any(p.told == "another" and p.looking for p in parts):
@@ -618,7 +650,7 @@ def _item(
     elif state == "coming":
         group = "coming"
     # By the searches made, so that one that starts by itself does not move the row.
-    elif state in _SEARCHED and told != "another" and not another:
+    elif state in _SEARCHED and told != "another" and not all(p.another for p in lead):
         group = "looking" if any(p.searched for p in parts) else "way"
     item = _blank(key, kind, title, group, state)
     item["percent"], item["minutes"] = first.percent, first.minutes
@@ -632,7 +664,7 @@ def _item(
         item["size"] = first.size
     if stuck:
         worst = stuck[0]
-        item["stuck"], item["why"] = worst.stuck or "other", worst.why
+        item["stuck"], item["why"] = worst.stuck or "other", _why(worst)
         told = worst.told or told
         if worst.room:
             item["room"] = worst.room
@@ -981,6 +1013,7 @@ def gather(
     landed: Sequence[Event] | None = None,
     betters: Collection[str] = (),
     wanted: Mapping[str, float] | None = None,
+    marked: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, how the try stands and the seasons it was for) and of what
@@ -991,8 +1024,10 @@ def gather(
     nothing from its news server. *there* holds the episodes that are there of the shows that
     download, and *landed* what came of them, longer ago too: without it, what *arrived*. *betters*
     are the refs of those among these that were better copies nobody asked for. *wanted* says, by
-    ref, since when a download or search has been looked for. All the *past* folders have one row."""
-    room, there, wanted = room or {}, there or {}, wanted or {}
+    ref, since when a download or search has been looked for, and *marked* by show which of its
+    episodes are looked for though they are there, as a person wants their files replaced. All the
+    *past* folders have one row."""
+    room, there, wanted, marked = room or {}, there or {}, wanted or {}, marked or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     names: dict[TitleKey, str] = {}
@@ -1011,6 +1046,7 @@ def gather(
                     server_down=server_down,
                     costs_none=q.ref in costs_none,
                     replaces=q.ref in replacing,
+                    there=marked.get(q.key, ()),
                 )
                 main[q.key].append(replace(part, wanted=wanted.get(q.ref)))
             else:
@@ -1403,6 +1439,22 @@ def _there(
     return found
 
 
+def _marked(conn: sqlite3.Connection) -> dict[TitleKey, set[EpisodeRef]]:
+    """By show, the episodes whose file a person wants replaced: the engine looks for them as if
+    none were there, though they play meanwhile."""
+    from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
+
+    found: defaultdict[TitleKey, set[EpisodeRef]] = defaultdict(set)
+    for tmdb_id, season, number in conn.execute(
+        "SELECT s.tmdb_id, e.season_number, e.episode_number FROM engine_episode_files f"  # nosec B608
+        " JOIN engine_series s ON s.id = f.series_id"
+        " JOIN engine_episodes e ON e.series_id = f.series_id AND e.file_id = f.id"
+        f" WHERE f.id IN ({NOT_THERE_SQL})"
+    ):
+        found[TitleKey("tv", tmdb_id)].add(EpisodeRef(season, number))
+    return found
+
+
 def _wanted(
     conn: sqlite3.Connection, response: DownloadsResponse, landed: Sequence[Event]
 ) -> dict[str, float]:
@@ -1554,6 +1606,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             landed=landed,
             betters=_unasked(conn, now - _LANDED_FOR),
             wanted=_wanted(conn, response, landed),
+            marked=_marked(conn),
         )
     except EngineError:
         return Built(response, outage="engine")
@@ -2099,6 +2152,8 @@ def parts(
             }
             | ({"asks": item["asks"]} if "asks" in item else {})
             | {"several": item.get("coming")}
+            # Which of its episodes are there, and looked for or fetched to replace their files.
+            | {"replacing": sorted({e.number for p in mine for e in p.here})}
             | {
                 "coming": [
                     {"n": e.number, "percent": p.percent}
