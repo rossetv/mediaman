@@ -223,7 +223,8 @@ def left_out(c: Candidate, ctx: TitleContext) -> bool:
 
 
 def _record(c: Candidate, ctx: TitleContext) -> GroupRecord | None:
-    return ctx.record_of((c.parsed.release_group or "").casefold())
+    slot = ctx.unit.title_id if ctx.unit.kind == "movie" else next(iter(c.episode_ids), None)
+    return ctx.record_of((c.parsed.release_group or "").casefold(), slot)
 
 
 def _picture(c: Candidate, ctx: TitleContext) -> int:

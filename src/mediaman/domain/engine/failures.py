@@ -123,8 +123,9 @@ class BadUploads(NamedTuple):
     shut: dict[int, str]
     #: Of its seasons those whose packs are, as ``_shut_packs``.
     packs: dict[int, str]
-    #: The sizes of all that came to nothing or were turned down and were not another title's.
-    dropped: Mapping[tuple[str, ...], list[int]] = MappingProxyType({})
+    #: The size, and when the entry was made, of each that came to nothing or was turned down and
+    #: was not another title's.
+    dropped: Mapping[tuple[str, ...], list[tuple[int, str]]] = MappingProxyType({})
 
 
 def articles_missing(job: DownloadJob) -> bool:
@@ -479,16 +480,22 @@ def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
 def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUploads:
     """The title's releases that came to nothing or were another title's, read once for a pass of
     judging."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
+
+    # These say nothing of the post itself, which another may well have whole.
+    not_the_post = (GONE, SUSPECT, SKIPPED, SET_ASIDE)
     broken: dict[tuple[str, ...], list[int]] = {}
-    dropped: dict[tuple[str, ...], list[int]] = {}
-    for title, size, reason in conn.execute(
-        "SELECT release_title, size_bytes, reason FROM engine_blocklist WHERE kind = ?"
+    dropped: dict[tuple[str, ...], list[tuple[int, str]]] = {}
+    for title, size, reason, made in conn.execute(
+        "SELECT release_title, size_bytes, reason, created_at FROM engine_blocklist WHERE kind = ?"
         " AND title_id = ? AND size_bytes IS NOT NULL AND reason NOT LIKE ? AND reason NOT LIKE ?",
         (kind, title_id, *(f"{start}%" for start in _ANOTHERS)),
     ):
         if reason in PROVED_BAD:
             broken.setdefault(release_key(title), []).append(size)
-        dropped.setdefault(release_key(title, with_year=True), []).append(size)
+        if reason not in not_the_post:
+            dropped.setdefault(release_key(title, with_year=True), []).append((size, made))
     others: dict[tuple[str, ...], list[int]] = {}
     for title, size in conn.execute(
         "SELECT release_title, size_bytes FROM engine_blocklist WHERE kind = ? AND title_id = ?"
@@ -694,14 +701,25 @@ def is_blocked(
             candidate.parsed.release_group or _is_near(candidate.size_bytes, sizes)
         ):
             return True
-        # A repost: "-xpost" and the like leave it the same release.
-        if candidate.parsed.release_group and _is_near(
-            candidate.size_bytes, bad.dropped.get(release_key(candidate.name, with_year=True), ())
-        ):
+        if candidate.parsed.release_group and _is_repost(candidate, bad):
             return True
     if not bad.broken or not candidate.parsed.release_group:
         return False
     return _is_near(candidate.size_bytes, bad.broken.get(release_key(candidate.name), ()))
+
+
+def _is_repost(candidate: Candidate, bad: BadUploads) -> bool:
+    """Whether *candidate* is one of *bad.dropped* under another name, "-xpost" and the like. One
+    posted since is a new upload, which may well be whole."""
+    if candidate.published_at is None:
+        return False
+    posted = datetime.fromisoformat(candidate.published_at)
+    there = [
+        size
+        for size, made in bad.dropped.get(release_key(candidate.name, with_year=True), ())
+        if posted <= datetime.fromisoformat(made)
+    ]
+    return _is_near(candidate.size_bytes, there)
 
 
 def _is_near(size: int | None, sizes: Iterable[int]) -> bool:

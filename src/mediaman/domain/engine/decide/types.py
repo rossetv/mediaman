@@ -62,15 +62,15 @@ class KnownName:
 
 
 class GroupRecord(NamedTuple):
-    """How the downloads of one release group have gone for a title."""
+    """How the downloads of one release group have gone for a film, or for a season of a show."""
 
     #: The slots a download of the group failed for, or was turned down for.
     failed: frozenset[int]
     #: Downloads that never arrived, as their articles are gone, and that came, both since a person
-    #: last asked for the title.
+    #: last asked for the film or season.
     dead: int
     came: int
-    #: When the last of the dead ended.
+    #: When the last of the dead ended; None once that is long ago.
     died: str | None
 
 
@@ -133,9 +133,9 @@ class TitleContext:
     #: The seasons for which so many downloads were another show's that only a release that says
     #: whose it is is taken.
     wary: frozenset[int] = frozenset()
-    #: The record of a release group's downloads for this title, by its name in small letters,
-    #: "" for none; None for a group that has had none.
-    record_of: Callable[[str], GroupRecord | None] = lambda _group: None
+    #: The record of a release group's downloads, by its name in small letters and a slot, whose
+    #: season it is of; None for a group that has had none there, and for releases naming none.
+    record_of: Callable[[str, int | None], GroupRecord | None] = lambda _group, _slot: None
     #: Slots whose file counts as none, as it is another title's: the right copy takes its place.
     mistaken: frozenset[int] = frozenset()
     #: Of those the ones whose file is being replaced for its language.
