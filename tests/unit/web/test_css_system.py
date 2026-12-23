@@ -187,6 +187,12 @@ def test_modals_do_not_move_under_reduced_motion() -> None:
     assert sheet_rules and all("animation: none" in body for body in sheet_rules)
 
 
+def test_no_pseudo_element_stands_inside_a_selector_list_function() -> None:
+    # A browser drops it from :is() or :where() without a word, and the rule never reaches it.
+    inside = re.compile(r":(?:is|where|not|has)\((?:[^()]|\([^()]*\))*::")
+    assert [p.name for p in sorted(CSS_DIR.glob("*.css")) if inside.search(_text(p))] == []
+
+
 def test_hidden_attribute_always_hides() -> None:
     css = _text(CSS_DIR / "_base.css")
     assert re.search(r"(^|\})\s*\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}", css)
