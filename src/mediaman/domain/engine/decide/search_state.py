@@ -558,8 +558,8 @@ def queue_owed(
 ) -> Unit | None:
     """Queue the backlog's search any of *indexers* has owed the longest and return its unit;
     None when they owe none. What is no longer *missing* is owed nothing. One for a library whose
-    disk is away stays owed until it is back."""
-    away = presence.titles_away(conn)  # before the transaction: it reads disks
+    disk is away, or a title enough of which is on its way, stays owed until it is not."""
+    away = presence.titles_away(conn) | full_titles(conn)  # before the transaction: it reads disks
     with own_transaction(conn):
         before = _owed(conn)
         owed = [o for o in before if o[1] in missing]
@@ -610,14 +610,14 @@ def note_by_name(conn: sqlite3.Connection, unit: Unit, now: str, *, other: bool)
 
 def backlog_waits(conn: sqlite3.Connection, indexer_id: int) -> bool:
     """Whether a search of the backlog waits for the indexer's turn, and not for the disk of its
-    library."""
+    library or for room among its title's downloads."""
     waiting = conn.execute(
         "SELECT kind, title_id FROM engine_search_jobs WHERE reason = 'backlog'"
         " AND started_at IS NULL AND finished_at IS NULL"
     ).fetchall()
     titles = {(job["kind"], job["title_id"]) for job in waiting}
     titles |= {(unit.kind, unit.title_id) for i, unit, _ in _owed(conn) if i == indexer_id}
-    return bool(titles and titles - presence.titles_away(conn))
+    return bool(titles and titles - presence.titles_away(conn) - full_titles(conn))
 
 
 def failed_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:

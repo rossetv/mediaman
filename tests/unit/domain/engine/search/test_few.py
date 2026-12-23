@@ -485,6 +485,21 @@ def test_a_stopped_show_has_nothing_more_fetched(home):
     assert len(home.client.sent) == 4
 
 
+def test_a_full_title_does_not_take_the_turn_an_indexer_owes_the_others(home):
+    indexer = home.indexer(*_season(1, 6), daily_query_limit=1000)
+    long = home.show(episodes=_episodes((1, 6), (2, 1)))
+    other = home.show("Other Show", episodes=((1, 1),))
+    home.press(Unit("tv", long, 1))
+    for minute, unit in enumerate((Unit("tv", long, 2), Unit("tv", other, 1))):
+        at = (home.now + timedelta(minutes=minute)).isoformat()
+        search_state.note_turns(home.conn, unit, at, asked=(), missed=(indexer.id,))
+
+    home.run_waiting()
+
+    assert search_state.search_progress(home.conn, Unit("tv", other, 1)).searches == 1
+    assert not search_state.backlog_waits(home.conn, indexer.id)  # nothing that will ask waits
+
+
 # --- What a person stopped ---------------------------------------------------
 
 
