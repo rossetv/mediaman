@@ -485,3 +485,13 @@ def test_a_title_with_no_art_shows_its_tint_and_its_stand_in_poster() -> None:
     hero = style(".tvh-hero:after", "tv-rows.css")["background"]
     # No darker than Home's hero, whose tint shows through.
     assert shade == hero
+
+
+def test_a_season_tiles_words_wrap_within_the_tile_and_are_never_cut() -> None:
+    small = style(".tvt-tile small", "tv-title.css")
+    assert small.get("white-space") == "normal" and "text-overflow" not in small
+    # Two lines of them fit under the name.
+    name = style(".tvt-tile b", "tv-title.css")
+    lines = px(name["font-size"]) * float(name["line-height"])
+    lines += 2 * px(small["font-size"]) * float(small["line-height"])
+    assert lines <= px(style(".tva .tvt-tile", "tv-title.css")["height"])

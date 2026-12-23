@@ -134,7 +134,8 @@
 .tva .tvt-tile { display: inline-block; vertical-align: top; width: 270px; height: 100px; margin-right: 20px; padding: 0 18px; border-radius: 26px;
   text-align: left; white-space: normal; background: rgba(255, 255, 255, .1); color: #fff; }
 .tvt-tile b { display: block; font-size: 28px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tvt-tile small { display: block; font-size: 24px; line-height: 1.3; color: rgba(255, 255, 255, .74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A date is read whole: words too long for the tile go on to a second line. */
+.tvt-tile small { display: block; max-height: 2.6em; font-size: 24px; line-height: 1.3; color: rgba(255, 255, 255, .74); white-space: normal; overflow: hidden; }
 .tvt-tile.is-away b { color: rgba(255, 255, 255, .74); }
 .tvt-tile.is-seen b:after { content: ' \2713'; color: #30d158; }
 .tva .tvt-tile.is-at { background: rgba(255, 255, 255, .24); }
