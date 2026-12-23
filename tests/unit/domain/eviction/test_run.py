@@ -1879,7 +1879,12 @@ _NOTHING = {
                 "notices": [("untrusted", None, None, None)],
             },
         ),
-        ("off", _NOTHING | {"lined_up": [_KEPT, ("older", "scheduled_deletion", "pending")]}),
+        (
+            "off",
+            # The one gone file is the part the cut-off removal had already taken.
+            _NOTHING
+            | {"gone": ["film"], "lined_up": [_KEPT, ("film", "scheduled_deletion", "pending")]},
+        ),
     ],
 )
 def test_a_pass_removes_and_records_exactly_this(conn, disk, monkeypatch, case, expected):
@@ -1893,19 +1898,10 @@ def test_a_pass_removes_and_records_exactly_this(conn, disk, monkeypatch, case, 
         disk.trusted = False
     if case == "off":
         _mode(conn, "off")
-        _line_up_half_done(conn)
+        left = _left_part_done(conn, disk)
+        disk.files[str(left)] = left.stat().st_size
 
     _pass(conn, sessions=lambda: [_playing("playing")])
     _pass(conn, sessions=lambda: [_playing("playing")], now=AFTER)
 
     assert _everything(conn, disk) == expected
-
-
-def _line_up_half_done(conn) -> None:
-    """A removal of ``older`` that took a part of it before it was cut off."""
-    conn.execute(
-        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at,"
-        " delete_status, removed_files) VALUES ('older', 'scheduled_deletion', ?, ?, 'pending', ?)",
-        (NOW.isoformat(), NOW.isoformat(), json.dumps({"paths": [], "bytes": GB})),
-    )
-    conn.commit()

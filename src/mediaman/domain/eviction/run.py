@@ -21,8 +21,7 @@ has it checked again.
 What downloads and what lands where is read from the download engine; while it is off or not
 running yet, nothing is evicted.
 
-With eviction switched off nothing goes but what an admin was shown and pressed to remove for a
-download (see ``press``), which the same pass carries out.
+With eviction switched off nothing goes.
 """
 
 from __future__ import annotations
