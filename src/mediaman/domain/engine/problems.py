@@ -257,7 +257,6 @@ class Facts:
     indexers: tuple[IndexerFacts, ...] = ()
     #: The download client in use; None when none is switched on.
     nzbget: NzbgetFacts | None = None
-    #: Another download client is saved as well.
     libraries: tuple[LibraryFacts, ...] = ()
     cannot_file: CannotFile | None = None
     #: Plex is connected.
