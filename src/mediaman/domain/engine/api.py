@@ -388,6 +388,9 @@ class QueueItem:
     #: Of an unfetched one: no title goes for it, as it would replace a file marked for
     #: replacement and nobody picked it.
     costs_none: bool = False
+    #: While searching: all the last search found is of release groups left out, as too many of
+    #: their downloads never arrived. ``outcome`` says "none_taken" of it.
+    all_left_out: bool = False
 
     @property
     def stoppable(self) -> bool:

@@ -2,7 +2,8 @@
 
 One mail, "still looking", goes to the people waiting on a request row once the title has been
 searched for an hour and the row is an hour old, or at once when the engine has given it up for
-a while: it is still looked for then, only seldom. The row stays open, for the ready mail.
+a while, or all it finds is of release groups that are left out. It is still looked for, and the
+row stays open, for the ready mail.
 
 A person hears of every row due in one pass in one mail. It goes once per row: ``looking_sent_at``
 is stamped before the send, and the stamp is taken back when the send fails so a later pass tries
@@ -93,8 +94,10 @@ def sought(engine: Engine, today: date) -> list[Sought]:
     for q in searches:
         assert q.searching_since is not None  # asked above
         since = q.searching_since.timestamp()
+        # With only posts that never arrive on offer, there is no hour to wait out.
+        gave_up = q.gave_up or q.all_left_out
         if q.key.kind == "movie":
-            found.append(Sought(q.key, since, gave_up=q.gave_up))
+            found.append(Sought(q.key, since, gave_up=gave_up))
             continue
         title, state = ids[q.key], states.get(q.key)
         found += [
@@ -103,7 +106,7 @@ def sought(engine: Engine, today: date) -> list[Sought]:
                 since,
                 season,
                 title.tvdb_id if title else None,
-                q.gave_up,
+                gave_up,
                 tuple(s for s in state.seasons if s.wanted) if state else (),
                 frozenset(coming[q.key]),
             )

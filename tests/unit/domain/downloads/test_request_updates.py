@@ -92,6 +92,19 @@ def test_an_episode_found_and_in_line_is_not_looked_for():
     assert request_updates.sought(engine, date(2026, 1, 1)) == []
 
 
+def test_with_only_left_out_posts_on_offer_the_mail_waits_no_hour():
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    engine = FakeEngine(now=now)
+    key = TitleKey("movie", 42)
+    engine.know_movie(42, "Ember Coast", year=2024)
+    engine.add_title(key)
+    engine.searched(key, outcome="all_left_out")
+
+    (one,) = request_updates.sought(engine, now.date())
+
+    assert one.gave_up
+
+
 class TestStillLooking:
     def test_goes_once_the_title_has_been_searched_for_an_hour(self, conn, mailgun):
         _ask(conn)

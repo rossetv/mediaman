@@ -304,6 +304,10 @@ def test_a_search_that_found_nothing_is_told_from_one_that_was_only_put_off(conn
     (item,) = [i for i in _on_engine(conn).queue() if i.key.tmdb_id == 600]
 
     assert item.sought is sought
+    # Told as one that took none, and marked so for who has to know why.
+    left_out = ends == [search_state.ALL_LEFT_OUT]
+    assert item.all_left_out is left_out
+    assert not left_out or item.outcome == "none_taken"
 
 
 def test_a_search_the_daily_limits_stopped_counts_as_none_in_the_queue_and_is_told(conn):
