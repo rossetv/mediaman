@@ -54,7 +54,6 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
             for brand in (
                 "plex",
                 "nzbget",
-                "docker",
                 "mailgun",
                 "email",
                 "ai",
@@ -134,7 +133,6 @@ FLOORS = {
         for brand in (
             "plex",
             "nzbget",
-            "docker",
             "mailgun",
             "email",
             "openai",

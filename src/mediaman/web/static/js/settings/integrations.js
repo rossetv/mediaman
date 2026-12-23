@@ -190,7 +190,6 @@
   var AUTO_CHECKS = [
     { service: 'tmdb',    name: 'TMDB',   fields: ['tmdb_read_token'], optional: true },
     { service: 'omdb',    name: 'OMDb',   fields: ['omdb_api_key'], optional: true },
-    { service: 'docker',  name: 'Docker', fields: ['docker_proxy_url'], optional: true },
     { service: 'ai',      name: 'AI',     fields: function (valueOf) { return [aiProvider(valueOf) + '_api_key']; }, also: ['ai_provider'], test: aiProvider, optional: true },
     { service: 'email',   name: 'Email',  fields: mailCheckFields, also: MAIL_KEYS },
     // Last, as Overview reads Plex by itself (setup/overview.js), and then it is not tested.

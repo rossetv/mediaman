@@ -145,14 +145,13 @@
 }
 /* Named as the cards above are. */
 .setg-pg .ov-services-hd h3 { font-size: calc(11rem / 17); font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .12em; }
-/* Nine tiles: one column on a phone, two, then three rows of three. */
+/* One column on a phone, else two. */
 .setg-pg .ov-services-grid {
   list-style: none; margin: 0; padding: 0;
   display: grid; gap: 2px 8px;
   grid-template-columns: minmax(0, 1fr);
 }
 @container (min-width: 440px) { .setg-pg .ov-services-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@container (min-width: 600px) { .setg-pg .ov-services-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 /* Logo, name and dot on one line, and how it stands under the name, so that nothing in a tile
    moves as an answer comes. */
 .setg-pg .ov-svc {
@@ -188,7 +187,6 @@
 .setg-pg .glyph .logo { width: 58%; height: 58%; fill: currentColor; }
 .setg-pg .gy-plex    { background-color: var(--brand-plex-bg);    color: color-mix(in srgb, var(--brand-plex) 65%, var(--t1)); }
 .setg-pg .gy-nzbget  { background-color: var(--brand-nzbget-bg);  color: color-mix(in srgb, var(--brand-nzbget) 65%, var(--t1)); }
-.setg-pg .gy-docker  { background-color: var(--brand-docker-bg);  color: color-mix(in srgb, var(--brand-docker) 65%, var(--t1)); }
 .setg-pg .gy-mailgun { background-color: var(--brand-mailgun-bg); color: color-mix(in srgb, var(--brand-mailgun) 65%, var(--t1)); }
 .setg-pg .gy-email   { background-color: var(--brand-email-bg);   color: color-mix(in srgb, var(--brand-email) 65%, var(--t1)); }
 /* The AI is no one brand: its mark is the app's own, in the AI's purple. */

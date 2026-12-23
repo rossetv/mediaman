@@ -1506,13 +1506,14 @@ _OVERVIEW_ROWS = frozenset(
 _SETTINGS_CARDS = frozenset(
     {
         "plex",
-        "docker",
         "email",
         "ai",
         "tmdb",
         "omdb",
         "openai",
         "anthropic",
+        # No card any more: the page opens Integrations for an old link.
+        "docker",
     }
 )
 _STORAGE_TABS = frozenset({"reclaimable", "evicted"})
