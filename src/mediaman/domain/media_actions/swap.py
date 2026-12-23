@@ -575,7 +575,7 @@ def _plex_file(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> _F
         return plays
     from mediaman.domain.engine.library import plex_paths
 
-    return replace(plays, path=plex_paths.placed(plex_paths.path_mapper(conn), plays.path))
+    return replace(plays, path=plex_paths.placed(plex_paths.found_mapper(conn), plays.path))
 
 
 def _same_file(kept: _File, plex: _File) -> bool:

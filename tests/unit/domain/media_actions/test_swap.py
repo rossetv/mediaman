@@ -4,6 +4,7 @@ until the engine has put the new one in, and no title is ever left with no file.
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import threading
 from dataclasses import replace
@@ -39,7 +40,7 @@ from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, Librar
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.importing.select import SHORTER_THAN_LIBRARY
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import plex_folders, plex_paths, store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.eviction.removed import removals
@@ -244,6 +245,10 @@ def test_where_plex_names_the_folder_its_own_way_the_old_file_is_known_by_mediam
     config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
     conn.commit()
     insert_settings(conn, setup_plex_locations='{"1": ["/plexside/films"]}')
+    [library] = plex_paths.libraries(conn).values()
+    found = plex_folders.Decision(library, (("/plexside/films", folder),))
+    written = plex_folders.written({"1": found})
+    insert_settings(conn, plex_folders_decided=json.dumps(written))
     plex.files["401"] = lambda: file_of(fake, FILM).replace(folder, "/plexside/films")
 
     assert run(conn, follow=False).old_path == old

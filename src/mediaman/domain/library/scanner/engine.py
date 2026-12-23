@@ -380,7 +380,6 @@ class ScanEngine:
                 try:
                     # The engine's dates are read here, never inside a write transaction.
                     self._import_dates.ensure_loaded()
-                    self._place_paths()
                     seen_by_lib = self._scan_all_libraries(summary)
                     self._cleanup_orphans_per_library(seen_by_lib, summary)
                 except BaseException:
@@ -408,6 +407,7 @@ class ScanEngine:
         is of a type the scanner does not support, or that Plex fails to
         answer for is left out: nothing of it is pruned in this run.
         """
+        self._place_paths()
         begin_write(self._conn)
         repository.carry_stranded_keeps(self._conn)
         self._conn.commit()
