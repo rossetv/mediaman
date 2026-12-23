@@ -67,6 +67,9 @@ def test_a_fresh_install_goes_from_the_code_to_the_list_and_on_to_the_app(fresh)
     assert page.locator(".fs-item").count() == 5
     # The way on shows once there is something to watch.
     assert page.locator(".fs-end button").is_hidden()
+    # A button that has only just come takes no press; a person reads it first.
+    page.wait_for_selector("#fs-row-plex button[type=submit]")
+    page.wait_for_timeout(450)
     page.click("#fs-row-plex button[type=submit]")
     page.wait_for_selector("#fs-row-plex .fs-lib", timeout=20000)
     # The stand-in's Plex lists no folders, so each library is given one that is there.
@@ -75,6 +78,7 @@ def test_a_fresh_install_goes_from_the_code_to_the_list_and_on_to_the_app(fresh)
         folders.append(app.data / f"media-{i}")
         folders[i].mkdir()
         field.fill(str(folders[i]))
+    page.wait_for_timeout(450)
     page.click("#fs-row-plex button[type=submit]")
     # Each folder is new and empty, so each is asked about before the row is done.
     for folder in folders:
@@ -82,6 +86,8 @@ def test_a_fresh_install_goes_from_the_code_to_the_list_and_on_to_the_app(fresh)
         asked.filter(has_text=folder.name).wait_for()
         page.wait_for_timeout(400)
         asked.locator(".btn--accent-soft").click()
+    page.wait_for_selector(".fs-end button")
+    page.wait_for_timeout(450)
     page.click(".fs-end button")
     page.wait_for_selector(".ui-confirm-overlay.is-visible")
     # The question ignores a press made before it could be read.
@@ -243,6 +249,9 @@ def test_a_folder_fault_of_downloads_leads_to_the_plex_row(browser, tmp_path) ->
     for app, page, _ in _overview(browser, tmp_path):
         page.goto(f"{app.url}/settings/overview/nzbget")
 
+        page.wait_for_selector("#fs-row-nzbget [data-plex]")
+        # The row has only just opened, and takes no press before it could be read.
+        page.wait_for_timeout(450)
         page.click("#fs-row-nzbget [data-plex]")
 
         page.wait_for_selector('[aria-controls="fs-row-plex"][aria-expanded="true"]')
