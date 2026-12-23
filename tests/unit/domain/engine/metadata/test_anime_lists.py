@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import tracemalloc
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -133,6 +134,38 @@ def test_a_missing_or_corrupt_file_gives_an_empty_lookup_with_one_warning(
         (tmp_path / "anime-list-master.xml").write_bytes(b"<anime-list><oops")
         assert lists.lookup().for_tmdb(1) == ()
     assert len(caplog.records) == 1
+
+
+UNKNOWN_ENCODING = b'<?xml version="1.0" encoding="made-up"?><anime-list/>'
+
+
+def test_a_list_in_an_unknown_encoding_is_refused_like_any_unreadable_one(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    lists, _, clock = _lists(tmp_path, _response(XML), _response(UNKNOWN_ENCODING))
+    lists.refresh()
+    clock.now += REFRESH_AFTER_S + 1
+    with caplog.at_level(logging.WARNING):
+        assert not lists.refresh()
+    assert len(caplog.records) == 1
+    assert lists.lookup().for_tvdb(500)
+    # and one already on disk maps nothing
+    (tmp_path / "anime-list-master.xml").write_bytes(UNKNOWN_ENCODING)
+    assert lists.lookup().for_tvdb(500) == ()
+
+
+def test_a_304_whose_check_cannot_be_recorded_is_a_failure_not_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lists, _, clock = _lists(tmp_path, _response(XML), _not_modified())
+    lists.refresh()
+    clock.now += REFRESH_AFTER_S + 1
+
+    def full_disk(*_: object) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(os, "replace", full_disk)
+    assert not lists.refresh()
 
 
 def test_an_entity_bomb_is_refused_as_corrupt(tmp_path: Path) -> None:

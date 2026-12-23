@@ -130,7 +130,8 @@ def parse(source: IO[bytes]) -> AnimeLookup:
         while chunk := source.read(_CHUNK_BYTES):
             parser.feed(chunk)
         parser.close()
-    except (ElementTree.ParseError, DefusedXmlException) as exc:
+    # LookupError: the list declares an encoding Python has no codec for
+    except (ElementTree.ParseError, DefusedXmlException, LookupError) as exc:
         raise ValueError("not a valid anime list") from exc
     if reader.root != "anime-list":
         raise ValueError("not an anime list")
@@ -227,10 +228,13 @@ class AnimeLists:
                 }
             )
         except SafeHTTPError as exc:
-            if exc.status_code == 304 and have:
+            if exc.status_code != 304 or not have:
+                return self._failed(exc.status_words, now)
+            try:
                 self._write_state({**state, "checked_at": now})
-                return True
-            return self._failed(exc.status_words, now)
+            except OSError as error:
+                return self._failed(type(error).__name__, now)
+            return True
         except (SSRFRefused, requests.RequestException, ValueError, OSError) as exc:
             return self._failed(type(exc).__name__, now)
         return True
