@@ -461,6 +461,7 @@ class TestTheWeeklyMailGoesOncePerWeek:
         _configure_mailgun(conn)
         _add_reader(conn, "alice@example.com")
         _add_reader(conn, "bob@example.com")
+        _add_reader(conn, "cleo@example.com")
         self._arrived(conn, "Heat", self._MONDAY - timedelta(days=1))
 
         class Stopped(BaseException):
@@ -474,11 +475,13 @@ class TestTheWeeklyMailGoesOncePerWeek:
             pytest.raises(Stopped),
         ):
             send_newsletter(conn, _SECRET_KEY)
-        had = mailgun.send.call_args_list[0].kwargs["to"]
+        # The one it was cut at may have got theirs.
+        had = {c.kwargs["to"] for c in mailgun.send.call_args_list}
 
         later = self._send(conn, self._MONDAY + timedelta(hours=1))
 
-        assert set(later) == {"alice@example.com", "bob@example.com"} - {had}
+        assert len(had) == 2
+        assert set(later) == {f"{n}@example.com" for n in ("alice", "bob", "cleo")} - had
 
 
 def test_a_week_whose_only_news_is_an_eviction_sends_nothing(db_path):

@@ -9,14 +9,11 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from requests.exceptions import RequestException
-
 from mediaman.domain.library.pictures import library_band
 from mediaman.domain.mail.choices import weekly_recipients
 from mediaman.domain.mail.links import settings_url, signed_in_url, stop_url
-from mediaman.domain.mail.sending import MailTransportError, describe_refusal, may_have_gone
+from mediaman.domain.mail.sending import describe_refusal, may_have_gone
 from mediaman.platform.crypto import generate_download_token
-from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.format import mask_email
 from mediaman.shared.title_path import title_path
 
@@ -112,6 +109,7 @@ def _pick(item: NewsletterRecItem, person: Person | None, shared: Shared) -> Pic
         download_url=download_url,
         download_state=item.get("download_state"),
         play_url=shared.library.play_url(kind, tmdb_id, base_url),
+        runtime=item.get("runtime"),
     )
 
 
@@ -192,21 +190,28 @@ def _send_to_recipients(
     template: _JinjaTemplate,
     mailer: MailSender,
     weekly: bool,
-    on_sent: Callable[[str, bool], None],
+    write_down: Callable[[str, bool], None],
+    take_back: Callable[[str, bool], None],
 ) -> tuple[int, int]:
     """Build, render and send each recipient's mail. Returns how many got it and how many it
-    tried to mail.
+    tried to mail. A fault in one person's mail leaves the others theirs.
 
-    *on_sent* is called as each mail goes, with the address and whether that mail asked them to
-    the check-in, so that a send cut part-way leaves a record of who has had it."""
+    Each mail is written down as sent before it goes, by *write_down* with the address and whether
+    the mail asks them to the check-in, and *take_back* undoes that only when the provider surely
+    did not take it: a send cut part-way then never has one go twice."""
     sent = attempted = 0
     for email in recipient_emails:
-        person = persons.get(email)
-        week = week_for(email, person, shared)
-        if not worth_sending(week, weekly=weekly):
+        try:
+            week = week_for(email, persons.get(email), shared)
+            if not worth_sending(week, weekly=weekly):
+                continue
+            attempted += 1
+            html = render_week(template, week, site=shared.base_url)
+            write_down(email, week.invite)
+        # rationale: one person's mail must not stop the others'; nothing of it has gone out.
+        except Exception:
+            logger.exception("newsletter.not_made recipient=%s", mask_email(email))
             continue
-        attempted += 1
-        html = render_week(template, week, site=shared.base_url)
         try:
             mailer.send(
                 to=email,
@@ -214,7 +219,8 @@ def _send_to_recipients(
                 html=html,
                 unsubscribe_url=week.links.unsubscribe or None,
             )
-        except (MailTransportError, SafeHTTPError) as exc:
+        # rationale: whatever a send fails with, may_have_gone says whether it may be out
+        except Exception as exc:
             # No traceback: the provider's reply and smtplib's errors name addresses.
             logger.warning(
                 "newsletter.send_failed recipient=%s reply=%s",
@@ -223,12 +229,10 @@ def _send_to_recipients(
                 extra={"recipient": mask_email(email)},
             )
             if not may_have_gone(exc):
+                try:
+                    take_back(email, week.invite)
+                except sqlite3.Error:
+                    logger.exception("newsletter.not_taken_back recipient=%s", mask_email(email))
                 continue
-        except (RequestException, ValueError) as exc:
-            logger.exception("newsletter.send_failed", extra={"recipient": mask_email(email)})
-            if not may_have_gone(exc):
-                continue
-        # One that got no answer may be out, so it counts as sent rather than go twice.
         sent += 1
-        on_sent(email, week.invite)
     return sent, attempted

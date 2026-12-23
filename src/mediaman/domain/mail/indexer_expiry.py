@@ -14,6 +14,7 @@ from mediaman.domain.mail.email_change import mail_template, send_logged
 from mediaman.domain.mail.links import site_of
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.domain.mail.sending import one_line
+from mediaman.shared.format import mask_email
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc
 
@@ -58,6 +59,23 @@ def _had(conn: sqlite3.Connection, to: str, indexer_id: int, expires_on: str, ma
         "SELECT value FROM engine_meta WHERE key = ?", (_sent_key(to, indexer_id, expires_on),)
     ).fetchone()
     return row is not None and int(row[0]) <= mark
+
+
+def _write_down(conn: sqlite3.Connection, marks: dict[str, str | None]) -> dict[str, str | None]:
+    """Keep each of *marks*, a record's key and its mark, None for no record; returns what was
+    there before, which given back undoes it."""
+    before: dict[str, str | None] = {}
+    with conn:
+        for key, mark in marks.items():
+            row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
+            before[key] = row[0] if row else None
+            if mark is None:
+                conn.execute("DELETE FROM engine_meta WHERE key = ?", (key,))
+            else:
+                conn.execute(
+                    "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, mark)
+                )
+    return before
 
 
 def _drop_old_records(conn: sqlite3.Connection, today: date) -> None:
@@ -133,16 +151,25 @@ def mail_expiring_indexers(
         html = mail_template("indexer_expiry.html").render(
             subject=subject, preview=preview, indexers=shown, url=url, site=site
         )
+        # Written down before it goes, so that a restart in the middle never sends it twice.
+        try:
+            before = _write_down(
+                conn,
+                {
+                    _sent_key(to, row["id"], row["expires_on"]): str(mark)
+                    for row, mark, _, _ in theirs
+                },
+            )
+        except sqlite3.Error:
+            logger.exception("mail.indexer_expiry_not_recorded to=%s", mask_email(to))
+            continue
         if send_logged(mailer, to, subject, html, "indexer_expiry"):
             sent += 1
-            with conn:
-                conn.executemany(
-                    "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
-                    [
-                        (_sent_key(to, row["id"], row["expires_on"]), str(mark))
-                        for row, mark, _, _ in theirs
-                    ],
-                )
+            continue
+        try:
+            _write_down(conn, before)
+        except sqlite3.Error:
+            logger.exception("mail.indexer_expiry_not_taken_back to=%s", mask_email(to))
     with conn:
         for row, mark, _, _ in due:
             if all(_had(conn, to, row["id"], row["expires_on"], mark) for to in admins):

@@ -49,17 +49,25 @@ def read_sent(conn: sqlite3.Connection) -> Sent | None:
     return Sent(since, at, to)
 
 
-def write_sent(conn: sqlite3.Connection, sent: Sent) -> None:
-    value = json.dumps(
+def _put(conn: sqlite3.Connection, key: str, value: str | None) -> None:
+    """Keep *value* under *key*, or nothing for None. Does not commit."""
+    if value is None:
+        conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+        return
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+        " updated_at = excluded.updated_at",
+        (key, value, now_iso()),
+    )
+
+
+def write_sent(conn: sqlite3.Connection, sent: Sent | None) -> None:
+    """Record the weekly mail, or with None that none has gone. Does not commit."""
+    value = sent and json.dumps(
         {"since": sent.since.isoformat(), "at": sent.at.isoformat(), "to": sorted(sent.to)}
     )
-    with conn:
-        conn.execute(
-            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
-            " updated_at = excluded.updated_at",
-            (SENT_KEY, value, now_iso()),
-        )
+    _put(conn, SENT_KEY, value or None)
 
 
 def read_mailed_picks(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int]]]:
@@ -79,20 +87,25 @@ def read_mailed_picks(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int
 def write_mailed_picks(
     conn: sqlite3.Connection, sent: Mapping[str, Iterable[tuple[str, int]]]
 ) -> None:
-    """Put what went in this mail first in each address's record, which keeps the latest few."""
+    """Put what went in this mail first in each address's record, which keeps the latest few.
+    Does not commit."""
     held = read_mailed_picks(conn)
     for email, keys in sent.items():
         fresh = list(dict.fromkeys(keys))
         held[email.lower()] = (fresh + [k for k in held.get(email.lower(), []) if k not in fresh])[
             :_KEPT_PICKS
         ]
-    with conn:
-        conn.execute(
-            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
-            " updated_at = excluded.updated_at",
-            (MAILED_PICKS_KEY, json.dumps(held), now_iso()),
-        )
+    _put(conn, MAILED_PICKS_KEY, json.dumps(held))
+
+
+def put_back_mailed_picks(
+    conn: sqlite3.Connection, email: str, keys: list[tuple[str, int]]
+) -> None:
+    """Make *keys* the whole record of *email* again. Does not commit."""
+    held = read_mailed_picks(conn)
+    held[email.lower()] = keys
+    held = {address: theirs for address, theirs in held.items() if theirs}
+    _put(conn, MAILED_PICKS_KEY, json.dumps(held) if held else None)
 
 
 def last_slot(conn: sqlite3.Connection, now: datetime) -> datetime:
@@ -141,12 +154,8 @@ def read_invited(conn: sqlite3.Connection) -> frozenset[str]:
         return frozenset()
 
 
-def write_invited(conn: sqlite3.Connection, emails: Iterable[str]) -> None:
-    held = read_invited(conn) | {e.lower() for e in emails}
-    with conn:
-        conn.execute(
-            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
-            " updated_at = excluded.updated_at",
-            (INVITED_KEY, json.dumps(sorted(held)), now_iso()),
-        )
+def write_invited(conn: sqlite3.Connection, email: str, invited: bool) -> None:
+    """Record that *email* has had the mail asking them to the check-in, or has not after all.
+    Does not commit."""
+    held = read_invited(conn) - {email.lower()} | ({email.lower()} if invited else set())
+    _put(conn, INVITED_KEY, json.dumps(sorted(held)) if held else None)

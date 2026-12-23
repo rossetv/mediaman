@@ -242,6 +242,62 @@ def test_a_mail_that_got_no_answer_may_be_out_and_is_not_sent_again(conn, mailer
     assert tries == ["amy@example.test"]
 
 
+class _Killed(BaseException):
+    """The process ended here."""
+
+
+def _second_admin(conn) -> None:
+    with conn:
+        conn.execute("UPDATE admin_users SET email = 'dan@example.test' WHERE username = 'dan'")
+
+
+def test_a_kill_while_a_mail_goes_out_sends_nobody_a_second_one(conn, mailer, monkeypatch):
+    _indexer(conn)
+    _second_admin(conn)
+    out = []
+
+    def killed(**mail):
+        out.append(mail["to"])
+        raise _Killed
+
+    monkeypatch.setattr(mailer, "send", killed)
+    with pytest.raises(_Killed):
+        _check(conn, _before(14))
+    monkeypatch.setattr(mailer, "send", lambda **mail: out.append(mail["to"]))
+    _check(conn, _before(14))
+    _check(conn, _before(13))
+
+    assert out == ["amy@example.test", "dan@example.test"]
+
+
+def test_a_mail_that_cannot_be_written_down_does_not_go_and_the_others_do(conn, mailer):
+    _indexer(conn)
+    _second_admin(conn)
+    conn.execute(
+        "CREATE TRIGGER busy BEFORE INSERT ON engine_meta WHEN NEW.key LIKE '%amy@%'"
+        " BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+    )
+
+    assert _check(conn, _before(14)) == 1
+    assert [m["to"] for m in mailer.sent] == ["dan@example.test"]
+
+    conn.execute("DROP TRIGGER busy")
+    assert _check(conn, _before(14)) == 1
+    assert mailer.sent[1]["to"] == "amy@example.test"
+
+
+def test_a_refused_mail_leaves_the_record_of_the_mark_mailed_before_it(conn, mailer):
+    _indexer(conn)
+    _check(conn, _before(14))
+    recorded = "SELECT key, value FROM engine_meta ORDER BY key"
+    before = [tuple(r) for r in conn.execute(recorded)]
+    mailer.down = True
+
+    _check(conn, _before(7))
+
+    assert [tuple(r) for r in conn.execute(recorded)] == before
+
+
 def test_one_admins_failed_mail_is_tried_again_without_mailing_the_others_twice(conn, mailer):
     _indexer(conn)
     conn.execute("UPDATE admin_users SET email = 'dan@example.test' WHERE username = 'dan'")

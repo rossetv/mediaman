@@ -23,6 +23,7 @@ class NewsletterRecItem(TypedDict):
     poster_url: str | None
     tmdb_id: int | None
     year: NotRequired[int | None]
+    runtime: NotRequired[int | None]
     rating: float | None
     rt_rating: str | None
     # Added by enrich stage
@@ -68,6 +69,7 @@ class Pick:
     #: The state of its download (in_library, downloading, ...), None when it has none.
     download_state: str | None
     play_url: str = ""  # of a film the library holds
+    runtime: int | None = None  # in minutes, None when not stored
 
 
 @dataclass(frozen=True, slots=True)
