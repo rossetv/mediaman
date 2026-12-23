@@ -558,7 +558,54 @@ def test_titles_whose_room_cannot_be_told_stand_in_that_line_alone(conn, fake):
 
     said = say(conn)
 
-    assert [e["kind"] for e in said["needs"] + said["now"]] == ["disk"]
+    # They go ahead all the same, and the speed is of them.
+    disk, way = said["needs"] + said["now"]
+    assert disk["kind"] == "disk"
+    assert (way["title"], way["names"]) == ("2 titles are downloading", [])
+
+
+def _part(fake, number):
+    release = Release(
+        SHOW, f"E{number}", 1, "Indexer A", f"E{number}", "WEBDL-1080p", 1_000, 2,
+        episodes=(EpisodeRef(1, number),),
+    )  # fmt: skip
+    fake.offer(release)
+    return fake.grab(release)
+
+
+def test_a_show_that_waits_for_a_word_and_downloads_as_well_says_both(conn, fake):
+    fake.add_title(SHOW)
+    fake.fail_in_doubt(_part(fake, 1), "a.mkv", "its name says another country")
+    fake.progress(_part(fake, 2), 500, bytes_per_second=5)
+
+    said = say(conn, rate=5.0)
+
+    [asks] = said["needs"]
+    assert asks["title"] == "A copy of Salt Road may be another title’s"
+    [way] = said["now"]
+    # Named in one line only: the other tells that it moves, and how fast.
+    assert (way["title"], way["names"], way["rate"]) == ("1 title is downloading", [], 5.0)
+
+
+def test_a_title_stuck_for_something_else_is_not_asked_about_by_the_disk_as_well(conn, fake):
+    fake.hold(grab(fake, FILM), "the file is damaged")
+    _eviction(conn, "waiting", title="Paper Lanterns", key="movie:501")
+
+    assert ids(say(conn)["needs"]) == ["stuck"]
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_it_is_not_quiet_while_a_better_copy_comes(conn, fake, moves):
+    fake.finish(grab(fake, FILM))
+    better = Release(FILM, "B", 1, "Indexer A", "B", "WEBDL-2160p", 1_000, 2)
+    ref = fake._start(better, replace_existing=True)
+    if moves:
+        fake.progress(ref, 500, bytes_per_second=5)
+
+    said = say(conn)
+
+    assert said["verdict"]["title"] == "All is well"
+    assert ids(said["now"]) == (["downloading"] if moves else [])
 
 
 def test_why_not_everything_came_over_leads_to_where_the_rest_is_brought_in(

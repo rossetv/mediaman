@@ -97,6 +97,7 @@
     if (isStuck(it)) it.group = admin ? 'needs' : 'way';
     // A search that only waits is past "way": there, one with nothing told reads as looking.
     else if (!it.group) it.group = it.told || (SEARCHED[it.state] && !it.looking) ? 'looking' : 'way';
+    if (known(it.several)) it.coming = it.several; // a season's `coming` lists its episodes
     it.setup = now.setup;
     it.can = admin ? ['look'] : [];
     return it;
@@ -132,11 +133,15 @@
   /* The same as a viewer is told it: whether it goes on by itself, or waits for an admin. */
   function stuckTold(x, admin) { return admin ? whyStuck(x) : D().say(asItem(x, {}, false)).sub; }
 
+  /* Between downloading and being put in its place each episode passes in a moment: the season
+   * told of does not change with it. */
+  function rank(part) { return part.state === 'almost_ready' ? ORDER.indexOf('downloading') : ORDER.indexOf(part.state); }
+
   function leading(seasons) {
     var best = null;
     for (var i = 0; i < seasons.length; i++) {
       var p = seasons[i].part;
-      if (p && (!best || ORDER.indexOf(p.state) < ORDER.indexOf(best.part.state))) best = seasons[i];
+      if (p && (!best || rank(p) < rank(best.part))) best = seasons[i];
     }
     return best;
   }
@@ -407,8 +412,10 @@
       if (onHold(job.part.state, now.outage)) return say(is + ' on hold.' + outageNote(now, admin));
       if (job.part.state === 'paused') return say(is + ' paused.');
       var one = lone(job);
-      var far = job.part.state === 'downloading'
-        ? ': ' + (one ? 'episode ' + one.n + ', ' : severalWays(job) ? 'the next episode, ' : '') + pill(job.part, now, admin).text.replace(' · ', ', ') : '';
+      var far = job.part.state !== 'downloading' ? ''
+        : known(job.part.several) && !known(job.part.left) ? ': ' + Math.floor(job.part.percent) + '%' +
+          (known(job.part.minutes) ? ', the next episode in ' + D().time(job.part.minutes) : '')
+        : ': ' + (one ? 'episode ' + one.n + ', ' : '') + pill(job.part, now, admin).text.replace(' · ', ', ');
       return say(is + (job.number === 0 ? ' on their way' : ' on its way') + far + '.');
     }
     if (now.copy) return copyLine(d, now.copy, now, admin);
@@ -497,31 +504,36 @@
   }
 
   /* The one episode that downloads of a longer season, or null: how far it is, is not how far
-     the season is. */
+     the season is. Where more of it has come lately, its part says how far all of that is. */
   function lone(s) {
     var coming = s.coming || [];
+    if (s.part && known(s.part.several)) return null;
     return coming.length === 1 && (s.all || s.out) !== 1 ? coming[0] : null;
   }
 
-  /* Whether several of its episodes come each by itself: how far the first is, is the next one's. */
-  function severalWays(s) {
-    var coming = (s.coming || []).filter(function (e) { return known(e.percent); });
-    return coming.some(function (e) { return e.percent !== coming[0].percent; });
+  /* How much of the *count* episodes of a season is here or has come, for its bar: of episodes that
+     come each by itself what one has is only its share, or the bar would fall back as one lands. */
+  function come(s, count) {
+    var coming = s.coming || [];
+    var have = s.have || 0;
+    if (!count || (!have && !coming.length)) return s.part ? s.part.percent : null;
+    var part = coming.reduce(function (sum, e) { return sum + (e.percent || 0); }, 0);
+    return (have * 100 + part) / Math.max(count, have + coming.length);
   }
 
   /* A season nothing of which is here, and that something brings. */
   function broughtRow(s, admin, now) {
     var p = s.part;
     var one = lone(s);
-    var which = one ? 'Episode ' + one.n + ' · ' : severalWays(s) ? 'Next episode · ' : '';
+    var which = one ? 'Episode ' + one.n + ' · ' : '';
     if (isStuck(p)) return stuckRow(p, admin, 'bad', '');
     var held = onHold(p.state, now.outage);
     if (now.setup && SEARCHED[p.state]) return row('wait', 'Not looking yet');
     switch (p.state) {
       case 'downloading':
-        return row('dl', which + pill(p, now, admin).text, { pct: p.percent });
+        return row('dl', which + pill(p, now, admin).text, { pct: come(s, s.all || s.out) });
       case 'almost_ready':
-        return row('dl', which + (held ? 'On hold' : 'Nearly there'), { pct: 100 });
+        return row('dl', which + (held ? 'On hold' : 'Nearly there'), { pct: which || known(p.several) ? come(s, s.all || s.out) : 100 });
       case 'queued':
         return row('wait', held ? 'On hold' : 'Up next');
       case 'paused':
@@ -611,7 +623,7 @@
     if (s.status === 'partly_held') {
       if (!known(s.have)) return row('part', 'Partly here', { press: get('Get') });
       var here = s.have + ' of ' + count + ' here';
-      var far = { pct: count ? Math.min(100, s.have / count * 100) : null };
+      var far = { pct: count ? Math.min(100, come(s, count)) : null };
       if (s.part && isStuck(s.part)) {
         var stuck = stuckRow(s.part, admin, 'part', here + ' · ');
         stuck.pct = far.pct;

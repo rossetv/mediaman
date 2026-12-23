@@ -15,6 +15,7 @@
  *   notes(outage, stops, admin, asOf)  those notes: what stops all downloading (*stops*, problem
  *                             codes), a note for each heading, else the outage's own
  *   gb(bytes)                 "4.4 GB"
+ *   leftoverSize(item)        the same of a leftover's row, "" where none is known
  *   time(minutes)             "<1 min", "12 min", "1 h 5 min", "21 h"
  *
  * *outage* is the answer's, or "unreached" where mediaman itself does not answer and
@@ -35,6 +36,7 @@
   var COUNTS = ['None', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
   var UNFILED = 'Can’t be filed yet';
+  var PAUSED = 'Paused in NZBGet.';
   var DISK_AWAY = 'The library’s disk isn’t connected. It goes on once the disk is back.';
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
@@ -94,6 +96,10 @@
     return n >= 10 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, '');
   }
   D.gb = function (bytes) { return gbs(bytes) + ' GB'; };
+  D.leftoverSize = function (item) {
+    var size = gbs((item.size && item.size.total) || 0);
+    return size === '0' ? '' : size + ' GB';
+  };
 
   /* "A", "A and B", "A, B and C". */
   D.names = function (all) {
@@ -175,7 +181,8 @@
 
   function lead(item) {
     if (item.kind !== 'show') return 'Film';
-    if (known(item.season)) return seasonName(item.season) + (known(item.episode) ? ', episode ' + item.episode : '');
+    // Where several come one after another, how far they are is not how far the one left is.
+    if (known(item.season)) return seasonName(item.season) + (known(item.episode) && !known(item.coming) ? ', episode ' + item.episode : '');
     var seasons = item.seasons || [];
     return seasons.length > 1 ? seasons.length + ' seasons' : seasons.length ? seasonName(seasons[0].n) : 'Show';
   }
@@ -204,6 +211,13 @@
 
   function share(item) { return known(item.percent) ? item.percent : null; }
 
+  // Until all that downloads of it is in: `minutes` is of the first of several to land, and a part
+  // that stands still leaves all of it with no time.
+  function ends(item) { return known(item.coming) ? item.left : item.minutes; }
+
+  // Beside a question of a copy, what of the title comes by itself.
+  function others(item) { return item.kept && known(item.coming) ? item.coming + ' on the way' : ''; }
+
   function sizeOf(item) {
     var size = item.size || {};
     return known(size.done) && known(size.total) ? gbs(size.done) + ' of ' + D.gb(size.total) + '.' : '';
@@ -222,6 +236,7 @@
     var state = item.state;
     var who = askers(item);
     var kind = lead(item);
+    var word;
     // Where only the filing stopped, downloads are fetched as ever.
     var unfiled = outage === 'filing';
     var held = !!outage && !unfiled && HELD[state] === true;
@@ -242,19 +257,23 @@
       case 'downloading': {
         // Nothing comes while the news server does not answer.
         if (item.told === 'news_server') held = true;
-        var timed = !held && !unfiled && known(item.minutes);
-        var time = timed ? duration(item.minutes) : '';
-        var sub = copy ? line(copy, percent) : line(kind, some(item) || percent, who);
+        var timed = !held && !unfiled && known(ends(item));
+        var time = timed ? duration(ends(item)) : '';
+        var next = !held && !unfiled && known(item.minutes) ? 'next in ' + duration(item.minutes) : '';
+        word = held ? onHold : time || (unfiled ? UNFILED : 'Downloading');
+        var sub = copy ? line(copy, percent)
+          : line(kind, some(item) || percent, others(item) || (known(item.coming) ? next : ''), who);
         // With a Play button where the time stands, the time moves into the line.
-        if (timed && item.play && item.kind === 'show') {
-          sub = line(known(item.season) && item.season ? 'S' + item.season : kind, some(item), 'next in ' + time);
+        if (item.play && item.kind === 'show') {
+          sub = line(known(item.season) && item.season ? 'S' + item.season : kind, some(item) || (known(item.coming) ? percent : ''), next || word.toLowerCase());
         }
-        return said(held ? onHold : time || (unfiled ? UNFILED : 'Downloading'), sub,
+        return said(word, sub,
           { pct: known(item.percent) ? item.percent : null, soft: !timed || item.copy === 'better' });
       }
       case 'almost_ready':
-        return said(held ? onHold : unfiled ? UNFILED : 'Nearly there', copy || line(kind, some(item), who),
-          { pct: 100, live: !held, soft: held });
+        word = held ? onHold : unfiled ? UNFILED : 'Nearly there';
+        return said(word, copy || line(kind, some(item), others(item), item.play ? word.toLowerCase() : '', who),
+          { pct: known(item.percent) ? item.percent : 100, live: !held, soft: held });
       case 'waiting_for_space': {
         var room = item.room || {};
         var waits = WAITS[room.waits] || '';
@@ -268,9 +287,10 @@
           { pct: known(room.share) ? room.share : share(item) });
       }
       case 'queued':
-        return said(held ? onHold : 'Up next', line(copy || kind, some(item), who));
+        word = held ? onHold : 'Up next';
+        return said(word, line(copy || kind, got, others(item), item.play ? word.toLowerCase() : '', who), { pct: share(item) });
       case 'paused':
-        return said('Paused', line(kind, got, who), { pct: share(item) });
+        return said('Paused', line(kind, got, item.play ? 'paused' : '', who), { pct: share(item) });
       case 'searching':
       case 'stuck':
       case 'given_up':
@@ -294,7 +314,7 @@
         if (item.arriving) return said('Nearly there', line(kind, some(item), who), { pct: 100, live: true, soft: false });
         return said('Ready', line(kind, item.at ? 'arrived ' + arrived(item.at) : '', who), { soft: false });
       case 'kept':
-        return said(item.size && known(item.size.total) ? D.gb(item.size.total) : '', 'Leftover download');
+        return said(D.leftoverSize(item), item.leftovers ? item.leftovers + ' leftover downloads' : 'Leftover download');
       case 'tried':
         return said('', !item.told || item.told === 'none_better' ? 'No better copy found' : 'The copy you have stays');
       default:
@@ -372,11 +392,12 @@
     if (!D.holds(item)) return '';
     var room = item.room || {};
     if (item.stuck === 'doubt') {
-      return doubtOf(item) + (room.said ? ' Making room for ' + D.roomFor(item) + ' fell short. ' + shortfall(room) : '');
+      return doubtOf(item) + (room.said ? ' Making room for ' + D.roomFor(item) + ' fell short. ' + shortfall(room) : '')
+        + (item.paused ? ' ' + item.paused + ': ' + PAUSED : '');
     }
     var disk = room.disk || 'the disk';
     var text;
-    if (item.stuck === 'paused') text = isAdmins(item) ? 'Paused in NZBGet.' : 'Paused in the download program.';
+    if (item.stuck === 'paused') text = isAdmins(item) ? PAUSED : 'Paused in the download program.';
     else if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
     else if (room.said) text = shortfall(room);
     else if (known(room.need)) text = D.waitsWhy(item);
@@ -406,9 +427,11 @@
         if (item.copy === 'better') return ['You can watch this one now. The better copy takes its place when it’s here.'];
         var out = [];
         var oneTime = !(item.episodes || []).some(function (e) { return e.state !== 'moving'; });
-        if (!outage && known(item.minutes) && oneTime) {
-          out.push('Downloaded at about ' + clock(Date.now() + item.minutes * 60000) + '.');
+        var several = item.coming > 1;
+        if (!outage && known(ends(item)) && (oneTime || known(item.coming))) {
+          out.push((several ? 'All downloaded' : 'Downloaded') + ' at about ' + clock(Date.now() + ends(item) * 60000) + '.');
         }
+        if (several) out.push(item.coming + ' episodes are on their way.');
         out.push(sizeOf(item));
         return out;
       }
@@ -442,7 +465,8 @@
         return ['Expected on ' + weekday(day) + ' ' + day.getDate() + ' ' + MONTHS[day.getMonth()] + '. It’s looked for by itself from then on.'];
       }
       case 'kept':
-        return ['It wasn’t clear what this video belongs to, so it was kept for you. Removing it deletes the video and nothing else.'];
+        return [item.leftovers ? 'It wasn’t clear what these videos belong to, so they were kept for you. Removing them deletes the videos and nothing else.'
+          : 'It wasn’t clear what this video belongs to, so it was kept for you. Removing it deletes the video and nothing else.'];
       case 'tried':
         return [TOLD[item.told] || TOLD.none_better];
       default:
@@ -464,7 +488,7 @@
     if (all.length < 2) return null;
     var moving = all.filter(function (e) { return e.state === 'moving'; });
     var ready = all.filter(function (e) { return e.state === 'ready'; });
-    if (moving.length === all.length) return several(item) ? null : { list: [], note: 'All ' + all.length + ' episodes come together.' };
+    if (moving.length === all.length && !known(item.coming)) return several(item) ? null : { list: [], note: 'All ' + all.length + ' episodes come together.' };
     var note = '';
     if (moving.length && item.state === 'downloading' && known(item.minutes)) {
       var first = moving[0];
@@ -489,7 +513,7 @@
     if (there && outage !== 'unreached') return { state: 'ready', text: 'Play', pct: null, live: false, play: item.play || null };
     var text = s.when || 'Downloading';
     if (isStuck(item)) text = D.holds(item) ? 'Needs you' : misfiled(item) ? 'Can’t play yet' : 'Delayed';
-    else if (item.state === 'downloading' && !outage && known(item.minutes)) text = s.when + ' left';
+    else if (item.state === 'downloading' && !outage && known(ends(item))) text = s.when + ' left';
     else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
     else if (s.when === 'Looking') text = 'Looking for a copy';
     if (how && how.percent && item.state === 'downloading' && known(item.percent)) text = Math.floor(item.percent) + '% · ' + text;

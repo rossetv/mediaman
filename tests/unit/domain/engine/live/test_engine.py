@@ -11,6 +11,7 @@ import pytest
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.queue.from_engine import engine_queue
+from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import config_store, current, failures, state
 from mediaman.domain.engine.api import (
     ANOTHERS,
@@ -36,6 +37,7 @@ from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.library.activity import needs
 from mediaman.domain.media_actions import swap
+from mediaman.shared.deleted_media import record_deleted_media
 from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -479,6 +481,173 @@ def test_the_queue_searches_what_the_planner_counts_missing(conn):
             refs = tuple(sorted(EpisodeRef(r["season_number"], r["episode_number"]) for r in rows))
         expected.append((w.unit.kind, tmdb.fetchone()[0], refs))
     assert sorted(map(place, items)) == sorted(expected) and len(items) == 4
+
+
+def _show_of_three(conn) -> tuple[int, list[int]]:
+    show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=_at(100))
+    return show, [store.add_episode(conn, show, 1, n, air_date_utc=_at(500)) for n in (1, 2, 3)]
+
+
+def _grabbed(
+    conn, show: int, ref: str, episode: int, hours_ago: float, *, replaces: bool = False
+) -> None:
+    grab = state.begin_grab(
+        conn, tracking_id=ref, kind="tv", title_id=show, release_title=ref,
+        origin="upgrade" if replaces else "backlog", asked=int(replaces),
+        now=_at(hours_ago), episode_ids=[episode], size_bytes=1000,
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = 'queued' WHERE id = ?", (grab,))
+    conn.commit()
+
+
+def _landed(conn, ref: str, episode: int, number: int, hours_ago: float) -> None:
+    store.add_episode_file(conn, episode, f"{ref}.mkv", _at(hours_ago))
+    conn.execute(
+        "UPDATE engine_grabs SET state = 'imported', state_since = ? WHERE tracking_id = ?",
+        (_at(hours_ago), ref),
+    )
+    conn.execute(
+        "UPDATE engine_grab_items SET active = 0 WHERE grab_id ="
+        " (SELECT id FROM engine_grabs WHERE tracking_id = ?)",
+        (ref,),
+    )
+    conn.execute(
+        "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title, episodes)"
+        " VALUES (?, 'imported', ?, 'tv', 77, 'Harbour Lights', ?)",
+        (_at(hours_ago), ref, json.dumps([[1, number]])),
+    )
+    conn.commit()
+
+
+@pytest.fixture
+def percent_at(conn, monkeypatch):
+    """How far Harbour Lights is, as the list of downloads says so many hours ago."""
+    clock = SimpleNamespace(now=NOW)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [_on(conn, _Client(), clock=lambda: clock.now)])
+    monkeypatch.setattr(titles, "now_utc", lambda: clock.now)
+
+    def percent(hours_ago: float) -> int | None:
+        clock.now = NOW - timedelta(hours=hours_ago)
+        titles.forget_built()
+        (row,) = titles._gathered(conn).rows
+        return row.item["percent"]
+
+    return percent
+
+
+def test_an_episode_found_long_after_the_rest_landed_does_not_start_the_show_over(conn, percent_at):
+    show, (one, two, three) = _show_of_three(conn)
+    unit = Unit("tv", show, 1)
+    _searched(conn, unit, _at(9.1), started=_at(9.1), finished=_at(9))
+    _grabbed(conn, show, "a", one, 9)
+    _grabbed(conn, show, "b", two, 9)
+    seen = [percent_at(8.9)]
+    _landed(conn, "a", one, 1, 8.8)
+    seen.append(percent_at(8.7))
+    _landed(conn, "b", two, 2, 8.5)
+    for n in range(STUCK_AFTER_SEARCHES):
+        at = _at(8.4 - n / 2)
+        _searched(conn, unit, at, started=at, finished=at)
+        if n in (0, STUCK_AFTER_SEARCHES - 1):  # looked for, and then not found for long
+            seen.append(percent_at(8.3 - n / 2))
+    # Eight hours after the last landing.
+    _grabbed(conn, show, "c", three, 0.5)
+    seen.append(percent_at(0.4))
+    _landed(conn, "c", three, 3, 0.2)
+    seen.append(percent_at(0.1))
+
+    assert seen == [0, 33, 66, 66, 66, 100]
+
+
+def test_the_episode_of_this_week_starts_a_go_of_its_own(conn, percent_at):
+    show, (one, _two, _three) = _show_of_three(conn)
+    conn.execute("DELETE FROM engine_episodes WHERE series_id = ? AND id != ?", (show, one))
+    conn.commit()
+    unit = Unit("tv", show, 1)
+    _searched(conn, unit, _at(70), started=_at(70), finished=_at(70))
+    _grabbed(conn, show, "a", one, 70)
+    _landed(conn, "a", one, 1, 69)
+    new = store.add_episode(conn, show, 1, 4, air_date_utc=_at(3))
+    _searched(conn, unit, _at(2), started=_at(2), finished=_at(2))
+    _grabbed(conn, show, "d", new, 2)
+
+    # Nothing of it has come, and what landed three days ago is no part of it.
+    assert percent_at(1) is None
+
+
+def _week_of_ten(conn, *, lacks: int | None = None) -> tuple[int, dict[int, int]]:
+    """A show whose ten episodes, but *lacks*, landed three days ago: its id and theirs."""
+    show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=_at(900))
+    ids = {n: store.add_episode(conn, show, 1, n, air_date_utc=_at(800)) for n in range(1, 11)}
+    _searched(conn, Unit("tv", show, 1), _at(75), started=_at(75), finished=_at(75))
+    for n, episode in ids.items():
+        if n != lacks:
+            _grabbed(conn, show, f"e{n}", episode, 74)
+            _landed(conn, f"e{n}", episode, n, 72)
+    return show, ids
+
+
+def test_another_copy_of_an_old_episode_is_no_part_of_the_go_that_brought_the_rest(
+    conn, percent_at
+):
+    show, ids = _week_of_ten(conn)
+    _grabbed(conn, show, "copy", ids[1], 1, replaces=True)
+
+    assert percent_at(0.5) is None  # nothing of the copy has come
+
+
+def test_a_new_episode_starts_afresh_though_an_old_one_was_never_found(conn, percent_at):
+    show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=_at(900))
+    store.add_episode(conn, show, 1, 1, air_date_utc=_at(800))  # never found
+    unit = Unit("tv", show, 1)
+    seen = []
+    for number, day in ((2, 3), (3, 2), (4, 1), (5, 0)):
+        aired = 24 * day + 14
+        episode = store.add_episode(conn, show, 1, number, air_date_utc=_at(aired))
+        for hours in (aired - 1, aired - 2):
+            _searched(conn, unit, _at(hours), started=_at(hours), finished=_at(hours))
+        _grabbed(conn, show, f"e{number}", episode, aired - 2)
+        start = percent_at(aired - 3)
+        _landed(conn, f"e{number}", episode, number, aired - 4)
+        seen.append((start, percent_at(aired - 5)))
+
+    assert [start for start, _ in seen] == [0, 0, 0, 0]
+    assert all(end >= 50 for _, end in seen)
+
+
+def test_an_episode_deleted_and_asked_for_again_starts_afresh(conn, percent_at):
+    show, ids = _week_of_ten(conn)
+    unit = Unit("tv", show, 1)
+    conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE id = ?", (ids[1],))
+    conn.commit()
+    _searched(conn, unit, _at(2), started=_at(2), finished=_at(2))
+    _grabbed(conn, show, "again", ids[1], 1)
+
+    assert percent_at(0.5) is None
+
+
+def test_a_season_deleted_and_asked_for_again_starts_afresh_whatever_brought_its_files(
+    conn, percent_at
+):
+    """Files that were there before the engine have no landing of their own."""
+    show, ids = _week_of_ten(conn, lacks=1)
+    store.add_episode_file(conn, ids[1], "old.mkv", _at(800))
+    audit = conn.execute(
+        "INSERT INTO audit_log (media_item_id, action, created_at) VALUES ('9001', 'deleted', ?)",
+        (_at(3),),
+    ).lastrowid
+    record_deleted_media(
+        conn, audit, media_type="tv_season", tmdb_id=77, tvdb_id=None, season_number=1,
+        title="Harbour Lights",
+    )  # fmt: skip
+    conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE series_id = ?", (show,))
+    conn.commit()
+    _searched(conn, Unit("tv", show, 1), _at(2), started=_at(2), finished=_at(2))
+    for n in (1, 2):
+        _grabbed(conn, show, f"again{n}", ids[n], 1)
+
+    assert percent_at(0.5) == 0
 
 
 def test_the_queue_tells_no_search_for_what_the_source_lists_no_longer(conn):

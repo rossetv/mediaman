@@ -943,7 +943,7 @@
     if (!n) return '';
     var row = W.season(n, !!s.data.admin, s.now);
     // Its number says more than which episode it is of.
-    if (row.mark === 'dl') return row.text.replace(/^(?:Next episode|(Episode \d+)) · (\d+%).*$/, function (all, one, far) { return (one || 'Next') + ' · ' + far; });
+    if (row.mark === 'dl') return row.text.replace(/^(Episode \d+ · \d+%).*$/, '$1');
     // The rest of the words has no room.
     if (row.mark === 'off' && deleted(season)) return 'Deleted';
     if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;

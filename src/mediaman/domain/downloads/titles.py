@@ -7,10 +7,12 @@ or a time of its own.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
 import time
+from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -42,6 +44,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
     TitleStatus,
     UnknownDownload,
+    UnknownTitle,
 )
 from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
 from mediaman.domain.engine.gate import engine_mode
@@ -58,6 +61,11 @@ from mediaman.shared.title_states import most_telling
 READY_FOR = timedelta(hours=24)
 #: How long a try for another copy that is over keeps its row.
 _TRIED_FOR = timedelta(hours=24)
+#: The downloads of a show are one go, whose progress is told, while no longer than this passes
+#: between one landing and the next.
+_ONE_GO = timedelta(hours=6)
+#: How far back what has landed of a go is read.
+_LANDED_FOR = timedelta(days=7)
 # How long a poster lookup waits on TMDB; the build waits less (catalog.hold_posters).
 _TMDB_TIMEOUT_S = 3.0
 
@@ -169,7 +177,8 @@ _ALWAYS = (
     "can",
 )
 _VIEWER_MAY = (
-    "told", "looking", "since", "day", "arriving", "at", "copy", "episodes", "making",
+    "told", "looking", "since", "day", "arriving", "at", "copy", "episodes", "making", "left",
+    "coming",
 )  # fmt: skip
 
 
@@ -239,6 +248,8 @@ class Item(TypedDict):
     part: NotRequired[str]
     #: On a show's row that asks about a copy, what waits for room: the question is not of it.
     room_for: NotRequired[str]
+    #: On the same, what is paused.
+    paused: NotRequired[str]
     room: NotRequired[dict[str, object]]
     kept: NotRequired[Kept]
     told: NotRequired[str]
@@ -257,6 +268,13 @@ class Item(TypedDict):
     at: NotRequired[str]
     who: NotRequired[list[str]]
     size: NotRequired[Size]
+    #: Of a show with several downloads: until all of them are in, None while a part of it stands
+    #: still or is looked for, and how many episodes come by themselves. ``percent`` is then of all
+    #: of it, and ``minutes`` of the first to land.
+    left: NotRequired[int | None]
+    coming: NotRequired[int]
+    #: How many downloads a leftover's row stands for, where more than one.
+    leftovers: NotRequired[int]
     seasons: NotRequired[list[dict[str, int]]]
     episodes: NotRequired[list[Episode]]
 
@@ -271,6 +289,9 @@ class Part:
     minutes: int | None = None
     size: Size | None = None
     added: float = 0.0
+    #: Of a show something of which has landed lately: since when it has been looked for, though a
+    #: download of it was taken only later; None where not known, or for another copy.
+    wanted: float | None = None
     stuck: Stuck | None = None
     why: str = ""
     told: str = ""
@@ -279,6 +300,8 @@ class Part:
     another: bool = False
     #: It is to take the place of a file that is there, which plays meanwhile.
     replaces: bool = False
+    #: Those of its episodes that are there already.
+    here: frozenset[EpisodeRef] = frozenset()
     room: dict[str, object] | None = None
     #: Short of room that no title goes for, whoever asks.
     costs_none: bool = False
@@ -314,6 +337,9 @@ class Row:
     for_viewers: Item | None = None
     #: The seasons that what an admin is asked about is of; none of a film.
     asks_in: frozenset[int] = frozenset()
+    #: Of a show, what has landed and what waits for a person that its progress counts.
+    landed: tuple[Event, ...] = ()
+    waits: tuple[QueueItem, ...] = ()
 
     @property
     def is_arrival(self) -> bool:
@@ -352,8 +378,13 @@ def _download_part(
     outage: str,
     *,
     server_down: bool,
+    there: Collection[EpisodeRef] = (),
 ) -> Part:
     waiting, needed = room.get(q.ref, (False, None))
+    # A file came by another way since it was asked for. What is being filed is there by itself.
+    filing = q.status is QueueStatus.IMPORTING
+    here = frozenset(e for e in q.episodes if q.replaces_existing or (e in there and not filing))
+    replaces = q.replaces_existing or (bool(here) and here.issuperset(q.episodes))
     state: State = "waiting_for_space" if waiting else _STATUS_STATES[q.status]
     stuck: Stuck | None = None
     why = ""
@@ -382,8 +413,9 @@ def _download_part(
         why=why,
         asks=q.asks,
         told=_HELD_UP if server_down and state == "downloading" else "",
-        another=q.replaces_existing and q.asked,
-        replaces=q.replaces_existing,
+        another=replaces and (q.asked or not q.replaces_existing),
+        replaces=replaces,
+        here=here,
         room=needed if waiting or stuck == "room" else None,
         download=q,
     )
@@ -419,6 +451,7 @@ def _search_part(
         next_look=q.next_search_at,
         search=q,
         replaces=replaces,
+        here=frozenset(q.episodes) if replaces else frozenset(),
     )
     if q.attention != NO_ROOM:
         return part
@@ -537,7 +570,7 @@ def _item(
     # A copy found for a file that is there is another copy of it, whoever wanted it.
     another = (
         by_itself
-        or any(p.another for p in parts)
+        or all(p.another for p in lead)
         or (state == "waiting_for_space" and all(p.replaces for p in lead))
     )
     told = next((p.told for p in lead if p.told), "")
@@ -560,7 +593,7 @@ def _item(
     _numbers(
         item,
         (e for p in parts for e in p.episodes),
-        replacing=(e for p in parts if p.replaces for e in p.episodes),
+        replacing=(e for p in parts for e in p.here),
     )
     item["can"] = can
     if first.size:
@@ -605,6 +638,68 @@ def _item(
     return item
 
 
+def _tell_all(
+    item: Item,
+    parts: Sequence[Part],
+    events: Sequence[Event],
+    waits: Sequence[QueueItem],
+    outage: str,
+) -> None:
+    """Tell the *item* of a show, or of a season of it, of all that comes of it: the one figure of
+    how far it is that every page gives. What of this go has landed (*events*) or *waits* for a
+    person counts as here, and what is still looked for, for however long, as not begun: it starts
+    at nothing once it is found. By the first to land alone it would start over at each one."""
+    downloads = [p for p in parts if p.download is not None]
+    sought = [p for p in parts if p.search is not None]
+    # One found long after the rest landed was looked for all the while: it is of the same go. What
+    # else is still looked for says so of itself alone, so only where nothing downloads.
+    start = min(
+        (
+            p.added if p.wanted is None or p.replaces else min(p.added, p.wanted)
+            for p in downloads or sought
+        ),
+        default=0.0,
+    )
+    far: dict[EpisodeRef, int] = {}
+    for event in sorted(events, key=lambda e: e.at, reverse=True):
+        if event.at.timestamp() < start - _ONE_GO.total_seconds():
+            break
+        start = min(start, event.at.timestamp())
+        far |= dict.fromkeys(event.episodes, 100)
+    for q in waits:
+        if _epoch(q.added_at) >= start - _ONE_GO.total_seconds():
+            far |= dict.fromkeys(q.episodes, 100)
+    if not far and (not downloads or len(downloads) + len(sought) == 1):
+        return
+    # One whose copy waits for a person is in, though another is looked for meanwhile.
+    unfound = {e: 0 for p in sought for e in p.episodes if e not in far}
+    far |= unfound
+    far |= {e: p.percent or 0 for p in downloads for e in p.episodes}
+    if not far:
+        return
+    # Not all of it, whatever is in, while any of it is looked for.
+    item["percent"] = min(sum(far.values()) // len(far), 99 if sought else 100)
+    if not downloads:
+        return
+    item["coming"] = len({e for p in downloads if not p.stuck for e in p.episodes})
+    item.pop("size", None)
+    going = [p.download for p in downloads if p.state in ("downloading", "queued") and p.download]
+    # One is put in its place while others wait for theirs: more of it is to come.
+    if item["state"] == "almost_ready" and any(p.state == "queued" for p in downloads):
+        item["state"] = "downloading"
+        item["minutes"] = None
+    speed = sum(q.bytes_per_second for q in going)
+    # What stands still, or is yet to be found, has no time; nor then has all of it.
+    timed = not unfound and all(
+        p.state in ("downloading", "queued", "almost_ready") for p in downloads
+    )
+    item["left"] = (
+        sum(max(q.remaining_bytes, 0) for q in going) // speed // 60
+        if timed and speed > 0 and not outage
+        else None
+    )
+
+
 def _row(
     media: TitleKey,
     title: str,
@@ -614,10 +709,17 @@ def _row(
     better: bool = False,
     outage: str = "",
     makes_room: bool = False,
+    waits: Sequence[QueueItem] | None = None,
+    landed: Sequence[Event] = (),
 ) -> Row:
+    """The row of a title of *parts*. *waits*, the copies of it a person has to say of, and what
+    has *landed* of it are given for the whole of a title: a season alone is told by what of it
+    lands first."""
     key = f"{media.kind}-{media.tmdb_id}" + (":better" if better else "")
     kind: Kind = "film" if media.kind == "movie" else "show"
     item = _item(key, kind, title, parts, better=better, outage=outage, makes_room=makes_room)
+    if kind == "show" and waits is not None:
+        _tell_all(item, parts, landed, waits, outage)
     return Row(
         item,
         media,
@@ -626,6 +728,8 @@ def _row(
         parts=tuple(parts),
         arrived=frozenset(e for event in events for e in event.episodes),
         arrived_at=max((event.at for event in events), default=None),
+        landed=tuple(landed),
+        waits=tuple(waits or ()),
     )
 
 
@@ -693,10 +797,15 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
     for q in [*waits, *(q for q in row.searches if q.kept is not None and q.kept.found)]:
         if q.kept is not None:
             asked.setdefault(q.kept.ref, []).append(q)
-    if not asked or ("stuck" in row.item and any(p.stuck not in (None, "room") for p in row.parts)):
+    # Nor does one that is paused take the question away: its Resume stands beside it.
+    besides = (None, "room", "paused")
+    if not asked or ("stuck" in row.item and any(p.stuck not in besides for p in row.parts)):
         return row
-    # The one just chosen would seem to be what the next question is about.
-    if any(q.status is QueueStatus.IMPORTING and not q.finishing for q in row.downloads):
+    # The one just chosen would seem to be what the next question about the same is of. What else
+    # of a show is put in its place meanwhile takes no question off an admin.
+    filing = [q for q in row.downloads if q.status is QueueStatus.IMPORTING and not q.finishing]
+    in_question = {e for each in asked.values() for q in each for e in q.episodes}
+    if filing and in_question <= {e for q in filing for e in q.episodes}:
         return row
     about = next(iter(asked.values()))
     first = about[0].kept
@@ -706,8 +815,15 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
     item.pop("part", None)  # that was of what waits for room
     if short := {e for p in row.parts if p.stuck == "room" for e in p.episodes}:  # none of a film
         item["room_for"] = _part_name(tuple(short))
+    if paused := {e for p in row.parts if p.stuck == "paused" for e in p.episodes}:
+        # Not by the season, more of which may go on.
+        item["paused"] = (
+            _part_name(tuple(paused)) if len(paused) == 1 else f"{len(paused)} episodes"
+        )
     if item["state"] not in _MOVES:
-        item["state"], item["percent"] = "needs_attention", None
+        item["state"] = "needs_attention"
+        if not row.parts or item["kind"] == "film":
+            item["percent"] = None
     item["can"] = [*item["can"], *(["use"] if first.videos else []), "remove"]  # type: ignore[list-item]
     item["kept"] = {
         "download": first.ref,
@@ -730,15 +846,20 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
     )
 
 
-def _kept_row(card: Mapping[str, object]) -> Row:
-    """The row of a failed download kept for a video nobody could place."""
-    (q,) = cast("tuple[QueueItem]", card["q"])
-    kind: Kind = "film" if q.key.kind == "movie" else "show"
-    title = str(card["title"])
-    item = _blank(f"kept:{q.ref}", kind, title, "back", "kept")
+def _kept_row(title: str, kept: Sequence[QueueItem]) -> Row:
+    """The row of the failed downloads of one title *kept* for videos nobody could place."""
+    last, more = kept[-1], len(kept) - 1
+    kind: Kind = "film" if last.key.kind == "movie" else "show"
+    key = f"kept:{last.ref}"
+    if more:
+        # It goes by which they all are, so that no press removes one that was not shown.
+        key += "+" + hashlib.sha256("\n".join(q.ref for q in kept).encode()).hexdigest()[:16]
+    item = _blank(key, kind, title, "back", "kept")
     item["can"] = ["remove"]
-    item["size"] = {"done": None, "total": q.size_bytes}
-    return Row(item, None, downloads=(q,))
+    item["size"] = {"done": None, "total": sum(q.size_bytes for q in kept)}
+    if more:
+        item["leftovers"] = len(kept)
+    return Row(item, None, downloads=tuple(kept))
 
 
 def _place(row: Row, item: Item) -> tuple[int, int, float, float, str]:
@@ -751,7 +872,8 @@ def _place(row: Row, item: Item) -> tuple[int, int, float, float, str]:
         when = -_epoch(row.arrived_at)
     elif group == "way":
         rank = _WAY.index(item["state"])
-        when = float("inf") if item["minutes"] is None else float(item["minutes"])
+        minutes = _all_in(item)
+        when = float("inf") if minutes is None else float(minutes)
     elif group == "needs":
         when = then
     elif group == "looking":
@@ -778,6 +900,10 @@ def gather(
     doubted: Collection[str] = (),
     replacing: Collection[str] = (),
     server_down: bool = False,
+    there: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
+    landed: Sequence[Event] | None = None,
+    betters: Collection[str] = (),
+    wanted: Mapping[str, float] | None = None,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, how the try stands and the seasons it was for) and of what
@@ -785,8 +911,11 @@ def gather(
     whether room is on its way, and what it needs, and *costs_none* which of the searches no title
     goes for though an admin asks. *doubted* are the downloads that no title goes for,
     *replacing* the searches short of room for what is there already. *server_down*: NZBGet gets
-    nothing from its news server."""
-    room = room or {}
+    nothing from its news server. *there* holds the episodes that are there of the shows that
+    download, and *landed* what came of them, longer ago too: without it, what *arrived*. *betters*
+    are the refs of those among these that were better copies nobody asked for. *wanted* says, by
+    ref, since when a download or search has been looked for."""
+    room, there, wanted = room or {}, there or {}, wanted or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     names: dict[TitleKey, str] = {}
@@ -806,13 +935,14 @@ def gather(
                     costs_none=q.ref in costs_none,
                     replaces=q.ref in replacing,
                 )
-                main[q.key].append(part)
+                main[q.key].append(replace(part, wanted=wanted.get(q.ref)))
             else:
                 # A better copy nobody asked for is no news of the title: it has its own row.
                 unasked = q.replaces_existing and not q.asked
-                (better if unasked else main)[q.key].append(
-                    _download_part(q, room, outage, server_down=server_down)
+                part = _download_part(
+                    q, room, outage, server_down=server_down, there=there.get(q.key, ())
                 )
+                (better if unasked else main)[q.key].append(replace(part, wanted=wanted.get(q.ref)))
             name(q.key, card)
     for card in response["upcoming"]:
         entry = cast("Any", card["entry"])
@@ -840,6 +970,11 @@ def gather(
     for event in arrived:
         came[event.key].append(event)
         names.setdefault(event.key, event.title)
+    # A better copy nobody asked for is a go of its own, as what else came is.
+    of_go: defaultdict[tuple[TitleKey, bool], list[Event]] = defaultdict(list)
+    for event in arrived if landed is None else landed:
+        if event.key in main or event.key in better:
+            of_go[event.key, event.ref in betters].append(event)
     rows = [
         _row(
             media,
@@ -853,12 +988,22 @@ def gather(
                 and not (p.costs_none or (p.download and p.download.ref in doubted))
                 for p in parts
             ),
+            waits=asked_about.get(media, ()),
+            landed=of_go.get((media, False), ()),
         )
         for media, parts in main.items()
     ]
     rows += [
         # No title goes for a better copy nobody asked for.
-        _row(media, names[media], parts, better=True, outage=outage)
+        _row(
+            media,
+            names[media],
+            parts,
+            better=True,
+            outage=outage,
+            waits=(),
+            landed=of_go.get((media, True), ()),
+        )
         for media, parts in better.items()
     ]
     rows += [
@@ -872,13 +1017,17 @@ def gather(
                 f"{media.kind}-{media.tmdb_id}", "film" if media.kind == "movie" else "show",
                 waits[0].title, "needs", "needs_attention",
             )  # fmt: skip
-            replaced = waits[0].episodes if waits[0].replaces_existing else ()
-            _numbers(item, waits[0].episodes, replacing=replaced)
+            first = waits[0]
+            here = first.episodes if first.replaces_existing else there.get(media, ())
+            _numbers(item, first.episodes, replacing=set(first.episodes).intersection(here))
             rows.append(Row(item, media))
     rows += [_tried_row(media, names[media], said) for media, said in over.items()]
-    rows += [
-        _kept_row(card) for card in kept if cast("tuple[QueueItem]", card["q"])[0].kept is None
-    ]
+    leftovers: defaultdict[tuple[TitleKey, str], list[QueueItem]] = defaultdict(list)
+    for one in kept:
+        (q,) = cast("tuple[QueueItem]", one["q"])
+        if q.kept is None:
+            leftovers[q.key, str(one["title"])].append(q)
+    rows += [_kept_row(title, each) for (_, title), each in leftovers.items()]
     return _ordered(rows)
 
 
@@ -1152,6 +1301,99 @@ def _costs_none(engine: Engine, short: Sequence[QueueItem]) -> set[str]:
     return {q.ref for q in short if q.key not in wished}
 
 
+def _there(
+    engine: Engine, response: DownloadsResponse, kept: Sequence[Mapping[str, object]]
+) -> dict[TitleKey, set[EpisodeRef]]:
+    """By show, the episodes that are there of those whose downloads were not to replace any: a
+    file may have come by another way since."""
+    hero = response["hero"]
+    shows = {
+        q.key
+        for card in [*([hero] if hero else []), *response["queue"], *kept]
+        for q in cast("tuple[QueueItem, ...]", card.get("q", ()))
+        if q.key.kind == "tv"
+        and not q.replaces_existing
+        and q.status not in (QueueStatus.SEARCHING, QueueStatus.IMPORTING)
+    }
+    found = {}
+    for show in shows:
+        try:
+            found[show] = {e.episode for e in engine.episodes(show) if e.has_file}
+        except (UnknownTitle, ValueError):
+            continue  # dropped since the queue was read
+    return found
+
+
+def _wanted(
+    conn: sqlite3.Connection, response: DownloadsResponse, landed: Sequence[Event]
+) -> dict[str, float]:
+    """By ref, since when what each download or search of a show is for has been looked for, where
+    something of the show has *landed*: since the first search of its season that can have been
+    for that very episode, one after it aired, last landed or was last deleted. None of what is
+    to take the place of a file."""
+    hero = response["hero"]
+    came = {event.key for event in landed if event.key.kind == "tv"}
+    queue = [
+        q
+        for card in [*([hero] if hero else []), *response["queue"]]
+        for q in cast("tuple[QueueItem, ...]", card.get("q", ()))
+        if q.key in came and not q.replaces_existing
+    ]
+    shows = {q.key for q in queue}
+    if not shows:
+        return {}
+    from mediaman.domain.engine.decide import planner
+
+    ids = [show.tmdb_id for show in shows]
+    marks = ",".join("?" * len(ids))
+    searched: defaultdict[tuple[int, int | None], list[str]] = defaultdict(list)
+    # rationale: only "?" placeholders are interpolated, in each of these; every value is bound
+    for tmdb_id, season, at in conn.execute(
+        "SELECT s.tmdb_id, j.season_number, j.created_at FROM engine_search_jobs j"  # nosec B608
+        " JOIN engine_series s ON s.id = j.title_id"
+        f" WHERE j.kind = 'tv' AND j.reason != 'cutoff' AND s.tmdb_id IN ({marks})"
+        " ORDER BY j.created_at",
+        ids,
+    ):
+        searched[tmdb_id, season].append(at)
+    # What a search has to come after to have been for an episode: it is out, and last landed.
+    after: dict[tuple[int, int, int | None], str] = {}
+    for tmdb_id, season, number, air, at in conn.execute(
+        "SELECT s.tmdb_id, e.season_number, e.episode_number, e.air_date_utc,"  # nosec B608
+        " MAX(CASE WHEN g.state = 'imported' THEN g.state_since END)"
+        " FROM engine_series s JOIN engine_episodes e ON e.series_id = s.id"
+        " LEFT JOIN engine_grab_items i ON i.episode_id = e.id"
+        " LEFT JOIN engine_grabs g ON g.id = i.grab_id"
+        f" WHERE s.tmdb_id IN ({marks}) GROUP BY e.id",
+        ids,
+    ):
+        out = planner.may_air_at(air)
+        after[tmdb_id, season, number] = max(out.isoformat() if out else "", at or "")
+    for tmdb_id, season, at in conn.execute(
+        "SELECT d.tmdb_id, d.season_number, MAX(a.created_at) FROM deleted_media d"  # nosec B608
+        " JOIN audit_log a ON a.id = d.audit_id"
+        f" WHERE d.media_type != 'movie' AND d.tmdb_id IN ({marks}) GROUP BY 1, 2",
+        ids,
+    ):
+        if season is not None and (deleted := parse_iso_utc(at)):
+            after[tmdb_id, season, None] = deleted.isoformat()
+
+    def since(show: TitleKey, e: EpisodeRef) -> str | None:
+        """When *e* was first looked for, as stored: such times sort as they are written."""
+        bound = max(after.get((show.tmdb_id, e.season, n), "") for n in (e.number, None))
+        firsts = []
+        for season in (e.season, None):  # a search for all of the show has none
+            times = searched[show.tmdb_id, season]
+            firsts += times[bisect_left(times, bound) :][:1]
+        return min(firsts, default=None)
+
+    found: dict[str, float] = {}
+    for q in queue:
+        if times := [at for e in q.episodes if (at := since(q.key, e))]:
+            found[q.ref] = _epoch(parse_iso_utc(min(times)))
+    return found
+
+
 def _still_there(engine: Engine, arrived: Sequence[Event]) -> list[Event]:
     """Those of *arrived* whose files the engine still has: what was deleted since is not there
     to watch."""
@@ -1168,6 +1410,16 @@ def _still_there(engine: Engine, arrived: Sequence[Event]) -> list[Event]:
         if episodes := tuple(e for e in event.episodes if e.season in held):
             there.append(replace(event, episodes=episodes))
     return there
+
+
+def _unasked(conn: sqlite3.Connection, since: datetime) -> set[str]:
+    """The refs of the better copies nobody asked for that landed *since*."""
+    rows = conn.execute(
+        "SELECT tracking_id FROM engine_grabs WHERE state = 'imported' AND origin = 'upgrade'"
+        " AND asked = 0 AND state_since >= ?",
+        (since.isoformat(),),
+    )
+    return {ref for (ref,) in rows}
 
 
 def _tried(
@@ -1200,7 +1452,8 @@ def _gathered(conn: sqlite3.Connection) -> Built:
 
     try:
         engine = current.engine()
-        arrived = engine.events(kinds={EventKind.IMPORTED}, since=now - READY_FOR)
+        landed = engine.events(kinds={EventKind.IMPORTED}, since=now - _LANDED_FOR)
+        arrived = [event for event in landed if event.at >= now - READY_FOR]
         short = _short(response)
         kept = kept_cards(engine)
         rows = gather(
@@ -1217,6 +1470,10 @@ def _gathered(conn: sqlite3.Connection) -> Built:
                 one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked
             },
             server_down=bool(news_server.problems(conn)),
+            there=_there(engine, response, kept),
+            landed=landed,
+            betters=_unasked(conn, now - _LANDED_FOR),
+            wanted=_wanted(conn, response, landed),
         )
     except EngineError:
         return Built(response, outage="engine")
@@ -1481,15 +1738,13 @@ def answer(
 
 
 def _fill(item: Item) -> int:
-    """How much of the title's poster is filled: of a show, its episodes there and what has
-    come of those on their way."""
-    if item["state"] == "ready":
-        return 100
-    percent = item["percent"] or 0
-    if not item["of"]:
-        return percent
-    moving = sum(e["state"] == "moving" for e in item.get("episodes", ()))
-    return round((item["ready"] + moving * percent / 100) * 100 / item["of"])
+    """How much of the title's poster is filled: as far as its row says it is."""
+    return 100 if item["state"] == "ready" else item["percent"] or 0
+
+
+def _all_in(item: Item) -> int | None:
+    """The minutes until all that downloads of the title is in; None when not known."""
+    return item.get("left", item["minutes"])
 
 
 def _listed_rows(
@@ -1557,13 +1812,21 @@ def glance(
     ]
     first = min(
         moving,
-        key=lambda i: (i["minutes"] is None, i["minutes"] or 0, -(i["percent"] or 0)),
+        key=lambda i: (_all_in(i) is None, _all_in(i) or 0, -(i["percent"] or 0)),
         default=way[0] if way else None,
     )
+    soon = min((i["minutes"] for i in moving if i["minutes"] is not None), default=None)
     return {
         "listed": _listed_rows(conn, found, listed, of, admin=admin),
         "chip": {
-            "next": first and {k: first[k] for k in ("state", "percent", "minutes")},
+            # How far, and when, of the title that is all in first, with when the next one of any
+            # title lands. The time until all of a show is in only where several come of it.
+            "next": first
+            and {
+                **{k: first[k] for k in ("state", "percent", "minutes")},
+                "soon": soon,
+                **({"left": first.get("left")} if "coming" in first else {}),
+            },
             # A better copy that needs a person keeps its place in the background.
             "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) if admin else 0,
             # The header's badge takes its colour from these, as the list's notes do.
@@ -1578,7 +1841,7 @@ def glance(
                 "told": i.get("told", ""),
                 "state": i["state"],
                 "percent": i["percent"],
-                "minutes": i["minutes"],
+                "minutes": _all_in(i),
                 "fill": _fill(i),
                 "ready": i["ready"],
                 "of": i["of"],
@@ -1646,6 +1909,22 @@ def _of_season(row: Row, season: int) -> list[Part]:
     ]
 
 
+def _tell_season(item: Item, row: Row, number: int, outage: str) -> None:
+    """Tell *item*, season *number* of *row*, of all that comes of that season, as the row is
+    told of all of the show: a copy to replace one counts here as there."""
+
+    def of(episodes: Iterable[EpisodeRef]) -> tuple[EpisodeRef, ...]:
+        return tuple(e for e in episodes if e.season == number)
+
+    _tell_all(
+        item,
+        _of_season(row, number),
+        [replace(e, episodes=of(e.episodes)) for e in row.landed if of(e.episodes)],
+        [replace(q, episodes=of(q.episodes)) for q in row.waits if of(q.episodes)],
+        outage,
+    )
+
+
 def _season_asked(row: Row, number: int, item: Item, *, admin: bool) -> Item:
     """*item*, how season *number* of *row* stands, with what an admin is asked of a copy of it."""
     kept = row.item.get("kept")
@@ -1672,6 +1951,7 @@ def season(
     arrived = frozenset(e for e in row.arrived if e.season == number)
     if parts:
         cut = _row(row.media, row.item["title"], parts, outage=found.outage)
+        _tell_season(cut.item, row, number, found.outage)
         cut = replace(cut, arrived=arrived, arrived_at=row.arrived_at)
     elif arrived:
         event = Event(
@@ -1693,19 +1973,27 @@ def parts(
     found: Built, key: str, out: Mapping[int, int] | None = None, *, admin: bool = False
 ) -> dict[int, dict[str, object]]:
     """By season number, how each season of the row *key* stands: its state, percent, minutes,
+    left, several (how many episodes come, where percent and left are of all of the season),
     looking, told, day, stuck, why, room, last_look and next_look, and ``coming``, each episode
     that downloads with its percent: none of a download with every episode of its season that
     is out, by *out* (season to how many). An *admin* is told too what they are asked of a copy
     (kept) and of which title. A copy to take the place of one that is there brings
-    nothing of a season, and is left out."""
+    nothing of a season, and is left out, also of the season alone that is all there."""
     row = _row_of(found, key)
     if row is None or row.media is None:
         return {}
     out = out or {}
     said: dict[int, dict[str, object]] = {}
     for number in sorted({e.season for p in row.parts if not p.another for e in p.episodes}):
-        mine = [p for p in _of_season(row, number) if not p.another]
+        mine = [
+            p
+            for p in _of_season(row, number)
+            if not (p.another or (p.download is not None and p.here.issuperset(p.episodes)))
+        ]
+        if not mine:
+            continue
         item = _item(key, "show", row.item["title"], mine, outage=found.outage)
+        _tell_season(item, row, number, found.outage)
         item = _season_asked(row, number, item, admin=admin)
         whole = out.get(number, 0)
         said[number] = (
@@ -1715,6 +2003,7 @@ def parts(
                     "state",
                     "percent",
                     "minutes",
+                    "left",
                     "looking",
                     "told",
                     "day",
@@ -1729,12 +2018,14 @@ def parts(
                 )
             }
             | ({"asks": item["asks"]} if "asks" in item else {})
+            | {"several": item.get("coming")}
             | {
                 "coming": [
                     {"n": e.number, "percent": p.percent}
                     for p in mine
                     if p.download is not None and not (whole and len(p.episodes) >= max(whole, 2))
                     for e in p.episodes
+                    if e not in p.here
                 ]
             }
         )

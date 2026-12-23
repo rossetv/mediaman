@@ -8,6 +8,7 @@ import sys
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -1257,6 +1258,30 @@ class TestSeasonDescriptions:
 
         assert (season["summary"], season["year"]) == ("", None)
         assert len(season["episodes"]) == 2
+
+    def test_the_first_open_already_tells_of_the_seasons_only_tmdb_knows(
+        self, viewer, held, arr, plex
+    ):
+        held.detail[77]["seasons"].append({"season_number": 3, "air_date": "2021-01-01"})
+
+        first = viewer.get("/api/watch/title/show-500").json()
+
+        assert [s["number"] for s in first["now"]["seasons"]] == [1, 2, 3]
+
+    def test_what_was_just_read_is_kept_no_longer_for_being_asked_for(
+        self, viewer, held, arr, plex, monkeypatch
+    ):
+        clock = SimpleNamespace(monotonic=lambda: clock.now, time=time.time, now=100.0)
+        monkeypatch.setattr(catalog_api, "time", clock)
+        monkeypatch.setattr(catalog_api, "_tmdb_season", MagicMock(side_effect=disk_cache.Refused))
+        read, reads = plex.get_show, []
+        monkeypatch.setattr(plex, "get_show", lambda *a, **k: (reads.append(a), read(*a, **k))[1])
+        for at in (100.0, 104.0, 106.0):
+            clock.now = at
+            path = "" if at == 100.0 else "/season/1"
+            assert viewer.get(f"/api/watch/title/show-500{path}").status_code == 200
+
+        assert len(reads) == 2
 
     def test_a_season_not_read_is_counted_as_plex_counts_it(self, viewer, held, arr, plex):
         show = plex.shows["500"]

@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, wait
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from typing import Annotated, Any, Concatenate, ParamSpec, TypeVar, cast
 from urllib.parse import parse_qsl, quote, urlencode
 
@@ -1633,6 +1634,18 @@ def _taste_invite(
     return None if user_id is None else taste_routes.taste_invite(conn, user_id, secret_key)
 
 
+def beside[T](read: Callable[[], T]) -> Callable[[], T]:
+    """Begin *read*, one read of Plex, on a thread of its own. What comes back gives its answer,
+    and reads it there and then where every thread was taken."""
+    begun = _EPISODE_READS.submit(read)
+    return cache(lambda: read() if begun.cancel() else begun.result())
+
+
+def _last_played(progress: Mapping[str, WatchProgress]) -> WatchProgress | None:
+    played = (p for p in progress.values() if p.played)
+    return max(played, key=lambda p: p.updated_at, default=None)
+
+
 def _primary_episode(
     plex: PlexWatch,
     show: PlexShow,
@@ -1640,15 +1653,17 @@ def _primary_episode(
     episodes_of: Callable[[str], list[PlexEpisode]],
     origin: str,
     counted: lib.ShowSeen | None = None,
+    *,
+    item_of: Callable[[str], PlexItem] | None = None,
 ) -> tuple[dict[str, str] | None, int | None]:
     """The show page's main button, and the season of the episode it plays; no button when no
     episode can be played. *counted* saves reading the seasons it says are seen when looking
-    back from the start."""
-    last = max((p for p in progress.values() if p.played), key=lambda p: p.updated_at, default=None)
+    back from the start. *item_of* gives the episode last played, else *plex* is asked."""
+    last = _last_played(progress)
     found: tuple[PlexSeason, PlexEpisode] | None = None
     if last is not None:
         try:
-            item = plex.get_item(last.rating_key)
+            item = (item_of or plex.get_item)(last.rating_key)
             if resumable(last) or not last.seen:
                 label = episode_label(item.parent_index, item.index)
                 if resumable(last):

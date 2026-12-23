@@ -307,7 +307,7 @@ def test_a_viewer_is_told_why_a_deleted_show_has_nothing_and_a_tile_keeps_its_nu
     out = _run("viewerDeleted")
     assert out["button"] == "Back"
     assert out["line"] == "An admin deleted this show, and only an admin can bring it back."
-    assert out["tile"] == "Next · 41%"
+    assert out["tile"] == "41% · 12 min left"
     assert out["errors"] == []
 
 

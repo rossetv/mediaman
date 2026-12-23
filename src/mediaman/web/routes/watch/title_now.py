@@ -54,12 +54,13 @@ router = APIRouter()
 # A page reads it every 5 s while something of the title moves: 12 a minute a tab.
 _NOW_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 _FIND_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, key="actor")
-_MOST_COMING = 10
 _MOST_FOUND = 7
 _LOST = "Its file can’t be found, so it can’t be played just now."
 
 # What a viewer is told of a season on its way; an admin is told the rest of it too.
-_VIEWER_PART = ("state", "percent", "minutes", "looking", "told", "day", "stuck", "making")
+_VIEWER_PART = (
+    "state", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck", "making",
+)  # fmt: skip
 _ADMIN_PART = ("why", "room", "last_look", "next_look")
 _SEARCHED = ("searching", "stuck", "given_up")
 # A season's status where something brings it and none of it is there.
@@ -538,7 +539,7 @@ def _seasons(
                 "airs": airs,
                 "evicted": {"said": say(gone)} if gone else None,
                 "part": _part(part, admin=admin) if part else None,
-                "coming": coming[:_MOST_COMING],
+                "coming": coming,
             }
         )
     return seasons
@@ -643,7 +644,9 @@ def missing(
     downloads = [p for row in rows for p in row.parts if p.download is not None]
     moving = {e.number for p in downloads for e in p.episodes if e.season == number}
     # One that is replacing a file brings nothing that was not here.
-    new = {e.number for p in downloads if not p.replaces for e in p.episodes if e.season == number}
+    new = {
+        e.number for p in downloads for e in p.episodes if e.season == number and e not in p.here
+    }
     new |= {e.number for row in rows for e in row.arrived if e.season == number}
     held = {e.episode.number for e in listed if e.has_file}
     unplayed = _unplayed(conn, title, number, held - new - set(there))

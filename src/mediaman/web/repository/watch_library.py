@@ -13,7 +13,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Collection, Iterable, Sequence, Set
+from collections.abc import Collection, Sequence, Set
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal, cast
@@ -290,24 +290,6 @@ def season_items(conn: sqlite3.Connection, shows: Collection[str]) -> dict[str, 
         (json.dumps(list(shows)),),
     ):
         found.setdefault(show, {})[season] = item
-    return found
-
-
-def removed_seasons(conn: sqlite3.Connection, shows: Iterable[LibraryShow]) -> dict[str, set[int]]:
-    """By show key, the numbers of the seasons of *shows* that were ever deleted."""
-    shows = list(shows)
-    tmdb_ids = {s.tmdb_id: s.key for s in shows if s.tmdb_id}
-    tvdb_ids = {s.tvdb_id: s.key for s in shows if s.tvdb_id}
-    found: dict[str, set[int]] = {}
-    for tmdb_id, tvdb_id, season in conn.execute(
-        "SELECT tmdb_id, tvdb_id, season_number FROM deleted_media WHERE season_number IS NOT NULL"
-        " AND (tmdb_id IN (SELECT value FROM json_each(?))"
-        " OR tvdb_id IN (SELECT value FROM json_each(?)))",
-        (json.dumps(list(tmdb_ids)), json.dumps(list(tvdb_ids))),
-    ):
-        for key in (tmdb_ids.get(tmdb_id), tvdb_ids.get(tvdb_id)):
-            if key is not None:
-                found.setdefault(key, set()).add(season)
     return found
 
 

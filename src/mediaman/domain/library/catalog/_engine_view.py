@@ -409,6 +409,7 @@ class EngineView(DownloadView):
         try:
             title = self.engine.title_for("tv", tvdb_id=tvdb_id)
         except (EngineError, sqlite3.Error):
+            self._unread.add("tv")
             return None
         return title.key.tmdb_id if title is not None else None
 

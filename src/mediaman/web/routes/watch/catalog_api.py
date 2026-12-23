@@ -24,6 +24,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -39,6 +40,7 @@ from mediaman.domain.ai.picks.user_picks import fetch_pick
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads.notifications import has_unsent_notification
+from mediaman.domain.downloads.titles import built_generation
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.item_enrichment import tidy_summary
@@ -46,6 +48,7 @@ from mediaman.domain.library.metadata.omdb import get_omdb_key, is_key_refused, 
 from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
     PlexError,
+    PlexItem,
     PlexItemNotFound,
     PlexSeason,
     PlexShow,
@@ -94,8 +97,10 @@ from mediaman.web.routes.watch.card_marks import (
 )
 from mediaman.web.routes.watch.pages import (
     _episode_row,
+    _last_played,
     _primary_episode,
     _season_watched,
+    beside,
     can_download,
     held_show_tmdb_id,
     open_plex,
@@ -157,6 +162,27 @@ _outage_until = 0.0
 # A show's Plex reads run on these threads while the request asks TMDB; one read per open, so a
 # few threads cover the opens at once.
 _SHOW_READS = IdlePool(4, "watch-show")
+# What a title's open has just read of Plex, for what its page asks next: by the title's key, when,
+# which build of the downloads was current (every press here ends that), and the season it opened
+# on with its episodes.
+_JUST_READ_S = 5.0
+_just_read: dict[str, tuple[float, int, PlexSeason | None, list[PlexEpisode]]] = {}
+
+
+def _note_read(
+    key: str, generation: int, season: PlexSeason | None, episodes: list[PlexEpisode]
+) -> None:
+    now = time.monotonic()
+    for old in [k for k, held in list(_just_read.items()) if now - held[0] >= _JUST_READ_S]:
+        _just_read.pop(old, None)
+    _just_read[key] = (now, generation, season, episodes)
+
+
+def _read_lately(key: str) -> tuple[PlexSeason | None, list[PlexEpisode]] | None:
+    held = _just_read.get(key)
+    if held is None or held[1] != built_generation() or time.monotonic() - held[0] >= _JUST_READ_S:
+        return None
+    return held[2], held[3]
 
 
 class _OutsideLibraries(Exception):
@@ -703,6 +729,7 @@ def _movie_title(
     )
     out.update(lib.mark_fields(ref, {ref} if seen else set()))
     out["tmdb_ref"] = tmdb_ref(title_key("movie", movie.tmdb_id))
+    generation = built_generation()
     try:
         item = open_plex(request, conn).get_item(movie.key)
     except PlexError as exc:
@@ -711,6 +738,7 @@ def _movie_title(
     if item is not None and (item.type != "movie" or not is_in_libraries(item, libraries)):
         raise _OutsideLibraries(movie.key)
     if item is not None:
+        _note_read(movie.key, generation, None, [])
         out.update(
             title=item.title or movie.title,
             year=item.year,
@@ -892,28 +920,53 @@ def _read_show(
     dict[str, list[PlexEpisode]],
 ]:
     """What a show's title reads of Plex: the show, its main button, the season it opens on
-    with that season's episodes, and every season's episodes read on the way, by season key."""
-    show = plex.get_show(show_key)
+    with that season's episodes, and every season's episodes read on the way, by season key.
+
+    The show itself is read first, so a Plex that gives no answer is asked once. Then what does
+    not wait for another read is read beside it: the episode last played beside the seasons, and
+    the last season beside the one it opens on."""
+    generation = built_generation()
+    items: dict[str, Callable[[], PlexItem]] = {}
+    # A place that was set aside may prove to be the last played: known only by its season.
+    last = None if kept else _last_played(progress)
+
+    def answered() -> None:
+        if last is not None:
+            items[last.rating_key] = beside(lambda: plex.get_item(last.rating_key))
+
+    def item_of(key: str) -> PlexItem:
+        return items[key]() if key in items else plex.get_item(key)
+
+    show = plex.get_show(show_key, answered=answered, last=False)
     if not is_in_libraries(show, libraries):
         raise _OutsideLibraries(show_key)
+    whole = beside(partial(plex.with_last_season, show))
+    last_key = show.seasons[-1].rating_key if show.seasons else None
     episodes_cache: dict[str, list[PlexEpisode]] = {}
-    if show.seasons and show.last_episodes is not None:
-        episodes_cache[show.seasons[-1].rating_key] = show.last_episodes
 
     def episodes_of(season_key: str) -> list[PlexEpisode]:
         if season_key not in episodes_cache:
-            episodes_cache[season_key] = plex.get_season_episodes(season_key)
+            read = whole().last_episodes if season_key == last_key else None
+            episodes_cache[season_key] = (
+                plex.get_season_episodes(season_key) if read is None else read
+            )
         return episodes_cache[season_key]
 
     # Their seasons are read first, so the place they left is found among the episodes' keys.
     for s in show.seasons:
         if any(n == s.index for n, _ in kept):
             _with_kept(progress, kept, episodes_of(s.rating_key), s.index, show_key)
-    primary, primary_season = _primary_episode(plex, show, progress, episodes_of, origin, counted)
+    primary, primary_season = _primary_episode(
+        plex, show, progress, episodes_of, origin, counted, item_of=item_of
+    )
     selected = next((s for s in show.every_season if s.index == primary_season), None)
     if selected is None and show.seasons:
         selected = show.seasons[0]
     episodes = episodes_of(selected.rating_key) if selected else []
+    show = whole()
+    if last_key is not None and show.last_episodes is not None:
+        episodes_cache[last_key] = show.last_episodes
+    _note_read(show_key, generation, selected, episodes)
     return show, primary, selected, episodes, episodes_cache
 
 
@@ -953,12 +1006,17 @@ def _show_title(
         )
     except PlexError as exc:
         out["plex_error"] = _plex_error(exc)
-    # TMDB is asked while Plex is read.
+    # What waits for nothing of Plex goes on while it is read: TMDB, and then how the title stands,
+    # which tells of the seasons TMDB has just named.
     tmdb_id = _show_tmdb_id(conn, client, listed) if client is not None else None
     fields: dict[str, Any] | None = None
     if client is not None and tmdb_id is not None:
         with contextlib.suppress(catalog.TmdbUnavailable):
             fields = catalog.details(client, "tv", tmdb_id)
+    # Imported here: that module imports this one.
+    from mediaman.web.routes.watch import title_now
+
+    out["now"] = title_now.build(conn, request.app.state.config.secret_key, username, ref)
     if reading is not None:
         try:
             show, primary, selected, episodes, episodes_cache = reading.result()
@@ -1213,10 +1271,11 @@ def api_watch_title(
         from mediaman.web.routes.watch import title_now
 
         assert title is not None
-        # At the ref the page reads it again by.
-        at = title.get("library_ref") or title.get("tmdb_ref") or ref
-        secret = request.app.state.config.secret_key
-        title["now"] = title_now.build(conn, secret, username, at) or title_now.NOTHING
+        if not title.get("now"):
+            # At the ref the page reads it again by.
+            at = title.get("library_ref") or title.get("tmdb_ref") or ref
+            secret = request.app.state.config.secret_key
+            title["now"] = title_now.build(conn, secret, username, at) or title_now.NOTHING
         title["season_count"] = seasons_shown(title, title["now"])
         return respond_ok(title)
 
@@ -1468,13 +1527,15 @@ def _is_outside(
     request: Request, conn: sqlite3.Connection, listed: lib.LibraryMovie | lib.LibraryShow
 ) -> bool:
     """Whether Plex, when it answers, places a listed title outside the scanned libraries."""
+    if _read_lately(listed.key) is not None:
+        return False  # its title has just been opened
     libraries = lib.scanned_library_ids(conn)
     try:
         plex = open_plex(request, conn)
         if isinstance(listed, lib.LibraryMovie):
             item = plex.get_item(listed.key)
             return item.type != "movie" or not is_in_libraries(item, libraries)
-        return not is_in_libraries(plex.get_show(listed.key), libraries)
+        return not is_in_libraries(plex.get_show(listed.key, last=False), libraries)
     except PlexError:
         return False
 
@@ -1582,14 +1643,12 @@ def season_in_plex(
 ) -> tuple[PlexSeason | None, list[PlexEpisode]]:
     """The season of the show *key* as Plex lists it now, None where it has none, and its
     episodes. Raises PlexError, PlexItemNotFound for a show not in *libraries*."""
-    show = plex.get_show(key)
+    show = plex.get_show(key, last=False)
     if not is_in_libraries(show, libraries):
         raise PlexItemNotFound(key)
     season = next((s for s in show.every_season if s.index == number), None)
     if season is None:
         return None, []
-    if show.last_episodes is not None and season is show.seasons[-1]:
-        return season, show.last_episodes
     return season, plex.get_season_episodes(season.rating_key)
 
 
@@ -1623,8 +1682,13 @@ def api_watch_title_season(
     listed = lib.find_show(conn, libraries, key)
     if listed is None:
         return not_found()
+    generation, lately = built_generation(), _read_lately(key)
     try:
-        season, episodes = season_in_plex(open_plex(request, conn), libraries, key, number)
+        if lately is not None and lately[0] is not None and lately[0].index == number:
+            season, episodes = lately
+        else:
+            lately = None
+            season, episodes = season_in_plex(open_plex(request, conn), libraries, key, number)
     except PlexItemNotFound:
         return not_found()
     except PlexError as exc:
@@ -1646,6 +1710,8 @@ def api_watch_title_season(
                 found = _tmdb_season(client, tmdb_id, number, episodes, wait=words)
             except disk_cache.Refused:
                 pending = not words
+    if pending and lately is None:
+        _note_read(key, generation, season, episodes)  # asked for again, for the words
     # What was seen or marked during the wait counts.
     progress = seen_titles.with_covered(
         conn, username, libraries, key, show_progress(conn, username, key)

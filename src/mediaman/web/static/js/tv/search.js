@@ -36,8 +36,9 @@
   var AFTER_MS = 1000;     // and after a film, once it has saved where it got to
   var NEWS_MS = 6000;
   var NEWS = 'is-news', HINT = 'is-hint';  // the lines at the foot that no film is spoken over with
-  var TOLD = 'mm-tv-told-';  // in storage, with the viewer's id: the arrivals they were told of
-  var TOLD_MOST = 200;
+  var SAID = 'mm-tv-said-';  // in storage, with the viewer's id: the arrivals' names they were told of
+  var SAID_MOST = 4000;
+  var TOLD = 'mm-tv-told-';  // what an older page kept there: each arrival's one name, its `arrival`
   // Stage pixels, as tv-search.css draws them.
   var HEAD = 66, ROW = 162, NOTE = 78, NOTE_UNDER = 32, QUIET = 90, GAP = 18, VIEW = 972;
   var NEAR = 1500;         // rows further than this from what shows are not drawn
@@ -140,14 +141,14 @@
   }
 
   /* "Season 4 is", "Specials are": of what is new of a show. */
-  function seasonIs(card) { return card.new_season ? 'Season ' + card.new_season + ' is' : 'Specials are'; }
+  function seasonIs(number) { return number ? 'Season ' + number + ' is' : 'Specials are'; }
 
   /* What stands under its name. */
   function facts(card, right, from) {
     var it = coming(card, from), out = [KIND[card.kind] || 'Film'];
     if (card.year) out.push(String(card.year));
     if (card.group === 'ready') {
-      if (known(card.new_season)) out.push(seasonIs(card) + ' new');
+      if (known(card.new_season)) out.push(seasonIs(card.new_season) + ' new');
       if (card.ready_note) out.push(card.ready_note);
       return out;
     }
@@ -597,6 +598,8 @@
   function readAsked(s) {
     var mine = turn;
     clearTimeout(s.tick);
+    // As someone is chosen the server still answers for whoever watched before; `watch` reads it.
+    if (switching) return;
     TV.api.get('app/asked', function (status, got) {
       if (now !== s || mine !== turn) return;
       if (status === 200 && Array.isArray(got.way)) takeAsked(got);
@@ -607,8 +610,24 @@
       if (!s.q) TV.screen.ready(s.el);
     });
   }
+  /* Of an answer that lacks shows that are ready, those it lacks stay as they stood. */
+  function keptReady(was, got) {
+    var there = {}, had = {};
+    var groups = ['ready', 'way', 'later', 'gone'];
+    for (var g = 0; g < groups.length; g++) {
+      var list = got[groups[g]] || [];
+      for (var i = 0; i < list.length; i++) if (list[i] && list[i].ref) there[idOf(list[i])] = g ? null : list[i];
+    }
+    var kept = was.map(function (card) {
+      var id = idOf(card);
+      had[id] = true;
+      return id in there ? there[id] : card.kind === 'show' ? card : null;
+    }).filter(Boolean);
+    return (got.ready || []).filter(function (card) { return card && card.ref && !had[idOf(card)]; }).concat(kept);
+  }
   function takeAsked(got) {
     var groups = ['ready', 'way', 'later', 'gone'], by = {}, old = got.complete === false && asked;
+    if (asked && got.ready_complete === false) got.ready = keptReady(asked.ready, got);
     for (var g = 0; g < groups.length; g++) {
       var list = (got[groups[g]] || []).filter(function (card) { return card && card.ref; });
       // With downloads out of reach it cannot name them: those it named last stand.
@@ -622,7 +641,7 @@
     got.by = by;
     asked = got;
     missed = 0;
-    count(got.ready.length);
+    count(got.ready.length, got.ready_complete);
   }
   function askedSoon(s) {
     clearTimeout(s.tick);
@@ -780,7 +799,7 @@
 
   /* ── what has come: the count on the tab, and a line at the foot ── */
 
-  var checking = null, told = {}, badge = null;
+  var checking = null, said = {}, badge = null, onTab = 0;
 
   /* Someone else watches, or the first one does. */
   function watching(who) {
@@ -809,9 +828,12 @@
     watching(who);
   }
 
-  /* *n* titles are ready to watch. Where that is not known, the count goes but its room stays. */
-  function count(n) {
+  /* *n* titles are ready to watch. Where that is not known, the count goes but its room stays.
+     With *whole* false some were left out of *n*, which then lowers nothing. */
+  function count(n, whole) {
     var tab = document.getElementById('tva-search');
+    if (whole === false && n < onTab) return;
+    onTab = known(n) ? n : 0;
     if (!tab || !(n > 0) && !badge) return;
     if (n > 0) tab.setAttribute('aria-label', 'Find, ' + n + ' ready to watch');
     else tab.removeAttribute('aria-label');
@@ -839,8 +861,8 @@
     if (viewer === null || switching || !idle() || !top || top === 'who' || top === 'wait') return;
     TV.api.get('app/arrived', function (status, got) {
       if (status !== 200 || mine !== turn || !Array.isArray(got.ready)) return;
-      count(got.ready.length);
-      var news = unsaid(got.ready);
+      count(got.ready.length, got.ready_complete);
+      var news = newsOf(got.ready);
       if (!news.length) return;
       // The list on the screen takes it in first, and may show it.
       if (now && !now.q && TV.screen.top() === 'search') {
@@ -853,30 +875,56 @@
     });
   }
 
-  function toldOf() {
-    var key = TOLD + viewer;
-    if (!told[key]) {
-      try { told[key] = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { told[key] = null; }
-      if (!Array.isArray(told[key])) told[key] = [];
-    }
-    return told[key];
+  function stored(key) {
+    try {
+      var kept = JSON.parse(localStorage.getItem(key) || '[]');
+      return Array.isArray(kept) ? kept : [];
+    } catch (e) { return []; }
   }
-  function arrivalOf(card) { return String(card.arrival); }
-  function unsaid(ready) {
-    var old = toldOf();
-    return ready.filter(function (card) { return card && old.indexOf(arrivalOf(card)) < 0; });
+  function saidOf() {
+    var key = SAID + viewer;
+    if (!said[key]) said[key] = stored(key);
+    return said[key];
+  }
+  function note(names) {
+    var key = SAID + viewer;
+    said[key] = names.concat(saidOf().filter(function (name) { return names.indexOf(name) < 0; })).slice(0, SAID_MOST);
+    try { localStorage.setItem(key, JSON.stringify(said[key])); } catch (e) { /* Told again the next time the app opens. */ }
+  }
+  /* What a card is said once each by: the names the server gives it, as `ready_cards` says. */
+  function namesOf(card) { return Object.keys(card.arrivals || {}); }
+  function unsaid(card) {
+    var old = saidOf();
+    return namesOf(card).filter(function (name) { return old.indexOf(name) < 0; });
+  }
+  /* The cards with something to say. One an older page told of is noted whole, and not said again. */
+  function newsOf(ready) {
+    var before = stored(TOLD + viewer), quiet = [];
+    var news = ready.filter(function (card) {
+      if (!card) return false;
+      var fresh = unsaid(card);
+      if (fresh.length < namesOf(card).length || before.indexOf(String(card.arrival)) < 0) return fresh.length > 0;
+      quiet = quiet.concat(fresh);
+      return false;
+    });
+    if (quiet.length) note(quiet);
+    return news;
+  }
+  /* The season to name of what is not yet said of *card*: `new_season` where that is part of it. */
+  function seasonSaid(card) {
+    var seasons = unsaid(card).map(function (name) { return card.arrivals[name]; }).filter(known);
+    return seasons.indexOf(card.new_season) >= 0 ? card.new_season : seasons[0];
   }
 
   /* Each is told of once, on this TV and to this person: never over a film, nor where the screen
      shows it already. */
   function tellNews(news) {
     if (!idle()) return;
-    var key = TOLD + viewer;
-    told[key] = news.map(arrivalOf).concat(toldOf()).slice(0, TOLD_MOST);
-    try { localStorage.setItem(key, JSON.stringify(told[key])); } catch (e) { /* Told again the next time the app opens. */ }
-    news = news.filter(function (card) { return !shows(card); });
-    if (!news.length) return;
-    var first = news[0], line = element('span'), name = String(first.title || '');
+    var found = news.map(function (card) { return { card: card, season: seasonSaid(card) }; });
+    note([].concat.apply([], news.map(namesOf)));
+    found = found.filter(function (one) { return !shows(one.card); });
+    if (!found.length) return;
+    var first = found[0].card, season = found[0].season, line = element('span'), name = String(first.title || '');
     if (first.poster) {
       var img = line.appendChild(element('img'));
       img.setAttribute('alt', '');
@@ -885,8 +933,8 @@
     }
     icon(line, 'i-check');
     line.appendChild(element('b', '', name.length > 44 ? name.slice(0, 42) + '…' : name));
-    line.appendChild(document.createTextNode(news.length > 1 ? ' and ' + (news.length - 1) + ' more are ready'
-      : known(first.new_season) ? ': ' + seasonIs(first) + ' ready' : ' is ready'));
+    line.appendChild(document.createTextNode(found.length > 1 ? ' and ' + (found.length - 1) + ' more are ready'
+      : known(season) ? ': ' + seasonIs(season) + ' ready' : ' is ready'));
     TV.toast(line, false, NEWS, NEWS_MS);
   }
 
@@ -897,7 +945,7 @@
     return Boolean(e) && e.y >= now.up && e.y + ROW <= now.up + VIEW;
   }
 
-  TV.asked = { count: function (n) { if (!switching) count(n); }, change: change, watch: watch };
+  TV.asked = { count: function (n, whole) { if (!switching) count(n, whole); }, change: change, watch: watch };
 
   /* ── the screen ── */
 

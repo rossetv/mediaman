@@ -201,6 +201,21 @@ def test_stopping_a_show_of_several_seasons_asks_which_and_names_them() -> None:
     assert "Stop looking" not in out["meanwhile"]["inside"]
 
 
+def test_what_is_paused_can_be_resumed_beside_the_question_about_a_held_copy() -> None:
+    out = _run("pausedAndHeld")
+    assert {"use", "remove", "resume", "stop"} <= set(out["acts"])
+    assert out["posted"] == ["/api/downloads/tv-602/resume"]
+    # The row folds with the pressed button in it: the keyboard goes to the row's own.
+    assert (out["open"], out["focus"], out["inRow"]) == (False, "fold", True)
+
+
+def test_removing_the_leftovers_of_a_title_says_how_many_go() -> None:
+    out = _run("leftovers")
+    assert out["head"] == "In the background · 7 leftovers"
+    assert out["press"] == "Remove all 7"
+    assert "7 downloads" in out["asked"]["title"] and "7 videos" in out["asked"]["body"]
+
+
 def test_removing_a_leftover_asks_first() -> None:
     out = _run("remove")
     assert (

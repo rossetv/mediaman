@@ -476,6 +476,33 @@ const scenarios = {
     };
   },
 
+  // A held copy is asked about while another part of the show is paused.
+  async pausedAndHeld() {
+    const kept = { download: 'ref-1', file: 'a.mkv', videos: 1, bytes: 1, why: 'x', replaces: [], more: 0, found: false, evicts: false, pick: '' };
+    const p = page({ answer: changed(answers.admin, 'tv-602', { stuck: 'doubt', why: '', kept, can: ['resume', 'stop', 'use', 'remove'] }) });
+    await p.open();
+    await p.act('tv-602', 'fold');
+    const acts = p.row('tv-602').querySelectorAll('button[data-act]').map((b) => b.getAttribute('data-act'));
+    const resume = p.row('tv-602').querySelector('[data-act="resume"]');
+    resume.focus();
+    await p.act('tv-602', 'resume');
+    const at = p.doc.activeElement;
+    return { acts, posted: p.sent.posted.map((x) => x[0]), open: p.row('tv-602').classList.contains('is-open'),
+      focus: at.getAttribute('data-act'), inRow: p.row('tv-602').contains(at) };
+  },
+
+  // Seven leftovers of one title in one row.
+  async leftovers() {
+    const p = page({ answer: changed(answers.admin, 'kept:ab12', { size: { done: null, total: 0 }, leftovers: 7 }) });
+    await p.open();
+    const head = p.q('[data-g="back"]').textContent;
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('kept:ab12', 'fold');
+    const press = p.row('kept:ab12').querySelector('[data-act="remove"]').textContent;
+    await p.act('kept:ab12', 'remove');
+    return { head, press, asked: p.sent.confirms[0].words };
+  },
+
   async remove() {
     const p = page();
     await p.open();

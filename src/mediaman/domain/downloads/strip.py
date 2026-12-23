@@ -314,6 +314,24 @@ def _tmdb_ref(item: StripItem) -> str | None:
     return f"tmdb-{kind}-{item.tmdb_id}" if item.ref and item.tmdb_id else None
 
 
+def title_of(item: StripItem) -> object:
+    """What tells the title of *item* from others: several downloads of a show share it."""
+    return (item.kind, item.tmdb_id) if item.tmdb_id else item.key
+
+
+def _listed(items: Sequence[StripItem], keep: Collection[str]) -> list[StripItem]:
+    """Those of *items* a page is told of: of each of the first MAX_ITEMS titles, and of those of
+    *keep*'s keys, all that is done, each with a badge and an asker of its own, and the first that
+    is not. A page has one row a title."""
+    titles = dict.fromkeys(title_of(item) for item in items)
+    shown = set(list(titles)[:MAX_ITEMS]) | {title_of(i) for i in items if i.key in keep}
+    first: dict[object, StripItem] = {}
+    for item in items:
+        if title_of(item) in shown:
+            first.setdefault((title_of(item), item.key if item.state == "ready" else None), item)
+    return list(first.values())
+
+
 def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
     if admin and item.offers:
         item = replace(item, state="needs_attention", line="", attention=item.offers)
@@ -355,8 +373,8 @@ def payload(
 ) -> dict[str, Any]:
     """What a page is told: the same for an admin and a viewer, but that a viewer, as anyone
     not said to be an admin, is told of an outage only that downloads are not available, and of
-    one that needs attention not what is wrong with it. The
-    items of *keep*'s keys are told past the first MAX_ITEMS too. With *only*, of those keys
+    one that needs attention not what is wrong with it. The titles
+    of *keep*'s keys are told past the first MAX_ITEMS too. With *only*, of those keys
     alone, counted as if there were no others. *soon* is how many titles are coming soon, when
     not all of them."""
     stale = answer.age_s > STALE_S
@@ -375,11 +393,7 @@ def payload(
         "outage": VIEWER_OUTAGE
         if answer.strip.outage and not admin
         else answer.strip.outage or (STALE_LINE if stale else ""),
-        "items": [
-            _shown(item, admin=admin)
-            for n, item in enumerate(items)
-            if n < MAX_ITEMS or item.key in keep
-        ],
+        "items": [_shown(item, admin=admin) for item in _listed(items, keep)],
         "soon": answer.strip.soon if soon is None else soon,
         "age_ms": round(answer.age_s * 1000),
     }

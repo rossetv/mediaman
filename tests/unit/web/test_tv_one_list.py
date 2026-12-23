@@ -20,6 +20,7 @@ from mediaman.domain.library.metadata.plex_watch import PlexWatch
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
+from mediaman.web.repository import asked as asked_rows
 from mediaman.web.repository.watch_progress import save_progress
 from tests.helpers.factories import insert_download_notification, insert_media_item
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
@@ -198,6 +199,8 @@ def test_with_downloads_off_what_is_still_owed_is_listed_to_be_told_as_on_hold(
     ]
     assert {card["download"] for card in answer["way"]} == {None}
     assert (answer["complete"], answer["outage"]) == (False, "unavailable")
+    # What is ready is all told: none of it waits on the downloads.
+    assert answer["ready_complete"] is True
 
 
 def test_a_title_given_up_on_and_searched_again_is_on_the_way(tv, asked, engine):
@@ -356,9 +359,10 @@ def _ask_show(conn, season: int | None, days_ago: int) -> None:
     conn.commit()
 
 
-def _arrival(tv) -> tuple[str, int | None]:
+def _arrival(tv) -> tuple[set[str], int | None]:
+    """The names the TV says the one ready card once each by, and the season it calls new."""
     (card,) = tv.get("app/arrived").json()["ready"]
-    return card["arrival"], card["new_season"]
+    return set(card["arrivals"]), card["new_season"]
 
 
 def test_only_a_season_that_was_asked_for_is_news_and_only_once(tv, home, conn):
@@ -521,20 +525,23 @@ def test_an_arrival_keeps_its_name_until_a_season_lands_that_was_not_there(tv, h
     _season(conn, 3, days_ago=30, added=3)
     _season(conn, 2, days_ago=20, added=4)
     _season(conn, 1, days_ago=10, added=5)
-    name = _arrival(tv)[0]
+    names = _arrival(tv)[0]
     (asked_at,) = conn.execute("SELECT created_at FROM download_notifications").fetchone()
-    # The form a TV has noted already: another would be told all over again.
-    assert name == f"tv-{SHOW}:s1@{asked_at}"
+    assert names == {f"tv-{SHOW}{part}@{asked_at}" for part in ("", ":s1", ":s2", ":s3")}
+    # The one name an older page noted, by which the TV knows it has told of this show.
+    (card,) = tv.get("app/arrived").json()["ready"]
+    assert card["arrival"] == f"tv-{SHOW}:s1@{asked_at}"
 
     for watched in (1, 2):
         _watch_season(conn, watched)
-        assert _arrival(tv)[0] == name
+        assert _arrival(tv)[0] == names
     _season(conn, 3, days_ago=0, added=3)  # a file of an older season put in anew
-    assert _arrival(tv)[0] == name
+    assert _arrival(tv)[0] == names
 
     _season(conn, 4, days_ago=0, added=9)
     later = _arrival(tv)[0]
-    assert later.startswith(f"tv-{SHOW}:s4@")
+    (new,) = later - names
+    assert new.startswith(f"tv-{SHOW}:s4@") and names < later
     _ask_show(conn, 4, days_ago=1)  # one season asked for on top of the whole show
     assert _arrival(tv)[0] == later
 
@@ -543,14 +550,26 @@ def test_the_newest_season_being_deleted_is_no_news_of_an_older_one(tv, home, co
     _ask_show(conn, None, days_ago=40)
     for number in (1, 2, 3):
         _season(conn, number)
-    name = _arrival(tv)[0]
+    names = _arrival(tv)[0]
     _delete_season(conn, 3)
-    assert _arrival(tv)[0] == name
+    assert _arrival(tv)[0] < names
 
     _ask_show(conn, 3, days_ago=0)  # asked for again, and not back yet
-    assert _arrival(tv)[0] == name
+    assert _arrival(tv)[0] < names
     _season(conn, 3, added=12)
-    assert _arrival(tv)[0] != name
+    (new,) = _arrival(tv)[0] - names
+    assert new.startswith(f"tv-{SHOW}:s3@")
+
+
+@pytest.mark.parametrize("then", [2, None], ids=["a second season", "the whole show"])
+def test_evicting_the_season_asked_for_first_adds_no_name(tv, home, conn, then):
+    _ask_show(conn, 1, days_ago=40)
+    _season(conn, 1)
+    _ask_show(conn, then, days_ago=30)
+    _season(conn, 2)
+    names = _arrival(tv)[0]
+    _delete_season(conn, 1)
+    assert _arrival(tv)[0] < names
 
 
 @pytest.mark.parametrize("outage", ["starting", "one read fails"])
@@ -602,6 +621,205 @@ def test_while_the_engine_cannot_answer_no_show_is_news_or_counted(
     assert seen() == ([], 0, [])
 
 
+class _Downloads:
+    """Downloads on, with three episodes of each of two seasons of the show to be had."""
+
+    def __init__(self, conn, monkeypatch) -> None:
+        self.monkeypatch = monkeypatch
+        aired = [now_utc().date() - timedelta(days=400)] * 3
+        self.engine = FakeEngine(now=now_utc())
+        self.engine.know_show(SHOW, "Harbour Lights", tvdb_id=TVDB, seasons={1: aired, 2: aired})
+        self.engine.add_title(TitleKey("tv", SHOW))
+        self.states = self.engine.states
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        self.up()
+
+    def land(self, season: int, *episodes: int) -> None:
+        for number in episodes or (1, 2, 3):
+            release = Release(
+                TitleKey("tv", SHOW), f"s{season}e{number}", 1, "Indexer A",
+                f"Release.{season}.{number}", "WEBDL-1080p", 4_000, 1,
+                episodes=(EpisodeRef(season, number),),
+            )  # fmt: skip
+            self.engine.offer(release)
+            self.engine.finish(self.engine.grab(release))
+        titles.reset()
+
+    def starting(self) -> None:
+        self.monkeypatch.setattr(current, "_published", [None])
+        titles.reset()
+
+    def failing(self) -> None:
+        def fails(*_args):
+            raise EngineUnavailable("busy")
+
+        self.monkeypatch.setattr(self.engine, "states", fails)
+        titles.reset()
+
+    def up(self) -> None:
+        self.monkeypatch.setattr(self.engine, "states", self.states)
+        self.monkeypatch.setattr(current, "_published", [self.engine])
+        titles.reset()
+        catalog.clear_library_index()
+
+
+@pytest.fixture
+def downloads(conn, home, monkeypatch):
+    return _Downloads(conn, monkeypatch)
+
+
+def _names(tv) -> set[str]:
+    """The names the TV says the ready show once each by; none while it is not listed."""
+    catalog.clear_library_index()
+    ready = tv.get("app/arrived").json()["ready"]
+    return set(ready[0]["arrivals"]) if ready else set()
+
+
+@pytest.mark.parametrize("outage", ["starting", "failing"])
+def test_a_ready_show_left_out_for_an_engine_that_cannot_answer_makes_the_list_incomplete(
+    tv, downloads, conn, outage
+):
+    _ask_show(conn, 1, days_ago=2)
+    downloads.land(1)
+    _season(conn, 1)
+    answer = tv.get("app/asked").json()
+    assert (_titles(answer["ready"]), answer["complete"]) == (["Harbour Lights"], True)
+
+    getattr(downloads, outage)()
+    catalog.clear_library_index()
+    answer = tv.get("app/asked").json()
+    assert (answer["ready"], answer["complete"], answer["ready_complete"]) == ([], False, False)
+    # So that no count goes down by what these two leave out.
+    for path in ("app/arrived", "app/home"):
+        assert tv.get(path).json()["ready_complete"] is False
+
+
+def test_a_restart_a_failed_read_and_an_eviction_add_no_name_and_asking_again_adds_one(
+    tv, downloads, conn
+):
+    _ask_show(conn, None, days_ago=40)
+    downloads.land(2)
+    _season(conn, 2, added=1)
+    # Season 1 lands last, though it is not the highest-numbered.
+    downloads.land(1)
+    _season(conn, 1, added=2)
+    noted = _names(tv)
+    assert len(noted) >= 2
+
+    for trouble in (downloads.starting, downloads.failing):
+        trouble()
+        assert _names(tv) <= noted
+        downloads.up()
+        assert _names(tv) == noted
+    # As a restart leaves it: nothing remembered, and the downloads up again.
+    asked_rows._shown.clear()
+    downloads.up()
+    assert _names(tv) == noted
+
+    audit = log_audit(conn, "702", "evicted", "for:Low Tide")
+    record_deleted_media(
+        conn, audit, media_type="tv_season", tmdb_id=SHOW, tvdb_id=TVDB, season_number=1,
+        title="Harbour Lights",
+    )  # fmt: skip
+    conn.execute("DELETE FROM media_items WHERE id = '702'")
+    conn.commit()
+    assert _names(tv) <= noted
+
+    _ask_show(conn, 1, days_ago=0)
+    assert _names(tv) <= noted
+    _season(conn, 1, added=5)
+    (new,) = _names(tv) - noted
+    assert new.startswith(f"tv-{SHOW}:s1@")
+
+
+def test_a_season_completed_after_a_later_one_is_named_once_it_is_all_here(tv, downloads, conn):
+    _ask_show(conn, 2, days_ago=40)
+    downloads.land(1, 1)
+    _season(conn, 1, added=1)
+    downloads.land(2)
+    _season(conn, 2, added=2)
+    noted = _names(tv)
+
+    _ask_show(conn, 1, days_ago=1)
+    # Some of it is here, and the rest is on its way.
+    assert _names(tv) == noted
+
+    downloads.land(1, 2, 3)
+    (new,) = _names(tv) - noted
+    assert new.startswith(f"tv-{SHOW}:s1@")
+    assert tv.get("app/arrived").json()["ready"][0]["arrivals"][new] == 1
+
+
+def test_a_show_asked_for_by_its_tvdb_id_keeps_its_names_through_a_restart_and_a_failed_read(
+    tv, downloads, conn, monkeypatch
+):
+    insert_download_notification(
+        conn, title="Harbour Lights", media_type="tv", service="sonarr", tmdb_id=None,
+        tvdb_id=TVDB, season_number=1, username="amy", email="amy@example.com", notified=1,
+        created_at=now_utc() - timedelta(days=9),
+    )  # fmt: skip
+    _ask_show(conn, 2, days_ago=2)
+    for season in (1, 2):
+        downloads.land(season)
+        _season(conn, season)
+    # Plex gave the library no TVDB id, so only the engine can tell whose the older ask is.
+    conn.execute("UPDATE media_items SET tvdb_id = NULL")
+    conn.commit()
+    noted = _names(tv)
+    assert any(name.startswith(f"tv-{SHOW}:s1@") for name in noted)
+
+    downloads.starting()
+    assert _names(tv) <= noted
+    downloads.up()
+    assert _names(tv) == noted
+
+    real = downloads.engine.title_for
+
+    def fails(*args, **kwargs):
+        if kwargs.get("tvdb_id"):
+            raise EngineUnavailable("busy")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(downloads.engine, "title_for", fails)
+    assert _names(tv) <= noted
+
+
+def test_with_downloads_off_a_title_not_out_is_known_by_the_engines_record(
+    tv, home, conn, monkeypatch
+):
+    later = (now_utc().date() + timedelta(days=200)).isoformat()
+    conn.execute(
+        "INSERT INTO engine_movies (tmdb_id, title, added_at, release_date) VALUES (?, ?, '', ?)",
+        (801, "Glass Ferry", later),
+    )
+    conn.execute(
+        "INSERT INTO engine_series (id, tmdb_id, title, added_at) VALUES (1, 802, 'Salt Road', '')"
+    )
+    for season, aired in ((1, "2020-01-01"), (2, f"{later}T20:00:00+00:00")):
+        conn.execute(
+            "INSERT INTO engine_episodes (series_id, season_number, episode_number, air_date_utc)"
+            " VALUES (1, ?, 1, ?)",
+            (season, aired),
+        )
+    for number, title, media_type, season in (
+        (801, "Glass Ferry", "movie", None),
+        (802, "Salt Road", "tv", 2),
+    ):
+        insert_download_notification(
+            conn, title=title, media_type=media_type, tmdb_id=number, season_number=season,
+            username="amy", email="amy@example.com",
+        )  # fmt: skip
+    conn.commit()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    monkeypatch.setattr(current, "_published", [])
+    answer = tv.get("app/asked").json()
+    assert sorted((c["title"], c["release_date"]) for c in answer["later"]) == [
+        ("Glass Ferry", later),
+        ("Salt Road", later),
+    ]
+    assert answer["way"] == []
+
+
 def test_an_ask_under_a_tvdb_id_alone_keeps_its_name_as_downloads_start(
     tv, home, conn, monkeypatch
 ):
@@ -619,11 +837,10 @@ def test_an_ask_under_a_tvdb_id_alone_keeps_its_name_as_downloads_start(
         monkeypatch.setattr(current, "_published", [published])
         titles.reset()
         catalog.clear_library_index()
-        names |= {card["arrival"] for card in tv.get("app/arrived").json()["ready"]}
+        names |= {name for c in tv.get("app/arrived").json()["ready"] for name in c["arrivals"]}
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
-    names |= {card["arrival"] for card in tv.get("app/arrived").json()["ready"]}
-    (name,) = names
-    assert name.startswith(f"tv-{SHOW}:s1@")
+    names |= {name for c in tv.get("app/arrived").json()["ready"] for name in c["arrivals"]}
+    assert sorted(name.partition("@")[0] for name in names) == [f"tv-{SHOW}", f"tv-{SHOW}:s1"]
 
 
 def test_a_play_since_the_first_ask_does_not_rename_a_film_that_is_ready_again(tv, home, conn):
