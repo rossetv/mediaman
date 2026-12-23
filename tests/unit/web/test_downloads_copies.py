@@ -27,7 +27,6 @@ from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.indexers.newznab import NewznabError
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import unwritten
-from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.domain.media_actions import jobs
 from mediaman.web import register_security_middleware
@@ -83,7 +82,6 @@ def engine(home, conn, monkeypatch):
 
     running.restart = restart
     monkeypatch.setattr(current, "engine", running)
-    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, '1')", (REKEYED_KEY,))
     conn.executemany(
         "INSERT INTO admin_users (username, password_hash, role, email, created_at)"
         " VALUES (?, 'x', ?, ?, '2026-01-01')",

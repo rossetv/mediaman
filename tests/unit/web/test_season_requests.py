@@ -14,7 +14,6 @@ from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.domain.media_actions import requests as media_requests
@@ -30,6 +29,7 @@ from tests.helpers.factories import (
     insert_settings,
     insert_user_pick,
 )
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.engine.live.test_engine import _on_engine
 from tests.unit.web.test_search_download_rate_limit import (  # noqa: F401
     _setup_limiters,

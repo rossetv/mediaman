@@ -1,8 +1,8 @@
 """What was done over the last 30 days, for Activity: facts alone, each told once it is over.
 
-An admin is told what came in, was replaced, was removed or could not be got, and who asked for
-what. Anyone else is told the same of what they asked for, and what they themselves watched,
-kept and took away, and which of their requests an admin cancelled.
+An admin is told what came in, was replaced, was removed, could not be got or was put right in
+Plex, and who asked for what. Anyone else is told the same of what they asked for, and what they
+themselves watched, kept and took away, and which of their requests an admin cancelled.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ _DEEDS = {
     "copy_chosen": "chose",
     "deleted": "removed",
     "evicted": "removed",
+    "plex_match_mended": "mended",
 }
 _KEEPS = _FILTER_MAP["kept"]
 _SEASON_ID = re.compile(r"(?:tmdb|tvdb):\d+:s(\d+)")
@@ -57,9 +58,13 @@ _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
     "given_up": (("Stopped waiting for a copy of", ""),) * 2,
     "removed": (("{who} removed", ""), ("", "was removed")),
     "chose": (("{who} chose a copy of", ""), ("A copy was chosen of", "")),
-    "chosen_bad": (("The chosen copy of", "was no good, so another is being fetched"),) * 2,
+    "chosen_bad": (("The chosen copy of", "was no good, so another was fetched"),) * 2,
     "chosen_failed": (("The chosen copy of", "was no good"),) * 2,
+    "chosen_again": (("The chosen copy of", "didn’t arrive, so it was fetched again"),) * 2,
+    "chosen_moved": (("The chosen copy of", "didn’t arrive, so another was fetched"),) * 2,
+    "chosen_cut": (("The chosen copy of", "didn’t arrive"),) * 2,
     "kept": (("{who} kept", ""), ("", "was kept")),
+    "mended": (("Plex had", "under another title. Put right."),) * 2,
     "watched": (("{who} watched", ""),) * 2,
     "started": (("{who} started", ""),) * 2,
 }
@@ -146,8 +151,8 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             if at is None or not title:
                 continue
             of = _SEASON_ID.fullmatch(row["media_item_id"])
-            season = int(of[1]) if of else row["season"]
             what = _DEEDS.get(row["action"], "kept")
+            season = int(of[1]) if of else None if what == "mended" else row["season"]
             if what == "asked" and (row["detail"] or "").startswith(_ANOTHER_COPY):
                 what = "another"
             if what in ("asked", "another") and _taken_back(asks, at):
@@ -214,16 +219,31 @@ def _cancelled_of(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime
 
 
 def _no_good(conn: sqlite3.Connection, ref: str, title: str, release: str) -> Iterator[Fact]:
-    """That the copy chosen, downloaded as *ref*, failed, and whether another is being fetched."""
-    # A choice that only waited has no grab: how it ended is told as given up.
-    for at, reason, retrying in conn.execute(
-        "SELECT at, reason, retrying FROM engine_events WHERE ref = ? AND kind = 'failed'"
-        " AND EXISTS (SELECT 1 FROM engine_grabs WHERE tracking_id = ref)",
-        (ref,),
-    ):
-        if when := parse_iso_utc(at):
-            what = "chosen_bad" if retrying else "chosen_failed"
-            yield Fact(when, what, title, why=f"{release}: {_clean(reason)}")
+    """That the copy chosen, downloaded as *ref*, failed, and what was fetched since; the same
+    of each further try of that copy."""
+    while ref:
+        again = conn.execute(
+            "SELECT value FROM engine_meta WHERE key = ?", (f"again:{ref}",)
+        ).fetchone()
+        # A choice that only waited has no grab: how it ended is told as given up.
+        for at, reason, retrying, ours, error in conn.execute(
+            "SELECT e.at, e.reason, e.retrying, g.our_fault, g.last_error"
+            " FROM engine_events e JOIN engine_grabs g ON g.tracking_id = e.ref"
+            " WHERE e.ref = ? AND e.kind = 'failed'",
+            (ref,),
+        ):
+            # Imported here: a server with downloads off loads none of the engine's own code.
+            from mediaman.domain.engine.failures import FORGIVEN_ONCE
+
+            if when := parse_iso_utc(at):
+                if again:
+                    what = "chosen_again"
+                elif ours or error in FORGIVEN_ONCE:
+                    what = "chosen_moved" if retrying else "chosen_cut"
+                else:
+                    what = "chosen_bad" if retrying else "chosen_failed"
+                yield Fact(when, what, title, why=f"{release}: {_clean(reason)}")
+        ref = again[0] if again else ""
 
 
 def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:

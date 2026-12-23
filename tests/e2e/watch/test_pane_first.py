@@ -35,11 +35,14 @@ def _opened(
     viewport: str,
     answer: re.Pattern[str] = _PANE,
     until: str = "load",
+    stopped: bool = False,
 ) -> tuple[Any, list[str], list[Any]]:
     """The page at the address *at* with the *answer* for what it opens held back: the page, what
-    it has asked for of the home alone, and the answer held."""
+    it has asked for of the home alone, and the answer held. *stopped*, no timer of it ever fires."""
     context = capture.new_context(browser, app.url, viewport=viewport, token=app.token("amy"))
     page = context.new_page()
+    if stopped:
+        page.clock.pause_at(datetime.fromisoformat(lib.NOW) + timedelta(minutes=1))
     asked: list[str] = []
     page.on("request", lambda r: _HOME_ONLY.search(r.url) and asked.append(r.url))
     held: list[Any] = []
@@ -82,10 +85,9 @@ def test_a_pane_comes_before_the_home_behind_it(
 def test_shutting_a_pane_that_still_loads_brings_the_home_at_once(
     browser: Any, watch_state: WatchApp
 ) -> None:
-    page, _asked, _held = _opened(browser, watch_state, "/settings/overview", "390")
+    # Nothing but the shutting can bring it.
+    page, _asked, _held = _opened(browser, watch_state, "/settings/overview", "390", stopped=True)
     try:
-        # No timer fires from here on, so nothing but the shutting can bring it.
-        page.clock.pause_at(datetime.fromisoformat(lib.NOW) + timedelta(minutes=1))
         lead = page.locator(".watch-banner__bg--art")
         expect(lead).to_be_hidden()
 
@@ -152,10 +154,11 @@ def test_the_home_waits_for_a_title_s_picture_too(browser: Any, watch_state: Wat
 def test_shutting_a_title_that_still_loads_brings_the_home_at_once(
     browser: Any, watch_state: WatchApp
 ) -> None:
-    page, _asked, _held = _opened(browser, watch_state, "/movie/x-1021", "390", _TITLE)
+    # Nothing but the shutting can bring it.
+    page, _asked, _held = _opened(
+        browser, watch_state, "/movie/x-1021", "390", _TITLE, stopped=True
+    )
     try:
-        # No timer fires from here on, so nothing but the shutting can bring it.
-        page.clock.pause_at(datetime.fromisoformat(lib.NOW) + timedelta(minutes=1))
         lead = page.locator(".watch-banner__bg--art")
         expect(lead).to_be_hidden()
 

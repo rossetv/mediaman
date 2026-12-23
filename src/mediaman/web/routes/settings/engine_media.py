@@ -41,37 +41,6 @@ router = APIRouter(
 _Path = Annotated[str, StringConstraints(min_length=1, max_length=4096)]
 
 
-# === Quality profiles ===
-
-
-@router.delete("/profiles/{profile_id}")
-def delete_profile(
-    request: Request,
-    profile_id: int,
-    let_go: bool = False,
-    admin: str = Depends(get_current_admin),
-) -> JSONResponse:
-    """Delete rules nothing uses; with ``let_go``, ones in use too."""
-    from mediaman.domain.engine import config_store, quality_files
-
-    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
-    if refused is not None:
-        return refused
-    conn = get_db()
-    try:
-        if let_go:
-            quality_files.let_go(conn, profile_id, library_names(request))
-        else:
-            config_store.delete_profile(conn, profile_id)
-    except KeyError:
-        return respond_err("not_found", status=404, message="These rules are gone.")
-    except config_store.ProfileInUse as exc:
-        return respond_err("in_use", status=409, message=str(exc))
-    except quality_files.Refused as exc:
-        return respond_err(exc.code, status=exc.status, message=exc.message, **exc.extra)
-    return respond_ok()
-
-
 # === Root folders ===
 
 

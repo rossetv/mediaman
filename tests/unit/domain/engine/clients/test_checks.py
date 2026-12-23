@@ -80,6 +80,12 @@ def leftovers(*folders):
     return [p for f in folders for p in f.rglob(".mediaman-check-*")]
 
 
+def test_a_category_nzbget_writes_in_capitals_is_the_one_asked_for(layout):
+    root, dest = layout
+    results = run(StubNzbget([ClientCategory("MM-TV", str(dest))]), {"mm-tv": str(root)})
+    assert Level.PROBLEM not in levels(results)
+
+
 class TestLogin:
     def test_a_full_login_passes_every_right(self):
         results = run(StubNzbget(), {})

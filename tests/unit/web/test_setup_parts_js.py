@@ -118,14 +118,33 @@ def test_every_paste_of_a_token_is_checked_however_long_the_one_before_it():
     assert _out()["pastedOver"] == {"first": 1, "over": 2, "untold": 3, "again": 4, "typed": 4}
 
 
+def test_a_token_pasted_while_another_is_checked_is_checked_too_and_it_counts():
+    took = {"invalid": False, "said": "TMDB accepts it.", "left": "", "done": 1, "reread": False}
+    seen = _out()["pastedWhileChecking"]
+    assert seen["refused"] == {"checked": ["old", "new"], "saved": ["new"], **took}
+    assert seen["taken"] == {"checked": ["old", "new"], "saved": ["new"], **took}
+    # The first was saved before its answer was found stale: what is saved is read again.
+    assert seen["saving"] == {"checked": ["old", "new"], "saved": ["old", "new"], **took} | {
+        "reread": True
+    }
+
+
+def test_the_same_tmdb_token_pasted_twice_or_a_stray_key_keeps_the_good_answer():
+    seen = _out()["pastedWhileChecking"]
+    for case in ("twice", "key"):
+        assert seen[case]["checked"] == ["old"], case
+        assert seen[case]["saved"] == ["old"], case
+        assert (seen[case]["left"], seen[case]["done"]) == ("", 1), case
+
+
 def test_a_token_typed_by_hand_is_checked_only_once_entered():
     assert _out()["typedToken"] == {"typing": 0, "entered": 1}
 
 
 def test_the_library_part_opens_at_what_the_job_or_else_the_saved_state_says():
     assert _out()["whereItOpens"] == {
-        "checking": "checking",
-        "ready": "ready",
+        "connecting": "moving",
+        "folderNotFound": "folders",
         "moving": "moving",
         "moved": "moved",
         "adopting": "adopting",
@@ -139,37 +158,62 @@ def test_the_library_part_opens_at_what_the_job_or_else_the_saved_state_says():
     }
 
 
-def test_the_keys_of_another_app_leave_the_page_as_soon_as_they_are_taken():
-    taken = _out()["refusedKey"]["taken"]
-    assert taken["sent"] == [{"apps": [{"url": "http://192.168.1.20:8989", "key": "key-one"}]}]
-    assert (taken["keyLeft"], taken["stage"]) == ("", "checking")
+def test_an_import_starts_with_the_address_and_key_typed_and_is_followed():
+    started = _out()["refusedKey"]["started"]
+    films = {"url": "http://192.168.1.20:8000/settings/general", "key": "key-one"}
+    series = {"url": "http://192.168.1.20:8001", "key": "key-two"}
+    assert started == {"sent": [{"apps": [films, series]}], "stage": "moving"}
 
 
-def test_a_refused_key_brings_the_addresses_back_and_never_the_key():
+def test_a_refused_key_brings_back_all_that_was_typed_with_the_reason_under_that_key():
+    refused = _out()["refusedKey"]["refused"]
+    typed = ["192.168.1.20:8000/settings/general", "key-one", "192.168.1.20:8001", "key-two"]
+    assert (refused["stage"], refused["typed"]) == ("form", typed)
+    assert refused["invalid"] == [False, True]
+    assert "key was refused" in refused["why"]
+
+
+def test_the_keys_are_never_stored_and_leave_the_page_once_the_library_has_come():
     seen = _out()["refusedKey"]
-    assert (seen["stage"], seen["address"], seen["key"]) == ("form", "192.168.1.20:8989", "")
-    assert seen["invalid"] is True
-    assert "key was refused" in seen["why"]
+    assert (seen["came"], seen["after"], seen["stored"]) == (True, [""] * 4, [])
 
 
-def test_a_folder_of_theirs_that_is_not_found_holds_the_move_until_it_is_named():
+def test_what_stayed_can_be_brought_over_again_with_the_address_and_key_still_there():
+    assert _out()["refusedKey"]["some"] == {"stage": "moved", "keyLeft": "key-three"}
+
+
+def test_a_folder_that_is_not_found_can_be_looked_for_again_or_named():
     seen = _out()["lostRoot"]
-    assert seen["lost"]["blocked"] is True
-    # A folder no title is in is neither asked about nor listed.
-    assert seen["lost"]["asked"] == 1
-    assert "/old" not in seen["lost"]["words"]
-    assert "/media/anime" not in seen["lost"]["words"]
-    assert seen["relative"] == {"invalid": True, "sent": 0}
-    assert seen["sent"] == [{"root_map": "/movies=/media/films\n/tv=/media/telly"}]
+    assert (seen["lost"]["stage"], seen["lost"]["asked"]) == ("folders", 1)
+    assert "/srv/tv" in seen["lost"]["words"] and "disk" in seen["lost"]["words"]
+    assert seen["lookedAgain"] == [{"folders": []}]
+    assert seen["relative"] == {"invalid": True, "sent": 1}
+    place = {"path": "/srv/tv", "app": "sonarr", "here": "/media/telly"}
+    assert seen["sent"] == {"folders": [place]}
 
 
-def test_folders_the_check_refuses_come_back_as_typed_with_the_reason_under_the_one_it_names():
+def test_two_folders_of_one_name_are_told_apart_by_what_is_in_them():
+    seen = _out()["sameName"]
+    assert seen["lines"] == [
+        ["/media", "Your series"],
+        ["/media", "Your films"],
+        ["D:\\Films", "Your films"],
+    ]
+    assert seen["examples"] == ["/media/tv", "/media/films", "/media/films"]
+    assert [tuple(place.values()) for place in seen["sent"]["folders"]] == [
+        ("/media", "sonarr", "/lib/shows"),
+        ("/media", "radarr", "/lib/films"),
+        ("D:\\Films", "radarr", "/lib/more"),
+    ]
+
+
+def test_a_place_that_does_not_hold_the_files_comes_back_as_typed_and_says_so():
     assert _out()["refusedFolder"] == {
-        "example": "/media/movies",
-        "stage": "ready",
-        "typed": ["/media/films", "/media/telly"],
-        "under": [False, True],
-        "why": "/media/telly is not a folder.",
+        "during": "moving",
+        "stage": "folders",
+        "typed": "/media/telly",
+        "invalid": True,
+        "fields": 1,
     }
 
 
@@ -177,6 +221,27 @@ def test_a_stopped_move_waits_for_the_job_to_end_and_offers_the_import_again():
     seen = _out()["stopped"]
     assert seen["at"] == "412 of 1,326"
     assert (seen["cancels"], seen["waiting"], seen["stage"]) == (1, "moving", "ask")
+    for words in (seen["words"], seen["later"]):
+        assert "The import was stopped" in words and "What came is kept" in words
+
+
+def test_a_move_whose_app_hangs_is_left_at_once_for_the_form():
+    assert _out()["stopped"]["whileItHangs"] == "form"
+
+
+def test_a_restart_during_a_move_is_told_with_what_is_kept_and_how_to_get_the_rest():
+    seen = _out()["restarted"]
+    assert seen["watched"][0] == "ask"
+    for words in (seen["watched"][1], seen["later"]):
+        assert "restarted during the import" in words and "What came is kept" in words
+    assert "restarted" not in seen["plain"]
+
+
+def test_after_a_restart_titles_that_stayed_behind_are_still_said():
+    seen = _out()["restarted"]
+    assert "3 films or series couldn’t be brought in: TMDB isn’t connected" in seen["left"]
+    assert "2 films or series didn’t come over completely." in seen["left"]
+    assert "Bring it over again" in seen["again"]
 
 
 def test_a_move_an_app_broke_off_says_what_came_over_and_how_to_get_the_rest():
@@ -189,9 +254,9 @@ def test_a_move_an_app_broke_off_says_what_came_over_and_how_to_get_the_rest():
 
 def test_a_move_that_still_holds_its_keys_is_tried_again_without_asking_for_them():
     assert _out()["heldKeys"] == {
-        "sent": [{"root_map": ""}],
-        "checked": 0,
-        "stage": "checking",
+        "sent": [{"folders": []}],
+        "started": 0,
+        "stage": "moving",
         "keyFields": 0,
     }
 
@@ -208,26 +273,28 @@ def test_another_plex_server_is_said_before_its_libraries_are_saved():
     assert "Saving forgets the old one’s ticks, folders and cleanup limits." in words
 
 
-def test_what_did_not_come_over_is_counted_but_not_listed():
+def test_what_did_not_come_over_is_counted():
     seen = _out()["leftBehind"]
     assert seen["title"] == "Brought in"
     assert "3 films or series couldn’t be brought in" in seen["words"]
-    assert "Lantern" not in seen["words"] and "switch" not in seen["words"]
-    assert seen["other"] == "Bring in your series too"
+    assert "switch" not in seen["words"]
+    assert seen["other"] == ["Bring it over again", "Bring in your series too"]
 
 
-def test_a_move_that_brought_nothing_says_so_and_why_before_and_after():
+def test_a_move_that_brought_nothing_says_so_and_why_and_offers_another_address():
     seen = _out()["whatStayed"]["nothing"]
-    why = "be brought in: mediaman couldn’t match them in TMDB."
-    assert f"5 films or series can’t {why}" in seen["ahead"]
     assert seen["title"] == "Nothing came over"
-    assert f"5 films or series couldn’t {why}" in seen["after"]
+    assert (
+        "5 films or series couldn’t be brought in: mediaman couldn’t match them in TMDB."
+        in (seen["after"])
+    )
     assert "switch off" not in seen["after"]
+    assert "Try another address" in seen["after"]
+    assert _out()["whatStayed"]["otherAddress"] == "form"
 
 
 def test_a_move_that_left_some_behind_does_not_advise_switching_the_app_off():
     seen = _out()["whatStayed"]["some"]
-    assert "2 films or series can’t be brought in" in seen["ahead"]
     assert seen["title"] == "Brought in"
     assert "2 films or series couldn’t be brought in" in seen["after"]
     assert "switch off" not in seen["after"]
@@ -235,7 +302,7 @@ def test_a_move_that_left_some_behind_does_not_advise_switching_the_app_off():
 
 def test_a_move_that_brought_everything_says_the_app_it_came_from_can_go():
     seen = _out()["whatStayed"]["all"]
-    assert "brought in:" not in seen["ahead"] + seen["after"]
+    assert "brought in:" not in seen["after"] and "another address" not in seen["after"]
     assert (
         "Your series are in mediaman. You can switch off the app they came from." in seen["after"]
     )
@@ -243,7 +310,7 @@ def test_a_move_that_brought_everything_says_the_app_it_came_from_can_go():
 
 def test_the_password_box_for_a_press_that_saves_nothing_does_not_offer_to_save():
     asked = _out()["askedFor"]
-    assert set(asked) == {"check", "signIn"}
+    assert set(asked) == {"bring", "signIn"}
     for words in asked.values():
         assert words["descText"]
         assert "save" not in words["confirmLabel"].lower()
@@ -261,10 +328,8 @@ def test_plex_is_not_read_before_its_libraries_have_folders():
     assert "folders first" in seen["words"]
 
 
-def test_a_reading_with_titles_left_over_lists_none_and_offers_to_read_again():
-    seen = _out()["stillOwed"]
-    assert "Attic films" not in seen["words"] and "special" not in seen["words"]
-    assert seen["button"] == "Read it again"
+def test_a_reading_with_titles_left_over_offers_to_read_again():
+    assert _out()["stillOwed"]["button"] == "Read it again"
 
 
 def test_reading_again_says_a_refusal_in_the_servers_words_and_is_held_while_it_works():
@@ -344,11 +409,15 @@ def test_the_example_under_a_lost_folder_is_named_like_that_folder():
     assert _out()["lostRoot"]["lost"]["example"] == "/media/tv"
 
 
-def test_a_library_read_to_nothing_says_so_and_what_to_check():
-    seen = _out()["readNothing"]
-    assert "found no films or shows" in seen["words"]
-    assert "disk" in seen["words"] and "folders" in seen["words"]
-    assert seen["button"] == "Read it again"
+def test_an_empty_plex_is_nothing_to_put_right_and_files_that_are_not_here_are():
+    empty, amiss = _out()["readNothing"]["empty"], _out()["readNothing"]["filesNotHere"]
+    assert "empty for now" in empty["words"]
+    assert (empty["warns"], empty["main"]) == (0, "Continue")
+    assert "found none of the films or shows" in amiss["words"]
+    assert "disk" in amiss["words"] and "folders" in amiss["words"]
+    assert (amiss["warns"], amiss["main"]) == (1, "Read it again")
+    none_taken = _out()["readNothing"]["noneTaken"]
+    assert "38 films or series couldn’t be taken in" in none_taken and "empty" not in none_taken
 
 
 def test_a_folder_typed_for_a_library_is_still_there_after_another_row():

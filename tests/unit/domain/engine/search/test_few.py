@@ -18,11 +18,12 @@ from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import GONE, SUSPECT, Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import actions
 from mediaman.domain.engine.live import engine as live_engine
 from mediaman.domain.engine.search import few, runner
 from mediaman.domain.engine.search.context import load_context
+from tests.helpers.import_steps import begin_step
 
 from .everyday_home import NOW, Home, _file, post
 from .test_further import START, _Indexer, world  # noqa: F401
@@ -335,7 +336,7 @@ def test_an_import_that_waits_for_a_viewer_holds_no_place(home, steps, freed):
         for to in ("downloading", "completed", "importing"):
             state.set_grab_state(home.conn, grab, to, now)
         for n, step in enumerate(steps):
-            made = state.begin_import_step(home.conn, grab, f"{grab}-{n}.mkv", now)
+            made = begin_step(home.conn, grab, f"{grab}-{n}.mkv", now)
             home.conn.execute("UPDATE engine_import_steps SET step = ? WHERE id = ?", (step, made))
             home.conn.commit()
 
@@ -805,12 +806,51 @@ def test_a_release_holding_a_stopped_episode_still_brings_what_nothing_else_has(
     assert (double.name in home.client.sent, _files(home)) == (not single, 5 if single else 6)
 
 
+def test_downloads_that_stand_out_a_wait_with_nothing_blamed_hold_no_place(home):
+    """What ended so twice may stand in the client for days before it ends again."""
+    home.indexer(*_season(1, 6))
+    show = home.show(episodes=_episodes((1, 6)))
+    home.press(Unit("tv", show, 1))
+    for _ in range(2):
+        for (grab,) in home.conn.execute(
+            "SELECT id FROM engine_grabs WHERE state = 'queued' ORDER BY id LIMIT 4"
+        ).fetchall():
+            home.now += timedelta(minutes=31)
+            now = home.now.isoformat()
+            failures.blameless(home.conn, grab, failures.STOOD_STILL, now=now)
+            home.run_waiting()
+
+    assert {"S01E05", "S01E06"} <= set(_places(home.client.sent))
+
+
+def test_a_file_whose_replacement_waits_for_a_place_keeps_its_turn(home):
+    """Five files of a show are replaced at a time, and four of its downloads are sent."""
+    home.indexer(*_season(1, 5))
+    here = {n: f"Example.Show.S01E{n:02d}.1080p.WEB-DL.x264-WRONG" for n in range(1, 6)}
+    show = home.show(episodes=_episodes((1, 5)), have=here)
+    home.conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
+    home.conn.commit()
+    assert namesakes.replace_wrong(home.conn, home.now.isoformat()) == 5
+    home.now += timedelta(minutes=1)
+    home.run_waiting()
+    assert len(home.client.sent) == 4
+
+    home.now += timedelta(minutes=1)
+    namesakes.replace_wrong(home.conn, home.now.isoformat())
+    waits = [turn for turn in namesakes.turns(home.conn, show).values() if turn.since is None]
+    _all_arrive(home)
+
+    assert waits == []
+    assert _places(home.client.sent) == [f"S01E{n:02d}" for n in range(1, 6)]
+
+
 # --- A release group whose posts are dead --------------------------------------
 
 _DEAD = "deleted HEALTH"
 
 
 def _fail(home, name: str, reason: str = _DEAD) -> None:
+    _hold(home)  # one connection serves every thread here, so none may search on its own
     home.now += timedelta(minutes=1)
     grab = _latest_grab(home, name)["id"]
     state.set_grab_state(home.conn, grab, "downloading", home.now.isoformat())
@@ -1074,3 +1114,32 @@ def test_the_only_copy_left_posted_again_before_the_failure_arrives_after_a_week
 
 def test_a_repost_of_what_a_person_turned_down_stays_refused(home):
     assert _refused_twin(home, state.REFUSED, 0, judged_after_days=30)
+
+
+@pytest.mark.parametrize("posted_after_days", [0, 2])
+def test_what_a_person_had_replaced_stays_refused_however_and_whenever_posted_again(
+    home, posted_after_days
+):
+    name = "Example.Show.S01E01.1080p.WEB-DL.x264-ALPHA"
+    home.indexer(post(f"{name}-xpost", gb=2, hours=-24 * posted_after_days + 1))
+    show = home.show()
+    state.refuse_file(home.conn, "tv", show, name, NOW.isoformat())
+    home.now = NOW + timedelta(days=30)
+    ctx = load_context(home.conn, Unit("tv", show, 1), home.now)
+    [item] = home.indexers[0].search()
+    candidate = build_candidate(item, ctx, indexer_priority=1)
+
+    bad = failures.bad_uploads(home.conn, "tv", show)
+    assert failures.is_blocked(home.conn, ctx, candidate, bad)
+    assert "a person asked" in failures.why_blocked(home.conn, ctx, candidate, bad)
+
+
+def test_a_group_is_not_put_behind_for_what_our_own_full_disk_cut_short(home):
+    home.indexer(_copy(1, 1, "ALPHA", gb=2.0), _copy(1, 1, "BRAVO"))
+    show = home.show()
+    home.press(Unit("tv", show, 1))
+    first = home.client.sent[-1]
+
+    _fail(home, first, failures.CUT_SHORT)
+
+    assert home.client.sent == [first, first]

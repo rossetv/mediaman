@@ -791,6 +791,7 @@ class TestLastSent:
         assert datetime.fromisoformat(answer.json()["last"]["at"]) >= before
         assert "@" not in answer.text
 
-    def test_a_viewer_cannot_read_it(self, app):
-        resp = TestClient(app).get("/api/newsletter/last", follow_redirects=False)
-        assert resp.status_code in (302, 303, 401, 403)
+    def test_a_viewer_cannot_read_it(self, app, viewer_client):
+        for client in (TestClient(app), viewer_client(app, app.state.db)):
+            resp = client.get("/api/newsletter/last", follow_redirects=False)
+            assert resp.status_code in (302, 303, 401, 403)

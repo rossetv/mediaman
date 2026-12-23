@@ -724,9 +724,7 @@ def test_play_is_off_under_an_error_no_new_try_can_mend(markup):
 def test_a_file_plex_has_under_another_title_is_said_once_with_no_try_again(markup):
     out = run(markup, "another_title")
     # The very words of the TV and the remote.
-    assert out["text"] == (
-        "Plex has this file under the wrong title. An admin can put it right in Plex with Fix Match."
-    )
+    assert out["text"] == "Plex has this file under the wrong title."
     assert (out["starts"], out["retry"]) == (1, False)
 
 

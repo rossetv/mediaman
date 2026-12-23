@@ -92,10 +92,8 @@ def test_a_card_of_something_ready_plays_and_one_still_to_come_opens_downloads_a
 
 def test_a_show_only_partly_here_never_says_it_is_plainly_ready() -> None:
     out = _run("part_here")
-    assert (
-        out["row"] == out["grid"] == ["3 of 6 ready", "3 of 10 ready", "1 still missing", "Started"]
-    )
-    assert out["read"] == "3 of 10 episodes are ready; 2 episodes are still missing"
+    assert out["row"] == out["grid"] == ["3 of 6 ready", "3 of 10 ready", "Started"]
+    assert out["read"] == "3 of 10 episodes are ready"
     assert (out["pressed"], out["went"]) == (True, ["/watch/play/1"])
 
 

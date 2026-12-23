@@ -14,11 +14,11 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import scheduler as _sched_module
 from mediaman.domain.library.scanner.scheduler import start_scheduler, stop_scheduler
 from mediaman.platform.db import init_db
 from tests.helpers.factories import insert_download_notification, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture(autouse=True)

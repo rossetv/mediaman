@@ -22,7 +22,6 @@ from mediaman.domain.engine.indexers.newznab import NewznabCredentialsError, New
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
-from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.media_actions import jobs, swap
 
 from .everyday_home import NOW, Home, Post, post
@@ -468,8 +467,6 @@ def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
         " ?, ?, '/m', 1)",
         (tmdb_id, NOW.isoformat()),
     )
-    # Swaps wait until the rows kept from before the engine are moved over to it.
-    home.conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (REKEYED_KEY,))
     home.conn.commit()
     ticks = itertools.count()
     monkeypatch.setattr(swap, "now_utc", lambda: NOW + timedelta(seconds=next(ticks)))

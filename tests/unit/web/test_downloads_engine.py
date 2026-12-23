@@ -14,12 +14,12 @@ from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine import current, news_server, state
 from mediaman.domain.engine.api import Asks, QueueStatus, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import router as strip_router
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 FILM, DONE = TitleKey("movie", 601), TitleKey("movie", 602)

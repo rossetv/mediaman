@@ -555,8 +555,6 @@ def _seasons(
                 "out": of.aired if of else None,
                 "all": of.episodes if of else None,
                 "stopped": of.stopped if of else 0,
-                # Beside those counted: they wait for a person's check, and nothing looks for them.
-                "checks": of.held if of else 0,
                 # Beside those counted too: no longer listed by the guide, and looked for or not.
                 "unlisted": of.unlisted if of else 0,
                 "sought": of.sought if of else 0,
@@ -655,7 +653,7 @@ def missing(
     """The episodes of season *number* that the engine lists and are not among *there*, by
     number: ``moving`` (a download of it is on its way), ``landed`` (its file is here, for Plex to
     list), ``later`` (not aired),
-    ``stopped`` (not wanted), ``check`` (its number waits for a person's check), ``looking``,
+    ``stopped`` (not wanted), ``looking``,
     or, of one that is here and did not just come, why it does not play (``_unplayed``), with
     ``again`` where its lost file can be got again. An admin is told of each whether it is
     wanted. Of a season the engine does not list, TMDB's episodes, ``stopped`` or ``later``."""
@@ -698,8 +696,6 @@ def missing(
             state = "moving"
         elif episode.air_date is None or episode.air_date > today:
             state = "later"
-        elif episode.held:
-            state = "check"
         else:
             state = "looking" if episode.wanted else "stopped"
         entry = {

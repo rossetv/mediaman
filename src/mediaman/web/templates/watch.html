@@ -52,21 +52,26 @@
 {%- endmacro %}
 
 {# Shown in place of the rows when the library has nothing; Discover rows, when there are any, load under it. #}
-{% macro empty_library(is_admin, tmdb_configured, libraries_picked, library_total) -%}
+{% macro empty_library(is_admin, tmdb_configured, libraries_picked, library_total, downloads_unset, downloads_off) -%}
 <section class="watch-empty">
   {{ icon("i-film", "watch-empty__icon") }}
   <h1 class="watch-empty__title">Nothing to watch yet</h1>
   {% if is_admin %}
   <p class="watch-empty__text">
     {% if library_total %}Watch can’t open what the scans found. Press Sync now in Settings, or see all titles below.
-    {% elif not libraries_picked %}Pick the libraries to scan{% if tmdb_configured %}, or search for something to download.{% else %}, and connect TMDB to search for titles to download.{% endif %}
-    {% elif tmdb_configured %}Nothing has been found in your libraries yet. Press Sync now in Settings, or search for something to download.
-    {% else %}Nothing has been found in your libraries yet. Connect TMDB to search for titles to download.{% endif %}
+    {% elif not libraries_picked %}Pick the libraries to scan{% if downloads_off %}.{% elif downloads_unset %}{% if not tmdb_configured %}, connect TMDB{% endif %} and set up downloading to get films and shows.{% elif tmdb_configured %}, or search for something to download.{% else %}, and connect TMDB to search for titles to download.{% endif %}
+    {% else %}Nothing has been found in your libraries yet.
+      {% if downloads_off %}Press Sync now in Settings.{% if not tmdb_configured %} Connect TMDB to search for titles.{% endif %}
+      {% elif downloads_unset %}{% if tmdb_configured %}Press Sync now in Settings, or set up downloading to get films and shows.{% else %}Connect TMDB and set up downloading to get films and shows.{% endif %}
+      {% elif tmdb_configured %}Press Sync now in Settings, or search for something to download.
+      {% else %}Connect TMDB to search for titles to download.{% endif %}
+    {% endif %}
   </p>
   <div class="watch-actions">
     {% if not library_total and not libraries_picked %}<a class="btn btn--lg watch-btn--play" href="/settings/libraries">Choose libraries</a>{% endif %}
     {% if not library_total and not tmdb_configured %}<a class="btn btn--lg {{ 'watch-btn--play' if libraries_picked else 'btn--secondary' }}" href="/settings/integrations/tmdb">Connect TMDB</a>{% endif %}
-    {% if library_total or (libraries_picked and tmdb_configured) %}<a class="btn btn--lg watch-btn--play" href="/settings#setg-general">Open Settings</a>{% endif %}
+    {% if downloads_unset and not library_total %}<a class="btn btn--lg {{ 'watch-btn--play' if libraries_picked and tmdb_configured else 'btn--secondary' }}" href="/settings/downloading">Set up downloading</a>{% endif %}
+    {% if library_total or (libraries_picked and (tmdb_configured or downloads_off)) %}<a class="btn btn--lg {{ 'btn--secondary' if not library_total and (downloads_unset or not tmdb_configured) else 'watch-btn--play' }}" href="/settings#setg-general">Open Settings</a>{% endif %}
   </div>
   {% else %}
   <p class="watch-empty__text">The library is empty for now. Check back soon, or ask whoever runs mediaman.</p>
@@ -102,7 +107,7 @@
     {% set shelf = [] if watch_error else rows %}
     {% set doors = [] if watch_error else doors %}
     <div class="watch-rows">
-      {% if not shelf and not doors and not watch_error %}{{ empty_library(is_admin, tmdb_configured, libraries_picked, library_total) }}{% endif %}
+      {% if not shelf and not doors and not watch_error %}{{ empty_library(is_admin, tmdb_configured, libraries_picked, library_total, downloads_unset, downloads_off) }}{% endif %}
       {% if dl_open %}<noscript><section class="dl-noscript" aria-labelledby="dl-noscript-title">
         <h2 class="watch-row__title" id="dl-noscript-title">Downloading</h2>
         {% set dl_says = {'ready': 'Ready to watch', 'almost_ready': 'Almost ready', 'needs_attention': 'Needs attention',

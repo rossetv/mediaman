@@ -29,7 +29,6 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import DISK_AWAY
 from mediaman.domain.eviction.orders import Order, Ordered, save_orders
 from mediaman.domain.library import catalog
@@ -37,7 +36,7 @@ from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes import downloads_act, tv_app
+from mediaman.web.routes import downloads_act
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.watch import (
@@ -51,6 +50,7 @@ from tests.helpers.factories import (
     insert_admin_user,
     insert_download_notification,
 )
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.node_batch import run_node
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     amy,
@@ -377,8 +377,6 @@ def test_a_card_says_the_words_of_its_title_s_page(conn, fake, pages, state, key
     told = [re.sub(r"^\d+% · (?!On hold).*", "Downloading", b["text"]) for b in buttons]
     if says is not None:
         assert told == [card_words.as_told(says, admin=admin) for admin in (True, False)]
-        on_tv = [tv_app._says(n)((f"tmdb-{key.kind}-{key.tmdb_id}",)) for n in ("alex", "amy")]
-        assert on_tv == told
 
 
 @pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
@@ -406,11 +404,11 @@ def test_a_download_that_stands_still_a_while_is_being_got_on_the_page_and_its_c
 @pytest.mark.parametrize(
     ("searches", "outcome", "said"),
     [
-        (0, "", "Looking for a copy"),
-        (0, "daily_limit", "Looking for a copy"),
-        (3, "unavailable", "Looking for a copy"),
-        (1, "none_found", "Not available yet"),
-        (1, "grabbed", "Not available yet"),
+        (0, "", "Still looking"),
+        (0, "daily_limit", "Still looking"),
+        (3, "unavailable", "Still looking"),
+        (1, "none_found", "Still looking"),
+        (1, "grabbed", "Still looking"),
     ],
     ids=["never-searched", "used-up", "no-answer", "found-nothing", "copy-failed"],
 )

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
@@ -15,6 +17,8 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import reads
+from mediaman.domain.eviction import aside
+from mediaman.domain.eviction import line as line_module
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.line import (
@@ -27,7 +31,7 @@ from mediaman.domain.eviction.line import (
 )
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.eviction.removed import note_removal
-from mediaman.platform.storage import deletion, mounts
+from mediaman.platform.storage import deletion, disk_reads, mounts
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
@@ -743,6 +747,66 @@ def test_files_a_slow_disk_has_yet_to_give_back_are_not_other(conn, root):
     storage = available(conn, disks=[disk], playing=NOBODY, cfg=ON, now=NOW)
 
     assert storage.other_bytes == other - 1000
+    parts = storage.stays_bytes + storage.reclaimable_bytes + storage.free_bytes
+    assert storage.leaving_bytes == 1000
+    assert parts + storage.leaving_bytes == storage.total_bytes
+
+
+def test_silent_folders_of_a_removal_are_waited_for_together_and_an_untrusted_disk_not_asked(
+    conn, root, monkeypatch
+):
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.3)
+    note_removal(conn, f"{root}/{deletion.ASIDE}/{'0' * 32}", 1000, at=NOW)
+    silent = {f"{root}/silent-{n}" for n in range(3)}
+    monkeypatch.setattr(aside, "folders", lambda _conn: {str(root), "/gone/films", *silent})
+    release, asked = threading.Event(), []
+
+    def waiting(folder):
+        asked.append(folder)
+        if folder in silent:
+            release.wait(5)
+        return {f"{folder}/one": 1000}
+
+    monkeypatch.setattr(aside, "waiting", waiting)
+    gone = LibraryDisk("/gone", ("2",), ("/gone",), 0, 0, False, "no answer")
+
+    started = time.monotonic()
+    storage = available(conn, disks=[_disk(), gone], playing=NOBODY, cfg=ON, now=NOW)
+    took = time.monotonic() - started
+    release.set()
+
+    assert took < 0.7
+    assert storage.leaving_bytes == 1000
+    assert "/gone/films" not in asked
+
+
+@pytest.mark.parametrize(
+    ("why", "reason"),
+    [
+        ("hand_picked", "hand_picked"),
+        ("not_tracked", "not_tracked"),
+        ("none_found", "none_found"),
+        ("error", "dates_unread"),
+    ],
+)
+def test_unread_dates_never_hide_why_a_title_could_not_come_back(
+    conn, root, monkeypatch, why, reason
+):
+    _movie(conn, root, "m")
+    conn.execute("UPDATE media_items SET added_at = 'garbage'")
+    if why == "hand_picked":
+        monkeypatch.setattr(line_module, "hand_picked_ids", lambda _conn: {"m"})
+    elif why == "not_tracked":
+        monkeypatch.setattr(line_module, "_engine_keys", lambda _engine, _rows: ({}, set()))
+    else:
+        conn.execute(
+            "INSERT INTO copy_checks (media_item_id, checked_at, found, reason)"
+            " VALUES ('m', ?, 0, ?)",
+            (_ago(1), why),
+        )
+    cfg = replace(ON, evict_only_recoverable=True)
+
+    assert _status(conn, cfg=cfg)["m"] == ("unreadable", reason)
 
 
 def _track(conn, media_id, *paths):

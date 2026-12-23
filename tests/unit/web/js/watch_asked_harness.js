@@ -184,8 +184,8 @@ const scenarios = {
   },
   // Shows that are only partly here with nothing more coming, on the row and in its "See all".
   async part_here() {
-    const notes = ['3 of 6 episodes are ready', '3 of 10 episodes are ready; 2 episodes are still missing', '1 episode is still missing', undefined];
-    const t = load({ items: notes.map((note, i) => item(i + 1, 'ready', { kind: 'show', held_ref: 'show-' + (i + 1), play: '/watch/play/' + (i + 1), ready_note: note, started: i === 3 })) });
+    const notes = ['3 of 6 episodes are ready', '3 of 10 episodes are ready', undefined];
+    const t = load({ items: notes.map((note, i) => item(i + 1, 'ready', { kind: 'show', held_ref: 'show-' + (i + 1), play: '/watch/play/' + (i + 1), ready_note: note, started: i === 2 })) });
     await settle();
     await t.strip([]);
     const grid = t.doc.body.appendChild(build(t.doc, ['div', { class: 'watch-grid' }]));

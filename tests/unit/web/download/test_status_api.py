@@ -13,11 +13,11 @@ from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import download as download_mod
 from mediaman.web.routes.download import router as download_router
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture(autouse=True)

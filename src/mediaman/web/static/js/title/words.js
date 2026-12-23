@@ -195,7 +195,8 @@
 
   /* One that waits for its turn, or is tried again after a hitch, is on its way like any other. */
   function wayText(x, now, p) {
-    if (x.state === 'needs_attention') return D().word('getting');
+    // A download paused by itself is queued, and is being got all the same.
+    if (x.state === 'needs_attention' || (x.wait === 'getting' && !stalled(x.state, now.outage))) return D().word('getting');
     if (x.state === 'queued' && !stalled(x.state, now.outage)) return D().word('waiting');
     return SEARCHED[x.state] ? looked(x) : p.text;
   }
@@ -539,7 +540,7 @@
       case 'almost_ready':
         return row('dl', which + (halted ? 'On hold' : D().word('placing')), { pct: which || known(p.several) ? come(s, s.all || s.out) : 100 });
       case 'queued':
-        return row('wait', halted ? 'On hold' : D().word('waiting'));
+        return row('wait', halted ? 'On hold' : D().word(p.wait === 'getting' ? 'getting' : 'waiting'));
       case 'needs_attention':
         return row('wait', D().word('getting'));
       case 'waiting_for_space':
@@ -612,16 +613,13 @@
   function deletedSaid(admin) { return admin ? 'Deleted' : 'Deleted by an admin'; }
 
   function seasonRow(s, admin, now, listed) {
-    var checks = s.checks || 0;
-    var count = checks ? (s.all || 0) + checks : s.all || s.out || listed.episode_count;
+    var count = s.all || s.out || listed.episode_count;
     var episodes = count ? plural(count, 'episode') : '';
     var lead = episodes ? episodes + ' · ' : '';
     // Of a season only some of which is wanted, an admin may get the rest.
     var more = s.askable || (admin && s.stopped > 0 && s.asked);
     function get(text) { return more && W.takes(now) ? { act: 'get', text: text } : null; }
 
-    if (checks && !s.part && !s.have && /^(held|partly_held|asked)$/.test(s.status)) return row('lost', lead + NOT_YET);
-    if (checks && s.status === 'held') return row('part', s.have + ' of ' + count + ' here', { pct: s.have / count * 100 });
     if (s.status === 'partly_held') {
       if (!known(s.have)) return row('part', 'Partly here', { press: get('Get') });
       var here = s.have + ' of ' + count + ' here';
@@ -691,7 +689,6 @@
     // Of a season nobody asked for and none of which is here, the day it was on says more.
     if (m.state === 'stopped') return s.asked ? 'Not fetched' : s.have ? 'Not asked for' : m.day ? day(m.day, true) : 'Not fetched';
     if (m.state === 'landed') return D().word('placing');
-    if (m.state === 'check') return NOT_YET;
     if (m.state === 'later') return m.day ? 'Out ' + day(m.day, true) : 'Not out yet';
     if (m.state === 'moving') {
       if (stalled('downloading', now.outage)) return 'On hold';

@@ -396,8 +396,6 @@ class LiveEngine:
 
     def health(self) -> api.Health:
         from mediaman.domain.engine import health_check
-        from mediaman.domain.engine.failures import held_problems
-        from mediaman.domain.engine.library import plex_match
         from mediaman.domain.library.scanner.repository.settings import (
             read_delete_allowed_roots_setting,
         )
@@ -433,10 +431,6 @@ class LiveEngine:
         if self._parts.watcher is not None:
             for title in allowance.made_way(conn, self._parts.watcher.refused()):
                 lines.append(api.NOT_REMOVED.format(title=title))
-        lines += [
-            *held_problems(conn),
-            *plex_match.problems(conn),
-        ]
         packs = [
             i
             for i in (self._searching(conn) if on and _found_unnamed_packs(conn) else ())
@@ -693,17 +687,6 @@ class LiveEngine:
         watcher = self._parts.watcher
         read = None if watcher is None else watcher.last_read()
         return None if read is None else datetime.fromtimestamp(read[1], UTC)
-
-    def carry_over(self) -> None:
-        if self._parts.mode != "on":
-            return
-        actions.rekey_at_switch_on(
-            self._conn(),
-            now=self._clock(),
-            client=self._client(),
-            mapper=self._parts.mapper,
-            secret_key=self._secret_key,
-        )
 
     def cancel(self, ref: str) -> None:
         _require_on(self._parts.mode)

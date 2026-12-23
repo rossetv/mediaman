@@ -668,6 +668,8 @@ def put_off(conn: sqlite3.Connection, ref: str, now: datetime) -> None:
     with state.own_transaction(conn):
         if _is_fetched(conn, ref):
             kept["ref"] = uuid.uuid4().hex
+            if kept.get("by_hand"):
+                _follow_choice(conn, ref, kept["ref"])
             conn.execute(
                 "UPDATE engine_events SET retrying = 1 WHERE ref = ? AND kind = 'failed'", (ref,)
             )
@@ -751,6 +753,48 @@ def record_choice(
             f"Chose a copy of '{title['title'] if title else ''}': {release.name}. [ref:{ref}{held}]",
             actor=by,
         )
+
+
+#: What the ``engine_meta`` key of a download that is a choice by hand fetched once more starts with:
+#: History, which only grows, knows the choice by the ref it had first.
+_BY_HAND = "by_hand:"
+
+
+def _follow_choice(conn: sqlite3.Connection, ref: str, again: str) -> None:
+    """The copy chosen by hand as *ref* is fetched as *again* now."""
+    conn.execute("DELETE FROM engine_meta WHERE key = ?", (f"{_BY_HAND}{ref}",))
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, '1')", (f"{_BY_HAND}{again}",))
+    # Activity follows this from a failed try of the copy to the next.
+    conn.execute(
+        "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (f"again:{ref}", again)
+    )
+
+
+def is_by_hand(conn: sqlite3.Connection, ref: str) -> bool:
+    """Whether the download *ref* is of a copy chosen by hand."""
+    found = conn.execute(
+        "SELECT 1 FROM engine_meta WHERE key = ? UNION ALL SELECT 1 FROM audit_log"
+        " WHERE action = 'copy_chosen' AND instr(detail, ?) > 0 LIMIT 1",
+        (f"{_BY_HAND}{ref}", f" [ref:{ref}"),
+    ).fetchone()
+    return found is not None
+
+
+def choose_again(
+    conn: sqlite3.Connection, unit: Unit, candidate: Candidate, ref: str, now: datetime
+) -> bool:
+    """Have the copy chosen by hand whose download *ref* came to nothing fetched once more, as soon
+    as there is room. False where another came for it since."""
+    try:
+        again = keep(conn, unit, candidate, now, picked=True, by_hand=True)
+    except GrabRefused:
+        return False
+    with state.own_transaction(conn):
+        _follow_choice(conn, ref, again)
+        conn.execute(
+            "UPDATE engine_events SET retrying = 1 WHERE ref = ? AND kind = 'failed'", (ref,)
+        )
+    return True
 
 
 def last_choice(

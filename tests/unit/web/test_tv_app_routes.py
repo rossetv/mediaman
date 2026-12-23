@@ -23,7 +23,6 @@ from mediaman.domain.auth import tv_viewer
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.metadata.plex_watch import PlexWatch
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.domain.media_actions import seasons as _seasons
@@ -36,6 +35,7 @@ from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.users.sessions import router as sessions_router
 from mediaman.web.routes.watch import stream_api
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
 from tests.unit.web.test_tv_device_app import App, _with_thumb, amy, bob, home, tv  # noqa: F401
 from tests.unit.web.test_tv_device_app import app as device_app  # noqa: F401
@@ -312,10 +312,10 @@ def test_an_episode_still_is_fetched_wide_enough_for_the_widest_card_it_is_drawn
         {"thumb_url": "/api/watch/thumb/101", "poster_url": "/api/poster/101"},
     )
     widths = _plex_widths(tv, monkeypatch, [shown["thumb_url"], shown["poster_url"]])
-    assert widths == ["600", "300"]
+    assert widths == ["480", "300"]
 
 
-def test_a_narrow_width_the_web_page_asks_is_widened_to_the_tvs_card(tv, home, app, monkeypatch):
+def test_the_width_the_web_page_asks_is_not_the_one_the_tv_asks_for(tv, home, app, monkeypatch):
     shown = tv_app._pictures(
         _Request(app),
         _held(tv),
@@ -326,7 +326,18 @@ def test_a_narrow_width_the_web_page_asks_is_widened_to_the_tvs_card(tv, home, a
         },
     )
     addresses = [shown["thumb_url"], shown["poster_url"], shown["poster"]]
-    assert _plex_widths(tv, monkeypatch, addresses) == ["600", "300", "960"]
+    assert _plex_widths(tv, monkeypatch, addresses) == ["480", "300", "300"]
+
+
+def test_a_poster_drawn_on_a_wide_card_or_as_a_films_own_is_fetched_at_that_width(
+    tv, home, library, conn, monkeypatch
+):
+    # Continue watching's cards are 420 px wide, and a film's page draws its poster 400 px wide.
+    _watched_part(conn, "amy", "102")
+    cards = _row(tv.get("app/home").json(), "continue") + tv.get("app/row/continue").json()["items"]
+    title = tv.get("app/title/movie-101").json()
+    addresses = [card["poster"] for card in cards] + [title["poster_url"]]
+    assert set(_plex_widths(tv, monkeypatch, addresses)) == {"480"}
 
 
 def test_home_is_the_chosen_persons_not_the_tv_owners(tv, home, library, conn):
@@ -637,7 +648,7 @@ def test_tmdb_pictures_are_given_at_a_size_the_tv_may_load_and_plex_backdrops_as
     ("screen", "kinds"),
     [
         ("1280", ("tmdb-w342", "tmdb-w780", "tmdb-w1280")),
-        ("1920", ("tmdb-w500", "tmdb-w780", "tmdb-w1280")),
+        ("1920", ("tmdb-w342", "tmdb-w780", "tmdb-w1280")),
     ],
 )
 def test_tmdb_pictures_are_asked_for_at_the_width_the_tvs_screen_draws_them(
@@ -694,14 +705,6 @@ def test_the_screen_width_a_tv_says_is_read_only_as_up_to_five_ascii_digits(app,
     request = _Request(app)
     request.headers = {"x-tv-width": said}
     assert tv_app._scale(request) == pytest.approx(scale)
-
-
-@pytest.mark.parametrize(
-    ("asked", "width"), [("²", "300"), ("9" * 50, "300"), ("-1", "300"), ("600", "600")]
-)
-def test_a_picture_width_the_page_names_is_read_only_as_ascii_digits(tv, home, app, asked, width):
-    shown = tv_app._picture(_Request(app), _held(tv), f"/api/poster/101?w={asked}", named=False)
-    assert parse_qs(urlsplit(shown).query)["w"] == [width]
 
 
 def _plex_has_art(monkeypatch, tmp_path):

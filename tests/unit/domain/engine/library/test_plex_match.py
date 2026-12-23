@@ -44,30 +44,28 @@ def _scanned(conn, ids, paths, *, key="200", year=2020):
     conn.commit()
 
 
-def _told(conn, secret_key):
-    return [p for p in plex_match.problems(conn) if "Fix Match" in p]
+def _found(conn):
+    return [(m.ours, m.theirs) for m in plex_match.mismatches(conn)]
 
 
-def test_a_show_plex_takes_for_another_is_told_once_until_plex_has_it_right(conn, root, secret_key):
+def test_a_show_plex_takes_for_another_is_found_until_plex_has_it_right(conn, root):
     files = _show(conn, root, OLDER, 2001, "Harbour Lights")
     _scanned(conn, NEWER, files[:1])
     _scanned(conn, NEWER, files[1:], key="201")
 
-    (told,) = _told(conn, secret_key)
-    assert "Harbour Lights (2001)" in told and "Harbour Lights (2020)" in told
+    assert set(_found(conn)) == {("Harbour Lights (2001)", "Harbour Lights (2020)")}
 
     _scanned(conn, OLDER, files[:1], year=2001)
     _scanned(conn, OLDER, files[1:], key="201", year=2001)
-    assert _told(conn, secret_key) == []
+    assert _found(conn) == []
 
 
-def test_a_show_mixed_into_another_that_has_its_own_files_is_told(conn, root, secret_key):
+def test_a_show_mixed_into_another_that_has_its_own_files_is_told(conn, root):
     older = _show(conn, root, OLDER, 2001, "Harbour Lights")
     newer = _show(conn, root, NEWER, 2020, "Harbour Lights (2020) {tmdb-7002}")
     _scanned(conn, NEWER, [*newer, *older])
 
-    (told,) = _told(conn, secret_key)
-    assert told.startswith("Plex takes files of Harbour Lights (2001) ")
+    assert _found(conn) == [("Harbour Lights (2001)", "Harbour Lights (2020)")]
 
 
 @pytest.mark.parametrize(
@@ -75,28 +73,28 @@ def test_a_show_mixed_into_another_that_has_its_own_files_is_told(conn, root, se
     [(None, None), (None, 9001), (7001, None), (7777, 9001), (7001, 9999)],
     ids=["none", "an old agent's", "TMDB's alone", "one source moved it", "the other did"],
 )
-def test_ids_that_are_missing_or_agree_in_one_source_are_not_told(conn, root, secret_key, ids):
+def test_ids_that_are_missing_or_agree_in_one_source_are_not_told(conn, root, ids):
     _scanned(conn, ids, _show(conn, root, OLDER, 2001, "Harbour Lights"))
 
-    assert _told(conn, secret_key) == []
+    assert _found(conn) == []
 
 
-def test_a_file_both_shows_are_said_to_have_is_not_told(conn, root, secret_key):
+def test_a_file_both_shows_are_said_to_have_is_not_told(conn, root):
     files = _show(conn, root, OLDER, 2001, "Harbour Lights")
     _show(conn, root, NEWER, 2020, "Harbour Lights")
     _scanned(conn, NEWER, files)
 
-    assert _told(conn, secret_key) == []
+    assert _found(conn) == []
 
 
-def test_a_season_plex_no_longer_lists_is_not_told(conn, root, secret_key):
+def test_a_season_plex_no_longer_lists_is_not_told(conn, root):
     _scanned(conn, NEWER, _show(conn, root, OLDER, 2001, "Harbour Lights"))
     conn.execute("UPDATE media_items SET unlisted = 1")
 
-    assert _told(conn, secret_key) == []
+    assert _found(conn) == []
 
 
-def test_a_film_plex_takes_for_another_is_told(conn, secret_key):
+def test_a_film_plex_takes_for_another_is_told(conn):
     films = store.add_root_folder(conn, "movie", "/films", NOW)
     film = store.add_movie(
         conn, tmdb_id=31, title="Élan", now=NOW, year=1999, root_folder_id=films, path="Élan (1999)"
@@ -112,8 +110,7 @@ def test_a_film_plex_takes_for_another_is_told(conn, secret_key):
         library_id="2", media_type="movie", import_date=NOW,
     )  # fmt: skip
 
-    (told,) = _told(conn, secret_key)
-    assert "Élan (1999)" in told and "Elan (2019)" in told
+    assert _found(conn) == [("Élan (1999)", "Elan (2019)")]
 
 
 def test_a_show_plex_takes_for_another_is_found_where_plex_names_the_folder_its_own_way(conn, root):

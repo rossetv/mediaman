@@ -299,7 +299,11 @@ def _taking(
             e.id
             for e in ctx.episodes
             if (season is None or e.season == season)
-            and (e.id in candidate.episode_ids if episode is None else e.number == episode)
+            and (
+                e.id in candidate.episode_ids and e.id not in ctx.dropped
+                if episode is None
+                else e.number == episode
+            )
         ]
         held = candidate.episode_ids
     coming = live.active
@@ -314,7 +318,8 @@ def _taking(
         }
         taken = (set(free) | missing) - coming
         lacks = any(
-            e.aired and e.season in seasons and e.id not in ctx.standings for e in ctx.episodes
+            e.aired and e.season in seasons and e.id not in {*ctx.standings, *ctx.dropped}
+            for e in ctx.episodes
         )
         if episode is None and lacks:
             # While one is missing, a file goes only for a copy with nothing against it.
@@ -2200,7 +2205,7 @@ class SearchRunner:
         blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
         verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free, every=every)
         if blocklisted:
-            why = failures.why_blocked(conn, ctx, candidate)
+            why = failures.why_blocked(conn, ctx, candidate, bad)
             theirs = replace(ctx, chosen=ctx.chosen | {_key(candidate)})
             reason = Reason.BLOCKLISTED
             if not failures.is_blocked(conn, theirs, candidate, bad):

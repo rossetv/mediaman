@@ -24,7 +24,6 @@ _URL_MAX = 2048
 
 #: What opening a saved key raises when it was sealed under another secret key or is damaged.
 KEY_UNREADABLE = (InvalidTag, CryptoInputError, ValueError)
-KEY_UNREADABLE_WORDS = "A saved key could not be read; enter it again."
 
 
 def require_engine() -> None:

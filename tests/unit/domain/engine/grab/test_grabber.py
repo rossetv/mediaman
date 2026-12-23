@@ -41,7 +41,7 @@ from mediaman.domain.engine.decide.types import (
 )
 from mediaman.domain.engine.decide.whose import Show, Whose
 from mediaman.domain.engine.grab import grabber as grabber_module
-from mediaman.domain.engine.grab.grabber import Grabber, LibraryAsks, LibraryAway, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, LibraryAway, LibraryShut, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import (
     NewznabIndexerError,
@@ -1284,7 +1284,7 @@ def test_nothing_is_taken_for_a_folder_that_takes_no_writing_and_the_refusal_say
     presence.choose(world.conn, lambda _: False, [str(library)])
     ctx = world.tv()
 
-    with pytest.raises(LibraryAsks) as refused:
+    with pytest.raises(LibraryShut) as refused:
         world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="press")
 
     assert refused.value.asks.folder == "TV"

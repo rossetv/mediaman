@@ -18,7 +18,6 @@ from mediaman.shared.time import parse_iso_utc
 
 #: Events older than this are pruned. Longer than ``api.EVENTS_KEPT``, which readers may rely on.
 RETENTION = timedelta(days=90)
-PAGE = 50
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)  # a row's time is always written by the engine
 
 
@@ -71,19 +70,6 @@ def read_events(
     rows = conn.execute(
         f"SELECT * FROM engine_events WHERE {' AND '.join(['id > ?', *where])} ORDER BY id LIMIT ?",
         (after, *params, -1 if limit is None else limit),
-    ).fetchall()
-    return tuple(_event(r) for r in rows)
-
-
-def title_events(
-    conn: sqlite3.Connection, key: api.TitleKey, *, before: int | None = None, limit: int = PAGE
-) -> tuple[api.Event, ...]:
-    """A title's events, newest first, *limit* at a time: hand the last ``seq`` of a page as
-    *before* to get the next, older one."""
-    rows = conn.execute(
-        "SELECT * FROM engine_events WHERE title_kind = ? AND tmdb_id = ? AND id < ?"
-        " ORDER BY id DESC LIMIT ?",
-        (key.kind, key.tmdb_id, before if before is not None else 1 << 62, limit),
     ).fetchall()
     return tuple(_event(r) for r in rows)
 

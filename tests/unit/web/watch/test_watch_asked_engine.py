@@ -11,9 +11,9 @@ import pytest
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.watch.test_watch_asked_api import (  # noqa: F401 - fixtures
     ADDRESS,
     NOW,

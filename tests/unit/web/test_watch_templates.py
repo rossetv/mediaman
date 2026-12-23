@@ -791,6 +791,40 @@ def test_an_admin_s_empty_home_asks_only_for_what_is_missing_and_leads_there(
         assert not section or settings_section_valid(section, sub or None)
 
 
+@pytest.mark.parametrize(
+    ("picked", "tmdb", "leads"),
+    [
+        (True, True, ["/settings/downloading", "/settings#setg-general"]),
+        (True, False, ["/settings/integrations/tmdb", "/settings/downloading"]),
+        (False, True, ["/settings/libraries", "/settings/downloading"]),
+    ],
+)
+def test_an_admin_s_empty_home_with_no_downloading_set_up_leads_there(
+    picked: bool, tmdb: bool, leads: list[str]
+) -> None:
+    html = _watch(
+        is_admin=True, libraries_picked=picked, tmdb_configured=tmdb, downloads_unset=True
+    )
+    empty = re.search(r'<section class="watch-empty">(.*?)</section>', html, re.S)
+
+    assert empty
+    assert "set up downloading" in empty.group(1)
+    assert "something to download" not in empty.group(1)
+    assert "to download." not in empty.group(1)
+    assert re.findall(r'<a [^>]*href="([^"]*)"', empty.group(1)) == leads
+
+
+@pytest.mark.parametrize("tmdb", [True, False])
+def test_an_empty_home_promises_no_download_while_downloads_are_switched_off(tmdb: bool) -> None:
+    html = _watch(is_admin=True, libraries_picked=True, tmdb_configured=tmdb, downloads_off=True)
+    empty = re.search(r'<section class="watch-empty">(.*?)</section>', html, re.S)
+
+    assert empty
+    assert "download" not in empty.group(1)
+    # Its words name Settings, so a button opens it.
+    assert 'href="/settings#setg-general"' in empty.group(1)
+
+
 def test_a_viewer_s_empty_home_sends_them_to_whoever_runs_it() -> None:
     html = _watch(is_admin=False)
     empty = re.search(r'<section class="watch-empty">(.*?)</section>', html, re.S)

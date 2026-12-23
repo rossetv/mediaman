@@ -92,8 +92,8 @@
           var going = job && (job.state === 'running' || job.state === 'applying');
           /* The read that follows saving the libraries is lost with a restart, and nothing else
              would read them: it is asked for again. */
-          /* A move that waits to be applied, or still holds its keys, reads them itself. */
-          var waits = job && (job.state === 'ready' || job.held);
+          /* A move that still holds its keys reads them itself. */
+          var waits = job && job.held;
           if (!asked && ctx.job && !going && !waits && !ctx.job.elsewhere && !ctx.state.library.read && ctx.state.plex.state === 'ok') {
             asked = true;
             scan().then(function () { return ctx.reload(); }, function (err) {

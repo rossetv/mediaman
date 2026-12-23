@@ -324,15 +324,19 @@ def held_for_library(conn: sqlite3.Connection) -> list[int]:
 def full_titles(conn: sqlite3.Connection) -> set[tuple[str, int]]:
     """The titles so many of whose downloads are on their way, or not yet judged, that the rest
     waits. Not one held, nor one whose import waits: a disk or a viewer it waits for must not stop
-    the others."""
+    the others. Nor one that may stand for days, as those before it ended with nothing blamed."""
+    # Imported here: it queues searches through this module.
+    from mediaman.domain.engine.failures import may_stand
+
     return {
-        (row[0], row[1])
-        for row in conn.execute(
-            "SELECT kind, title_id FROM engine_grabs g"  # nosec B608
+        (kind, title_id)
+        for kind, title_id, ids in conn.execute(
+            "SELECT kind, title_id, json_group_array(g.id) FROM engine_grabs g"  # nosec B608
             " WHERE state IN ('sending', 'queued', 'downloading', 'completed', 'importing')"
             f" AND NOT ({_IMPORT_STANDS_SQL}) GROUP BY kind, title_id HAVING COUNT(*) >= ?",
             (AT_ONCE,),
-        )
+        ).fetchall()
+        if sum(not may_stand(conn, grab_id) for grab_id in json.loads(ids)) >= AT_ONCE
     }
 
 

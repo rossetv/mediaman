@@ -60,12 +60,10 @@ from typing import Any
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import (
-    DownloadClient,
     DownloadClientError,
     DownloadJob,
     JobStatus,
 )
-from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
 from mediaman.domain.engine.decide.reading import season_aside
 from mediaman.domain.engine.decide.types import Unit
@@ -94,6 +92,7 @@ from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
     is_cut_short,
+    read_parts,
     read_runtime,
 )
 from mediaman.domain.engine.importing.select import (
@@ -110,7 +109,6 @@ from mediaman.domain.engine.importing.select import (
     UnsafeJobPath,
     VideoFile,
     Videos,
-    agree,
     archive_bytes,
     find_grab,
     has_program,
@@ -131,7 +129,6 @@ from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.problems import CannotFile, CannotFileFor
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision
-from mediaman.domain.engine.release.same import release_key
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner._sync_library import mark_replaced
@@ -331,10 +328,6 @@ def cannot_file(conn: sqlite3.Connection) -> CannotFile | None:
     return None
 
 
-#: A row of ``engine_grabs`` named g that waits for a person to fix something.
-WAITS_FOR_A_FIX_SQL = "(g.state = 'held' AND g.our_fault = 1)"
-
-
 _GRAB_QUALITY = (
     "quality_source",
     "quality_resolution",
@@ -500,6 +493,23 @@ def disk_away(conn: sqlite3.Connection, path: str) -> bool:
     return not (_listable(path) if library is None else _mounted(conn, library))
 
 
+def _disk_fault(
+    conn: sqlite3.Connection, grab: GrabMatch, local_path: str, flagged: Sequence[Left]
+) -> str:
+    """What is wrong with the disks a download was looked through on, by which nothing found there
+    speaks against its release; "" where they are well."""
+    try:
+        for left in flagged:
+            if left.reason is Reason.UNKNOWN_RUNTIME:
+                read_parts(left.file.path)
+    except OSError as exc:
+        return unreadable_reason(conn, local_path, exc)
+    if disk_away(conn, local_path):
+        return DISK_AWAY
+    title = _title(conn, grab)
+    return "" if title is None else _root_fault(conn, title.root)
+
+
 def _library_of(path: str) -> str | None:
     """The library folder whose incoming folder *path* is in; None outside one."""
     parts = Path(path).parts
@@ -637,53 +647,6 @@ def unfinished_titles(conn: sqlite3.Connection, *, but: str | None = None) -> li
     return [cleanup.Grabbed(str(r[0]), str(r[1]), str(r[2])) for r in rows]
 
 
-def stop_for_eviction(
-    conn: sqlite3.Connection,
-    grab_ids: Sequence[int],
-    now: str,
-    *,
-    client: DownloadClient | None,
-    mapper: PathMapper,
-) -> list[int]:
-    """Cancel the grabs an eviction returned (mark_evicted's list), and remove their jobs
-    and job folders from the download client, so nothing more of the evicted title is
-    downloaded or left on disk. *client* is None when none is set up.
-
-    A grab still being sent is cancelled too, and its sender takes back out a send that
-    lands. A grab being imported cannot be cancelled from outside, and its files are not
-    touched: an import stops at its next eviction check. Returns those grabs' ids."""
-    left: list[int] = []
-    cancelled: list[str] = []
-    for grab_id in grab_ids:
-        row = state.get_grab(conn, grab_id)
-        if row is None or "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
-            if row is not None and row["state"] == "importing":
-                left.append(grab_id)
-            continue
-        try:
-            # The row first: once cancelled, no import can start on the folder removed below.
-            state.set_grab_state(conn, grab_id, "cancelled", now, error="the title was evicted")
-        except ValueError:
-            # An import took the grab since it was read.
-            left.append(grab_id)
-            continue
-        if any(step["step"] in _OPEN for step in _steps(conn, grab_id)):
-            # A file it placed and did not record goes back to the folder when it resumes.
-            logger.info("the job of evicted grab %s is kept until its import stops", grab_id)
-        else:
-            cancelled.append(row["tracking_id"])
-    if client is not None:
-        removed = cleanup.remove_jobs(
-            client, cancelled, mapper=mapper, titles=unfinished_titles(conn)
-        )
-        for tracking, done in removed.items():
-            if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
-                logger.warning(
-                    "the job of an evicted title was kept (%s): %s", tracking, done.detail
-                )
-    return left
-
-
 class Importer:
     """Imports finished downloads. Each call takes its connection from *connect*, so a
     worker thread uses its own; nothing here starts a thread."""
@@ -764,7 +727,7 @@ class Importer:
             # of them failed: that one does not wait for it.
             again = flagged is None or grab.state != "importing" or _failed(conn, grab.grab_id)
             if again and local_path:  # not without its job, as when only an old file is to go
-                flagged = self._plan(conn, grab, local_path, job)
+                flagged = self._plan_surely(conn, grab, local_path, job)
         except _Hold as hold:
             return self._held(conn, grab.grab_id, str(hold))
         except _Stop as stop:
@@ -807,7 +770,7 @@ class Importer:
 
     def _keep_lengths(self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str) -> None:
         """Remember how long each video of the download runs that only the length listed speaks
-        against. Where another release runs so too the list is wrong, and both may be fetched."""
+        against. Where another release runs so too the list is wrong (failures.lift_refusals)."""
         try:
             files = video_files(Path(local_path))
             look = Videos(files, grab, self._read, self._elsewhere(conn, grab, refused=False))
@@ -819,22 +782,8 @@ class Importer:
         except (JobTooLarge, UnsafeJobPath, OSError, _Hold) as exc:
             logger.info("the lengths of %s are not known: %s", grab.release_title, exc)
             return
-        if not ran:
-            return
-        state.keep_lengths(conn, grab.grab_id, ran)
-        wrong = namesakes.given_up(conn, films=grab.kind == "movie")
-        alike = {
-            other
-            for other, theirs in _refused(conn, grab)
-            for mine in ran
-            if theirs.items == mine.items
-            and not failures.is_same_upload(theirs.size, mine.size)
-            and agree(theirs.seconds, mine.seconds)
-            # A good file of the library says how long it runs.
-            and set(_old_files(conn, grab, mine.items)) <= wrong
-        }
-        if alike:
-            state.free_lengths(conn, [grab.grab_id, *alike])
+        if ran:
+            state.keep_lengths(conn, grab.grab_id, ran)
 
     def resume(self, grab_id: int, copied: Mapping[int, Outcome] | None = None) -> ImportResult:
         """Carry on the unfinished steps of a grab's import, as after a crash. *copied*
@@ -977,11 +926,11 @@ class Importer:
                 yield had
             elif not set(_old_files(conn, grab, ids)) <= replaced():
                 return
-            for _, ran in others():
-                # One upload vouches for itself under no name.
+            own = (grab.release_title, file.size)
+            for release, ran in others():
                 if (
                     ran.items == ids
-                    and not failures.is_same_upload(ran.size, file.size)
+                    and failures.are_independent(grab.kind, own, (release, ran.size))
                     and ran.seconds >= (1 - AGREES) * (had or 0)
                 ):
                     yield ran.seconds
@@ -1020,10 +969,11 @@ class Importer:
         total = 0.0
         for file_id in files:
             path = _file_path(conn, grab.kind, file_id)
-            try:
-                length = self._read(Path(path)) if path and _plain_file(path) else None
-            except NotAVideo:
-                length = None
+            length = None
+            if path and _plain_file(path):
+                with contextlib.suppress(NotAVideo):
+                    # Read once more where it cannot be read, as one of the download is.
+                    length = self._read(Path(path)) or self._read(Path(path))
             if not length:
                 return 0.0
             total += length
@@ -1061,6 +1011,27 @@ class Importer:
         return listed * 60 if listed else None
 
     # --- planning -------------------------------------------------------------
+
+    def _plan_surely(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        local_path: str,
+        job: DownloadJob,
+        *,
+        again: bool = True,
+    ) -> tuple[Left, ...]:
+        """``_plan``, whose word against the release counts only while the disks are there after it,
+        and where a file could not be read only when a second look says so too: one on a disk that
+        goes for a moment looks like a bad file."""
+        try:
+            return self._plan(conn, grab, local_path, job)
+        except _NothingToImport as nothing:
+            if fault := _disk_fault(conn, grab, local_path, nothing.flagged):
+                raise _Hold(fault) from None
+            if not again or all(f.reason is not Reason.UNKNOWN_RUNTIME for f in nothing.flagged):
+                raise
+        return self._plan_surely(conn, grab, local_path, job, again=False)
 
     def _plan(
         self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, job: DownloadJob
@@ -1966,16 +1937,14 @@ def _move_grab(
         state.set_grab_state(conn, grab_id, to, now, error=error)
 
 
-def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[tuple[int, state.Ran]]:
-    """The videos of the title that were refused for their length alone, with the download each was
-    of: those of other releases than the one of *grab*. None where another title has the name, as it
-    would not show which of them it is."""
+def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[tuple[str, state.Ran]]:
+    """The videos of the title that were refused for their length alone, each with its release. None
+    where another title has the name, as it would not show which of them it is."""
     if grab.namesakes:
         return []
     return [
-        (grab_id, ran)
-        for grab_id, release, videos in state.kept_lengths(conn, grab.kind, grab.title_id)
-        if release_key(release) != release_key(grab.release_title)
+        (release, ran)
+        for _, release, videos in state.kept_lengths(conn, grab.kind, grab.title_id)
         for ran in videos
     ]
 

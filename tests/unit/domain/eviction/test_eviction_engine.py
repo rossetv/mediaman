@@ -12,7 +12,6 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import DiskUse, EpisodeRef, Landing, QueueStatus, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import copies, incoming, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult, check_ahead, check_now
@@ -22,6 +21,7 @@ from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.platform.storage import deletion as storage_deletion
 from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 NOBODY = PlayingNow(frozenset(), frozenset(), True)

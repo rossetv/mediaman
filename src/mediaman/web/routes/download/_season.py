@@ -45,10 +45,7 @@ def season_name(season_number: int) -> str:
     return "Specials" if season_number == 0 else f"Season {season_number}"
 
 
-def already_there(season_number: int, title: str, waiting: str = "") -> str:
-    """The start of the answer for a season that is complete; *waiting* says what of it is
-    missing all the same."""
-    if waiting:
-        return f"{season_name(season_number)} of '{title}' is here, but {waiting}."
+def already_there(season_number: int, title: str) -> str:
+    """The start of the answer for a season that is complete."""
     verb = "exist" if season_number == 0 else "exists"
     return f"{season_name(season_number)} of '{title}' already {verb}"

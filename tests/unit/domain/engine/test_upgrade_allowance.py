@@ -17,7 +17,6 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.planner import DueSearch
 from mediaman.domain.engine.decide.types import Unit, Verdict
 from mediaman.domain.engine.decide.whose import Says, Show, Whose
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import HeldBack
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
@@ -28,6 +27,7 @@ from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.upgrade import Standing
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.platform.db import get_db
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.engine.grab.test_grabber import ISO, NOW, World
 
 GB = 1024**3

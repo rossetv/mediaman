@@ -8,11 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import EngineError, GrabRefused, RejectionKind, TitleKey
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.importing.run import Folder, Result
 from mediaman.domain.engine.library import namesakes, store
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, World
@@ -346,3 +347,18 @@ def test_a_film_with_no_folder_gets_one_with_its_year_and_id(world):
     assert world.download(SILENT, "a.mkv", minutes=100)[0].result is Result.IMPORTED
     folder = Path(store.get_title_path(world.conn, "movie", world.film))
     assert folder.name == "Lantern (2019) {tmdb-801}"
+
+
+@pytest.mark.parametrize(("another", "freed"), [(False, 2), (True, 0)], ids=["alone", "another"])
+def test_no_length_frees_a_films_copies_where_another_film_has_its_name(
+    world, monkeypatch, another, freed
+):
+    # Whatever has the two refused though they agree.
+    monkeypatch.setattr(run, "_refused", lambda _conn, _grab: [])
+    for group, tracking in (("ONE", "t1"), ("TWO", "t2" + "+" * 100)):
+        release = f"Lantern.2019.1080p.WEB-DL.H.264-{group}"
+        world.download(release, "a.mkv", minutes=30, there=100, tracking=tracking)
+    if another:
+        world.outside()
+
+    assert failures.lift_refusals(world.conn, ISO) == freed

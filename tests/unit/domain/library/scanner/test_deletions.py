@@ -13,7 +13,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.platform.db import init_db
@@ -23,6 +22,7 @@ from tests.helpers.factories import (
     insert_media_item,
     insert_scheduled_action,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture(autouse=True)

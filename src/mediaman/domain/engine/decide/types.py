@@ -126,6 +126,8 @@ class TitleContext:
     wanted: frozenset[int] = frozenset()
     #: Slots evicted: never wanted again until a person asks.
     evicted: frozenset[int] = frozenset()
+    #: Episodes with a file whose number the source has no longer: nothing is looked for there.
+    dropped: frozenset[int] = frozenset()
     #: The file each slot has, scored with ``merged.language_score``; a slot with no file, or
     #: with one that is another show's, is absent.
     standings: Mapping[int, Standing] = field(default_factory=dict)

@@ -173,6 +173,7 @@ def test_downloads_has_a_row_for_an_unlisted_episode_only_while_it_comes(conn, m
         "UPDATE engine_episodes SET monitored = 1, gone_from_source_at = ? WHERE id = ?",
         (NOW.isoformat(), episode),
     )
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     conn.commit()
 
     def rows():

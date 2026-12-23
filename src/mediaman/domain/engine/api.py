@@ -72,9 +72,6 @@ NO_ROOM = "The library disk is full"
 #: What the ``attention`` of a season still searched for says when all that was found of it are packs
 #: left out for their videos' names.
 UNNAMED_PACKS = "Only packs whose videos’ names don’t say their episodes were found"
-#: What the ``attention`` of a season still searched for says when so many copies of it were another
-#: show's that only one that says it is this show's is taken.
-ANOTHERS = "The copies found were, or may be, another show’s, so only one that says it’s this show is taken"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
 #: it, is no longer wanted.
 UNWANTED = "no longer wanted"
@@ -282,9 +279,6 @@ class SeasonState:
     #: Wanted, and not given up: False where episodes were stopped and no other is to be had,
     #: now or later. What is told of a season being on its way goes by this.
     active: bool
-    #: Of a wanted season: aired, wanted episodes without a file that wait for a person's check
-    #: of their numbers. Nothing searches for them, so they keep nothing from being ready.
-    held: int = 0
     #: Not counted above: aired a while ago, without a file, and no longer listed by the source.
     unlisted: int = 0
     #: Those of them that are searched for all the same.
@@ -356,8 +350,7 @@ class QueueItem:
     replaces_existing: bool = False
     #: What is wrong, in plain words, when it needs attention; while searching, ``NO_ROOM`` when
     #: the last search found a release the disk has no room for, ``UNNAMED_PACKS`` when what was
-    #: found is left out for that, ``ANOTHERS`` when most of it is, and ``MAYBE_ANOTHER`` when what
-    #: was found waits for an admin.
+    #: found is left out for that.
     attention: str = ""
     #: Held only while a disk is away: it goes on by itself once that is back.
     disk_away: bool = False
@@ -841,8 +834,6 @@ class EpisodeState:
     has_file: bool
     #: Of the file; "" without one.
     quality: str = ""
-    #: Aired, with no file, and waiting for a person's check of its number: nothing searches for it.
-    held: bool = False
 
 
 @dataclass(frozen=True)
@@ -859,7 +850,7 @@ class BlockedRelease:
 
 @dataclass(frozen=True)
 class TitleIds:
-    """The engine's own row ids, as migrate.rekey writes them into title_swaps and
+    """The engine's own row ids, as kept in title_swaps and
     language_copies (arr_id, episode_id, episode_ids, old_file_id). For those rows alone;
     never parse elsewhere."""
 
@@ -1087,12 +1078,6 @@ class Engine(Protocol):
         title's and not another's of the name, and is refused, or left for a person once down,
         where in doubt.
         """
-        ...
-
-    def carry_over(self) -> None:
-        """Move the rows mediaman keyed by Sonarr and Radarr ids over to the engine's, as a
-        start does, once what held it back may be gone: an import, or their settings removed.
-        Changes nothing where they are moved already or cannot be yet."""
         ...
 
     def cancel(self, ref: str) -> None:

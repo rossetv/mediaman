@@ -285,7 +285,11 @@ def _group_records(
         season = seasons.get(row["slot"])
         key = group, season
         slots = failed.setdefault(key, set())
-        its_fault = row["state"] == "failed" and not row["our_fault"]
+        its_fault = (
+            row["state"] == "failed"
+            and not row["our_fault"]
+            and row["last_error"] not in failures.FORGIVEN_ONCE
+        )
         if its_fault or name_key(row["release_title"]) in ctx.refused:
             slots.add(row["slot"])
         if row["state_since"] <= asked.get(season, ""):
@@ -496,6 +500,7 @@ def _series(
     episodes: list[Episode] = []
     wanted: set[int] = set()
     evicted: set[int] = set()
+    dropped: set[int] = set()
     standings: dict[int, Standing] = {}
     stopped: set[int] = set()
     mistaken: set[int] = set()
@@ -509,12 +514,19 @@ def _series(
     for row in rows:
         season = seasons.get(row["season_number"])
         evicted_season = season is not None and season["evicted_at"] is not None
+        looked_for = (
+            row["gone_from_source_at"] is None
+            or row["numbering_settled"]
+            or series["numbering_source"] == "frozen"
+            or all(number != row["season_number"] for number, _ in listed)
+        )
         asked = bool(
             series["monitored"]
             and season is not None
             and season["monitored"]
             and row["monitored"]
             and not row["numbering_review"]
+            and looked_for
         )
         if row["gone_from_source_at"] is not None and (
             # A listed episode has the number, so releases under it are that one's.
@@ -541,6 +553,8 @@ def _series(
                 asked_days=asked_days(row) if by_date else (),
             )
         )
+        if not looked_for:
+            dropped.add(row["id"])
         if evicted_season:
             evicted.add(row["id"])
         elif asked:
@@ -576,6 +590,7 @@ def _series(
         episodes=tuple(episodes),
         wanted=frozenset(wanted),
         evicted=frozenset(evicted),
+        dropped=frozenset(dropped),
         standings=standings,
         mistaken=frozenset(mistaken),
         dubbed=frozenset(dubbed),

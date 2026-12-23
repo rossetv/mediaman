@@ -102,6 +102,9 @@ def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | No
             text, icon = "Not looking yet", "i-clock"
     elif state in _WORDS:
         text, icon = _WORDS[state]
+        # A download paused by itself is queued, and is being got all the same.
+        if state == "queued" and item.get("wait") == "getting":
+            text, icon = _WAIT["getting"], "i-download"
         if item.get("making"):
             text = label(True)
         if (outage and state in _STANDS_STILL) or (state == "downloading" and item.get("told")):

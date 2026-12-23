@@ -66,7 +66,7 @@
       // The server's note of what is there is a sentence, and a card has room for its count alone.
       var here = /^(\d+) of (\d+) /.exec(note);
       var words = here ? window.MM.downloads.ready({ ready: Number(here[1]), of: Number(here[2]) })
-        : note.replace(/^(\d+) episodes? (?:is|are) still missing.*/, '$1 still missing');
+        : note;
       return { line: words, said: note };
     }
     var days = daysHere(item);

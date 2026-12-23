@@ -14,11 +14,11 @@ from mediaman.domain.downloads import queue as dl_queue
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, QueueStatus, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions.jobs import JobError
 from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_admin_user
+from tests.helpers.fake_engine import FakeEngine
 
 KEY = "k" * 64
 DUNE, TENET, SHOW = TitleKey("movie", 7), TitleKey("movie", 9), TitleKey("tv", 5)

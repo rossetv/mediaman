@@ -277,7 +277,7 @@
       // Paused, the whole queue is.
       case 'paused':
       case 'queued':
-        word = held ? onHold : state === 'paused' ? 'On hold' : D.word('waiting');
+        word = held ? onHold : state === 'paused' ? 'On hold' : D.word(item.wait === 'getting' ? 'getting' : 'waiting');
         return said(word, line(copy || kind, got, item.play ? word.toLowerCase() : '', who), { pct: share(item) });
       case 'searching':
       case 'stuck':
@@ -288,7 +288,7 @@
         if (looking) {
           return said(D.word(sought(item)), item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
-        if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
+        if (item.told === 'news_server' || item.told === 'library_away') return said('On hold', line(copy || kind, who));
         if (item.told === 'no_space' || item.told === 'unsure_no_space') return said(D.space(item), line(copy || kind, who));
         // Of a title that is here nothing is lacking.
         if (copy) return said('No other copy yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));

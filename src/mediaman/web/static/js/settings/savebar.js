@@ -614,7 +614,9 @@
         var unit = /\sin (\w+)$/.exec(fieldLabel(el.id));
         var range = min !== null && max !== null ? 'must be between ' + min + ' and ' + max
           : low ? 'must be at least ' + min : 'must be at most ' + max;
-        return { loc: ['body', el.id], msg: range + (unit ? ' ' + unit[1] : '') };
+        // A field may give its own words for this.
+        var say = el.getAttribute('data-say-range');
+        return { loc: ['body', el.id], msg: range + (unit ? ' ' + unit[1] : ''), text: say };
       }).filter(Boolean);
   }
 

@@ -48,6 +48,10 @@ def test_every_state_answers_when_it_can_be_watched() -> None:
     }
 
 
+def test_a_search_a_librarys_disk_holds_up_is_on_hold() -> None:
+    assert _run("diskAway") == "On hold"
+
+
 def test_the_line_under_the_name_says_what_kind_of_thing_and_how_far() -> None:
     subs = {key: told["say"]["sub"] for key, told in _run("admin").items()}
     assert subs["movie-512"] == "Film · 63%"

@@ -12,11 +12,10 @@ again; a crash between the two loses the mail rather than sending it twice.
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -169,21 +168,6 @@ def _due(conn: sqlite3.Connection, searched: Sequence[Sought], now: float) -> li
         here, out = sum(s.with_file for s in asked), sum(s.aired - s.stopped for s in asked)
         due.append(News(row, seasons=seasons, part=(here, out) if here else None))
     return due
-
-
-def close_given_up(conn: sqlite3.Connection, card: Mapping[str, object], seasons: object) -> None:
-    """Note on the waiting rows of *card*'s title that the engine gave it up for a while. They
-    stay open, and nothing here reads that: ``sought`` asks the engine itself."""
-    kind = "movie" if card.get("kind") == "movie" else "tv"
-    numbers = json.dumps(seasons) if isinstance(seasons, list) else None
-    with conn:
-        conn.execute(
-            "UPDATE download_notifications SET gave_up_at = COALESCE(gave_up_at, ?)"
-            " WHERE notified != 1 AND (media_type = 'movie') = (? = 'movie')"
-            " AND (tmdb_id = ? OR tvdb_id = ?) AND (season_number IS NULL OR ? IS NULL"
-            " OR season_number IN (SELECT value FROM json_each(?)))",
-            (now_iso(), kind, card.get("tmdb_id"), card.get("tvdb_id"), numbers, numbers),
-        )
 
 
 def _claim(conn: sqlite3.Connection, rows: list[ClaimedNotificationRow]) -> tuple[str, set[int]]:

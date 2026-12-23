@@ -6,6 +6,7 @@ import ipaddress
 import os
 import socket
 import sys
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -199,11 +200,38 @@ def _is_outside(sock: socket.socket, address: object) -> bool:
         return True
 
 
+_real_start = threading.Thread.start
+
+
+def _noting_start(thread: threading.Thread) -> None:
+    # A thread may outlive its test: what it then tries is failed in another one.
+    caller = sys._getframe(1)
+    thread._began_at = (  # type: ignore[attr-defined]
+        f"{caller.f_code.co_filename}:{caller.f_lineno}, during"
+        f" {os.environ.get('PYTEST_CURRENT_TEST')}"
+    )
+    _real_start(thread)
+
+
+class _Tried(tuple):
+    """A refused address that says which thread tried it; equal to the address itself."""
+
+    def __new__(cls, address):
+        tried = super().__new__(cls, address)
+        thread = threading.current_thread()
+        started = getattr(thread, "_began_at", None)
+        tried.by = f"thread {thread.name!r}" + (f" started at {started}" if started else "")
+        return tried
+
+    def __repr__(self) -> str:
+        return f"{tuple.__repr__(self)} by {self.by}"
+
+
 def _guarded(real):
     def send(self, *args):
         # The address is the last argument of each of them, or left out of sendmsg.
         if args and _is_outside(self, args[-1]):
-            _tried_network.append(args[-1])
+            _tried_network.append(_Tried(args[-1]))
             raise ConnectionRefusedError(f"the network is off in tests: {args[-1]}")
         return real(self, *args)
 
@@ -215,6 +243,7 @@ def _guarded(real):
 socket.getaddrinfo = _fake_getaddrinfo
 for _name in ("connect", "connect_ex", "sendto", "sendmsg"):
     setattr(socket.socket, _name, _guarded(getattr(socket.socket, _name)))
+threading.Thread.start = _noting_start  # type: ignore[method-assign]
 # It connects without Python's sockets; without it uvicorn and asyncio use those.
 sys.modules["uvloop"] = None
 # The download engine is on unless told otherwise, and no test starts one without asking.

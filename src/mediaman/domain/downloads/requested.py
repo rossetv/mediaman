@@ -303,7 +303,7 @@ def forget(
             " AND tmdb_id = ? AND ended_at IS NULL",
             (now.isoformat(), user[0], *title),
         )
-        asked.close_notices(conn, username, media_type, tmdb_id, tvdb_id, now)
+        asked.close_notices(conn, username, media_type, tmdb_id, tvdb_id)
         asked.forget_card(username, f"{media_type}-{tmdb_id}")
         conn.execute(
             "INSERT INTO cancelled_requests (user_id, media_type, tmdb_id, cancelled_at)"
