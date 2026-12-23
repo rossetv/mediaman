@@ -15,7 +15,6 @@ from tests.unit.domain.eviction.test_chosen_copies import (  # noqa: F401 - fixt
     _live,
     chosen,
 )
-from tests.unit.domain.eviction.test_press import home, settings  # noqa: F401 - fixtures
 from tests.unit.domain.eviction.test_room_for_downloads import (  # noqa: F401 - fixtures
     ISO,
     UNIT,
@@ -40,11 +39,13 @@ def test_a_choice_over_the_homes_rules_has_room_made_and_is_then_fetched(chosen)
 
 
 @pytest.mark.parametrize("why", ["too little can go", "nothing may be removed"])
-def test_no_title_goes_for_a_choice_that_no_room_can_be_made_for(chosen, home, why):  # noqa: F811
+def test_no_title_goes_for_a_choice_that_no_room_can_be_made_for(chosen, why):  # noqa: F811
     if why == "too little can go":
         chosen.indexer.offered = {"g": 40}
     else:
-        settings(home, eviction_mode="off")
+        conn = chosen.world.conn
+        conn.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
+        conn.commit()
     (listed,) = chosen.engine().offers(FILM).releases
     assert (listed.can_choose, listed.waits_for_room) == (False, False)
     with pytest.raises(NoRoom):
