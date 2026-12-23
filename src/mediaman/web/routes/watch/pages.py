@@ -32,6 +32,7 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import strip
 from mediaman.domain.downloads import titles as downloads_titles
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.search.runner import searches_wait
 from mediaman.domain.library import catalog
 from mediaman.domain.library.following import NOT_KNOWN, NotKnown, missing_after
 from mediaman.domain.library.metadata.plex_quality import quality_rows
@@ -1458,6 +1459,8 @@ def watch_shell(
             "asked_waiting": set_up and asked_waiting,
             "dl_open": dl_open,
             "downloads_on": downloads_on["movie"] or downloads_on["show"],
+            "downloads_off": not (downloads_on["movie"] or downloads_on["show"]),
+            "downloads_unset": is_admin and searches_wait(conn),
             "downloading": listed,
             "downloading_as_of": downloading_as_of,
             "grid": grid,
