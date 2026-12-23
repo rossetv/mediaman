@@ -36,7 +36,7 @@ from mediaman.domain.engine.release.language import (
 from mediaman.domain.engine.release.parse_movie import GROUP_NOISE_RE, LATIN_SPELT
 from mediaman.domain.engine.release.quality_parse import is_release_tag, join_tags
 
-__all__ = ["BESIDE", "ParsedSeries", "normalize_title", "parse_series"]
+__all__ = ["BESIDE", "ParsedSeries", "holds_a_written_date", "normalize_title", "parse_series"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -783,6 +783,10 @@ def _aired(name: str, simple: str, m: re.Match[str]) -> date | None:
     before = name[: max(name.find(m["date"], m.end("title")), 0)]
     tagged = any(re.search(r"\d", tag[0]) for tag in _SIMPLE_TITLE.finditer(before))
     return None if tagged or not before else day
+
+
+def holds_a_written_date(name: str) -> bool:
+    return _ANY_WRITTEN_DATE.search(name) is not None
 
 
 def _written_day(m: re.Match[str]) -> date | None:
