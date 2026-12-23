@@ -30,13 +30,14 @@ REACHED = """(key) => [...document.querySelectorAll(`[data-file='${key}'] button
     b.contains(document.elementFromPoint(r.x + r.width / 2, r.top + 2)); }).length === 2"""
 # Whether the first file's button, or the last button *selector* finds, has stood in one place longer
 # than a press is refused after a move. That last one is kept at the foot of the view: it is scrolled
-# there after it is looked at, so that a page still pulling the view elsewhere is seen to do so.
+# there after it is looked at, and does not stand still while a look finds the view pulled away.
 STILL = """(selector) => { const all = document.querySelectorAll(selector || '.stxl-file button');
   const b = all[selector ? all.length - 1 : 0];
   const r = b.getBoundingClientRect();
   const at = r.top + ',' + r.left;
-  if (window.stoodAt !== at) [window.stoodAt, window.stoodSince] = [at, performance.now()];
   const view = b.closest('.stx__body');
+  const pulled = selector && view.scrollHeight - view.clientHeight - view.scrollTop > 1;
+  if (pulled || window.stoodAt !== at) [window.stoodAt, window.stoodSince] = [at, performance.now()];
   if (selector) view.scrollTop = view.scrollHeight;
   return performance.now() - window.stoodSince > 450; }"""
 
