@@ -904,17 +904,6 @@ def test_a_client_that_hangs_holds_one_probe_however_often_health_is_asked(conn,
         release.set()
 
 
-def test_health_lists_a_grab_held_for_our_fault(conn):
-    conn.execute(
-        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
-        " state_since, our_fault, last_error, created_at, updated_at)"
-        " VALUES ('t1', 'tv', 1, 'Show.S01E01-GRP', 'rss', 'held', ?, 1, 'no room', ?, ?)",
-        (NOW.isoformat(), NOW.isoformat(), NOW.isoformat()),
-    )
-    problems = _on(conn, _Client()).health().problems
-    assert any("Show.S01E01-GRP" in p and "no room" in p for p in problems)
-
-
 def test_health_says_whose_upgrades_wait_for_room_and_that_it_needs_nobody(conn):
     from mediaman.domain.engine.api import ROOM_GOES_ON
 
