@@ -857,6 +857,32 @@ def test_another_copy_of_a_download_that_brought_something_missing_replaces_no_o
     assert asked == [frozenset(episodes[replaced])]
 
 
+@pytest.mark.parametrize("had_a_file", [True, False], ids=["a swap", "one was missing"])
+def test_another_copy_of_a_swap_partly_in_replaces_what_is_still_on_its_old_file(
+    conn, show, had_a_file
+):
+    first, last = (e["id"] for e in store.list_episodes(conn, show) if e["season_number"] == 1)
+    old = store.add_episode_file(conn, first, "old1.mkv", "2026-01-01T00:00:00+00:00")
+    store.add_episode_file(conn, last, "old2.mkv", "2026-01-01T00:00:00+00:00")
+    gid = _grab(conn, "tv", show, "t1", origin="upgrade")
+    step = state.begin_import_step(
+        conn, gid, "/dl/new1.mkv", STAMP, target_path="/media/tv/Harbour Lights/new1.mkv",
+        old_file_id=old if had_a_file else None,
+    )  # fmt: skip
+    conn.execute("UPDATE engine_import_steps SET step = 'done' WHERE id = ?", (step,))
+    conn.commit()
+    later = "2026-03-05T00:00:00+00:00"
+    store.add_episode_file(conn, first, "new1.mkv", later, imported_from_grab_id=gid)
+    asked = []
+
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=lambda unit, replacing: asked.append(replacing),
+    )  # fmt: skip
+
+    assert asked == [frozenset({last} if had_a_file else ())]
+
+
 def test_a_retry_with_nothing_taken_returns_none_and_one_that_fails_queues_a_search(conn, film):
     _grab(conn, "movie", film, "t1")
 

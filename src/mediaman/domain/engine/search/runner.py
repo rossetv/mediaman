@@ -407,7 +407,9 @@ class SearchRunner:
                 rest = job["id"] in self._rest_jobs
             if asked or (
                 not rest
-                and state.asked_items(conn, job["kind"], job["title_id"], job["season_number"])
+                and state.asked_items(
+                    conn, job["kind"], job["title_id"], job["season_number"], job["created_at"]
+                )
             ):
                 return _claim(conn, job["id"], now.isoformat())
         return None
@@ -464,7 +466,9 @@ class SearchRunner:
         chosen = replacing
         if job["reason"] == "retry" and not rest:
             # A restart forgets what went with a queued job; the download it follows does not.
-            theirs = state.asked_items(conn, unit.kind, unit.title_id, unit.season)
+            theirs = state.asked_items(
+                conn, unit.kind, unit.title_id, unit.season, job["created_at"]
+            )
             asked, chosen = asked or bool(theirs), chosen | theirs
         if first is not None:
             try:
