@@ -1323,7 +1323,7 @@ def test_a_season_is_gone_from_everywhere_at_the_answer_however_slow_its_disk(wo
 
     slow_disk.gives.set()
     _freed()
-    assert sorted(p.name for p in world.tv.rglob("*")) == ["Salt Road", "keep.txt"]
+    assert sorted(p.name for p in world.tv.rglob("*")) == ["keep.txt"]
 
 
 def test_what_a_restart_left_put_aside_is_removed_by_the_next_sync_and_nothing_else(
@@ -1375,3 +1375,37 @@ def test_a_link_in_place_of_the_folder_files_are_put_aside_in_is_not_followed(wo
 
     assert not Path(film).exists() and world.booked() == 1
     assert os.listdir(mine) == ["precious.mkv"] and Path(precious).exists()
+
+
+# --- Its folders ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("beside", [None, "Season 02/Salt Road S02E01.mkv", "poster.jpg"])
+def test_a_shows_folder_goes_with_its_last_file_and_stays_with_anything_in_it(world, beside):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    if beside:
+        world.write(world.tv / "Salt Road" / beside, 5)
+
+    press(world.conn, "s1")
+
+    assert world.booked() == 1
+    assert (world.tv / "Salt Road").exists() == bool(beside)
+    assert not (world.tv / "Salt Road" / "Season 01").exists()
+
+
+@pytest.mark.parametrize("name", ["Season 01/Salt Road S01E01.mkv", "Salt Road S01E01.mkv"])
+def test_the_librarys_own_folder_stays_though_nothing_is_left_in_it(world, monkeypatch, name):
+    """The delete folder is the one above it, so only the library's setting tells it. No file can be
+    put aside there, which would leave something in it."""
+    monkeypatch.setattr(storage, "_put_aside", lambda _real, _folder: False)
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(world.tv.parent))
+    insert_settings(world.conn, disk_thresholds=json.dumps({"1": {"path": str(world.tv)}}))
+    episode = world.write(world.tv / name, 100)
+    world.item("s1", [episode], tmdb=11, season=1)
+    (world.tv / "keep.txt").unlink()
+
+    press(world.conn, "s1")
+    _freed()
+
+    assert world.booked() == 1 and list(world.tv.iterdir()) == []
