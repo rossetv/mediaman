@@ -454,8 +454,8 @@ def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list
         return list(found)
     roots = store.list_root_folders(conn)
     pages = asking.pages(conn)
-    # A folder that waits is told once, as the library that cannot be filed into.
-    told = {p.path for p in found if p.code == "library_away" and p.asks}
+    # Told once, as the library that cannot be filed into.
+    told = {p.path for p in found if p.code == "library_away"}
     return [p for p in found if not (p.code == "folder_missing" and p.path in away)] + [
         Problem(
             "folder_missing",

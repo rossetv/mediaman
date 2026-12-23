@@ -87,10 +87,6 @@
 .fs-msg.is-warn > .ico { color: var(--warning); }
 .fs-msg.is-ok > .ico { color: var(--success); }
 .fs-msg + .fs-list { margin-top: 12px; }
-/* A question with its own button: the button by its words, the next thing clear of it. */
-.fs-lead + .fs-ask { margin-top: 18px; }
-.fs-ask .fs-acts { margin-top: 10px; }
-.fs-ask + :is(.fs-ask, .fs-list, .fs-msg) { margin-top: 22px; }
 
 /* ---- Lists inside a part ---- */
 .fs-list { background: var(--s2); border-radius: 14px; overflow: hidden; }
