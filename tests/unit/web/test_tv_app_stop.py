@@ -154,3 +154,20 @@ def test_one_stop_takes_back_every_season_of_a_show_the_person_asked_for(tv, hom
     assert found is None or found.status is TitleStatus.NOT_WANTED
     after = tv.get("app/title/tmdb-tv-601/now").json()
     assert after["stop"] is None and [s["part"] for s in after["seasons"]] == [None, None]
+
+
+@pytest.mark.parametrize("others", [[], ["bob"]], ids=["nobody else", "somebody else waits"])
+def test_a_title_asked_for_again_straight_after_a_stop_is_taken(tv, home, conn, engine, others):
+    for who in [*others, "amy"]:
+        _ask(tv, conn, who)
+    _stop(tv)
+    titles.forget_built()
+
+    answer = tv.post("app/request", _DUNE)
+
+    # With somebody else waiting, the person joins them: theirs again all the same.
+    said = "already_asked" if others else "queued"
+    assert (answer.status_code, answer.json()["outcome"]) == (200, said)
+    titles.forget_built()
+    assert _wanted(engine) and _mail_owed(conn) == sorted([*others, "amy"])
+    assert tv.get(_NOW).json()["stop"] == _ROW
