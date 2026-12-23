@@ -64,7 +64,8 @@ class ScrubFilter(logging.Filter):
         super().__init__()
         # Protects _secrets against concurrent register_secret calls from
         # background threads (docstring advertises thread-safety).
-        self._lock = threading.Lock()
+        # Re-entrant: a destructor run by the garbage collector may log while this thread holds it.
+        self._lock = threading.RLock()
         # Deduplicate while preserving insertion order; filter empty strings.
         seen: set[str] = set()
         self._secrets: list[str] = []
