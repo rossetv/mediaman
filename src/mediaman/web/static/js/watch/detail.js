@@ -2092,6 +2092,7 @@
     var d = cur.data;
     actions.classList.remove('has-play-on');
     actions.appendChild(cur.go.button);
+    actions.appendChild(cur.go.cancel);
     var trailer = trailerButton(d);
     if (trailer) actions.appendChild(trailer);
     var mark = titleMark(d);
@@ -2244,6 +2245,7 @@
   function goFor(c) {
     var go = window.MM.title.go.make({
       admin: isAdmin,
+      ref: page.ref,
       data: function () { return c.data; },
       now: function () { return c.data.now; },
       ask: function (numbers) { return ask(c, numbers); },

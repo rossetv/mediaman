@@ -9,7 +9,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.j
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const SCRIPTS = ['core/api.js', 'core/dom.js', 'settings/views.js'].concat(
-  ['words', 'core', 'fix', 'run', 'home', 'connect', 'indexer'].map((n) => 'settings/downloading/' + n + '.js'),
+  ['words', 'core', 'fix', 'home', 'connect', 'indexer'].map((n) => 'settings/downloading/' + n + '.js'),
 );
 
 /* Enough of innerHTML for what the views write: tags, attributes and text. */
@@ -69,17 +69,8 @@ function body(problems, more) {
   const need = problems.filter((p) => p.level !== 'wait')[0];
   return Object.assign({
     ok: true, mode: 'on', state: !need ? 'ready' : need.level === 'warn' ? 'care' : need.level, now: NOW, today: '2026-12-22',
-    email: true, problems, indexers: [INDEXER], nzbget: CLIENT, second: null,
-    libraries: [{ kind: 'movie', folder: '/media/films', more: 0, state: 'ok' }], held: [], run: null,
-    last_run: { at: NOW, ok: true }, suggest: { title: 'Harbour Lights', kind: 'tv' },
-  }, more);
-}
-
-const STEPS = ['Find a small release', 'Send it to NZBGet', 'Download it', 'Import it into a test folder', 'Clean up'];
-function testRun(done, more) {
-  return Object.assign({
-    run_id: 'r1', title: 'Harbour Lights', kind: 'tv', running: done < 5,
-    steps: STEPS.map((name, i) => ({ name, state: i < done ? 'ok' : i === done ? 'running' : 'pending', text: '' })),
+    email: true, problems, indexers: [INDEXER], nzbget: CLIENT,
+    libraries: [{ kind: 'movie', folder: '/media/films', more: 0, state: 'ok' }], proven_at: NOW,
   }, more);
 }
 
@@ -159,7 +150,12 @@ async function page(first, answer = () => undefined) {
 const scenarios = {
   async words() {
     const p = await page(body([]));
-    return { codes: p.W.codes, runCodes: p.W.runCodes };
+    const said = (code, more) => { const w = p.W.problem(problem(code, more), body([])); return [w.title, w.text, w.todo || '', (w.acts || []).map((a) => a[0])]; };
+    return {
+      codes: p.W.codes,
+      cannotFile: ['no_folder', 'not_unpacked', 'not_writable'].map((what) => said('cannot_file', { what, path: what === 'not_writable' ? '/shows' : null })),
+      noSpace: said('nzbget_paused', { what: 'space' }),
+    };
   },
 
   async verdicts() {
@@ -170,9 +166,7 @@ const scenarios = {
       several: body([problem('nzbget_down', { since: '2026-12-22T13:04:00+00:00' }),
         problem('indexer_key', { level: 'warn' }), problem('indexer_down', { level: 'wait' })]),
       waiting: body([problem('indexer_down', { level: 'wait' })]),
-      failedRun: body([], { last_run: { at: '2026-12-18T09:00:00+00:00', ok: false } }),
-      proven: body([], { last_run: null, proven_at: '2026-12-03T10:00:00+00:00' }),
-      provenSince: body([], { last_run: { at: '2026-12-18T09:00:00+00:00', ok: false }, proven_at: '2026-12-20T10:00:00+00:00' }),
+      proven: body([], { proven_at: '2026-12-03T10:00:00+00:00' }),
       warned: body([problem('indexer_expiring', { level: 'warn', days: 9 })]),
       undeletable: body([problem('may_not_delete', {
         level: 'warn', kinds: ['movie', 'tv'], path: '/media/films', folders: [['movie', '/media/films'], ['tv', '/media/tv']],
@@ -272,8 +266,7 @@ const scenarios = {
     await p.show('settings/downloading');
     out.reopened = height(p);
     p = await held();
-    p.D.data = body([problem('indexer_key', { level: 'warn' })]);
-    p.D.run.changed();
+    await p.D.act(async () => body([problem('indexer_key', { level: 'warn' })]));
     out.anotherCard = height(p);
     return out;
   },
@@ -310,8 +303,7 @@ const scenarios = {
     const other = await early(body([problem('nzbget_password_unreadable'), problem('indexer_key', { level: 'warn' })]));
     await other.land();
     const elsewhere = { value: other.p.$('.dlg-fix .inp').value, focused: other.p.doc.activeElement.getAttribute('class') };
-    other.p.D.data = data;
-    other.p.D.run.changed();
+    await other.p.D.act(async () => data);
 
     return { held: sent.defaultPrevented, back, landed: look(same.p), writes: same.p.writes(), elsewhere, returned: other.p.$('.dlg-fix .inp').value };
   },
@@ -442,35 +434,6 @@ const scenarios = {
     return { pasted: pasted.writes()[0], behind: behind.writes()[0], bad: { writes: bad.writes(), field: bad.field() } };
   },
 
-  async picked() {
-    let done = 2;
-    const finished = () => testRun(5, { seconds: 160 });
-    const p = await page(body([], { run: testRun(2) }), (method, url) => (/test-run\/r1$/.test(url)
-      ? { ok: true, run: done < 5 ? testRun(done) : finished() } : undefined));
-    const running = { title: p.title(), busy: p.texts('.dlg-step.is-busy .dlg-step__n'), timers: p.waiting() };
-    await p.show('settings/general');
-    const away = p.waiting();
-    done = 3;
-    await p.show('settings/downloading');
-    const back = p.texts('.dlg-step.is-busy .dlg-step__n');
-    done = 5;
-    const reads = p.seen.requests.filter((r) => r[1] === '/api/engine/downloading').length;
-    await p.tick();
-    return {
-      running, away, back, end: p.title(), timers: p.waiting(),
-      reread: p.seen.requests.filter((r) => r[1] === '/api/engine/downloading').length > reads,
-    };
-  },
-
-  async start() {
-    const p = await page(body([]), (method, url) => (method === 'POST' && /test-run$/.test(url)
-      ? { ok: true, run: testRun(0), status: 202 } : undefined));
-    await p.press('[data-act="test"]');
-    const offered = p.$('#dlg-try-title').value;
-    await p.submit('.dlg-try');
-    return { offered, sent: p.writes()[0], title: p.title() };
-  },
-
   async renew() {
     const row = Object.assign({}, INDEXER, { expires_on: '2028-02-29', expires_in: 9 });
     const due = body([problem('indexer_expiring', { level: 'warn', days: 9 })], { indexers: [row], today: '2028-02-20' });
@@ -571,40 +534,6 @@ const scenarios = {
     await fix.type('new-password');
     await fix.submit();
     return { all: shown(all), site: shown(site), fix: shown(fix) };
-  },
-
-  async held() {
-    const p = await page(body([], { held: [
-      { kind: 'tv', title: 'Harbour Lights', episodes: ['S06E01', 'S06E04', 'S06E06', 'S06E09', 'S06E12'], reason: 'The disk was full' },
-      { kind: 'movie', title: 'The Long Tide', episodes: [], reason: 'mediaman could not see the finished file' },
-    ] }));
-    return Array.from(p.all('.dlg-held')).map((a) => [a.getAttribute('href'), a.textContent]);
-  },
-
-  async refusedStart() {
-    let asked = false;
-    const failedRun = testRun(2, { running: false, code: 'news_server' });
-    failedRun.steps[2].state = 'problem';
-    const p = await page(body([], { run: testRun(2) }), (method, url) => {
-      if (/test-run\/r1$/.test(url)) return { ok: true, run: failedRun };
-      if (method === 'POST' && /test-run$/.test(url)) {
-        asked = true;
-        return { ok: false, error: 'not_ready', message: 'No download client is turned on.', status: 422 };
-      }
-      return undefined;
-    });
-    await p.tick();
-    const before = { title: p.title(), steps: p.all('.dlg-step').length };
-    await p.press('[data-act="test"]');
-    await p.submit('.dlg-try');
-    return { before, asked, steps: p.all('.dlg-step').length, help: p.$('.dlg-try .fld-sub').textContent };
-  },
-
-  async lost() {
-    const p = await page(body([], { run: testRun(2) }), (method, url) => (/test-run\/r1$/.test(url)
-      ? { ok: false, error: 'not_found', status: 404 } : undefined));
-    await p.tick();
-    return { title: p.title(), steps: p.all('.dlg-step').length, timers: p.waiting() };
   },
 
   async resume() {

@@ -22,14 +22,15 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
-    Kind,
     Title,
     UnknownTitle,
 )
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import is_fresh
-from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
+from mediaman.domain.eviction.disks import disk_of_path, library_disks
+from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR, GB, left_today, reclaimable_by_disk
+from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library import catalog
 from mediaman.domain.library.following import show_title
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
@@ -90,9 +91,14 @@ def _cleanup(
         return {"label": "Never evicted", "sub": None}
     if why := _never_evictable(conn, kind, facts):
         return {"label": "Not evicted", "sub": why}
-    added = parse_iso_utc(facts.added_at)
-    if kind == "movie" and added is not None and now - added < ARRIVED_TODAY_FOR:
-        tmdb_id = lib.film_tmdb_id(conn, key)
+    # A show's earlier seasons stay while its latest one does.
+    latest = conn.execute(
+        "SELECT added_at FROM media_items WHERE id = ?",
+        (lib.last_evicted_of(conn, facts.item_ids),),
+    ).fetchone()
+    added = parse_iso_utc(latest["added_at"]) if latest else None
+    if added is not None and now - added < ARRIVED_TODAY_FOR:
+        tmdb_id = lib.film_tmdb_id(conn, key) if kind == "movie" else None
         again = tmdb_id is not None and lib.was_evicted_film(conn, tmdb_id)
         return {
             "label": "Stays at least a day",
@@ -327,6 +333,23 @@ def _library_settings(
     return first.get("tv")
 
 
+def _either(conn: sqlite3.Connection, title: Title | None, ref: str) -> str:
+    """The quality of a title whose library has none; both that it may be for a show that may go
+    with the anime, which only its asking settles."""
+    from mediaman.domain.engine import config_store
+
+    if title is None and ref.startswith("tmdb-tv-"):
+        names = {p["id"]: p["name"] for p in config_store.list_profiles(conn)}
+        of = {
+            s["kind"]: names.get(s["profile_id"])
+            for s in reversed(config_store.list_library_settings(conn))
+            if s["root_folder_id"] is not None
+        }
+        if both := list(dict.fromkeys(filter(None, (of.get("tv"), of.get("anime"))))):
+            return " or ".join(both)
+    return "Not set"
+
+
 def _engine_block(
     conn: sqlite3.Connection,
     engine: Engine,
@@ -375,15 +398,16 @@ def _engine_block(
         season["more"] = of is not None and fetches_more(of)
     block = {
         "profile_id": title.overrides.quality_profile_id if title else None,
-        "library_profile": library_profile["name"] if library_profile else "Not set",
+        "library_profile": library_profile["name"]
+        if library_profile
+        else _either(conn, title, ref),
         # Rules can only be chosen for a title the engine tracks.
         "profiles": [
             {"id": p["id"], "name": p["name"], "upgrades": bool(p["upgrades_allowed"])}
             for p in profiles.values()
-            if p["kind"] == kind and (title is not None or p is library_profile)
+            if p["kind"] == kind and title is not None
         ],
         "files": len(engine.files_of(title.key)) if title else 0,
-        "refused": len(engine.blocklist(title.key)) if title else 0,
         "seasons": sorted(seasons, key=lambda s: s["number"]),
     }
     if kind == "tv":
@@ -396,17 +420,6 @@ def _engine_block(
     return block
 
 
-def _is_starting_with(conn: sqlite3.Connection, ref: str) -> bool:
-    """Whether the engine is still starting, and will track the TMDB title *ref* once it runs."""
-    if engine_mode() != "on" or _running_engine() is not None:
-        return False
-    # Imported here, so that a start with downloads off loads no engine.
-    from mediaman.domain.engine.live import reads
-
-    kind: Kind = "movie" if _is_film(ref) else "tv"
-    return reads.title_for(conn, kind, tmdb_id=int(ref.rpartition("-")[2])) is not None
-
-
 def _running_engine() -> Engine | None:
     if engine_mode() != "on":
         return None
@@ -416,14 +429,53 @@ def _running_engine() -> Engine | None:
         return None
 
 
+def _catch_up(conn: sqlite3.Connection, engine: Engine, title: Title, ref: str) -> None:
+    """Give the library the size of the files that came since it last read the title from Plex:
+    a copy that took the place of another is read only at the next sync, and a delete is asked
+    about by this size."""
+    try:
+        files, folder = engine.files_of(title.key), title.folder.rstrip("/") + "/"
+        rows = conn.execute(
+            "SELECT id, season_number, file_path, file_size_bytes, last_scanned_at"
+            " FROM media_items WHERE id = ? OR show_rating_key = ?",
+            2 * (ref.partition("-")[2],),
+        ).fetchall()
+        for row in rows:
+            here = [
+                f
+                for f in files
+                if title.key.kind == "movie"
+                or any(e.season == row["season_number"] for e in f.episodes)
+            ]
+            read = parse_iso_utc(row["last_scanned_at"])
+            size = sum(f.size_bytes for f in here)
+            if (
+                not here
+                or read is None
+                or max(f.imported_at for f in here) <= read
+                or size == row["file_size_bytes"]
+                # Another edition of the film, which the engine has no file of.
+                or (row["season_number"] is None and not str(row["file_path"]).startswith(folder))
+            ):
+                continue
+            with conn:
+                conn.execute(
+                    "UPDATE media_items SET file_size_bytes = ? WHERE id = ?", (size, row["id"])
+                )
+    except (EngineError, sqlite3.Error):
+        logger.warning("watch.admin_title_size_unread ref=%s", ref, exc_info=True)
+
+
 def card_of(conn: sqlite3.Connection, ref: str, admin: str) -> dict[str, Any] | None:
-    """All that *admin* is told of the title *ref*; None for one neither the library nor the
-    engine knows. One in a library that is not scanned is not known."""
+    """All that *admin* is told of the title *ref*; None for a library title that is not there, as
+    is one in a library that is not scanned, and with downloads off for one not in the library."""
     now = now_utc()
-    facts = facts_of(conn, lib.scanned_library_ids(conn), ref, admin)
     engine = _running_engine()
     title = tracked_title(conn, engine, ref) if engine else None
-    if facts is None and not (ref.startswith("tmdb-") and (title or _is_starting_with(conn, ref))):
+    if engine and title and not ref.startswith("tmdb-"):
+        _catch_up(conn, engine, title, ref)
+    facts = facts_of(conn, lib.scanned_library_ids(conn), ref, admin)
+    if facts is None and not (ref.startswith("tmdb-") and engine_mode() == "on"):
         return None
     out = dict(_NO_FACTS if facts is None else facts)
     held: list[SeasonRow] = []
@@ -528,12 +580,30 @@ def _folder_of(
     return None
 
 
+def _evicts(conn: sqlite3.Connection, folder: str, lacks: int, cfg: EvictionConfig) -> bool:
+    """Whether the evictor would remove titles to give the disk of *folder* what it *lacks*."""
+    disk = disk_of_path(folder, library_disks(conn))
+    if disk is None:
+        return False
+    now = now_utc()
+    try:
+        queue = current.engine().queue()
+    except EngineError:
+        return False
+    # Plex is not asked: what plays there frees nothing now, and is one title among many.
+    playing = playing_now(conn, tuple)
+    figures = reclaimable_by_disk(conn, [disk], playing=playing, queue=queue, cfg=cfg, now=now)[0]
+    today = left_today(conn, disk.disk_key, cfg, now)
+    return figures.reclaimable_bytes >= lacks and (today is None or today >= lacks)
+
+
 @router.get("/api/watch/admin/title/{ref}/size")
 def api_watch_admin_title_size(
     ref: str, seasons: str = "", admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
     """What a download of the film, or of *seasons* of the show, usually takes, from ``low`` to
-    ``high``, and what is ``free`` for it on its library's disk; each None when not known."""
+    ``high``, and what is ``spare`` for it on its library's disk, beside what is always kept free;
+    each None when not known. ``evicts``: older titles would be removed where that is not enough."""
     if not REF_RE.fullmatch(ref) or ref.startswith(("rec-", "pick-")):
         return not_found()
     if seasons and not _SEASONS_RE.fullmatch(seasons):
@@ -554,11 +624,17 @@ def api_watch_admin_title_size(
     profile = config_store.get_profile(conn, profile_id) if profile_id else None
     usual = _size_range(profile, minutes) if profile and minutes else None
     folder = _folder_of(conn, title, settings)
+    free = room_in(conn, folder) if folder else None
+    cfg = read_eviction_config(conn)
+    keeps = cfg.keep_free_gb * GB if cfg.mode == "on" and engine is not None else 0
+    spare = None if free is None else max(free - keeps, 0)
+    lacks = usual[1] - (free or 0) + keeps if usual and spare is not None else 0
     return respond_ok(
         {
             "low": usual[0] if usual else None,
             "high": usual[1] if usual else None,
-            "free": room_in(conn, folder) if folder else None,
+            "spare": spare,
+            "evicts": bool(lacks > 0 and keeps and folder and _evicts(conn, folder, lacks, cfg)),
         }
     )
 

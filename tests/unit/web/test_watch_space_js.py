@@ -174,10 +174,6 @@ def test_allow_posts_the_disk_and_its_answer_stays_once_the_limit_has_gone():
     ]
 
 
-def test_a_notice_answered_has_the_header_ask_again_so_its_dot_goes_too():
-    assert _run("allow")["told"] == 1
-
-
 def test_keep_takes_a_title_off_the_line_by_the_admin_route_and_undo_puts_it_back():
     out = _run("keep")
     assert out["kept"]["line"] == ["Fourteen Summers", "Midnight at the Orchard"]

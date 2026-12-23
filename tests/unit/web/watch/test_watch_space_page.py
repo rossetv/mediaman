@@ -64,7 +64,7 @@ def test_the_panel_s_tabs_and_panes_name_each_other_and_its_figures_come_later(
     # the pane over Watch comes after the panel and is a modal of its own
     panel = _page(authed_client(app, conn), "/watch").split('id="space"')[1].split('id="you"')[0]
 
-    for name in ("storage", "reclaimable", "evicted", "activity"):
+    for name in ("storage", "reclaimable", "evicted"):
         assert f'id="space-tab-{name}"' in panel
         assert f'aria-controls="space-{name}"' in panel
         assert f'aria-labelledby="space-tab-{name}"' in panel

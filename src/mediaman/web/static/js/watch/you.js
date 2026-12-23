@@ -1,6 +1,6 @@
-/* Watch: the pane over Watch that holds Profile, History and Settings (templates/_you.html), on MM.you.
+/* Watch: the pane over Watch that holds Profile, Activity and Settings (templates/_you.html), on MM.you.
  *
- *   MM.you.shown(group)          whether the pane is open on that group: profile, history or settings
+ *   MM.you.shown(group)          whether the pane is open on that group: profile, history (Activity) or settings
  *   MM.you.scroller(view)        the element that scrolls that view, in place of the window
  *   MM.you.go(path, {replace})   opens the pane at a path, or steps to it, as one entry of the history
  *   MM.you.close()               a Promise of whether the pane goes (false: kept for unsaved changes)
@@ -15,12 +15,11 @@
  *   MMTaste.openCheckin({from, at})
  *                                opens What you like, the check-in over Watch, loading it first:
  *                                profile/taste, as a path, a link or a row of the pane, opens it too
- *   MM.history.address           {read(), write(params, 'push'|'replace')}: History's filters, in h
  *
- * The address is /?you=<path>[&h=<History's query>]: the layer 'you' of watch/address.js. Each
+ * The address is /?you=<path>[&h=<what an old link to History asked>]: the layer 'you' of watch/address.js. Each
  * group's fragment is fetched once per page life, then its styles, then its scripts in order.
  * Profile's is fetched ahead once the pointer nears the profile button, or it is pressed or focused,
- * and History's and Settings' once the hub is on show; only put in the pane when it is opened.
+ * and Activity's and Settings' once the hub is on show; only put in the pane when it is opened.
  *
  * The check-in opens by itself once, when Watch's page data says mediaman does not know the person
  * yet (taste_invite.auto_open), the page has settled and nothing else is open over it; a portrait a
@@ -49,7 +48,7 @@
   var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|nzbget|library-(movie|tv|anime))$/;
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event'];
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
-  var TITLES = { profile: 'Profile', history: 'History', settings: 'Settings' };
+  var TITLES = { profile: 'Profile', history: 'Activity', settings: 'Settings' };
   var FAILED = 'That did not load. Try again.';
   var HIDE_MS = 260; // the panel's slide (--dur-slow) and a frame
   var STEP_MS = 250; // a step between views (--dur-slow)
@@ -1044,14 +1043,5 @@
     retitle: function () { if (openNow && path) drawBar(path); },
     guard: function (g, def) { guards[g] = def; },
     insert: insert
-  };
-  window.MM.history = window.MM.history || {};
-  window.MM.history.address = {
-    read: function () { return new URLSearchParams(new URLSearchParams(address.location().search).get('h') || ''); },
-    write: function (params, how) {
-      var to = addressOf('history', hOf(params || {}));
-      if (how === 'push') address.push('you', to);
-      else address.replace('you', to);
-    }
   };
 })();

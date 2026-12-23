@@ -244,6 +244,8 @@ def read_library(
             (int(library_id),),
         )
     }
+    # Plex lists for a while what mediaman removed: it counts as gone, stored or not.
+    removed = engine.removed_keys(library_id)
     changed: set[str] = set()
     if since is not None:
         try:
@@ -257,7 +259,7 @@ def read_library(
     show_of: dict[str, str] = {}
     if shows:
         seasons = list(plex.list_seasons(library_id))
-        listed = {season.key for season in seasons}
+        listed = {season.key for season in seasons} - removed
         show_of = {season.key: season.show_key for season in seasons}
         new = listed - stored.keys()
         if since is not None:
@@ -288,6 +290,7 @@ def read_library(
             if plex.count_movies(library_id) != len(known):
                 known = None
         listed = known if known is not None else set(plex.list_movie_keys(library_id))
+        listed -= removed
         new = listed - stored.keys()
         changed |= new
         everything = sorted(listed, key=_order)

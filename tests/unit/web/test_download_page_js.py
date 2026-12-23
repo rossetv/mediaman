@@ -251,8 +251,8 @@ def test_one_button_goes_from_get_it_to_play(run: dict) -> None:
 
     assert said == {
         "searching": ("Looking for a copy", "scaleX(0)", "Looking for a copy"),
-        "queued": ("Up next", "scaleX(0)", "Up next"),
-        "notFound": ("Not found yet", "scaleX(0)", "Not found yet"),
+        "queued": ("Getting it", "scaleX(0)", "Getting it"),
+        "notFound": ("Not available yet", "scaleX(0)", "Not available yet"),
         "downloading": ("5 min left", "scaleX(0.34)", "Downloading"),
         "later": ("Downloading", "scaleX(0.8)", "Downloading"),
         "unanswered": ("Downloading", "scaleX(0.8)", "Downloading"),
@@ -284,15 +284,13 @@ def states() -> dict:
     return _run("states", notify_by_email=True)
 
 
-def test_it_does_not_promise_a_stuck_download_carries_on_by_itself(states: dict) -> None:
-    for name in ("held", "noRoom"):
-        assert states[name]["pill"] == "Delayed", name
-        assert "carries on" not in states[name]["line"], name
-    assert "An admin has to sort this one out." in states["held"]["line"]
+def test_a_held_download_goes_on_and_one_with_no_room_says_so(states: dict) -> None:
+    assert (states["held"]["pill"], states["noRoom"]["pill"]) == ("Getting it", "Waiting for space")
+    assert "It carries on by itself." in states["held"]["line"]
     assert "no room for it yet" in states["noRoom"]["line"]
 
 
-@pytest.mark.parametrize(("name", "pill"), [("waits", "On hold"), ("waitsHeld", "Delayed")])
+@pytest.mark.parametrize(("name", "pill"), [("waits", "On hold"), ("waitsHeld", "On hold")])
 def test_a_folder_that_waits_is_said_as_the_other_places_say_it(
     states: dict, name: str, pill: str
 ) -> None:
@@ -303,7 +301,7 @@ def test_a_folder_that_waits_is_said_as_the_other_places_say_it(
 def test_a_title_that_is_not_coming_soon_says_when_it_might(states: dict) -> None:
     assert states["coming"]["pill"].replace("\xa0", " ").startswith("Out 12 Jan")
     assert "Expected on Tuesday 12 January" in states["coming"]["line"]
-    assert states["gaveUp"]["pill"] == "Couldn’t find it"
+    assert states["gaveUp"]["pill"] == "Not available yet"
     assert "once a week" in states["gaveUp"]["line"]
     assert states["room"]["pill"] == "Making room"
 
@@ -332,9 +330,9 @@ def test_nothing_is_said_to_be_looked_for_while_setup_is_not_done(states: dict) 
     assert states["setup"]["line"] == "An admin has to finish setting up downloads."
 
 
-def test_a_paused_download_is_told_as_paused_not_as_looked_for() -> None:
+def test_a_paused_queue_is_told_as_on_hold_not_as_looked_for() -> None:
     seen = _run("paused")
-    assert (seen["pill"], seen["said"]) == ("Paused", "Paused")
+    assert (seen["pill"], seen["said"]) == ("On hold", "On hold")
     assert "carries on" not in seen["line"]
 
 
@@ -579,7 +577,7 @@ def test_an_ask_that_was_taken_before_setup_is_finished_is_not_drawn_as_an_error
 def test_a_title_waiting_its_turn_says_it_is_looked_for_when_that_comes() -> None:
     turn = _run("states")["turn"]
 
-    assert turn["pill"] == "Not looked for yet"
+    assert turn["pill"] == "Looking for a copy"
     assert turn["line"].startswith("It’s looked for by itself when its turn comes.")
 
 

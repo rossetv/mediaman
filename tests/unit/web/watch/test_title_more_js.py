@@ -17,32 +17,32 @@ def _run(scenario: str):
     return json.loads(result.stdout)
 
 
-def test_another_copy_of_a_poor_file_is_sent_once_and_asked_after_only_while_seen() -> None:
+def test_one_press_gets_another_copy_and_it_is_asked_after_only_while_seen() -> None:
     out = _run("poor")
     assert out["subs"] == ["English · no subtitles", "Get another copy"]
-    # The words for a file that plays, not for one that cannot.
-    assert "looks or sounds wrong" in out["offer"]
-    assert "can’t play" not in out["offer"]
-    # A press as the view comes is the row's second, not a yes; a double press sends once.
-    assert out["tooSoon"] == 0
-    assert out["sent"] == 1
-    assert out["running"][0] == "Look for a copy"
+    assert (out["said"], out["sent"]) == ("Another copy is coming", 1)
     assert out["askedAfterShut"] == 0
 
 
-def test_a_new_copy_that_did_not_play_either_may_be_asked_for_again() -> None:
+def test_a_new_copy_is_said_once_with_play_first_and_can_be_pressed_as_no_good() -> None:
     out = _run("done")
-    assert "The new copy is in" in out["said"]
-    assert out["sent"] == 1
-    # The swap done before is not taken for the new one: the new one is shown and followed.
-    assert len(out["running"]) == 3
-    assert out["followed"] == 1
+    assert out["said"].count("new copy") == 1
+    assert out["play"][:2] == ["Play", "/watch/play/42"] and "btn--primary" in out["play"][2]
+    assert (out["other"], out["sent"]) == ("That one didn’t play either", 2)
+    assert out["then"] == "Looking for another copy"
 
 
-def test_a_title_swapped_as_often_as_allowed_offers_no_further_press() -> None:
-    out = _run("spent")
-    assert "replaced twice" in out["said"]
-    assert not out["pressable"]
+def test_a_press_after_a_swap_that_is_over_starts_another() -> None:
+    assert _run("again") == {
+        step: ["Looking for another copy", 1] for step in ("done", "waiting", "limit")
+    }
+
+
+def test_where_there_is_no_other_copy_that_is_all_that_is_said() -> None:
+    assert _run("none") == {
+        "said": "There’s no other copy to get right now. The one here stays.",
+        "pressable": False,
+    }
 
 
 def test_the_languages_take_the_sheets_place_and_what_they_add_reaches_the_line() -> None:

@@ -13,7 +13,7 @@ from mediaman.domain.downloads import queue as dl_queue
 from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.downloads.queue import ENGINE_DOWN, build_downloads_response
 from mediaman.domain.downloads.queue.from_engine import TRY_ANOTHER
-from mediaman.domain.downloads.request_updates import engine_cards
+from mediaman.domain.downloads.request_updates import sought
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Asks,
@@ -635,7 +635,7 @@ def test_on_while_starting_no_ready_mail_is_claimed(conn, on, mailed):
 # --- The still-looking mail and the arr jobs ----------------------------------------------
 
 
-def test_still_looking_cards_hold_only_the_seasons_the_engine_searches_for(fake):
+def test_what_is_sought_holds_only_the_seasons_the_engine_searches_for(fake):
     fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9502, seasons={1: _past(2), 2: _past(1)})
     fake.add_title(SHOW)
     # The first season downloads; the second is still searched for.
@@ -644,12 +644,11 @@ def test_still_looking_cards_hold_only_the_seasons_the_engine_searches_for(fake)
     fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
     fake.add_title(FILM)
 
-    cards = {c["tmdb_id"]: c for c in engine_cards(fake, NOW.date())}
+    found = {s.key: s for s in sought(fake, NOW.date())}
 
-    assert cards[SHOW.tmdb_id]["tvdb_id"] == 9502
-    assert [s["number"] for s in cards[SHOW.tmdb_id]["stuck_seasons"]] == [2]
-    assert cards[FILM.tmdb_id]["kind"] == "movie"
-    assert cards[FILM.tmdb_id]["searching_since"] == NOW.timestamp()
+    show, film = found[SHOW], found[FILM]
+    assert (show.tvdb_id, show.season, show.coming) == (9502, 2, {1})
+    assert (film.season, film.since) == (None, NOW.timestamp())
 
 
 def test_a_film_not_out_yet_gets_no_still_looking_card(fake):
@@ -657,7 +656,7 @@ def test_a_film_not_out_yet_gets_no_still_looking_card(fake):
     fake.add_title(SOON)
     fake.advance(timedelta(hours=2))
 
-    assert engine_cards(fake, NOW.date()) == []
+    assert sought(fake, NOW.date()) == []
 
 
 @pytest.mark.parametrize(
@@ -672,7 +671,7 @@ def test_a_film_with_no_release_date_or_one_far_off_gets_no_still_looking_card(
     fake.add_title(SOON)
     fake.advance(timedelta(hours=2))
 
-    assert engine_cards(fake, NOW.date()) == []
+    assert sought(fake, NOW.date()) == []
 
 
 def test_a_film_out_today_is_still_looked_for_not_coming_up(conn, fake):
@@ -680,7 +679,7 @@ def test_a_film_out_today_is_still_looked_for_not_coming_up(conn, fake):
     fake.add_title(SOON)
     fake.advance(timedelta(hours=2))
 
-    assert [c["tmdb_id"] for c in engine_cards(fake, NOW.date())] == [SOON.tmdb_id]
+    assert [s.key for s in sought(fake, NOW.date())] == [SOON]
     data = build_downloads_response(conn)
     assert _card(data, SOON)["state"] == "searching"
     assert data["upcoming"] == []

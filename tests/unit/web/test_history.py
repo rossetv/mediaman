@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,20 +10,10 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.domain.auth.password_hash import create_user
-from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.library.scanner.repository.audit import (
-    AuditRow,
-    fetch_media_audit_rows,
-    fetch_security_audit_rows,
-)
 from mediaman.shared.audit import log_audit, security_event
-from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.repository.history import GROUPS
-from mediaman.web.routes.history import _PER_PAGE_DEFAULT, _PER_PAGE_MAX, ACTION_BADGE_CLASS
+from mediaman.web.routes.history import _PER_PAGE_MAX, ACTION_BADGE_CLASS
 from mediaman.web.routes.history import router as history_router
 from tests.helpers.factories import insert_audit_log, insert_kept_show, insert_media_item
-from tests.unit.web._css import px, rules, style
 
 
 def _insert_audit_row(conn, action: str = "scanned", media_item_id: str = "m1") -> None:
@@ -147,62 +136,6 @@ def _insert_kept_show(conn, *, rating_key: str, title: str) -> None:
     insert_kept_show(conn, show_rating_key=rating_key, show_title=title, action="kept_show")
 
 
-class TestHistoryPageClamp:
-    """``GET /history`` must clamp ``?page=`` to ``total_pages`` so a stale
-    or hostile URL doesn't run a wasteful OFFSET sweep AND doesn't render
-    a misleading ``Page 9999 of 1`` footer."""
-
-    def _make_page_app(self, app_factory, conn):
-        from unittest.mock import MagicMock
-
-        from fastapi.responses import HTMLResponse
-
-        mock_templates = MagicMock()
-
-        def fake_template_response(request, template_name, ctx):
-            # Echo the rendered ``page`` and ``total_pages`` numbers so the
-            # test can assert against the clamped values.
-            return HTMLResponse(
-                f"page={ctx['page']};total_pages={ctx['total_pages']};total={ctx['total']}",
-                status_code=200,
-            )
-
-        mock_templates.TemplateResponse.side_effect = fake_template_response
-        return app_factory(history_router, conn=conn, state_extras={"templates": mock_templates})
-
-    def test_page_clamped_to_total_pages(self, app_factory, conn):
-        create_user(conn, "admin", "password1234", enforce_policy=False)
-        token = create_session(conn, "admin")
-
-        # Insert 3 rows — one page at per_page=25.
-        for i in range(3):
-            _insert_audit_row(conn, media_item_id=f"m{i}")
-
-        app = self._make_page_app(app_factory, conn)
-        client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set(HOST_SESSION_COOKIE, token)
-
-        resp = client.get("/history?pane=1&page=10000")
-        assert resp.status_code == 200
-        # Clamped to 1 (total_pages=1 for 3 rows).
-        assert "page=1;" in resp.text
-        assert "total_pages=1" in resp.text
-
-    def test_negative_page_clamped_to_one(self, app_factory, conn):
-        create_user(conn, "admin", "password1234", enforce_policy=False)
-        token = create_session(conn, "admin")
-
-        _insert_audit_row(conn, media_item_id="m0")
-
-        app = self._make_page_app(app_factory, conn)
-        client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set(HOST_SESSION_COOKIE, token)
-
-        # ``int("-5")`` is valid but max(1, -5) clamps the lower end.
-        resp = client.get("/history?pane=1&page=-5")
-        assert "page=1;" in resp.text
-
-
 class TestKeptShowJoinDoesNotLeakMovieTitle:
     """The kept_show audit JOIN must not pick up a movie title even when
     the rating-key namespaces collide (defensive: today's Plex doesn't
@@ -302,36 +235,6 @@ class TestDetailControlByteScrubbing:
         # Newline and tab are visible whitespace — must NOT be stripped.
         assert "\n" in items[0]["detail"]
         assert "\t" in items[0]["detail"]
-
-
-class TestAuditRowShape:
-    """``fetch_media_audit_rows`` / ``fetch_security_audit_rows`` return an
-    ``AuditRow`` read by attribute — never a raw ``sqlite3.Row``.
-    """
-
-    def test_media_audit_rows_return_audit_rows(self, conn):
-        insert_audit_log(conn, media_item_id="m1", action="scanned", detail="hello")
-        rows = fetch_media_audit_rows(conn, action=None, page=1, per_page=25)
-        assert len(rows) == 1
-        row = rows[0]
-        assert isinstance(row, AuditRow)
-        # Attribute access — not subscript.
-        assert row.media_item_id == "m1"
-        assert row.action == "scanned"
-        assert row.detail == "hello"
-
-    def test_security_audit_rows_return_audit_rows(self, conn):
-        from mediaman.shared.audit import security_event
-
-        security_event(conn, event="settings.write", actor="admin", ip="127.0.0.1", detail="d")
-        rows = fetch_security_audit_rows(conn, page=1, per_page=25)
-        assert len(rows) == 1
-        row = rows[0]
-        assert isinstance(row, AuditRow)
-        assert row.action == "sec:settings.write"
-        # Security rows project NULL for the media-title columns.
-        assert row.mi_title is None
-        assert row.ks_title is None
 
 
 class TestSecurityTitleHoist:
@@ -453,10 +356,9 @@ class TestSchedulerAndMaintenanceActions:
         item = client.get("/api/history").json()["items"][0]
         assert item["action_label"] == label
 
-    @pytest.mark.parametrize("path", ["/api/history", "/api/security-events"])
-    def test_a_page_past_any_count_is_refused(self, app_factory, authed_client, conn, path):
+    def test_a_page_past_any_count_is_refused(self, app_factory, authed_client, conn):
         client = authed_client(app_factory(history_router, conn=conn), conn)
-        assert client.get(path, params={"page": "9" * 20}).status_code == 422
+        assert client.get("/api/history", params={"page": "9" * 20}).status_code == 422
 
     def test_delete_root_recovery_is_not_badged_as_an_alarm(self, app_factory, authed_client, conn):
         client = authed_client(app_factory(history_router, conn=conn), conn)
@@ -475,17 +377,7 @@ class TestSchedulerAndMaintenanceActions:
         assert item["title"] == "/mnt/x"
 
 
-def _summaries(html: str) -> list[str]:
-    return re.findall(r"<summary.*?</summary>", html, re.S)
-
-
-def _bodies(html: str) -> list[str]:
-    return re.findall(r'<div class="hist-body">.*?</details>', html, re.S)
-
-
 _TEMPLATE_DIR = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "templates"
-_HISTORY = "_history.css"
-_PHONE = "(max-width: 699.98px)"
 
 
 class TestMergedKeepFilters:
@@ -517,31 +409,6 @@ class TestMergedKeepFilters:
         assert self._actions(app_factory, authed_client, conn, "removed_show_keep") == {
             "removed_show_keep"
         }
-
-    def test_one_filter_is_offered_for_every_keep(self, app_factory, authed_client, conn):
-        app = app_factory(
-            history_router,
-            conn=conn,
-            state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
-        )
-        html = authed_client(app, conn).get("/history?pane=1").text
-        assert html.count(">Keeps<") == 1
-        assert "?action=snoozed" not in html
-        assert "?action=removed_show_keep" not in html
-
-
-class TestHistoryFilterButtons:
-    def test_the_filters_are_the_groups(self, app_factory, authed_client, conn):
-        app = app_factory(
-            history_router,
-            conn=conn,
-            state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
-        )
-        resp = authed_client(app, conn).get("/history?pane=1")
-        assert resp.status_code == 200
-        offered = re.findall(r'href="/history\?action=(\w+)"', resp.text)
-        assert offered == list(GROUPS)
-        assert ">Sign-ins<" in resp.text
 
 
 @pytest.mark.parametrize(
@@ -589,29 +456,6 @@ def test_a_library_whose_disk_could_not_be_read_says_it_was_scanned_anyway(
         "Movies",
         f"Couldn’t read the disk at {gone}",
     )
-
-
-def test_what_a_fault_needs_is_not_cut():
-    # A second line is cut to one line with an ellipsis; a fault's is not.
-    assert style(".hx-l2", _HISTORY)["white-space"] == "nowrap"
-    assert style(".hx-l2.is-bad", _HISTORY)["white-space"] == "normal"
-
-
-def test_a_long_library_name_is_whole_in_the_details(app_factory, authed_client, conn):
-    from mediaman.domain.library.scanner.runner import _audit_left_out
-
-    name = "Very long name " * 40
-    _audit_left_out(conn, "k", {"1": "Plex failed to answer for it"}, {"1": name})
-    app = app_factory(
-        history_router,
-        conn=conn,
-        state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
-    )
-
-    html = authed_client(app, conn).get("/history?pane=1").text
-
-    assert re.search(rf"<dt>Title</dt><dd>{name}</dd>", html)
-    assert '<span class="hx-l2">Plex failed to answer for it</span>' in html
 
 
 def test_history_delete_root_prefix_matches_the_scanner_writer():
@@ -666,125 +510,6 @@ class TestScannerTitlesWithPunctuation:
         }
 
 
-class TestHistoryBadgesAndSecurityRows:
-    def _page(self, app_factory, authed_client, conn) -> str:
-        app = app_factory(
-            history_router,
-            conn=conn,
-            state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
-        )
-        resp = authed_client(app, conn).get("/history?pane=1")
-        assert resp.status_code == 200
-        return resp.text
-
-    def test_keep_rows_read_kept_and_removal_keep_removed(self, app_factory, authed_client, conn):
-        insert_audit_log(
-            conn, media_item_id="m1", action="snoozed", detail="Kept for 30 days by admin (a)"
-        )
-        insert_audit_log(
-            conn, media_item_id="m2", action="unprotected", detail="Protection removed by a"
-        )
-        html = self._page(app_factory, authed_client, conn)
-        lines = [re.sub(r"<[^>]+>", " ", line) for line in _summaries(html)]
-        assert "keep removed" in lines[0]
-        assert "kept" in lines[1]
-
-    def test_security_rows_show_readable_label_and_no_raw_json(
-        self, app_factory, authed_client, conn
-    ):
-        from mediaman.shared.audit import security_event
-
-        security_event(
-            conn, event="login.success", actor="admin", ip="10.0.0.1", detail={"ua_hash": "abc123"}
-        )
-        security_event(conn, event="user.created", actor="admin", ip="10.0.0.1")
-        html = self._page(app_factory, authed_client, conn)
-        lines = " ".join(_summaries(html))
-        assert "Signed in" in lines
-        assert "User created" in lines
-        assert "login.success" not in lines
-        assert "10.0.0.1" not in lines
-        assert "ua_hash" not in html
-        assert "abc123" not in html
-        assert "10.0.0.1" in _bodies(html)[1]
-        assert "sec:login.success" in _bodies(html)[1]
-
-    def test_security_row_with_spaced_actor_and_unlabelled_event(
-        self, app_factory, authed_client, conn
-    ):
-        from mediaman.shared.audit import security_event
-
-        security_event(conn, event="aes.canary_failed", actor="Jane Doe", ip="10.0.0.2")
-        html = self._page(app_factory, authed_client, conn)
-        assert "Jane Doe" not in _summaries(html)[0]
-        assert "10.0.0.2" not in _summaries(html)[0]
-        assert "Jane Doe" in _bodies(html)[0]
-        assert "10.0.0.2" in _bodies(html)[0]
-        assert "Aes canary" not in html
-
-    def test_filter_pills_use_row_labels(self, app_factory, authed_client, conn):
-        html = self._page(app_factory, authed_client, conn)
-        assert ">Keeps<" in html
-        assert "Unprotected" not in html
-        assert "Removed Show Keep" not in html
-
-
-class TestHistoryPageMarkup:
-    def _page(self, app_factory, authed_client, conn, query: str) -> str:
-        app = app_factory(
-            history_router,
-            conn=conn,
-            state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
-        )
-        resp = authed_client(app, conn).get(f"/history{query or '?'}&pane=1")
-        assert resp.status_code == 200
-        return resp.text
-
-    def test_without_the_script_a_link_leads_to_the_earlier_events_under_the_filter(
-        self, app_factory, authed_client, conn
-    ):
-        for i in range(_PER_PAGE_DEFAULT * 2 + 1):
-            insert_audit_log(conn, media_item_id=f"m{i}", action="deleted")
-        html = self._page(app_factory, authed_client, conn, "?action=deleted&page=2&date=week")
-        assert 'rel="next" href="/history?action=deleted&amp;date=week&amp;page=3"' in html
-        assert 'class="hx-newest" href="/history?action=deleted&amp;date=week&amp;page=1"' in html
-
-    def test_a_title_cannot_end_the_data_the_script_reads(self, app_factory, authed_client, conn):
-        title = "</script><b>&'"
-        insert_media_item(conn, id="m1", title=title, plex_rating_key="m1")
-        insert_audit_log(conn, media_item_id="m1", action="deleted")
-        html = self._page(app_factory, authed_client, conn, "")
-        island = re.search(
-            r'<script type="application/json" id="history-data">(.*?)</script>', html
-        )
-        assert json.loads(island[1])["items"][0]["line_title"] == title
-        assert "<b>&'" not in html
-
-    def test_a_hairline_parts_two_rows_and_none_closes_the_card(self):
-        width, kind, _ = style(".hist + .hist::before", _HISTORY)["border-top"].split(" ", 2)
-        assert px(width) > 0 and kind == "solid"
-        closing = [
-            decls for _, sels, decls in rules(_HISTORY) if {".hist", ".hist:last-child"} & set(sels)
-        ]
-        assert closing and not any(k.startswith("border-bottom") for d in closing for k in d)
-
-    def test_the_events_are_counted(self, app_factory, authed_client, conn):
-        insert_audit_log(conn, media_item_id="m1", action="deleted")
-        html = self._page(app_factory, authed_client, conn, "")
-        assert '<span role="status">1 event</span>' in html
-
-    def test_an_old_link_to_a_show_keep_removal_lights_the_keeps_filter(
-        self, app_factory, authed_client, conn
-    ):
-        insert_audit_log(conn, media_item_id="m1", action="deleted")
-        html = self._page(app_factory, authed_client, conn, "?action=removed_show_keep")
-        assert re.search(
-            r'class="fpill on" href="/history\?action=keeps" aria-current="page"', html
-        )
-        assert "No “keep removed” events on record." in html
-        assert '"filterLabel": "keep removed"' in html
-
-
 class TestWhoReadsWhat:
     """Everyone's rows for an admin; only their own for anyone else."""
 
@@ -827,17 +552,6 @@ class TestWhoReadsWhat:
     def test_a_viewer_reads_only_their_own(self, clients, params):
         assert self._titles(clients[1], **params) == ["Ana Film"]
 
-    def test_a_viewers_page_holds_nothing_of_anyone_else(self, clients, conn):
-        other = conn.execute("SELECT id FROM audit_log WHERE actor = 'bob'").fetchone()[0]
-
-        html = clients[1].get(f"/history?pane=1&event={other}&user=bob").text
-
-        assert "Ana Film" in html
-        assert "Bob Film" not in html
-        assert "bob" not in html
-        assert "192.0.2.9" not in html
-        assert " open>" not in html
-
     def test_a_viewer_reads_no_stored_record_media_id_or_name_of_another(self, clients, conn):
         security_event(
             conn, event="user.created", actor="ana", detail={"new_username": "target-name"}
@@ -845,31 +559,17 @@ class TestWhoReadsWhat:
         conn.execute("UPDATE media_items SET plex_rating_key = 'plex-9' WHERE id = 'm1'")
         conn.commit()
 
-        page, api = clients[1].get("/history?pane=1").text, clients[1].get("/api/history").text
-
-        island = json.loads(re.search(r'id="history-data">(.*?)</script>', page, re.S)[1])
-        for items in (island["items"], json.loads(api)["items"]):
-            assert [i["title"] for i in items] == ["User created", "Ana Film"]
-            for item in items:
-                shown = {f["key"] for f in item["fields"]}
-                assert shown <= {"who", "when", "event", "address", "title", "space", "id"}
-                values = {f["value"] for f in item["fields"]}
-                assert not {"m1", "plex-9", "snoozed", "sec:user.created"} & values
-        for text in (page, api):
-            assert "target-name" not in text
-            for label in ("Stored record", "Library number", "Plex number", "Recorded as"):
-                assert label not in text
-
-    def test_a_viewers_filters_are_those_of_what_they_can_do(self, clients):
-        own, every = (
-            re.findall(r'href="/history\?action=(\w+)"', c.get("/history?pane=1").text)
-            for c in reversed(clients)
-        )
-        assert own == ["plays", "downloads", "keeps", "sign_ins"]
-        assert "deletions" in every
-
-    def test_the_security_events_stay_with_admins(self, clients):
-        assert clients[1].get("/api/security-events").status_code == 403
+        text = clients[1].get("/api/history").text
+        items = json.loads(text)["items"]
+        assert [i["title"] for i in items] == ["User created", "Ana Film"]
+        for item in items:
+            shown = {f["key"] for f in item["fields"]}
+            assert shown <= {"who", "when", "event", "address", "title", "space", "id"}
+            values = {f["value"] for f in item["fields"]}
+            assert not {"m1", "plex-9", "snoozed", "sec:user.created"} & values
+        assert "target-name" not in text
+        for label in ("Stored record", "Library number", "Plex number", "Recorded as"):
+            assert label not in text
 
     @pytest.mark.parametrize(
         ("params", "titles"),
@@ -885,53 +585,14 @@ class TestWhoReadsWhat:
     def test_an_admin_searches_and_filters(self, clients, params, titles):
         assert self._titles(clients[0], **params) == titles
 
-    def test_the_menus_count_everyones_for_an_admin_and_ones_own_for_others(self, clients):
-        def menu(client, name, **params):
-            body = client.get("/api/history/menu", params={"menu": name, **params}).json()
-            return [(o["value"], o["count"]) for o in body["options"]]
-
-        admin, ana = clients
-        assert menu(admin, "user") == [
-            ("admin", 0),
-            ("ana", 1),
-            ("bob", 3),
-            ("~mediaman", 0),
-        ]
-        assert menu(admin, "title", find="film") == [("Bob Film", 2), ("Ana Film", 1)]
-        assert menu(ana, "user", user="bob") == [("ana", 1)]
-        assert menu(ana, "title") == [("Ana Film", 1)]
-        assert menu(ana, "action") == [
-            ("plays", 0),
-            ("downloads", 0),
-            ("keeps", 1),
-            ("sign_ins", 0),
-        ]
-        assert admin.get("/api/history/menu", params={"menu": "x"}).status_code == 422
-
     def test_a_former_users_rows_say_so_and_wear_no_later_accounts_picture(self, clients, conn):
         insert_audit_log(
             conn, action="snoozed", actor="ana", created_at="2020-01-01T00:00:00+00:00"
         )
-        page = clients[0].get("/history?pane=1").text
-        assert '"~former:ana"' in page
         (item,) = clients[0].get("/api/history", params={"user": "~former:ana"}).json()["items"]
         assert item["who"] == {"value": "~former:ana", "name": "ana", "kind": "former"}
         assert item["avatar"] is None
         assert item["fields"][0]["value"] == "ana (no longer has an account)"
-
-    def test_a_former_users_email_is_hidden_wherever_their_name_is_listed(self, clients, conn):
-        insert_audit_log(conn, action="snoozed", actor="gone@mail.example")
-        admin = clients[0]
-        island = re.search(
-            r'id="history-data">(.*?)</script>', admin.get("/history?pane=1").text, re.S
-        )[1]
-        menu = admin.get("/api/history/menu", params={"menu": "user"}).json()["options"]
-        for people in (json.loads(island)["people"], menu):
-            (former,) = [p for p in people if p["kind"] == "former"]
-            assert former["username"] == "[hidden]"
-        body = admin.get("/api/history", params={"user": former["value"]}).json()
-        assert (body["total"], former["count"]) == (1, 1)
-        assert body["items"][0]["who"]["name"] == "[hidden]"
 
     def test_the_cursor_leads_on_to_the_end(self, clients):
         first = clients[0].get("/api/history", params={"per_page": 3}).json()
@@ -960,21 +621,6 @@ class TestWhoReadsWhat:
         params = {"action": "deleted", "per_page": 100, "page": 4}
         assert self._titles(clients[0], **params) == ["Ana Film"]
 
-    def test_an_event_is_found_on_its_page_among_others_of_its_moment(self, clients, conn):
-        for _ in range(3):
-            insert_audit_log(
-                conn, media_item_id="m1", action="deleted", created_at="2026-04-01T12:00:00+00:00"
-            )
-        for [event_id] in conn.execute("SELECT id FROM audit_log").fetchall():
-            body = clients[0].get("/api/history", params={"event": event_id, "per_page": 1}).json()
-            assert body["open_id"] == event_id
-            assert [i["id"] for i in body["items"]] == [event_id]
-
-    def test_an_event_the_filter_hides_is_not_opened(self, clients, conn):
-        [kept] = conn.execute("SELECT id FROM audit_log WHERE actor = 'ana'").fetchone()
-        params = {"event": kept, "action": "plays"}
-        assert clients[0].get("/api/history", params=params).json()["open_id"] is None
-
     def test_an_account_has_its_avatar_and_a_name_typed_at_sign_in_has_none(self, clients, conn):
         security_event(conn, event="login.failed", actor="bob")
         failed, signed_in = clients[0].get("/api/history").json()["items"][:2]
@@ -984,50 +630,3 @@ class TestWhoReadsWhat:
     def test_one_device_signed_out_has_its_label(self, clients, conn):
         security_event(conn, event="session.revoke_one", actor="ana")
         assert self._titles(clients[1])[0] == "Device signed out"
-
-
-def test_a_persons_own_events_show_their_face_like_anyone_elses() -> None:
-    hidden = [
-        sels
-        for _, sels, decls in rules(_HISTORY)
-        if any(".hx.is-mine" in sel for sel in sels) and decls.get("display") == "none"
-    ]
-    assert not hidden
-
-
-def test_a_tapped_event_shows_a_press_and_leaves_no_hover_behind_on_a_touch_screen() -> None:
-    assert style(".hist-sum:active", _HISTORY)["background"] != style(".hist", _HISTORY).get(
-        "background", "none"
-    )
-    hovers = [where for where, sels, _ in rules(_HISTORY) if ".hist-sum:hover" in sels]
-    assert hovers and all("(hover: hover)" in where for where in hovers)
-
-
-def test_on_a_phone_the_tucked_tools_move_by_transform_and_the_days_heads_stick_under_them() -> (
-    None
-):
-    tucked = style(".hx-tools.is-tucked", _HISTORY, _PHONE)
-    assert tucked["transform"].startswith("translateY(calc(-1 *")
-    assert style(".hx-day__top", _HISTORY)["position"] == "sticky"
-
-
-@pytest.mark.parametrize("selector", [".hx-groups", ".hx-filters"])
-def test_with_reduced_motion_the_tucking_pills_and_chips_still_fade_over_the_short_duration(
-    selector,
-) -> None:
-    # The global reduced-motion rule cuts every transition to nothing with !important, so the
-    # fade has to win with !important of its own, and only for opacity.
-    reduced = style(selector, _HISTORY, "(prefers-reduced-motion: reduce)")
-    assert reduced["transition-property"] == "opacity !important"
-    duration, important = reduced["transition-duration"].rsplit(" ", 1)
-    tucking = style(f".hx-tools.is-tucked > {selector}", _HISTORY, _PHONE)
-    assert (duration, important) == (tucking["transition-duration"], "!important")
-
-
-def test_the_kinds_row_leaves_room_above_and_below_for_a_pill_s_keyboard_ring() -> None:
-    # The row scrolls sideways, which clips it above and below too: the 2 px ring, 2 px out, needs 4 px.
-    groups = style(".hx-groups", _HISTORY)
-    assert groups["overflow-x"] == "auto"
-    top = px(groups["padding"].split()[0])
-    margin_top = px(groups["margin"].split()[0])
-    assert top >= 4 and margin_top == -top

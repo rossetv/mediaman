@@ -8,13 +8,13 @@
 {%- call m.cell("26px 32px " ~ ("18px" if t.title_url else "32px")) -%}
 {%- if long %}{{ m.h1("Still looking") }}{{ m.name(t.title) }}{% else %}{{ m.h1("Still looking for " ~ t.title) }}{% endif %}
 {%- if t.season_label %}{{ m.line(t.season_label,"t3",6) }}{% endif %}
-{{- m.line("No copy is out there yet. mediaman keeps looking by itself" ~ (", and you get a mail when it’s here." if ready_mail else "."),"t2",12) }}
+{{- m.line(looking,"t2",12) }}
 {%- if t.title_url %}{{ m.line(m.link(t.title_url,"Open its page","lk","display:inline-block;padding:12px 16px;","Open the page of " ~ t.title),"lk") }}{% endif %}
 {%- endcall -%}
 {%- endcall -%}
 {%- else -%}
 {%- call m.card() -%}{%- call m.cell("32px 22px 32px") -%}
-{{ m.h1("Still looking for " ~ count ~ " titles") }}{{ m.line("No copies are out there yet. mediaman keeps looking by itself" ~ (", and you get a mail when one is here." if ready_mail else "."),"t2",12) }}<div style="padding-top:24px;">{{ m.request_wall(titles,true) }}</div>{{ m.and_more(more) }}
+{{ m.h1("Still looking for " ~ count ~ " titles") }}{{ m.line(looking,"t2",12) }}<div style="padding-top:24px;">{{ m.request_wall(titles,true) }}</div>{{ m.and_more(more) }}
 {%- endcall -%}{%- endcall -%}
 {%- endif -%}
 {{ m.request_foot(count,settings_url,stop_url) }}

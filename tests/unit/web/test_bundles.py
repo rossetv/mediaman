@@ -21,7 +21,8 @@ _KEPT = "public, max-age=31536000, immutable"
 #: What only a signed-in page has: the remote, Play on, and the player's controls they borrow;
 #: the panes over Watch, and the downloads the nav's pill shows.
 _SIGNED_IN = {
-    "css/_history.css",
+    "css/_search_field.css",
+    "css/_activity.css",
     "css/_modal.css",
     "css/_tiles.css",
     "css/_settings.css",
