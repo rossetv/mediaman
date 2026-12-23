@@ -25,7 +25,8 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import (
     NewznabError,
     NewznabIndexerError,
@@ -34,6 +35,7 @@ from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
+from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.eviction import press, run
 from mediaman.web.repository.history import Filters, history_page, viewer_for
 from mediaman.web.routes.history import _build_item
@@ -66,12 +68,17 @@ class _Offers(_Episodes):
 
     def __init__(self, units: int) -> None:
         super().__init__({"g": units})
+        #: Those of the releases that are not the usual one, by what they are offered under.
+        self.names: dict[str, str] = {}
 
     def search(self, kind, **how):
         if self.down:
             raise NewznabError("no answer")
-        [item] = super().search(kind, **how)
-        return [replace(item, title="Glass.Harbour.2020.1080p.BluRay.x264-GRP")]
+        usual = "Glass.Harbour.2020.1080p.BluRay.x264-GRP"
+        return [
+            replace(item, title=self.names.get(item.guid, usual))
+            for item in super().search(kind, **how)
+        ]
 
 
 @pytest.fixture
@@ -751,3 +758,286 @@ SILENT = "gone, and the first queries never get an answer"
 
 def _no_answer(*_args, **_kwargs):
     raise NewznabError("no answer")
+
+
+# --- A film with no file: nothing is there to play while the choice waits ---------------------
+
+
+def _without_a_file(chosen, *, units: int = 12) -> None:
+    """The film, not in the library yet, and a release of it of *units*: 11 are free, of which 10
+    stay so."""
+    conn = chosen.world.conn
+    conn.execute("UPDATE engine_movies SET file_id = NULL")
+    conn.execute("DELETE FROM engine_movie_files")
+    conn.execute("DELETE FROM media_items WHERE id = 'own'")
+    conn.commit()
+    chosen.file.unlink()
+    chosen.indexer.offered = {"g": units}
+    chosen.world.set_free(11)
+
+
+def _choose(chosen, guid: str = "g", *, by_hand: bool = False) -> str:
+    """The copy *guid*, chosen while there is no room for it."""
+    engine = chosen.engine()
+    release = next(r for r in engine.search_releases(FILM) if r.guid == guid)
+    if not by_hand:
+        return engine.grab(release, picked=True, waits=True)
+    verdict, ctx = chosen.hunt.runner.verdict_for(release)
+    return wishes.keep(
+        chosen.world.conn, ctx.unit, verdict.candidate, chosen.world.now, picked=True, by_hand=True
+    )
+
+
+@pytest.mark.parametrize("name", ["", "Glass.Harbour.2020.2160p.BluRay.x264-GRP"])
+def test_a_copy_chosen_for_a_film_with_no_file_waits_through_a_restart_and_is_fetched(chosen, name):
+    """The second is one the home's rules refuse: it was chosen over them."""
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    if name:
+        chosen.indexer.names = {"g": name}
+
+    ref = _choose(chosen, by_hand=bool(name))
+    chosen.look()
+    [waits] = [q for q in chosen.engine().queue() if q.unfetched]
+    assert waits.ref == ref
+    assert not waits.replaces_existing, "nothing is there to be another copy of"
+    assert chosen.indexer.fetched == []
+
+    assert world.evicts() > 0
+    chosen.hunt.restart()
+    world.now += timedelta(hours=7)
+    chosen.look()
+    assert chosen.indexer.fetched == ["g"]
+    assert _states(world) == {ref: "queued"}
+
+
+def test_a_copy_the_rules_refuse_is_not_fetched_unless_it_was_chosen_by_hand(chosen):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    ref = _choose(chosen)
+    chosen.indexer.names = {"g": "Glass.Harbour.2020.2160p.BluRay.x264-GRP"}
+    chosen.hunt.restart()
+    assert world.evicts() > 0
+    world.now += timedelta(hours=7)
+
+    chosen.look()
+
+    assert chosen.indexer.fetched == []
+    assert [e.kind for e in chosen.engine().events() if e.ref == ref] == [EventKind.FAILED]
+
+
+@pytest.mark.parametrize("how", ["it came", "it is coming"])
+def test_a_choice_for_a_film_with_no_file_ends_once_another_copy_is_there_or_coming(chosen, how):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    ref = _choose(chosen)
+    if how == "it came":
+        store.record_movie_file(world.conn, chosen.film, "other.mkv", ISO, size_bytes=UNIT)
+    else:
+        state.begin_grab(
+            world.conn, tracking_id="other", kind="movie", title_id=chosen.film,
+            release_title="Other", origin="backlog", now=ISO, movie_id=chosen.film,
+        )  # fmt: skip
+
+    chosen.look()
+
+    assert not any(q.unfetched for q in chosen.engine().queue())
+    [end] = [e for e in chosen.engine().events() if e.ref == ref]
+    assert (end.kind, end.reason) == (EventKind.CANCELLED, ANOTHER_COPY)
+
+
+def _history(world) -> list[dict]:  # noqa: F811
+    world.conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('alex', 'x', 'admin', '2026-01-01')"
+    )
+    world.conn.commit()
+    page = history_page(world.conn, viewer_for(world.conn, "alex"), Filters(action="downloads"))
+    return [_build_item(entry) for entry in page.entries]
+
+
+def test_a_choice_for_a_film_with_no_file_ends_after_a_day_and_is_looked_for_again(chosen):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen, units=40)
+    ref = _choose(chosen)
+    world.now += timedelta(hours=23)
+    chosen.look()
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [ref]
+
+    world.now += timedelta(hours=2)
+    chosen.look()
+
+    assert not any(q.unfetched for q in chosen.engine().queue())
+    [line] = _history(world)
+    assert "Glass.Harbour.2020.1080p.BluRay.x264-GRP" in line["detail"]
+    assert "no room for it in a day" in line["detail"]
+    chosen.indexer.offered = {"small": 1}
+    assert chosen.hunt.search() == "grabbed"
+    assert chosen.indexer.fetched == ["small"]
+
+
+@pytest.mark.parametrize("reason", ["backlog", "press", "retry"])
+def test_nothing_else_is_fetched_for_a_film_while_the_choice_of_a_copy_waits(chosen, reason):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    ref = _choose(chosen)
+    chosen.indexer.offered = {"small": 1}
+
+    chosen.hunt.search(reason)
+
+    assert chosen.indexer.fetched == []
+    assert Unit("movie", chosen.film) not in {
+        u.unit for u in planner.wanted_lists(world.conn, world.now).missing
+    }
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [ref]
+    # Once the day is over, it is a title like any other.
+    world.now += timedelta(hours=25)
+    assert chosen.hunt.search(reason) == "grabbed"
+
+
+def test_no_title_goes_for_the_automatic_wish_while_a_chosen_copy_waits(chosen):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    assert chosen.hunt.search() == "no_space"
+    assert len(world.engine.wishes()) == 1
+
+    ref = _choose(chosen)
+
+    assert [landing.ref for landing, _ in world.engine.wishes()] == [ref]
+
+
+def test_nothing_else_is_fetched_for_a_season_while_the_choice_of_a_pack_waits(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    offers = _Episodes({"S01": 14})
+    with _Hunt(world, ["", ""], offers, _Sent(world)) as hunt:
+        world.set_free(11)
+        engine = _live(world, hunt)
+        [pack] = engine.search_releases(TitleKey("tv", 900), 1)
+        engine.grab(pack, picked=True, waits=True)
+        offers.offered = {"S01E01": 1}
+
+        hunt.search()
+
+        assert offers.fetched == []
+        assert planner.wanted_lists(world.conn, world.now).missing == ()
+
+
+@pytest.mark.parametrize("by_hand", [(False, False), (False, True), (True, True)])
+def test_a_new_choice_takes_the_place_of_one_that_only_waits(chosen, by_hand):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    chosen.indexer.offered = {"g": 12, "h": 13}
+    chosen.indexer.names = {"h": "Glass.Harbour.2020.1080p.WEB-DL.H.264-OTHER"}
+    first = _choose(chosen, "g", by_hand=by_hand[0])
+
+    second = _choose(chosen, "h", by_hand=by_hand[1])
+
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [second]
+    [end] = [e for e in chosen.engine().events() if e.ref == first]
+    assert (end.kind, end.reason) == (EventKind.CANCELLED, ANOTHER_COPY)
+    assert world.evicts() > 0
+    chosen.look()
+    assert chosen.indexer.fetched == ["h"]
+
+
+@pytest.mark.parametrize("size", [1, 13])
+def test_a_copy_chosen_by_hand_gives_way_to_no_search_for_another_sound_language(chosen, size):
+    """With room for that one or without."""
+    _without_a_file(chosen)
+    chosen.indexer.offered = {"g": 12, "h": size}
+    chosen.indexer.names = {"h": "Glass.Harbour.2020.1080p.WEB-DL.H.264-OTHER"}
+    ref = _choose(chosen, "g", by_hand=True)
+
+    with pytest.raises(GrabRefused):
+        _choose(chosen, "h")
+
+    assert chosen.indexer.fetched == []
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [ref]
+
+
+def test_a_copy_chosen_by_hand_keeps_its_place_though_another_was_judged_before_it(chosen):
+    """The other press looked before this one was kept: only keeping it can tell."""
+    _without_a_file(chosen)
+    release = chosen.engine().search_releases(FILM)[0]
+    verdict, ctx = chosen.hunt.runner.verdict_for(release)
+    ref = _choose(chosen, by_hand=True)
+
+    with pytest.raises(GrabRefused):
+        wishes.keep(chosen.world.conn, ctx.unit, verdict.candidate, chosen.world.now, picked=True)
+
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [ref]
+
+
+def test_a_copy_chosen_by_hand_waits_one_day_even_beside_a_file(chosen):
+    world = chosen.world  # noqa: F811
+    chosen.indexer.offered = {"g": 40}
+    ref = _choose(chosen, by_hand=True)
+    world.now += timedelta(hours=23)
+    chosen.look()
+    assert [q.ref for q in chosen.engine().queue()] == [ref]
+
+    world.now += timedelta(hours=2)
+    chosen.look()
+
+    assert chosen.engine().queue() == ()
+    [line] = _history(world)
+    assert "no room for it in a day" in line["detail"]
+
+
+# --- What may take the place of a chosen copy once it is here ----------------------------------
+
+PASSED_OVER = "a copy chosen by hand is here, and this one was on offer then"
+
+
+@pytest.mark.parametrize(
+    ("picked", "chose_at", "taken"),
+    [
+        (True, timedelta(0), False),
+        (True, -timedelta(hours=4), True),
+        (False, timedelta(0), True),
+    ],
+    ids=["on offer then", "posted since", "nobody chose it"],
+)
+def test_only_a_copy_posted_since_the_choice_takes_the_place_of_a_chosen_one_by_itself(
+    chosen, picked, chose_at, taken
+):
+    """The better copy was posted three hours before now."""
+    world = chosen.world  # noqa: F811
+    conn = world.conn
+    at = (NOW + chose_at).isoformat()
+    grab = state.begin_grab(
+        conn, tracking_id="had", kind="movie", title_id=chosen.film, release_title="Had",
+        origin="press", now=at, movie_id=chosen.film, picked=int(picked),
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = 'imported'")
+    conn.execute("UPDATE engine_grab_items SET active = 0")
+    conn.execute(
+        "UPDATE engine_movie_files SET quality_name = 'HDTV-720p', quality_known = 1,"
+        " imported_from_grab_id = ?",
+        (grab,),
+    )
+    conn.commit()
+    chosen.indexer.offered = {"g": 5}
+    world.set_free(100)
+
+    [release] = chosen.engine().search_releases(FILM)
+    chosen.hunt.search("cutoff")
+
+    assert [r.text for r in release.rejections] == ([] if taken else [PASSED_OVER])
+    assert chosen.indexer.fetched == (["g"] if taken else [])
+
+
+def test_an_episode_knows_when_its_file_was_chosen(world, search):  # noqa: F811
+    with _Hunt(world, ["", ""], _Episodes({}), _Sent(world)) as hunt:
+        conn = world.conn
+        first, _second = [e["id"] for e in store.list_episodes(conn, hunt.unit.title_id)]
+        grab = state.begin_grab(
+            conn, tracking_id="had", kind="tv", title_id=hunt.unit.title_id, release_title="Had",
+            origin="press", now=ISO, episode_ids=(first,), picked=1,
+        )  # fmt: skip
+        conn.commit()
+        store.record_episode_file(conn, (first,), "one.mkv", ISO, imported_from_grab_id=grab)
+
+        assert load_context(conn, hunt.unit, world.now).chosen_at == {first: NOW}

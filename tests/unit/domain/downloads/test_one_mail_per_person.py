@@ -16,12 +16,12 @@ from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.downloads.request_updates import Sought
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail.choices import set_choices
 from mediaman.domain.mail.sending import MailTransportError
 from mediaman.platform.db import init_db
 from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_admin_user, insert_download_notification, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 KEY = "k" * 64
 SITE = "https://media.example.com"

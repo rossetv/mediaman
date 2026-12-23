@@ -11,10 +11,11 @@ from dataclasses import replace
 import pytest
 
 from mediaman.domain.engine import state
+from mediaman.domain.engine.api import RejectionKind
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
-from mediaman.domain.engine.decide.types import Reason, Unit
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer, Result
@@ -166,7 +167,7 @@ class _World:
 
 
 def _refused_for_the_file(verdict) -> bool:
-    return Reason.NOT_AN_UPGRADE in {r.reason for r in verdict.rejections}
+    return RejectionKind.EXISTING_FILE in {r.kind for r in verdict.rejections}
 
 
 @pytest.mark.parametrize("kind", TITLES)

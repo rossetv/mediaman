@@ -26,28 +26,8 @@ ARR_SETTING_KEYS = (
 #: What a person is told where a delete is refused for it.
 MOVE_IN_FIRST = "Nothing was deleted: a library is being brought in. Try again when that is done."
 
-_MISSING_KEY = "move_files_missing"
-
 # What each app holds: the kind of its titles, in arr_id_map and in an import's audit counts.
 _TITLES = {"sonarr": "series", "radarr": "movie"}
-
-
-def saved_apps(conn: sqlite3.Connection) -> list[str]:
-    """The apps with both an address and an API key saved.
-
-    Reads the raw rows without decrypting, so a key that cannot be read still counts as set.
-    """
-    rows = conn.execute(
-        "SELECT key FROM settings WHERE value IS NOT NULL AND value != ''"
-        " AND key IN ('radarr_url', 'radarr_api_key', 'sonarr_url', 'sonarr_api_key')"
-    ).fetchall()
-    keys = {r[0] for r in rows}
-    return [app for app in _TITLES if {f"{app}_url", f"{app}_api_key"} <= keys]
-
-
-def arr_is_configured(conn: sqlite3.Connection) -> bool:
-    """Whether Radarr or Sonarr is set up."""
-    return bool(saved_apps(conn))
 
 
 def has_titles_from(conn: sqlite3.Connection, app: str) -> bool:
@@ -88,21 +68,6 @@ def _moved_in(conn: sqlite3.Connection, app: str) -> bool:
         elif named or (named is None and _TITLES[app] in detail):
             return True
     return not unfinished and has_titles_from(conn, app)
-
-
-def note_missing_files(conn: sqlite3.Connection, missing: dict[str, int]) -> None:
-    """Remember how many files each app of *missing* listed that an import did not find; joins
-    the caller's transaction."""
-    left = {**_missing_files(conn), **missing}
-    conn.execute(
-        "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
-        (_MISSING_KEY, json.dumps({app: n for app, n in left.items() if n})),
-    )
-
-
-def _missing_files(conn: sqlite3.Connection) -> dict[str, int]:
-    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_MISSING_KEY,)).fetchone()
-    return {} if row is None else dict(json.loads(row[0]))
 
 
 # A count, so that of two imports the first to end does not clear it for the other.

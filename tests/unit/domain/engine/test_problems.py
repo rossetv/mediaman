@@ -116,7 +116,6 @@ CASES = [
         "warn",
         None,
     ),
-    (replace(FINE, not_moved_over="Rows are not moved over."), "not_moved_over", "wait", None),
 ]
 
 
@@ -143,7 +142,6 @@ def test_nothing_wrong_is_told_as_nothing_and_ready():
         (_indexer(days=3), "care"),
         (replace(FINE, gaps=("tmdb",)), "setup"),
         (replace(FINE, second_client=True), "ready"),
-        (replace(_nzbget("silent"), mode="shadow"), "trial"),
     ],
 )
 def test_the_verdict_follows_the_first_problem_that_does_not_pass_by_itself(facts, verdict):

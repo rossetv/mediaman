@@ -272,10 +272,12 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem .player-seek-track { height: 7px; transition: height var(--dur-fast) var(--ease-out); }
 .tv-rem .player-seek-track::before, .tv-rem .player-seek-played { border-radius: 4px; }
 .tv-rem .player-seek:is(.is-dragging, :focus-visible) .player-seek-track { height: 11px; }
-.tv-rem .player-seek:is(.is-dragging, :focus-visible) :is(.player-seek-track::before, .player-seek-played, .player-band) { transform: none; }
+.tv-rem .player-seek:is(.is-dragging, :focus-visible) .player-seek-track::before,
+.tv-rem .player-seek:is(.is-dragging, :focus-visible) :is(.player-seek-played, .player-band) { transform: none; }
 @media (hover: hover) {
   .tv-rem .player-seek:hover .player-seek-track { height: 11px; }
-  .tv-rem .player-seek:hover :is(.player-seek-track::before, .player-seek-played, .player-band) { transform: none; }
+  .tv-rem .player-seek:hover .player-seek-track::before,
+  .tv-rem .player-seek:hover :is(.player-seek-played, .player-band) { transform: none; }
 }
 .tv-rem .player-seek-thumb { width: 18px; height: 18px; margin: -9px 0 0 -9px; box-shadow: 0 0 6px rgb(0 0 0 / .45); }
 .tv-rem .player-seek.is-dragging .player-seek-thumb { transform: scale(1.35); }

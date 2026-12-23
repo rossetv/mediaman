@@ -8,7 +8,6 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey, UnknownTitle
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import copies
 from mediaman.domain.eviction.copies import (
     AHEAD_PER_LINE,
@@ -20,6 +19,7 @@ from mediaman.domain.eviction.copies import (
     is_fresh,
 )
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 _SHOW = TitleKey("tv", 900)

@@ -177,6 +177,8 @@ class NewznabPage(list[NewznabItem]):
     by_id: bool = False
     #: Whether it is said to hold posts and gives none.
     hollow: bool = False
+    #: The downloads a day the indexer says it gives; None where it says no usable figure.
+    grab_max: int | None = None
 
 
 def _int(value: str | None) -> int | None:
@@ -184,6 +186,12 @@ def _int(value: str | None) -> int | None:
         return int(value) if value is not None else None
     except ValueError:
         return None
+
+
+def _stated_grab_max(el: Element) -> int | None:
+    # Indexers differ in the case of the attribute.
+    said = _int(next((v for k, v in el.attrib.items() if k.lower() == "grabmax"), None))
+    return said if said is not None and 1 <= said <= 1_000_000 else None
 
 
 def _size(value: str | None) -> int | None:
@@ -589,6 +597,8 @@ class NewznabClient:
                     raise NewznabIndexerError("unreadable response (nested too deep)")
                 if event == "start" and el.tag == f"{_NS_NEWZNAB}response":
                     total = _int(el.get("total"))
+                if event == "start" and el.tag.lower() == f"{_NS_NEWZNAB}apilimits".lower():
+                    items.grab_max = _stated_grab_max(el)
                 if event == "end" and el.tag == "item":
                     received += 1
                     if len(items) < _MAX_ITEMS:

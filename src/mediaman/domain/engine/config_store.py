@@ -328,10 +328,16 @@ def add_indexer(
     """Add an indexer, storing its api key encrypted; return its id."""
     _unknown(options, _INDEXER_FIELDS)
     fields = _prepare({"name": name, "base_url": base_url, **options})
-    cols = ", ".join([*fields, "api_key", "added_at"])
-    marks = ", ".join("?" * (len(fields) + 2))
     # The ciphertext is bound to the row id, which exists only after the insert.
     with write_transaction(conn):
+        if "priority" not in fields:
+            low, high = conn.execute(
+                "SELECT MIN(priority), MAX(priority) FROM engine_indexers"
+            ).fetchone()
+            if low is not None and low == high:
+                fields["priority"] = low
+        cols = ", ".join([*fields, "api_key", "added_at"])
+        marks = ", ".join("?" * (len(fields) + 2))
         cur = conn.execute(
             f"INSERT INTO engine_indexers ({cols}) VALUES ({marks})",
             (*fields.values(), "", now),
@@ -416,6 +422,22 @@ def _shape_indexer(
 ) -> dict[str, Any]:
     row["categories"] = json.loads(row["categories"])
     return _open(conn, secret_key, "engine_indexers", "api_key", row, with_secret)
+
+
+def set_indexer_order(conn: sqlite3.Connection, levels: list[list[int]]) -> bool:
+    """Give the indexers the priorities of *levels*, best first; False, writing nothing, when
+    those are not exactly the saved indexers."""
+    ids = [i for level in levels for i in level]
+    with write_transaction(conn):
+        saved = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
+        if set(ids) != saved:
+            return False
+        for place, level in enumerate(levels, 1):
+            # A sole level takes the column's default, so one added later stands level with it.
+            priority = place if len(levels) > 1 else 25
+            for indexer_id in level:
+                _update(conn, "engine_indexers", indexer_id, {"priority": priority})
+    return True
 
 
 def delete_indexer(conn: sqlite3.Connection, indexer_id: int) -> None:

@@ -12,13 +12,13 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.catalog import gate
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage import disk_cache
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from tests.helpers.fake_engine import FakeEngine
 
 # NOTE: this file deliberately keeps its own ``app`` / ``authed_client``
 # fixtures rather than adopting the shared ``app_factory`` / ``authed_client``

@@ -40,6 +40,7 @@ from mediaman.domain.engine.decide.whose import (
     Show,
     Told,
     Whose,
+    as_posted,
     fits,
     forms_of,
     going_by,
@@ -241,7 +242,10 @@ def films(conn: sqlite3.Connection, movie_id: int) -> tuple[Show, ...]:
     ]
     names = (ours.title, *ours.names)
     held = {film.tmdb_id for film in here}
-    others = map(_told, _kept(conn, movie_id, _FILM_KEY).get("others", ()))
+    others = (
+        _told(o, movie["original_language"])
+        for o in _kept(conn, movie_id, _FILM_KEY).get("others", ())
+    )
     return (
         ours,
         *(film for film in here if film.goes_by(names)),
@@ -262,15 +266,21 @@ def namesakes(conn: sqlite3.Connection, series_id: int) -> tuple[Show, ...]:
     """The other shows of the series' name, those in the library first."""
     kept = _kept(conn, series_id)
     here = [show for i in kept.get("library", ()) if (show := load_show(conn, i)) is not None]
-    told = {s.tmdb_id: s for s in map(_told, kept.get("others", ()))}
+    series = store.get_series(conn, series_id)
+    language = series["original_language"] if series else None
+    told = {s.tmdb_id: s for s in (_told(o, language) for o in kept.get("others", ()))}
     # One just added has no episodes read yet: what the source told of it stands for it till then.
     here = [show if show.episodes else told.get(show.tmdb_id, show) for show in here]
     held = {show.tmdb_id for show in here}
     return (*here, *(s for s in told.values() if s.tmdb_id not in held))
 
 
-def _told(other: dict[str, Any]) -> Show:
+def _told(other: dict[str, Any], language: str | None) -> Show:
+    """A namesake as it was kept, its names written out as posts of *language* write them, which
+    is the language of the title it shares them with."""
     episodes = {(s, n): Told(title, aired, m) for s, n, title, aired, m in other["episodes"]}
+    names = other.get("names", ())
+    written = (as_posted(n, language) for n in (other["title"], *names))
     return Show(
         title=other["title"],
         year=other["year"],
@@ -280,7 +290,7 @@ def _told(other: dict[str, Any]) -> Show:
         tvdb_id=other["tvdb_id"],
         imdb_id=other["imdb_id"],
         # One kept before its other names and films were has neither.
-        names=tuple(other.get("names", ())),
+        names=tuple(dict.fromkeys((*names, *(w for w in written if w != other["title"])))),
         film=other.get("film", False),
         ended=bool(other.get("ended")),
     )
@@ -1075,6 +1085,9 @@ def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
     that is, or once nobody offers it (``_is_over``): that file is left for ``REST``, but for what is
     posted since. Not one a person keeps or picked, nor of what is not wanted. Returns how many are
     new."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library.wanted import LOOKED_FOR
+
     now = now or now_iso()
     by_show: dict[int, dict[int, list[sqlite3.Row]]] = defaultdict(lambda: defaultdict(list))
     for row in conn.execute(
@@ -1087,6 +1100,7 @@ def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
         " WHERE f.other_show_state IS NOT NULL AND f.other_show_state != ?"
         " AND s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
         " AND NOT e.numbering_review AND NOT f.upgrades_stopped AND COALESCE(g.picked, 0) = 0"
+        f" AND {LOOKED_FOR}"
         " ORDER BY e.season_number, e.episode_number",
         (KEPT,),
     ).fetchall():
@@ -1206,14 +1220,23 @@ def _is_over(
     wrong: Mapping[int, Sequence[str]],
 ) -> bool:
     """Whether nobody offers the right copy of the file of *rows*, looked for *since* then: enough
-    that came were wrong, or a search brought nothing for it."""
+    that came were wrong, or a search brought nothing for it. While another search waits or runs
+    nothing says so yet: what was found for it may wait for a place among the show's downloads."""
     if _last_try(conn, rows, since)[0]:
         return False
-    return any(
-        sum(at >= since for at in wrong.get(row["episode"], ())) >= TRIES for row in rows
-    ) or all(
-        _was_searched(conn, series_id, season, rows, since, answered=True)
-        for season in {row["season"] for row in rows}
+    if any(sum(at >= since for at in wrong.get(row["episode"], ())) >= TRIES for row in rows):
+        return True
+    seasons = {row["season"] for row in rows}
+    searching = {
+        season
+        for (season,) in conn.execute(
+            "SELECT season_number FROM engine_search_jobs WHERE kind = 'tv' AND title_id = ?"
+            " AND finished_at IS NULL",
+            (series_id,),
+        )
+    }
+    return searching.isdisjoint({None, *seasons}) and all(
+        _was_searched(conn, series_id, season, rows, since, answered=True) for season in seasons
     )
 
 
@@ -1241,9 +1264,12 @@ def _was_searched(
 ) -> bool:
     """Whether a search for the season waits or began after the last try for the file of *rows*, or
     with *answered* ended so that it says what is offered."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.decide.search_state import ALL_LEFT_OUT
+
     # One closed before it began says nothing.
     how = (
-        "started_at >= ? AND outcome IN ('grabbed', 'none_found', 'none_taken')"
+        f"started_at >= ? AND outcome IN ('grabbed', 'none_found', 'none_taken', '{ALL_LEFT_OUT}')"
         if answered
         else "(started_at >= ? OR (started_at IS NULL AND finished_at IS NULL))"
     )

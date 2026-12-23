@@ -15,7 +15,6 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail.newsletter import send_newsletter
 from mediaman.platform.crypto import validate_download_token
 from mediaman.platform.db import init_db
@@ -26,6 +25,7 @@ from tests.helpers.factories import (
     insert_suggestion,
     insert_user_pick,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 _SECRET = "0123456789abcdef" * 4  # matches conftest fixture
 _NOW = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)

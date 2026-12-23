@@ -27,6 +27,7 @@ _COMMENTS = re.compile(r"\{#.*?#\}|<!--.*?-->|/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", 
 _READ_NOT_SHOWN = {
     ("domain/engine/migrate/service.py", "Sonarr"),
     ("domain/engine/migrate/service.py", "Radarr"),
+    ("domain/engine/migrate/service.py", "Prowlarr"),
     ("domain/engine/migrate/config.py", " (Prowlarr)"),
     ("web/repository/asked.py", "' to Radarr"),
     ("web/repository/asked.py", "' to Sonarr"),

@@ -236,27 +236,18 @@ def _via_note(via: str) -> str:
     return "" if via == "web" else f" via {via}"
 
 
-def held_note(engine: Engine, key: TitleKey, season_number: int | None = None) -> str:
-    """What is said of the title's episodes that wait for a check, "" where none does."""
-    state = engine.states([key]).get(key)
-    seasons = state.seasons if state else ()
-    return watch_catalog.waiting_note(
-        sum(s.held for s in seasons if season_number in (None, s.number))
-    )
-
-
 def _already_there(
-    conn: sqlite3.Connection, title: str, mark: Callable[[], None] | None, waiting: str = ""
+    conn: sqlite3.Connection, title: str, mark: Callable[[], None] | None
 ) -> AddResult:
     """The answer for a title the service already holds; *mark* notes it, as sent, to the
-    caller's own list, and *waiting* says what of it is missing all the same."""
+    caller's own list."""
     if mark is not None:
         try:
             with conn:
                 mark()
         except sqlite3.Error:
             logger.exception("'%s' could not be marked downloaded", title)
-    said = f"'{title}' is here, but {waiting}." if waiting else f"'{title}' has already been added"
+    said = f"'{title}' has already been added"
     return _no("already_there", "already_there", said, 409)
 
 
@@ -681,7 +672,7 @@ def _engine_show(
     if tracked is not None and seasons is None:
         return _engine_whole_show(conn, engine, tracked, title, notify_email, actor, via, mark)
     if tracked is not None and not picks.search_seasons:
-        return _already_there(conn, title, mark, held_note(engine, tracked.key))
+        return _already_there(conn, title, mark)
     if tracked is not None:
         answer = add_to_engine_show(
             conn,
@@ -756,7 +747,7 @@ def _engine_whole_show(
     if asked.kept_out:
         reason = "leaving" if asked.status == 409 else "seasons"
         return _no("refused", reason, asked.kept_out, asked.status)
-    return _already_there(conn, title, mark, held_note(engine, key))
+    return _already_there(conn, title, mark)
 
 
 def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
@@ -1152,7 +1143,7 @@ def _engine_redownload_season(
             next((s for s in state.seasons if s.number == season_number), None) if state else None
         )
         if season is not None and watch_catalog.season_held(season):
-            text = already_there(season_number, title, watch_catalog.waiting_note(season.held))
+            text = already_there(season_number, title)
             return Result(False, text, 409, text)
         started = season is None or season.evicted or not season.wanted
         engine.set_wanted(key, True, seasons)

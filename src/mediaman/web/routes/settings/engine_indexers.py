@@ -90,7 +90,6 @@ class _Indexer(BaseModel):
     categories: (
         Annotated[list[Annotated[int, Field(ge=0, le=99999)]], Field(max_length=200)] | None
     ) = None
-    priority: Annotated[int, Field(ge=1, le=50)] | None = None
     rss_enabled: bool | None = None
     search_enabled: bool | None = None
     enabled: bool | None = None
@@ -103,6 +102,25 @@ class _IndexerNew(_Indexer):
     name: Name
     base_url: Url
     api_key: Annotated[Secret, Field(min_length=1)]
+
+
+def _no_id_twice(levels: list[list[int]]) -> list[list[int]]:
+    ids = [i for level in levels for i in level]
+    if len(ids) != len(set(ids)):
+        raise ValueError("must not name an indexer twice")
+    return levels
+
+
+class _Order(BaseModel):
+    """The indexers' ids level by level, best first."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    levels: Annotated[
+        list[Annotated[list[int], Field(min_length=1)]],
+        Field(min_length=1, max_length=50),
+        AfterValidator(_no_id_twice),
+    ]
 
 
 def _null_field(fields: dict[str, Any]) -> str | None:
@@ -335,6 +353,26 @@ def add_indexer(
             del fields["name"]
             fields.setdefault("enabled", True)
         return _save(request, there, fields, api_key)
+
+
+# Declared before "/{indexer_id}", which would otherwise take "order" for an id.
+@router.put("/order")
+def order_indexers(
+    request: Request, body: _Order, admin: str = Depends(get_current_admin)
+) -> Response:
+    """Keep the order of the indexers; ``{"ok": true, "levels": [[id, ...], ...]}``. Refused
+    with 409 ``indexers_changed``, nothing written, when the ids are not those saved."""
+    from mediaman.domain.engine import config_store
+
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
+    if not config_store.set_indexer_order(get_db(), body.levels):
+        return respond_err(
+            "indexers_changed", status=409, message="The indexers have changed since."
+        )
+    indexers_changed(request)
+    return respond_ok({"levels": body.levels})
 
 
 @router.put("/{indexer_id}")

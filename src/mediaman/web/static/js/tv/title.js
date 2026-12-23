@@ -31,19 +31,26 @@
   var LONG_NAME = 30;         // letters past which a title's name is drawn smaller
   var BUSY_MS = 8000;         // how long a play asked for has to come, and holds its buttons till it does
   var RETRY_MS = 800;         // a Try again shows it is asking at least this long
+  var DEAF_MS = 500;          // OK does nothing this long where the button under the focus became another
   var SOON_MS = 2000;         // `now` while a search answers a press
-  var MOVING_MS = 5000;       // ... while something downloads or waits its turn
+  var NEARLY_MS = 5000;       // ... while something is nearly there, so that Play comes soon
+  var MOVING_MS = 10000;      // ... while something downloads or waits its turn
   var WAITING_MS = 30000;     // ... while something is only looked for
   var MINUTE_MS = 60000;
   var STARTING_READS = 5;
   var MOVING = { downloading: 1, almost_ready: 1, queued: 1, waiting_for_space: 1 };
+  // The steps of a swap for another copy that are not its end.
+  var SWAPPING = { looking: 'Looking for another copy.', downloading: 'Another copy is coming.', replacing: 'Replacing the old copy.' };
+  var NO_OTHER = 'No other copy was found yet. The one you have stays.';
   var ROW = 88;               // a season's row in the panel
   var ROWS = 8;               // rows of the panel in view
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
-  var OFFLINE = 'mediaman is not answering. Check the TV’s connection.';
+  var OFFLINE = 'Can’t reach mediaman.';
+  var CRASHED = 'Something went wrong. Try again in a moment.';
   // A TV is everyone's in the room: it says where the title turns up, not whom an email goes to.
   var MAILED = /You’ll get an email when it’s ready\.$/;
   var TURNS_UP = 'You’ll find it under Find when it’s ready.';
+  var SHARED = 'Still coming. Someone else asked for it too.';
   var ONCE_OUT = 'It’s looked for by itself once it’s out.';
   var HELD = /^(movie|show)-[0-9]+$/;   // a library title's ref
 
@@ -264,9 +271,11 @@
     return !at || Boolean(bar && bar.contains(at));
   }
 
-  /* Why a read failed, for the person. */
-  function trouble(status, words) {
+  /* Why a read failed, for the person. *error* is what the answer named: a 500 that names nothing is
+     mediaman's own crash. */
+  function trouble(status, words, error) {
     if (status === 0) return OFFLINE;
+    if (status === 500 && !error) return CRASHED;
     if (status === 404) return words.gone;
     if (status === 429) return 'Too many lookups just now. Try again in a minute.';
     if (status >= 500) return words.down || 'The film database is not answering. Try again soon.';
@@ -306,7 +315,7 @@
   function draw(el, args) {
     var s = {
       el: el, args: args || {}, gone: false, data: null, now: null, parts: null, season: null,
-      seasons: {}, ahead: {}, turn: 0, presses: 0, pressedAt: 0, starts: 0, failing: 0,
+      seasons: {}, ahead: {}, turn: 0, presses: 0, pressedAt: 0, starts: 0, failing: 0, deafTill: 0,
     };
     el.mmTitle = s;
     titles.push(s);
@@ -323,9 +332,15 @@
 
   function top() { return titles[titles.length - 1]; }
 
+  /* Every ref the title of `s` goes by. */
+  function refsOf(s) {
+    var d = s.data || {};
+    return [s.args.ref, d.ref, d.library_ref, d.tmdb_ref, s.now && s.now.library_ref].filter(Boolean);
+  }
+
   function showing(ref) {
-    var s = top(), d = s && s.data || {};
-    return Boolean(s) && [s.args.ref, d.ref, d.library_ref, d.tmdb_ref, s.now && s.now.library_ref].indexOf(ref) >= 0;
+    var s = top();
+    return Boolean(s) && refsOf(s).indexOf(ref) >= 0;
   }
 
   function nameClass(name) { return name.length > LONG_NAME ? 'tvt-name is-long' : 'tvt-name'; }
@@ -401,7 +416,7 @@
     var lead = bareHead(s, 'is-set');
     var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
       : trouble(status, { gone: 'This title is not here any more.', other: 'This title couldn’t be opened.',
-        down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
+        down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' }, got && got.error);
     failed(lead, why, function () { open(s); });
   }
 
@@ -435,6 +450,7 @@
 
   /* The whole title drawn, or drawn over where it stands already. */
   function fill(s, d) {
+    var first = !s.parts;
     var at = TV.focus.current();
     var refresh = Boolean(s.parts && at && s.el.contains(at));
     var key = refresh ? at.mmKey : null;
@@ -479,6 +495,7 @@
     }
     TV.screen.ready(s.el);
     soon(s);
+    if (first && film && s.playGo) pickUp(s);
   }
 
   function keyed(el, key) {
@@ -514,6 +531,8 @@
     p.say = p.main.appendChild(node('span', 'tvt-say'));
     p.main.onclick = TV.safe(function () { press(s); });
     p.extras = {};
+    // Coming back up into the buttons never lands on Stop.
+    p.btns.mmRow.entry = function () { return p.btns.children[p.btns.mmLast] === p.extras.stop ? p.main : null; };
     p.blank = p.head.appendChild(node('span', 'tvt-blank is-none'));
     p.low = s.page.node.appendChild(node('div', 'tvt-low'));
     p.tiles = strip(s.page, p.low, '', 'is-tiles', { still: true, onFocus: function (item, at, how) { onTile(s, item, how); } });
@@ -607,7 +626,8 @@
   /* The one button: the web's, but that something is always there for the focus to stand on. */
   function mainOf(s, stand) {
     if (stand.mode === 'way') {
-      stand.text = TV.rows.told(stand.text, s.now.outage);
+      // Home and Find say how far, with no word for it.
+      stand.text = TV.rows.told(stand.text, s.now.outage).replace(/% · Downloading$/, '%');
       if (stand.text === 'On hold') stand.icon = 'i-clock';
     }
     // A lost file is got again from the web alone.
@@ -618,8 +638,10 @@
   }
 
   function paintMain(s, m) {
-    var p = s.parts, b = p.main;
-    if (s.main && s.main.mode !== m.mode) b.classList.remove('is-' + s.main.mode);
+    var p = s.parts, b = p.main, was = s.main && s.main.mode;
+    // A second OK meant for Get, or for the progress, must not land on what took its place.
+    if (was !== m.mode && TV.focus.current() === b && (was === 'get' || (m.mode === 'play' && (was === 'way' || was === 'stuck')))) deafen(s);
+    if (was && was !== m.mode) b.classList.remove('is-' + was);
     s.main = m;
     b.classList.add('is-' + m.mode);
     b.classList[s.trying || (s.asking && m.mode === 'get') ? 'add' : 'remove']('is-busy');
@@ -638,6 +660,8 @@
     void p.say.offsetWidth;
     p.say.className = 'tvt-say is-new';
   }
+
+  function deafen(s) { s.deafTill = Date.now() + DEAF_MS; }
 
   function seasonsAsked(s) {
     var d = s.data;
@@ -661,11 +685,17 @@
       if (made.mmSay.textContent !== label) made.mmSay.textContent = label;
       want.push(made);
     }
+    if (s.now.stop) extra('stop', 'Stop', function () { stop(s); });
     if (s.playGo && s.playGo.resume) extra('over', 'Start over', function () { play(s, s.playGo.key, 0); });
     var can = stand.mode === 'play' ? seasonsAsked(s) : [];
     if (can.length) extra('more', can.length === 1 ? 'Get ' + can[0].name + (deleted(can[0]) ? ' back' : '') : 'Get more seasons', function () { askMore(s); }, 'i-download');
     if (stand.mode !== 'play' && s.main.mode !== 'retry' && d.in_library && d.plex_error === 'unreachable') {
       extra('again', 'Try again', function () { retry(s); });
+    }
+    // Films only: an episode's file has no button of its own here.
+    if (d.kind === 'movie' && s.playGo && !s.now.copy && !swapping(s)) {
+      extra('wrong', 'Wrong film or language', function () { askCopy(s); });
+      p.extras.wrong.classList.add('is-quiet');
     }
     var row = p.btns, i;
     for (i = row.children.length - 1; i > 0; i--) {
@@ -673,7 +703,10 @@
       if (want.indexOf(old) >= 0) continue;
       var had = TV.focus.current() === old;
       row.removeChild(old);
-      if (had) TV.focus.to(p.main);
+      if (had) {
+        TV.focus.to(p.main);
+        if (old === p.extras.stop || old === p.extras.wrong) deafen(s);
+      }
     }
     for (i = 1; i < want.length; i++) if (row.children[i] !== want[i]) row.insertBefore(want[i], row.children[i] || null);
   }
@@ -700,29 +733,53 @@
     } else if (s.refused) {
       text = s.refused.text;
       bad = true;
+    } else if (s.swap && !s.now.copy) {
+      // A copy on its way is listed by `now`; before that, and at the end, only the swap says.
+      text = swapSaid(s.swap);
     } else {
       // Where the web says that an email comes, whether this person gets one or not.
       var told = {};
       for (var name in s.now) if (s.now.hasOwnProperty(name)) told[name] = s.now[name];
       told.mail = 'on';
       told.mailed = true;
+      told.seasons = s.now.seasons.map(function (n) { return n.askable ? plain(n) : n; });
       var line = W.line(s.data, told, !!s.data.admin);
-      if (line) { text = line.text.replace(MAILED, TURNS_UP); bad = line.bad; }
+      // The words for how a copy stands begin with a capital, which the one after its name loses.
+      if (line) { text = line.text.replace(MAILED, TURNS_UP).replace(': Nearly there', ': nearly there'); bad = line.bad; }
       if (!text && s.playGo) text = s.playGo.left;
+      // The web's words offer the show "now", as if seasons were on their way.
+      var only = onlyNotOut(s);
+      if (only.length) { text = who(only) + (only.length > 1 ? ' are' : ' is') + ' asked for. You can get the others below.'; bad = false; }
     }
     say(s.parts.note, text, 'tvt-note' + (bad ? ' is-err' : ''));
     s.parts.head.classList[s.now.plex ? 'add' : 'remove']('is-told');
+  }
+
+  /* The seasons asked for where none of them is out, nothing of the show is here or on its way
+     and others can be got; else none. */
+  function onlyNotOut(s) {
+    var now = s.now, asked = [];
+    if (now.setup || now.outage || now.plex || !seasonsAsked(s).length) return asked;
+    for (var i = 0; i < now.seasons.length; i++) {
+      var n = now.seasons[i];
+      if (n.status === 'held' || n.status === 'partly_held' || (n.part && n.part.state !== 'coming')) return [];
+      if (n.part) asked.push(n.number);
+    }
+    return asked;
   }
 
   /* ── its presses ── */
 
   function press(s) {
     var mode = s.main.mode;
+    if (Date.now() < s.deafTill) return;
     if (mode === 'play') {
       if (s.playGo) play(s, s.playGo.key, s.playGo.at);
     } else if (mode === 'get') {
-      if (s.data.kind === 'movie') askFilm(s);
-      else if (seasonsAsked(s).length > 1 && seasonsAsked(s).every(deleted)) askBack(s);
+      var can = seasonsAsked(s);
+      if (s.data.kind === 'movie') {
+        if (s.now.evicted) again(s); else request(s, null);
+      } else if (can.length > 1 && can.every(deleted)) request(s, can.map(function (season) { return season.number; }));
       else askMore(s);
     } else if (mode === 'off') readNow(s);
     else if (mode === 'retry') retry(s);
@@ -730,18 +787,11 @@
     else whenSaid(s);
   }
 
-  /* Where an admin answers what is asked of *it*, the title or a season on its way: the TV puts the
-   * question, and has no way to answer it. */
-  function answered(s, it) {
-    return s.data.admin && it && it.stuck === 'doubt' ? ' Answer it in Downloads on your phone.' : '';
-  }
-
   /* OK on a state: when it can be watched. */
   function whenSaid(s) {
     if (s.now.setup) TV.toast(s.now.setup);
     else if (s.main.mode === 'stuck') {
-      var said = (W.line(s.data, s.now, !!s.data.admin) || {}).text || 'An admin has to sort this one out.';
-      TV.toast(said + answered(s, s.now.item));
+      TV.toast((W.line(s.data, s.now, !!s.data.admin) || {}).text || s.data.title + ' is delayed.');
     }
     else if (s.now.airs) TV.toast(ONCE_OUT);
     else TV.toast(s.data.title + ': ' + s.main.text + '. You can watch it here as soon as it’s ready.');
@@ -768,7 +818,8 @@
   function pace(s) {
     var now = s.now;
     if (!s.data) return null;
-    if (s.stale) return MOVING_MS;
+    if (s.stale) return NEARLY_MS;
+    if (swapping(s) && !now.copy) return s.swap.step === 'looking' && Date.now() - s.pressedAt < MINUTE_MS ? SOON_MS : MOVING_MS;
     if (now.outage === 'starting') return s.starts < STARTING_READS ? SOON_MS : WAITING_MS;
     // Nothing of it is listed while the downloader is out, wanted or not.
     if (now.outage === 'off' || now.outage === 'engine' || now.outage === 'unavailable') return WAITING_MS;
@@ -776,6 +827,7 @@
     // Plex may be put right at any time.
     if (!all.length) return now.plex ? WAITING_MS : null;
     if (Date.now() - s.pressedAt < MINUTE_MS && all.some(looking)) return SOON_MS;
+    if (all.some(function (x) { return x.state === 'almost_ready' || (x.state === 'downloading' && x.percent >= 100); })) return NEARLY_MS;
     return all.some(function (x) { return MOVING[x.state]; }) ? MOVING_MS : WAITING_MS;
   }
 
@@ -799,6 +851,11 @@
     if (s.gone || !s.data || s.presses) return;
     // Covered, or the TV playing: it waits, and asks nothing.
     if (!seen(s)) { soon(s); return; }
+    if (swapping(s) && !s.now.copy) readSwap(s);
+    else readTitle(s);
+  }
+
+  function readTitle(s) {
     if (s.stale) { load(s, true, s.now.library_ref || s.args.ref); return; }
     var mine = ++s.turn;
     var ref = s.data.library_ref || s.data.tmdb_ref || s.args.ref;
@@ -834,6 +891,47 @@
     }
     if (JSON.stringify(was) !== JSON.stringify(got)) paint(s);
     soon(s);
+  }
+
+  /* ── another copy, followed ── */
+
+  /* The web's words for a search that found nothing speak of a copy that plays, as if the one
+     here did not. */
+  function swapSaid(swap) { return SWAPPING[swap.step] || (swap.step !== 'waiting' && swap.reason) || NO_OTHER; }
+
+  function swapping(s) { return Boolean(s.swap && SWAPPING[s.swap.step]); }
+
+  function copyPath(key) { return 'app/another-copy/' + encodeURIComponent(key); }
+
+  /* A swap under way as the title opens is followed on. */
+  function pickUp(s) {
+    var mine = s.turn, key = s.playGo.key;
+    TV.api.get(copyPath(key), function (status, got) {
+      if (mine !== s.turn || s.gone || status !== 200 || !SWAPPING[got.step]) return;
+      s.swap = got;
+      s.swapKey = key;
+      paint(s);
+      soon(s);
+    });
+  }
+
+  /* While it is looked for `now` lists nothing of it, so it alone is asked. */
+  function readSwap(s) {
+    var mine = ++s.turn;
+    TV.api.get(copyPath(s.swapKey), function (status, got) {
+      if (mine !== s.turn || s.gone || !s.data) return;
+      if (status === 200 && got.ok !== false) {
+        s.swap = got;
+        // The file is another one now.
+        if (got.step === 'done') s.stale = true;
+        paint(s);
+        if (got.step === 'looking') { soon(s); return; }
+      } else if (status >= 400 && status < 500 && status !== 429) {
+        s.swap = null;
+        paint(s);
+      }
+      readTitle(s);
+    });
   }
 
   /* ── play ── */
@@ -873,7 +971,7 @@
       }
       // The TV's own page says these, and what can be done.
       if (status === 422 && /^(another_title|unplayable)/.test(got.error || '')) return;
-      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'Couldn’t start it. Try again.'));
+      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status === 500 && !got.error ? CRASHED : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'Couldn’t start it. Try again.'));
     });
   }
 
@@ -938,18 +1036,21 @@
 
   function episodesSaid(n) { return plural(n, 'episode', 'episodes'); }
 
+  /* "Evicted on 9 December" as a tile has room for it, "Evicted 9 Dec". */
+  function dayInShort(text) { return text.replace(/^Evicted on (\d+) ([A-Z][a-z]{2})[a-z]*/, 'Evicted $1\u00a0$2'); }
+
   /* The few words a tile has room for. */
   function tileWords(s, season) {
-    var n = season.now;
+    var n = season.now && plain(season.now);
     if (!n) return '';
     var row = W.season(n, !!s.data.admin, s.now);
     // Its number says more than which episode it is of.
     if (row.mark === 'dl') return row.text.replace(/^(Episode \d+ · \d+%).*$/, '$1');
     // The rest of the words has no room.
-    if (row.mark === 'off' && deleted(season)) return 'Deleted';
-    if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
+    if (row.mark === 'off' && n.status !== 'not_out') return dayInShort(W.run([n], s.now).text);
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
-    return toldOf(s, n, row, row.text.split(/ · |\. | to make | because /)[0]);
+    var text = row.text.split(/ · |\. | to make | because /)[0];
+    return toldOf(s, n, row, text);
   }
 
   /* *text* of the row of a season asked for, in the words of Find's list. */
@@ -1034,9 +1135,9 @@
     if (!season) return;
     choose(s, number);
     if (here(season)) TV.focus.into(s.parts.eps.track, 'down');
-    else if (byNumber(seasonsAsked(s), number)) askFor(s, season);
+    else if (byNumber(seasonsAsked(s), number)) request(s, [number]);
     else if (season.now) {
-      TV.toast(season.name + ': ' + W.season(season.now, !!s.data.admin, s.now).text + answered(s, season.now.part));
+      TV.toast(season.name + ': ' + W.season(plain(season.now), !!s.data.admin, s.now).text);
     }
   }
 
@@ -1044,7 +1145,7 @@
 
   /* How a season that has no episodes here stands, and what OK on its tile does. */
   function seasonSaid(s, season) {
-    var n = season.now;
+    var n = season.now && plain(season.now);
     if (!n) return 'Not in your library.';
     var row = W.season(n, !!s.data.admin, s.now), said;
     if (n.evicted && row.mark === 'off') said = n.evicted.said;
@@ -1136,6 +1237,33 @@
     });
   }
 
+  /* What is looked for has changed, so what the seasons kept say of their missing episodes is
+     old. The season shown is read again, its cards' words changed where they stand. */
+  function readAgain(s) {
+    var number = s.drawn, had = number !== null && s.seasons[number];
+    // An answer still out says how it was before: it is dropped.
+    s.ahead = {};
+    for (var other in s.seasons) if (other !== String(number) && s.seasons[other].missing.length) delete s.seasons[other];
+    if (!had) {
+      s.waiting = null;
+      content(s);
+      return;
+    }
+    if (!had.missing.length) return;
+    TV.api.get(seasonPath(s, number), function (status, got) {
+      if (s.gone || status !== 200 || got.ok === false) return;
+      s.seasons[number] = kept(got);
+      if (s.drawn !== number) return;
+      var cards = s.parts.eps.track.children, missing = s.seasons[number].missing;
+      for (var i = 0; i < cards.length; i++) {
+        for (var j = 0; cards[i].mmEpisode && j < missing.length; j++) {
+          if (missing[j].number === cards[i].mmEpisode.number) cards[i].mmEpisode = missing[j];
+        }
+      }
+      missingSaid(s, byNumber(seasonsOf(s), number));
+    });
+  }
+
   /* A season beside the one rested on, asked for before the focus comes to it; a failure leaves
      it to be asked again then. */
   function askAhead(s, season) {
@@ -1218,7 +1346,9 @@
   function missing(s, track, season, ep) {
     var made = card(track, 'wide', null, '', ep.title || episodeName(ep.number), '', function () {
       // One that is held and does not play is here already: why is said, as on its card.
-      TV.toast(ep.why ? ep.why + '.' : 'That one isn’t here yet.');
+      // Its episode as last read.
+      var why = made.mmEpisode.why;
+      TV.toast(why ? why + '.' : 'That one isn’t here yet.');
     });
     made.className += ' is-miss';
     made.mmKey = 'episode ' + ep.number;
@@ -1266,45 +1396,25 @@
 
   /* ── asking ── */
 
-  /* Asked first, as the press cannot be taken back here. */
-  function askFilm(s) {
-    var name = s.data.title, evicted = s.now.evicted;
-    TV.dialog({
-      title: evicted ? 'Get it back?' : 'Get ' + (name.length > LONG_NAME ? 'this film' : name) + '?',
-      text: s.now.setup || (s.now.airs ? ONCE_OUT : TURNS_UP),
-      buttons: [{ label: evicted ? 'Get it back' : 'Get it', go: function () { if (evicted) again(s); else request(s, null); } }, { label: 'Not now' }],
-    });
-  }
-
   /* A season an admin deleted, which only a press that says so brings back. */
   function deleted(season) { return season.now.refusal === 'removed'; }
 
-  /* A show an admin deleted, all of which the button has back. */
-  function askBack(s) {
-    var numbers = seasonsAsked(s).map(function (season) { return season.number; });
-    TV.dialog({
-      title: 'Get it back?',
-      text: s.now.setup || 'Deleted by an admin. ' + who(numbers) + '. ' + TURNS_UP,
-      buttons: [{ label: 'Get it back', go: function () { request(s, numbers); } }, { label: 'Not now' }],
-    });
+  /* The season's standing *n* as its words are made of it: one an admin deleted reads as any other. */
+  function plain(n) {
+    if (n.refusal !== 'removed') return n;
+    var out = {};
+    for (var key in n) if (n.hasOwnProperty(key)) out[key] = n[key];
+    out.refusal = null;
+    return out;
   }
 
-  /* One season, asked first. */
-  function askFor(s, season) {
-    var n = season.now, count = countOf(season), back = n.evicted || deleted(season);
-    TV.dialog({
-      title: 'Get ' + season.name + (back ? ' back?' : '?'),
-      text: s.now.setup || (deleted(season) ? 'Deleted by an admin. ' : '') + (n.status === 'not_out' ? ONCE_OUT : (count ? episodesSaid(count) + '. ' : '') + TURNS_UP),
-      buttons: [{ label: back ? 'Get it back' : 'Get it', go: function () { request(s, [season.number]); } }, { label: 'Not now' }],
-    });
-  }
-
-  /* A panel of the seasons that may be asked for, ticked and its button in focus, so that OK
-     twice asks. A long show is ticked at its first season alone, and none that an admin deleted is. */
+  /* A panel of the seasons that may be asked for, ticked, with the focus on the list. A long show is
+     ticked at its first season alone, and none that an admin deleted is. One season is asked for at
+     once. */
   function askMore(s) {
     var can = seasonsAsked(s);
     if (!can.length) return;
-    if (can.length === 1) { askFor(s, can[0]); return; }
+    if (can.length === 1) { request(s, [can[0].number]); return; }
     var kept = can.filter(function (season) { return !deleted(season); });
     var out = kept.filter(function (season) { return season.now.status !== 'not_out'; });
     var chosen = (out.length > 5 ? [out[0]] : kept).map(function (season) { return season.number; });
@@ -1351,7 +1461,7 @@
       row.setAttribute('aria-checked', chosen.indexOf(season.number) >= 0 ? 'true' : 'false');
       row.appendChild(node('i', '', '✓'));
       row.appendChild(node('span', '', season.name));
-      row.appendChild(node('small', '', season.now.status === 'not_out' || deleted(season) ? W.season(season.now, !!s.data.admin, s.now).text
+      row.appendChild(node('small', '', season.now.status === 'not_out' ? W.season(plain(season.now), !!s.data.admin, s.now).text
         : countOf(season) ? episodesSaid(countOf(season)) : ''));
       row.mmNumber = season.number;
       row.onclick = TV.safe(toggle);
@@ -1365,7 +1475,7 @@
       TV.close(function () { request(s, numbers); });
     });
     count();
-    TV.layer(dim, { focus: chosen.length ? can.length : 0 });
+    TV.layer(dim, { focus: 0 });
   }
 
   /* 'Season 3', 'Seasons 2 and 3', 'Seasons 1, 2 and 3'. */
@@ -1414,10 +1524,12 @@
       s.starts = 0;
       var told = said(status, got);
       if (told && told.ok) {
+        // Until how it stands is read, its button still says what was just pressed.
+        deafen(s);
         if (told.words) TV.toast(told.words);
       } else if (told && s.parts) {
         // Said under the title, with its button as it was.
-        var again = s.main.mode === 'get' && got.retry !== false ? ' Press OK to try again.' : '';
+        var again = s.main.mode === 'get' && status !== 429 && got.retry !== false ? ' Press OK to try again.' : '';
         s.refused = { text: dot(told.words) + again, mode: W.stand(s.data, s.now, !!s.data.admin).mode };
       }
       if (s.gone) return;
@@ -1426,23 +1538,73 @@
     });
   }
 
+  /* Home's Downloads row is old after this press. */
+  function homeDue(s, got) { if (TV.homeDue) TV.homeDue(refsOf(s), got); }
+
   function request(s, numbers) {
+    if (s.now.setup) { TV.toast(s.now.setup); return; }
     var body = requestBody(s, numbers);
     if (!body) { TV.toast('It can’t be asked for just now.'); return; }
     var title = s.data.title + (numbers ? ' · ' + who(numbers) : '');
-    send(s, 'app/request', body, function (status, got) { return askedOf(status, got, title); });
+    send(s, 'app/request', body, function (status, got) {
+      var told = askedOf(status, got, title);
+      if (told && told.ok) homeDue(s, true);
+      return told;
+    });
   }
 
   /* An evicted film comes back by Re-download, which anyone may press. */
   function again(s) {
+    if (s.now.setup) { TV.toast(s.now.setup); return; }
     var asked = s.now.evicted && s.now.evicted.request, body = asked && asked.body;
     if (!body || !body.tmdb_id) { TV.toast('It can’t be asked for just now.'); return; }
     send(s, 'app/redownload', { title: String(body.title || s.data.title || '').slice(0, 256), tmdb_id: body.tmdb_id }, function (status, got) {
-      if (status === 200 && got.ok !== false) return { words: got.setup || '', ok: true };
+      if (status === 200 && got.ok !== false) {
+        homeDue(s, true);
+        return { words: got.setup || '', ok: true };
+      }
       if (status === 409 && NO_VIEWER[got.error]) return null;
       var told = got.setup || (typeof got.message === 'string' && got.message.length < 200 ? got.message : '');
       return { words: status === 0 ? OFFLINE : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t get it. Try again.') };
     });
+  }
+
+  /* Takes back this person's own request of the title. */
+  function stop(s) {
+    if (Date.now() < s.deafTill) return;
+    send(s, 'app/stop', { key: s.now.stop }, function (status, got) {
+      if (status === 200 && got.ok !== false) {
+        if (!s.gone) readAgain(s);
+        homeDue(s, false);
+        return { words: got.outcome === 'shared' ? SHARED : '', ok: true };
+      }
+      if (status === 409 && NO_VIEWER[got.error]) return null;
+      return { words: status === 0 ? OFFLINE : got.message || 'Couldn’t stop it. Try again.' };
+    });
+  }
+
+  /* Another copy of the film's file, asked for on the route a failed play uses. */
+  function askCopy(s) {
+    var key = s.playGo.key;
+    TV.dialog({
+      title: 'Wrong film or language?',
+      text: 'The file you have stays until the new one is checked.',
+      buttons: [{ label: 'Get another copy', go: function () {
+        send(s, copyPath(key), {}, function (status, got) {
+          if (status === 409 && NO_VIEWER[got.error]) return null;
+          if (status !== 200) return { words: status === 0 ? OFFLINE : got.message || 'Couldn’t start it. Nothing changed. Try again in a moment.' };
+          var under = Boolean(SWAPPING[got.step]);
+          s.swap = under ? got : null;
+          s.swapKey = key;
+          return { words: under ? SWAPPING.looking : swapSaid(got), ok: true };
+        });
+      } }, { label: 'Back' }],
+    });
+  }
+
+  function waitSaid(seconds) {
+    if (seconds > 1 && seconds < 60) return seconds + ' seconds';
+    return seconds > 60 ? Math.ceil(seconds / 60) + ' minutes' : 'a minute';
   }
 
   /* What came of a request: words for the person, and whether the server took it. */
@@ -1459,10 +1621,10 @@
     if (outcome === 'already_asked' || (!outcome && (status === 409 || (status === 429 && got.duplicate)))) {
       return { words: title + ' was asked for already.', ok: true };
     }
-    if (status === 429 && got.error === 'rate_limited') return { words: 'Too many requests from this TV. Wait a moment.' };
-    if (outcome === 'over_quota' || status === 429) return { words: sentence || 'You have asked for as many as you may for now.' };
+    // The TV's own limit says when in Retry-After alone; the server's other refusals say it in words.
+    if (status === 429) return { words: sentence || 'Too many requests from this TV. Try again in ' + waitSaid(got.retry_after) + '.' };
     if (status === 0) return { words: OFFLINE };
-    return { words: 'Not asked for: ' + (sentence || 'the download service said no.') };
+    return { words: sentence ? 'Not asked for: ' + sentence : 'Couldn’t ask for it.' };
   }
 
   TV.screen.add('title', {

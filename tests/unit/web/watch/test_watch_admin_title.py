@@ -12,8 +12,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.api import EpisodeRef, Overrides, Release, TitleKey
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search import space
 from mediaman.domain.eviction.disks import LibraryDisk
@@ -29,6 +28,7 @@ from tests.helpers.factories import (
     insert_scheduled_action,
     insert_settings,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 GIB = 1024**3
 
@@ -540,7 +540,13 @@ def test_every_title_says_its_quality_before_it_is_asked_for_too(admin, library,
     assert told == "Shows HD or Shows small"
 
 
-def test_the_card_names_the_rules_a_title_may_take(admin, engine):
+def test_the_card_names_the_rules_a_title_may_take(admin, library, engine):
+    library.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id) VALUES"
+        " ('2', 'tv', 42)"
+    )
+    library.commit()
+
     told = _facts(admin, "show-500")["engine"]
 
     assert (told["profile_id"], told["library_profile"]) == (None, "Shows HD")
@@ -548,6 +554,19 @@ def test_the_card_names_the_rules_a_title_may_take(admin, engine):
         {"id": 41, "name": "Shows HD", "upgrades": True},
         {"id": 42, "name": "Shows small", "upgrades": False},
     ]
+
+
+def test_the_card_offers_a_set_no_library_uses_only_to_the_title_that_has_it(
+    admin, library, engine
+):
+    def offered():
+        return [p["id"] for p in _facts(admin, "show-500")["engine"]["profiles"]]
+
+    # 42 is what one other title was given.
+    assert offered() == [41]
+    key = TitleKey("tv", 601)
+    engine.set_overrides(key, Overrides(quality_profile_id=42))
+    assert offered() == [41, 42]
 
 
 def test_seasons_of_a_show_whose_title_is_this_shows_key_are_not_offered(admin, library, engine):

@@ -53,7 +53,6 @@ from mediaman.domain.engine.release.language import UNKNOWN as UNKNOWN_LANGUAGE
 from mediaman.domain.engine.release.language import parse_languages
 from mediaman.domain.engine.release.quality_parse import parse_quality
 from mediaman.platform.db import write_transaction
-from mediaman.shared.arr_move import note_missing_files
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -559,7 +558,6 @@ def _keep_left_out(conn: sqlite3.Connection, series_id: int, episodes: dict[int,
 def want_left_out(conn: sqlite3.Connection) -> None:
     """Want again the episodes the move stopped wanting because their files were not there, as a
     person has given it up: no other run is to bring them. Joins the caller's transaction."""
-    note_missing_files(conn, {"sonarr": 0, "radarr": 0})
     for (key,) in conn.execute(
         "SELECT key FROM engine_meta WHERE substr(key, 1, ?) = ?",
         (len(_LEFT_OUT_KEY), _LEFT_OUT_KEY),

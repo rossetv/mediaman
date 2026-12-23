@@ -103,7 +103,7 @@ def _stops(stopping: Sequence[Problem]) -> list[str]:
         if p.code == "no_tmdb" or (waits and p.code.startswith("indexer_")):
             continue
         if p.asks:
-            codes.append("library_unwritable" if p.asks.unwritable else "library_empty")
+            codes.append("library_unwritable")
         elif p.code == "nzbget_paused" and p.what == "space":
             codes.append("nzbget_full")
         else:

@@ -163,6 +163,31 @@ def test_a_news_server_that_gives_nothing_stops_downloads_until_it_does_again(
     assert "nzbget_news_server" not in _codes(conn, secret_key)
 
 
+@pytest.mark.parametrize(
+    ("theirs", "codes"),
+    [("mm-films", ["folder_unseen"]), ("mm-other", ["category_missing"])],
+    ids=["other capitals", "really missing"],
+)
+def test_a_category_is_looked_up_whatever_its_capital_letters(
+    conn, secret_key, media, nzbget, theirs, codes
+):
+    _films(conn, media)
+    config_store.add_client(
+        conn, secret_key, kind="nzbget", name="Box", url="http://nzbget.example:6789",
+        password="pw", category_movie="MM-Films",
+    )  # fmt: skip
+    away = str(media.parent / "not-mounted")
+    categories = (ClientCategory(theirs, away),)
+    nzbget.setattr(NzbgetClient, "settings", lambda self: KEPT._replace(categories=categories))
+
+    found = _find(conn, secret_key, [str(media)])
+
+    assert [p.code for p in found.problems if p.code not in ("no_indexer", "no_tmdb")] == codes
+    assert found.libraries[0].category == "MM-Films"
+    if theirs == "mm-films":
+        assert [p.path for p in found.problems if p.code == "folder_unseen"] == [away]
+
+
 def test_an_nzbget_with_no_news_server_entered_is_a_problem(conn, secret_key, nzbget):
     _nzbget(conn, secret_key)
     nzbget.setattr(NzbgetClient, "settings", lambda self: KEPT._replace(news=False))

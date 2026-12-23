@@ -15,7 +15,6 @@ from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.shared.format import rk_from_audit_detail
@@ -23,6 +22,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.mcp import confirm, registry
 from mediaman.web.mcp.tools import _shared, downloads
 from mediaman.web.routes.downloads_act import _ITEM_ACTION_LIMITER
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.mcp.conftest import BASE, connect
 from tests.unit.web.mcp.test_server import _app, _rpc
 from tests.unit.web.mcp.twins_downloads import TWINS

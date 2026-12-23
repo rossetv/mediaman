@@ -11,12 +11,13 @@ the same step.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.language import MULTI, UNKNOWN
+from mediaman.domain.tv.cast.tracks import LANGUAGES
 
 PREFERRED_LANGUAGE_SCORE = 100
 ORIGINAL_LANGUAGE_SCORE = 50
@@ -189,6 +190,59 @@ class QualityProfile:
             return code not in languages and code != original_language
         return _has_language(languages, code, original_language) is None
 
+    def refusals(
+        self,
+        name: str,
+        quality: q.Quality,
+        *,
+        languages: list[str],
+        dolby_vision: bool,
+        original_language: str | None = None,
+        size_mb: float | None = None,
+        runtime_minutes: float | None = None,
+    ) -> Iterator[tuple[str, str]]:
+        """Every rule that will not take a release, each with why in words.
+
+        The rule is ``lo``, ``hi``, ``dv``, ``terms``, ``language``, ``small`` or ``big``; it is
+        ``never`` for a quality no setting of a profile can allow.
+        """
+        if quality.always_rejected:
+            yield "never", "it is a raw Blu-ray or DVD disc"
+        elif not self.allows(quality):
+            rank = self.rank(quality)
+            side = "hi" if rank is not None and rank > self._ladder_rank(self.max_quality) else "lo"
+            if quality == q.UNKNOWN:
+                yield side, "its name does not say the quality"
+            elif quality.source in q.CINEMA_SOURCES:
+                yield side, "it is a cinema recording"
+            else:
+                where = "above" if side == "hi" else "below"
+                yield side, f"its picture is {where} what is allowed"
+        if dolby_vision and not self.dolby_vision_allowed:
+            yield "dv", "Dolby Vision is not allowed"
+        for term in self.refused_terms:
+            # Posts join "remux" to the disc's name ("BDRemux"), where the word alone misses it.
+            remux = term.lower() == "remux" and quality.modifier is q.Modifier.REMUX
+            if remux or _term_regex(term).search(name):
+                yield "terms", f"it has the refused word “{term}”"
+                break
+        if self.refuse_without_preferred_language:
+            wanted = self.preferred_language
+            original = original_language
+            if wanted is None and self.prefer_original_language and original is not None:
+                # TMDB writes Cantonese as "cn"; release names give "yue".
+                wanted = original = "yue" if original == "cn" else original
+            if wanted is not None and _has_language(languages, wanted, original) is False:
+                named = LANGUAGES.get(wanted)
+                missing = f"no {named} sound" if named else "no sound in the language asked for"
+                yield "language", f"it has {missing}"
+        if size_mb is not None and runtime_minutes:
+            per_minute = size_mb / runtime_minutes
+            if self.min_mb_per_minute is not None and per_minute < self.min_mb_per_minute:
+                yield "small", "smaller than the minimum size"
+            if self.max_mb_per_minute is not None and per_minute > self.max_mb_per_minute:
+                yield "big", "larger than the maximum size"
+
     def refusal(
         self,
         name: str,
@@ -200,53 +254,8 @@ class QualityProfile:
         size_mb: float | None = None,
         runtime_minutes: float | None = None,
     ) -> tuple[str, str] | None:
-        """The rule that will not take a release and why in words, or None when it will.
-
-        The rule is ``lo``, ``hi``, ``dv``, ``terms``, ``language``, ``small`` or ``big``; it is
-        ``never`` for a quality no setting of a profile can allow.
-        """
-        if quality.always_rejected:
-            return "never", f"{quality} is never taken"
-        if not self.allows(quality):
-            rank = self.rank(quality)
-            side = "hi" if rank is not None and rank > self._ladder_rank(self.max_quality) else "lo"
-            return side, f"{quality} is outside the allowed qualities"
-        if dolby_vision and not self.dolby_vision_allowed:
-            return "dv", "Dolby Vision is not allowed"
-        for term in self.refused_terms:
-            # Posts join "remux" to the disc's name ("BDRemux"), where the word alone misses it.
-            remux = term.lower() == "remux" and quality.modifier is q.Modifier.REMUX
-            if remux or _term_regex(term).search(name):
-                return "terms", f"contains the refused term {term!r}"
-        if self.refuse_without_preferred_language:
-            wanted = self.preferred_language
-            if wanted is None and self.prefer_original_language and original_language is not None:
-                # TMDB writes Cantonese as "cn"; release names give "yue".
-                wanted = "yue" if original_language == "cn" else original_language
-                original_language = wanted
-            if wanted is not None and _has_language(languages, wanted, original_language) is False:
-                return "language", f"not in {wanted}"
-        if size_mb is not None and runtime_minutes:
-            per_minute = size_mb / runtime_minutes
-            if self.min_mb_per_minute is not None and per_minute < self.min_mb_per_minute:
-                return "small", "smaller than the minimum size"
-            if self.max_mb_per_minute is not None and per_minute > self.max_mb_per_minute:
-                return "big", "larger than the maximum size"
-        return None
-
-    def rejection(
-        self,
-        name: str,
-        quality: q.Quality,
-        *,
-        languages: list[str],
-        dolby_vision: bool,
-        original_language: str | None = None,
-        size_mb: float | None = None,
-        runtime_minutes: float | None = None,
-    ) -> str | None:
-        """Why this profile will not take a release, or None when it will."""
-        refused = self.refusal(
+        """The first of ``refusals``, or None when the profile will take the release."""
+        found = self.refusals(
             name,
             quality,
             languages=languages,
@@ -255,7 +264,7 @@ class QualityProfile:
             size_mb=size_mb,
             runtime_minutes=runtime_minutes,
         )
-        return None if refused is None else refused[1]
+        return next(found, None)
 
 
 #: Codes a source and a release may give one language by: TMDB writes Cantonese as "cn".
@@ -265,11 +274,6 @@ _NO_ORIGINAL = (None, "xx", "zxx")
 #: Fields an override may clear with None.
 _OPTIONAL = frozenset({"preferred_language", "min_mb_per_minute", "max_mb_per_minute"})
 _OVERRIDABLE = frozenset(f.name for f in fields(QualityProfile) if f.name != "kind")
-
-
-def validate_override(profile: QualityProfile, override: Mapping[str, Any]) -> None:
-    """Raise ValueError when ``override`` cannot be laid over ``profile``."""
-    profile.merged(override)
 
 
 def _alike(code: str | None) -> frozenset[str]:

@@ -94,11 +94,17 @@ def _needs_file(
 # by a person, and, in a season the source lacks altogether, all of them, which came with the
 # library and are real. One yet to air, or with no date, is searched for once it has aired.
 # One already wanted is left as it is.
-_ASKABLE = (
-    "(gone_from_source_at IS NULL OR file_id IS NOT NULL OR numbering_settled = 1"
-    " OR NOT EXISTS ("
-    "SELECT 1 FROM engine_episodes l WHERE l.series_id = engine_episodes.series_id"
-    " AND l.season_number = engine_episodes.season_number AND l.gone_from_source_at IS NULL))"
+_LISTED = (
+    "(e.gone_from_source_at IS NULL OR e.numbering_settled = 1 OR NOT EXISTS ("
+    "SELECT 1 FROM engine_episodes l WHERE l.series_id = e.series_id"
+    " AND l.season_number = e.season_number AND l.gone_from_source_at IS NULL))"
+)
+_ASKABLE = f"(e.file_id IS NOT NULL OR {_LISTED})"
+# Of engine_episodes e: its number is still looked for. Nothing is under one the source no longer
+# has, but where the series has its own.
+LOOKED_FOR = (
+    f"({_LISTED} OR EXISTS (SELECT 1 FROM engine_series f"
+    " WHERE f.id = e.series_id AND f.numbering_source = 'frozen'))"
 )
 
 _EPISODES_FROM = (
@@ -108,6 +114,7 @@ _EPISODES_FROM = (
 )
 _EPISODES_WHERE = (
     " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
+    f" AND {LOOKED_FOR}"
 )
 _MOVIES_FROM = " FROM engine_movies m"
 _MOVIES_WHERE = " WHERE m.monitored = 1 AND m.evicted_at IS NULL"
@@ -449,7 +456,7 @@ def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, no
         raise LookupError(f"no season {season} of series {series_id}")
     conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (series_id,))
     conn.execute(
-        "UPDATE engine_episodes SET monitored = 1"
+        "UPDATE engine_episodes AS e SET monitored = 1"
         f" WHERE series_id = ? AND season_number = ? AND {_ASKABLE}",
         (series_id, season),
     )
@@ -581,7 +588,7 @@ def want(
             if cur.rowcount:
                 conn.execute(_NOT_ALONE, (f"{ALONE}{title_id}:{season}",))
                 conn.execute(
-                    "UPDATE engine_episodes SET monitored = 1"
+                    "UPDATE engine_episodes AS e SET monitored = 1"
                     f" WHERE series_id = ? AND season_number = ? AND {_ASKABLE}",
                     (title_id, season),
                 )

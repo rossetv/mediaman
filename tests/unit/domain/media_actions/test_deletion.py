@@ -12,7 +12,6 @@ from unittest.mock import patch
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions.deletion import (
@@ -23,6 +22,7 @@ from mediaman.domain.media_actions.deletion import (
 )
 from mediaman.web.repository.library_api import MediaDeleteSnapshot
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 
 SECRET = "test-secret"
 

@@ -736,6 +736,17 @@ def test_a_queue_nzbget_paused_as_its_disk_was_full_goes_on_once_there_is_room(h
     assert client.resumed == [None]
 
 
+@pytest.mark.parametrize("ran", ["never seen", "by a clock far ahead"])
+def test_with_no_record_of_the_queue_running_an_old_line_of_the_log_ends_no_pause(home, ran):
+    client: _Client = home.client
+    if ran != "never seen":
+        watcher._keep_ran(home.conn, home.clock[0] + 90 * DAY)
+    client.finished, client.queued = [], [_job("trk-f", client_paused=True)]
+    client.paused_itself_at = home.clock[0] - 5 * DAY
+    home.rounds(1)
+    assert client.resumed == []
+
+
 def test_a_pause_of_nzbgets_own_that_is_over_does_not_make_the_next_one_its_own(home):
     client: _Client = home.client
     client.finished, client.queued = [], [_job("trk-f")]
@@ -777,6 +788,42 @@ def test_a_client_that_pauses_itself_again_with_room_there_is_not_resumed_each_r
     client.paused_itself_at = home.clock[0] + 1
     home.rounds(20)
     assert client.resumed == [None]
+
+
+@pytest.mark.parametrize(
+    ("paused", "lacks", "excused"),
+    [("for its full disk", 3, True), ("for its full disk", 0, False), ("by a person", 3, False)],
+)
+def test_a_download_cut_short_by_nzbgets_full_disk_is_excused_once(home, paused, lacks, excused):
+    client: _Client = home.client
+    title = state.get_grab(home.conn, home.gid)["title_id"]
+    blocked = []
+    for number in range(2):
+        tracking = state.get_grab(home.conn, home.gid)["tracking_id"]
+        client.finished, client.queued, client.spare = [], [_job(tracking)], 10**12
+        home.rounds(1)
+        client.queued = [_job(tracking, client_paused=True, articles_failed=lacks)]
+        client.spare = 0
+        client.paused_itself_at = home.clock[0] + 1 if paused == "for its full disk" else None
+        home.rounds(2)
+        # There is room again, and it goes on with what it has.
+        client.queued, client.spare = [_job(tracking, articles_failed=lacks)], 10**12
+        home.rounds(1)
+        client.queued = []
+        client.finished = [
+            replace(home.job, tracking_id=tracking, status=JobStatus.FAILED,
+                    message="unpack FAILURE", articles_failed=3)
+        ]  # fmt: skip
+        home.rounds(1)
+        assert _state(home.conn, home.gid) == "failed"
+        blocked.append(home.blocked())
+        home.gid = state.begin_grab(
+            home.conn, tracking_id=f"trk-{number}", kind="movie", title_id=title,
+            release_title="Film.2020", origin="retry", now=watcher._iso(home.clock[0]),
+            movie_id=title,
+        )  # fmt: skip
+        _at(home.conn, home.gid, "downloading")
+    assert blocked == ([0, 1] if excused else [1, 2]) and len(home.searched) == 2
 
 
 def test_nothing_is_failed_while_nzbget_cannot_say_how_much_room_it_has(home, monkeypatch):
@@ -858,6 +905,27 @@ def test_a_release_that_stands_still_twice_within_a_week_is_blocked(home, apart)
         _at(home.conn, home.gid, "downloading")
         home.client.queued = [_job(f"trk-{number}")]
     assert blocked == ([0, 0] if apart else [0, 1])
+
+
+def test_a_stall_nzbget_says_nothing_of_blocks_one_release_and_is_tried_ever_more_rarely(home):
+    _stands()(home)
+    title, days = state.get_grab(home.conn, home.gid)["title_id"], []
+    start = home.clock[0]
+    while (day := (home.clock[0] - start) / DAY) < 25:
+        home.rounds(1, after=HALF_AN_HOUR)
+        if _state(home.conn, home.gid) != "failed":
+            continue
+        days.append(day)
+        home.gid = state.begin_grab(
+            home.conn, tracking_id=f"trk-{len(days)}", kind="movie", title_id=title,
+            release_title="Film.2020" + "-NEXT" * home.blocked(), origin="retry", movie_id=title,
+            now=watcher._iso(home.clock[0]), client_job_id="7",
+        )  # fmt: skip
+        _at(home.conn, home.gid, "downloading")
+        home.client.queued = [_job(f"trk-{len(days)}")]
+    assert home.blocked() == 1
+    waits = [b - a for a, b in pairwise(days)]
+    assert waits[2] < 1 < waits[3] < 2 < waits[4] < 4 < waits[5]
 
 
 def test_a_post_nzbget_holds_back_for_a_time_does_not_stand_still(home):

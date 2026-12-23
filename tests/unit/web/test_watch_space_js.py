@@ -40,6 +40,10 @@ def test_available_is_free_above_keep_free_plus_reclaimable_everywhere():
     ]
 
 
+def test_removed_files_still_on_the_disk_are_said_beside_free():
+    assert _plain("leaving")["stats"][2] == "Free45 GB12 GB more on its way"
+
+
 def test_with_plex_not_set_up_the_pane_sends_an_admin_to_set_it_up():
     assert _run("plexNotSetUp") == {
         "words": "Then this shows how full your disks are.",
@@ -161,11 +165,34 @@ def test_a_wait_says_what_is_kept_on_a_disk_that_has_a_name():
 def test_allow_posts_the_disk_and_its_answer_stays_once_the_limit_has_gone():
     out = _run("allow")
     assert "Allow 250 GB more today" in out["before"][0]
-    assert out["posted"] == [["/api/eviction/allow", {"disk_key": "/media/tv"}]]
+    seen = {"day": "2026-12-12", "allowed_bytes": 0, "allow_gb": 250}
+    assert out["posted"] == [["/api/eviction/allow", {"disk_key": "/media/tv", "seen": seen}]]
     assert out["after"] == [
         "Allowed 250 GB more today on /media/tv. The Hollow Archive carries on, and room is"
         " made for it as it arrives."
     ]
+
+
+def test_a_limit_allowed_once_is_not_offered_again_by_figures_from_before_the_press():
+    out = _plain("allowOutdated")
+    assert out["posted"] == 1
+    for said in out["said"]:
+        assert len(said) == 1 and said[0].startswith("Allowed 250 GB more today"), out
+
+
+def test_a_refused_allow_shows_how_the_limit_stands_now():
+    out = _plain("allowRefused")
+    held, free = out["held"], out["free"]
+    # drawn from the refusal itself: the figures did not come
+    assert held["notices"][0].endswith("Allow 500 GB more today")
+    assert held["toasts"] == ["Nothing was allowed."] and held["sent"] == [0, 250]
+    assert free["notices"] == ["/media/tv is not held any more. Nothing was allowed."]
+    assert free["sent"] == [0]
+
+
+def test_while_newer_figures_are_read_the_open_panel_asks_for_them_alone():
+    out = _run("figuresAlone")
+    assert out == {"soon": ["/api/dashboard/stats"], "listsLater": True}
 
 
 def test_keep_takes_a_title_off_the_line_by_the_admin_route_and_undo_puts_it_back():
@@ -592,15 +619,25 @@ def test_the_meter_says_the_figures_did_not_come_and_asks_again_until_they_do() 
     loading = ["space-meter space-meter--off", None]
     # each pause longer than the last, up to a minute, with the panel closed all along
     assert out["missed"] == [
-        [*loading, 1, [5000]],
-        [*loading, 2, [15000]],
-        [*loading, 3, [60000]],
+        [*loading, 1, [2000]],
+        [*loading, 2, [5000]],
+        [*loading, 3, [15000]],
         [*loading, 4, [60000]],
+        [*loading, 5, [60000]],
     ]
     # nobody sees it: it asks once the page is looked at again, and no more once figures come
-    assert out["hidden"] == [*loading, 4, []]
-    assert out["came"] == ["space-meter", None, 5, []]
+    assert out["hidden"] == [*loading, 5, []]
+    assert out["came"] == ["space-meter", None, 6, []]
     assert out["words"] == "1.17 TB available"
+
+
+def test_the_meter_asks_again_for_newer_figures_and_dims_those_from_before_a_press() -> None:
+    out = _run("meterFollows")
+    assert out["kept"] == ["1.17 TB available", False, 1, [2000]]
+    assert out["newest"] == ["500 GB available", False, 2, []]
+    assert out["pressed"] == ["500 GB available", True, 3, [2000]]
+    assert out["shown"] == ["600 GB available", False, 4, []]
+    assert out["silent"] == ["Can’t load storage", False, 5, [2000]]
 
 
 def test_a_notice_is_read_again_when_its_words_change_and_never_for_figures_alone() -> None:

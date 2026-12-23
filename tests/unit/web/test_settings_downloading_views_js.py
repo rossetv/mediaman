@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from mediaman.web.routes.settings.engine_indexers import _Indexer, _IndexerNew
+
 HARNESS = Path(__file__).parent / "js" / "settings_downloading_views_harness.js"
 HOME = "settings/downloading"
 
@@ -38,9 +40,12 @@ def test_a_saved_key_reads_as_saved_and_only_the_changed_field_is_sent(seen) -> 
     assert limit["writes"] == [["PUT", "/api/engine/indexers/1", {"daily_query_limit": 500}]]
 
 
-def test_a_priority_of_its_own_lights_the_nearest_and_is_left_as_it_is(seen) -> None:
-    assert seen["limit"]["lit"] == "25"
-    assert "priority" not in seen["limit"]["writes"][0][2]
+def test_what_an_indexer_s_page_sends_is_what_the_route_takes(seen) -> None:
+    method, url, every = seen["everyField"]
+    assert (method, url) == ("PUT", "/api/engine/indexers/1")
+    assert len(every) == len(_Indexer.model_fields)
+    _Indexer.model_validate(every)
+    _IndexerNew.model_validate(seen["add"]["post"][2])
 
 
 def test_leaving_is_asked_about_and_a_fresh_read_keeps_what_was_typed(seen) -> None:
@@ -324,3 +329,87 @@ def test_a_page_left_open_learns_that_the_disk_is_back_and_asks_nothing_while_hi
     assert "Not there." not in left["own"]
     # With nothing away any more, it stops asking.
     assert left["after"] == left["shown"]
+
+
+def test_each_place_is_a_card_and_what_was_never_done_has_an_empty_place(seen) -> None:
+    got = seen["orderPlaces"]
+    assert got["level"]["places"] == [["Beacon", "Copper", "Harbor"]]
+    assert got["level"]["caps"] == ["All take turns"]
+    assert got["level"]["hints"] == ["Drag one here to go first", "Drag one here to go last"]
+    assert got["level"]["all"] is False
+    assert got["alone"]["caps"] == ["1st", "2nd", "3rd"]
+    assert got["alone"]["hints"] == ["Drag one here to take turns with it"]
+    assert got["mixed"]["caps"] == ["1st", "2nd, taking turns"]
+    assert got["mixed"]["hints"] == []
+    assert got["menu"] == [
+        "Up: take turns with Harbor",
+        "Down: take turns with Copper",
+        "Go first",
+        "Go last",
+    ]
+
+
+def test_steps_join_and_split_and_quick_ones_are_saved_once(seen) -> None:
+    got = seen["orderSteps"]
+    assert got["joined"] == {
+        "places": [["Beacon", "Harbor"], ["Copper"]],
+        "said": "Beacon, 1st, taking turns with Harbor.",
+    }
+    assert got["atOnce"] == 0
+    assert got["quick"] == [[[1], [3], [2]]]
+    assert got["all"] == {"places": [["Beacon", "Copper", "Harbor"]], "sent": [[1, 3, 2]]}
+
+
+def test_undo_steps_back_through_the_whole_visit(seen) -> None:
+    got = seen["orderSteps"]
+    assert got["undone"] == [
+        [["Harbor"], ["Copper"], ["Beacon"]],
+        [["Harbor"], ["Beacon"], ["Copper"]],
+        [["Beacon", "Harbor"], ["Copper"]],
+        [["Harbor"], ["Beacon"], ["Copper"]],
+    ]
+    assert got["last"] == [[1], [2], [3]]
+
+
+def test_a_save_that_fails_puts_the_order_back_and_a_changed_list_is_read_again(seen) -> None:
+    failed, changed = seen["orderFailed"]["500"], seen["orderFailed"]["409"]
+    assert failed["before"] == [["Copper"], ["Harbor"], ["Beacon"]]
+    assert failed["after"] == [["Harbor"], ["Beacon"], ["Copper"]]
+    assert failed["toasts"] == ["Could not save. The order is as it was."]
+    assert failed["undo"] is False
+    assert changed["after"] == [["Harbor"], ["Beacon"]]
+    assert "read again" in changed["toasts"][0]
+    assert failed["reads"] > 1 and changed["reads"] > 1
+
+
+def test_a_save_whose_answer_was_lost_shows_what_is_stored_and_says_nothing(seen) -> None:
+    lost = seen["orderUnsure"]["lost"]
+    assert lost == {"places": [["Copper"], ["Harbor"], ["Beacon"]], "toasts": [], "undo": True}
+
+
+def test_an_undo_that_fails_keeps_every_step_to_try_again(seen) -> None:
+    failed, undone = seen["orderUnsure"]["undoFailed"], seen["orderUnsure"]["undone"]
+    assert failed["places"] == [["Beacon"], ["Copper"], ["Harbor"]]
+    assert failed["undo"] is True
+    assert undone["places"] == [["Harbor"], ["Beacon"], ["Copper"]]
+    assert undone["undo"] is False
+
+
+def test_a_save_refused_for_too_many_changes_says_to_wait(seen) -> None:
+    assert "Wait a minute" in seen["orderUnsure"]["busy"]["toasts"][0]
+
+
+def test_the_keyboard_stays_in_the_page_when_the_button_pressed_goes(seen) -> None:
+    assert seen["orderFocus"] == {"all": "undo", "undone": "row:1"}
+
+
+def test_where_all_take_turns_the_line_says_who_hands_it_over(seen) -> None:
+    assert "most of its day left" in seen["orderPlaces"]["level"]["line"]
+
+
+def test_leaving_sends_what_waits_and_a_read_under_a_held_row_waits(seen) -> None:
+    got = seen["orderLeftAndHeld"]
+    assert got["sent"] == [[[3], [1], [2]]]
+    assert got["held"] == {"same": True, "places": [["Harbor"], ["Beacon"], ["Copper"]]}
+    assert got["after"] == [["Harbor Two"], ["Beacon"], ["Copper"]]
+    assert got["writes"] == 0

@@ -4,8 +4,9 @@ the most wanted episodes.
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 DecisionEngine/DownloadDecisionComparer.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 Order, first difference wins: language (the one asked for, then the original; where that is
-not known, a release that names another one last), a copy to take
-only where there is no other (``specs.awkward``), quality, revision, which languages a tie holds,
+not known, a release that names another one last), a copy to take only where there is no other
+(``specs.awkward``), a release group whose downloads are not mostly dead, quality, a group that has
+not failed for the same episode or film, revision, which languages a tie holds,
 Dolby Vision (after the rest where nothing else shows it too), episode count (a season pack
 outranks any other release, then a standard show prefers fewer episodes and an anime more), lowest
 episode, indexer priority, age (under an hour, up to a day, up to a week, then logarithmic buckets,
@@ -25,10 +26,14 @@ from dataclasses import replace
 from datetime import datetime
 from math import log10
 
-from mediaman.domain.engine.decide.types import Candidate, TitleContext
+from mediaman.domain.engine.decide.types import Candidate, GroupRecord, TitleContext
 from mediaman.domain.engine.decide.whose import Says
 from mediaman.domain.engine.release.quality import Source
 
+#: A group is behind once so many of its downloads are dead and more than came.
+_DEAD_PUTS_BEHIND = 2
+#: A group with so many more dead than came is left out, but for what it posts from then on.
+_DEAD_LEAVES_OUT = 8
 #: Twins differ in size by at most this share of the larger, and in posting time by at most this.
 TWIN_SIZE_TOLERANCE = 0.001
 TWIN_WINDOW_SECONDS = 120
@@ -172,6 +177,56 @@ def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
     return -1 if chosen(c, ctx) else _DOUBT.get(c.whose.says, tagged), unsure(c, ctx)
 
 
+def behind(c: Candidate, ctx: TitleContext) -> bool:
+    """Whether another group's release as good may go before *c*, as its group failed."""
+    return _mostly_dead(c, ctx) or _failed_here(c, ctx)
+
+
+def _mostly_dead(c: Candidate, ctx: TitleContext) -> bool:
+    """Whether most downloads of the group of *c* for the title never arrived; such a release goes
+    after a lesser one too. Never one a person chose."""
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import chosen
+
+    record = _record(c, ctx)
+    if record is None or chosen(c, ctx):
+        return False
+    return record.dead >= _DEAD_PUTS_BEHIND and record.dead > record.came
+
+
+def _failed_here(c: Candidate, ctx: TitleContext) -> bool:
+    """Whether a download of the group of *c* failed for one of what it brings: once says little
+    of the group, so only among releases of one quality. Never one a person chose."""
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import chosen
+
+    record = _record(c, ctx)
+    if record is None or chosen(c, ctx):
+        return False
+    slots = c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+    return not record.failed.isdisjoint(slots)
+
+
+def left_out(c: Candidate, ctx: TitleContext) -> bool:
+    """Whether so many downloads of the group of *c* never arrived that only what it posted after
+    the last of them is taken. Never one a person chose."""
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import chosen
+
+    record = _record(c, ctx)
+    if record is None or record.died is None or chosen(c, ctx):
+        return False
+    if record.dead - record.came < _DEAD_LEAVES_OUT:
+        return False
+    posted = _posted(c)
+    return posted is None or posted <= datetime.fromisoformat(record.died)
+
+
+def _record(c: Candidate, ctx: TitleContext) -> GroupRecord | None:
+    slot = ctx.unit.title_id if ctx.unit.kind == "movie" else next(iter(c.episode_ids), None)
+    return ctx.record_of((c.parsed.release_group or "").casefold(), slot)
+
+
 def picture(c: Candidate, ctx: TitleContext) -> int:
     """1 for Dolby Vision with a picture behind it, -1 for it alone, which a screen without it
     shows in wrong colours, 0 for the rest."""
@@ -200,7 +255,9 @@ def _key(
         ctx.merged.sound(languages, ctx.original_language),
         ctx.merged.is_third(languages, ctx.original_language),
         bool(awkward(c, ctx)),
+        _mostly_dead(c, ctx),
         -(quality if quality is not None else -1),
+        _failed_here(c, ctx),
         -c.revision.real,
         -c.revision.version,
         -picture(c, ctx),

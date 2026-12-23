@@ -530,3 +530,32 @@ def test_a_range_from_a_later_episode_is_read_before_a_lone_tag(tags):
 )
 def test_a_number_that_opens_an_episode_title_ends_no_range(title):
     assert parse_series(f"Moon Tide - 07 - 10 {title}", "anime").absolute_episodes == (7,)
+
+
+@pytest.mark.parametrize(
+    ("name", "air_date"),
+    [
+        ("Made.Up.Tonight.21st.December.2026.1080p.WEB-GRP", "2026-12-21"),
+        ("Made.Up.Tonight.21.Dec.2026.720p.HDTV-GRP", "2026-12-21"),
+        ("Made Up Tonight 2nd of Sept 2026 Mara Quill 1080p", "2026-09-02"),
+    ],
+)
+def test_a_date_written_with_the_months_name_is_the_day_the_episode_aired(name, air_date):
+    p = parse_series(name)
+    assert (p.title, str(p.air_date)) == ("Made Up Tonight", air_date)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Made.Up.Tonight.31st.April.2026.1080p.WEB-GRP",  # no such day
+        "Made.Up.Tonight.21st.December.2026.to.22nd.December.2026.1080p.WEB-GRP",
+        "Made.Up.Tonight.21.Dec.2026-22.1080p.WEB-GRP",
+        "Made.Up.Tonight.December.2026.1080p.WEB-GRP",
+        "Made.Up.Tonight.21st.December.1080p.WEB-GRP",
+        "Made.Up.Tonight.1080p.WEB.21.December.2026-GRP",  # the day of the post, after the tags
+    ],
+)
+def test_a_written_date_that_is_not_sure_to_be_one_day_gives_none(name):
+    p = parse_series(name)
+    assert (p.air_date, p.episodes) == (None, ())

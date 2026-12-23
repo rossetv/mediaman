@@ -41,7 +41,7 @@ from mediaman.domain.engine.decide.types import (
 )
 from mediaman.domain.engine.decide.whose import Show, Whose
 from mediaman.domain.engine.grab import grabber as grabber_module
-from mediaman.domain.engine.grab.grabber import Grabber, LibraryAsks, LibraryAway, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, LibraryAway, LibraryShut, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import (
     NewznabIndexerError,
@@ -320,7 +320,7 @@ def test_an_eviction_the_context_has_not_seen_still_refuses(world, kind):
 
 
 _EXISTING = Refusal(RejectionKind.EXISTING_FILE, "no better", Reason.NOT_AN_UPGRADE)
-_PROFILE = Refusal(RejectionKind.PROFILE, "wrong quality", Reason.PROFILE)
+_PROFILE = Refusal(RejectionKind.PROFILE, "wrong quality", Reason.PICTURE)
 
 
 @pytest.mark.parametrize(
@@ -377,6 +377,19 @@ def test_a_twin_on_another_indexer_is_fetched_when_the_first_is_gone(world):
     world.grabber().grab(Verdict(release), ctx, origin="press")
     assert len(world.client.adds) == 1
     assert (world.status.get(alpha).grab_count, world.status.get(beta).grab_count) == (0, 1)
+
+
+def test_two_episodes_of_one_batch_are_fetched_from_two_indexers_on_one_level(world):
+    ctx = world.tv()
+    grabber = world.grabber()
+    served = []
+    for number in (1, 2):
+        name = f"Example.Show.S01E0{number}.1080p.WEB-DL-GRP"
+        twin = world.release(ctx, name=name, on=1)
+        post = replace(world.release(ctx, name=name), fallbacks=(twin,))
+        ref = grabber.grab(Verdict(post), ctx, origin="press")
+        served.append(world.grab_row(ref)["indexer_id"])
+    assert served == world.indexer_ids
 
 
 def test_an_indexer_over_its_daily_grab_limit_is_passed_over_for_a_twin(world):
@@ -1271,7 +1284,7 @@ def test_nothing_is_taken_for_a_folder_that_takes_no_writing_and_the_refusal_say
     presence.choose(world.conn, lambda _: False, [str(library)])
     ctx = world.tv()
 
-    with pytest.raises(LibraryAsks) as refused:
+    with pytest.raises(LibraryShut) as refused:
         world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="press")
 
     assert refused.value.asks.folder == "TV"

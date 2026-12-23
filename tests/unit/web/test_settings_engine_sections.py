@@ -251,6 +251,25 @@ def test_an_engine_section_s_address_is_there_only_while_the_engine_is_awake(
     assert admin.get(f"/settings/{sec}").status_code == 200
 
 
+def test_every_view_of_downloading_s_scripts_has_an_address(admin, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    scripts = (_TEMPLATE_DIR.parent / "static/js/settings/downloading").glob("*.js")
+    views = {
+        name for js in scripts for name in re.findall(r"D\.register\('([a-z]+)'", js.read_text())
+    }
+    # A library's address names its kind; an indexer's has its number, which stays a query.
+    paths = {
+        "home": [""],
+        "indexer": ["/indexer-new"],
+        "library": [f"/library-{kind}" for kind in ("movie", "tv", "anime")],
+    }
+
+    assert "order" in views
+    for name in views:
+        for path in paths.get(name, [f"/{name}"]):
+            assert admin.get(f"/settings/downloading{path}").status_code == 200, path
+
+
 def test_each_view_without_a_number_has_a_path_and_no_other_address_does(admin, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
@@ -259,6 +278,7 @@ def test_each_view_without_a_number_has_a_path_and_no_other_address_does(admin, 
         "files/doubts",
         "files/turned",
         "files/paths",
+        "files/choose",
         "downloading/nzbget",
         "downloading/indexer-new",
         "downloading/library-movie",

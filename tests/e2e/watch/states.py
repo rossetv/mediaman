@@ -26,7 +26,7 @@ from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.api import TitleKey
-    from mediaman.domain.engine.fake import FakeEngine
+    from tests.helpers.fake_engine import FakeEngine
 
 PLEX = "http://plex.test:32400"
 NZBGET = "http://nzbget.test:6789"
@@ -65,6 +65,7 @@ STATES = (
     "files_wrong",  # a full folder that may not be deleted from, two missing, a library not set up
     "files_many",  # seven named rules and 34 refused words
     "files_long",  # long folders, rules and words
+    "files_titles",  # as files, with four of the library's titles in the engine's own tables too
     *states_setup.STATES,
 )
 #: The states with amy's taste portrait.
@@ -555,15 +556,11 @@ def _settings(conn: sqlite3.Connection, secret_key: str) -> None:
 
 def _download_client(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
     """The engine set up as an install that downloads has it, with an indexer and its NZBGet
-    the stand-in's, or with *on* False neither; and nothing kept from before the engine left to move over."""
+    the stand-in's, or with *on* False neither."""
     from mediaman.domain.engine import config_store
-    from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 
     conn.execute("DELETE FROM engine_download_clients")
     conn.execute("DELETE FROM engine_indexers")
-    conn.execute(
-        "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, ?)", (REKEYED_KEY, lib.NOW)
-    )
     conn.commit()
     if on:
         config_store.add_client(
@@ -821,7 +818,7 @@ def _library_engine(world: World) -> FakeEngine:
     """The engine as the deletion pass leaves it: the library with its files, and each evicted
     film and season tracked, evicted and not wanted."""
     from mediaman.domain.engine.api import TitleKey
-    from mediaman.domain.engine.fake import FakeEngine
+    from tests.helpers.fake_engine import FakeEngine
 
     engine = FakeEngine(
         now=world.now() - _SEEDED,
@@ -1940,6 +1937,35 @@ def _files_long(conn: sqlite3.Connection, world: World) -> None:
     world.folders[here] = (500, 200, "yes")
 
 
+def _files_titles(conn: sqlite3.Connection, world: World) -> None:
+    """Titles in the engine's own tables, which Settings reads, and an engine that keeps what is
+    laid over them there, by the app's own code, so that their pages show it."""
+    from dataclasses import replace
+
+    from mediaman.domain.engine.api import Overrides, Title
+    from mediaman.domain.engine.live import actions, reads
+    from mediaman.platform.db import get_db
+
+    _files(conn, world)
+    shows = {s.title for s in lib.SHOWS}
+    for name in ("Copper Lane", "The Weight of Rain", "Brightwater", "Parish Council"):
+        key, _ = _engine_key(f"{name} · Season 1" if name in shows else name)
+        _title(conn, key.kind, name, key.tmdb_id)
+    engine = world.engine
+    known = engine.title_for
+
+    def title_for(kind: Any, **asked: Any) -> Title | None:
+        title = known(kind, **asked)
+        kept = title and reads.title_for(get_db(), kind, tmdb_id=title.key.tmdb_id)
+        return replace(title, overrides=kept.overrides) if title and kept else title
+
+    def set_overrides(key: TitleKey, overrides: Overrides) -> None:
+        actions.set_overrides(get_db(), "on", key, overrides)
+
+    engine.title_for = title_for  # type: ignore[method-assign]
+    engine.set_overrides = set_overrides  # type: ignore[method-assign]
+
+
 _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "usual": lambda conn, world: None,
     "making_room": _making_room,
@@ -1973,6 +1999,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "files_wrong": _files_wrong,
     "files_many": _files_many,
     "files_long": _files_long,
+    "files_titles": _files_titles,
 }
 # Theirs take nothing from the world, and want the secret key: see apply.
 _ADDS.update({n: (lambda c, w: None) for n in states_setup.STATES})
@@ -1981,8 +2008,8 @@ _ADDS.update({n: (lambda c, w: None) for n in states_setup.STATES})
 def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) -> None:
     """Put the app in state *name*, from nothing."""
     from mediaman.domain.engine import current
-    from mediaman.domain.engine.fake import FakeEngine
     from mediaman.domain.eviction.disks import library_disks, remember_disks
+    from tests.helpers.fake_engine import FakeEngine
 
     if name not in _ADDS:
         raise ValueError(f"no state {name!r}; there are {', '.join(STATES)}")
