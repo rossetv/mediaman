@@ -834,53 +834,6 @@
    "asks": [],
    "hidden": []
   },
-  "trial": {
-   "ok": true,
-   "has_users": true,
-   "refused": "taken",
-   "cookie_kept": true,
-   "admin": true,
-   "user": "morgan",
-   "mode": "shadow",
-   "finished": false,
-   "progress": {
-    "finished": false,
-    "missing": [
-     "indexer"
-    ]
-   },
-   "plex": {
-    "state": "ok",
-    "url": "http://192.168.1.20:32400"
-   },
-   "tmdb": true,
-   "library": {
-    "state": "arr",
-    "open": true,
-    "apps": [
-     "sonarr",
-     "radarr"
-    ],
-    "came": 1326,
-    "read": true,
-    "more": [],
-    "unfound": 0
-   },
-   "kinds": [
-    "movie",
-    "tv"
-   ],
-   "first": null,
-   "old": null,
-   "email": null,
-   "address": null,
-   "delete": {
-    "state": "none",
-    "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
-   },
-   "asks": [],
-   "hidden": []
-  },
   "overview_two_left": {
    "ok": true,
    "has_users": true,

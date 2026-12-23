@@ -247,14 +247,6 @@
     var need = all.filter(function (p) { return p.level !== 'wait'; });
     var waits = all.filter(function (p) { return p.level === 'wait'; });
     var card;
-    if (data.state === 'trial') {
-      card = {
-        key: 'trial',
-        head: headHtml(['care', 'Rehearsing'], 'Looking, but not downloading', ['mediaman was started in rehearsal: it searches up to 40 times a day and fetches nothing. That is changed where mediaman is installed, not here.'])
-      };
-      card.rows = rowsHtml(data, all);
-      return card;
-    }
     if (need.length) {
       card = leadCard(data, need[0]);
       if (need[0].level === 'warn') {
@@ -468,7 +460,7 @@
     if (sure.length === all.length) return earlyCard(known);
     var stands = sure.some(function (p) { return p.level !== 'wait'; });
     var shown = earlyCard(Object.assign({}, known, {
-      problems: sure, state: stands || known.state === 'trial' ? known.state : 'ready'
+      problems: sure, state: stands ? known.state : 'ready'
     }));
     // The card the old fault makes lies unseen in the same place, so that either answer has its room.
     return '<div class="dlg-stack"><div>' + shown + '</div><div class="dlg-stack__room" aria-hidden="true" inert>' +

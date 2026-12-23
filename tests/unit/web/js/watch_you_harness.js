@@ -369,8 +369,9 @@ const scenarios = {
   async filesPlaces() {
     const at = (u) => open(u).at();
     const out = {
-      old: ['/settings/profiles', '/?you=settings/media', '/?you=settings#setg-profiles', '/settings#setg-media'].map(at),
-      kept: ['/?you=settings/files/library-2', '/?you=settings/files/turned/library-2', '/settings/files/doubts'].map(at),
+      old: ['/settings/profiles', '/?you=settings/media', '/?you=settings#setg-profiles', '/settings#setg-media',
+        '/settings/files/doubts', '/settings/files/turned', '/?you=settings/files/turned/library-2'].map(at),
+      kept: ['/?you=settings/files/library-2', '/?you=settings/files/paths'].map(at),
       unknown: at('/?you=settings/files/nothing'),
     };
     for (const wide of [false, true]) {
@@ -380,15 +381,12 @@ const scenarios = {
       p.ctx.MM.settings = { files: { title: (path) => 'View ' + path.split('/').pop() } };
       const bar = () => [p.at(), p.title(), p.$('up-label').textContent];
       const steps = [];
-      for (const to of ['settings/files', 'settings/files/turned', 'settings/files/turned/library-2']) {
+      for (const to of ['settings/files', 'settings/files/library-2']) {
         p.you.go(to);
         await p.settle();
         steps.push(bar());
       }
       await p.key('Escape');
-      steps.push(bar());
-      p.you.up();
-      await p.settle();
       steps.push(bar());
       out[wide ? 'wide' : 'narrow'] = steps;
     }

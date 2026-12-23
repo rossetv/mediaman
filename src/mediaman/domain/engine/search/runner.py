@@ -21,8 +21,7 @@ ask an indexer only while the day's queries are behind an even spread over the d
 ``BACKLOG_PACE`` of that share, so the feed and the new episodes find some at any hour. A search
 of the backlog made without an indexer that had none left is owed to it, and is brought forward
 once it has. A search a person asked for that the daily limits stopped says so; one nobody waits
-for keeps its place until an indexer may be asked. A search that finds nothing is no failure. In
-shadow mode nothing is grabbed.
+for keeps its place until an indexer may be asked. A search that finds nothing is no failure.
 
 What the first answers leave with no release is asked for further (see ``further``) by a search
 a person waits for, and by one in a few of the others, as old posts seldom change. A press that
@@ -60,8 +59,9 @@ from itertools import zip_longest
 from operator import itemgetter
 from typing import Any
 
-from mediaman.domain.engine import failures, shadow, state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
+    STOPPED,
     DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
@@ -125,7 +125,7 @@ from mediaman.domain.engine.indexers.search import (
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
-from mediaman.domain.engine.search import turned_down, wishes
+from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -247,10 +247,9 @@ def _read(outcomes: Iterable[IndexerOutcome]) -> frozenset[tuple[int, str]]:
 
 
 def searches_wait(conn: sqlite3.Connection) -> bool:
-    """Whether searches are held back: with no indexer to ask or, unless on trial, no client
-    to send to, one would fetch nothing and still count as a try."""
-    needs = ("indexer", "client") if engine_mode() == "on" else ("indexer",)
-    return any(gap.startswith(needs) for gap in download_gaps(conn))
+    """Whether searches are held back: with no indexer to ask or no client to send to, one
+    would fetch nothing and still count as a try."""
+    return any(gap.startswith(("indexer", "client")) for gap in download_gaps(conn))
 
 
 class SearchRunner:
@@ -497,6 +496,10 @@ class SearchRunner:
                 conn, unit.kind, unit.title_id, unit.season, job["created_at"]
             )
             asked, chosen = asked or bool(theirs), chosen | theirs
+        if chosen:
+            # Another copy they stopped since is asked for no more.
+            stopped = _stopped_since(conn, unit, job["created_at"])
+            replacing, chosen = replacing - stopped, chosen - stopped
         if first is not None:
             try:
                 first(conn)
@@ -507,7 +510,7 @@ class SearchRunner:
             outcome = self._retry(
                 conn, unit, hits, now, replacing=replacing, asked=asked, chosen=chosen
             )
-            if outcome in ("grabbed", "shadow"):
+            if outcome == "grabbed":
                 return outcome
         try:
             ctx = load_context(conn, unit, now)
@@ -637,7 +640,6 @@ class SearchRunner:
             now,
             wishes.KEPT if short else CANDIDATES_KEPT,
         )
-        turned_down.note(conn, verdicts, ctx, now)
         if not verdicts:
             return "none_found"
         if not ranked:
@@ -646,11 +648,6 @@ class SearchRunner:
                 wishes.keep_found(conn, job["id"], now)
             self._keep_another(conn, tried, ctx, aired, replacing, now)
             return ended
-        if engine_mode() != "on":
-            picks = best_set(ranked, ctx)
-            logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
-            shadow.record(conn, picks, ranked, ctx, origin="search", now=now)
-            return "shadow"
         ended = self._grab(
             ranked, ctx, job["reason"], job["requested_by"], asked=asked, chosen=chosen
         )
@@ -841,7 +838,7 @@ class SearchRunner:
             outcome = self._retry(
                 conn, unit, hits, now, replacing=replacing, asked=asked, chosen=chosen
             )
-            if outcome in ("grabbed", "shadow"):
+            if outcome == "grabbed":
                 return outcome
         job_id = self._queue_retry(unit, now, replacing, asked=asked)
         if asked:
@@ -939,11 +936,6 @@ class SearchRunner:
         )
         if not ranked:
             return _none_taken(conn, ctx, verdicts, tried)
-        if engine_mode() != "on":
-            picks = best_set(ranked, ctx)
-            logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
-            shadow.record(conn, picks, ranked, ctx, origin="retry", now=now)
-            return "shadow"
         ended = self._grab(ranked, ctx, "retry", None, asked=asked, chosen=chosen)
         if ended == "grabbed":  # else a search follows, which may find one that fits
             self._keep_another(conn, tried, ctx, aired, replacing, now)
@@ -2122,6 +2114,17 @@ def _file_sources(conn: sqlite3.Connection, unit: Unit) -> set[tuple[int, str]]:
         )
         params = (unit.title_id, unit.season or 0)
     return {(r[0], r[1]) for r in conn.execute(sql, params) if r[1] is not None}
+
+
+def _stopped_since(conn: sqlite3.Connection, unit: Unit, since: str) -> frozenset[int]:
+    """The title's episodes (or the movie) a person stopped a download of after *since*."""
+    rows = conn.execute(
+        "SELECT COALESCE(i.episode_id, i.movie_id) FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id WHERE g.kind = ? AND g.title_id = ?"
+        " AND g.state = 'cancelled' AND g.last_error = ? AND g.state_since >= ?",
+        (unit.kind, unit.title_id, STOPPED, since),
+    )
+    return frozenset(row[0] for row in rows)
 
 
 def _parsed(c: Candidate) -> dict[str, object]:

@@ -50,4 +50,4 @@ docker compose exec -e MEDIAMAN_MIGRATE_SONARR_KEY -e MEDIAMAN_MIGRATE_RADARR_KE
 
 This only reports; add `--apply` to do it. If the apps see a folder elsewhere, add `--root-map /tv=/media/tv` for each.
 
-To look around before anything downloads, start with `MEDIAMAN_ENGINE: shadow`. Run the command with `--refresh` just before you switch to `on`.
+To look around before anything downloads, start with `MEDIAMAN_ENGINE: off`. Run the command with `--refresh` just before you switch to `on`.

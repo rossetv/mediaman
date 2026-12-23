@@ -9,7 +9,7 @@ def _nothing_published(monkeypatch):
     monkeypatch.setattr(current, "_published", [None])
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_downloads_are_switched_off_unless_the_engine_is_on(monkeypatch, mode):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     current.publish(object())  # type: ignore[arg-type]

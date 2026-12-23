@@ -193,7 +193,7 @@ def test_on_while_starting_the_queue_is_empty_and_says_the_engine_is_starting(co
     assert data["unreachable"]
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_with_downloads_switched_off_the_page_says_so_and_never_asks_the_engine(
     conn, monkeypatch, mode
 ):

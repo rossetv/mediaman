@@ -1,5 +1,5 @@
 """Admin JSON routes for the engine's media settings: deleting quality rules, the Plex
-libraries, root folders, remote path mappings and the numbering conflicts.
+libraries, root folders and remote path mappings.
 
 Every route is absent (404) while the engine gate is off. A change is checked before it is
 stored, and a refusal says in plain words what is in the way.
@@ -283,46 +283,3 @@ def remove_mapping(
         return respond_err("not_found", status=404, message="No such mapping.")
     config_store.remove_path_mapping(conn, mapping_id)
     return respond_ok()
-
-
-# === Numbering review ===
-
-
-@router.get("/numbering-review")
-def list_numbering_review() -> JSONResponse:
-    """The episodes whose number is in doubt, and the files that are another title's, or may be."""
-    from mediaman.domain.engine.library import store
-
-    conn = get_db()
-    # The episode that holds each number in doubt besides the one asked about.
-    holders: dict[int, str] = dict(
-        conn.execute(
-            "SELECT k.id, o.title FROM engine_episodes k JOIN engine_episodes o"
-            " ON o.series_id = k.series_id AND o.season_number = k.season_number"
-            " AND o.episode_number = k.episode_number AND o.id != k.id"
-            " AND (o.gone_from_source_at IS NULL OR o.file_id IS NOT NULL)"
-            " WHERE k.numbering_review = 1 AND o.title IS NOT NULL"
-        ).fetchall()
-    )
-    titles: dict[int, str] = {}
-    items = []
-    for row in store.episodes_for_review(conn):
-        if row["series_id"] not in titles:
-            series = store.get_series(conn, row["series_id"])
-            titles[row["series_id"]] = series["title"] if series else ""
-        items.append(
-            {
-                "episode_id": row["id"],
-                "series_id": row["series_id"],
-                "series_title": titles[row["series_id"]],
-                "season_number": row["season_number"],
-                "episode_number": row["episode_number"],
-                "title": row["title"],
-                "source_season": row["source_season"],
-                "source_episode": row["source_episode"],
-                "has_file": row["file_id"] is not None,
-                "reason": row["review_reason"] or "Flagged for you to check.",
-                "taken_by": holders.get(row["id"]),
-            }
-        )
-    return respond_ok({"episodes": items})

@@ -101,7 +101,7 @@ def _wanted(engine: FakeEngine) -> set[int]:
 
 @pytest.mark.parametrize(
     ("mode", "said"),
-    [("off", current.DOWNLOADS_OFF), ("shadow", current.DOWNLOADS_OFF), ("on", current.STARTING)],
+    [("off", current.DOWNLOADS_OFF), ("on", current.STARTING)],
 )
 def test_an_ask_that_cannot_be_made_says_why_notes_nothing_and_may_be_sent_again(
     conn, users, monkeypatch, mode, said
