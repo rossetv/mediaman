@@ -341,6 +341,10 @@ def test_a_plain_copy_goes_before_a_multi_one(rules) -> None:
     assert _best_first(["MULTi.", ""], "en", **rules) == ["", "MULTi."]
 
 
+def test_a_better_picture_goes_before_a_plain_copy() -> None:
+    assert _best_first(["DV.HDR.MULTi.", ""], "en") == ["DV.HDR.MULTi.", ""]
+
+
 def test_dolby_vision_breaks_no_tie_where_it_is_not_allowed() -> None:
     profile = PROFILE.merged({"dolby_vision_allowed": False})
     ctx = _ctx(profile=profile, merged=profile)
