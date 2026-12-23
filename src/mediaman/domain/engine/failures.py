@@ -401,10 +401,10 @@ def skipped(
         grab_next(conn, grab_id, now=now, next_release=next_release)
 
 
-def next_waits(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
-    """Whether the grab is to end later, as too many in a row that the client had of the film, or of
-    an episode it is for, ended with nothing blamed (``blameless``) and the wait since the last is
-    not over. One of it that is imported, or a person asking for it again, begins the count anew."""
+def _blameless_so_far(conn: sqlite3.Connection, grab_id: int) -> tuple[int, str]:
+    """How many in a row that the client had of the film, or of an episode the grab is for, ended
+    with nothing blamed (``blameless``), and when the last did. One of it that is imported, or a
+    person asking for it again, begins the count anew."""
     row = conn.execute(
         "SELECT COUNT(*), MAX(g.state_since) FROM engine_grab_items own"
         " JOIN engine_grab_items i ON i.episode_id = own.episode_id OR i.movie_id = own.movie_id"
@@ -421,12 +421,24 @@ def next_waits(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
         " GROUP BY own.rowid ORDER BY 1 DESC, 2 DESC LIMIT 1",
         (grab_id, SKIPPED, SET_ASIDE),
     ).fetchone()
-    over = -1 if row is None else row[0] + 1 - BLAMELESS_IN_A_ROW
+    return (0, "") if row is None else (row[0], row[1])
+
+
+def may_stand(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Whether the grab, should it come to a stop, may be left as it is for days (``next_waits``)."""
+    return _blameless_so_far(conn, grab_id)[0] + 1 >= BLAMELESS_IN_A_ROW
+
+
+def next_waits(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
+    """Whether the grab is to end later, as too many in a row ended with nothing blamed
+    (``_blameless_so_far``) and the wait since the last is not over."""
+    ended, last = _blameless_so_far(conn, grab_id)
+    over = ended + 1 - BLAMELESS_IN_A_ROW
     if over < 0:
         return False
     wait = min(BLAMELESS_WAIT * 2 ** min(over, 10), BLAMELESS_WAIT_MAX)
     # One that ended in what is the future now was taken before the clock was set back.
-    since = datetime.fromisoformat(now) - datetime.fromisoformat(row[1])
+    since = datetime.fromisoformat(now) - datetime.fromisoformat(last)
     return timedelta(0) <= since < wait
 
 

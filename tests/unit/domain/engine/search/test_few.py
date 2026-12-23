@@ -800,3 +800,20 @@ def test_a_release_holding_a_stopped_episode_still_brings_what_nothing_else_has(
     _all_arrive(home)
 
     assert (double.name in home.client.sent, _files(home)) == (not single, 5 if single else 6)
+
+
+def test_downloads_that_stand_out_a_wait_with_nothing_blamed_hold_no_place(home):
+    """What ended so twice may stand in the client for days before it ends again."""
+    home.indexer(*_season(1, 6))
+    show = home.show(episodes=_episodes((1, 6)))
+    home.press(Unit("tv", show, 1))
+    for _ in range(2):
+        for (grab,) in home.conn.execute(
+            "SELECT id FROM engine_grabs WHERE state = 'queued' ORDER BY id LIMIT 4"
+        ).fetchall():
+            home.now += timedelta(minutes=31)
+            now = home.now.isoformat()
+            failures.blameless(home.conn, grab, failures.STOOD_STILL, now=now)
+            home.run_waiting()
+
+    assert {"S01E05", "S01E06"} <= set(_places(home.client.sent))
