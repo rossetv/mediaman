@@ -613,6 +613,7 @@ _CHANGED = "It has changed since you looked."
 _NOT_STUCK = "It isn’t stuck any more."
 _OLD_PAGE = "Titles may be deleted to make room for it. Reload this page before you use it."
 _MAY_EVICT = "Titles may now be deleted to make room for it. Look again before you use it."
+_NONE_CLEARED = "Nothing was removed: the other show’s files of them can’t be found right now."
 _HAS_A_COPY = "It has a copy now, which this one would replace. Look again before you use it."
 
 
@@ -912,6 +913,48 @@ def use_row(row: Row, download: str, *, replaces: Collection[int], evicts: bool 
         raise _engine_error(exc) from exc
     finally:
         forget_built()
+
+
+def give_row(row: Row, download: str, *, evicts: bool) -> bool:
+    """Put the kept copy *download* in the show it is of, which has no file of it, as an admin said;
+    whether it waits for room first. *evicts* is as in ``use_row``."""
+    give = _kept_shown(row, "give", download).get("give")
+    if give is None:
+        raise JobError("changed", _CHANGED)
+    if give["evicts"] and not evicts:
+        raise JobError("changed", _MAY_EVICT, evicts=True)
+    try:
+        return _engine().give_kept(download)
+    except Evicted as exc:
+        gone = "It was removed to make room. Ask for it again first."
+        raise JobError("changed", gone) from exc
+    except AlreadyImporting as exc:
+        busy = "Another copy is being put in its place right now. Look again in a moment."
+        raise JobError("importing", busy) from exc
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+
+
+def clear_others(row: Row, downloads: Collection[str]) -> tuple[int, int]:
+    """Remove those of *downloads*, the kept copies the page showed as one other show's which has
+    them, that are so still; how many went and how many of them stay."""
+    others = row.item["kept"].get("others") if "kept" in row.item else None
+    _check_offered(row, "clear_others")
+    # What came since the page was drawn was not said, so it stays for the next question.
+    still = [ref for ref in others["downloads"] if ref in set(downloads)] if others else []
+    if not still:
+        raise JobError("changed", _CHANGED)
+    try:
+        gone = _engine().remove_others(still)
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+    if not gone:
+        raise JobError("changed", _NONE_CLEARED)
+    return gone, len(set(downloads)) - gone
 
 
 def _answer_found(download: str, *, use: bool) -> None:

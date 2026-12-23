@@ -393,16 +393,21 @@ def set_grab_state(
     error: str | None = None,
     our_fault: bool | None = None,
     client_job_id: str | None = None,
+    held_as: str | None = None,
 ) -> None:
     """Move a grab along an allowed transition; leaving the active states frees its items.
-    Reaching ``imported`` forgets the failures of each season or movie it was for."""
+    Reaching ``imported`` forgets the failures of each season or movie it was for. With *held_as*
+    only one still held for that very reason is moved: ValueError for another, as for a
+    transition that is not allowed."""
     _check(new_state, GRAB_STATES, "grab state")
     if new_state in _FINISHED:
         _measure_its_files(conn, grab_id)
     with own_transaction(conn):
-        row = _one(conn, "SELECT state FROM engine_grabs WHERE id = ?", grab_id)
+        row = _one(conn, "SELECT state, last_error FROM engine_grabs WHERE id = ?", grab_id)
         if row is None:
             raise LookupError(f"no grab {grab_id}")
+        if held_as is not None and (row["state"], row["last_error"]) != ("held", held_as):
+            raise ValueError(f"grab {grab_id} is no longer held for {held_as}")
         if new_state not in GRAB_TRANSITIONS[row["state"]]:
             raise ValueError(f"a grab cannot go from {row['state']} to {new_state}")
         conn.execute(
@@ -505,6 +510,35 @@ def use_kept(
                 " AND NOT EXISTS (SELECT 1 FROM engine_grab_items j WHERE j.active = 1"
                 "  AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id))",
                 (grab_id,),
+            )
+    return bool(moved)
+
+
+def hand_over(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    series_id: int,
+    episode_ids: Collection[int],
+    now: str,
+    *,
+    why: str,
+) -> bool:
+    """Keep a download kept in doubt for these episodes of the show *series_id* instead, as it is
+    of that one; *why* is what is asked of it there until a person says that it is used. False when
+    it is no longer kept."""
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    with own_transaction(conn):
+        moved = conn.execute(
+            "UPDATE engine_grabs AS g SET title_id = ?, last_error = ?, updated_at = ?"
+            f" WHERE g.id = ? AND g.kind = 'tv' AND g.in_doubt = 1 AND {KEPT_SQL}",
+            (series_id, why, now, grab_id),
+        ).rowcount
+        if moved:
+            conn.execute("DELETE FROM engine_grab_items WHERE grab_id = ?", (grab_id,))
+            conn.executemany(
+                "INSERT INTO engine_grab_items (grab_id, episode_id, active) VALUES (?, ?, 0)",
+                [(grab_id, episode_id) for episode_id in episode_ids],
             )
     return bool(moved)
 

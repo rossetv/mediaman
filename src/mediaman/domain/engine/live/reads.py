@@ -36,6 +36,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.importing.run import KEPT_SQL
 from mediaman.domain.engine.library import namesakes
+from mediaman.domain.engine.library.of_others import Other
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
@@ -443,9 +444,12 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
 # --- Landing ---------------------------------------------------------------------
 
 
-def kept_copy(conn: sqlite3.Connection, grab: sqlite3.Row) -> KeptCopy | None:
-    """What a person is asked of the kept download *grab*; None where it is not kept as it may be
-    another title's, or what it is for is not wanted any more."""
+def kept_copy(
+    conn: sqlite3.Connection, grab: sqlite3.Row, other: Other | None = None
+) -> KeptCopy | None:
+    """What a person is asked of the kept download *grab*, which is of the show *other* where that is
+    known; None where it is not kept as it may be another title's, or what it is for is not wanted
+    any more."""
     if grab["state"] != "held" or not grab["in_doubt"] or not _is_wanted(conn, grab["id"]):
         return None
     usable = json.loads(grab["kept_file"] or "{}")
@@ -468,6 +472,8 @@ def kept_copy(conn: sqlite3.Connection, grab: sqlite3.Row) -> KeptCopy | None:
         why=str(grab["last_error"] or "").partition("): ")[2],
         replaces=tuple(sorted(there)),
         pick=_pick_ended(conn, grab),
+        other=other.show.label if other and (other.has or other.lacks) else "",
+        other_has=bool(other and other.has),
     )
 
 

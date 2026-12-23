@@ -252,6 +252,45 @@ def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid()
     assert "can only be removed" in out["unplaced"]["why"]
 
 
+def test_the_copies_another_show_has_already_go_with_one_yes_that_says_how_many_and_how_much() -> (
+    None
+):
+    out = _run("others")
+    assert out["help"] == ["Use it", "Remove", "Remove all 77"]
+    assert (
+        out["says"]
+        == out["about"]
+        == (
+            "77 of the copies kept for you are Ember Coast (1998), which has those episodes already."
+        )
+    )
+    asked = out["asked"]
+    assert (asked["title"], asked["confirmLabel"], asked["confirmVariant"]) == (
+        "Remove 77 downloads?", "Remove all 77", "danger",
+    )  # fmt: skip
+    for words in ("77 copies of Ember Coast (1998) (16 GB)", "kept for Ember Coast (2021)"):
+        assert words in asked["body"]
+    assert out["no"] == 0
+    assert out["sent"] == [1, "/api/downloads/movie-502/clear-others", 77]
+    assert out["said"] == "76 downloads are removed. One stays, as that has changed."
+    assert out["after"] == ["Use it", "Remove"]
+
+
+def test_a_copy_the_other_show_lacks_is_first_of_all_offered_to_that_show() -> None:
+    out = _run("others")
+    give = out["give"]
+    assert give["help"] == ["Put it there", "Use it", "Remove"]
+    assert give["why"].endswith("Ember Coast (1998) has no file of it, so it can go there.")
+    sent = {"download": "ref-1", "evicts": False}
+    assert (give["first"], give["words"]) == (1, [])
+    assert give["sent"] == ["/api/downloads/movie-502/give", sent]
+    assert give["said"] == "It is being put in Ember Coast (1998)."
+    # Where other titles may go for it, that is said first.
+    room = out["giveRoom"]
+    assert room["first"] == 0 and "may be removed to make room" in room["words"][0]
+    assert room["sent"][1] == {**sent, "evicts": True}
+
+
 def _unbroken(words: str) -> str:
     return words.replace("\u200b", "")
 

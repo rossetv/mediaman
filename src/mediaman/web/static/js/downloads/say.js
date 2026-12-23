@@ -344,9 +344,15 @@
         + (kept.stops_pick ? ' Using it also stops the copy someone picked.' : '');
     }
     if (!kept.videos) return text + ' Nothing in it can be put in its place, so it can only be removed.';
+    if (kept.give) text += ' ' + kept.give.show + ' has no file of it, so it can go there.';
     var ends = [kept.replaces.length ? 'replaces the copy you have' : '', kept.stops_pick ? 'stops the copy someone picked' : ''].filter(Boolean);
     return text + (kept.evicts ? room : '') + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
   }
+
+  /* What is said of the copies one answer clears. */
+  D.othersSay = function (others) {
+    return others.downloads.length + ' of the copies kept for you are ' + others.show + ', which has those episodes already.';
+  };
 
   /* The very copy a row asks about; *answered* is how many of the title's were just answered for. */
   D.copyOf = function (item, answered) {

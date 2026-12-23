@@ -322,6 +322,11 @@ class KeptCopy:
     #: The name of the copy a person picked that using it ends, one that waits for room or only for
     #: who watches; "" for none.
     pick: str = ""
+    #: The other show of the library that it is of by its name, where it is certain which of that
+    #: one's episodes it holds and either it has a file of each already or it lacks them all.
+    other: str = ""
+    #: Of that show: whether it has them already. Where it does not, the download can go to it.
+    other_has: bool = False
 
     @property
     def stops_pick(self) -> bool:
@@ -741,9 +746,21 @@ class Engine(Protocol):
         nothing in it could be placed."""
         ...
 
-    def room_for_kept(self, ref: str) -> RoomLeft:
-        """Whether what using this kept download would write to its library's disk fits there now.
-        Raises ``UnknownDownload``."""
+    def room_for_kept(self, ref: str, *, given: bool = False) -> RoomLeft:
+        """Whether what using this kept download would write to its library's disk fits there now;
+        with *given*, to that of the show ``give_kept`` puts it in. Raises ``UnknownDownload``."""
+        ...
+
+    def give_kept(self, ref: str) -> bool:
+        """A person says that this kept download is of the show that ``KeptCopy.other`` names, which
+        has no file of it: it is put in its place there, as ``use_kept`` does. Returns, and raises,
+        the same, ``UnknownDownload`` too when that show does not lack it any more."""
+        ...
+
+    def remove_others(self, refs: Collection[str]) -> int:
+        """Drop those of these kept downloads that another show of the library has a file of each
+        of, as they and its disk are now; how many went. The rest stay as they are. Their folders
+        go by themselves soon after."""
         ...
 
     def answer_found(self, ref: str, *, use: bool) -> None:
