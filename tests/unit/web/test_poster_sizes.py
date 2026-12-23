@@ -695,6 +695,29 @@ class TestFallbackWidths:
         assert _get(client).content == b"plex"
 
 
+@pytest.mark.parametrize(
+    "told",
+    ["https://m.media-amazon.com/images/abc.jpg", "https://image.tmdb.org/t/p/original/abc.jpg"],
+    ids=["unsized", "sized"],
+)
+def test_plex_s_original_replaces_a_held_stand_in_that_is_not_plex_s(
+    client, plex, fallback_poster, tmp_path, told
+):
+    fallback_poster[0] = told
+    plex.fails, plex.down, plex.body = False, True, b"elsewhere"
+    _get(client)
+    name = "12345:original" if "amazon" in told else "12345:w600"
+    _later(_cache_file(tmp_path, name), 10 * 60)
+    plex.down, plex.resizer_refuses = False, 500
+
+    assert _get(client).content == b"elsewhere"
+    _refreshed()
+    r = _get(client)
+
+    assert (r.content, r.headers["content-type"]) == (b"full-size", "image/jpeg")
+    assert r.headers["cache-control"] == "public, max-age=300"
+
+
 class TestCacheAge:
     def test_an_old_poster_due_for_refresh_is_kept_by_the_browser_minutes(
         self, client, plex, tmp_path

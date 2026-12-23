@@ -211,10 +211,13 @@ def write_poster_cache(
     content: bytes,
     content_type: str,
     fetched: float | None = None,
+    *,
+    from_plex: bool = True,
 ) -> bool:
     """Write poster content atomically (temp file in the same directory, then os.replace), then
     trigger an LRU sweep. On failure the temp file is removed explicitly, or it would orphan
-    disk space until the next sweep. *fetched* is the fetch time to keep for it, now without.
+    disk space until the next sweep. *fetched* is the fetch time to keep for it, now without;
+    *from_plex* is False for a picture from elsewhere standing in for Plex's.
     True when the picture is stored.
     """
     temp_path: str | None = None
@@ -226,7 +229,7 @@ def write_poster_cache(
         temp_path = None  # Success — replace consumed the temp.
         # Persist the served mime so subsequent cache hits return the
         # same Content-Type rather than always claiming image/jpeg.
-        write_sidecar_mime(cached_path, content_type)
+        write_sidecar_mime(cached_path, content_type, from_plex=from_plex)
         if fetched is not None:
             os.utime(_sidecar_path(cached_path), (fetched, fetched))
         # Opportunistic LRU sweep — if the cache directory has grown
@@ -247,6 +250,9 @@ def write_poster_cache(
 # stored-XSS-via-poster primitive.
 ALLOWED_IMAGE_MIMES: frozenset[str] = IMAGE_MIMES
 
+# Follows the mime type in the sidecar of a picture that is not Plex's.
+_STAND_IN = "stand-in"
+
 
 def read_sidecar_mime(cache_path: Path) -> str:
     """Return the mime type recorded for a cached poster, or image/jpeg.
@@ -263,12 +269,22 @@ def read_sidecar_mime(cache_path: Path) -> str:
         return "image/jpeg"
     if not raw or len(raw) > 64:
         return "image/jpeg"
+    raw = raw.removesuffix(f" {_STAND_IN}")
     if raw not in ALLOWED_IMAGE_MIMES:
         return "image/jpeg"
     return raw
 
 
-def write_sidecar_mime(cache_path: Path, mime: str) -> None:
+def is_stand_in(cache_path: Path) -> bool:
+    """True for a held picture that is not Plex's."""
+    try:
+        raw = _sidecar_path(cache_path).read_text(encoding="ascii", errors="ignore")
+    except OSError:
+        return False
+    return raw.split()[1:] == [_STAND_IN]
+
+
+def write_sidecar_mime(cache_path: Path, mime: str, *, from_plex: bool = True) -> None:
     """Atomically persist the served mime type alongside cache_path (temp file in the same
     directory, then rename). Failure is non-fatal: the next cache hit falls back to
     image/jpeg. A mime outside ALLOWED_IMAGE_MIMES is stored as image/jpeg, so an unchecked
@@ -276,6 +292,8 @@ def write_sidecar_mime(cache_path: Path, mime: str) -> None:
     """
     sidecar = _sidecar_path(cache_path)
     safe = mime if mime in ALLOWED_IMAGE_MIMES else "image/jpeg"
+    if not from_plex:
+        safe = f"{safe} {_STAND_IN}"
     temp_path: str | None = None
     try:
         with tempfile.NamedTemporaryFile(

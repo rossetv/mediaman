@@ -64,6 +64,9 @@ from mediaman.web.routes.poster.cache import (
     is_filled as _is_filled,
 )
 from mediaman.web.routes.poster.cache import (
+    is_stand_in as _is_stand_in,
+)
+from mediaman.web.routes.poster.cache import (
     read_sidecar_mime as _read_sidecar_mime,
 )
 from mediaman.web.routes.poster.cache import (
@@ -347,11 +350,14 @@ def _fresh_response(
     scope: str,
     request: Request | None,
     fetched: float | None = None,
+    from_plex: bool = True,
 ) -> Response:
     """*picture*, just fetched, written to the cache at *path* and served as a hit would be;
     *fetched* is the fetch time it is kept with, now without."""
     content, content_type = picture
-    _write_poster_cache(cache_dir, path, rating_key, content, content_type, fetched)
+    _write_poster_cache(
+        cache_dir, path, rating_key, content, content_type, fetched, from_plex=from_plex
+    )
     kept = _fetched_at(path) or fetched or time.time()
     return _picture_response(content, content_type, kept, scope, request, kept)
 
@@ -479,10 +485,17 @@ def _serve_poster(
                 if isinstance(poster, Response):
                     return None if poster.status_code == 503 else False
                 content, mime, sized, outage, from_plex = poster
-                if from_plex and outage:
+                # Plex's original, for want of a resized copy, replaces only another's.
+                if from_plex and outage and not _is_stand_in(path):
                     return False
                 stored = _write_poster_cache(
-                    cache_dir, cached_path if sized else original, rating_key, content, mime
+                    cache_dir,
+                    cached_path if sized else original,
+                    rating_key,
+                    content,
+                    mime,
+                    _soon() if outage else None,
+                    from_plex=from_plex,
                 )
                 if not stored:
                     return False
@@ -501,7 +514,7 @@ def _serve_poster(
     poster = _fetch_poster(config, rating_key, width)
     if isinstance(poster, Response):
         return poster
-    content, mime, sized, outage, _from_plex = poster
+    content, mime, sized, outage, from_plex = poster
     return _fresh_response(
         cache_dir,
         cached_path if sized else original,
@@ -510,4 +523,5 @@ def _serve_poster(
         scope,
         request,
         _soon() if outage else None,
+        from_plex,
     )
