@@ -14,6 +14,7 @@ from pydantic import Field
 
 from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.reauth import reauth_window_seconds
+from mediaman.domain.eviction.kept import a_keep_could_reach
 from mediaman.domain.library import browse, personal
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions import requests as media_requests
@@ -146,7 +147,9 @@ def _years(conn: sqlite3.Connection, ids: list[str]) -> dict[str, int | None]:
     return {row["id"]: row["year"] for row in rows}
 
 
-def _seasons_of(conn: sqlite3.Connection, row: dict[str, Any]) -> list[dict[str, Any]]:
+def _seasons_of(
+    conn: sqlite3.Connection, row: dict[str, Any], could_reach: set[str]
+) -> list[dict[str, Any]]:
     key = row.get("show_rating_key") or row.get("show_title_raw") or ""
     return [
         {
@@ -155,7 +158,7 @@ def _seasons_of(conn: sqlite3.Connection, row: dict[str, Any]) -> list[dict[str,
             "size_bytes": s.file_size_bytes,
             "kept": s.kept,
         }
-        for s in fetch_seasons_for_show(conn, str(key))
+        for s in fetch_seasons_for_show(conn, str(key), could_reach=could_reach)
     ]
 
 
@@ -223,6 +226,7 @@ def library_list(
         return refusal()
     years = _years(conn, [str(r["id"]) for r in rows])
     items: list[dict[str, Any]] = []
+    could_reach = a_keep_could_reach(conn)
     for row in rows:
         item: dict[str, Any] = {
             "item": row["id"],
@@ -239,7 +243,7 @@ def library_list(
             "keep": row["protection_label"] or None,
         }
         if row["is_tv"]:
-            item["seasons"] = _seasons_of(conn, row)
+            item["seasons"] = _seasons_of(conn, row, could_reach)
         items.append(item)
     page = max(1, page)
     more = page * per_page < total

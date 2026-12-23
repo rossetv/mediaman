@@ -347,6 +347,16 @@ def _due(
     return [(kind, title_id) for _, kind, title_id in due[:limit]]
 
 
+def home_dated_films(conn: sqlite3.Connection) -> set[int]:
+    """The TMDB id of each film whose stored release date is the one it can be had at home,
+    not only its cinema date."""
+    rows = conn.execute(
+        "SELECT m.tmdb_id FROM engine_movies m JOIN engine_meta e ON e.key = ? || m.id",
+        (_HOME_DATE_KNOWN,),
+    )
+    return {tmdb_id for (tmdb_id,) in rows}
+
+
 def awaits_xem(conn: sqlite3.Connection, series_id: int) -> bool:
     """Whether the series' numbers wait for XEM to answer."""
     return _recall(conn, f"{_XEM_AWAITED}{series_id}") is not None

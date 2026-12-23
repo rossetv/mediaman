@@ -70,7 +70,11 @@
       updateLibPillCount();
       return;
     }
-    PLEX_LIBRARIES.forEach(function (lib) {
+    // Ticked, and not in the list Plex has just given: it has no name left, only a tick to take away.
+    var listed = PLEX_LIBRARIES.map(function (l) { return String(l.id); });
+    var gone = SELECTED_LIBS.filter(function (id) { return listed.indexOf(id) === -1; })
+      .map(function (id) { return { id: id, title: 'No longer in Plex' }; });
+    PLEX_LIBRARIES.concat(gone).forEach(function (lib) {
       var pill = document.createElement('button');
       pill.type = 'button';
       pill.className = 'lib-pill';
@@ -103,8 +107,9 @@
     var el = document.getElementById('lib-pill-count');
     if (!el) return;
     if (!PLEX_LIBRARIES.length) { el.textContent = SELECTED_LIBS.length + ' selected'; return; }
-    var on = PLEX_LIBRARIES.filter(function (l) { return SELECTED_LIBS.indexOf(String(l.id)) !== -1; });
-    el.textContent = on.length + ' of ' + PLEX_LIBRARIES.length + ' selected';
+    var pills = document.querySelectorAll('#plex-library-pills .lib-pill');
+    var on = document.querySelectorAll('#plex-library-pills .lib-pill.on');
+    el.textContent = on.length + ' of ' + pills.length + ' selected';
   }
 
   function cards() {

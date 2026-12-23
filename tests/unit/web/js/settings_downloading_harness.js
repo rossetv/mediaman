@@ -156,6 +156,7 @@ const scenarios = {
       codes: p.W.codes,
       cannotFile: ['no_folder', 'not_unpacked', 'not_writable', 'not_filed', 'brand_new'].map((what) => said('cannot_file', { what, path: what === 'not_writable' ? '/shows' : null })),
       noSpace: said('nzbget_paused', { what: 'space' }),
+      notStarted: said('not_started'),
     };
   },
 

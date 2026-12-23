@@ -165,3 +165,7 @@ def test_what_a_dialog_spares_is_hidden_from_assistive_tech_not_made_inert_and_g
     assert "list" not in out["over"]["inert"] and "top" not in out["over"]["inert"]
     assert {"top", "list"} <= set(out["over"]["hidden"])
     assert out["closed"] == {"inert": ["closed-panel"], "hidden": [], "top": "false"}
+
+
+def test_tab_reaches_the_button_of_a_message_over_a_dialog() -> None:
+    assert _run("tabToMessage") == ["dismiss", "low-no", "dismiss"]

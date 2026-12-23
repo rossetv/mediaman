@@ -87,7 +87,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
   win.MM.dom.icon = icon;
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
-  ['core/swell.js', 'modal-a11y.js', 'nav.js', 'downloads/say.js'].forEach(load);
+  ['core/swell.js', 'modal-a11y.js', 'nav.js', 'downloads/say.js', 'downloads/list.js'].forEach(load);
   win.MM.downloads.panel = {
     open: (from, admin, link) => { panel.on = true; panel.opened.push([from.id, admin, link ? link.id : null]); },
     close: (back) => { if (panel.on) panel.closed.push(back); panel.on = false; },
@@ -492,8 +492,11 @@ const scenarios = {
     out.toastPlayed = went.slice();
     const told = toasts[0].node;
     const poster = told.querySelector('.ui-toast__poster');
+    const picture = poster.querySelector('img');
     out.toastDrawn = {
-      poster: poster && poster.src,
+      poster: picture && picture.getAttribute('src'),
+      // A box that draws its own stand-in once broken-poster.js marks the picture.
+      standIn: poster.hasAttribute('data-tint') && picture.hasAttribute('data-broken-on-error'),
       asked: told.querySelector('.ui-toast__sub').textContent,
       close: told.querySelector('.ui-toast__close').getAttribute('aria-label'),
       play: told.querySelector('.ui-toast__action').childNodes.map((n) => (n.nodeType === 1 ? n.tagName.toLowerCase() : n.textContent)),
@@ -522,9 +525,9 @@ const scenarios = {
     const at = (items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items, own });
     at([film('downloading')]);
     at([film('ready')]);
-    const poster = toasts[0].node.querySelector('.ui-toast__poster');
+    const picture = toasts[0].node.querySelector('.ui-toast__poster img');
     toasts[0].opts.action.onClick();
-    return { poster: poster && poster.src, label: toasts[0].opts.action.label, went };
+    return { poster: picture && picture.getAttribute('src'), label: toasts[0].opts.action.label, went };
   },
   // The old address of Downloads over a sheet: the panel comes once the sheet is up, so over it.
   dlOverSheet() {

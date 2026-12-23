@@ -109,12 +109,7 @@
     node.classList.add('ui-toast--ready');
     var play = plays && node.querySelector('.ui-toast__action');
     if (play) play.insertBefore(window.MM.dom.icon('i-play'), play.firstChild);
-    if (item.poster_url && safeHref(item.poster_url) === item.poster_url) {
-      var img = el('img', 'ui-toast__poster');
-      img.alt = '';
-      img.src = item.poster_url;
-      node.insertBefore(img, node.firstChild);
-    }
+    node.insertBefore(D.poster(item.title, item.kind, item.poster_url, 'ui-toast__poster'), node.firstChild);
     var when = askedOn(item.asked_at);
     if (when) said.appendChild(el('span', 'ui-toast__sub', 'You asked for it ' + when));
     var shut = node.appendChild(el('button', 'ui-toast__close'));

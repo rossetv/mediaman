@@ -45,15 +45,19 @@ def _search_words(item: titles.Item) -> str:
     return "Not available yet" if item.get("sought") else "Looking for a copy"
 
 
-def _out(day: str | None) -> str:
-    """When a title comes out, as its own page says it: "Out 25 Dec"."""
+def _out(day: str | None, *, film: bool, at_home: bool) -> str:
+    """When a title comes out, as its own page says it: a film's day is named, "At home from
+    1 June" or "In cinemas from 1 June"; a show's is "Out 25 Dec"."""
     if day is None:
         return "Not out yet"
-    said = format_day_month(datetime.fromisoformat(day)).removesuffix(f" {now_utc().year}")
-    return f"Out {said.replace(' ', chr(0xA0), 1)}"
+    said = format_day_month(datetime.fromisoformat(day), long_month=film)
+    said = said.removesuffix(f" {now_utc().year}")
+    if not film:
+        return f"Out {said.replace(' ', chr(0xA0), 1)}"
+    return f"{'At home' if at_home else 'In cinemas'} from {said}"
 
 
-def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
+def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | None:
     item, state = row.item, row.item["state"]
     if row.is_arrival:
         return {"text": "Nearly there", "icon": "i-check", "arriving": True}
@@ -66,7 +70,9 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
             text, icon = _WORDS["paused"]
         return {"text": text, "icon": icon, "arriving": False}
     if state == "coming":
-        return {"text": _out(item.get("day")), "icon": "i-clock", "arriving": False}
+        kind, _, number = item["key"].partition("-")
+        text = _out(item.get("day"), film=kind == "movie", at_home=_tmdb_id(number) in home)
+        return {"text": text, "icon": "i-clock", "arriving": False}
     if state in _SEARCHED:
         if item.get("copy") and not (item.get("looking") or item.get("told") == "another"):
             return None  # it is here, and only no other copy of it has been found
@@ -84,6 +90,10 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     return {"text": text, "icon": icon, "arriving": False}
 
 
+def _tmdb_id(number: str) -> int | None:
+    return int(number) if number.isdecimal() else None
+
+
 def as_told(says: Says, *, admin: bool) -> str:
     """The words, the same for everybody."""
     return says["text"]
@@ -91,7 +101,13 @@ def as_told(says: Says, *, admin: bool) -> str:
 
 def of_titles(conn: sqlite3.Connection) -> dict[str, Says]:
     """What is said of each title of the list of downloads, by "movie-<TMDB id>" or "tv-..."."""
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.metadata.refresh import home_dated_films
+
     found = titles.standing(conn)
     setup = setup_note(conn, "viewer") or ""
-    said = {row.item["key"]: _said(row, found.outage, setup) for row in found.rows if row.media}
+    home = home_dated_films(conn)
+    said = {
+        row.item["key"]: _said(row, found.outage, setup, home) for row in found.rows if row.media
+    }
     return {key: words for key, words in said.items() if words is not None}

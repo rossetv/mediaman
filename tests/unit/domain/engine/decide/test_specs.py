@@ -506,6 +506,10 @@ def test_a_persons_pick_in_a_third_language_is_taken() -> None:
 _COPIES = ("", "ENGLISH.", "FRENCH.", "FRENCH.ENGLISH.", "MULTi.", "DUAL.", "GERMAN.")
 
 
+# A new home upgrades up to Bluray, so its 1080p web files may still be replaced.
+_INSTALLED_CUTOFF = {"cutoff": q.BLURAY_1080P}
+
+
 def _file_of(name: str, profile: QualityProfile, original: str) -> Standing:
     row = {
         "quality_known": 1,
@@ -526,6 +530,7 @@ def _file_of(name: str, profile: QualityProfile, original: str) -> Standing:
     ids=["no language", "english", "english and original"],
 )
 def test_no_two_copies_replace_each_other_in_turn(profile, original) -> None:
+    profile = profile.merged(_INSTALLED_CUTOFF)
     names = [
         f"Example.Show.S01E02.{tags}{size}.WEB-DL-GRP"
         for tags in _COPIES
@@ -558,6 +563,7 @@ def test_no_two_copies_replace_each_other_in_turn(profile, original) -> None:
 @pytest.mark.parametrize("profile", [_EN_WANTED, _NAMED_AND_ORIGINAL], ids=["english", "both"])
 @pytest.mark.parametrize("tags", ["FRENCH.", "GERMAN.", ""])
 def test_an_english_file_is_never_swapped_for_another_language(profile, tags) -> None:
+    profile = profile.merged(_INSTALLED_CUTOFF)
     ctx = _tv(
         profile=profile,
         merged=profile,
@@ -569,11 +575,10 @@ def test_an_english_file_is_never_swapped_for_another_language(profile, tags) ->
 
 def test_a_dub_already_here_is_neither_marked_nor_fetched_again() -> None:
     # A home that names no language now takes no English dub, but keeps the one it has.
-    assert not TV_PROFILE.is_foreign(["en"], "ja")
-    ctx = _tv(
-        original_language="ja",
-        standings={102: _file_of("Example.Show.S01E02.ENGLISH.1080p.WEB-DL-GRP", TV_PROFILE, "ja")},
-    )
+    profile = TV_PROFILE.merged(_INSTALLED_CUTOFF)
+    assert not profile.is_foreign(["en"], "ja")
+    there = _file_of("Example.Show.S01E02.ENGLISH.1080p.WEB-DL-GRP", profile, "ja")
+    ctx = _tv(profile=profile, merged=profile, original_language="ja", standings={102: there})
     assert not _judge("Example.Show.S01E02.1080p.WEB-DL-NEW", ctx).accepted
 
 
@@ -664,11 +669,9 @@ _SUBTITLED = "Example.Show.S01E02.VOSTFR.1080p.WEB-DL-GRP"
 @pytest.mark.parametrize(("name", "mb"), [(_THIN_COPY, 250), (_SUBTITLED, 2000)])
 def test_such_a_copy_is_taken_alone_but_never_replaces_a_file(name, mb) -> None:
     assert _sized(name, mb).accepted
-    for here in (
-        {"standings": {102: Standing(q.WEBDL_720P)}},
-        {"dubbed": frozenset({102})},
-    ):
-        assert not _sized(name, mb, **here).accepted, here
+    assert not _sized(name, mb, standings={102: Standing(q.WEBDL_720P)}).accepted
+    # A file marked as dubbed is of no use as it is.
+    assert _sized(name, mb, dubbed=frozenset({102})).accepted
     # A person may still have it.
     picked = _sized(name, mb, standings={102: Standing(q.WEBDL_720P)})
     assert _as_release(picked).takeable(replace_existing=True)
@@ -697,7 +700,7 @@ def test_a_small_file_is_not_called_thin_where_that_cannot_be_told(changes) -> N
 )
 def test_french_subtitles_are_fine_where_french_is_wished(changes) -> None:
     changes = {**changes, "merged": changes.get("profile", _REMUXES)}
-    verdict = _sized(_SUBTITLED, 2000, standings={102: Standing(q.WEBDL_720P)}, **changes)
+    verdict = _sized(_SUBTITLED, 2000, standings={102: Standing(q.WEBDL_720P, sound=1)}, **changes)
     assert verdict.accepted, verdict.rejections
 
 
@@ -707,11 +710,61 @@ def _anime(name: str, **changes) -> Verdict:
 
 
 @pytest.mark.parametrize(
-    ("group", "raw"),
-    [("Someone-Raws", True), ("Someone-RAW", True), ("Erai-raws", False), ("Someone", False)],
+    ("name", "raw"),
+    [
+        ("[Someone-Raws] Example Show - 02", True),
+        ("[Someone-RAW] Example Show - 02", True),
+        ("[SomeoneRaws] Example Show - 02", True),
+        ("Example Show - 02 [RAW]", True),
+        ("[Erai-raws] Example Show - 02", False),
+        ("[EraiRaws] Example Show - 02", False),
+        ("[Straw] Example Show - 02", False),
+        ("[Someone] Example Show - 02", False),
+    ],
 )
-def test_a_raw_anime_copy_never_replaces_a_file(group, raw) -> None:
-    name = f"[{group}] Example Show - 02 [1080p][WEB-DL]"
+def test_a_raw_anime_copy_never_replaces_a_file(name, raw) -> None:
+    name = f"{name} [1080p][WEB-DL]"
     assert _anime(name).accepted
     there = {"standings": {102: Standing(q.WEBDL_720P)}}
     assert _anime(name, **there).accepted is not raw
+
+
+def test_dolby_vision_alone_never_replaces_a_file() -> None:
+    alone = "Example.Show.S01E02.1080p.DV.WEB-DL-GRP"
+    there = {"standings": {102: Standing(q.WEBDL_720P)}}
+    assert _sized(alone, 2000).accepted
+    for here in (there, {"dubbed": frozenset({102})}):
+        assert not _sized(alone, 2000, **here).accepted, here
+    assert _sized("Example.Show.S01E02.1080p.DV.HDR.WEB-DL-GRP", 2000, **there).accepted
+    # A person may still have it.
+    assert _as_release(_sized(alone, 2000, **there)).takeable(replace_existing=True)
+
+
+@pytest.mark.parametrize(
+    ("tags", "mb_a_minute", "thin"),
+    [
+        ("1080p.WEB-DL.x265", 9.8, False),
+        ("1080p.WEB-DL.H.265", 6, False),
+        ("1080p.WEB-DL.HEVC", 5.9, True),
+        ("1080p.WEB-DL.AV1", 9, False),
+        ("720p.WEB-DL.x265", 3, False),
+        ("720p.WEB-DL.h265", 2.9, True),
+        ("1080p.WEB-DL.x264", 9.8, True),
+        ("1080p.WEB-DL", 9.8, True),
+        ("720p.WEB-DL.x264", 4.9, True),
+        ("2160p.WEB-DL.x265", 24, True),
+    ],
+)
+def test_a_copy_in_a_leaner_codec_is_thin_only_at_a_smaller_size(tags, mb_a_minute, thin) -> None:
+    name = f"Example.Show.S01E02.{tags}-GRP"
+    there = {"standings": {102: Standing(q.SDTV)}}
+    assert _sized(name, mb_a_minute * 40, **there).accepted is not thin
+
+
+@pytest.mark.parametrize(("sound", "taken"), [(2, True), (1, True), (0, False)])
+def test_a_thin_copy_replaces_a_file_only_for_a_better_language(sound, taken) -> None:
+    profile = _REMUXES.merged({"preferred_language": "de"})
+    there = Standing(q.WEBDL_1080P, score=-100 if sound else 100, sound=sound)
+    name = "Example.Show.S01E02.GERMAN.1080p.WEB-DL-THIN"
+    ours = {"original_language": "ja", "profile": profile, "merged": profile}
+    assert _sized(name, 250, standings={102: there}, **ours).accepted is taken

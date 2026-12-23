@@ -261,3 +261,7 @@ def test_a_pick_follows_its_own_title_and_not_a_namesake_of_another_id() -> None
 
 def test_a_pick_it_queues_is_told_with_its_tmdb_title() -> None:
     assert _run("tellsOfItsTitle") == ["tmdb-movie-1"]
+
+
+def test_a_strip_picture_has_the_stand_in_its_card_would_have() -> None:
+    assert _run("thumbs") == [[True, False], [True, True]]

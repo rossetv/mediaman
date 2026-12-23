@@ -143,6 +143,22 @@ class QualityProfile:
             return 2
         return 0 if self.prefer_original_language else 1
 
+    def file_sound(self, languages: list[str], original_language: str | None) -> int:
+        """``sound`` of a file already there. A home that names no language keeps what it has:
+        only a file ``is_foreign`` calls foreign is given up for its language."""
+        named = self.preferred_language or self.prefer_original_language
+        if not named and not self.is_foreign(languages, original_language):
+            return 0
+        return self.sound(languages, original_language)
+
+    def is_third(self, languages: list[str], original_language: str | None) -> bool:
+        """Whether a release is known to be in another language than the one asked for, where the
+        original is not known and so cannot say: ``sound`` puts it level with an untagged one."""
+        wish = self.preferred_language
+        if wish is None or original_language not in _NO_ORIGINAL or UNKNOWN in languages:
+            return False
+        return not self._holds(languages, wish, None)
+
     def language_tie(self, languages: list[str], original_language: str | None) -> tuple[int, int]:
         """Orders releases that are otherwise as good as each other, smaller first.
 

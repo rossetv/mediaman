@@ -328,6 +328,7 @@ def test_the_ready_toast_shows_the_poster_when_they_asked_and_closes() -> None:
     out = _run("readyMoment")
     assert out["toastDrawn"] == {
         "poster": "/api/watch/img/tmdb/w342/p.jpg",
+        "standIn": True,
         "asked": "You asked for it on Wednesday",
         "close": "Close",
         # its icon before the word
