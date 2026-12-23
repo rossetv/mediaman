@@ -246,6 +246,24 @@ const SCENARIOS = {
     out.ready = { ...seen(p), polling: !!p.tick };
     return out;
   },
+  // A title that is here and cannot be played, and the same once the library lists it.
+  async unplayable() {
+    const p = page();
+    p.start();
+    p.payload = { state: 'searching', looking: true };
+    await press(p);
+    const unplayable = { note: 'It’s here, but Plex isn’t set up yet.', badge: 'Can’t play yet' };
+    await p.poll({ state: 'almost_ready', progress: 100, arriving: true, unplayable });
+    const held = { ...seen(p), polling: !!p.tick };
+    await p.poll(READY);
+    // Get pressed on a page that was opened before the title came.
+    const late = page();
+    late.start();
+    late.refuse(409, { poll_token: 'p', download_state: 'in_library', unplayable });
+    late.payload = { state: 'almost_ready', progress: 100, arriving: true, unplayable };
+    await press(late);
+    return { held, then: seen(p).pill, pressed: seen(late) };
+  },
   // How a title stands where the download cannot simply carry on, or has some of it here.
   async states() {
     const out = {};

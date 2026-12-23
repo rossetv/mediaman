@@ -157,6 +157,14 @@
 
   function seasonName(n) { return n === 0 ? 'Specials' : 'Season ' + n; }
 
+  /* What is said of *s*, one of the several seasons of *item*. */
+  D.seasonCount = function (item, s) {
+    var n = s.replacing || s.arrived || s.missing;
+    var episodes = n === 1 ? '1 episode' : n + ' episodes';
+    if (s.replacing) return (item.copy === 'better' ? 'Better' : 'Another') + ' copy of ' + episodes;
+    return episodes + (s.arrived ? ' arrived' : ' missing');
+  };
+
   function lead(item) {
     if (item.kind !== 'show') return 'Film';
     if (known(item.season)) return seasonName(item.season) + (known(item.episode) ? ', episode ' + item.episode : '');

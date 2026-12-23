@@ -224,8 +224,9 @@
       }
     }
 
-    function read() {
-      ctx.reload().catch(function () {
+    /* *away*: the person has been somewhere else, as in NZBGet's own settings. */
+    function read(away) {
+      (away ? ctx.back() : ctx.reload()).catch(function () {
         if (!ctx.state) ui.text(box.querySelector('[data-answer]'), NO_ANSWER);
       });
     }
@@ -277,7 +278,7 @@
       /* What was connected in another section shows on coming back. */
       read();
     });
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) read(); });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) read(true); });
     read();
   }
 
