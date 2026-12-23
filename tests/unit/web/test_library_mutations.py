@@ -160,7 +160,9 @@ class TestMediaDelete:
         """An unknown id answers as forbidden, so nobody learns which ids exist."""
         client = authed_client(_app(app_factory, conn), conn)
 
-        assert client.post("/api/media/does-not-exist/delete").status_code == 403
+        answer = client.post("/api/media/does-not-exist/delete")
+
+        assert (answer.status_code, answer.json()["error"]) == (403, "not_in_library")
 
     def test_a_movies_files_are_removed_and_its_identity_kept(
         self, app_factory, authed_client, conn

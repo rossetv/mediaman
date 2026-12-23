@@ -1179,12 +1179,17 @@ def glance(
         "own": [
             {
                 "key": i["key"],
+                # By these the card's words for a search are the list's.
+                "group": i["group"],
+                "told": i.get("told", ""),
                 "state": i["state"],
                 "percent": i["percent"],
                 "minutes": i["minutes"],
                 "fill": _fill(i),
                 "ready": i["ready"],
                 "of": i["of"],
+                # Of a show with no one season to name, ready and of count the first to land alone.
+                "several": i["kind"] == "show" and i["season"] is None,
                 "day": i.get("day"),
                 "looking": i.get("looking", False),
                 "play": i["play"],

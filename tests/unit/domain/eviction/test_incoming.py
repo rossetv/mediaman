@@ -100,6 +100,17 @@ def test_a_download_passing_through_another_librarys_disk_counts_there_too():
     assert not report.by_disk["/media/movies"].landings[0].passing
 
 
+def test_what_a_silent_client_has_on_a_disk_counts_though_the_disk_goes_by_another_folder_now():
+    disk = LibraryDisk(
+        "/media/anime", ("1", "2"), ("/media/anime", "/media/movies"), 8000 * GB, 900 * GB, True
+    )
+    known = {"a": {"/media/movies": (4 * GB, 0)}}
+
+    report = foresee_engine({"/movies": [_landing()]}, [disk], {"a": None}, (), known)
+
+    assert report.by_disk["/media/anime"].leaving == 4 * GB
+
+
 @pytest.mark.parametrize(("long_away", "leaves"), [(False, 6 * GB), (True, 0)])
 def test_a_download_whose_librarys_disk_is_away_asks_for_no_room_and_leaves_until_that_is_long(
     long_away, leaves
@@ -117,3 +128,15 @@ def test_a_download_whose_librarys_disk_is_away_asks_for_no_room_and_leaves_unti
         there = report.by_disk.get("/media/tv", Incoming())
         assert (there.landings, there.leaving) == ((), leaves)
         assert [c.title for c in report.cannot_tell] == ["Film"]
+
+
+def test_a_download_of_an_away_disk_never_measured_is_no_silence_of_the_client_and_is_kept_whole():
+    away = LibraryDisk("/media/movies", ("1",), ("/media/movies",), 0, 0, False, "empty")
+    shows = LibraryDisk("/media/tv", ("2",), ("/media/tv",), 8000 * GB, 900 * GB, True)
+
+    report = foresee_engine({"/movies": [_landing()]}, [away, shows], {"a": None}, (), {})
+
+    there = report.by_disk["/media/tv"]
+    assert (there.leaving, there.unsure) == (10 * GB, 0)
+    # Were it stopped now, what it has would still be waited for.
+    assert report.there() == {"a": {"/media/tv": (10 * GB, 0)}}

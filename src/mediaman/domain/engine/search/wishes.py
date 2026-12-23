@@ -1,9 +1,10 @@
 """The releases found for what is wanted that wait for nothing but room.
 
 A search that finds only releases too large for the space free keeps those it would take. While
-they are still what is missing, the evictor makes room for them on the library's disks, and the
-search is made again once that room is free: nothing is fetched on room that is yet to be made.
-All of it is read from the searches kept, so a restart forgets no wish and claims none twice.
+they are still what is missing, and would be taken were there room, the evictor makes room for
+them on the library's disks, and the search is made again once that room is free: nothing is
+fetched on room that is yet to be made. All of it is read from the searches
+kept, so a restart forgets no wish and claims none twice.
 """
 
 from __future__ import annotations
@@ -11,12 +12,16 @@ from __future__ import annotations
 import json
 import posixpath
 import sqlite3
+from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import DiskUse, Kind, Landing, TitleKey
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
@@ -24,18 +29,32 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_WHERE,
 )
 from mediaman.domain.engine.search.context import aired_ids
-from mediaman.domain.engine.search.space import Rooms, has_room, needed
+from mediaman.domain.engine.search.space import Rooms, free_bytes_for, has_room, needed
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
 #: day, when the daily eviction limit begins again.
 KEPT = timedelta(days=1)
 
+# That a release was kept out for want of room.
+_LACKED_ROOM = 'c.rejection LIKE \'%"reason": "no_space"%\''
+# How a search ends that was not made to its end, or could not send what it found.
+_CUT_SHORT = (
+    "unavailable",
+    search_state.DAILY_LIMIT,
+    search_state.INTERRUPTED,
+    "error",
+    "client_busy",
+    "library_away",
+    "not_fetched",
+)
 # The last search of each unit, of those that ended for want of room.
 _WAITING = (
     "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed FROM engine_search_jobs j"
     " JOIN engine_release_candidates c ON c.search_job_id = j.id"
     # Nothing goes for a better copy nobody asked for.
     " WHERE j.outcome = ? AND j.reason != 'cutoff' AND c.rank IS NOT NULL AND c.expires_at > ?"
+    # Nor for one there was room for: it was not taken for something else.
+    f" AND {_LACKED_ROOM}"
     " AND NOT EXISTS (SELECT 1 FROM engine_search_jobs l WHERE l.kind = j.kind"
     "  AND l.title_id = j.title_id AND l.started_at IS NOT NULL AND l.id > j.id"
     # A search of the whole show and one of a season may have found the same release.
@@ -44,6 +63,10 @@ _WAITING = (
     " GROUP BY j.id, c.rank ORDER BY j.id, c.rank"
 )
 _NOT_COMING = "NOT EXISTS (SELECT 1 FROM engine_grab_items i WHERE i.active = 1 AND "
+
+
+#: Whether the grabber would ask any of the indexers for a release of the title now.
+MayFetch = Callable[[Unit, Collection[int]], bool]
 
 
 class Wish(NamedTuple):
@@ -60,12 +83,15 @@ class Wish(NamedTuple):
     folder: str
 
 
-def waiting(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
-    """Every release that waits for room, the longest waiting first."""
+def waiting(
+    conn: sqlite3.Connection, now: datetime, may_fetch: MayFetch | None = None
+) -> list[Wish]:
+    """Every release that waits for room and would be taken now if there were, the longest waiting
+    first."""
     found = []
     for row in conn.execute(_WAITING, (search_state.NO_SPACE, now.isoformat())).fetchall():
         title = _missing(conn, row, now)
-        if title is None or not row["size"]:
+        if title is None or not row["size"] or not _is_taken(conn, row, now, may_fetch):
             continue
         kind: Kind = row["kind"]
         found.append(
@@ -114,12 +140,66 @@ def _missing(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> sqlit
     return show
 
 
+def _is_taken(
+    conn: sqlite3.Connection, row: sqlite3.Row, now: datetime, may_fetch: MayFetch | None
+) -> bool:
+    """Whether the search made again for the release kept as *row* would take it, by what kept it
+    from a grab since it was found: nothing goes for one that stays where it is."""
+    kind, title_id, pressed = row["kind"], row["title_id"], row["reason"] == "press"
+    unit = Unit(kind, title_id, row["season_number"])
+    copies = conn.execute(
+        "SELECT guid, indexer_id, release_title, published_at FROM engine_release_candidates"
+        " WHERE search_job_id = ? AND rank = ?",
+        (row["id"], row["rank"]),
+    ).fetchall()
+    offered = [
+        copy["indexer_id"]
+        for copy in copies
+        if not state.is_blocklisted(
+            conn, kind, copy["release_title"], guid=copy["guid"], indexer_id=copy["indexer_id"],
+            published_at=copy["published_at"], title_id=title_id,
+        )
+        and (pressed or not failures.deleted_by_hand(conn, kind, title_id, copy["release_title"]))
+    ]  # fmt: skip
+    if not offered or (may_fetch is not None and not may_fetch(unit, offered)):
+        return False
+    held = json.loads(row["parsed"] or "{}").get("episode_ids") or [title_id]
+    theirs = (
+        state.asked_items(conn, kind, title_id, unit.season)
+        if row["reason"] == "retry"
+        else frozenset()
+    )
+    if state.another_copy_of(conn, kind, title_id, theirs) and state.given_up_items(
+        conn, kind, title_id
+    ).intersection(held):
+        return False
+    if kind == "movie" or not _own_files(conn, held):
+        return True
+    if theirs:
+        return allowance.kept_enough(conn, unit).isdisjoint(held)
+    return pressed or not allowance.held_back(
+        conn, unit, tuple(held), row["size"], now, only_way=True
+    )
+
+
+def _own_files(conn: sqlite3.Connection, episodes: Collection[int]) -> bool:
+    """Whether any of *episodes* has a file that is not known to be another show's."""
+    marks = ", ".join("?" for _ in episodes)
+    row = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        "SELECT 1 FROM engine_episodes WHERE file_id IS NOT NULL"  # nosec B608
+        f" AND file_id NOT IN ({NOT_THERE_SQL}) AND id IN ({marks}) LIMIT 1",
+        (*episodes,),
+    ).fetchone()
+    return row is not None
+
+
 def claims(
-    conn: sqlite3.Connection, now: datetime
+    conn: sqlite3.Connection, now: datetime, may_fetch: MayFetch | None = None
 ) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
-    """``Engine.wishes``. One that a disk outside the library has no room for is left out, as
-    room made in the library would not get it fetched."""
-    found = waiting(conn, now)
+    """``Engine.wishes``, of the releases the grabber *may_fetch*. One that a disk outside the
+    library has no room for is left out, as room made in the library would not get it fetched."""
+    found = waiting(conn, now, may_fetch)
     rooms = Rooms(conn) if found else None
     out = []
     for wish in found:
@@ -140,6 +220,34 @@ def claims(
         )
         out.append((Landing(wish.ref, wish.key, wish.title, wish.folder, wish.size), uses))
     return tuple(out)
+
+
+def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> frozenset[int]:
+    """What the releases bring (episodes, or the film) that the last search of the unit before
+    *job_id* found and only room kept out, and that there is room for by now: titles may have gone
+    for them. None once a search since could have had them."""
+    marks = ", ".join("?" for _ in _CUT_SHORT)
+    last = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        "SELECT id, outcome FROM engine_search_jobs WHERE kind = ? AND title_id = ?"  # nosec B608
+        " AND (season_number IS ? OR season_number IS NULL) AND id < ? AND started_at IS NOT NULL"
+        f" AND COALESCE(outcome, '') NOT IN ('', {marks}) ORDER BY id DESC LIMIT 1",
+        (unit.kind, unit.title_id, unit.season, job_id, *_CUT_SHORT),
+    ).fetchone()
+    if last is None or last["outcome"] != search_state.NO_SPACE:
+        return frozenset()
+    found = conn.execute(
+        "SELECT size_bytes, parsed FROM engine_release_candidates c WHERE search_job_id = ?"
+        f" AND rank IS NOT NULL AND {_LACKED_ROOM}",
+        (last["id"],),
+    ).fetchall()
+    free = free_bytes_for(conn, unit) if found else None
+    return frozenset(
+        slot
+        for row in found
+        if has_room(free, row["size_bytes"] or 0)
+        for slot in json.loads(row["parsed"] or "{}").get("episode_ids") or [unit.title_id]
+    )
 
 
 def search_again(conn: sqlite3.Connection, now: datetime) -> int:

@@ -506,9 +506,11 @@ def set_episodes_wanted(
     client: DownloadClient | None,
     mapper: PathMapper,
     search: bool = True,
+    copies: bool = True,
+    for_season: bool = False,
 ) -> None:
-    """Want these episodes alone of their seasons and search at once unless *search* is False,
-    or stop wanting them and cancel each download every episode of which is now unwanted."""
+    """Want these episodes alone of their seasons and search at once unless *search* is False
+    (*copies* and *for_season* as ``wanted.set_episodes_wanted`` takes them), or stop wanting them and cancel each download every episode of which is now unwanted."""
     _require_on(mode)
     if key.kind == "movie":
         raise ValueError("a movie has no episodes")
@@ -517,7 +519,12 @@ def set_episodes_wanted(
         return
     try:
         grabs = wanted.set_episodes_wanted(
-            conn, row["id"], [(e.season, e.number) for e in episodes], wanted_now
+            conn,
+            row["id"],
+            [(e.season, e.number) for e in episodes],
+            wanted_now,
+            copies=copies,
+            for_season=for_season,
         )
     except wanted.SeasonEvicted as exc:
         raise Evicted(str(exc)) from None

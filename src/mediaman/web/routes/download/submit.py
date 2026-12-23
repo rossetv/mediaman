@@ -40,13 +40,14 @@ from mediaman.domain.media_actions.requests import (
     engine_refusal,
     held_note,
     keep_if_read_fails,
+    leaving_film_refusal,
     noted_while_read,
     on_its_way,
     refusal_setup,
     removed_film_refusal,
     with_note,
 )
-from mediaman.domain.media_actions.seasons import want_whole_show
+from mediaman.domain.media_actions.seasons import lacks_nothing, want_missing, want_whole_show
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.crypto import generate_poll_token, validate_download_token
 from mediaman.platform.crypto.tokens import DownloadTokenPayload
@@ -313,6 +314,9 @@ def _submit_to_engine(
     if movie and (refused := removed_film_refusal(conn, engine, payload["title"], tmdb_id, role)):
         _unmark_token_used(payload["token"])
         return respond_failure(refused, status=403, why=refused)
+    if movie and (refused := leaving_film_refusal(conn, payload["title"], tmdb_id)):
+        _unmark_token_used(payload["token"])
+        return respond_failure(refused, status=409, why=refused)
     season = payload["season"]
     season_number = season.season_number if season else None
     tracked = engine.title_for("movie" if movie else "tv", tmdb_id=tmdb_id)
@@ -363,11 +367,18 @@ def _submit_to_engine(
                 if found
                 else None
             )
-            if held is not None and watch_catalog.season_held(held):
+            if (
+                held is not None
+                and watch_catalog.season_held(held)
+                and lacks_nothing(engine, key, held)
+            ):
                 raise already_there(True)
             if held is not None and held.wanted and not held.evicted:
                 started = frozenset()
-            engine.set_wanted(key, True, frozenset({season_number}))
+            if role != "admin" and held is not None and held.with_file and not held.evicted:
+                want_missing(engine, key, frozenset({season_number}))
+            else:
+                engine.set_wanted(key, True, frozenset({season_number}))
         elif engine.add_title(key).outcome is AddOutcome.EVICTED:
             # A film left unwanted is wanted again by this press.
             engine.set_wanted(key, True)

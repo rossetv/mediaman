@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, EpisodeRef
 from mediaman.domain.library.metadata.plex_watch import PlexItem
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 _ENGINE_UNREACHABLE = (
     "The download engine couldn’t be read just now. Nothing changed; try again in a moment."
 )
+
+_STOPPED = "New copies of this were stopped, so only an admin can get another one."
 
 router = APIRouter()
 
@@ -169,6 +172,11 @@ def get_another_copy(
         return respond_err("unreachable", status=502, message=_ENGINE_UNREACHABLE)
     if target is None:
         return _not_tracked(item)
+    admin = get_user_role(conn, username) == "admin"
+    pressed = {target.episode_id} if target.episode_id else set()
+    kind = target.key.kind
+    if not admin and swaps.copies_stopped(conn, kind, target.arr_id, pressed):
+        return _cannot(_STOPPED)
     if item.type == "movie":
         name, media_id = item.title, item.rating_key
     else:
@@ -196,6 +204,8 @@ def get_another_copy(
             if item.type == "movie"
             else EpisodeRef(cast(int, item.parent_index), cast(int, item.index))
         )
-        swaps.lift_stop(engine, target.key, episode)
+        # A viewer's press never switches a title back on.
+        if admin:
+            swaps.lift_stop(engine, target.key, episode)
         swaps.start(request.app.state.config.secret_key, rating_key)
     return respond_ok(swaps.state(swap))
