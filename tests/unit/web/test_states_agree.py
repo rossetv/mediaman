@@ -437,6 +437,33 @@ def test_a_card_of_a_search_that_only_waits_says_what_its_title_s_page_says(
         assert card["download_state"] == "queued"
 
 
+@pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
+def test_what_is_found_and_in_line_waits_its_turn_on_the_page_and_its_cards(
+    conn, fake, pages, monkeypatch, key
+):
+    for module in (card_words, title_now):
+        monkeypatch.setattr(module, "setup_note", lambda *_a, **_k: None)
+    _searching(World(conn, fake, key))
+    season = 1 if key.kind == "tv" else None
+    # An earlier search that found nothing says nothing of what is found now.
+    fake.searched(key, season, outcome="in_line", sought=True)
+    conn.commit()
+    d = pages("alex").get(f"/api/watch/title/tmdb-{key.kind}-{key.tmdb_id}").json()
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+    calls = [["stand", d, d["now"], True]]
+    calls += [["season", s, True, d["now"]] for s in d["now"]["seasons"]]
+    ran = run_node(harness, json.dumps(calls))
+    assert ran.returncode == 0, ran.stderr
+    button, *seasons = json.loads(ran.stdout)
+
+    says = catalog.download_view().says(key.kind, key.tmdb_id)
+
+    assert says is not None
+    assert [says["text"], button["text"], *(s["text"] for s in seasons)] == ["Waiting its turn"] * (
+        2 + len(seasons)
+    )
+
+
 @pytest.mark.parametrize("press", ["stop", "switch-off", "switch-on"])
 def test_a_press_is_told_by_the_page_and_the_list_at_once(conn, fake, pages, monkeypatch, press):
     # One build is held for everybody, and only a press ends it here.

@@ -139,6 +139,9 @@ _TOLD = {
 # is why: it goes on by itself once the server answers.
 _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
+#: Found, and waits while as many of its title download as may at once: the engine's word, and
+#: what is told of it.
+IN_LINE = "in_line"
 # The same while so many copies were another show's that only one that says whose it is is taken.
 _ANOTHERS = "anothers"
 # What is told of a search that was answered and brought nothing.
@@ -421,6 +424,11 @@ def _search_part(
         replaces=replaces,
         here=here,
     )
+    if q.outcome == IN_LINE and not q.asks:
+        # On its way as much as one queued: nothing is looked for, or missing.
+        return replace(
+            part, state="queued", told=IN_LINE, looking=False, sought=False, next_look=None
+        )
     if q.attention != NO_ROOM:
         return part
     if waiting:
@@ -560,7 +568,10 @@ def _item(
         or all(p.another for p in lead)
         or ((state == "waiting_for_space" or state in _SEARCHED) and all(p.replaces for p in lead))
     )
-    told = next((p.told for p in lead if p.told), "")
+    told = next((p.told for p in lead if p.told not in ("", IN_LINE)), "")
+    # Said only where nothing of the title is on its way but what is in line.
+    if state == "queued" and all(p.told == IN_LINE or p.state == "coming" for p in parts):
+        told = IN_LINE
     if any(p.told == "another" and p.looking for p in parts):
         told = "another"
     elif told == "another" and state in _SEARCHED:

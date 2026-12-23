@@ -50,6 +50,7 @@
     room: 'It carries on by itself as soon as there is room.'
   };
   var NOT_YET = 'Not available yet';
+  var IN_LINE = 'Waiting its turn'; // found, behind the title's other downloads
   var MAILED = 'You’ll get an email when it’s ready.';
   // The press for what is held and its file lost.
   var AGAIN = W.again = 'Get it again';
@@ -186,6 +187,7 @@
 
   /* One that waits for its turn, or is tried again after a hitch, is on its way like any other. */
   function wayText(x, now, p) {
+    if (x.told === 'in_line' && !stalled(x.state, now.outage)) return IN_LINE;
     return x.state === 'needs_attention' || (x.state === 'queued' && !stalled(x.state, now.outage)) ? 'Getting it' : SEARCHED[x.state] ? 'Looking for a copy' : p.text;
   }
 
@@ -405,6 +407,7 @@
       }
       if (SEARCHED[job.part.state]) return say(is + ' being looked for.' + (outageNote(now, admin) || (looksAgain(job.part) && ' ' + looksAgain(job.part))));
       if (stalled(job.part.state, now.outage)) return say(is + ' on hold.' + outageNote(now, admin));
+      if (job.part.told === 'in_line') return say(is + ' waiting ' + (job.number === 0 ? 'their' : 'its') + ' turn.');
       var one = lone(job);
       var far = job.part.state !== 'downloading' ? ''
         : known(job.part.several) && !known(job.part.left) ? ': ' + Math.floor(job.part.percent) + '%' +
@@ -524,7 +527,7 @@
       case 'almost_ready':
         return row('dl', which + (halted ? 'On hold' : 'Nearly there'), { pct: which || known(p.several) ? come(s, s.all || s.out) : 100 });
       case 'queued':
-        return row('wait', halted ? 'On hold' : 'Getting it');
+        return row('wait', halted ? 'On hold' : p.told === 'in_line' ? IN_LINE : 'Getting it');
       case 'needs_attention':
         return row('wait', 'Getting it');
       case 'waiting_for_space':
@@ -556,6 +559,7 @@
       if (coming.length) return 'Episode ' + coming[0].n + ' is coming' + (known(coming[0].percent) ? ', ' + Math.floor(coming[0].percent) + '%' : '');
       if (p.state === 'downloading') return theRest(s) + ' coming' + (known(p.percent) ? ', ' + Math.floor(p.percent) + '%' : '');
       if (p.state === 'almost_ready') return theRest(s) + ' nearly there';
+      if (p.told === 'in_line') return theRest(s) + ' waiting ' + (/^The|^One/.test(theRest(s)) ? 'its' : 'their') + ' turn';
       if (p.state === 'queued' || p.state === 'needs_attention') return theRest(s) + ' coming';
       if (p.state === 'coming') return next;
       return now.setup ? '' : theRest(s) + ' looked for';
@@ -643,7 +647,7 @@
       if (s.part.state === 'coming') return 'Not out yet';
       if (now.setup && SEARCHED[s.part.state]) return 'Not looking yet';
       var why = held(s.part);
-      return why ? heldText(s.part, why) : SEARCHED[s.part.state] ? 'Looking for a copy' : 'On their way';
+      return why ? heldText(s.part, why) : SEARCHED[s.part.state] ? 'Looking for a copy' : s.part.told === 'in_line' ? 'Waiting their turn' : 'On their way';
     }
     if (s.refusal === 'removed') return deletedSaid(admin);
     if (s.refusal === 'leaving') return 'About to be evicted';

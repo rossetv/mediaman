@@ -275,7 +275,7 @@
       // Paused, the whole queue is.
       case 'paused':
       case 'queued':
-        word = held ? onHold : state === 'paused' ? 'On hold' : 'Getting it';
+        word = held ? onHold : state === 'paused' ? 'On hold' : item.told === 'in_line' ? 'Waiting its turn' : 'Getting it';
         return said(word, line(copy || kind, got, item.play ? word.toLowerCase() : '', who), { pct: share(item) });
       case 'searching':
       case 'stuck':

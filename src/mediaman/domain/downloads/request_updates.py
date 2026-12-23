@@ -35,6 +35,7 @@ from mediaman.domain.downloads._notification_send import (
 )
 from mediaman.domain.downloads.notifications import _fetch_suggestions_batch, _give_up
 from mediaman.domain.downloads.queue.from_engine import not_out_yet
+from mediaman.domain.downloads.titles import IN_LINE
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Engine,
@@ -75,7 +76,11 @@ def sought(engine: Engine, today: date) -> list[Sought]:
     searches = [
         q
         for q in queue
-        if q.status is QueueStatus.SEARCHING and q.searching_since and q.key not in not_out
+        if q.status is QueueStatus.SEARCHING
+        and q.searching_since
+        and q.key not in not_out
+        # Found, and only waits its turn behind the title's other downloads.
+        and q.outcome != IN_LINE
     ]
     shows = {q.key for q in searches if q.key.kind == "tv"}
     states = engine.states(shows)

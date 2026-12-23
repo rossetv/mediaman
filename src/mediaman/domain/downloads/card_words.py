@@ -83,6 +83,8 @@ def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | No
             text, icon = "Not looking yet", "i-clock"
     elif state in _WORDS:
         text, icon = _WORDS[state]
+        if item.get("told") == titles.IN_LINE:
+            text, icon = "Waiting its turn", "i-clock"
         if item.get("making"):
             text = label(True)
         if (outage and state in _STANDS_STILL) or (state == "downloading" and item.get("told")):

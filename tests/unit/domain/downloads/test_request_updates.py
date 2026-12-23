@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import smtplib
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,6 +14,7 @@ from mediaman.domain.downloads import request_updates
 from mediaman.domain.downloads._notification_claims import _claim_pending_notifications
 from mediaman.domain.downloads.request_updates import Sought
 from mediaman.domain.engine.api import SeasonState, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail.plaintext import html_to_text
 from mediaman.domain.mail.sending import MailTransportError
 from mediaman.platform.db import init_db
@@ -79,6 +80,16 @@ def _subjects(mailgun) -> list[str]:
 
 def _row(conn, row_id):
     return conn.execute("SELECT * FROM download_notifications WHERE id = ?", (row_id,)).fetchone()
+
+
+def test_an_episode_found_and_in_line_is_not_looked_for():
+    engine = FakeEngine(now=datetime(2026, 1, 1, tzinfo=UTC))
+    key = TitleKey("tv", 4)
+    engine.know_show(4, "Salt Road", tvdb_id=99, seasons={1: [date(2020, 1, 1)]})
+    engine.add_title(key)
+    engine.searched(key, 1, outcome="in_line")
+
+    assert request_updates.sought(engine, date(2026, 1, 1)) == []
 
 
 class TestStillLooking:

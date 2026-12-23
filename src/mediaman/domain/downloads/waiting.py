@@ -122,12 +122,6 @@ _BEING_SENT = frozenset({"client_busy", "news_server"})
 _MOVES: frozenset[WaitState] = frozenset({"downloading", "waiting"})
 
 
-def _in_line(part: Part) -> bool:
-    """Whether what *part* searches for is found and waits behind the title's other downloads.
-    The engine does not tell this yet."""
-    return False
-
-
 def _asked_again(part: Part) -> bool:
     """Whether a person asked for this copy of what is there."""
     if part.download is not None:
@@ -147,10 +141,6 @@ def split(row: Row) -> tuple[list[Part], list[Part]]:
         if row.item["group"] == "back":
             quiet.append(part)
         elif not part.replaces:
-            if _in_line(part):
-                part = replace(
-                    part, state="queued", told="", looking=False, sought=False, next_look=None
-                )
             waited.append(part)
         elif part.download is not None:
             # One that waits for whoever watches the old file plays meanwhile.
@@ -204,7 +194,7 @@ def _percent(row: Row, parts: Sequence[Part], outage: str) -> int:
 
 def _left(parts: Sequence[Part], outage: str) -> int | None:
     """Seconds until all that comes now of *parts* is here; None where nothing tells."""
-    if outage or any(_in_line(p) for p in parts):
+    if outage or any(p.told == titles.IN_LINE for p in parts):
         return None
     going = [p.download for p in parts if p.download and _state(p, outage) in _MOVES]
     speed = sum(q.bytes_per_second for q in going)

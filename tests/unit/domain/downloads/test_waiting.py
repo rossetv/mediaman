@@ -216,20 +216,17 @@ def test_only_a_copy_somebody_asked_for_is_waited_for(conn, people, more, waits_
     ]
 
 
-def test_an_episode_found_and_in_line_waits_and_is_never_told_as_missing(
-    conn, people, fake, monkeypatch
-):
-    monkeypatch.setattr(waiting, "_in_line", lambda part: part.search is not None)
+def test_an_episode_found_and_in_line_waits_and_is_never_told_as_missing(conn, people, fake):
     fake.add_title(SHOW, frozenset({2}))
-    fake.searched(SHOW, 2, times=1, outcome="none_found")
+    fake.searched(SHOW, 2, outcome="in_line", sought=True)
 
     (row,) = _answer(conn)["rows"]
 
-    assert (row["state"], row["eps"][0]["state"], row["look"], row["next_look"]) == (
+    assert (row["state"], row["eps"][0]["state"], row["look"], row["none"]) == (
         "waiting",
         "waiting",
         False,
-        None,
+        "",
     )
 
 
