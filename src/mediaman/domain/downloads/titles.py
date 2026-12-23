@@ -177,7 +177,7 @@ _ALWAYS = (
 )
 _VIEWER_MAY = (
     "told", "looking", "sought", "next_look", "since", "day", "arriving", "at", "copy", "episodes", "making", "left",
-    "coming", "comes",
+    "coming", "comes", "wait",
 )  # fmt: skip
 
 
@@ -235,6 +235,8 @@ class Item(TypedDict):
     #: Titles are going now for the room it waits for.
     making: NotRequired[bool]
     day: NotRequired[str]
+    #: Where it stands, as ``waiting.WaitState`` names it.
+    wait: NotRequired[str]
     #: Of one with something not out yet: when that comes, in words (``card_words.date_words``).
     comes: NotRequired[str]
     arriving: NotRequired[bool]
@@ -553,6 +555,9 @@ def _item(
     better: bool = False,
 ) -> Item:
     """The row of a title whose downloads, searches and awaited episodes are *parts*."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.domain.downloads.waiting import wait_of
+
     state = most_telling(p.state for p in parts)
     can = _can(state, parts)
     # What waits for room to take the place of what plays goes on by itself.
@@ -589,6 +594,7 @@ def _item(
     elif state in _SEARCHED and told != "another" and not all(p.another for p in lead):
         group = "looking" if any(p.searched for p in parts) else "way"
     item = _blank(key, kind, title, group, state)
+    item["wait"] = wait_of(parts)
     item["percent"], item["minutes"] = first.percent, first.minutes
     _numbers(
         item,
@@ -1915,6 +1921,7 @@ def parts(
                     "why",
                     "room",
                     "making",
+                    "wait",
                     "last_look",
                     "next_look",
                 )

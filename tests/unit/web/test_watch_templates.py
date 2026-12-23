@@ -1201,8 +1201,8 @@ def test_an_evicted_card_writes_no_style_the_page_s_policy_would_refuse() -> Non
     [
         ("waiting_for_space", None, "Waiting for space"),
         ("needs_attention", None, "Needs attention"),
-        ("searching", None, "Looking for a copy"),
-        ("downloading", 100, "Nearly there"),
+        ("searching", None, "Still looking"),
+        ("downloading", 100, "Almost ready"),
     ],
 )
 def test_a_card_the_server_draws_words_a_download_as_the_script_s_does(state, pct, said) -> None:

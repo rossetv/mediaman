@@ -25,25 +25,35 @@ class Says(TypedDict):
 _ELEVEN_MONTHS: Final = timedelta(days=334)
 _SEARCHED: Final = frozenset({"searching", "stuck", "given_up"})
 _STANDS_STILL: Final = frozenset({"downloading", "almost_ready", "queued", "waiting_for_space"})
+# The word for where a title stands (``waiting.WaitState``), as the list's rows have it
+# (``say.js``, ``tell``).
+_WAIT: Final[Mapping[str, str]] = {
+    "finding": "Finding it…",
+    "waiting": "Waiting its turn",
+    "getting": "Getting it",
+    "placing": "Almost ready",
+    "looking": "Still looking",
+}
 _WORDS: Final[Mapping[str, tuple[str, str]]] = {
     "downloading": ("Downloading", "i-arrow-down"),
-    "almost_ready": ("Nearly there", "i-check"),
+    "almost_ready": (_WAIT["placing"], "i-check"),
     "waiting_for_space": (label(False), "i-hard-drive"),
-    "queued": ("Getting it", "i-download"),
+    "queued": (_WAIT["waiting"], "i-clock"),
     "paused": ("On hold", "i-clock"),
 }
 
 
 def _search_words(item: titles.Item) -> str:
     told = item.get("told", "")
+    word = _WAIT["finding" if item.get("wait") == "finding" else "looking"]
     if item.get("looking") or told in ("another", "turn"):
-        return "Looking for a copy"
+        return word
     # One whose folder takes no writing is not looked for, whatever the last search said.
     if told in ("news_server", "library_away") or item.get("asks"):
         return "On hold"
     if told in ("no_space", "unsure_no_space"):
         return label(False)
-    return "Not available yet" if item.get("sought") else "Looking for a copy"
+    return word
 
 
 def date_words(kind: str, day: str | date | None, *, at_home: bool, short: bool = False) -> str:
@@ -71,10 +81,10 @@ def date_words(kind: str, day: str | date | None, *, at_home: bool, short: bool 
 def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | None:
     item, state = row.item, row.item["state"]
     if row.is_arrival and row.arrived_at and now_utc() - row.arrived_at <= titles.LISTED_WITHIN:
-        return {"text": "Nearly there", "icon": "i-check", "arriving": True}
+        return {"text": _WAIT["placing"], "icon": "i-check", "arriving": True}
     if state == "needs_attention":
         # Held for a reason of its own, it is tried again, and then another copy is taken.
-        text, icon = _WORDS["queued"]
+        text, icon = _WAIT["getting"], "i-download"
         if item.get("stuck") == "room":
             text, icon = _WORDS["waiting_for_space"]
         elif item.get("stuck") == "disk":
@@ -92,8 +102,6 @@ def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | No
             text, icon = "Not looking yet", "i-clock"
     elif state in _WORDS:
         text, icon = _WORDS[state]
-        if item.get("told") == titles.IN_LINE:
-            text, icon = "Waiting its turn", "i-clock"
         if item.get("making"):
             text = label(True)
         if (outage and state in _STANDS_STILL) or (state == "downloading" and item.get("told")):

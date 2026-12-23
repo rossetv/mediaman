@@ -18,6 +18,15 @@ _PANEL_OPEN = "() => MM.downloads.panel.isOpen()"
 _PANEL_SHUT = "() => !MM.downloads.panel.isOpen()"
 
 
+def _follow(page: Any) -> None:
+    """Press Salt Lamp's way to its own page, which its row holds: opened first if it is shut."""
+    head = page.locator(".dlp .la__row").first
+    head.wait_for()
+    if head.get_attribute("aria-expanded") != "true":
+        head.click()
+    page.click('.dlp a[href="/movie/salt-lamp-501"]')
+
+
 def _open(browser: Any, app: WatchApp, viewport: str) -> Any:
     """A page that came to the home page from All titles, so that leaving it can be told."""
     context = capture.new_context(browser, app.url, viewport=viewport, token=app.token("amy"))
@@ -69,7 +78,7 @@ def test_a_link_in_the_panel_leads_where_it_says_and_back_returns(
             page.goto(f"{watch_state.url}{path}")
             capture.settle(page)
         _show(page)
-        page.click('.dlp a[href="/movie/salt-lamp-501"]')
+        _follow(page)
         page.wait_for_url("**/movie/salt-lamp-501")
         page.wait_for_function(_PANEL_SHUT)
         page.go_back()
@@ -99,7 +108,7 @@ def test_a_link_that_came_with_the_first_answer_opens_at_the_first_press(
         late[0].fulfill(json={**body, "rows": [row(501, "Salt Lamp")]})
         page.unroute("**/api/downloads/strip")
 
-        page.click('.dlp a[href="/movie/salt-lamp-501"]')
+        _follow(page)
 
         page.wait_for_url("**/movie/salt-lamp-501")
     finally:
@@ -113,7 +122,7 @@ def test_forward_returns_to_the_title_a_link_in_the_panel_led_to(
     page = _open(browser, watch_state, viewport)
     try:
         _show(page)
-        page.click('.dlp a[href="/movie/salt-lamp-501"]')
+        _follow(page)
         page.wait_for_url("**/movie/salt-lamp-501")
         page.go_back()
         page.wait_for_url(f"{watch_state.url}/")
@@ -124,20 +133,17 @@ def test_forward_returns_to_the_title_a_link_in_the_panel_led_to(
         capture.close(page)
 
 
-def test_a_press_outside_the_panel_goes_on_to_what_it_hit(
+def test_a_press_outside_the_panel_shuts_it_and_leaves_no_step_behind(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page = _open(browser, watch_state, "1280")
     try:
         _show(page)
-        card = page.locator(".watch-card__link:visible").first
-        href = card.get_attribute("href")
-        # With no time between the two, the press comes before the browser has gone back.
-        card.click()
-        page.wait_for_url(f"{watch_state.url}{href}")
+        # Left of the pane, which stands at the right of a wide screen.
+        page.mouse.click(60, 450)
         page.wait_for_function(_PANEL_SHUT)
-        page.go_back()
-        page.wait_for_url(f"{watch_state.url}/")
+        page.wait_for_function("() => !history.state?.mmDl")
+        assert page.url == f"{watch_state.url}/"
         page.go_back()
         page.wait_for_url(f"{watch_state.url}/settings")
     finally:

@@ -506,6 +506,7 @@ VIEWER_MAY = {
     "sought",
     "next_look",
     "comes",
+    "wait",
 }
 
 

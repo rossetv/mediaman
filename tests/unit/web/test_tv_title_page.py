@@ -179,7 +179,7 @@ def test_the_content_under_the_tiles_follows_the_focus() -> None:
         "Season 2": "8 episodes",
         "Season 3": "6 of 10 here",
         "Season 4": "34% · 12 min left",
-        "Season 6": "Getting it",
+        "Season 6": "Waiting its turn",
         "Season 7": "Waiting for space",
     }
 

@@ -201,6 +201,11 @@ def _of_row(states: set[WaitState]) -> WaitState:
     return min(states, key=_ORDER.index)
 
 
+def wait_of(parts: Sequence[Part]) -> WaitState:
+    """Where all of *parts* stands, in the word the list, the title page and the cards go by."""
+    return _of_row({_state(p, "") for p in parts})
+
+
 def _percent(row: Row, parts: Sequence[Part], outage: str) -> int:
     """How far all of *parts* is, as every page gives it."""
     # A held one counts for what of it is here, as one that waits its turn does.

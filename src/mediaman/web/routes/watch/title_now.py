@@ -11,6 +11,7 @@ import contextlib
 import sqlite3
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -55,6 +56,9 @@ from mediaman.web.routes.watch.title_seasons import beside, season_standings
 
 router = APIRouter()
 
+#: How long a film's day is still said after it came out.
+_LATELY = timedelta(days=60)
+
 # A page reads it every 5 s while something of the title moves: 12 a minute a tab.
 _NOW_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 _FIND_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, key="actor")
@@ -63,7 +67,7 @@ _LOST = "Its file can’t be found, so it can’t be played just now."
 
 # What is told of a season on its way.
 _PART = (
-    "state", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck", "making",
+    "state", "wait", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck", "making",
     "replacing",
 )  # fmt: skip
 # A season's status where something brings it and none of it is there.
@@ -152,7 +156,7 @@ def _title(conn: sqlite3.Connection, username: str, ref: str) -> _Title | str | 
 NOTHING: dict[str, Any] = {
     "ok": True, "library_ref": None, "tracked": False, "follows": False, "setup": "",
     "outage": None, "mail": None, "mailed": False, "item": None, "copy": None, "evicted": None,
-    "airs": None, "comes": None, "comes_short": None, "at_home": False, "seasons": [], "plex": None,
+    "airs": None, "comes": None, "comes_short": None, "at_home": False, "out_since": None, "seasons": [], "plex": None,
 }  # fmt: skip
 
 
@@ -199,10 +203,10 @@ def build(
         item = None  # ``plex`` says it
     outage = titles.told_outage(found.outage, admin=admin)
     evicted = airs = None
-    at_home = False
+    at_home, out_since = False, None
     if title.kind == "movie" and library_ref is None:
         evicted = _evicted_film(conn, username, title.tmdb_id, admin=admin)
-        airs, at_home = _airs(conn, title.tracked, held)
+        airs, at_home, out_since = _airs(conn, title.tracked, held)
     plex = _plex(conn, title, library_ref, arriving=item is not None, admin=admin)
     if (
         plex
@@ -236,6 +240,7 @@ def build(
         "comes": date_words("movie", airs, at_home=at_home) if airs else None,
         "comes_short": date_words("movie", airs, at_home=at_home, short=True) if airs else None,
         "at_home": at_home,
+        "out_since": out_since,
         "seasons": seasons,
         "plex": plex,
     }
@@ -451,10 +456,9 @@ def _sayer(conn: sqlite3.Connection, *, admin: bool) -> Callable[[lib.Evicted], 
 
 def _airs(
     conn: sqlite3.Connection, tracked: Title | None, held: Mapping[str, Any]
-) -> tuple[str | None, bool]:
-    """The day a film that is not out yet comes out, and whether that is the day it can be had
-    at home rather than its cinema date; (None, False) for one that is out, or when nothing
-    says."""
+) -> tuple[str | None, bool, str | None]:
+    """The day a film that is not out yet comes out, whether that is the day it can be had at
+    home rather than its cinema date, and the day of one that came out lately."""
     if tracked and tracked.release_date:
         from mediaman.domain.engine.metadata.refresh import home_dated_films
 
@@ -463,7 +467,10 @@ def _airs(
     else:
         said = held.get("home_date") or held.get("release_date")
         at_home = bool(held.get("home_date"))
-    return (said, at_home) if is_still_to_air(said) else (None, False)
+    if is_still_to_air(said):
+        return said, at_home, None
+    lately = said and said >= (now_utc().date() - _LATELY).isoformat()
+    return None, False, said if lately else None
 
 
 def _seasons(

@@ -81,13 +81,13 @@ ITEM = {
 VIEWER = {
     "now": {
         "ok", "library_ref", "tracked", "follows", "setup", "outage", "mail", "mailed", "item",
-        "copy", "evicted", "airs", "comes", "comes_short", "at_home", "seasons", "plex",
+        "copy", "evicted", "airs", "comes", "comes_short", "at_home", "out_since", "seasons", "plex",
     },
     # "making" only picks between "Making room" and "Waiting for space", as a viewer's cards say.
     "item": ITEM
     | {
         "since", "day", "arriving", "at", "copy", "episodes", "stuck", "making", "left", "coming",
-        "sought", "next_look",
+        "sought", "next_look", "wait",
     },
     "season": {
         "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
@@ -95,7 +95,7 @@ VIEWER = {
     },
     "part": {
         "state", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck",
-        "making", "replacing", "sought", "next_look",
+        "making", "replacing", "sought", "next_look", "wait",
     },
 }  # fmt: skip
 
@@ -287,6 +287,16 @@ def test_the_day_is_the_one_it_can_be_had_at_home_where_that_is_known(
 
 def test_a_film_already_out_has_no_day_to_wait_for(client, fake):
     assert _film(client)["airs"] is None
+
+
+@pytest.mark.parametrize(("ago", "told"), [(3, True), (400, False)])
+def test_a_film_that_came_out_lately_keeps_its_day(client, monkeypatch, ago, told):
+    out = (NOW - timedelta(days=ago)).date().isoformat()
+    monkeypatch.setitem(HELD, ("movie", 501), {"title": "Quarry", "release_date": out})
+
+    now = _film(client)
+
+    assert (now["airs"], now["out_since"]) == (None, out if told else None)
 
 
 def test_a_library_film_nothing_of_which_is_on_its_way_has_no_item(client, fake, conn):

@@ -222,9 +222,9 @@
     label: {
       needs_attention: 'Needs attention',
       waiting_for_space: 'Waiting for space',
-      searching: 'Looking for a copy',
-      stuck: 'Not available yet',
-      queued: 'Getting it'
+      searching: 'Still looking',
+      stuck: 'Still looking',
+      queued: 'Waiting its turn'
     },
     importing: function (state, percent) { return state === 'almost_ready' || (state === 'downloading' && percent >= 100); }
   };

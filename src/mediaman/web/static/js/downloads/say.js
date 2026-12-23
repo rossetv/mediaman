@@ -221,6 +221,8 @@
   /* What a wait for room is called: "Making room" only while titles are going for it. */
   D.space = function (x) { return x.making ? 'Making room' : 'Waiting for space'; };
 
+  function sought(item) { return item.wait === 'finding' ? 'finding' : 'looking'; }
+
   D.say = function (item, outage, setup) {
     var state = item.state;
     var who = askers(item);
@@ -241,7 +243,7 @@
       if (item.stuck === 'room') return said(D.space(item), NO_ROOM, { pct: share(item) });
       if (item.stuck === 'disk') return said('On hold', waitsFor(item) || DISK_AWAY, { pct: share(item) });
       // Held for a reason of its own, it is tried again, and then another copy is taken.
-      return said('Getting it', 'It carries on by itself.', { pct: null });
+      return said(D.word('getting'), 'It carries on by itself.', { pct: null });
     }
     switch (state) {
       case 'downloading': {
@@ -261,7 +263,7 @@
           { pct: known(item.percent) ? item.percent : null, soft: !timed || item.copy === 'better' });
       }
       case 'almost_ready':
-        word = held ? onHold : unfiled ? UNFILED : 'Nearly there';
+        word = held ? onHold : unfiled ? UNFILED : D.word('placing');
         return said(word, copy || line(kind, some(item), item.play ? word.toLowerCase() : '', who),
           { pct: known(item.percent) ? item.percent : 100, live: !held, soft: held });
       case 'waiting_for_space': {
@@ -275,7 +277,7 @@
       // Paused, the whole queue is.
       case 'paused':
       case 'queued':
-        word = held ? onHold : state === 'paused' ? 'On hold' : item.told === 'in_line' ? 'Waiting its turn' : 'Getting it';
+        word = held ? onHold : state === 'paused' ? 'On hold' : D.word('waiting');
         return said(word, line(copy || kind, got, item.play ? word.toLowerCase() : '', who), { pct: share(item) });
       case 'searching':
       case 'stuck':
@@ -284,22 +286,22 @@
         if (waitsFor(item)) return said('On hold', waitsFor(item));
         looking = item.looking || item.told === 'another';
         if (looking) {
-          return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
+          return said(D.word(sought(item)), item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
         if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
         if (item.told === 'no_space' || item.told === 'unsure_no_space') return said(D.space(item), line(copy || kind, who));
         // Of a title that is here nothing is lacking.
         if (copy) return said('No other copy yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
         // Until a search of it has ended with nothing it is looked for, whatever put that off.
-        if (!item.sought) return said('Looking', line(kind, who));
-        return said('Not available yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
+        if (!item.sought) return said(D.word(sought(item)), line(kind, who));
+        return said(D.word('looking'), line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
         var day = dayOf(item.day);
         return said(day ? shortDay(day) : 'Coming', line(kind, who));
       }
       case 'ready':
         // In place but not listed yet cannot be played.
-        if (item.arriving) return said('Nearly there', line(kind, some(item), who), { pct: 100, live: true, soft: false });
+        if (item.arriving) return said(D.word('placing'), line(kind, some(item), who), { pct: 100, live: true, soft: false });
         return said('Ready', line(kind, item.at ? 'arrived ' + arrived(item.at) : '', who), { soft: false });
       default:
         return said('', line(kind, who));
@@ -387,14 +389,18 @@
     return told('On hold', { line: percent > 0 ? percent + '% is here already' : 'Carries on by itself', bar: percent > 0, still: true });
   }
 
+  /* The one word for where a title stands, wherever it is said. */
+  var WORD = { finding: 'Finding it…', waiting: 'Waiting its turn', getting: 'Getting it', placing: 'Almost ready', looking: 'Still looking' };
+  D.word = function (wait) { return WORD[wait]; };
+
   D.tell = function (row, over) {
     var state = row.state;
     if (over && over.stopped && !over.unknown && MOVES[state]) return held(row);
     var percent = Math.round(row.percent);
     switch (state) {
-      case 'finding': return told('Finding it…', { short: 'Finding…' });
-      case 'waiting': return told('Waiting its turn', { short: 'Waiting' });
-      case 'getting': return told('Getting it', { bar: percent > 0, still: true });
+      case 'finding': return told(WORD.finding, { short: 'Finding…' });
+      case 'waiting': return told(WORD.waiting, { short: 'Waiting' });
+      case 'getting': return told(WORD.getting, { bar: percent > 0, still: true });
       case 'hold': return held(row);
       case 'room': return told('Making room', { line: known(row.room_bytes) ? D.gb(row.room_bytes) + ' still to free' : '' });
       case 'downloading': {
@@ -405,12 +411,12 @@
         var time = countdown(left);
         return told(time, { time: true, said: aloud(left), line: left > 100 ? 'Ready around ' + clock(Date.now() + left * 1000) : '', bar: true });
       }
-      case 'placing': return told(over && over.filing ? UNFILED : 'Almost ready', { bar: true, still: !!(over && over.filing) });
+      case 'placing': return told(over && over.filing ? UNFILED : WORD.placing, { bar: true, still: !!(over && over.filing) });
       case 'ready': return told('Ready', { done: true });
       case 'later': return told(row.comes || 'Not out yet');
       default: {
         var next = D.when((over && over.quota) || row.next_look);
-        return told('Still looking', { line: next ? 'Looks again ' + next : '' });
+        return told(WORD.looking, { line: next ? 'Looks again ' + next : '' });
       }
     }
   };
@@ -557,11 +563,10 @@
     var text = s.when || 'Downloading';
     if (isStuck(item)) {
       text = misfiled(item) ? 'Can’t play yet' : item.stuck === 'room' ? D.space(item)
-        : item.stuck === 'disk' ? 'On hold' : 'Getting it';
+        : item.stuck === 'disk' ? 'On hold' : D.word('getting');
     }
     else if (item.state === 'downloading' && !outage && known(ends(item))) text = s.when + ' left';
     else if (item.state === 'coming' && (item.comes || dayOf(item.day))) text = item.comes || 'Out ' + s.when;
-    else if (s.when === 'Looking') text = 'Looking for a copy';
     if (how && how.percent && item.state === 'downloading' && known(item.percent)) text = Math.floor(item.percent) + '% · ' + text;
     // "ready" is the state that draws a Play button, so nothing that cannot be played answers it.
     var state = item.state !== 'ready' ? item.state : item.arriving ? 'almost_ready' : 'unreached';

@@ -48,7 +48,7 @@
   {%- endif -%}
 {%- endmacro %}
 
-{# A title's download state on its poster: "Ready", "Getting it" or "↓ 42%";
+{# A title's download state on its poster: "Ready", "Waiting its turn" or "↓ 42%";
    none means it can be downloaded. browse.js builds the same badge. #}
 {% macro state_badge(item) -%}
   {%- set says = item.download_says -%}
@@ -58,7 +58,7 @@
   {%- elif says and says.text == "On hold" -%}
 <span class="watch-badge watch-badge--state watch-badge--downloading">{{ icon("i-arrow-down") }}{{ pct }}% · On hold</span>
   {%- elif item.download_state == "downloading" and item.download_pct is not none and item.download_pct >= 100 -%}
-<span class="watch-badge watch-badge--state watch-badge--downloading">{{ icon("i-arrow-down") }}Nearly there</span>
+<span class="watch-badge watch-badge--state watch-badge--downloading">{{ icon("i-arrow-down") }}Almost ready</span>
   {%- elif item.download_state == "downloading" -%}
 <span class="watch-badge watch-badge--state watch-badge--downloading">{{ icon("i-arrow-down") }}{% if item.download_pct is not none %}<span class="sr-only">Downloading </span>{{ item.download_pct }}%{% else %}Downloading{% endif %}</span>
   {%- elif item.download_state == "waiting_for_space" -%}
@@ -66,9 +66,9 @@
   {%- elif item.download_state == "needs_attention" -%}
 <span class="watch-badge watch-badge--state watch-badge--queued">{{ icon("i-triangle-exclamation") }}Needs attention</span>
   {%- elif item.download_state == "searching" -%}
-<span class="watch-badge watch-badge--state watch-badge--queued">{{ icon("i-magnifying-glass") }}Looking for a copy</span>
+<span class="watch-badge watch-badge--state watch-badge--queued">{{ icon("i-magnifying-glass") }}Still looking</span>
   {%- elif item.download_state == "queued" -%}
-<span class="watch-badge watch-badge--state watch-badge--queued">{{ icon("i-clock") }}Getting it</span>
+<span class="watch-badge watch-badge--state watch-badge--queued">{{ icon("i-clock") }}Waiting its turn</span>
   {%- elif item.in_library or item.download_state in ("in_library", "partial") -%}
 <span class="watch-badge watch-badge--state watch-badge--in">{{ icon("i-check") }}Ready</span>
   {%- endif -%}

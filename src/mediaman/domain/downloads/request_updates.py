@@ -148,7 +148,7 @@ def _due(conn: sqlite3.Connection, searched: Sequence[Sought], now: float) -> li
         if found["unread_ask"] is not None and not mine:
             # The engine has yet to take the ask, which is tried again and again.
             if now - waited >= STILL_LOOKING_AFTER_SECONDS:
-                due.append(News(row, seasons=seasons))
+                due.append(News(row, seasons=seasons, searched=False))
             continue
         # With only posts that never arrive on offer there is no hour to wait out, once a
         # search made for this ask has found so.

@@ -151,7 +151,8 @@
       // Of several downloads the time is until all are in: when the next one lands is not told.
       coming: data.coming, left: data.minutes_left, minutes: data.coming === undefined ? data.minutes_left : null,
       day: data.day, arriving: data.arriving, setup: data.setup, stuck: data.stuck, told: data.told, sought: data.sought, next_look: data.next_look, asks: data.asks, can: [],
-      looking: (data.state === 'searching' || data.state === 'stuck') && data.looking !== false
+      looking: (data.state === 'searching' || data.state === 'stuck') && data.looking !== false,
+      wait: data.wait
     };
   }
 

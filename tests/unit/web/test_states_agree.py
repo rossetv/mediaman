@@ -464,6 +464,57 @@ def test_what_is_found_and_in_line_waits_its_turn_on_the_page_and_its_cards(
     )
 
 
+def _just_asked(w: World) -> None:
+    w.fake.searched(w.key, 1 if w.key.kind == "tv" else None, outcome="", times=0, looking=True)
+
+
+def _placing(w: World) -> None:
+    w.fake.downloaded(w.grab())
+
+
+@pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
+@pytest.mark.parametrize(
+    ("go", "word"),
+    [
+        (_just_asked, "Finding it…"),
+        (_queued, "Waiting its turn"),
+        (_held, "Getting it"),
+        (_disk_away, "On hold"),
+        (_placing, "Almost ready"),
+        (_failed_search, "Still looking"),
+    ],
+    ids=["finding", "waiting", "getting", "hold", "placing", "looking"],
+)
+def test_every_page_has_the_one_word_for_where_a_title_stands(
+    conn, fake, pages, monkeypatch, key, go, word
+):
+    for module in (card_words, title_now):
+        monkeypatch.setattr(module, "setup_note", lambda *_a, **_k: None)
+    go(World(conn, fake, key))
+    conn.commit()
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+    said: dict[str, str] = {"card": catalog.download_view().says(key.kind, key.tmdb_id)["text"]}
+    calls, places = [], []
+    for name in ("alex", "amy"):
+        d = pages(name).get(f"/api/watch/title/tmdb-{key.kind}-{key.tmdb_id}").json()
+        titles.forget_built()
+        told = titles.glance(conn, "key", name, admin=name == "alex")
+        for row in told["rows"]:
+            calls.append(["tell", row])
+            places.append((f"{name}'s row", "big"))
+        calls.append(["stand", d, d["now"], name == "alex"])
+        places.append((f"{name}'s title page", "text"))
+        for season in d["now"]["seasons"]:
+            calls.append(["season", season, name == "alex", d["now"]])
+            places.append((f"{name}'s season", "text"))
+    ran = run_node(harness, json.dumps(calls))
+    assert ran.returncode == 0, ran.stderr
+    for (place, field), got in zip(places, json.loads(ran.stdout), strict=True):
+        said[place] = got[field]
+
+    assert said == dict.fromkeys(said, word)
+
+
 @pytest.mark.parametrize("press", ["stop", "switch-off", "switch-on"])
 def test_a_press_is_told_by_the_page_and_the_list_at_once(conn, fake, pages, monkeypatch, press):
     # One build is held for everybody, and only a press ends it here.
