@@ -356,6 +356,9 @@ class NzbgetClient:
             paused = _int64(g.get("PausedSizeHi"), g.get("PausedSizeLo"))
             if remaining == paused and remaining != 0:
                 job_status = JobStatus.PAUSED
+                pars = _count(g.get("RemainingParCount"))
+                if pars and pars == _count(g.get("RemainingFileCount")):
+                    remaining = 0  # repair files it had no need of: the rest is all here
             else:
                 remaining -= paused
                 idle = not g.get("ActiveDownloads") and remaining != 0

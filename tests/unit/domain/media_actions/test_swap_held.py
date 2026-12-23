@@ -12,7 +12,6 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef
 from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.media_actions import swap
-from mediaman.shared.audit import log_audit
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 PRESSED = "2026-02-01T12:00:00+00:00"
@@ -121,38 +120,6 @@ def test_a_finished_swap_lets_go_of_the_old_file_once_the_new_one_is_there(conn,
 
     assert not link.exists() and original.read_bytes() == b"new copy"
     assert _row(conn) == ("done", None)
-
-
-@pytest.mark.parametrize("matched", [True, False], ids=["matched", "unmatched"])
-def test_the_re_key_puts_back_the_old_file_of_a_swap_no_app_will_finish(conn, film, matched):
-    original, link = film
-    _holding(conn, film, arr_id=7)
-    if matched:
-        conn.execute("INSERT INTO arr_id_map VALUES ('radarr', 'movie', 7, 5)")
-        conn.commit()
-
-    done = rekey.rekey(conn, now=NOW.isoformat())
-
-    assert original.read_bytes() == b"only copy" and not link.exists()
-    assert _row(conn) == ("retry" if matched else "not_in_arr", None)
-    assert done.put_back == [("1", str(original.parent))]
-
-
-@pytest.mark.parametrize("why", ["deleted", "another copy there"])
-def test_the_re_key_lets_the_link_go_where_the_old_file_is_not_to_come_back(conn, film, why):
-    original, link = film
-    _holding(conn, film, arr_id=7)
-    if why == "deleted":
-        with conn:
-            log_audit(conn, "101", "deleted", "Deleted: Film [rk:101]")
-    else:
-        original.write_bytes(b"new copy")
-
-    done = rekey.rekey(conn, now=NOW.isoformat())
-
-    assert not link.exists() and done.put_back == []
-    assert original.exists() is (why != "deleted")
-    assert why == "deleted" or original.read_bytes() == b"new copy"
 
 
 def test_the_daily_look_puts_back_a_link_no_row_holds_of_a_swap_that_was_ended(

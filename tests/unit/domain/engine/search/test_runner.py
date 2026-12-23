@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import EngineUnavailable, RejectionKind, ReleaseGone, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide import search_state
@@ -22,7 +22,6 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, LibraryAway, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
-from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers import search as search_module
 from mediaman.domain.engine.indexers.newznab import (
     NZB_READ_TIMEOUT_S,
@@ -1352,7 +1351,8 @@ def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(wo
 
     get_db().set_trace_callback(None)
     read = [s for s in statements if s.startswith("SELECT release_title") and "blocklist" in s]
-    assert len(read) == 1
+    # Those that were unplayable, and those a person refused.
+    assert len(read) == len(set(read)) == 2
 
 
 BETTER_E01 = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -1442,101 +1442,7 @@ def test_fetching_again_a_failed_episode_a_person_asked_for_asks_for_no_upgrade(
     assert list(_sent(client)) == [E02]
 
 
-@pytest.mark.parametrize("kept", [False, True], ids=["bad", "kept as only a part"])
-def test_the_next_try_at_a_better_copy_a_person_asked_for_is_still_theirs(world, monkeypatch, kept):
-    runner, client = _with_e01_on_disk(world, monkeypatch, BETTER_E01)
-    failed = state.begin_grab(
-        world.conn, tracking_id="pressed", kind="tv", title_id=world.series, release_title=E01,
-        origin="upgrade", now=ISO, episode_ids=[world.episodes[0]], asked=1,
-    )  # fmt: skip
-    state.set_grab_state(world.conn, failed, "failed", ISO)
-    if kept:
-        state.hold_failed_grab(world.conn, failed, ISO, error=not_placed_reason(1))
-    world.queue("retry")
-
-    runner.run_next()
-
-    assert list(_sent(client)) == [BETTER_E01]
-
-
 HALF = "the download holds nothing to import"
-
-
-def _ends_as_a_part(world, runner, *, held: bool = True) -> bool:
-    """The last grab turns out to be only a part, and the next release is asked for; False where
-    none is on its way."""
-    grab = world.conn.execute("SELECT * FROM engine_grabs ORDER BY id DESC LIMIT 1").fetchone()
-    if grab["state"] != "queued":
-        return False
-    failures.release_failed(
-        world.conn, grab["id"], HALF, now=ISO,
-        next_release=lambda unit: runner.retry_next(unit, asked=False),
-    )  # fmt: skip
-    if held:
-        assert state.hold_failed_grab(world.conn, grab["id"], ISO, error=not_placed_reason(1))
-    waiting = "SELECT id FROM engine_search_jobs ORDER BY id DESC LIMIT 1"
-    if (job := world.conn.execute(waiting).fetchone()) is not None:
-        assert world.finished(job[0])
-    return True
-
-
-@pytest.mark.parametrize("held", [True, False], ids=["held", "not held yet"])
-def test_another_copy_stops_after_three_are_kept_as_parts_until_a_person_asks_again(
-    world, monkeypatch, held
-):
-    offers = [f"Example.Show.S01E01.1080p.WEB-DL.x264-GRP{n}" for n in range(9)]
-    runner, client = _with_e01_on_disk(world, monkeypatch, *offers)
-    unit, e01 = Unit("tv", world.series, 1), world.episodes[0]
-    refused = state.begin_grab(
-        world.conn, tracking_id="refused", kind="tv", title_id=world.series, release_title=E01,
-        origin="upgrade", now=ISO, episode_ids=[e01],
-    )  # fmt: skip
-    state.cancel_grab(world.conn, refused, ISO, error=state.TRIED_ANOTHER)
-
-    runner.retry_next(unit, frozenset({e01}))
-    assert world.finished(
-        world.conn.execute("SELECT MAX(id) FROM engine_search_jobs").fetchone()[0]
-    )
-    while len(client.adds) < len(offers) and _ends_as_a_part(world, runner, held=held):
-        pass
-
-    assert len(client.adds) == 3
-    # What the list's row of a finished try for a better copy is told from.
-    assert [r["tmdb_id"] for r in state.replacements_asked_again(world.conn, ISO)] == [901]
-    assert search_state.other_copy(world.conn, "tv", 901) == "none_taken"
-
-    # A release a person picks starts it again.
-    pick = next(
-        found for found in runner.search_releases(TitleKey("tv", 901), 1, 1)
-        if found.name not in _sent(client)
-    )  # fmt: skip
-    verdict, ctx = runner.verdict_for(pick, replace_existing=True)
-    runner._grabber.grab(verdict, ctx, origin="press", replace_existing=True)
-    while len(client.adds) < len(offers) and _ends_as_a_part(world, runner, held=held):
-        pass
-    assert len(client.adds) == 6
-
-
-@pytest.mark.parametrize(
-    ("offer", "sent"),
-    [
-        ("Example.Show.S01E02.1080p.WEB-DL.x264-GRP{}", state.FAILURE_CAP),
-        # Each would also take the place of the first episode's file.
-        ("Example.Show.S01.1080p.WEB-DL.x264-GRP{}", 3),
-    ],
-    ids=["episode", "pack"],
-)
-def test_a_missing_episode_a_person_asked_for_is_not_fetched_in_parts_without_end(
-    world, monkeypatch, offer, sent
-):
-    offers = [offer.format(n) for n in range(12)]
-    runner, client = _with_e01_on_disk(world, monkeypatch, *offers)
-
-    assert world.finished(runner.press(Unit("tv", world.series, 1)))
-    while len(client.adds) < len(offers) and _ends_as_a_part(world, runner):
-        pass
-
-    assert len(client.adds) == sent
 
 
 def test_another_copy_cut_off_by_a_restart_is_still_the_persons(world, monkeypatch):

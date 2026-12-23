@@ -99,8 +99,6 @@ class DownloadsResponse(TypedDict):
     #: The engine's health as this was built; absent where the engine could not be read. For
     #: what is told to admins alone, and never sent as it is.
     health: NotRequired[Health]
-    #: The failed downloads kept for a video nobody could place; on an admin's page alone.
-    kept: NotRequired[list[dict[str, object]]]
 
 
 def _reset_previous_queue() -> None:

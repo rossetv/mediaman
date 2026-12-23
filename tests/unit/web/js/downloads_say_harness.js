@@ -82,6 +82,10 @@ const scenarios = {
       stuck: ['Season 1, episode 2: The copy is locked.', ''].map((why) => D.why({ ...show, group: 'needs', stuck: 'other', part: 'Episode 2', why })),
       replaced: says({ ...show, seasons: [{ n: 1, replacing: 2 }], season: 1, state: 'stuck', group: 'looking', copy: 'another', told: 'none_taken', looking: false }),
       paused: D.why({ ...asks, title: 'Example', paused: 'Episode 2' }),
+      beside: D.say({ ...asks, copy: 'another', state: 'downloading' }).sub,
+      fetched: [{ ...asks, paused: 'Episode 2' }, { ...show, group: 'needs', stuck: 'paused' }]
+        .map((item) => ({ ...item, copy: 'another', state: 'paused', percent: 99, coming: 0, fetched: true, can: ['resume', 'stop'] }))
+        .map((item) => ({ sub: D.say(item).sub, why: D.why(item) })),
       apart: D.episodes({ ...show, season: 1, episodes: [1, 2].map((n) => ({ n, name: '', state: 'moving', play: null })) }).note,
       last: says({ ...show, season: 1, episode: 5, left: 4, coming: 1, seasons: undefined }),
     };

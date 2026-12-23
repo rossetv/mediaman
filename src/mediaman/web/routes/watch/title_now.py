@@ -476,7 +476,7 @@ def _seasons(
             state = None
     engine = {s.number: s for s in state.seasons} if state else {}
     out = {n: s.aired for n, s in engine.items()}
-    parts = titles.parts(found, title.key, out, admin=admin)
+    parts = titles.parts(found, title.key, out)
     libraries = lib.scanned_library_ids(conn)
     evicted: dict[int, lib.Evicted] = {}
     if title.tmdb_id or tvdb_id:
@@ -552,10 +552,8 @@ def _part(part: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
     said["looking"] = bool(said["looking"])
     if admin:
         said.update({k: part[k] for k in _ADMIN_PART if part[k]})
-        if part["kept"]:
-            said.update(title=part["title"], kept=part["kept"])
     elif said["stuck"]:
-        said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk", "doubt") else "admin"
+        said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk") else "admin"
     if "asks" in part:
         said["asks"] = part["asks"] if admin else {**part["asks"], "page": ""}
     return said
