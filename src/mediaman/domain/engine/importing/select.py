@@ -75,7 +75,6 @@ from mediaman.domain.engine.importing.sample import (
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.library.dated import airs_daily, posted_by_date
 from mediaman.domain.engine.library.namesakes import (
-    DUBBED,
     NOT_THERE,
     NOT_THERE_SQL,
     load_show,
@@ -344,9 +343,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     episodes = conn.execute(
         "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
         " e.scene_episode, e.scene_absolute, e.title, e.runtime_minutes,"
-        # One replaced for its language is a good file until then.
-        f" e.file_id IS NOT NULL AND e.file_id NOT IN ({NOT_THERE_SQL}"
-        f" AND COALESCE(other_show_why, '') != '{DUBBED}') AS filled"
+        f" e.file_id IS NOT NULL AND e.file_id NOT IN ({NOT_THERE_SQL}) AS filled"
         " FROM engine_grab_items i"
         " JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?"
         " ORDER BY e.season_number, e.episode_number",

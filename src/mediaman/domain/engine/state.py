@@ -719,6 +719,31 @@ def fail_release(
         ]
 
 
+def forget_failure(conn: sqlite3.Connection, grab: sqlite3.Row) -> None:
+    """Take the release of the failed *grab* off the blocklist and no longer count its failure, where
+    one was counted and nothing has set the count back since. Lands with the caller's change, so
+    only inside its transaction."""
+    if not conn.in_transaction:
+        raise OpenTransactionError(
+            "forget a failure inside the transaction of what follows from it"
+        )
+    # A failure and its blocklist entries are written with one time.
+    conn.execute(
+        "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ?"
+        " AND created_at = ? AND reason = ?",
+        (grab["kind"], grab["title_id"], grab["state_since"], grab["last_error"]),
+    )
+    if grab["our_fault"] or grab["origin"] == "upgrade":
+        return
+    conn.executemany(
+        "UPDATE engine_wanted_attempts SET failures = MAX(failures - 1, 0),"
+        " gave_up_at = CASE WHEN failures > ? THEN gave_up_at END"
+        " WHERE kind = ? AND title_id = ? AND season_number = ?"
+        " AND COALESCE(reset_at, '') <= ?",
+        [(FAILURE_CAP, *unit, grab["state_since"]) for unit in grab_units(conn, grab["id"])],
+    )
+
+
 def _measure_its_files(conn: sqlite3.Connection, grab_id: int) -> None:
     """See what a grab about to be over has on the disks, before the database is held for
     writing."""
