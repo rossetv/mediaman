@@ -195,7 +195,15 @@ _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
 #: Refusals for what was downloaded before, which no file there bears on.
-_SHUNNED = frozenset({Reason.BLOCKLISTED, Reason.REPOST, Reason.GROUP_DOUBT, Reason.SEASON_DOUBT})
+_SHUNNED = frozenset(
+    {
+        Reason.BLOCKLISTED,
+        Reason.REPOST,
+        Reason.LIKE_A_WRONG_ONE,
+        Reason.GROUP_DOUBT,
+        Reason.SEASON_DOUBT,
+    }
+)
 #: How a search ends that looked and found nothing it would take.
 _NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS, search_state.ALL_LEFT_OUT)
 #: Why one a person chose is not taken now and may be later.
@@ -2184,7 +2192,13 @@ class SearchRunner:
             theirs = replace(ctx, chosen=ctx.chosen | {_key(candidate)})
             reason = Reason.BLOCKLISTED
             if not failures.is_blocked(conn, theirs, candidate, bad):
-                reason = Reason.REPOST  # a guess, which a person's choice overrules
+                # Both are guesses, which a person's choice overrules.
+                posted_again = bad._replace(others={}, shut={}, packs={})
+                if failures.is_blocked(conn, ctx, candidate, posted_again):
+                    reason = Reason.REPOST
+                else:
+                    reason = Reason.LIKE_A_WRONG_ONE
+                    why = "a wrong copy came under its name, or it was posted before wrong ones did"
             said = tuple(
                 replace(r, text=why, reason=reason) if r.reason is Reason.BLOCKLISTED else r
                 for r in verdict.rejections

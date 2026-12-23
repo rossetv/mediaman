@@ -31,6 +31,7 @@ _WHY = {
     Reason.SEASON_DOUBT: "refused",
     Reason.BLOCKLISTED: "refused",
     Reason.REPOST: "refused",
+    Reason.LIKE_A_WRONG_ONE: "refused",
     Reason.DEAD_GROUP: "refused",
     Reason.NO_SPACE: "room",
     Reason.NO_SPARE_ROOM: "room",

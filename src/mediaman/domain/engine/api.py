@@ -597,6 +597,8 @@ class Reason(StrEnum):
     BLOCKLISTED = "failed_before"
     #: Only under another name, or for when it was posted, is it taken for one that failed.
     REPOST = "repost"
+    #: Named as a download that was another title's, or posted before too many such came.
+    LIKE_A_WRONG_ONE = "like_a_wrong_one"
     #: Too many downloads of its release group never arrived.
     DEAD_GROUP = "dead_group"
     NO_SPACE = "no_space"
@@ -631,6 +633,7 @@ HOME_RULES = frozenset(
         Reason.SEASON_DOUBT,
         Reason.DEAD_GROUP,
         Reason.REPOST,
+        Reason.LIKE_A_WRONG_ONE,
         Reason.BEFORE_HOME,
         Reason.BEFORE_AIRED,
     }
@@ -681,6 +684,7 @@ _SHORT = {
     Reason.BLOCKLISTED: "Failed before",
     Reason.DEAD_GROUP: "Failing group",
     Reason.REPOST: "Posted again",
+    Reason.LIKE_A_WRONG_ONE: "Suspect copy",
     Reason.NO_SPACE: "No room",
     Reason.NO_SPARE_ROOM: "No spare room",
     Reason.NO_ROOM: "No room",

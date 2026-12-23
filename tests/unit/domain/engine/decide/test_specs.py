@@ -869,7 +869,8 @@ def test_no_reason_is_without_a_case() -> None:
         Reason.GROUP_DOUBT,
         Reason.SEASON_DOUBT,
         Reason.CHOICE_WAITS,
-        Reason.REPOST,  # the runner's, from what the blocklist says
+        Reason.REPOST,  # the runner's, from what the blocklist says, as is the next
+        Reason.LIKE_A_WRONG_ONE,
         Reason.NO_SPARE_ROOM,
         Reason.NO_ROOM,
     }
