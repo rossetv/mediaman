@@ -9,12 +9,13 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.downloads import titles
+from mediaman.domain.downloads import card_words, titles
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
     ANOTHERS,
+    CLIENT_PAUSED,
     NO_ROOM,
     EpisodeRef,
     Event,
@@ -131,7 +132,7 @@ STATES = {
         ["stop"],
     ),
     "almost_ready": (_moved(lambda f, r: f.downloaded(r)), "way", []),
-    "paused": (_moved(lambda f, r: f.pause(r)), "needs", ["stop"]),
+    "paused": (_moved(lambda f, r: f.pause(r)), "way", ["stop"]),
     "needs_attention": (
         _moved(lambda f, r: f.hold(r, "The download is password protected")),
         "needs",
@@ -211,8 +212,8 @@ def test_downloads_lists_only_what_arrives_now(conn, people, fake):
         current._published[0] = engine
         set_up(engine)
         states = [row["state"] for row in _arriving(conn)]
-        # One held for a reason of its own is tried again: it is on its way like any other.
-        told = "queued" if name == "needs_attention" else name
+        # One held for a reason of its own, or paused, goes on: it is on its way like any other.
+        told = "queued" if name in ("needs_attention", "paused") else name
         assert states == ([told] if told in ("queued", "downloading", "almost_ready") else [])
 
 
@@ -342,7 +343,6 @@ PARTS = [
     "downloading",
     "almost_ready",
     "needs_attention",
-    "paused",
     "queued",
     "searching",
     "stuck",
@@ -557,7 +557,19 @@ VIEWER_KEYS = {
     "season", "episode", "ready", "of", "play", "mine", "can",
 }  # fmt: skip
 #: What a viewer's row may say besides.
-VIEWER_MAY = {"stuck", "told", "looking", "since", "day", "arriving", "at", "copy", "episodes"}
+VIEWER_MAY = {
+    "stuck",
+    "told",
+    "looking",
+    "since",
+    "day",
+    "arriving",
+    "at",
+    "copy",
+    "episodes",
+    "sought",
+    "next_look",
+}
 
 
 @pytest.mark.parametrize("state", STATES)
@@ -1063,7 +1075,7 @@ def test_a_better_copy_nobody_asked_for_is_known_by_its_download_after_it_landed
     assert titles._unasked(conn, NOW + timedelta(days=1)) == set()
 
 
-@pytest.mark.parametrize("state", ["paused", "needs_attention", "searching"])
+@pytest.mark.parametrize("state", ["needs_attention", "searching"])
 def test_no_time_is_given_for_all_of_a_show_while_a_part_of_it_stands_still(state):
     moving = _queued("downloading", 1, 1, size_bytes=600, remaining_bytes=600, bytes_per_second=1)
     waits = _queued("queued", 1, 2, size_bytes=600, remaining_bytes=600)
@@ -1148,3 +1160,120 @@ def test_a_show_of_many_episodes_costs_no_more_statements_than_one_of_few(conn, 
     few = statements(2)
     fake._grabs.clear()
     assert statements(400) == few
+
+
+# --- searches that wait -----------------------------------------------------------------------
+
+_MIDNIGHT = NOW + timedelta(hours=7)
+
+
+def _indexer(code: str, level: str = "stop", until: datetime | None = _MIDNIGHT) -> Problem:
+    return Problem(code, level, "find", "indexer", "No search", name="Indexer A", until=until)
+
+
+def _stops(conn, *, admin: bool) -> list[str]:
+    titles.forget_built()
+    return titles.glance(conn, KEY, "alex" if admin else "mia", admin=admin)["chip"]["stops"]
+
+
+@pytest.mark.parametrize(
+    ("found", "admins", "viewers"),
+    [
+        (
+            [_indexer("indexer_used_up"), _indexer("indexer_limited", until=_MIDNIGHT - timedelta(hours=5))],
+            ["used_up " + (_MIDNIGHT - timedelta(hours=5)).isoformat()],
+            ["used_up " + (_MIDNIGHT - timedelta(hours=5)).isoformat()],
+        ),
+        ([_indexer("indexer_limited", until=None)], ["used_up"], ["used_up"]),
+        # The broken one stays out, and what goes on by itself is what is told.
+        (
+            [_indexer("indexer_key", until=None), _indexer("indexer_used_up")],
+            ["used_up " + _MIDNIGHT.isoformat()],
+            ["used_up " + _MIDNIGHT.isoformat()],
+        ),
+        ([_indexer("indexer_key", until=None)], ["indexer_key"], ["find"]),
+        # Another still answers.
+        ([_indexer("indexer_used_up", "wait")], [], []),
+        ([], [], []),
+    ],
+    ids=["both spent", "no time known", "one broken", "all broken", "one of two", "after midnight"],
+)  # fmt: skip
+def test_searches_that_are_used_up_are_told_with_when_they_go_on(
+    conn, people, fake, monkeypatch, found, admins, viewers
+):
+    monkeypatch.setattr(fake, "health", lambda: Health((), tuple(found)))
+
+    assert _stops(conn, admin=True) == admins
+    assert _stops(conn, admin=False) == viewers
+
+
+@pytest.mark.parametrize(
+    ("times", "outcome", "before", "sought"),
+    [
+        (0, "", False, False),
+        (0, "daily_limit", False, False),
+        (3, "unavailable", False, False),
+        (12, "unavailable", False, False),
+        (1, "none_found", False, True),
+        (1, "none_taken", False, True),
+        (2, "daily_limit", True, True),
+    ],
+)
+def test_a_title_is_told_as_searched_only_once_a_search_of_it_found_nothing(
+    conn, people, fake, monkeypatch, times, outcome, before, sought
+):
+    monkeypatch.setattr(card_words, "setup_note", lambda *_: "")
+    fake.add_title(FILM)
+    fake.searched(FILM, times=times, outcome=outcome, sought=before)
+    _ask(conn, "mia", FILM)
+
+    for item in (_one(conn), _one(conn, "mia", admin=False)):
+        assert item["sought"] is sought
+    said = card_words.of_titles(conn)["movie-601"]["text"]
+    assert said == ("Not available yet" if sought else "Looking for a copy")
+
+
+def test_the_next_look_is_told_to_everybody_and_never_before_searches_go_on(
+    conn, people, fake, monkeypatch
+):
+    fake.add_title(FILM)
+    soon = NOW + timedelta(hours=1)
+    fake.searched(FILM, times=1, due=soon)
+    _ask(conn, "mia", FILM)
+
+    assert _one(conn, "mia", admin=False)["next_look"] == soon.isoformat()
+
+    monkeypatch.setattr(fake, "health", lambda: Health((), (_indexer("indexer_used_up"),)))
+    titles.forget_built()
+    assert _one(conn, "mia", admin=False)["next_look"] == _MIDNIGHT.isoformat()
+
+
+def test_one_paused_download_is_on_its_way_like_any_other(conn, people, fake):
+    ref = _download(fake)
+    fake.progress(ref, 1000)
+    fake.pause(ref)
+
+    item = _one(conn)
+    (row,) = _arriving(conn)
+
+    assert (item["state"], item["group"], item.get("stuck")) == ("queued", "way", None)
+    assert (row["state"], row["minutes"], row["percent"], row["cancel"]) == (
+        "queued",
+        None,
+        0,
+        "stop",
+    )
+    assert card_words.of_titles(conn)["movie-601"]["text"] == "Getting it"
+
+
+def test_a_queue_a_full_disk_paused_is_told_apart_from_one_a_person_paused(
+    conn, people, fake, monkeypatch
+):
+    _download(fake)
+    full = Problem("nzbget_paused", "stop", "get", "nzbget", CLIENT_PAUSED, what="space")
+    monkeypatch.setattr(fake, "health", lambda: Health((full.text,), (full,)))
+
+    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+
+    assert (chip["outage"], chip["stops"]) == ("paused", ["nzbget_full"])
+    assert card_words.of_titles(conn)["movie-601"]["text"] == "On hold"

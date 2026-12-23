@@ -85,7 +85,7 @@ const scenarios = {
     const why = 'Single episode file contains all episodes in seasons';
     // An item of the strip, and the row Downloads has of its title.
     const of = (title, over, listed) => item(title, { ...over, listed: listed && { kind: 'film', group: 'way', can: [], ...listed } });
-    const sought = { group: 'looking', state: 'searching', looking: false };
+    const sought = { group: 'looking', state: 'searching', looking: false, sought: true };
     const all = [
       of('Down', {}, { state: 'downloading', percent: 71, minutes: 6 }),
       of('Unknown', {}, { state: 'downloading', percent: 40, minutes: null }),
@@ -97,7 +97,7 @@ const scenarios = {
       of('Room', { state: 'searching' }, { state: 'waiting_for_space' }),
       of('Looking', { state: 'searching' }, { state: 'searching', looking: true }),
       of('Wanted', { state: 'stuck', looking: false, line: 'last tried 15h ago' }, { ...sought, told: 'none_found' }),
-      of('Turn', { state: 'searching', looking: false }, { ...sought, group: 'way', told: 'turn' }),
+      of('Turn', { state: 'searching', looking: false }, { ...sought, group: 'way', told: 'turn', sought: false }),
       of('Failed', { state: 'searching', looking: false }, { ...sought, told: 'failed' }),
       of('GivenUp', { state: 'stuck', looking: false }, { ...sought, state: 'given_up' }),
       ready('Ready'),

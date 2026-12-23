@@ -105,6 +105,7 @@ class _Search:
     looking: bool = False
     outcome: str = ""
     due: datetime | None = None
+    sought: bool = False
 
 
 @dataclass
@@ -439,6 +440,7 @@ class FakeEngine:
                         looking=search.looking if search else False,
                         outcome=search.outcome if search else "",
                         next_search_at=search.due if search else None,
+                        sought=search.sought if search else False,
                         gave_up=self._failures.get((key, unit), 0) >= FAILURE_CAP,
                         attention=NO_ROOM if search and search.outcome == "no_space" else "",
                     )
@@ -454,10 +456,12 @@ class FakeEngine:
         times: int = 1,
         looking: bool = False,
         due: datetime | None = None,
+        sought: bool = False,
     ) -> None:
-        """A film, or a season, has been searched for *times* times."""
+        """A film, or a season, has been searched for *times* times; *sought* when one of them before
+        the last had ended with nothing."""
         self._tracked(key).searches[season] = _Search(
-            self._now, times, self._now if times else None, looking, outcome, due
+            self._now, times, self._now if times else None, looking, outcome, due, sought
         )
 
     def _items(self, grabs: Mapping[str, _Grab]) -> list[QueueItem]:
