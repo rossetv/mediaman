@@ -91,10 +91,15 @@ class Leveller:
         self._turns: list[_Turn] = []
 
     def level(
-        self, segment: bytes, warm_up: Sequence[bytes] = (), hold: Hold | None = None
+        self,
+        segment: bytes,
+        warm_up: Sequence[bytes] = (),
+        hold: Hold | None = None,
+        heard: Callable[[tuple[bytes, ...]], None] | None = None,
     ) -> Levelled:
         """Level *segment*, after the frames *warm_up*; *hold* is given each ffmpeg started,
         and before them the wait for a turn, if there is one: killing it ends the wait.
+        *heard* is given the result's ``tail`` before that wait, for a segment after this one.
 
         A segment whose turn does not come in time is given back as it is.
         Raises :class:`LevelError` for anything short of a segment that plays as the input did.
@@ -106,6 +111,8 @@ class Leveller:
         adts = source.audio
         warm = _matching(warm_up[-WARM_UP_FRAMES:], adts)
         count = len(adts.frames)
+        if heard is not None:
+            heard(adts.frames[-WARM_UP_FRAMES:])
         with self._turn(hold) as came:
             if not came:
                 logger.info("plex_level: too many segments at once; one plays unlevelled")

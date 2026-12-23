@@ -207,6 +207,16 @@ def test_ffmpegs_output_is_held_once(tmp_path):
     assert peak < len(big) * 1.6
 
 
+def test_the_input_frames_are_heard_before_the_wait_for_a_turn(busy, monkeypatch):
+    monkeypatch.setattr(plex_level, "TURN_WAIT_SECONDS", 0.01)
+    leveller, _, _, _ = busy
+    heard = []
+
+    leveller.level(SOURCE, heard=heard.append)
+
+    assert heard == [tuple(SOURCE_FRAMES)]
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)

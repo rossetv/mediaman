@@ -1311,8 +1311,15 @@ class StreamManager:
                 return body
             warm_up = stream.tails.get(number - 1, ())
             stream.levelling[number] = stream.levelling.get(number, 0) + 1
+
+        def heard(tail: tuple[bytes, ...]) -> None:
+            # Kept before the wait for a turn: the next segment may not wait that long for this.
+            with self._levelled:
+                if stream.loud == "on":
+                    self._keep_tail(stream, read, number, tail)
+
         try:
-            levelled = self._leveller.level(body, warm_up, read.hold_process)
+            levelled = self._leveller.level(body, warm_up, read.hold_process, heard)
         # Whatever the leveller raises, the segment plays unlevelled rather than breaking the stream.
         except Exception as exc:
             if read.unwanted:

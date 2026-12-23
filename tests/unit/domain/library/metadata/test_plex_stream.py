@@ -2790,8 +2790,10 @@ class FakeLeveller:
         self.fails = False
         self.waits_out = False
 
-    def level(self, segment, warm_up=(), hold=None):
+    def level(self, segment, warm_up=(), hold=None, heard=None):
         self.calls.append((segment, tuple(warm_up)))
+        if heard:
+            heard(_tail(segment))
         if self.on_level:
             self.on_level(segment, hold)
         if self.fails:
@@ -3107,7 +3109,9 @@ def test_a_segment_waits_for_the_one_before_it_to_be_levelled_and_warms_up_from_
     assert leveller.calls[1] == (b"segment 00001.ts", (b"tail of segment 00000.ts",))
 
 
-def test_a_segment_waits_only_so_long_for_the_one_before_it(levelling, leveller, monkeypatch):
+def test_a_segment_done_waiting_for_the_one_before_it_still_warms_up_from_it(
+    levelling, leveller, monkeypatch
+):
     monkeypatch.setattr(plex_stream, "WARM_UP_WAIT_SECONDS", 0.05)
     stream_id = _start(levelling, level=True)
     release, first = _level_in_turn(levelling, leveller, stream_id)
@@ -3117,7 +3121,7 @@ def test_a_segment_waits_only_so_long_for_the_one_before_it(levelling, leveller,
     first.join(5)
 
     assert body == b"levelled segment 00001.ts"
-    assert leveller.calls[1] == (b"segment 00001.ts", ())
+    assert leveller.calls[1] == (b"segment 00001.ts", (b"tail of segment 00000.ts",))
 
 
 def test_two_reads_levelling_one_segment_keep_the_next_segment_waiting_until_both_finish(
@@ -3128,13 +3132,13 @@ def test_two_reads_levelling_one_segment_keep_the_next_segment_waiting_until_bot
     counter, counter_lock = [0], threading.Lock()
 
     class GatedLeveller(FakeLeveller):
-        def level(self, segment, warm_up=(), hold=None):
+        def level(self, segment, warm_up=(), hold=None, heard=None):
             with counter_lock:
                 at = counter[0]
                 counter[0] += 1
             entered[at].set()
             assert release[at].wait(5)
-            return super().level(segment, warm_up, hold)
+            return super().level(segment, warm_up, hold, heard)
 
     leveller = GatedLeveller()
     manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=plex, clock=clock, leveller=leveller)
