@@ -71,7 +71,7 @@
     {% if not library_total and not libraries_picked %}<a class="btn btn--lg watch-btn--play" href="/settings/libraries">Choose libraries</a>{% endif %}
     {% if not library_total and not tmdb_configured %}<a class="btn btn--lg {{ 'watch-btn--play' if libraries_picked else 'btn--secondary' }}" href="/settings/integrations/tmdb">Connect TMDB</a>{% endif %}
     {% if downloads_unset and not library_total %}<a class="btn btn--lg {{ 'watch-btn--play' if libraries_picked and tmdb_configured else 'btn--secondary' }}" href="/settings/downloading">Set up downloading</a>{% endif %}
-    {% if library_total or (libraries_picked and tmdb_configured) %}<a class="btn btn--lg {{ 'btn--secondary' if downloads_unset and not library_total else 'watch-btn--play' }}" href="/settings#setg-general">Open Settings</a>{% endif %}
+    {% if library_total or (libraries_picked and (tmdb_configured or downloads_off)) %}<a class="btn btn--lg {{ 'btn--secondary' if not library_total and (downloads_unset or not tmdb_configured) else 'watch-btn--play' }}" href="/settings#setg-general">Open Settings</a>{% endif %}
   </div>
   {% else %}
   <p class="watch-empty__text">The library is empty for now. Check back soon, or ask whoever runs mediaman.</p>

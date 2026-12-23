@@ -821,6 +821,8 @@ def test_an_empty_home_promises_no_download_while_downloads_are_switched_off(tmd
 
     assert empty
     assert "download" not in empty.group(1)
+    # Its words name Settings, so a button opens it.
+    assert 'href="/settings#setg-general"' in empty.group(1)
 
 
 def test_a_viewer_s_empty_home_sends_them_to_whoever_runs_it() -> None:
