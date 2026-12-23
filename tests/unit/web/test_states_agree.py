@@ -407,8 +407,8 @@ def test_a_download_that_stands_still_a_while_is_being_got_on_the_page_and_its_c
         (0, "", "Looking for a copy"),
         (0, "daily_limit", "Looking for a copy"),
         (3, "unavailable", "Looking for a copy"),
-        (1, "none_found", "Not available yet"),
-        (1, "grabbed", "Not available yet"),
+        (1, "none_found", "No copy found yet"),
+        (1, "grabbed", "No copy found yet"),
     ],
     ids=["never-searched", "used-up", "no-answer", "found-nothing", "copy-failed"],
 )

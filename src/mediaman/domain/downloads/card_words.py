@@ -43,7 +43,7 @@ def _search_words(item: titles.Item) -> str:
         return "On hold"
     if told in ("no_space", "unsure_no_space"):
         return label(False)
-    return "Not available yet" if item.get("sought") else "Looking for a copy"
+    return "No copy found yet" if item.get("sought") else "Looking for a copy"
 
 
 def _out(day: str | None, *, film: bool, at_home: bool) -> str:

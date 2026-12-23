@@ -1845,8 +1845,8 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
         ["Orchard Unlisted", "Nearly there"],
         ["Orchard Row", "Nearly there"],
         "Still looking",
-        ["Orchard Wanted", "Not available yet"],
-        ["Orchard Broke", "Not available yet"],
+        ["Orchard Wanted", "No copy found yet"],
+        ["Orchard Broke", "No copy found yet"],
         "Coming up",
         ["Orchard Unmade", "Out 10\u00a0Mar 2099"],
     ]

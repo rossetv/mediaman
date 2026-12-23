@@ -49,7 +49,7 @@
     news: 'The download program gets nothing just now. It goes on by itself.',
     room: 'It carries on by itself as soon as there is room.'
   };
-  var NOT_YET = 'Not available yet';
+  var NOT_YET = 'No copy found yet'; // out, and searched for in vain
   var MAILED = 'You’ll get an email when it’s ready.';
   // The press for what is held and its file lost.
   var AGAIN = W.again = 'Get it again';
@@ -346,7 +346,7 @@
     var mail = mailOf(now, true, item.mine);
     if (item.state === 'coming' || (now.airs && AWAITED[item.state])) return withMail('It’s looked for by itself once it’s out.', mail);
     var why = held(item);
-    if (why) return why === 'none' ? say(keepLooking(now, item.mine)) : HELD_UP[why] ? say(HELD_UP[why]) : null;
+    if (why) return why === 'none' ? say((now.out_since ? 'Out since ' + day(now.out_since, true) + '. ' : '') + keepLooking(now, item.mine)) : HELD_UP[why] ? say(HELD_UP[why]) : null;
     if (item.state === 'downloading') {
       var got = item.size || {};
       return withMail(known(got.done) && known(got.total) ? D().gb(got.done).replace(' GB', '') + ' of ' + D().gb(got.total) + '.' : '', mail);
@@ -394,16 +394,18 @@
         return copyLine(d, asCopy(job), now);
       }
       var why = held(job.part);
+      var also = seasons.filter(function (s) { return s !== job && !!s.part && SEARCHED[s.part.state] && !isWhole(s); }).length;
+      var named = also && SEARCHED[job.part.state] ? name + ' and ' + also + ' more' : '';
       if (why && !stalled(job.part.state, now.outage)) {
         var said = why === 'none' ? keepLooking(now, !now.item || now.item.mine) : HELD_UP[why] || '';
         if (!have) return said ? say(said) : null;
-        return say(name + (why === 'none' ? (job.number ? ' isn’t' : ' aren’t') + ' available yet. ' : (job.number ? ' is ' : ' are ') + (why === 'room' ? 'waiting for space. ' : 'on hold. ')) + said);
+        return say(why === 'none' && named ? named + ' aren’t here yet. ' + said : name + (why === 'none' ? (job.number ? ' isn’t' : ' aren’t') + ' here yet. ' : (job.number ? ' is ' : ' are ') + (why === 'room' ? 'waiting for space. ' : 'on hold. ')) + said);
       }
       if (!have) {
         var more = seasons.some(function (s) { return s !== job && !!s.part; });
         return withMail(looksAgain(job.part) || (job.number && more ? name + ' comes first.' : ''), mailOf(now, true, !now.item || now.item.mine));
       }
-      if (SEARCHED[job.part.state]) return say(is + ' being looked for.' + (outageNote(now, admin) || (looksAgain(job.part) && ' ' + looksAgain(job.part))));
+      if (SEARCHED[job.part.state]) return say((named ? named + ' are' : is) + ' being looked for.' + (outageNote(now, admin) || (looksAgain(job.part) && ' ' + looksAgain(job.part))));
       if (stalled(job.part.state, now.outage)) return say(is + ' on hold.' + outageNote(now, admin));
       var one = lone(job);
       var far = job.part.state !== 'downloading' ? ''
@@ -550,7 +552,7 @@
     if (p) {
       if (stalled(p.state, now.outage)) return theRest(s) + ' on hold';
       var why = held(p);
-      if (why) return why === 'room' && p.making ? 'Making room for the rest' : theRest(s) + (why === 'room' ? ' waiting for space' : why === 'none' ? ' not available yet' : ' on hold');
+      if (why) return why === 'room' && p.making ? 'Making room for the rest' : theRest(s) + (why === 'room' ? ' waiting for space' : why === 'none' ? ' not found yet' : ' on hold');
       var coming = s.coming || [];
       if (coming.length > 1) return coming.length + ' episodes are coming';
       if (coming.length) return 'Episode ' + coming[0].n + ' is coming' + (known(coming[0].percent) ? ', ' + Math.floor(coming[0].percent) + '%' : '');
@@ -669,8 +671,8 @@
         return Math.floor(coming[i].percent) + '% · ' + (stalled('downloading', now.outage) ? 'on hold' : 'on its way');
       }
     }
-    // Of a season nobody asked for, the day it was on says more than that it is not here.
-    if (m.state === 'stopped') return s.asked || !m.day ? 'Not fetched' : day(m.day, true);
+    // Of a season nobody asked for and none of which is here, the day it was on says more.
+    if (m.state === 'stopped') return s.asked ? 'Not fetched' : s.have ? 'Not asked for' : m.day ? day(m.day, true) : 'Not fetched';
     if (m.state === 'landed') return 'Nearly there';
     if (m.state === 'later') return m.day ? 'Out ' + day(m.day, true) : 'Not out yet';
     if (m.state === 'moving') {

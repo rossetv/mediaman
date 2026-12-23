@@ -31,7 +31,7 @@ def test_a_search_the_page_opens_with_has_its_download_rows_before_the_strip_ans
         row = page.locator(".results-dl")
         row.wait_for(timeout=10000)
         assert page.locator(".results-group__title").first.inner_text() == "Still looking"
-        assert row.locator("small").inner_text() == "Not available yet"
+        assert row.locator("small").inner_text() == "No copy found yet"
         card = page.locator(".watch-results .watch-card:not(.watch-card--skel)").first
         card.wait_for()
         page.wait_for_function("() => !document.querySelector('.watch-card--skel')")

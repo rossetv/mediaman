@@ -221,7 +221,7 @@
       outage !== 'waiting' && outage !== 'news_server';
     var names = row.seasons.map(seasonName);
     var word = row.looking ? (row.told === 'another' ? 'Looking for another copy' : 'Looking for a copy')
-      : row.sought ? 'Not available yet' : 'Looking for a copy';
+      : row.sought ? 'No copy found yet' : 'Looking for a copy';
     var next = row.looking || !row.next_look ? '' : nextLook(row.next_look);
     var told = row.told;
     return {
@@ -318,7 +318,7 @@
         if (copy) return said('No other copy yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
         // Until a search of it has ended with nothing it is looked for, whatever put that off.
         if (!item.sought) return said('Looking', line(kind, who));
-        return said('Not available yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
+        return said('No copy found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
         var day = dayOf(item.day);
         return said(day ? shortDay(day) : 'Coming', line(kind, who));
