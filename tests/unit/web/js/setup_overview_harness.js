@@ -233,7 +233,8 @@ async function stateUnread() {
 
 async function downloadingUnread() {
   const t = await open({}, { fail: { status: 500 } }, {}, { known: nzbget([]) });
-  return said(t);
+  /* The mark downloading's own line reads to say the same. */
+  return { ...said(t), marked: t.q('.conn-dot').classList.contains('lost') };
 }
 
 const scenarios = { sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };

@@ -87,6 +87,13 @@ def test_the_line_is_there_from_the_first_or_not_until_the_next_opening() -> Non
     assert got["again"] is not None
 
 
+def test_the_line_says_it_could_not_check_where_downloading_cannot_be_read() -> None:
+    got = _run("lost")
+
+    assert got["asking"][1] == "Still checking NZBGet"
+    assert got["lost"][1] == "Couldn’t check NZBGet"
+
+
 def test_with_no_answer_the_entry_stays_as_it_was_and_overview_has_no_line() -> None:
     got = _run("unread")
 

@@ -190,7 +190,7 @@
       if (lost && downloading) downloading = Object.assign({}, downloading, { checking: false });
       var parts = setup.partsOf(s, downloading, ctx.job,
         { libraries: ctx.libraries || (lost ? {} : null), tmdb: ctx.tmdb, busy: ctx.busy });
-      var said = lost ? ['warn', UNCHECKED] : answer(parts, s);
+      var said = lost ? ['warn lost', UNCHECKED] : answer(parts, s);
       /* Until setup is finished the card above says what waits for it, and nothing here says
          more. */
       var unfinished = !s.finished;

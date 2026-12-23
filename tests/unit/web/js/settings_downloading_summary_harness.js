@@ -183,6 +183,17 @@ const scenarios = {
     return { first, faulted, late, again: q.line() };
   },
 
+  // A line on show while NZBGet is asked, once the answer over the rows says nothing could be read.
+  async lost() {
+    const p = page(() => null, 'checking');
+    p.ctx.MM.settings.downloading.known = { ...VERDICTS.running_out, checking: true };
+    p.ctx.MM.settings.downloadingSummary.paint();
+    const asking = p.line();
+    p.dot('warn lost');
+    p.ctx.MM.settings.downloadingSummary.paint();
+    return { asking, lost: p.line() };
+  },
+
   async unread() {
     const p = page(() => null);
     await p.open('settings');

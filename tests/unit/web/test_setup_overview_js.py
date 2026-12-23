@@ -86,6 +86,7 @@ def test_downloading_that_cannot_be_read_claims_nothing_either():
 
     assert seen["answer"] == "Couldn’t check just now."
     assert (seen["retry"], seen["ticks"], seen["mark"]) == ("Try again", 0, "")
+    assert seen["marked"] is True
 
 
 def test_each_row_stands_in_the_card_of_how_it_stands_and_an_empty_card_is_left_out():

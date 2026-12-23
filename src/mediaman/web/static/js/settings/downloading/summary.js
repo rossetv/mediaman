@@ -74,6 +74,8 @@
     if (!p) return;
     var words = W.problem(p, data);
     var how = p.level === 'setup' ? 'Downloading isn’t ready yet'
+      // Where the answer over the rows says nothing could be read ('lost'), nor was NZBGet.
+      : p.level === 'warn' && tone('lost') ? 'Couldn’t check NZBGet'
       : p.level === 'warn' && data.checking ? 'Still checking NZBGet'
       : p.level === 'warn' && ['folder_checking', 'nzbget_news_unproven'].indexOf(p.code) === -1 ? 'Downloading works' : words.lead[1];
     var more = all.length > 1 ? ' · ' + (all.length - 1) + ' more to look at' : '';
