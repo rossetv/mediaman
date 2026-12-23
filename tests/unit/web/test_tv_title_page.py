@@ -225,7 +225,9 @@ def test_the_screen_goes_by_how_the_title_stands_not_by_the_old_fields() -> None
     ("how", "reads"),
     [
         ("nothing", 0),
-        ("coming", 12),
+        ("coming", 6),
+        ("nearly", 12),
+        ("full", 12),
         ("searching", 2),
         ("off", 2),
         ("starting", 6),

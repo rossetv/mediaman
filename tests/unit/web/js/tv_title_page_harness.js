@@ -174,7 +174,7 @@ const SCENARIOS = {
     t.answers[t.path] = () => [200, answerOf({ d, now: here.now })];
     t.answers['app/title/movie-4321'] = () => [200, answerOf({ d, now: here.now })];
     f.now = { ...f.now, library_ref: 'movie-4321', item: null };
-    await t.step(6000);
+    await t.step(11000);
     step();
     out.errors = t.errors;
     return out;
@@ -399,6 +399,8 @@ const SCENARIOS = {
     const f = fixture(name);
     f.d.cast = FACES;
     if (how === 'plex') f.now.plex = { note: 'N', badge: 'B' };
+    if (how === 'nearly') f.now.item.state = 'almost_ready';
+    if (how === 'full') f.now.item.percent = 100;
     const t = await titled(f);
     if (how === 'covered') {
       t.win.TV.screen.push('person', { id: 7, name: 'Ana Lund' });
@@ -478,7 +480,7 @@ const SCENARIOS = {
       await t.press(OK, 500);
       t.answers['app/title/movie-4321'] = answerOf(here);
       gone.now = { ...gone.now, library_ref: 'movie-4321', evicted: null, item: null };
-      await t.step(6000);
+      await t.step(11000);
     }
     if (how === 'finished') {
       t.answers[t.path] = answerOf({ d, now: here.now });
@@ -569,7 +571,7 @@ const SCENARIOS = {
     for (const name of ['ttl_coming', 'ttl_mixed']) {
       const t = await titled(fixture(name), { old: true });
       await t.press(OK, 400);
-      await t.step(6000);
+      await t.step(11000);
       out[name] = { ...t.look(), tiles: t.all('.tvt-tile').length, reads: t.reads(), errors: t.errors };
     }
     return out;

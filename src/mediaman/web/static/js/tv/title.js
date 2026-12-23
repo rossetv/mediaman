@@ -33,7 +33,8 @@
   var RETRY_MS = 800;         // a Try again shows it is asking at least this long
   var DEAF_MS = 500;          // OK does nothing this long where the button under the focus became another
   var SOON_MS = 2000;         // `now` while a search answers a press
-  var MOVING_MS = 5000;       // ... while something downloads or waits its turn
+  var NEARLY_MS = 5000;       // ... while something is nearly there, so that Play comes soon
+  var MOVING_MS = 10000;      // ... while something downloads or waits its turn
   var WAITING_MS = 30000;     // ... while something is only looked for
   var MINUTE_MS = 60000;
   var STARTING_READS = 5;
@@ -782,7 +783,7 @@
   function pace(s) {
     var now = s.now;
     if (!s.data) return null;
-    if (s.stale) return MOVING_MS;
+    if (s.stale) return NEARLY_MS;
     if (now.outage === 'starting') return s.starts < STARTING_READS ? SOON_MS : WAITING_MS;
     // Nothing of it is listed while the downloader is out, wanted or not.
     if (now.outage === 'off' || now.outage === 'engine' || now.outage === 'unavailable') return WAITING_MS;
@@ -790,6 +791,7 @@
     // Plex may be put right at any time.
     if (!all.length) return now.plex ? WAITING_MS : null;
     if (Date.now() - s.pressedAt < MINUTE_MS && all.some(looking)) return SOON_MS;
+    if (all.some(function (x) { return x.state === 'almost_ready' || (x.state === 'downloading' && x.percent >= 100); })) return NEARLY_MS;
     return all.some(function (x) { return MOVING[x.state]; }) ? MOVING_MS : WAITING_MS;
   }
 

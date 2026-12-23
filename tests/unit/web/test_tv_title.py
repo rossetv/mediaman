@@ -25,7 +25,8 @@ def _run(scenario: str, arg: str | None = None):
 def test_a_film_resumes_by_ok_and_starts_over_from_nought_with_its_title_as_text() -> None:
     out = _run("titleFilm")
     assert out["name"] == "Glass <b>Orchard</b>" and out["markup"] == 0
-    assert out["buttons"] == ["Resume", "Start over"] and out["line"] == "42 min left"
+    assert out["buttons"] == ["Resume", "Start over", "Wrong film or language"]
+    assert out["line"] == "42 min left"
     assert out["focused"] == "Resume"
     assert out["plays"] == [
         {"rating_key": "101", "position_s": None, "confirm": False},
