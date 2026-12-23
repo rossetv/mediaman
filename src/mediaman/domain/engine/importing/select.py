@@ -1017,11 +1017,12 @@ class Videos:
         )
 
     def by_length(self, file: VideoFile) -> bool:
-        """Whether nothing but how long it runs speaks against *file*."""
+        """Whether nothing but how long it is listed to run speaks against *file*."""
         if (self._kind == "tv" and not self.episodes(file)) or self.other_show(file):
             return False
         if self.lone_short(file):
-            return self.other_title(file) is None
+            in_library = WHOLE * self._in_library(file)
+            return (self.length(file) or 0) >= in_library and self.other_title(file) is None
         return self.other_title(file) is None and self.far_longer(file) is not None
 
     def short(self, file: VideoFile) -> str:
