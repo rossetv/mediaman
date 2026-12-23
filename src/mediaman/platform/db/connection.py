@@ -315,14 +315,21 @@ END;
 
 
 def _fill_asks(conn: sqlite3.Connection) -> None:
-    """Take over the requests an earlier version noted, but those that do not say which seasons."""
+    """Take over the requests an earlier version noted, but those that do not say which seasons,
+    and what was taken back while it ran."""
     conn.execute(
-        "INSERT INTO asks (user_id, media_type, tmdb_id, seasons, asked_at, ended_at)"
-        " SELECT user_id, media_type, tmdb_id, COALESCE(asked_seasons, '[-1]'), requested_at, done_at"
+        "INSERT INTO asks (user_id, media_type, tmdb_id, seasons, asked_at)"
+        " SELECT user_id, media_type, tmdb_id, COALESCE(asked_seasons, '[-1]'), requested_at"
         " FROM user_download_requests r"
         " WHERE (asked_seasons IS NOT NULL OR media_type = 'movie') AND NOT EXISTS ("
         "SELECT 1 FROM asks a WHERE a.user_id = r.user_id AND a.media_type = r.media_type"
         " AND a.tmdb_id = r.tmdb_id AND a.asked_at >= r.requested_at)"
+    )
+    conn.execute(
+        "UPDATE asks SET ended_at = c.cancelled_at FROM cancelled_requests c"
+        " WHERE c.user_id = asks.user_id AND c.media_type = asks.media_type"
+        " AND c.tmdb_id = asks.tmdb_id AND c.cancelled_at >= asks.asked_at"
+        " AND asks.ended_at IS NULL"
     )
 
 
