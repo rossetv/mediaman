@@ -18,6 +18,10 @@ def _out():
     return json.loads(result.stdout)
 
 
+def test_nzbgets_part_claims_nothing_of_it_before_it_was_asked():
+    assert _out()["nzbgetUnasked"] == "unread"
+
+
 def test_signing_in_opens_plex_from_the_press_itself_and_sends_the_new_tab_there():
     seen = _out()["twoServers"]
     assert seen["openedBeforeAsking"] is True

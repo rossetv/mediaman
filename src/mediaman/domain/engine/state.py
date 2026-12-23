@@ -96,7 +96,8 @@ class GrabRefused(Exception):
 
 
 class OpenTransactionError(RuntimeError):
-    """A write was called while the connection had a transaction open."""
+    """A write was called with a transaction open that it may not join, or without the one it
+    lands in."""
 
 
 @contextlib.contextmanager
@@ -516,6 +517,24 @@ def ask_again(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
         )
 
 
+#: Set in a held grab's ``kept_file`` once a person has stopped or switched off what it is for.
+ASK_OVER = "$.ask_over"
+
+
+def end_asks(conn: sqlite3.Connection, items_sql: str, params: Iterable[object]) -> None:
+    """A person stopped or switched off the items of ``engine_grab_items`` that *items_sql*
+    picks: what they had asked for of them is over. Lands with the caller's change, so only
+    inside its transaction."""
+    if not conn.in_transaction:
+        raise OpenTransactionError("end the ask inside the transaction of the change that ends it")
+    conn.execute(
+        "UPDATE engine_grabs SET kept_file = json_set(COALESCE(kept_file, '{}'), ?, 1)"  # nosec B608
+        " WHERE state = 'held' AND id IN"
+        f" (SELECT grab_id FROM engine_grab_items WHERE {items_sql})",
+        (ASK_OVER, *params),
+    )
+
+
 def hold_failed_grab(
     conn: sqlite3.Connection,
     grab_id: int,
@@ -768,14 +787,14 @@ def clear_replacements_asked_again(conn: sqlite3.Connection, kind: str, tmdb_id:
 
 
 def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
-    """The titles (kind, tmdb_id, title) whose replacement of a file a person had another copy
+    """The grabs (id, kind, tmdb_id, title) whose replacement of a file a person had another copy
     looked for, at or after *since*: while the movie or an episode it was for still has a file,
     and no grab of those since got to the client but one that failed, or is kept as only a part."""
     # Imported here: the import writes through this module.
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
     return conn.execute(
-        "SELECT g.kind, t.tmdb_id, t.title FROM engine_grabs g JOIN ("
+        "SELECT g.id, g.kind, t.tmdb_id, t.title FROM engine_grabs g JOIN ("
         " SELECT 'movie' AS kind, id, tmdb_id, title FROM engine_movies UNION ALL"
         " SELECT 'tv', id, tmdb_id, title FROM engine_series"
         ") t ON t.kind = g.kind AND t.id = g.title_id"

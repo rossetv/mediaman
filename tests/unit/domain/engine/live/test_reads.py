@@ -359,3 +359,32 @@ def test_a_show_with_an_episode_held_for_review_is_ready_with_a_word_of_what_is_
     got = reads.states(conn, [SHOW], NOW)[SHOW]
     said = "1 episode is still missing and waits for a check"
     assert (catalog.ready_note(got, None), catalog.ready_note(got, 1)) == (said, said)
+
+
+@pytest.mark.parametrize(
+    ("other_special", "of_the_specials"),
+    [
+        ("monitored = 0", "1 of 2 episodes is ready"),
+        ("monitored = 1", None),
+        ("numbering_review = 1", "1 episode is still missing and waits for a check"),
+    ],
+)
+def test_specials_count_towards_ready_only_where_they_are_what_was_asked_for(
+    conn, show, other_special, of_the_specials
+):
+    second = store.add_episode(conn, show, 1, 4, air_date_utc="2026-03-09")
+    store.add_episode_file(conn, second, "S01E04.mkv", STAMP)
+    conn.execute("DELETE FROM engine_episodes WHERE season_number = 1 AND episode_number = 2")
+    special = store.add_episode(conn, show, 0, 1, air_date_utc="2026-02-01")
+    store.add_episode_file(conn, special, "S00E01.mkv", STAMP)
+    store.add_episode(conn, show, 0, 2, air_date_utc="2026-02-02")
+    conn.execute("UPDATE engine_seasons SET monitored = 1")
+    conn.execute(
+        f"UPDATE engine_episodes SET {other_special} WHERE season_number = 0 AND episode_number = 2"
+    )
+    conn.commit()
+
+    got = reads.states(conn, [SHOW], NOW)[SHOW]
+
+    assert catalog.ready_note(got, None) == ""
+    assert catalog.ready_note(got, 0) == of_the_specials

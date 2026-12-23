@@ -28,7 +28,7 @@ from mediaman.domain.engine.decide.whose import Says
 TWIN_SIZE_TOLERANCE = 0.001
 TWIN_WINDOW_SECONDS = 120
 _SIZE_STEP = 200 * 1024 * 1024
-_DOUBT = {Says.NOTHING: 1, Says.WRONG_YEAR: 2}
+_DOUBT = {Says.NOTHING: 1, Says.OTHER: 2, Says.WRONG_YEAR: 2}
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 
 

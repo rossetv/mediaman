@@ -34,6 +34,7 @@ from mediaman.domain.engine.api import (
     TitleState,
     TitleStatus,
 )
+from mediaman.domain.library.catalog import whole_status
 from mediaman.shared.format import format_bytes, format_day_month, time_left
 
 #: What every id of a card the engine gives begins with.
@@ -276,9 +277,10 @@ def _upcoming_card(entry: CalendarEntry) -> DownloadItem:
 
 
 def _readiness(key: TitleKey, state: TitleState | None) -> str:
-    if key.kind == "movie" or (state and state.status is TitleStatus.IN_LIBRARY):
+    status = whole_status(state) if state else None
+    if key.kind == "movie" or status is TitleStatus.IN_LIBRARY:
         return "ready"
-    return "part" if state and state.status is TitleStatus.PARTIAL else "unknown"
+    return "part" if status is TitleStatus.PARTIAL else "unknown"
 
 
 def _recent(

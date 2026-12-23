@@ -57,7 +57,6 @@ from mediaman.domain.eviction.disks import (
     answering_roots,
     disk_of_path,
     frees_now,
-    has_titles,
     known_disks,
     library_disks,
     remember_disks,
@@ -1320,6 +1319,14 @@ def _unread(
         _untrusted(conn, key, before, "the disk cannot be read")
 
 
+def _may_hold(conn: sqlite3.Connection, disk: LibraryDisk) -> bool:
+    """Whether a title Plex lists is, or may be, on *disk*."""
+    # Imported where used: with downloads off the app loads no engine code as it starts.
+    from mediaman.domain.engine.library import plex_paths
+
+    return plex_paths.may_hold(conn, *disk.folders)
+
+
 def _hold(conn: sqlite3.Connection, disk: LibraryDisk, missed_before: Collection[str]) -> bool:
     """Tell the admin eviction stopped on the untrusted *disk*, unless no tracked title is stored
     there or it missed only this pass's deadline; return whether it did not answer.
@@ -1332,9 +1339,7 @@ def _hold(conn: sqlite3.Connection, disk: LibraryDisk, missed_before: Collection
     if before is not None and before[0] == "stopped":
         return no_answer
     told = before is not None and before[0] == "untrusted"
-    if not told and (
-        not has_titles(conn, *disk.folders) or (no_answer and key not in missed_before)
-    ):
+    if not told and (not _may_hold(conn, disk) or (no_answer and key not in missed_before)):
         return no_answer
     _untrusted(conn, key, before, disk.reason)
     return no_answer
@@ -1401,7 +1406,7 @@ def _nothing_to_do(
         told = _untrusted_keys(conn, disk)
         if disk.trusted:
             return not told and not short(disk)
-        return bool(told) or not has_titles(conn, *disk.folders)
+        return bool(told) or not _may_hold(conn, disk)
 
     return (
         all(map(settled, disks))

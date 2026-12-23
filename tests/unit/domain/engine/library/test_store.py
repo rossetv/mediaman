@@ -6,9 +6,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import config_store, state
 from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.library import store
+from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = "2026-01-01T12:00:00+00:00"
 LATER = "2026-02-01T12:00:00+00:00"
@@ -1583,3 +1584,16 @@ def test_a_refresh_writes_only_the_episodes_that_changed(conn, series):
     listed[1] = _ep(101, 1, 2, title="Two, renamed", disputed=False)
     store.refresh_episodes(conn, series, listed, LATER)
     assert [r["title"] for r in conn.execute("SELECT title FROM written")] == ["Two, renamed"]
+
+
+def test_a_new_title_keeps_clear_of_a_folder_plex_names_its_own_way(conn):
+    root = store.add_root_folder(conn, "tv", "/tv", "2026-03-01T12:00:00+00:00")
+    config_store.set_library_settings(conn, "1", kind="tv", root_folder_id=root)
+    insert_settings(conn, setup_plex_locations='{"1": ["/data/shows"]}')
+    insert_media_item(
+        conn, id="t", plex_library_id=1, file_path="/data/shows/Harbour Lights/Season 1"
+    )
+
+    folder = store.free_folder(conn, "tv", root, "Harbour Lights", year=2020, tmdb_id=5)
+
+    assert folder == "Harbour Lights (2020)"

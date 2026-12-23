@@ -610,7 +610,8 @@
       stand.text = TV.rows.told(stand.text, s.now.outage);
       if (stand.text === 'On hold') stand.icon = 'i-clock';
     }
-    if (stand.mode !== 'none') return stand;
+    // A lost file is got again from the web alone.
+    if (stand.mode !== 'none' && !(stand.mode === 'get' && s.now.plex && s.now.plex.request)) return stand;
     // Only Plex not answering can change by asking again.
     if (s.data.in_library && s.data.plex_error === 'unreachable') return { mode: 'retry', text: 'Try again', pct: null };
     return { mode: 'back', text: 'Back', pct: null };
@@ -1210,7 +1211,7 @@
   function missing(s, track, season, ep) {
     var made = card(track, 'wide', null, '', ep.title || episodeName(ep.number), '', function () {
       // One that is held and does not play is here already: why is said, as on its card.
-      TV.toast(W.unplayed[ep.state] ? W.unplayed[ep.state] + '.' : 'That one isn’t here yet.');
+      TV.toast(ep.why ? ep.why + '.' : 'That one isn’t here yet.');
     });
     made.className += ' is-miss';
     made.mmKey = 'episode ' + ep.number;

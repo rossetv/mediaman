@@ -7,7 +7,7 @@ const { load } = require('./setup_dom');
 
 const fixtures = JSON.parse(fs.readFileSync(path.join(__dirname, 'setup_fixtures.json'), 'utf8'));
 
-const FILES = ['setup/ui.js', 'setup/plex.js', 'setup/tmdb.js', 'setup/library.js'];
+const FILES = ['setup/ui.js', 'setup/plex.js', 'setup/tmdb.js', 'setup/library.js', 'setup/nzbget.js'];
 const copy = (o) => JSON.parse(JSON.stringify(o));
 const refusal = (error, message, extra) => ({ fail: { error, message, status: 400, data: { message, ...extra }, ...extra } });
 
@@ -84,6 +84,12 @@ function cameTo(kind, state, summary, answers, jobState = 'done') {
 const named = (n, reason) => Array.from({ length: n }, (_, i) => ({ title: 'Lantern Keepers ' + (i + 1), reason }));
 
 const scenarios = {
+  // NZBGet's row opened on what was told of downloading without asking NZBGet.
+  async nzbgetUnasked() {
+    const t = await open('nzbget', { answers: { 'GET /api/engine/downloading': { checking: true, nzbget: { id: 1 }, indexers: [], problems: [] } } });
+    return t.stage();
+  },
+
   async twoServers() {
     const t = await open('plex', {
       state: 'nothing_connected',

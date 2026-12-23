@@ -178,6 +178,11 @@
       return Promise.resolve({ asked: false });
     }
     return MM.api.post(url, req.body).then(function (r) {
+      // A lost file that is there again: nothing is on its way.
+      if (r.back) {
+        core.toast(r.message, { variant: 'info' });
+        return { asked: false };
+      }
       if (r.setup) core.toast(r.setup, { variant: 'info', duration: 10000 });
       // Somebody else's asking has it on its way already.
       else if (r.joined) core.toast(core.takenLine(r, d.title, d.now.mail), { variant: 'success' });
@@ -188,6 +193,11 @@
     }, function (err) {
       var said = err.data || {};
       if (said.duplicate) return { asked: true };
+      // Of a lost file that was not got again.
+      if (said.unchanged) {
+        core.toast(MM.api.messageOf(err, ''), { variant: 'info', duration: 10000 });
+        return { asked: false };
+      }
       var setup = said.setup;
       if (err.status === 409) {
         core.toast(setup ? d.title + ' was asked for already. ' + setup : MM.api.messageOf(err, d.title + ' has already been added.'),

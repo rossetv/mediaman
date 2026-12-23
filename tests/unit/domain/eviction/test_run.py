@@ -1730,3 +1730,14 @@ def test_nothing_is_deleted_unless_plex_is_the_server_the_libraries_were_chosen_
     _pass(conn)
 
     assert os.path.exists(film) is not goes
+
+
+def test_an_untrusted_disk_is_told_though_plex_names_its_titles_elsewhere(conn, disk, monkeypatch):
+    insert_media_item(conn, id="p", plex_library_id=1, file_path="/data/films/Film/film.mkv")
+    insert_settings(conn, disk_thresholds=json.dumps({"1": {"path": str(disk.root)}}))
+    unplugged = LibraryDisk(str(disk.root), ("1",), (str(disk.root),), 0, 0, False, "empty")
+    monkeypatch.setattr(run, "library_disks", lambda conn: [unplugged])
+
+    _pass(conn)
+
+    assert _notice(conn, str(disk.root))["kind"] == "untrusted"

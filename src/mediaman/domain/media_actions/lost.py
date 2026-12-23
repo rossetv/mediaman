@@ -1,0 +1,265 @@
+"""A person asks again for what the library holds whose file is gone from its disk."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Callable, Collection
+
+from mediaman.domain.auth.password_hash import get_user_email, get_user_role
+from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.titles import forget_built
+from mediaman.domain.engine.api import Engine, EngineError, EpisodeRef, Title
+from mediaman.domain.media_actions import requests as media_requests
+from mediaman.domain.media_actions import swap
+from mediaman.domain.media_actions.requests import AddResult
+from mediaman.shared.time import now_utc
+from mediaman.web.repository.season_requests import (
+    film_removed_by_hand,
+    record_season,
+    season_refusals,
+    show_ids,
+)
+
+logger = logging.getLogger(__name__)
+
+PLAYS = "It can be played already, so nothing was fetched."
+_THERE_AGAIN = "Its file is there again, so nothing was fetched."
+_ALL_THERE = "They are there already, so nothing was fetched."
+NO_ANSWER = "The library isn’t answering, so nothing was changed. Try again in a minute."
+DROPPED = (
+    "The library doesn’t list this show any more, and mediaman has yet to catch up. Nothing was"
+    " changed. Try again later."
+)
+_WHY = {
+    "away": "The disk it’s on isn’t connected, so nothing was changed.",
+    "silent": "Its disk can’t be read just now, so nothing was changed. Try again in a minute.",
+    "busy": "Something of it is being put in place or deleted, so nothing was changed."
+    " Try again once that’s done.",
+}
+
+
+class Unsure(Exception):
+    """Plex did not say what it plays; the words are for whoever pressed."""
+
+
+def refusal(
+    conn: sqlite3.Connection,
+    title: Title,
+    name: str,
+    season: int | None,
+    episodes: Collection[int],
+    *,
+    admin: bool,
+) -> AddResult | None:
+    """Why the film, or any of *episodes* of *season*, may not be got again by this person; None
+    when it may. Nothing is changed before this has been asked."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.live import lost
+
+    key = title.key
+    refs = frozenset(EpisodeRef(season, n) for n in episodes) if season is not None else frozenset()
+    if season is None:
+        if said := media_requests.leaving_film_refusal(conn, name, key.tmdb_id):
+            return _refused(said, 409)
+        if not admin and film_removed_by_hand(conn, key.tmdb_id):
+            return _refused(media_requests.removed_film_words(name), 403)
+    else:
+        show = show_ids(conn, key.tmdb_id, title.tvdb_id, title)
+        why = season_refusals(conn, show, {season}).get(season)
+        if why == "leaving":
+            return _refused(f"Season {season} is about to be deleted: keep it first.", 409)
+        if why == "removed" and not admin:
+            said = f"Season {season} was deleted by an admin, so only an admin can bring it back."
+            return _refused(said, 403)
+        if lost.is_evicted(conn, key, refs):
+            return _refused(
+                f"Season {season} was deleted to free space. Get the whole season back first.", 409
+            )
+    if not admin and lost.is_stopped(conn, key, refs):
+        return _refused(swap.COPIES_STOPPED, 403)
+    return None
+
+
+def _refused(said: str, status: int) -> AddResult:
+    # Only an admin's say changes what is forbidden: trying again would not.
+    extra = {"unchanged": True} if status != 403 else {"unchanged": True, "retry": False}
+    return AddResult("refused", said, status=status, reason="refused", extra=extra)
+
+
+def is_offered(conn: sqlite3.Connection, title: Title, name: str, *, admin: bool) -> bool:
+    """Whether this person may get the film again, whose file is seen to be gone."""
+    from mediaman.domain.engine.live import lost
+
+    return refusal(conn, title, name, None, (), admin=admin) is None and bool(
+        lost.gone(conn, title.key)
+    )
+
+
+def offered(
+    conn: sqlite3.Connection,
+    title: Title,
+    name: str,
+    season: int,
+    episodes: Collection[int],
+    *,
+    admin: bool,
+) -> set[int]:
+    """Those of *episodes* of *season* that this person may get again: their files are seen to
+    be gone."""
+    from mediaman.domain.engine.live import lost
+
+    if not episodes or refusal(conn, title, name, season, (), admin=admin):
+        return set()
+    may = {n for n in episodes if not refusal(conn, title, name, season, [n], admin=admin)}
+    truly = lost.gone(conn, title.key, [EpisodeRef(season, n) for n in may]) if may else ()
+    return {n for n in may if EpisodeRef(season, n) in truly}
+
+
+def get_again(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    title: Title,
+    *,
+    name: str,
+    season: int | None,
+    episodes: Collection[int],
+    played: Callable[[], Collection[int]],
+    user: str,
+    secret_key: str,
+    client_ip: str | None,
+) -> AddResult:
+    """Let go of the film's file, or of those of *episodes* of *season*, where they are truly
+    gone, and fetch those alone as any ask of *user*'s. Anything else changes nothing. *played*
+    asks Plex which episodes of the season it plays now, whatever their files are called, and
+    raises Unsure where it does not say."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.live import lost
+
+    if (over := media_requests.check_limits(user, client_ip)) is not None:
+        return over
+    admin = get_user_role(conn, user) == "admin"
+    if refused := refusal(conn, title, name, season, episodes, admin=admin):
+        return refused
+    refs: frozenset[EpisodeRef] = frozenset()
+    plays: frozenset[EpisodeRef] = frozenset()
+    if season is not None:
+        try:
+            plays = frozenset(EpisodeRef(season, n) for n in played())
+        except Unsure as exc:
+            return _unchanged(str(exc))
+        refs = frozenset(EpisodeRef(season, n) for n in episodes)
+    looked = lost.let_go(conn, title.key, refs, plays)
+    if isinstance(looked, lost.Kept):
+        return _unchanged(_WHY[looked])
+    # Of a file of several episodes, only those pressed count.
+    there = refs & (plays | looked.back) if refs else looked.back
+    renamed = refs & looked.renamed if refs else looked.renamed
+    if not looked.gone and renamed:
+        return _unchanged(_may_be_there(len(renamed), admin=admin))
+    if not looked.gone and there:
+        said = _ALL_THERE if len(there) > 1 else PLAYS if there <= plays else _THERE_AGAIN
+        return AddResult("already_there", said, ok=True, extra={"back": True})
+    forget_built()
+    if season is None:
+        return _ask_for_film(conn, engine, title, name, user, secret_key)
+    gone = frozenset(e for e in looked.gone if e)
+    if not gone:
+        # Another press was first: what it asked for is only joined.
+        gone = frozenset(
+            e.episode
+            for e in engine.episodes(title.key, season)
+            if e.episode in refs and not e.wanted and not e.has_file
+        )
+    result = _ask_for_episodes(conn, engine, title, name, season, gone, user, admin=admin)
+    if not result.ok or not (there or renamed):
+        return result
+    said = _each(len(gone), len(there), len(renamed), admin=admin)
+    return AddResult("added", said, ok=True, extra={"back": True})
+
+
+def _unchanged(said: str) -> AddResult:
+    return AddResult("refused", said, status=409, extra={"unchanged": True})
+
+
+def _may_be_there(count: int, *, admin: bool) -> str:
+    found = (
+        "A file that may be it is there under another name."
+        if count == 1
+        else "Files that may be them are there under other names."
+    )
+    return f"{found} {_who(admin).capitalize()} has to see it first, so nothing was fetched."
+
+
+def _who(admin: bool) -> str:
+    """What is to list a file, as this person is told it."""
+    return "Plex" if admin else "the library"
+
+
+def _each(asked: int, there: int, renamed: int, *, admin: bool) -> str:
+    said = ["1 episode was" if asked == 1 else f"{asked} episodes were", "asked for again."]
+    if there:
+        left = "is there already, so it was" if there == 1 else "are there already, so they were"
+        said.append(f"{there} {left} left alone.")
+    if renamed:
+        names = "another name" if renamed == 1 else "other names"
+        said.append(f"{renamed} may be there under {names}: {_who(admin)} has to see it first.")
+    return " ".join(said)
+
+
+def _ask_for_film(
+    conn: sqlite3.Connection, engine: Engine, title: Title, name: str, user: str, secret_key: str
+) -> AddResult:
+    key = title.key
+    if not media_requests.on_its_way(engine, key):
+        return media_requests.add_title(
+            conn, kind="movie", tmdb_id=key.tmdb_id, seasons=None, user=user, via="web",
+            title=name, secret_key=secret_key, limited=False,
+        )  # fmt: skip
+    # Another press was first.
+    joined = media_requests._join_ask(
+        conn, name, "movie", key.tmdb_id, title.tvdb_id, get_user_email(conn, user), user, None
+    )
+    requested.record_ask(conn, user, "movie", key.tmdb_id, now_utc())
+    return joined
+
+
+def _ask_for_episodes(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    title: Title,
+    name: str,
+    season: int,
+    episodes: frozenset[EpisodeRef],
+    user: str,
+    *,
+    admin: bool,
+) -> AddResult:
+    """Want *episodes*, and note the season as asked for by *user*; with none, another's ask has
+    them on their way and *user* joins it."""
+    key = title.key
+    show = show_ids(conn, key.tmdb_id, title.tvdb_id, title)
+    state = engine.states([key]).get(key)
+    was_wanted = any(s.number == season and s.wanted for s in state.seasons) if state else False
+    if episodes:
+        try:
+            engine.set_episodes_wanted(key, episodes, True, copies=admin)
+        except EngineError as exc:
+            logger.warning("Lost episodes of %s could not be asked for", key, exc_info=True)
+            return AddResult("refused", str(exc), status=503, reason="unanswered")
+    try:
+        record_season(
+            conn, show, title=name, number=season, actor=user, email=get_user_email(conn, user),
+            added=bool(episodes), was_removed=season in season_refusals(conn, show, {season}),
+        )  # fmt: skip
+    except sqlite3.Error:
+        logger.exception("Season %s of %s could not be recorded", season, key)
+    requested.record_ask(
+        conn, user, "tv", key.tmdb_id, now_utc(), started=bool(episodes) and not was_wanted,
+        seasons=frozenset({season}), asked_for=frozenset({season}),
+    )  # fmt: skip
+    forget_built()
+    if not episodes:
+        said = f"'{name}' is already on its way"
+        return AddResult("already_there", said, ok=True, extra={"joined": True})
+    return AddResult("added", f"Asked for '{name}' again", ok=True)

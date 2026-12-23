@@ -43,7 +43,8 @@
 
   function start(ctx) {
     var data = ctx.downloading;
-    if (!data) return 'unread';
+    /* What came with the page and was never asked of NZBGet is no answer about it. */
+    if (!data || data.checking) return 'unread';
     if (!data.nzbget) return 'ask';
     return allWell(data) ? 'done' : 'result';
   }
