@@ -133,6 +133,7 @@ def test_the_toast_that_asks_for_libraries_stays_long_enough_to_act_on() -> None
 def test_the_toasts_of_a_failed_sync_stay_long_enough_to_read() -> None:
     (some,) = _sync_toasts({"ok": True, "synced": 3, "errors": 2, "removed": 0})
     assert some["kind"] == "error" and some["duration"] >= 8000
+    assert "2 failed" in some["message"] and "log" not in some["message"]
     (none,) = _sync_toasts({"ok": True, "synced": 0, "errors": 2, "removed": 0})
     assert none["kind"] == "error" and none["duration"] >= 8000
     (lost,) = _sync_toasts("reject")

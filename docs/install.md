@@ -40,7 +40,7 @@ After that sync, Settings → Libraries & Paths warns of it beside the folder.
 | Email | Mailgun, Amazon SES (needs only `ses:SendEmail`) or SMTP |
 | OMDb | API key |
 
-Write URLs as the container sees them, such as `http://plex:32400`. Set **Base URL** under Settings → General & Schedule: links in emails are made from it.
+Write URLs as the container sees them, such as `http://plex:32400`. Set **Web address** under Settings → General & Schedule: links in emails are made from it.
 
 ## People
 

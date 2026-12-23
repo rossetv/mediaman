@@ -20,7 +20,7 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.avatars import avatar_url
 from mediaman.web.template_context import signed_in_avatar
 from tests.helpers.assets import loaded_files
-from tests.helpers.factories import insert_admin_user
+from tests.helpers.factories import insert_admin_user, insert_settings
 
 
 def _request(username: str | None, path: str = "/", token: str | None = None) -> Request:
@@ -66,8 +66,9 @@ def test_the_app_gives_it_to_every_template():
 
 
 @pytest.fixture
-def mail_set_up(monkeypatch):
+def mail_set_up(conn, monkeypatch):
     """Whether the server can send mail; it can unless the test says otherwise."""
+    insert_settings(conn, base_url="https://watch.example.org")
     state = {"on": True}
     monkeypatch.setattr(
         template_context, "load_mailer", lambda conn, key: object() if state["on"] else None
@@ -115,6 +116,14 @@ def test_someone_waiting_to_confirm_a_new_address_is_not_asked(conn, robin, mail
 
 def test_nobody_is_asked_where_the_server_cannot_send_mail(robin, mail_set_up):
     mail_set_up["on"] = False
+
+    assert _prompt("robin", "/", robin) is None
+
+
+def test_nobody_is_asked_while_no_link_could_be_mailed_for_want_of_a_web_address(
+    conn, robin, mail_set_up
+):
+    conn.execute("DELETE FROM settings WHERE key = 'base_url'")
 
     assert _prompt("robin", "/", robin) is None
 

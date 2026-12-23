@@ -247,7 +247,7 @@ def test_a_refused_address_is_named_as_the_page_names_it(client, monkeypatch, ke
 def test_a_refused_base_url_is_named_as_the_page_names_it(client) -> None:
     body = client.put("/api/settings", json={"base_url": "http://me:secret@192.168.1.5/"}).json()
     assert body["error"] == "invalid_url"
-    assert body["message"].startswith("Base URL ")
+    assert body["message"].startswith("Web address ")
     assert "base_url" not in body["message"]
 
 

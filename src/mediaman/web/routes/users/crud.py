@@ -415,11 +415,11 @@ def _no_site_address(conn: sqlite3.Connection, username: str) -> Response:
     opened: the same whatever the address, so it tells nothing of other accounts."""
     if get_user_role(conn, username) == "admin":
         message = (
-            "Changing your email needs the site address: set the Base URL in Settings, "
+            "Changing your email needs mediaman’s web address: set it in Settings, "
             "under General & Schedule, then try again."
         )
     else:
-        message = "Changing your email needs the site address set in Settings. Ask an admin."
+        message = "Changing your email needs mediaman’s web address set. Ask an admin."
     return respond_err("site_address_missing", status=409, message=message)
 
 
