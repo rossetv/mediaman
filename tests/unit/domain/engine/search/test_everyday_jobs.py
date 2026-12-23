@@ -187,6 +187,9 @@ JOBS = [
     _job("old season, the pack too poor: the episodes", Job(_show(3), ((
         post("Example.Show.S01.480p.DVDRip.x264-ALPHA", gb=6), post(E1), post(E2), post(E3),
     ),), [E1, E2, E3])),
+    _job("4K wanted, an upscale on offer: the true 1080p", Job(
+        lambda home: home.film(profile_id=home.profile("movie", "Bluray-2160p")),
+        ((post(_fm("2160p.AI.Upscale.BluRay.x265-BRAVO"), gb=20), post(FILM, gb=10)),), [FILM])),
     _job("film only as a cam: wait", Job(_film(), ((
         post(_fm("CAM.x264-ALPHA")), post(_fm("1080p.TELESYNC.x264-BRAVO")),
     ),), [])),
