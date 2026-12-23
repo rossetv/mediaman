@@ -90,6 +90,16 @@ def test_what_keeps_downloads_out_of_the_library_is_told_by_its_cause(conn, what
     assert told is not None and says in told.text and "None" not in told.text
 
 
+@pytest.mark.parametrize("what", ["not_filed", "a cause of later"])
+def test_a_cause_with_no_words_of_its_own_is_not_said_to_be_another(conn, what):
+    stops = Problem("cannot_file", "stop", "file", "folder", "x", ("tv",), what=what, path="/shows")
+
+    told = on_fire.call(conn, [stops], NOW)
+
+    assert told is not None and "the folder NZBGet and mediaman share" in told.text
+    assert "write" not in told.text
+
+
 def test_nzbget_silent_is_told_after_three_hours_and_goes_when_it_answers(conn):
     assert _after(conn, _AWAY, 2.9) is None
 
