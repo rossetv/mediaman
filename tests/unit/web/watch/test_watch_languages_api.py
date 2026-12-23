@@ -21,6 +21,8 @@ from mediaman.domain.engine.api import (
     GrabRefused,
     NamesNoEpisode,
     PickNotServed,
+    Rejection,
+    RejectionKind,
     ReleaseGone,
 )
 from mediaman.domain.engine.fake import FakeEngine
@@ -232,6 +234,26 @@ def test_a_copy_there_is_no_room_for_is_offered_and_waits_for_room(alice, engine
     engine.cancel(ref)
     (copy,) = _copies(alice)
     assert copy["status"] == "failed", "called back, another can be asked for"
+
+
+def test_a_copy_only_a_person_takes_is_offered_last_with_why_and_can_be_asked_for(alice, engine):
+    why = "the downloads by ELSE so far were of Another Show (2010)"
+    engine.offer(
+        release(
+            SHOW, "Show.S01E07.ENG.2160p", quality="Bluray-2160p", languages=("en",),
+            episodes=(EpisodeRef(1, 7),), rejections=(Rejection(RejectionKind.GROUP, why),),
+        )
+    )  # fmt: skip
+    found = _search(alice).json()["found"]
+    assert [(c["quality"], c["why"]) for c in found] == [
+        ("Bluray-1080p", None), ("Bluray-1080p", None), ("Bluray-2160p", why),
+    ]  # fmt: skip
+    # It waits for nothing but a person.
+    assert found[-1]["waits"] is False
+
+    body = {"language": "en", "scope": "episode", "index": 2}
+    assert alice.post("/api/watch/languages/201/audio", json=body).status_code == 200
+    assert "2160p" in next(q.release_name for q in engine.queue() if q.ref == _going(engine))
 
 
 @pytest.mark.parametrize("mode", ["on", "off"])

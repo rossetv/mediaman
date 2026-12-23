@@ -20,6 +20,7 @@ from mediaman.domain.downloads.format._types import (
     DownloadItem,
 )
 from mediaman.domain.engine.api import (
+    ANOTHERS,
     MAYBE_ANOTHER,
     NO_ROOM,
     UNNAMED_PACKS,
@@ -166,6 +167,8 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
     hint = _search_hint(count, last, since, now)
     if any(q.attention == NO_ROOM for q in searches):
         hint = f"{_NO_ROOM_YET} · {hint}"
+    elif any(q.attention == ANOTHERS for q in searches):
+        hint = f"{ANOTHERS} · {hint}"
     elif any(q.attention == MAYBE_ANOTHER for q in searches):
         hint = f"{MAYBE_ANOTHER} · {hint}"
     elif any(q.attention == UNNAMED_PACKS for q in searches):

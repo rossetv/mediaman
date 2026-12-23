@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import api, config_store
 from mediaman.domain.engine.api import (
+    ANOTHERS,
     EVENTS_KEPT,
     MAYBE_ANOTHER,
     NO_ROOM,
@@ -65,6 +66,7 @@ from mediaman.domain.engine.state import (
     LET_GO_SQL,
     TRIED_ANOTHER,
     own_transaction,
+    seasons_with_wrong_copies,
 )
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -590,7 +592,8 @@ class LiveEngine:
         _require_on(self._parts.mode)
         wish = wishes.answer(self._conn(), ref, self._clock(), use=use)
         if not use:
-            self._parts.runner.press(wish.unit)
+            # A no is one wrong copy more, not a wish to try as many again.
+            self._parts.runner.press(wish.unit, anew=False)
 
     def remove_kept(self, ref: str) -> bool:
         return actions.remove_kept(
@@ -700,7 +703,7 @@ class LiveEngine:
         return reads.blocklist(self._conn(), key)
 
     def unblock(self, key: TitleKey, ids: frozenset[int] | None = None) -> int:
-        return actions.unblock(self._conn(), self._parts.mode, key, ids)
+        return actions.unblock(self._conn(), self._parts.mode, key, ids, now=self._clock())
 
     # --- Inside ---------------------------------------------------------------------
 
@@ -843,6 +846,7 @@ class LiveEngine:
         # One looked for with room for it says how that search ended.
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
+        wary = seasons_with_wrong_copies(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         waiting = asking.titles(conn) if self._parts.mode == "on" else {}
         items = []
@@ -875,6 +879,8 @@ class LiveEngine:
                     last_searched_at=progress.last_searched_at,
                     attention=NO_ROOM
                     if no_space
+                    else ANOTHERS
+                    if (unit.title_id, unit.season) in wary and unit.kind == "tv"
                     else MAYBE_ANOTHER
                     if kept is not None
                     else UNNAMED_PACKS

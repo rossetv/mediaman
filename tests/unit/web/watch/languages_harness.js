@@ -197,6 +197,21 @@ const scenarios = {
     return { fits, listed, lines, waits, said: p.said('pl') };
   },
 
+  /* Of two copies on a title's page the second is only taken as a person picks it: what the offer
+     says of each, and the lines of the list of both. */
+  async pageTakenOnlyByAPerson() {
+    const why = 'the downloads by ELSE so far were of Another Show (2010)';
+    const p = titlePage({ found: { '/audio?': { found: [COPIES[0], { ...COPIES[1], why }] } } });
+    await p.open();
+    press(p.button('pl', 'audio'));
+    await settle();
+    const first = p.text('.lp-note')[0];
+    press(p.host.querySelector('.lp-show'));
+    const lines = p.text('.player-av-sub');
+    press(p.host.querySelectorAll('.lp-opt')[1]);
+    return { first, lines, second: p.text('.lp-note')[0] };
+  },
+
   async pageSubtitles() {
     const found = [{ file: 'a.srt', provider: 'Example Subs' }, { file: 'b.srt', provider: 'Example Subs' }];
     const p = titlePage({ found: { '/subtitles?': { found } }, asked: { '/subtitles': { subtitle: '99' } } });
@@ -351,6 +366,24 @@ const scenarios = {
       out[evicts ? 'on' : 'off'] = { cards: said, facts: p.host.querySelector('.lp-facts').textContent };
     }
     return out;
+  },
+
+  /* Of two copies found the second is one mediaman does not take by itself: what each card says, and
+     what the question before it is asked for says. */
+  async takenOnlyByAPerson() {
+    const why = 'the downloads by ELSE so far were of Another Show (2010)';
+    const copy = (told) => ({ languages: ['fr'], quality: '1080p', size_bytes: 1e9, age_days: 1, indexer: null, season_pack: false, loses: [], waits: false, evicts: false, why: told });
+    const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status: 'failed' }] },
+      { have: { languages: ['en'] }, found: [copy(null), copy(why)] }]);
+    p.langs.opened();
+    await settle();
+    press(p.langs.audioRows()[0]);
+    await settle();
+    const cards = p.host.querySelectorAll('.lp-ver');
+    const said = cards.map((c) => c.textContent);
+    press(cards[1]);
+    await settle();
+    return { cards: said, facts: p.host.querySelector('.lp-facts').textContent };
   },
 
   /* A copy search that fails says so in the server's words, else that mediaman did not answer. */

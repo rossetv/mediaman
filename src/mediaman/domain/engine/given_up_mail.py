@@ -11,14 +11,15 @@ from __future__ import annotations
 import sqlite3
 
 from mediaman.domain.engine.failures import _mail_given_up
+from mediaman.domain.engine.state import GAVE_UP_SQL
 
 
 def send_owed(conn: sqlite3.Connection) -> None:
     """Close the requests of every season and movie that has given up, as ``failures`` does
     when it gives up, so those whose close was lost are closed now."""
     rows = conn.execute(
-        "SELECT kind, title_id, season_number FROM engine_wanted_attempts"
-        " WHERE gave_up_at IS NOT NULL ORDER BY kind, title_id, season_number"
+        "SELECT kind, title_id, season_number FROM engine_wanted_attempts a"
+        f" WHERE {GAVE_UP_SQL} ORDER BY kind, title_id, season_number"
     ).fetchall()
     titles: dict[tuple[str, int], list[int]] = {}
     for row in rows:
