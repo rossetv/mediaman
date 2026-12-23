@@ -46,7 +46,7 @@ from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.library import presence, store, wanted
-from mediaman.domain.engine.live import reads
+from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.reasons import plain_reason
@@ -4045,6 +4045,53 @@ def test_of_the_copies_kept_for_a_film_only_the_newest_three_stay(conn, lib, cli
 
     assert [folder.exists() for _, folder in copies] == [False, True, True, True]
     assert [_state(conn, gid) for gid, _ in copies] == ["failed", "held", "held", "held"]
+
+
+def _kept_alike(conn, lib, client, *names):
+    """Copies of one film posted under nearly the same name, each in a folder of its own."""
+    movie = store.add_movie(conn, tmdb_id=21, title="Film", now=NOW)
+    return [_kept_copy(conn, lib, client, n, title_id=movie, movie_id=movie) for n in names]
+
+
+def test_a_kept_copy_is_removed_though_one_of_nearly_its_name_is_kept_too(conn, lib, client, make):
+    (_, mine), (other_gid, other) = _kept_alike(
+        conn, lib, client, "Film.2020.1080p.GRP", "Film 2020 1080p-GRP"
+    )
+    w = make()
+    w.poll()
+    now = datetime.fromtimestamp(START, UTC)
+    mapper = PathMapper([("/downloads", str(lib[0]))])
+
+    assert actions.remove_kept(conn, "on", mine.name, now=now, client=client, mapper=mapper)
+
+    assert not mine.exists() and other.exists() and _state(conn, other_gid) == "held"
+
+
+def test_of_copies_posted_under_nearly_one_name_only_the_newest_three_stay(conn, lib, client, make):
+    names = ["Film.2020.GRP", "Film 2020 GRP", "Film_2020_GRP", "Film-2020-GRP", "Film.2020-GRP"]
+    copies = _kept_alike(conn, lib, client, *names)
+    make().poll()
+    assert [folder.exists() for _, folder in copies] == [False, False, True, True, True]
+
+
+def test_a_folder_that_cannot_be_read_is_not_forgotten_as_gone(
+    conn, lib, client, make, monkeypatch
+):
+    folder = _past(conn, lib, client, "one")
+    client.finished = []
+
+    def unreadable(real):
+        def look(path, *args, **kwargs):
+            if str(path) == str(folder):
+                raise OSError(errno.EIO, "Input/output error", str(path))
+            return real(path, *args, **kwargs)
+
+        return look
+
+    for name in ("stat", "lstat"):
+        monkeypatch.setattr(os, name, unreadable(getattr(os, name)))
+    make()._forget_gone(conn)
+    assert set(kept_folders(conn)) == {str(folder)}
 
 
 def test_the_copies_of_different_episodes_do_not_crowd_each_other_out(conn, lib, client, make):

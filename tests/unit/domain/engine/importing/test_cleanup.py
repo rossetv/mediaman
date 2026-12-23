@@ -340,6 +340,34 @@ def test_a_folder_another_download_may_wait_in_stays_though_the_client_changed_i
     assert folder.is_dir() and done["t"].outcome is Outcome.KEPT
 
 
+@pytest.mark.parametrize(
+    ("place", "fields"),
+    [
+        ("/moved/mm-tv/One_ Another", {}),
+        (f"{ROOT}/Elsewhere", {"status": JobStatus.DELETED}),
+        (f"{ROOT}/Elsewhere", {"duplicate": True}),
+    ],
+    ids=["the same folder by another path", "deleted", "sent twice"],
+)
+def test_a_history_that_does_not_surely_place_a_download_elsewhere_leaves_the_folder(
+    lib, mapper, place, fields
+):
+    folder = lib / ".mediaman-incoming" / "mm-tv" / "One_ Another"
+    folder.mkdir()
+    client = _Client()
+    client.queue = list
+    client.history = lambda: [
+        _failed_job(f"{ROOT}/One_ Another", removal_deletes_files=False),
+        replace(_failed_job(place), client_id="8", tracking_id="waits", **fields),
+    ]
+    client.categories = lambda: [ClientCategory("mm-tv", ROOT)]
+
+    waits = [Grabbed("One: Another", "waits", "held")]
+    done = remove_jobs(client, ["t"], mapper=mapper, titles=waits)
+
+    assert folder.is_dir() and done["t"].outcome is Outcome.KEPT
+
+
 def test_the_last_of_the_jobs_that_share_a_folder_takes_it_along(lib, mapper):
     path = f"{ROOT}/Some.Show.S01E02"
     fields = {"removal_deletes_files": False}
