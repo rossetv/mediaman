@@ -668,7 +668,8 @@ def _can_mail(conn: sqlite3.Connection, secret_key: str) -> bool:
 
 
 def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
-    """The downloads held for a fault of ours, by title and reason, the longest held first."""
+    """The downloads that wait for a fix, by title and reason, the longest held first."""
+    from mediaman.domain.engine.importing.run import WAITS_FOR_A_FIX_SQL
     from mediaman.domain.engine.library import asking
 
     rows = conn.execute(
@@ -678,7 +679,7 @@ def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
         " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
         " LEFT JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        " WHERE g.state = 'held' AND g.our_fault = 1 ORDER BY g.state_since, g.id"
+        f" WHERE {WAITS_FOR_A_FIX_SQL} ORDER BY g.state_since, g.id"
     ).fetchall()
     waiting = asking.titles(conn) if rows else {}
     held: dict[tuple[str, int, str], tuple[str, set[tuple[int, int]]]] = {}
