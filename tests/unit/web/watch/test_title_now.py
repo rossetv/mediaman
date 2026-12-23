@@ -1046,16 +1046,42 @@ def test_a_file_plex_has_still_not_listed_a_day_on_is_waited_for(client, fake, c
     assert "Plex" not in viewer["plex"]["note"]
 
 
-@pytest.mark.parametrize("missing", ["plex", "file"])
-def test_nothing_is_awaited_of_plex_where_it_is_not_set_up_or_the_file_is_not_there(
-    client, fake, conn, tmp_path, missing
-):
+@pytest.mark.parametrize(
+    ("why", "said"),
+    [
+        ("plex", "Plex isn’t set up"),
+        ("disk", "disk this title is on isn’t connected"),
+        ("file", "file can’t be found"),
+    ],
+)
+def test_a_held_film_that_cannot_play_says_why(client, fake, conn, tmp_path, why, said):
     file = _on_disk(conn, fake, tmp_path)
-    if missing == "file":
+    if why != "plex":
         file.unlink()
         insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
+    if why == "file":
+        conn.execute("UPDATE engine_root_folders SET path = ?", (str(tmp_path / "films"),))
+        conn.commit()
 
-    assert _film(client)["plex"] is None
+    viewer = _film(client, "mia")
+
+    assert said in viewer["plex"]["note"]
+    assert viewer["plex"]["badge"] == "Can’t play yet"
+
+
+def test_a_held_show_that_cannot_play_says_why_and_offers_only_the_seasons_it_lacks(
+    client, fake, conn
+):
+    # A day and more after it came, so that it is no longer on its way.
+    fake.advance(timedelta(days=-2))
+    _engine_show(conn, fake)
+
+    now = _now(client, "tmdb-tv-601")
+
+    assert "Plex isn’t set up" in now["plex"]["note"]
+    askable = {s["number"] for s in now["seasons"] if s["askable"]}
+    assert 1 not in askable
+    assert 2 in askable
 
 
 def test_a_film_with_no_file_has_nothing_to_say_of_plex(client, fake):

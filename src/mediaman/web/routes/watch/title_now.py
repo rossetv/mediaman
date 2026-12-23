@@ -224,9 +224,9 @@ def _plex(
     arriving: bool,
     admin: bool,
 ) -> dict[str, str] | None:
-    """Why Plex keeps a file the engine holds from playing as this title, and what its cards
-    say then; for an admin also that a film's page plays a file of another. None where neither
-    is so. *arriving*: something of it is on its way, or has only just landed."""
+    """Why a file the engine holds does not play as this title, and what its cards say then;
+    for an admin also that a film's page plays a file of another. None where neither is so.
+    *arriving*: something of it is on its way, or has only just landed."""
     # A show that plays says nothing of one wrong episode among its right ones.
     if title.engine is None or (library_ref is not None and not (admin and title.kind == "movie")):
         return None
@@ -265,8 +265,12 @@ def _plex(
             f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
             " an admin puts it right."
         )
-    elif arriving or not _awaits_listing(conn, files):
+    elif arriving:
         return None
+    elif not plex_is_configured(conn):
+        note = "It’s here, but Plex isn’t set up yet, so it can’t be played."
+    elif not _seen_on_disk(files):
+        note = _unseen_said(conn, *ours)
     elif admin:
         note = "It’s in place, and waits for Plex to list it."
     else:
@@ -274,16 +278,23 @@ def _plex(
     return {"note": note, "badge": _CANT_PLAY}
 
 
-def _awaits_listing(conn: sqlite3.Connection, files: list[str]) -> bool:
-    """Whether Plex is set up and one of *files* is here to be listed. A disk that gives no
-    answer soon has none of them: its files are waited for by nobody."""
+def _seen_on_disk(files: list[str]) -> bool:
+    """Whether one of *files* can be seen. A disk that gives no answer soon has none of them."""
     from mediaman.domain.engine.library import on_disk
 
-    if not plex_is_configured(conn):
-        return False
     folder = os.path.dirname(files[0])
     seen = on_disk.look_at_all([folder], lambda _: any(map(os.path.isfile, files)), seconds=2.0)
     return bool(seen.get(folder))
+
+
+def _unseen_said(conn: sqlite3.Connection, kind: Literal["movie", "tv"], tmdb_id: int) -> str:
+    """Why the files the engine holds of a title cannot be seen."""
+    from mediaman.domain.engine.library import presence
+
+    row = _engine_row(conn, kind, tmdb_id)
+    if row is not None and presence.library_away(conn, kind, row["id"]) is not None:
+        return "The disk this title is on isn’t connected, so it can’t be played."
+    return "Its file can’t be found, so it can’t be played just now."
 
 
 def _rows(

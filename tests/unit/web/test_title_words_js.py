@@ -728,6 +728,18 @@ def test_a_film_plex_keeps_from_playing_is_told_why_and_is_not_got_again() -> No
     assert _stand("ttl_coming", item=arrived, plex=plex)["mode"] == "none"
 
 
+def test_a_show_that_cannot_play_is_still_offered_the_seasons_it_lacks() -> None:
+    plex = {"note": "It waits for Plex.", "badge": "Can’t play yet"}
+    lacked = TITLES["ttl_none_show"]["now"]["seasons"][1]
+    held = {**TITLES["ttl_none_show"]["now"]["seasons"][0], "status": "held", "askable": False}
+
+    button = _stand("ttl_none_show", seasons=[held, lacked], tracked=True, plex=plex)
+    nothing = _stand("ttl_none_show", seasons=[held], tracked=True, plex=plex)
+
+    assert (button["mode"], button["seasons"]) == ("get", [lacked["number"]])
+    assert nothing["mode"] == "none"
+
+
 def test_a_film_that_plays_another_films_file_keeps_its_play_and_is_told_so() -> None:
     plex = {"note": "Plex has it wrong.", "badge": "Needs you"}
 

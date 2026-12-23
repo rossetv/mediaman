@@ -201,8 +201,9 @@
 
   function standing(d, now, admin) {
     if (d.play && d.in_library) return shown('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
-    // Its files are here already: asking would fetch them a second time.
-    if (now.plex) return shown('none', '', null);
+    // Its files are here already: asking would fetch them a second time. A show's get asks
+    // only for the seasons that lack something.
+    if (now.plex && d.kind === 'movie') return shown('none', '', null);
     if (now.item) {
       if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', 'Out ' + day(now.airs, true), 'i-clock');
       return onItsWay(now.item, now, admin);
