@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shutil
 from datetime import datetime, timedelta
 
 import pytest
@@ -36,6 +37,8 @@ class _Home:
         self.watched: list[str] = []
         self.sessions: list[PlexSession] = []
         self.plex_answers, self.asked = True, 0
+        #: What mediaman's own players play.
+        self.own: set[str] = set()
         root = tmp_path / "tv"
         self.job = root / ".mediaman-incoming" / "mm-tv" / PACK
         self.job.mkdir(parents=True)
@@ -82,6 +85,9 @@ class _Home:
             for key in self.watched
         ] + self.sessions
 
+    def playing_keys(self):
+        return self.own
+
     def _read(self, _path):
         self.reads += 1
         return 3000.0
@@ -89,7 +95,7 @@ class _Home:
     def importer(self, **kw):
         return Importer(
             lambda: self.conn, clock=lambda: self.now.isoformat(), read=self._read,
-            playing=lambda conn: playing_now(conn, self._sessions), **kw,
+            playing=lambda conn: playing_now(conn, self._sessions, players=self), **kw,
         )  # fmt: skip
 
     def state(self):
@@ -230,6 +236,60 @@ def test_what_plays_before_the_library_lists_it_holds_only_what_it_may_be(home, 
 
     assert home.old(1).exists() is waits
     assert not home.old(2).exists()
+
+
+@pytest.mark.parametrize("player", ["Plex", "mediaman's own"])
+def test_an_episode_plex_has_under_no_id_is_known_by_its_files_name(home, player):
+    importer = home.importer()
+    home.later(hours=1)
+    listed = [{"key": "e1", "number": 1, "path": "/elsewhere/tv/old 1.mkv"}]
+    home.conn.execute(
+        "UPDATE media_items SET tmdb_id = NULL, episode_keys = ?", (json.dumps(listed),)
+    )
+    home.conn.commit()
+    if player == "Plex":
+        home.sessions = [
+            dataclasses.replace(_session(path="/elsewhere/tv/old 1.mkv"), rating_key="e1")
+        ]
+    else:
+        home.own = {"e1"}
+
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    assert home.old(1).exists() and not home.old(2).exists()
+
+
+def test_a_copy_in_place_as_mediaman_stopped_is_taken_in_and_never_left_behind(home):
+    def copies(src, dest, **_kw):
+        shutil.copy(src, dest)
+        raise KeyboardInterrupt
+
+    importer = home.importer(move=copies)
+    home.later(hours=1)
+    with pytest.raises(KeyboardInterrupt):
+        importer.import_job(JOB, str(home.job))
+    home.watched = ["e1", "e2"]
+
+    importer = home.importer()
+    home.later(hours=1)
+    assert importer.resume(home.grab).result is Result.WATCHED
+
+    # Its file is the title's now, so a stop leaves nothing behind that nothing knows of.
+    [placed] = home.new(1)
+    file = store.get_episode_file(home.conn, store.get_episode(home.conn, home.eps[0])["file_id"])
+    assert file["relative_path"].endswith(placed.name) and home.old(1).exists()
+    assert not state.import_waits(home.conn, home.grab)
+
+
+def test_the_hours_of_a_wait_end_with_the_download_being_held(home):
+    importer = home.importer()
+    home.later(hours=1)
+    home.plex_answers = False
+    importer.import_job(JOB, str(home.job))
+    assert state.doubted_since(home.conn, home.grab)
+
+    state.set_grab_state(home.conn, home.grab, "held", NOW, error="full", our_fault=True)
+
+    assert state.doubted_since(home.conn, home.grab) is None
 
 
 def test_one_left_paused_for_hours_no_longer_counts_as_watching(home, caplog):

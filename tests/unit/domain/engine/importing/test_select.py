@@ -461,6 +461,9 @@ def test_a_long_video_in_a_folder_of_extras_is_not_taken_for_a_film_that_runs_sh
     assert not _taken({extra: (300, 76), "x81hd.mkv": (2300, 6)}, _film(minutes=46))[0]
     assert _taken({name: (300, 76), "x81hd.mkv": (2300, 6)}, _film(minutes=46))[0] == {name}
     assert _taken({extra: (300, 46), "x81hd.mkv": (2300, 6)}, _film(minutes=46))[0] == {extra}
+    # A sample beside it is no other video, and a folder "Other" says little of a longer cut.
+    lone = {"Other/x81hd.mkv": (2300, 120), "x81hd-sample.mkv": (30, 1)}
+    assert _taken(lone, _film(minutes=100))[0] == {"Other/x81hd.mkv"}
 
 
 def test_what_names_a_wanted_episode_is_no_extra_beside_a_larger_other_one():

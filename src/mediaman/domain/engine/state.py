@@ -399,7 +399,9 @@ def set_grab_state(
         conn.execute(
             "UPDATE engine_grabs SET state = ?, state_since = ?, updated_at = ?,"
             " last_error = COALESCE(?, last_error), our_fault = COALESCE(?, our_fault),"
-            " client_job_id = COALESCE(?, client_job_id) WHERE id = ?",
+            " client_job_id = COALESCE(?, client_job_id),"
+            # What held it may take days: a wait after that is one of its own.
+            " doubted_since = CASE WHEN ? THEN NULL ELSE doubted_since END WHERE id = ?",
             (
                 new_state,
                 now,
@@ -407,6 +409,7 @@ def set_grab_state(
                 error,
                 None if our_fault is None else int(our_fault),
                 client_job_id,
+                new_state == "held",
                 grab_id,
             ),
         )

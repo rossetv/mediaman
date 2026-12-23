@@ -1955,6 +1955,28 @@ def test_a_lone_half_is_told_by_how_long_the_shows_other_episodes_run(conn, lib,
     assert is_not_placed(grab["state"], grab["last_error"])
 
 
+@pytest.mark.parametrize("name", ["Part.1", "1of2", "cd1"])
+@pytest.mark.parametrize("runtime", [None, 18], ids=["no runtime", "one far too low"])
+def test_a_part_never_replaces_a_file_whose_length_cannot_be_read(conn, lib, show, name, runtime):
+    root, job = lib
+    _, eps = show
+    conn.execute("UPDATE engine_episodes SET title = 'Pilot'")
+    conn.commit()
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    half, extra = f"Example.Show.S01E01.{name}.mkv", "Example.Show.S01E01.Making.Of.mkv"
+    _video(job / half, b"x" * 100)
+    _video(job / extra)  # nor does what lies beside it
+    gid = _grab(conn, [eps[0]])
+    read = _reads({half: 22 * 60.0, extra: 25 * 60.0})
+
+    result = _importer(conn, read=read, minutes=runtime).import_job(_job(), str(job))
+
+    assert _current(conn, eps[0])["id"] == old and not result.folder_removable
+    assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    grab = state.get_grab(conn, gid)
+    assert is_not_placed(grab["state"], grab["last_error"])
+
+
 @pytest.fixture
 def lengths():
     """The minutes of each file by its size, whatever its name, and what reads them."""

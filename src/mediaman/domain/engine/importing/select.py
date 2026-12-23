@@ -1052,7 +1052,11 @@ class Videos:
         None, and the rest with why each is left."""
         doubt = Left(group[0], Reason.NOT_MAIN)
         may_be = [f for f in group if not self._extra_by_its_folder(f)]
-        if not may_be:
+        if part := next(filter(self._part_for_unknown, group), None):
+            # Nor is anything beside it, which may be less still.
+            why = "its name says it is only a part, and how long the file there runs is not known"
+            may_be, doubt = [], Left(part, Reason.NOT_MAIN, why)
+        elif not may_be:
             doubt = Left(group[0], Reason.NOT_MAIN, "it is in a folder of extras")
         elif self._is_pack and len({copy_name(f) for f in group if not self.unread(f)}) > 1:
             may_be = [f for f in group if self.named(f).named is Named.OURS]
@@ -1102,14 +1106,21 @@ class Videos:
         asked for is known to, and does not say by its name that it is the title all the same."""
         expected, length = self._expected(file), self.length(file)
         return bool(
-            len(self.files) > 1
-            and _EXTRAS_FOLDER.search(file.relative)
+            _EXTRAS_FOLDER.search(file.relative)
+            and any(f != file and _named_aside(f) is None for f in self.files)
             and expected
             and length
             and length > FITS * expected
             and self.claim(file) is None
             and self.named(file).named is not Named.OURS
         )
+
+    def _part_for_unknown(self, file: VideoFile) -> bool:
+        """Whether *file* is named as a part, and would take the place of a file whose length cannot
+        be read: the stored runtime may be far too short, and that file whole."""
+        ids = self.episodes(file)
+        there = [self._elsewhere.library(held) for held in (ids, *((one,) for one in ids))]
+        return 0.0 in there and self._numbers_a_part(file)
 
     def _by_name(self, group: Sequence[VideoFile]) -> tuple[VideoFile | None, Left]:
         """The one of *group* to take where no length says which is the whole, or None with why:
@@ -1160,7 +1171,7 @@ class Videos:
         ):
             return False
         had = self._elsewhere.library(ids)
-        if had is not None and (length or 0) < (SURE * had or 1):
+        if had is not None and (not had or (length or 0) < SURE * had):
             return False  # nor does it take the place of a longer file, or of one not measured
         if not length:
             return True

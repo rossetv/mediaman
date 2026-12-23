@@ -1525,8 +1525,10 @@ class Importer:
             and copied is None
             # One a crash left aside is at no name to be watched by: the new one takes it at once.
             and not (aside and os.path.lexists(aside))
-            # Nor is one a crash caught after the new one was put in place beside it held up.
+            # Nor is one a crash caught after the new one was put in place beside it held up: that
+            # is to be the title's before anything can stop the import.
             and os.path.lexists(src)
+            and not _same_file(src, target)
             and self._is_watched(conn, grab, title, episode_ids, at_last=False) is not False
         ):
             self._check_live(conn, grab, episode_ids, cancelled)

@@ -107,7 +107,8 @@ def _seen(conn: sqlite3.Connection, playing: PlayingNow, old: Old) -> _Seen:
         *((session.rating_key, session) for session in playing.sessions),
     ):
         if key in known:
-            may_be = known[key]
+            # Plex may have it under another title, or none, and the library sync an older path.
+            may_be = known[key] or (session is not None and _is_its_file(session.path, old))
         elif session is None:
             may_be = key not in described
         else:
@@ -133,10 +134,10 @@ def _listed(conn: sqlite3.Connection, playing: PlayingNow, old: Old) -> Iterator
         film = item["media_type"] == "movie"
         same = film is not bool(old.places) and any(item[name] == value for name, value in ids)
         if film:
-            yield str(item["id"]), same or item["file_path"] in old.paths
+            yield str(item["id"]), same or _is_its_file(item["file_path"], old)
         for one in json.loads(item["episode_keys"] or "[]"):
             at = (item["season_number"], one["number"])
-            yield str(one["key"]), one["path"] in old.paths or (same and at in old.places)
+            yield str(one["key"]), _is_its_file(one["path"], old) or (same and at in old.places)
 
 
 def _may_be(session: PlexSession, old: Old) -> bool:
@@ -145,8 +146,7 @@ def _may_be(session: PlexSession, old: Old) -> bool:
     if session.media and session.media != ("episode" if old.places else "movie"):
         return False
     if session.path:
-        # Plex may see the library under another folder.
-        return _file_name(session.path) in map(_file_name, old.paths)
+        return _is_its_file(session.path, old)
     if session.name and not same_words([session.name], old.names):
         return False
     if old.places:
@@ -154,6 +154,12 @@ def _may_be(session: PlexSession, old: Old) -> bool:
         return None in at or at in old.places
     year = old.title["year"]
     return not (session.year and year) or abs(session.year - year) <= 1
+
+
+def _is_its_file(path: str | None, old: Old) -> bool:
+    """Whether *path* is of a file of *old*, by its name: Plex may see the library under another
+    folder."""
+    return bool(path) and _file_name(path or "") in map(_file_name, old.paths)
 
 
 def _file_name(path: str) -> str:
