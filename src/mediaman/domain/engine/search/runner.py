@@ -62,6 +62,7 @@ from typing import Any, NamedTuple
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
     HOME_RULES,
+    NOTHING_NEW,
     STOPPED,
     DailyLimitUsed,
     EngineUnavailable,
@@ -284,10 +285,11 @@ def _taking(
     live: TitleContext,
     season: int | None,
     episode: int | None,
-) -> tuple[Candidate, list[int], list[int]]:
+) -> tuple[Candidate, list[int], list[int], bool]:
     """What choosing the judged copy for a season or episode, or the film, takes: the copy, holding
     only those episodes, what was asked for, and those of it no download is under way for. *ctx*
-    is what the copy is judged in, where all is wanted; *live* has what is wanted and coming."""
+    is what the copy is judged in, where all is wanted; *live* has what is wanted and coming. The
+    last says that choosing it would fetch nothing, though none of it is on its way."""
     candidate = verdict.candidate
     if ctx.unit.kind == "movie":
         asked = [ctx.unit.title_id]
@@ -302,6 +304,7 @@ def _taking(
         held = candidate.episode_ids
     coming = live.active
     free = [i for i in asked if i not in coming]
+    nothing = False
     if candidate.season_pack and ctx.unit.kind == "tv":
         seasons = {e.season for e in ctx.episodes if e.id in asked}
         missing = {
@@ -310,20 +313,28 @@ def _taking(
             if e.season in seasons and e.id in live.wanted and e.id not in ctx.standings
         }
         taken = (set(free) | missing) - coming
-        if episode is None and any(i not in ctx.standings for i in asked):
+        lacks = any(
+            e.aired and e.season in seasons and e.id not in ctx.standings for e in ctx.episodes
+        )
+        if episode is None and lacks:
             # While one is missing, a file goes only for a copy with nothing against it.
             barred = any(r.reason not in _OF_ONE_FILE for r in verdict.rejections)
             better = set() if barred else bettered(candidate, ctx)
             taken &= {i for i in asked if i not in ctx.standings} | better
             if not taken:
-                free = []  # all that is missing is on its way
+                nothing = coming.isdisjoint(candidate.episode_ids)
+                free = []  # nothing of it is to be fetched
         kept = tuple(i for i in candidate.episode_ids if i in (taken or asked))
         candidate = replace(candidate, episode_ids=kept)
     else:
         # One post is taken whole: what else it holds is asked for with it.
         asked = [*dict.fromkeys([*asked, *held])]
         free = [] if coming.intersection(held) else free
-    return candidate, asked, free
+    return candidate, asked, free, nothing
+
+
+#: What is said of such a copy.
+_NOTHING_NEW = Rejection(RejectionKind.PROFILE, NOTHING_NEW, Reason.NOTHING_NEW)
 
 
 def _with_takes(
@@ -1507,7 +1518,7 @@ class SearchRunner:
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> Offers:
         """What ``Engine.offers`` answers."""
-        conn, ctx, offers = self._offered(key, season, episode)
+        conn, ctx, offers = self._offered(key, season, episode, by_hand=True)
         lacking = [
             r for r in offers.releases if any(x.reason is Reason.NO_SPACE for x in r.rejections)
         ]
@@ -1556,19 +1567,25 @@ class SearchRunner:
             e.id in candidate.episode_ids and episode in (None, e.number) for e in its
         ):
             raise SearchAgain
-        candidate, asked, free = _taking(verdict, ctx, live, season, episode)
-        release = self._release(key, candidate, (), numbers, now)
+        candidate, asked, free, nothing = _taking(verdict, ctx, live, season, episode)
+        release = self._release(key, candidate, (_NOTHING_NEW,) if nothing else (), numbers, now)
         release = _with_takes(release, candidate, ctx, free)
         replaces = any(slot in ctx.standings for slot in _slots(candidate, ctx))
         return ToTake(release, ctx.unit, asked, free, replaces)
 
     def _offered(
-        self, key: TitleKey, season: int | None = None, episode: int | None = None
+        self,
+        key: TitleKey,
+        season: int | None = None,
+        episode: int | None = None,
+        *,
+        by_hand: bool = False,
     ) -> tuple[sqlite3.Connection, TitleContext, Offers]:
         """What the indexers offer for the title, or one season or episode of it: what the
         engine would take first, best first, then the rest with every rejection, and which
         indexers have not been heard in full. Eviction, wanting and downloads under way are left
-        to ``grab``, as the contract has it."""
+        to ``grab``, as the contract has it. Only a list to choose from *by_hand* says of a pack
+        that it would bring nothing: whoever asks for another language wants the files it has."""
         if episode is not None and season is None:
             raise ValueError("an episode needs its season")
         conn, now, ctx = self._looking(key, season)
@@ -1615,8 +1632,11 @@ class SearchRunner:
         releases = []
         for c in listed:
             verdict = by_key[_key(c)]
-            taken, _, free = _taking(verdict, ctx, live, season, episode)
-            release = self._release(key, c, verdict.rejections, numbers, now)
+            taken, _, free, nothing = _taking(verdict, ctx, live, season, episode)
+            said = (
+                (*verdict.rejections, _NOTHING_NEW) if nothing and by_hand else verdict.rejections
+            )
+            release = self._release(key, c, said, numbers, now)
             releases.append(_with_takes(release, taken, ctx, free))
         unheard = tuple(
             Unheard(

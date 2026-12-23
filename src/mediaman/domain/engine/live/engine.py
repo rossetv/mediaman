@@ -552,6 +552,8 @@ class LiveEngine:
             if here := self._on_its_way(conn, take):
                 return here
             release = take.release
+            if any(r.reason is api.Reason.NOTHING_NEW for r in release.rejections):
+                raise api.GrabRefused(api.NOTHING_NEW)
             verdict, ctx = runner.verdict_for(release, replace_existing=take.replaces, by_hand=True)
             its = verdict.candidate.episode_ids if key.kind == "tv" else (ctx.unit.title_id,)
             try:

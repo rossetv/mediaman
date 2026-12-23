@@ -25,6 +25,7 @@ from mediaman.domain.engine.api import (
     NO_ROOM,
     NO_ROOM_CAME,
     NOT_FETCHED,
+    NOTHING_NEW,
     STOPPED,
     UNWANTED,
     Added,
@@ -640,7 +641,8 @@ class FakeEngine:
                 if e is not None and season in (None, e.season)
             ]
             takes = tuple(e for e in takes if e in its or e in missing)
-        return replace(release, takes=takes, replaces=tuple(e for e in takes if e in files))
+        there = tuple(e for e in takes if e in files)
+        return replace(release, takes=takes, replaces=there)
 
     def offers(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
@@ -649,6 +651,9 @@ class FakeEngine:
         for release in self.search_releases(key, season, episode):
             said = tuple(r for r in release.rejections if r.reason is not Reason.NO_SPACE)
             lacks = len(said) < len(release.rejections)
+            covered = self._covered(key) & set(release.episodes)
+            if release.season_pack and episode is None and not release.takes and not covered:
+                said = (*said, Rejection(RejectionKind.PROFILE, NOTHING_NEW, Reason.NOTHING_NEW))
             if lacks and not self._comes(release):
                 said = (
                     *said,
@@ -691,7 +696,7 @@ class FakeEngine:
         self._answering()
         tracked = self._tracked(key)
         offered = next(
-            (r for r in self.search_releases(key, season, episode) if r.id == copy_id), None
+            (r for r in self.offers(key, season, episode).releases if r.id == copy_id), None
         )
         if offered is None:
             raise SearchAgain
@@ -712,6 +717,8 @@ class FakeEngine:
             raise AlreadyComing(coming.release.name, coming.ref)
         if any(_unit(s) in tracked.evicted for s in slots):
             raise Evicted(f"{tracked.title.name} was evicted")
+        if any(r.reason is Reason.NOTHING_NEW for r in offered.rejections):
+            raise GrabRefused(NOTHING_NEW)
         judged = self._judged(offered)
         if refused := [
             r
