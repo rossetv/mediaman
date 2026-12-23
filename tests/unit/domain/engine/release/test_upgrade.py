@@ -209,3 +209,14 @@ def test_movie_ladder_uses_its_own_order() -> None:
         p, _s(q.HDTV_1080P), _s(q.WEBDL_1080P)
     )  # 1080 web outranks 1080 hdtv for movies
     assert not is_upgrade(p, _s(q.BLURAY_2160P), _s(q.REMUX_2160P))
+
+
+@pytest.mark.parametrize(
+    ("candidate", "expected"),
+    [(q.DVD, False), (q.BLURAY_576P, False), (q.HDTV_720P, True), (q.WEBDL_1080P, True)],
+)
+def test_only_a_copy_of_720p_or_more_replaces_a_file_of_unnamed_quality(candidate, expected):
+    profile = _profile(min_quality=q.SDTV)
+    current = _s(q.UNKNOWN, unknown_gives_way=True)
+
+    assert is_upgrade(profile, current, _s(candidate)) is expected

@@ -72,13 +72,16 @@ def is_upgrade(
     if current is None:
         return True
     # A file off the ladder is never replaced; one of unknown quality only where the engine chose
-    # it knowing that, and only by a known one, so never twice.
+    # it knowing that, and only by one of 720p or more, so never twice: it may well be a good copy,
+    # which an SD one would not better.
     current_rank = profile.rank(current.quality)
     candidate_rank = profile.rank(candidate.quality)
     if current_rank is None or candidate_rank is None:
         return False
     if current.quality == q.UNKNOWN and not (
-        current.unknown_gives_way and candidate.quality != q.UNKNOWN and profile.upgrades_allowed
+        current.unknown_gives_way
+        and candidate.quality.resolution >= 720
+        and profile.upgrades_allowed
     ):
         return False
     if gives_up_language(current, candidate.score) or candidate.heard > current.heard:
