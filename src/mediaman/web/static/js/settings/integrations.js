@@ -301,6 +301,8 @@
     return newest[service];
   }
   function isNewest(service, run) { return newest[service] === run; }
+  /* The run of each service's pressed Test while it is unanswered. */
+  var pressed = {};
 
   function serviceName(btn) {
     var h = btn.closest('.intg-card') && btn.closest('.intg-card').querySelector('h3');
@@ -570,6 +572,8 @@
     },
 
     answered: function (service, answer) {
+      // What the person asked to be tested stands: the test still running, or its answer for typed values.
+      if ((standing[service] || {}).typed || (pressed[service] && isNewest(service, pressed[service]))) return;
       begin(service);
       paintAnswer(service, answer);
     },
@@ -771,7 +775,7 @@
       }
 
       function testService(service, btn) {
-        var run = begin(service);
+        var run = pressed[service] = begin(service);
         // Values the card holds and the server has not are tested in place of the saved ones.
         var typed = !!btn && self.hasEdits(btn);
         if (service === 'email') mailTested = shownMail;
@@ -791,6 +795,7 @@
         }) : MM.api.post(url))
           .then(function (res) {
             if (!isNewest(service, run)) return;
+            pressed[service] = 0;
             self.setConnStatus(service, 'ok', 'Connected', typed);
             if (!typed) tell(service, { ok: true });
             if (btn) { btn.textContent = 'OK ✓'; self.announce(service, serviceName(btn) + ': Connected'); }
@@ -799,6 +804,7 @@
           })
           .catch(function (err) {
             if (!isNewest(service, run)) return;
+            pressed[service] = 0;
             if (err && err.error === 'reauth_cancelled') { untested(service, btn); btn = null; return; }
             // MM.api rejects on ok:false too, so a failed test lands here.
             var label = setFailedStatus(service, err, typed);
