@@ -61,6 +61,9 @@ from mediaman.web.routes.poster.cache import (
     get_cache_dir as _get_cache_dir,
 )
 from mediaman.web.routes.poster.cache import (
+    is_filled as _is_filled,
+)
+from mediaman.web.routes.poster.cache import (
     read_sidecar_mime as _read_sidecar_mime,
 )
 from mediaman.web.routes.poster.cache import (
@@ -246,12 +249,13 @@ def is_not_modified(request: Request | None, etag: str, mtime: float | None = No
 def _read_cached(path: Path) -> tuple[bytes, os.stat_result] | None:
     """The cached picture at *path* and its stat, read whole now, since a refresh may replace
     the file, or a sweep delete it, before a response streamed from it is sent; None when it
-    is not there."""
+    is not there or holds no picture."""
     try:
         with path.open("rb") as held:
-            return held.read(), os.fstat(held.fileno())
+            content, stat = held.read(), os.fstat(held.fileno())
     except OSError:
         return None
+    return (content, stat) if _is_filled(content) else None
 
 
 def _refresh_later(path: Path, refresh: Callable[[], bool | None]) -> None:

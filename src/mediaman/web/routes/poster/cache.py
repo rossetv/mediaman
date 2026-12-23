@@ -90,6 +90,11 @@ def _sidecar_path(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".mime")
 
 
+def is_filled(content: bytes) -> bool:
+    """False for an empty picture, or one that is all zero bytes, as a crash can leave a file."""
+    return any(content)
+
+
 def fetched_at(path: Path) -> float | None:
     """When the cached picture at *path* was fetched; None for one cached before that was
     kept, which has no sidecar."""

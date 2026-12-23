@@ -38,7 +38,7 @@ from mediaman.platform.http import (
 )
 from mediaman.shared.format import log_snippet
 from mediaman.web.repository.poster import PosterIds, fetch_plex_credentials, fetch_poster_ids
-from mediaman.web.routes.poster.cache import ALLOWED_IMAGE_MIMES
+from mediaman.web.routes.poster.cache import ALLOWED_IMAGE_MIMES, is_filled
 
 logger = logging.getLogger(__name__)
 
@@ -296,7 +296,7 @@ def _fetch_plex_image(
         try:
             response = client.get(url, headers={"X-Plex-Token": plex_token})
             declared = response.headers.get("Content-Type")
-            if declared and _is_no_picture(declared):
+            if (declared and _is_no_picture(declared)) or not is_filled(response.content):
                 logger.warning("Plex %s for rating_key=%s is no picture", image, rating_key)
                 unreachable = True
                 continue
@@ -435,7 +435,9 @@ def _fetch_allowed_poster_bytes(
     client = http_client if http_client is not None else _POSTER_HTTP
     try:
         response = client.get(poster_url)
-        return response.content, safe_mime(response.headers.get("Content-Type"))
+        if is_filled(response.content):
+            return response.content, safe_mime(response.headers.get("Content-Type"))
+        logger.warning("Poster from %s is empty", poster_url)
     except SafeHTTPError as exc:
         logger.warning(
             "Poster fetch refused/failed: %s (%s): %s",

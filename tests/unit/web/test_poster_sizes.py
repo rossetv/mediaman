@@ -320,6 +320,22 @@ class TestBareOriginal:
         assert bare.exists()
 
 
+@pytest.mark.parametrize("damage", [b"", bytes(64)], ids=["empty", "zeros"])
+def test_a_held_file_that_is_no_picture_is_fetched_again(client, plex, tmp_path, damage):
+    _get(client)
+    _cache_file(tmp_path, "12345:w600").write_bytes(damage)
+
+    assert _get(client).content == b"picture"
+    assert _cache_file(tmp_path, "12345:w600").read_bytes() == b"picture"
+
+
+def test_an_empty_answer_from_plex_is_neither_served_nor_kept(client, plex, tmp_path):
+    plex.body = b""
+
+    assert _get(client).status_code == 503
+    assert not _cache_file(tmp_path, "12345:w600").exists()
+
+
 _NOT_RESIZED = [
     pytest.param("resizer_refuses", 500, id="500"),
     pytest.param("resizer_refuses", 400, id="400"),
