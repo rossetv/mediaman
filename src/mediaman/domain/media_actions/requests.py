@@ -868,10 +868,10 @@ def engine_show_id(
 
 def _library_tvdb_id(conn: sqlite3.Connection, tmdb_id: int) -> int | None:
     """The TVDB id mediaman's own rows give the show *tmdb_id*: its scan, then its removals."""
+    # No last_* columns: each is kept on its own, so two can be of different Plex matches.
     for sql in (
-        "SELECT COALESCE(tvdb_id, last_tvdb_id) FROM media_items"
-        " WHERE COALESCE(tmdb_id, last_tmdb_id) = ? AND media_type != 'movie'"
-        " AND COALESCE(tvdb_id, last_tvdb_id) IS NOT NULL LIMIT 1",
+        "SELECT tvdb_id FROM media_items WHERE tmdb_id = ? AND media_type != 'movie'"
+        " AND tvdb_id IS NOT NULL LIMIT 1",
         "SELECT tvdb_id FROM deleted_media WHERE tmdb_id = ? AND tvdb_id IS NOT NULL"
         " AND media_type != 'movie' ORDER BY audit_id DESC LIMIT 1",
     ):
@@ -908,10 +908,15 @@ def add_title(
     """
     if kind == "tv":
         # Before anything is noted: the engine's mails and lists go by its own id.
-        held = engine_show_id(
-            watch_catalog.download_view(), tmdb_id, _library_tvdb_id(conn, tmdb_id)
-        )
-        tmdb_id = held or tmdb_id
+        view = watch_catalog.download_view()
+        tvdb_id = _library_tvdb_id(conn, tmdb_id)
+        tmdb_id = engine_show_id(view, tmdb_id, tvdb_id) or tmdb_id
+        # A missed read may hide the series held, and the add would make a second copy.
+        if tvdb_id and isinstance(view, watch_catalog.EngineView) and not view.answers_for("tv"):
+            role = get_user_role(conn, user) or "viewer"
+            return _engine_unavailable(
+                conn, role, EngineUnavailable("Downloads aren’t answering right now.")
+            )
     picks = seasons or SeasonPicks()
     token = _seasons_dedup_token(picks.monitored_seasons, picks.search_seasons)
     if limited:

@@ -23,6 +23,7 @@ from mediaman.domain.engine.config_store import add_client, add_indexer
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library.store import add_movie
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.domain.media_actions import requests as svc
 from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.shared.audit import log_audit
@@ -957,3 +958,55 @@ def test_a_show_nothing_ties_to_a_held_series_is_added_under_its_own_number(
 
     assert _ask_plex_s(conn).started
     assert PLEX_SHOW in fake.states([PLEX_SHOW])
+
+
+@pytest.mark.parametrize(
+    "matches",
+    [
+        [(SHOW.tmdb_id, 9701), (PLEX_SHOW.tmdb_id, None)],
+        [(PLEX_SHOW.tmdb_id, None), (None, 9701)],
+    ],
+    ids=["matched afresh with no TVDB id", "matched afresh with no TMDB id"],
+)
+def test_numbers_of_two_plex_matches_never_send_an_ask_to_another_show(conn, users, fake, matches):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.know_show(PLEX_SHOW.tmdb_id, "Tin Harbour", tvdb_id=9702, seasons={1: [PAST], 2: [PAST]})
+    for tmdb_id, tvdb_id in matches:
+        item = {"plex_rating_key": "81", "title": "Season 1", "season_number": 1}
+        item |= {"tmdb_id": tmdb_id, "tvdb_id": tvdb_id}
+        upsert_media_item(
+            conn, item=item, library_id="1", media_type="tv_season", import_date=None
+        )  # fmt: skip
+    conn.commit()
+
+    result = _ask_plex_s(conn, seasons=SeasonPicks(monitored_seasons=[2], search_seasons=[2]))
+
+    assert result.ok
+    assert 2 in {s.number for s in fake.states([PLEX_SHOW])[PLEX_SHOW].seasons if s.wanted}
+    assert 2 not in _wanted(fake)
+    for table in ("user_download_requests", "download_notifications"):
+        noted = {r["tmdb_id"] for r in conn.execute(f"SELECT tmdb_id FROM {table}")}
+        assert noted == {PLEX_SHOW.tmdb_id}, table
+
+
+def test_a_show_is_not_added_while_the_engine_cannot_say_whether_it_holds_it(
+    conn, users, fake, monkeypatch
+):
+    fake.add_title(SHOW, frozenset({1}))
+    _plex_files_it_as_777(conn, fake)
+
+    answered = fake.title_for
+
+    def missed_once(kind, **ids):
+        monkeypatch.setattr(fake, "title_for", answered)
+        raise EngineUnavailable("no answer")
+
+    monkeypatch.setattr(fake, "title_for", missed_once)
+
+    result = _ask_plex_s(conn, user="guest")
+
+    assert (result.ok, result.status, result.reason) == (False, 503, "unanswered")
+    assert set(fake.states([SHOW, PLEX_SHOW])) == {SHOW}
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
+    assert _ask_plex_s(conn, user="guest").ok
+    assert set(fake.states([SHOW, PLEX_SHOW])) == {SHOW}
