@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import re
+from inspect import getsource
 from pathlib import Path
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.eviction import copies, line
 from mediaman.main import create_app
 from mediaman.platform.db import set_connection
 from tests.helpers.assets import loaded_files
@@ -181,3 +184,9 @@ def test_every_reason_the_server_gives_for_not_reclaimable_has_words_in_the_pane
     words = re.search(r"var WHY = \{(.*?)\};", js, flags=re.S).group(1)
 
     assert "hardlinked: 'Hardlinked: removing it frees no space'" in words
+    # What a line says of a title: its status, and the reason where it has one.
+    given = re.findall(r'(?:return|state, reason =) "(\w+)", (?:"(\w+)"|None)', getsource(line))
+    codes = {reason or status for status, reason in given} | set(get_args(copies.Reason))
+    # The row's tag says these; "playing" has its words beside the table.
+    codes -= {"kept", "reclaimable", "arrived_today", "playing"}
+    assert codes - set(re.findall(r"(\w+): '", words)) == set()

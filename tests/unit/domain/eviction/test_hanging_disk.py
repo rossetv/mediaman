@@ -769,14 +769,16 @@ def test_a_title_someone_starts_as_the_disks_are_looked_at_keeps_what_is_left_of
     first, _ = _hang_on_disk_one(world, files=3)
     world.run_pass()
     world.answer()
-    lstat = os.lstat
+    scandir = os.scandir
 
-    def starts(path, **kw):
-        if str(path) == first[1] and threading.current_thread().name == "disk-removal":
+    def starts(path):
+        # The look lists the folder its files are in.
+        removal = threading.current_thread().name == "disk-removal"
+        if removal and str(path) == os.path.dirname(first[1]):
             world.playing.add("first")
-        return lstat(path, **kw)
+        return scandir(path)
 
-    monkeypatch.setattr(os, "lstat", starts)
+    monkeypatch.setattr(os, "scandir", starts)
 
     world.run_pass()
 

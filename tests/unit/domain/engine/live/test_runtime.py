@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, given_up_mail, state, test_run
+from mediaman.domain.engine import config_store, failures, given_up_mail, state, test_run
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -31,7 +31,7 @@ from mediaman.domain.engine.importing import workers
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.library import dubbed, namesakes, presence, store
-from mediaman.domain.engine.live import config, runtime
+from mediaman.domain.engine.live import config, runtime, ticker
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
 from mediaman.domain.engine.metadata.tmdb import TmdbNotFoundError
@@ -1162,3 +1162,16 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     job.fn()
     world.runtime._looking_over.join(WAIT)
     assert looks == ["whose", "language"]
+
+
+def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path):
+    did = []
+    monkeypatch.setattr(failures, "lift_refusals", lambda *_a: did.append("lifted"))
+    monkeypatch.setattr(ticker, "queue_due", lambda *_a, **_k: did.append("queued"))
+    monkeypatch.setattr(Ticker, "start", lambda self: None)
+    world = World(conn, monkeypatch, tmp_path, "on")
+    world.runtime.start()
+    for name in world.runtime.ticker._due:
+        if name in ("lift-refusals", "queue-searches"):
+            world.runtime.ticker._due[name][0].fn()
+    assert did == ["lifted", "queued"]

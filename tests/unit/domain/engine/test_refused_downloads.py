@@ -386,25 +386,24 @@ def _replaced(show, n):
     show.tagged(n, f"Harbour.Lights.S01E{n:02d}.1080p.WEB-NEW", '["en"]')
 
 
-def test_five_wrong_files_of_a_show_are_replaced_first_and_the_rest_once_those_are_in(seven):
+def test_five_wrong_files_of_a_show_are_replaced_first_and_the_next_as_those_are_in(seven):
     assert namesakes.replace_wrong(seven.conn) == 5
     assert _states(seven) == ["asked"] * 5 + ["dubbed"] * 2
     assert seven.missing() == set(seven.eps[:5])
-    for n in range(1, 5):
-        _replaced(seven, n)
-    # The fifth has not come, so nothing else begins.
     assert namesakes.replace_wrong(seven.conn) == 0
-    _replaced(seven, 5)
-    assert namesakes.replace_wrong(seven.conn) == 2
+    _replaced(seven, 1)
+    assert namesakes.replace_wrong(seven.conn) == 1
+    assert _states(seven)[5:] == ["asked", "dubbed"]
 
 
-def test_no_more_are_replaced_where_what_came_is_wrong_again(seven):
-    namesakes.replace_wrong(seven.conn)
+def test_what_came_and_is_wrong_again_waits_a_week_and_holds_nothing_up(seven):
+    namesakes.replace_wrong(seven.conn, ISO)
     for n in range(1, 6):
         _replaced(seven, n)
     seven.set(_file_of(seven, 3), other_show_state="dubbed")
-    assert namesakes.replace_wrong(seven.conn) == 0
+    assert namesakes.replace_wrong(seven.conn, ISO) == 2
     assert _states(seven)[2] == "dubbed"
+    assert namesakes.replace_wrong(seven.conn, (NOW + namesakes.REST).isoformat()) == 1
 
 
 @pytest.mark.parametrize(

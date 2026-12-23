@@ -110,6 +110,8 @@ _TMDB_WIDTHS = (185, 342, 500, 780, 1280)
 # wide on the TV's 1920 px screen, and an episode's still (thumb_url) on a card 420 px wide.
 _PLEX_POSTER_WIDTH = 300
 _PLEX_STILL_WIDTH = 600
+# A film's page draws its poster 400 px wide on that screen.
+_FILM_POSTER_WIDTH = 400
 # The app draws a 1920 px stage, scaled to the screen: a smaller screen is sent smaller Plex pictures.
 _STAGE_WIDTH = 1920
 _LEAST_SCALE = 0.25
@@ -906,6 +908,10 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     if kind in ("movie", "show") and not body.get("backdrop_url"):
         # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
         extra["backdrop_url"] = _art(request, viewer.tv, key, _scale(request))
+    poster_url = body.get("poster_url") or ""
+    if body.get("kind") == "movie" and _PLEX_PICTURE.fullmatch(poster_url):
+        wide = f"{poster_url.partition('?')[0]}?w={_FILM_POSTER_WIDTH}"
+        extra["poster_url"] = _picture(request, viewer.tv, wide, named=True, scale=_scale(request))
     return _relay(request, viewer, answer, **extra)
 
 

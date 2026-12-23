@@ -17,6 +17,7 @@ import contextlib
 import logging
 import re
 import sqlite3
+import sys
 import threading
 import time
 from collections import Counter
@@ -199,12 +200,16 @@ def _tmdb_client(request: Request, conn: sqlite3.Connection) -> TmdbClient | Non
 
 @router.get("/api/watch/search/tmdb")
 def api_watch_search_tmdb(
-    request: Request, q: str = "", guess: bool = False, username: str = Depends(get_current_user)
+    request: Request,
+    q: str = "",
+    guess: bool = False,
+    every_held: bool = False,
+    username: str = Depends(get_current_user),
 ) -> JSONResponse:
     """TMDB titles matching *q* that the library does not hold, and the people it names.
     ``held`` is the library titles among TMDB's that the library's own search does not find,
-    as that search answers them. With *guess*, asked once *q* has found nothing, only
-    ``guesses``: the names of titles it may be a misspelling of."""
+    as that search answers them; with *every_held*, all of them. With *guess*, asked once *q*
+    has found nothing, only ``guesses``: the names of titles it may be a misspelling of."""
     term = q.strip()
     conn = get_db()
     client = _tmdb_client(request, conn)
@@ -229,13 +234,15 @@ def api_watch_search_tmdb(
     cards = [card for item in found if (card := catalog.tmdb_card(item, index, view)) is not None]
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     refs = dict.fromkeys(cast(str, c["library_ref"]) for c in cards if c["in_library"])
-    search = TitleSearch(conn, term)
-    held = [
-        title
-        for ref in refs
-        if (title := _library_title(conn, libraries, ref)) is not None
-        and search.distance(title.title) is None
-    ]
+    held = [title for ref in refs if (title := _library_title(conn, libraries, ref)) is not None]
+    if not every_held:
+        # The library's search always has a title holding the words; only others need it run.
+        search = TitleSearch(conn, term)
+        held = [t for t in held if search.distance(t.title) is None]
+        if held:
+            own = lib.search_library(conn, libraries, term, sys.maxsize)[0]
+            searched = {(type(t), t.key) for t in own}
+            held = [t for t in held if (type(t), t.key) not in searched]
     return respond_ok(
         {
             "tmdb_configured": True,

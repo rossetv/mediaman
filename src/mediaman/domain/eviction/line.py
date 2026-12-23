@@ -25,20 +25,26 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineUnavailable, QueueItem, QueueStatus, TitleKey
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
-from mediaman.domain.eviction.copies import hand_picked_ids, is_fresh
+from mediaman.domain.eviction.copies import (
+    as_title,
+    engine_ask,
+    hand_picked_ids,
+    is_fresh,
+    match_found,
+)
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
     answering_roots,
     library_disks,
     linked_titles,
 )
+from mediaman.domain.eviction.kept import a_keep_could_reach, kept_under_another_key
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
     fetch_protected_media_ids,
 )
 from mediaman.domain.library.scanner.repository.media_items import read_history_unread
-from mediaman.domain.library.scanner.repository.rekeyed import is_kept_under_another_key
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_ids_without_own_files,
 )
@@ -217,28 +223,22 @@ def _engine_downloads(
     return whole, seasons
 
 
-def _engine_keys(engine: Engine, rows: Sequence[sqlite3.Row]) -> dict[str, TitleKey | None]:
-    """The engine's key of each of *rows*: from its TMDB id, else the title the engine finds
-    by its other id or its folder; None when the engine holds no title for it."""
-    keys = {r["id"]: _key(r) for r in rows}
-    for r in rows:
-        if keys[r["id"]] is None:
-            found = engine.title_for(_kind(r), tvdb_id=_int(r["tvdb_id"]), path=r["file_path"])
-            keys[r["id"]] = None if found is None else found.key
-    return keys
-
-
-def _engine_tracked(
-    engine: Engine, rows: Sequence[sqlite3.Row], keys: Mapping[str, TitleKey | None]
-) -> set[str]:
-    """The ids of *rows* whose title the engine tracks."""
-    with_tmdb = {r["id"] for r in rows if _key(r) is not None}
-    states = engine.states({key for i in with_tmdb if (key := keys[i]) is not None})
-    return {
-        r["id"]
-        for r in rows
-        if (key := keys[r["id"]]) is not None and (r["id"] not in with_tmdb or key in states)
-    }
+def _engine_keys(
+    engine: Engine, rows: Sequence[sqlite3.Row]
+) -> tuple[dict[str, set[TitleKey]], set[str]]:
+    """Per row, every key a download of it may run under, and the ids of those the engine
+    tracks. A download holds more widely than a title is tracked: in doubt the files stay."""
+    keys: dict[str, set[TitleKey]] = {}
+    tracked: set[str] = set()
+    titles = [as_title(r) for r in rows]
+    found = engine.titles_for([engine_ask(t) for t in titles])
+    for r, title, named in zip(rows, titles, found, strict=True):
+        key, is_it = match_found(engine, title, named)
+        keys[r["id"]] = {k for k in (_key(r), key) if k is not None}
+        # A season with no number is no season the engine can be asked for.
+        if is_it and (r["media_type"] == "movie" or r["season_number"] is not None):
+            tracked.add(r["id"])
+    return keys, tracked
 
 
 def _replacing(conn: sqlite3.Connection) -> set[str]:
@@ -412,6 +412,7 @@ def line_for(
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,
     may: Mapping[str, bool] | None = None,
+    could_reach: set[str] | None = None,
 ) -> list[Candidate]:
     """Every tracked title on *disk*, in the order they would be evicted, each with its status.
 
@@ -420,7 +421,7 @@ def line_for(
     come back are evicted. Titles known to play are held as playing; when Plex
     could not be read none more are, since the figures only estimate and the evictor itself
     stops when sessions cannot be read. *may* is whether mediaman may delete each of ``paths_on``,
-    read now unless given.
+    read now unless given, as is *could_reach*, ``a_keep_could_reach``.
     """
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
@@ -438,13 +439,13 @@ def line_for(
     whole, parts = _engine_downloads(queue or ())
     on = engine_mode() == "on"
     tracked: set[str] | None = None
-    keys: Mapping[str, TitleKey | None] = {r["id"]: _key(r) for r in rows}
+    keys: Mapping[str, set[TitleKey]] = {r["id"]: {k} for r in rows if (k := _key(r))}
     if on and (cfg.evict_only_recoverable or whole or parts):
         try:
             engine = current.engine()
-            keys = _engine_keys(engine, rows)
+            keys, found = _engine_keys(engine, rows)
             if cfg.evict_only_recoverable:
-                tracked = _engine_tracked(engine, rows, keys)
+                tracked = found
         except EngineUnavailable:
             if cfg.evict_only_recoverable:
                 queue = None
@@ -456,7 +457,7 @@ def line_for(
     linked = (
         linked_titles(
             disk.disk_key,
-            {r["id"]: (_files(r), (r["last_scanned_at"], r["file_size_bytes"])) for r in rows},
+            {r["id"]: (_files(r), r["file_size_bytes"]) for r in rows},
         )
         if disk.trusted
         else {}
@@ -464,19 +465,24 @@ def line_for(
     shared = fetch_ids_without_own_files(conn)
     checks = _copy_checks(conn, now)
     hand_picked = hand_picked_ids(conn) if cfg.evict_only_recoverable else set()
+    # One its own keep or its show's holds is not asked about.
+    kept_elsewhere = kept_under_another_key(
+        conn,
+        [r["id"] for r in rows if r["id"] not in kept and r["show_rating_key"] not in kept_shows],
+        could_reach,
+    )
 
     def status(t: _Title, place_readable: bool) -> tuple[str, str | None]:
         r = t.row
         show = r["show_rating_key"]
-        if r["id"] in kept or show in kept_shows or is_kept_under_another_key(conn, r["id"]):
+        if r["id"] in kept or show in kept_shows or r["id"] in kept_elsewhere:
             return "kept", None
         if r["id"] in playing.media_ids or (show and show in playing.show_keys):
             return "playing", None
         if queue is None:
             return "downloading", "queue_unreadable"
-        key = keys.get(r["id"])
-        if r["id"] in replacing or (
-            key is not None and (key in whole or (key, r["season_number"]) in parts)
+        if r["id"] in replacing or any(
+            key in whole or (key, r["season_number"]) in parts for key in keys.get(r["id"], ())
         ):
             return "downloading", None
         if t.added is not None and now - t.added < ARRIVED_TODAY_FOR:
@@ -594,11 +600,20 @@ def reclaimable_by_disk(
     """Each disk's figures and line, as line_for orders it."""
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
+    could_reach = a_keep_could_reach(conn)
     return [
         _figures(
             conn,
             disk,
-            line_for(conn, disk, playing=playing, queue=queue, cfg=cfg, now=now),
+            line_for(
+                conn,
+                disk,
+                playing=playing,
+                queue=queue,
+                cfg=cfg,
+                now=now,
+                could_reach=could_reach,
+            ),
             cfg,
             now,
         )

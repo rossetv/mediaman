@@ -6947,6 +6947,18 @@ const scenarios = {
   },
 
   /* Whether the button is there, and what the sheet lists. */
+  /* The start each way of the browser's own asks of the server from here. */
+  async away_cast_ask(p) {
+    await streamPlays(p, 30);
+    await castPlays(p);
+    return p.elsewhere.sent.filter((s) => /cast\/stream$/.test(s.post)).map((s) => s.body);
+  },
+  async away_air_ask(p) {
+    await streamPlays(p, 30);
+    await airPlays(p);
+    return p.elsewhere.sent.filter((s) => /cast\/stream$/.test(s.post)).map((s) => s.body);
+  },
+
   async away_sheet(p) {
     await streamPlays(p, 30);
     if (p.win.WebKitPlaybackTargetAvailabilityEvent) p.elsewhere.nearby();

@@ -23,6 +23,7 @@ from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.catalog import DownloadView, EngineView, held_details
 from mediaman.domain.library.following import still_fetched
+from mediaman.domain.media_actions.requests import engine_show_id
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
@@ -216,11 +217,10 @@ def evicted_note(
 
 
 def _show_tmdb_id(e: lib.Evicted, view: DownloadView | None) -> int | None:
-    """The TMDB id of the evicted title; of a season removed under its show's TVDB id alone, the
-    one the engine holds the show under."""
-    if e.tmdb_id or e.season_number is None or view is None or not e.tvdb_id:
+    """The TMDB id of the evicted title; of a season, the one the engine holds its show under."""
+    if e.season_number is None or view is None:
         return e.tmdb_id
-    return view.tmdb_id_for_tvdb(e.tvdb_id)
+    return engine_show_id(view, e.tmdb_id, e.tvdb_id)
 
 
 def _step_of(e: lib.Evicted, view: DownloadView | None) -> tuple[AgainStep, int | None]:
@@ -233,12 +233,12 @@ def _step_of(e: lib.Evicted, view: DownloadView | None) -> tuple[AgainStep, int 
         state, pct = view.state("movie", e.tmdb_id) if e.tmdb_id else (None, None)
         asked = e.asked and not _tracked(view, "movie", e.tmdb_id)
         return _looked_for(again_step(asked, state, pct), view, "movie", e.tmdb_id)
-    seasons = view.show_seasons(e.tmdb_id, e.tvdb_id, {})
+    tmdb_id = _show_tmdb_id(e, view)
+    seasons = view.show_seasons(tmdb_id, e.tvdb_id, {})
     held = seasons.states.get(e.season_number) if seasons else None
     status = held.status if held else None
     if held and status == "partly_held" and not held.asked:
         status = "held"  # what came is all that is coming
-    tmdb_id = _show_tmdb_id(e, view)
     # The show's own state says nothing of the percent where another season is on disk.
     pct = None
     if status == "downloading" and tmdb_id and isinstance(view, EngineView):
