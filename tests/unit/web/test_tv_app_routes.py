@@ -43,6 +43,8 @@ from tests.unit.web.test_tv_device_app import app as device_app  # noqa: F401
 _ROUTES = [
     ("get", "app/home", None),
     ("get", "app/row/movies", None),
+    ("get", "app/asked", None),
+    ("get", "app/arrived", None),
     ("get", "app/search?q=glass", None),
     ("post", "app/ask", {"q": "something calm"}),
     ("get", "app/ask/1", None),

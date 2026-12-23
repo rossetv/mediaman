@@ -82,7 +82,13 @@ VIEWER_TWINS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
         ("GET", "/api/watch/recommended"),
         ("GET", "/api/downloads/strip"),
         ("GET", "/api/watch/library/{kind}/row"),
+        ("GET", "/api/watch/asked"),
     ),
+    ("GET", "/api/tv/device/app/asked"): (
+        ("GET", "/api/watch/asked"),
+        ("GET", "/api/downloads"),
+    ),
+    ("GET", "/api/tv/device/app/arrived"): (("GET", "/api/watch/asked"),),
     ("GET", "/api/tv/device/app/row/{kind}"): (
         ("GET", "/api/watch/library/{kind}/row"),
         ("GET", "/api/watch/next"),

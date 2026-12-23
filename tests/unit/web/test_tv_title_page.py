@@ -15,6 +15,10 @@ HARNESS = Path(__file__).parent / "js" / "tv_title_page_harness.js"
 FIXTURES = json.loads((Path(__file__).parent / "js" / "title_fixtures.json").read_text())["titles"]
 
 
+# What was asked for is said as Find's list says it.
+_ON_TV = {"Out 14\xa0Mar 2027": "Coming 14\xa0March 2027"}
+
+
 def _run(scenario: str, *more: str | int):
     args = (scenario, *map(str, more))
     result = run_node(HARNESS, *args, node_args=("--expose-internals",), timeout=60)
@@ -23,16 +27,24 @@ def _run(scenario: str, *more: str | int):
 
 
 @pytest.mark.parametrize("name", sorted(FIXTURES))
-def test_the_button_and_its_line_say_what_the_web_page_does(name: str) -> None:
+def test_the_button_and_its_line_say_what_the_web_page_does_in_the_tvs_words(name: str) -> None:
     out = _run("words", name)
     # A title with nothing to do on it still has one button to stand on: it goes back.
-    assert out["button"] == (out["web"] or "Back")
+    assert out["button"] == _ON_TV.get(out["web"], out["web"] or "Back")
     assert out["at"] == ["main", out["button"]]
     if out["webLine"]:
-        assert out["line"] == out["webLine"]
+        assert out["line"] == out["webLine"].replace(
+            "You’ll get an email when it’s ready.", "You’ll find it under Find when it’s ready."
+        )
     else:
         assert out["line"] == "" or out["line"].endswith("left")
     assert out["errors"] == []
+
+
+def test_with_downloads_off_what_is_looked_for_is_on_hold_as_in_finds_list() -> None:
+    assert _run("words", "ttl_lost", "", "off")["button"] == "On hold"
+    # One only to come out waits for its day, whatever downloads do.
+    assert _run("words", "ttl_soon_asked", "", "off")["button"].startswith("Coming ")
 
 
 def test_an_admin_at_the_tv_is_told_what_holds_a_title_up() -> None:

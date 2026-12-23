@@ -27,6 +27,7 @@
   var KIND = { movie: 'Film', show: 'Show' };
   var LOOKS = ['tv-rest', 'tv-d1', 'tv-d2', 'tv-d3'];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
+  var BUSY_MS = 8000;            // a play asked for takes no other this long, while the player comes
   var MOVES = { left: 1, right: 1, up: 1, down: 1 };
   // After a film, Home is read once it has had READ_AFTER_MS to save where the film got to, and once
   // more after AGAIN_MS.
@@ -321,9 +322,9 @@
     var search = document.getElementById('tva-search');
     var can = Boolean(search && search.getAttribute('hidden') === null);
     var press = message(h, 'Nothing to watch yet', can
-      ? 'The library is empty. Search for a film or a show and ask for it: it shows here as it downloads.'
+      ? 'The library is empty. Find a film or a show and ask for it: it shows here as it downloads.'
       : 'The library is empty. Ask for a film or a show from your phone: it shows here as it downloads.',
-    can ? 'Search' : '', function () { TV.screen.push('search'); });
+    can ? 'Find' : '', function () { TV.screen.push('search'); });
     land(h, press);
   }
 
@@ -499,11 +500,15 @@
     return null;
   }
 
+  /* How many of what the person asked for are ready, on the Find tab. */
+  function counted(got) { if (TV.asked) TV.asked.count(got.ready); }
+
   /* `then()` once it is answered, whatever the answer. */
   function reread(h, then) {
     h.readAt = Date.now();
     TV.api.get('app/home', function (status, got) {
       if (!h.gone && status === 200 && got && Array.isArray(got.rows)) {
+        counted(got);
         h.fetched = {};
         if (h.sections.length) renewed(h, got);
         // An empty Home takes in what has come since; one that failed keeps its own way to try again.
@@ -520,7 +525,7 @@
     if (!again) skeleton(h);
     TV.api.get('app/home', function (status, got) {
       if (h.gone) return;
-      if (status === 200 && got && Array.isArray(got.rows)) drawn(h, got);
+      if (status === 200 && got && Array.isArray(got.rows)) { counted(got); drawn(h, got); }
       else if (got && got.error === 'timeout' && !again) load(h, true);
       else failed(h, status, got && got.error);
     });
@@ -536,8 +541,18 @@
     return 'That didn’t start. Try again in a moment.';
   }
 
+  var asking = null;             // the timer of a play asked for whose film has not come yet
+  function answered() {
+    clearTimeout(asking);
+    asking = null;
+  }
+  if (window.MMTV && window.MMTV.onPlayStart) window.MMTV.onPlayStart(answered);
+
   function play(card, confirm) {
+    if (asking) return;
+    asking = setTimeout(answered, BUSY_MS);
     TV.api.post('play', { rating_key: String(card.rating_key), confirm: confirm }, function (status, got) {
+      if (status !== 200 || !got.ok) answered();
       if (status === 200 && got.ok) {
         // The film comes with the next poll: this one now.
         if (window.MMTV && window.MMTV.tell) window.MMTV.tell();
@@ -552,6 +567,9 @@
       TV.toast(said(status, got.error));
     });
   }
+
+  /* For Find's list too: plays the title of *card* on this TV. */
+  TV.play = function (card) { play(card, false); };
 
   /* ── resting, against burn-in ── */
 

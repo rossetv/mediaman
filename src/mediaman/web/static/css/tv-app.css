@@ -79,6 +79,12 @@ html.is-app #s, html.is-app #o { visibility: hidden; opacity: 0; -webkit-transit
 .tva-tab { height: 60px; padding: 0 30px; background: none; margin-right: 6px; border-radius: 980px; font-size: 28px; font-weight: 600; color: rgba(255, 255, 255, .86); }
 .tva-tab:last-child { margin-right: 0; }
 .tva-tab.is-on { background: rgba(255, 255, 255, .15); color: #fff; }
+/* Find's glass, and how many of what was asked for are ready to watch. */
+.tva-find { width: 30px; height: 24px; margin-right: 14px; vertical-align: -3px; fill: currentColor; overflow: visible; }
+.tva-n { display: inline-block; min-width: 36px; height: 36px; margin: 0 -10px 0 12px; padding: 0 10px; border-radius: 18px; background: #30d158; color: #00210b;
+  text-align: center; font-size: 24px; font-weight: 700; line-height: 36px; vertical-align: 1px; }
+/* Not known just now: its room is kept, so that the tabs do not move. */
+.tva-n.is-out { visibility: hidden; }
 .tva-sp { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; }
 .tva-me { width: 76px; height: 76px; padding: 0; border-radius: 50%; overflow: hidden; background: #1d5c9e; font-size: 32px; font-weight: 700; }
 .tva-me img { display: block; width: 100%; height: 100%; }
@@ -141,6 +147,13 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
 /* Who is watching is answered first: the tabs and the avatar wait for it. */
 .tva-bar.is-alone .tva-tabs, .tva-bar.is-alone .tva-me { visibility: hidden; }
 
+/* A bare screen has the bar's room to itself, but for Back and the wordmark. */
+.tva-tabs, .tva-me, .tva-bar:before { -webkit-transition: opacity .15s linear; transition: opacity .15s linear; }
+.tva-bar.is-bare { pointer-events: none; }
+.tva-bar.is-bare .tva-back { pointer-events: auto; }
+.tva-bar.is-bare .tva-back.is-f { background: #fff; color: #000; }
+.tva-bar.is-bare .tva-tabs, .tva-bar.is-bare .tva-me, .tva-bar.is-bare:before { opacity: 0; pointer-events: none; }
+
 .tvx-tip { position: absolute; left: 50%; bottom: 54px; padding: 8px 8px 8px 32px; border-radius: 980px; white-space: nowrap;
   display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
   background: rgb(24, 24, 28); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3);
@@ -195,7 +208,13 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
   transition: opacity .2s, visibility .2s, transform .25s cubic-bezier(.32, .72, 0, 1); }
 .tvx-toast.on { opacity: 1; visibility: visible; -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
 .tvx-toast.long { width: 1400px; white-space: normal; text-align: center; border-radius: 48px; }
+/* Gone at once: a film has the screen. */
+.tvx-toast.is-cut { -webkit-transition: none !important; transition: none !important; }
 .tvx-toast b { font-weight: 700; }
+/* What has come: its poster, then the words. */
+.tvx-toast.is-news { height: 96px; padding: 0 44px 0 14px; line-height: 94px; border-radius: 48px; }
+.tvx-toast.is-news img { width: 48px; height: 72px; margin-right: 24px; border-radius: 8px; object-fit: cover; vertical-align: middle; }
+.tvx-toast.is-news .tv-ico { margin: 0 14px 0 0; color: #30d158; }
 .tvx-toast em { font-style: normal; font-weight: 600; color: #a6d2ff; }
 @supports (--a: 0) {
   .tvx-toast { border-color: var(--g-edge); border-top-color: var(--g-lit); border-radius: var(--r-pill); }
@@ -206,6 +225,14 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
 @keyframes tvx-fade { from { opacity: 0; } to { opacity: 1; } }
 @-webkit-keyframes tva-out { from { visibility: visible; opacity: 1; } to { visibility: hidden; opacity: 0; } }
 @keyframes tva-out { from { visibility: visible; opacity: 1; } to { visibility: hidden; opacity: 0; } }
+
+/* ── the site's icons (rows.js glyph()), and a poster's colour coming up from the foot ── */
+
+.tv-ico { display: inline-block; font-style: normal; }
+.tv-ico svg { display: inline-block; width: 1.25em; height: 1em; vertical-align: -.125em; fill: currentColor; overflow: visible; }
+/* Until all of it has come, what has not is dark. */
+.tv-veil { position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, .66);
+  -webkit-transition: -webkit-transform .6s linear; transition: transform .6s linear; }
 
 /* ── a title with no art ── */
 
@@ -238,13 +265,13 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
     linear-gradient(165deg, rgba(148, 80, 111, .3), rgba(148, 80, 111, .08) 75%);
   box-shadow: inset 0 0 0 1px rgba(148, 80, 111, .18); }
 /* The glyph stands above the title's name, which goes to the foot of the box. */
-.tvc-pic[data-tint].is-none:before, .tv-sc-pic[data-tint].is-none:before, .tvt-pic[data-tint].is-none:before, .tvh-blank:before, .tvt-blank:before { content: ''; position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+.tvc-pic[data-tint].is-none:before, .tv-f-pic[data-tint].is-none:before, .tvt-pic[data-tint].is-none:before, .tvh-blank:before, .tvt-blank:before { content: ''; position: absolute; left: 0; top: 0; width: 100%; height: 100%;
   background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='3' width='18' height='18' rx='2.5'/><path d='M7.5 3v18M16.5 3v18M3 7.5h4.5M3 12h18M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21'/></svg>") 50% 32% / auto 24% no-repeat; }
-.tvc-pic[data-tv].is-none:before, .tv-sc-pic[data-tv].is-none:before, .tvt-pic[data-tv].is-none:before, .tvh-blank[data-tv]:before, .tvt-blank[data-tv]:before {
+.tvc-pic[data-tv].is-none:before, .tv-f-pic[data-tv].is-none:before, .tvt-pic[data-tv].is-none:before, .tvh-blank[data-tv]:before, .tvt-blank[data-tv]:before {
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='4' width='19' height='13' rx='2'/><path d='M8 20.5h8'/><path d='M10.2 7.9v5.2l4.3-2.6z' fill='rgba(255,255,255,.16)'/></svg>"); }
 .tvh-blank:before, .tvt-blank:before { background-position: 50% 50%; }
+.tv-f-pic[data-tint].is-none:before { background-position: 50% 50%; background-size: auto 40%; }
 .tvc-pic[data-tint].is-none .tvc-ph { top: auto; max-height: 100%; -webkit-box-sizing: border-box; box-sizing: border-box; }
-.tv-sc-pic[data-tint].is-none .tv-sc-alt { top: auto; bottom: 0; left: 0; right: 0; -webkit-transform: none; transform: none; max-height: 100%; padding: 28px 22px; -webkit-box-sizing: border-box; box-sizing: border-box; line-height: 1.25; word-wrap: break-word; }
 .tvt-pic[data-tint].is-none .tvt-ph { -webkit-box-align: end; -webkit-align-items: flex-end; align-items: flex-end; }
 /* A backdrop's edge is the screen's: only a card's box is edged in its tint. */
 .tvt-art[data-tint], .tvh-art[data-tint] { box-shadow: none; }
@@ -263,6 +290,7 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
   .tva-tabs.has-glide .tva-tab, .tva-tabs.has-glide .tva-tab.is-f { -webkit-transition: none; transition: none; }
   .tva-glide .tva-gl-ring, .tva-glide .tva-gl-gap, .tva-glide .tva-gl-fill { -webkit-transition: none; transition: none; }
   .tva-glide { -webkit-transition-duration: .15s; transition-duration: .15s; }
+  .tv-veil { -webkit-transition: none; transition: none; }
   .tvx-dim, .tvx-dim.is-out { -webkit-transition-duration: .15s; transition-duration: .15s; }
   /* Whole from its first frame; it still fades as it goes. */
   .tvx-dim.is-in { opacity: 1; }

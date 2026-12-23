@@ -118,11 +118,14 @@
   function choose(person, then, after) {
     // Home asked for ahead was asked as whoever watched before.
     TV.api.forget();
+    if (TV.asked) TV.asked.change();
     TV.api.post('viewer', { user_id: person.id }, function (status, got) {
       var went = status === 200 && Boolean(got.people);
+      if (went) known = got;
+      // It went on as whoever watched before where it did not go.
+      if (TV.asked) TV.asked.watch(viewer() ? viewer().id : null);
       var told = after ? after(went) : false;
       if (went) {
-        known = got;
         store(WHO, String(person.id));
         paintMe();
         if (then) then();
