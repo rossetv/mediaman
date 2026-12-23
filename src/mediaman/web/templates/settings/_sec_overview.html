@@ -62,32 +62,41 @@
   {% endif %}
 
   {# What is left to connect, what is connected and what can wait (js/setup/overview.js). #}
-  <div class="ov-setup" data-ov-setup></div>
+  <div class="ov-setup" data-ov-setup{% if setup_state %} data-state='{{ setup_state|tojson }}'{% endif %}></div>
 
   {% set s = settings or {} %}
   {# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}
   {% set eviction_mode = (s.get('eviction_mode') or '')|string|trim|trim('"')|lower %}
+  {% set paths = s.get('disk_thresholds') %}
+  {% set has_paths = paths is mapping and (paths.values() | select('mapping') | map(attribute='path') | map('string') | map('trim') | select | list | length) > 0 %}
 
   {# Storage, then the next weekly email, each a full-width row. Values are populated by JS on load. #}
   <div class="ov-hero">
+    {# With nothing to draw the card is served as small as it will stay. #}
+    {% set bare = storage_shape == 'bare' %}
     <div class="ov-card ov-storage">
       <div class="lbl">Storage across your libraries</div>
       <div class="big" id="ov-storage-big"><small>Reading the disks…</small></div>
-      <div class="bar skel" id="ov-storage-bar"></div>
+      <div class="bar skel" id="ov-storage-bar"{% if bare %} hidden{% endif %}></div>
       {# The legend is laid out before the figures arrive, so the card does not grow under the reader. #}
       <div class="chips" id="ov-storage-chips">
+        {% if bare %}
+        <span class="chip-note">Set library paths under Libraries &amp; Paths to populate this view.</span>
+        {% else %}
         {% for name in ["Movies", "TV Shows", "Anime", "Other"] %}
         <span><span class="chip-dot chip-dot--loading"></span>{{ name }}</span>
         {% endfor %}
+        {% endif %}
       </div>
-      {# Stays solid, reclaimable hatched, free an empty outlined track. #}
-      <div class="support ov-key" id="ov-storage-key">
-        <span><i class="ov-sw"></i>Stays <b id="ov-key-stays"></b></span>
-        <span><i class="ov-sw ov-sw--hatch"></i><span id="ov-key-reclaimable-word">Reclaimable</span> <b id="ov-key-reclaimable"></b></span>
-        <span><i class="ov-sw ov-sw--free"></i>Free <b id="ov-key-free"></b></span>
+      {# Stays solid, reclaimable hatched, free an empty outlined track. Until the disks are read the
+         figures and the two lines below hold their room unseen, with words of about their length. #}
+      <div class="support ov-key" id="ov-storage-key"{% if bare %} hidden{% endif %}>
+        <span><i class="ov-sw"></i>Stays <b id="ov-key-stays">000 GB</b></span>
+        <span><i class="ov-sw ov-sw--hatch"></i><span id="ov-key-reclaimable-word">Reclaimable</span> <b id="ov-key-reclaimable">0.00 TB</b></span>
+        <span><i class="ov-sw ov-sw--free"></i>Free <b id="ov-key-free">000 GB</b></span>
       </div>
-      <div class="support" id="ov-storage-sum"></div>
-      <div class="support" id="ov-storage-note"></div>
+      <div class="support" id="ov-storage-sum">{% if storage_shape not in ('bare', 'whole') %}{% if eviction_mode == 'on' %}Available: 0.00 TB reclaimable and 000 GB free, less the 000 GB the disks keep free.{% else %}Available: only what is free, with eviction off.{% endif %}{% endif %}</div>
+      <div class="support" id="ov-storage-note">{% if storage_shape == 'whole' %}Whole media folder. Give each library a folder under Libraries &amp; Paths to see what is reclaimable.{% elif not bare %}Automatic eviction is on: reclaimable titles are evicted only when a disk needs room.{% endif %}</div>
       <div class="ov-foot">
         {{ c.btn("Cleanup settings", variant="secondary", size="sm",
                  tag="a", href="#setg-cleanup") }}
@@ -126,8 +135,6 @@
     </ul>
   </div>
 
-  {% set paths = s.get('disk_thresholds') %}
-  {% set has_paths = paths is mapping and (paths.values() | select('mapping') | map(attribute='path') | map('string') | map('trim') | select | list | length) > 0 %}
   {% set extras = [
     ('i-folder-tree', 'Library folders', 'Lets mediaman see how full each disk is.', '#setg-libraries', 'Add', has_paths),
     ('i-trash-can', 'Cleanup', 'Makes room on a full disk by evicting what nobody watches.', '#setg-cleanup', 'Turn on', eviction_mode == 'on'),

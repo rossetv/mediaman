@@ -146,9 +146,9 @@ def _held_cards(
     catalog.prime_states(view, items)
     cards = []
     for item in items:
-        card = catalog.tmdb_card(item, none_held, view)
+        ref = item["library_ref"]
+        card = catalog.tmdb_card(item, none_held, view, held=ref)
         if card is not None:
-            ref = item["library_ref"]
             year = card["year"]
             href = catalog.library_href(
                 ref, str(card["title"]), year=year if isinstance(year, int) else None

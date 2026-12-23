@@ -20,7 +20,7 @@ from playwright.sync_api import expect
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
-from tests.e2e.watch.downloading_scenes import NOW, read, stand_in
+from tests.e2e.watch.downloading_scenes import NOW, read, send_with_pane, stand_in
 
 pytestmark = pytest.mark.e2e
 
@@ -318,6 +318,8 @@ def test_nothing_under_the_card_moves_as_nzbget_answers(
     try:
         page = context.new_page()
         page.route(re.compile(r"/api/engine/downloading(\?known=true)?$"), reply)
+        if answer == "ready":
+            send_with_pane(page, known)
         page.goto(f"{watch_state.url}/?you={HOME}")
         page.wait_for_selector(".dlg-now[aria-busy] .dlg-now__t")
         # At rest with the answer still out, so there is no quiet network to settle on yet.

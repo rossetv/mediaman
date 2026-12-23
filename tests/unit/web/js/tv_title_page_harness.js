@@ -452,7 +452,9 @@ const SCENARIOS = {
   // Episodes that are held and do not play: what each card says, and what OK on it says.
   async unplayed() {
     const f = fixture('ttl_here_show');
-    f.missing = ['unlisted', 'unset', 'away', 'lost', 'misfiled', 'looking'].map((state, i) => ({ number: 4 + i, title: '', day: null, state }));
+    // As the server sends them: with why, of one that is held and does not play.
+    const why = { unlisted: 'Not listed yet', unset: 'Plex isn’t set up', away: 'Disk isn’t connected', lost: 'File can’t be found', misfiled: 'Filed as another show' };
+    f.missing = ['unlisted', 'unset', 'away', 'lost', 'misfiled', 'looking'].map((state, i) => ({ number: 4 + i, title: '', day: null, state, why: why[state] }));
     const t = await titled(f);
     await t.press(DOWN, 1000);
     const cards = t.all('.is-eps .tvt-card').filter((c) => c.classList.contains('is-miss'));

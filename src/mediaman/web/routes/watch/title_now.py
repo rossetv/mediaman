@@ -7,7 +7,6 @@ rows. It asks neither Plex nor TMDB.
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
@@ -30,8 +29,8 @@ from mediaman.domain.media_actions import lost
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
-from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_utc
+from mediaman.shared.title_states import unplayed_words
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.season_requests import library_seasons, show_ids
 from mediaman.web.repository.watch_progress import kept_place
@@ -57,7 +56,6 @@ _NOW_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 _FIND_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, key="actor")
 _MOST_COMING = 10
 _MOST_FOUND = 7
-_CANT_PLAY = "Can’t play yet"
 _LOST = "Its file can’t be found, so it can’t be played just now."
 
 # What a viewer is told of a season on its way; an admin is told the rest of it too.
@@ -273,20 +271,20 @@ def _plex(
         if not files:
             return None
         wrong = next((m for m in plex_match.mismatches(conn) if (m.kind, m.tmdb_id) == ours), None)
-    noun = "film" if title.kind == "movie" else "show"
     if wrong is not None and admin:
         note = plex_match.told(wrong)
         if wrong.ours == wrong.theirs:
+            noun = "film" if title.kind == "movie" else "show"
             note += f" Two {noun}s have that name: pick the one on this page."
         return {"note": note, "badge": "Needs you"}
     if wrong is None and arriving:
         return None
-    note = _why_unplayable(conn, *ours, files)
+    why, note = _why_unplayable(conn, *ours, files)
     if not note and admin:
         note = "It’s in place, and waits for Plex to list it."
     elif not note:
         note = "It’s here, and can be played as soon as the library has listed it."
-    return {"note": note, "badge": _CANT_PLAY}
+    return {"note": note, "badge": unplayed_words(why, title.kind)}
 
 
 def held_back(
@@ -299,66 +297,50 @@ def held_back(
         files = [f.path for f in engine.files_of(key, season)]
     except (EngineError, ValueError, sqlite3.Error):
         return None
-    note = _why_unplayable(conn, key.kind, key.tmdb_id, files) if files else ""
-    return {"note": note, "badge": _CANT_PLAY} if note else None
+    if not files:
+        return None
+    why, note = _why_unplayable(conn, key.kind, key.tmdb_id, files)
+    return {"note": note, "badge": unplayed_words(why, key.kind)} if note else None
 
 
 def _why_unplayable(
     conn: sqlite3.Connection, kind: Literal["movie", "tv"], tmdb_id: int, files: list[str]
-) -> str:
-    """Why nobody can play *files*, those the engine holds of a title, in words for anyone; ""
-    where they only wait for Plex to list them."""
+) -> tuple[str, str]:
+    """Why nobody can play *files*, those the engine holds of a title: ``misfiled``, else as
+    ``catalog.why_unplayed`` says; and that in words for anyone, "" where they only wait for
+    Plex to list them."""
     from mediaman.domain.engine.library import plex_match
 
-    if any((m.kind, m.tmdb_id) == (kind, tmdb_id) for m in plex_match.mismatches(conn)):
-        noun = "film" if kind == "movie" else "show"
-        return (
-            f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
-            " an admin puts it right."
-        )
-    if not plex_is_configured(conn):
-        return "It’s here, but Plex isn’t set up yet, so it can’t be played."
-    if _seen_on_disk(files):
-        return ""
-    if _disk_is_away(conn, kind, tmdb_id):
-        return "The disk this title is on isn’t connected, so it can’t be played."
-    return _LOST
+    why = "misfiled"
+    if not any((m.kind, m.tmdb_id) == (kind, tmdb_id) for m in plex_match.mismatches(conn)):
+        why = catalog.why_title_unplayed(conn, kind, tmdb_id, files)
+    noun = "film" if kind == "movie" else "show"
+    notes = {
+        "misfiled": f"It’s here, but filed as another {noun} by mistake, so it can’t be played"
+        " until an admin puts it right.",
+        "unset": "It’s here, but Plex isn’t set up yet, so it can’t be played.",
+        "away": "The disk this title is on isn’t connected, so it can’t be played.",
+        "lost": _LOST,
+        "unknown": "It’s here, but its disk hasn’t answered yet, so it can’t be played just now.",
+    }
+    return why, notes.get(why, "")
 
 
 def _film_again(conn: sqlite3.Connection, title: _Title, admin: bool) -> dict[str, Any] | None:
     """The request that gets the lost film again; None where this person's would be refused."""
     if title.kind != "movie" or title.tracked is None:
         return None
-    if lost.refusal(conn, title.tracked, title.name, None, (), admin=admin):
+    if not lost.is_offered(conn, title.tracked, title.name, admin=admin):
         return None
     url = f"/api/watch/title/tmdb-movie-{title.tracked.key.tmdb_id}/again"
     return {"url": url, "body": {}}
-
-
-def _seen_on_disk(files: list[str]) -> set[str]:
-    """Those of *files*, one or more, that can be seen: none on a disk that gives no answer
-    soon."""
-    from mediaman.domain.engine.library import on_disk
-
-    folder = os.path.dirname(files[0])
-    seen = on_disk.look_at_all([folder], lambda _: set(filter(os.path.isfile, files)), seconds=2.0)
-    return seen.get(folder) or set()
-
-
-def _disk_is_away(conn: sqlite3.Connection, kind: Literal["movie", "tv"], tmdb_id: int) -> bool:
-    """Whether the disk of the title's library folder is away."""
-    from mediaman.domain.engine.library import presence
-
-    row = _engine_row(conn, kind, tmdb_id)
-    return row is not None and presence.library_away(conn, kind, row["id"]) is not None
 
 
 def _unplayed(
     conn: sqlite3.Connection, title: _Title, number: int, numbers: Collection[int]
 ) -> dict[int, str]:
     """Why Plex does not play each of *numbers*, episodes of season *number* that the engine
-    holds: ``misfiled`` (under another show), ``unset`` (no Plex), ``away`` (its disk), ``lost``
-    (its file) or ``unlisted`` (not listed yet)."""
+    holds: ``misfiled`` (under another show), else as ``catalog.why_unplayed`` says."""
     if not numbers or title.engine is None or title.tracked is None:
         return {}
     from mediaman.domain.engine.library import plex_match
@@ -382,21 +364,8 @@ def _unplayed(
         if (m.kind, m.tmdb_id) == (title.kind, key.tmdb_id)
         for path in m.files
     }
-    set_up = plex_is_configured(conn)
-    seen = _seen_on_disk(list(paths.values())) if set_up else set()
-    unseen = "lost"
-    if set_up and len(seen) < len(paths) and _disk_is_away(conn, title.kind, key.tmdb_id):
-        unseen = "away"
-    return {
-        n: "misfiled"
-        if path in wrong
-        else "unset"
-        if not set_up
-        else "unlisted"
-        if path in seen
-        else unseen
-        for n, path in paths.items()
-    }
+    found = catalog.why_unplayed(conn, title.kind, key.tmdb_id, list(paths.values()))
+    return {n: "misfiled" if path in wrong else found[path] for n, path in paths.items()}
 
 
 def _rows(
@@ -702,6 +671,8 @@ def missing(
             "day": episode.air_date.isoformat() if episode.air_date else None,
             "state": state,
         }
+        if n in unplayed:
+            entry["why"] = unplayed_words(state, title.kind)
         if n in again:
             entry["again"] = True
         if admin:

@@ -48,6 +48,10 @@ class Looked(NamedTuple):
     renamed: _Refs = frozenset()
 
 
+#: How long a page waits for a disk.
+_PAGE_SECONDS = 2.0
+
+
 class _At(Enum):
     THERE = auto()
     GONE = auto()
@@ -66,27 +70,12 @@ def let_go(
     files = _files(conn, key, episodes)
     stay = {i for i, f in files.items() if set(f.episodes) & set(playable)}
     back = _refs(files.pop(i) for i in stay)
-    title = conn.execute(
-        "SELECT t.id, r.path AS root, t.path FROM "
-        f"{'engine_movies' if key.kind == 'movie' else 'engine_series'} t"  # nosec B608
-        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
-        " WHERE t.tmdb_id = ? AND t.path IS NOT NULL",
-        (key.tmdb_id,),
-    ).fetchone()
+    title = _title(conn, key)
     if not files or title is None:
         return Looked(back=back)
-    root = title["root"]
-    folder = posixpath.join(root, title["path"])
-    sizes = {f.path: f.size_bytes for f in files.values()}
-    known = {f.path for f in reads.files_by_id(conn, key).values()}
-    seen = on_disk.look_at_all(
-        [root], lambda _: _look(root, folder, sizes, known), on_disk.SAVE_SECONDS
-    ).get(root)
-    if seen is None:
-        return Kept.SILENT
-    library, found = seen
-    if presence.is_away(conn, root, library):
-        return Kept.AWAY
+    found = _find(conn, key, title, files.values(), on_disk.SAVE_SECONDS)
+    if isinstance(found, Kept):
+        return found
     if _At.UNKNOWN in found.values():
         return Kept.SILENT
     # What moved while the disk was read is not what was looked for.
@@ -107,6 +96,52 @@ def let_go(
         with contextlib.suppress(ValueError):  # an import still names it
             store.remove_file(conn, kind, file_id)
     return Looked(freed, back, renamed)
+
+
+def gone(conn: sqlite3.Connection, key: TitleKey, episodes: Collection[EpisodeRef] = ()) -> _Refs:
+    """The film (None), or those of *episodes*, whose file is seen to be gone from a disk that
+    can be read, as ``let_go`` would find it. Nothing is changed, and a disk that is away or
+    silent says that none is."""
+    files, title = _files(conn, key, episodes), _title(conn, key)
+    if not files or title is None:
+        return frozenset()
+    found = _find(conn, key, title, files.values(), _PAGE_SECONDS)
+    if isinstance(found, Kept):
+        return frozenset()
+    return _refs(f for f in files.values() if found[f.path] is _At.GONE)
+
+
+def _title(conn: sqlite3.Connection, key: TitleKey) -> sqlite3.Row | None:
+    """The title's id, library folder and own folder."""
+    row: sqlite3.Row | None = conn.execute(
+        "SELECT t.id, r.path AS root, t.path FROM "
+        f"{'engine_movies' if key.kind == 'movie' else 'engine_series'} t"  # nosec B608
+        " JOIN engine_root_folders r ON r.id = t.root_folder_id"
+        " WHERE t.tmdb_id = ? AND t.path IS NOT NULL",
+        (key.tmdb_id,),
+    ).fetchone()
+    return row
+
+
+def _find(
+    conn: sqlite3.Connection,
+    key: TitleKey,
+    title: sqlite3.Row,
+    files: Iterable[MediaFile],
+    seconds: float,
+) -> dict[str, _At] | Kept:
+    """Where each of *files* is, by path, or why its disk says nothing of any."""
+    root = title["root"]
+    folder = posixpath.join(root, title["path"])
+    sizes = {f.path: f.size_bytes for f in files}
+    known = {f.path for f in reads.files_by_id(conn, key).values()}
+    seen = on_disk.look_at_all([root], lambda _: _look(root, folder, sizes, known), seconds).get(
+        root
+    )
+    if seen is None:
+        return Kept.SILENT
+    library, found = seen
+    return Kept.AWAY if presence.is_away(conn, root, library) else found
 
 
 def is_stopped(

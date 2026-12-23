@@ -22,7 +22,16 @@ from ._discover import (
     similar,
     tmdb_card,
 )
-from ._engine_view import EngineView, ready_note, season_held, still_to_air, waiting_note
+from ._engine_view import (
+    EngineView,
+    ready_note,
+    season_held,
+    still_to_air,
+    waiting_note,
+    whole_status,
+    why_title_unplayed,
+    why_unplayed,
+)
 from ._explore import (
     KNOWN_FOR_LIMIT,
     SORTS,
@@ -117,4 +126,7 @@ __all__ = [
     "tmdb_id_for_tvdb",
     "tmdb_image_url",
     "waiting_note",
+    "whole_status",
+    "why_title_unplayed",
+    "why_unplayed",
 ]

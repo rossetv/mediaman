@@ -18,6 +18,7 @@ from collections.abc import Collection, Iterable, Mapping
 from datetime import date, timedelta
 from typing import Any
 
+from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.engine.state import IMPORT_STEPS, own_transaction
 from mediaman.platform.db import write_transaction
 from mediaman.platform.storage import folded
@@ -251,12 +252,14 @@ def free_folder(
         )
     ]
     mine: list[str] = []
+    mapper = plex_paths.path_mapper(conn)
     for row in conn.execute("SELECT file_path, tmdb_id, tvdb_id, media_type FROM media_items"):
         own = (row["media_type"] == "movie") == (kind == "movie") and (
             row["tmdb_id"] == tmdb_id or (tvdb_id is not None and row["tvdb_id"] == tvdb_id)
         )
         if row["file_path"]:
-            (mine if own else taken).append(row["file_path"])
+            path = plex_paths.as_mediaman_sees(mapper, row["file_path"]) or row["file_path"]
+            (mine if own else taken).append(path)
     # A disk may tell neither letter cases nor accents' spellings apart.
     held = [folded(posixpath.normpath(path)) + "/" for path in taken]
     root = conn.execute(

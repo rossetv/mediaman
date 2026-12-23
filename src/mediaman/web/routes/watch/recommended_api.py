@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime
-from typing import Annotated, Literal, cast
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -16,7 +16,6 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.ai.picks import user_picks
 from mediaman.domain.ai.picks.taste_portrait import updating_by
 from mediaman.domain.auth.middleware import get_current_user
-from mediaman.domain.downloads.card_words import Says
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -77,7 +76,6 @@ def _attach_states(
         if state is not None:
             row["download_state"] = state
             row["download_pct"] = pct
-            row["download_says"] = view.says(media_type, tmdb_id)
         elif row.get("downloaded_at") and view.answers_for(media_type):
             row["downloaded_at"] = None
             stale.append(row["id"])
@@ -99,10 +97,14 @@ def _card(
     pct = row.get("download_pct")
     state = row.get("download_state")
     year = row.get("year")
+    says = None
     if isinstance(tmdb_id, int) and tmdb_id > 0:
         library_ref = index.library_ref(
             kind, tmdb_id, title, view, year=year if isinstance(year, int) else None
         )
+        # Of a pick the engine says a state of, not of one only marked as sent.
+        if state is not None:
+            says = view.says(kind, tmdb_id, listed=library_ref is not None)
     if state is None and row.get("downloaded_at"):
         state = ACTION_QUEUED
     rating = row.get("rating")
@@ -120,7 +122,7 @@ def _card(
         library_ref=library_ref,
         download_state=state if isinstance(state, str) else None,
         download_pct=pct if isinstance(pct, int) else None,
-        says=cast("Says | None", row.get("download_says")),
+        says=says,
     )
     fields = held(library_ref)
     return {

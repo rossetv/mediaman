@@ -3,6 +3,8 @@
  *
  * Responsibilities:
  *   - Each service's answer: its row's dot (and the overview's tile), and why a check failed
+ *   - The section list's Integrations line, which keeps its own words until something is wrong,
+ *     and changes them once every check has answered
  *   - A Save beside the Test of an open card that holds edits
  *   - Manual test buttons (<button data-test-service="…">), which test what their card holds
  *   - Auto-test configured services on page load, and those a save has changed
@@ -24,7 +26,7 @@
  * Exposes:
  *   MM.settings.integrations.init()
  *   MM.settings.integrations.setConnStatus(service, tone, label, typed)
- *   MM.settings.integrations.summary() — how the services stand, as { text, checking, problems }
+ *   MM.settings.integrations.summary() — the services with a problem, as { text, checking, problems }
  *   MM.settings.integrations.paintListCount()
  *   MM.settings.integrations.paintTests()   — called by savebar.js
  *   MM.settings.integrations.recheck(keys, values) — called by savebar.js: the settings just stored
@@ -194,19 +196,14 @@
   /* How each service last answered, by service: its tone and its word. */
   var standing = {};
 
-  /* Overview's tiles that another script paints (downloading/summary.js): counted with the
-     checked services. */
-  var others = [];
-
-  /* How the services stand, in one line, for the overview and the section list alike:
-     "All 6 services connected", "4 connected · 2 not set up", or a problem first, by name when it is
-     the only one: "TMDB not answering · 5 of 6 connected". A needed service left unset is a
-     problem; an optional one is only not set up. */
+  /* What the section list says of services with a problem, once every check has answered: the
+     problem first, by name when it is the only one ("TMDB not answering · 5 of 6 connected"), and
+     '' with none, or with nothing set up at all. A needed service left unset is a problem; an
+     optional one is only not set up. */
   function summary() {
-    var counted = AUTO_CHECKS.concat(others);
-    var total = counted.length;
+    var total = AUTO_CHECKS.length;
     var ok = 0, spare = 0, unset = 0, problems = [];
-    var checking = counted.some(function (c) {
+    var checking = AUTO_CHECKS.some(function (c) {
       var s = standing[c.service];
       if (!s || s.tone === 'untested') return true;
       if (s.tone === 'ok') ok += 1;
@@ -215,15 +212,14 @@
       else if (s.tone !== 'ok') problems.push({ name: c.name, word: s.word });
       return false;
     });
-    if (checking) return { text: 'Checking services…', checking: true, problems: 0 };
-    if (ok === total) return { text: 'All ' + total + ' services connected', problems: 0 };
-    if (unset === total) return { text: 'None set up yet', problems: 0 };
+    if (checking) return { text: '', checking: true, problems: 0 };
+    if (!problems.length || unset === total) return { text: '', problems: 0 };
     var counts = spare ? ok + ' connected · ' + spare + ' not set up' : ok + ' of ' + total + ' connected';
     var problem = problems.length === 1 ? problems[0].name + ' ' + problems[0].word.toLowerCase()
-      : problems.length ? problems.length + ' services need attention' : '';
+      : problems.length + ' services need attention';
     // A narrow line breaks only between its parts, never inside "3 not set up", and a dot stays
     // with the part after it, never left at the end of a line.
-    var text = (problem ? [problem, counts].join(' · ') : counts).split(' · ').map(function (part) {
+    var text = [problem, counts].join(' · ').split(' · ').map(function (part) {
       return part.replace(/ /g, '\u00a0');
     }).join(' \u00b7\u00a0');
     return { text: text, problems: problems.length };
@@ -424,15 +420,15 @@
     });
   }
 
-  /* The list's Integrations line says how the services stand once every check has answered. */
-  function paintListLine(item, f) {
+  /* The list's Integrations line speaks up only for a problem, and only once every check has
+     answered, so that its words do not change under the reader, or change once. */
+  function paintListLine(item, said) {
     var line = item.querySelector('.stx-link__sub');
     if (!line) return;
     if (line.getAttribute('data-idle') === null) line.setAttribute('data-idle', line.textContent);
-    var failed = f.down + f.refused;
-    var said = summary();
-    line.textContent = said.checking ? (failed ? failureWords(f) : line.getAttribute('data-idle')) : said.text;
-    line.classList.toggle('is-bad', !!(failed || said.problems));
+    if (said.checking) return;
+    line.textContent = said.problems ? said.text : line.getAttribute('data-idle');
+    line.classList.toggle('is-bad', said.problems > 0);
   }
 
   MM.settings.integrations = {
@@ -440,16 +436,6 @@
     /* A row's answer is a dot named by its word; the word is shown beside it only for a problem,
        or quietly for an optional service left unset. */
     summary: summary,
-
-    /* How a tile of Overview that no check here answers for stands; a tone of null leaves it
-       out of the count. */
-    stand: function (service, name, tone, word) {
-      others = others.filter(function (o) { return o.service !== service; });
-      if (tone) others.push({ service: service, name: name });
-      standing[service] = { tone: tone, word: word };
-      if (MM.settings.overview) MM.settings.overview.paintService(service, tone || 'untested', word, false);
-      MM.settings.integrations.paintListCount();
-    },
 
     setConnStatus: function (service, tone, label, typed) {
       // A check of what the card holds answers for the provider shown at the press; any other, for the one saved.
@@ -497,7 +483,8 @@
       if (!item) return;
       var f = failures();
       var failed = f.down + f.refused;
-      paintListLine(item, f);
+      var said = summary();
+      paintListLine(item, said);
       var badge = item.querySelector('.stx-badge');
       if (!failed) {
         if (badge) badge.remove();
@@ -513,7 +500,9 @@
       // A label of its own hides the AI budget dot's words in the link: they are said in it too.
       var dot = item.querySelector('[data-ai-dot]');
       var sub = item.querySelector('.stx-link__sub');
-      item.setAttribute('aria-label', 'Integrations, ' + (sub ? sub.textContent : failureWords(f)) + (dot ? dot.textContent : ''));
+      // Until every check has answered the line says nothing of them, so the count of failures does.
+      item.setAttribute('aria-label', 'Integrations, ' + (sub && !said.checking ? sub.textContent : failureWords(f)) +
+        (dot ? dot.textContent : ''));
     },
 
     /* Whether the card of a Test holds values not saved: its test sends them, and a Save stands beside it. */

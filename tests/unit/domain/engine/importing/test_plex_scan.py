@@ -10,9 +10,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
+from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import plex_scan
 from mediaman.domain.engine.importing.plex_scan import PlexScanner, Section, section_for
+from mediaman.domain.engine.library import plex_paths, store
+from tests.helpers.factories import insert_settings
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 
@@ -279,3 +282,21 @@ def test_a_scan_left_planned_long_ago_while_plex_is_not_set_up_is_deleted(conn, 
     _scan_row(conn, "planned", plex_scan._iso(clock.now - day))
     scanner.send_due()
     assert _states(conn) == ["planned"]
+
+
+def test_a_folder_plex_names_its_own_way_is_scanned_by_plexs_path(conn, server, clock):
+    root = store.add_root_folder(conn, "tv", "/tv", "2026-03-01T12:00:00+00:00")
+    config_store.set_library_settings(conn, "1", kind="tv", root_folder_id=root)
+    insert_settings(conn, setup_plex_locations='{"1": ["/media/tv"]}')
+    scanner = PlexScanner(
+        lambda: conn,
+        lambda _conn: _Plex(server),
+        to_plex=plex_paths.ToPlex(lambda: conn),
+        clock=clock,
+    )
+
+    scanner.request("/tv/Show A")
+    clock.now += 5.1
+    scanner.send_due()
+
+    assert server.refreshes() == [("1", "/media/tv/Show A")]

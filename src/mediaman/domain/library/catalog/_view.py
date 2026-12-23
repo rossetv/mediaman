@@ -37,8 +37,9 @@ class DownloadView:
         """(download state, percent done) of a TMDB title."""
         return None, None
 
-    def says(self, kind: str, tmdb_id: int) -> Says | None:
-        """What a card says of the title while something brings it, as its own page does."""
+    def says(self, kind: str, tmdb_id: int, *, listed: bool = False) -> Says | None:
+        """What a card says of the title while something brings it, as its own page does.
+        *listed*: the library has the title, so its card says nothing of why it cannot play."""
         return None
 
     def prime(self, keys: Iterable[tuple[str, int]]) -> None:

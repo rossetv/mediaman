@@ -231,6 +231,11 @@ class Found(NamedTuple):
     mappings: list[tuple[str, str]]
 
 
+# What each client last said, by database, client and the time its login last changed, for the
+# read that asks nothing. An answer to another login says nothing of this one.
+_said: dict[tuple[str, int, str], Asked] = {}
+
+
 def find(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -249,16 +254,24 @@ def find(
     engine should be running and is not. A running engine gives *paused*, how it learns
     whether the client is paused, and *read_at*, when it last read the client's queue.
     Without *probe* only what is already known is read: the client is not asked, no folder is
-    looked at, and what either would tell counts as well.
+    looked at, and what either would tell counts as well. What the client last said still
+    counts against it.
     """
     from mediaman.domain.mail.indexer_expiry import local_today
 
     today = local_today(conn, now)
     client, second = client_rows(conn, secret_key)
     in_use = client if client is not None and client["enabled"] else None
-    asked = None
+    asked = heard = None
     if probe and (paused is not None or in_use is not None):
-        asked = ask(client, paused)
+        asked = heard = ask(client, paused)
+    if in_use is not None:
+        database = conn.execute("PRAGMA database_list").fetchone()[2]
+        login = config_store.changed_at(conn, "client", in_use["id"], "login_changed")
+        if asked is not None:
+            _said[database, in_use["id"], login] = asked
+        elif not probe:
+            heard = _said.get((database, in_use["id"], login))
     seen = kept_json(conn, f"client_seen:{client['id']}") if client else {}
     checked_at = parse_iso_utc(seen.get("ok_at") or "")
 
@@ -283,7 +296,7 @@ def find(
         else []
     )
     # Short of ``on`` nothing is downloaded, so no disk is missed.
-    away = presence.disconnected(conn) if mode == "on" else []
+    away = presence.disconnected(conn) if mode == "on" and probe else []
     libraries, may_not_delete = _libraries(
         conn, client, asked, mappings, delete_roots, away, probe=probe
     )
@@ -297,17 +310,17 @@ def find(
         gaps=tuple(download_gaps(conn)),
         indexers=tuple(fact for _, _, fact in indexers),
         nzbget=None
-        if asked is None
+        if heard is None
         else problems.NzbgetFacts(
-            asked.answer,
+            heard.answer,
             worked=worked,
             login_worked=login_worked,
             answered_at=answered_at,
-            paused=asked.paused,
-            post_paused=asked.post_paused,
-            history_days=asked.history_days,
-            renames=asked.renames,
-            news=asked.news,
+            paused=heard.paused,
+            post_paused=heard.post_paused,
+            history_days=heard.history_days,
+            renames=heard.renames,
+            news=heard.news,
             news_server_down=bool(news_server.problems(conn)),
             news_unproven=news_server.unproven(conn),
         ),

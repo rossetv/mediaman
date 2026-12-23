@@ -394,9 +394,11 @@ def _says(username: str | None) -> Callable[[tuple[object, ...]], str | None]:
     admin = cache(lambda: bool(username) and get_user_role(get_db(), str(username)) == "admin")
 
     def says(refs: tuple[object, ...]) -> str | None:
+        # A title the library holds plays, so no disk is looked at for it.
+        listed = any(isinstance(r, str) and r.startswith(("movie-", "show-")) for r in refs)
         for ref in refs:
             named = _TMDB_REF.fullmatch(ref) if isinstance(ref, str) else None
-            told = view().says(named[1], int(named[2])) if named else None
+            told = view().says(named[1], int(named[2]), listed=listed) if named else None
             if told is not None:
                 return card_words.as_told(told, admin=admin())
         return None

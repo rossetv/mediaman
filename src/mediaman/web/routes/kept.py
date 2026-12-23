@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin, resolve_admin_page_session
+from mediaman.domain.library.following import still_fetched
 from mediaman.domain.scheduled_actions import format_expiry
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -190,6 +191,7 @@ def api_show_seasons(
         show_title = fetch_show_title(conn, show_rating_key) or show_rating_key
 
     now = now_utc()
+    fetched = still_fetched(conn, show_rating_key)
     seasons = []
     for r in season_rows:
         lw = r.last_watched_at
@@ -207,6 +209,7 @@ def api_show_seasons(
                 "file_size": _format_bytes(r.file_size_bytes),
                 "file_size_bytes": r.file_size_bytes,
                 "last_watched": last_watched,
+                "fetching": r.season_number in fetched,
             }
         )
 

@@ -18,15 +18,13 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import posixpath
 import sqlite3
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.adopt_plex import ALREADY, AdoptSummary, Skipped, adopt_from_plex
-from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import on_disk, store
+from mediaman.domain.engine.library import on_disk, plex_paths, store
 from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.plex_server import store_setting
 from mediaman.platform.db import write_transaction
@@ -52,7 +50,6 @@ _KIND_OF_PLEX_TYPE = {"movie": "movie", "show": "tv"}
 #: What a library first set up here follows by itself: new episodes of shows and no films, so
 #: that reading it in fetches nothing it already holds and nothing old.
 _SYNCED_KEY = "setup_synced_plex_libraries"
-_LOCATIONS_KEY = "setup_plex_locations"
 #: The libraries the last reading into the engine held.
 _TITLE_TABLES = ("engine_series", "engine_movies")
 
@@ -88,24 +85,12 @@ def _remember_synced(conn: sqlite3.Connection, libraries: list[str]) -> None:
         store_setting(conn, _SYNCED_KEY, both)
 
 
-def _locations(conn: sqlite3.Connection) -> dict[str, list[str]]:
-    """Each library's folders as Plex last listed them, by library id."""
-    parsed = get_setting(conn, _LOCATIONS_KEY, default={})
-    if not isinstance(parsed, dict):
-        return {}
-    return {
-        str(lib): [str(f) for f in folders if isinstance(f, str)]
-        for lib, folders in parsed.items()
-        if isinstance(folders, list)
-    }
-
-
-def _remember_locations(conn: sqlite3.Connection, sections: list[Any]) -> None:
+def remember_locations(conn: sqlite3.Connection, sections: list[Any]) -> None:
     """Keep the folders Plex lists for each chosen library; one Plex no longer lists has none."""
     listed = {str(s["id"]): list(s.get("folders") or []) for s in sections}
     folders = {lib: listed.get(lib, []) for lib in chosen_libraries(conn)}
     with write_transaction(conn):
-        store_setting(conn, _LOCATIONS_KEY, json.dumps(folders))
+        store_setting(conn, plex_paths.LOCATIONS_KEY, json.dumps(folders))
 
 
 def unread_libraries(conn: sqlite3.Connection) -> set[str]:
@@ -120,11 +105,6 @@ def unread_libraries(conn: sqlite3.Connection) -> set[str]:
         if lib["root_folder_id"] is not None
     }
     return (foldered & set(chosen_libraries(conn))) - {str(v) for v in read}
-
-
-def _posix(folders: list[str]) -> list[str]:
-    """The folders written as POSIX paths; a Windows one cannot be mapped onto this machine."""
-    return [f.rstrip("/") or "/" for f in folders if f.startswith("/")]
 
 
 def _library_kind(conn: sqlite3.Connection, library: str) -> str | None:
@@ -145,14 +125,14 @@ def suggest_libraries(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     ``folder_present`` says whether mediaman sees it at that path. A library the sync has not
     read yet is left out: see ``ensure_scanned``.
     """
-    locations = _locations(conn)
-    here = on_disk.folders(f for folders in locations.values() for f in _posix(folders))
+    locations = plex_paths.locations(conn)
+    here = on_disk.folders(f for folders in locations.values() for f in plex_paths.posix(folders))
     suggestions = []
     for library in chosen_libraries(conn):
         kind = _library_kind(conn, library)
         if kind is None:
             continue
-        folder = next(iter(_posix(locations.get(library, []))), "")
+        folder = next(iter(plex_paths.posix(locations.get(library, []))), "")
         suggestions.append(
             {
                 "plex_library": library,
@@ -451,7 +431,7 @@ def library_choices(
         library = str(section["id"])
         mine = saved.get(library, {})
         listed = section.get("folders") or []
-        posix = _posix(listed)
+        posix = plex_paths.posix(listed)
         kind, found = guesses[library]
         folder = roots.get(mine.get("root_folder_id")) or found or next(iter(posix), "")
         choices.append(
@@ -461,7 +441,8 @@ def library_choices(
                 "kind": mine.get("kind") or kind,
                 "count": section.get("count"),
                 "folder": folder,
-                "plex_folder": (folder and _plex_folder(posix, folder)) or next(iter(listed), ""),
+                "plex_folder": (folder and plex_paths.plex_folder(posix, folder))
+                or next(iter(listed), ""),
                 "on": not ticked or library in ticked,
             }
         )
@@ -484,7 +465,7 @@ def needs_scan(conn: sqlite3.Connection) -> bool:
     """Whether Plex must be read first: a chosen library has not been synced yet, or its folders
     are not known. Reads, writes nothing."""
     synced = _synced(conn)
-    known = _locations(conn)
+    known = plex_paths.locations(conn)
     return any(
         lib not in known or not _is_scanned(conn, lib, synced) for lib in chosen_libraries(conn)
     )
@@ -504,7 +485,7 @@ def ensure_scanned(
     if progress:
         progress("sync", 0, 1)
     sections = plex.get_libraries()
-    _remember_locations(conn, sections)
+    remember_locations(conn, sections)
     if needs_scan(conn):
         _sync(conn, plex, chosen, sections)
     if progress:
@@ -554,39 +535,6 @@ class _ReportingPlex:
             self._progress("adopt", self.listed, self._total)
             self.listed += 1
         return getattr(self._plex, name)
-
-
-def _plex_folder(folders: list[str], root: str) -> str | None:
-    """Which of a library's folders, as Plex lists them, is the chosen *root*; None when none
-    can be told. One folder is the root; of several, the one at the root's own path, else the
-    one alone in sharing its last name."""
-    if len(folders) == 1:
-        return folders[0]
-    if root in folders:
-        return root
-    named = [f for f in folders if posixpath.basename(f) == posixpath.basename(root)]
-    return named[0] if len(named) == 1 else None
-
-
-def _path_mapper(conn: sqlite3.Connection, locations: dict[str, list[str]]) -> PathMapper:
-    """Plex's folder of each library onto the root folder chosen for it, where the two differ.
-
-    The folders are the ones Plex lists for the library, never guessed from where its titles
-    sit: a library whose titles all share a subfolder would otherwise map that subfolder onto
-    the root. A Windows folder is not mapped, so its files are skipped with the reason.
-    """
-    pairs = []
-    for lib in config_store.list_library_settings(conn):
-        root = conn.execute(
-            "SELECT path FROM engine_root_folders WHERE id = ?", (lib["root_folder_id"],)
-        ).fetchone()
-        if root is None:
-            continue
-        mine = root["path"].rstrip("/") or "/"
-        plex_side = _plex_folder(_posix(locations.get(lib["plex_library_id"], [])), mine)
-        if plex_side is not None and plex_side != mine:
-            pairs.append((plex_side, mine))
-    return PathMapper(pairs)
 
 
 def _count_wanted(conn: sqlite3.Connection) -> int:
@@ -648,7 +596,7 @@ def run(
     """
     # Plex's folders are read afresh: they decide which file on disk each title points at.
     sections = plex.get_libraries()
-    _remember_locations(conn, sections)
+    remember_locations(conn, sections)
     ensure_scanned(conn, plex, progress)
     libraries = config_store.list_library_settings(conn)
     total = len(libraries)
@@ -659,7 +607,7 @@ def run(
         reporting,  # type: ignore[arg-type]  # stands in for the client; it forwards what is used
         tmdb,
         now=now_iso(),
-        from_plex=_path_mapper(conn, _locations(conn)),
+        from_plex=plex_paths.path_mapper(conn),
         names={str(section["id"]): section["title"] for section in sections},
     )
     read = [lib["plex_library_id"] for lib in libraries if lib["root_folder_id"] is not None]
