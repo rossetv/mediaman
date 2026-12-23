@@ -65,12 +65,20 @@ def ready_note(found: TitleState, season_number: int | None) -> str | None:
     note = _there(found, season_number)
     if note is None:
         return None
-    held = sum(s.held for s in found.seasons if season_number in (None, s.number))
+    held = sum(s.held for s in _asked_of(found, season_number))
     return "; ".join(filter(None, (note, waiting_note(held))))
 
 
+def _asked_of(found: TitleState, season_number: int | None) -> list[SeasonState]:
+    """The seasons an ask is of: the one named, else every one but Specials, which are no part of
+    a show asked for whole."""
+    if season_number is None:
+        return [s for s in found.seasons if s.number]
+    return [s for s in found.seasons if s.number == season_number]
+
+
 def _there(found: TitleState, season_number: int | None) -> str | None:
-    seasons = [s for s in found.seasons if season_number is None or s.number == season_number]
+    seasons = _asked_of(found, season_number)
     if season_number is not None and seasons and not (seasons[0].wanted or seasons[0].evicted):
         # Switched off, as giving up on it does: what is here is all that is coming.
         season = seasons[0]
@@ -81,7 +89,10 @@ def _there(found: TitleState, season_number: int | None) -> str | None:
     if 0 < stopped < aired and not any(s.missing for s in seasons):
         return _how_many(aired - stopped, aired)
     if season_number is None:
-        there = found.status is TitleStatus.IN_LIBRARY
+        # The status counts wanted Specials too, so one missing must not hold the show back.
+        due = [s for s in seasons if s.wanted and s.aired]
+        done = bool(due) and all(map(season_held, due))
+        there = done or found.status is TitleStatus.IN_LIBRARY
     else:
         there = bool(seasons) and season_held(seasons[0])
     return "" if there else None
