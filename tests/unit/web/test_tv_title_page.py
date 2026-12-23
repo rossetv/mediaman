@@ -41,6 +41,12 @@ def test_an_admin_at_the_tv_is_told_what_holds_a_title_up() -> None:
     assert admins["line"] == admins["webLine"] != viewers["line"]
 
 
+def test_a_lost_film_is_told_of_at_the_tv_and_got_again_only_on_the_web() -> None:
+    out = _run("words", "ttl_none", "lost")
+    assert (out["web"], out["button"]) == ("Get it again", "Back")
+    assert out["line"] == "Its file is lost."
+
+
 @pytest.mark.parametrize("stuck", ["doubt", "other"])
 def test_ok_on_a_question_says_where_the_tv_has_it_answered(stuck: str) -> None:
     out = _run("needs", "ttl_stuck", stuck)

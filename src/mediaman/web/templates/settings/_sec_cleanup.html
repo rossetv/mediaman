@@ -16,11 +16,13 @@
 
 {% call c.setg_block("setg-cleanup", "Cleanup", "A title is evicted only when its disk needs the room, the longest untouched first. Kept titles are never evicted.") %}
 
-  {# The same figures as the storage panel, drawn with its bar and swatches; painted by overview.js. #}
+  {# The same figures as the storage panel, drawn with its bar and swatches; painted by overview.js.
+     Until the disks are read the key and words of about their length hold their room unseen. #}
+  {% set bare = storage_shape == 'bare' %}
   <div class="set-now is-loading" id="set-now">
-    <div class="space-bar__track set-now__bar skel" id="set-now-bar" aria-hidden="true"></div>
-    <p class="set-now__key" id="set-now-key" hidden></p>
-    <p id="set-now-words">Reading the disks…</p>
+    <div class="space-bar__track set-now__bar skel" id="set-now-bar" aria-hidden="true"{% if bare %} hidden{% endif %}></div>
+    <p class="set-now__key" id="set-now-key"{% if bare %} hidden{% endif %}><span><i class="space-sw"></i>Stays <b>000 GB</b></span><span><i class="space-sw space-hatch"></i>Reclaimable <b>0.00 TB</b></span><span><i class="space-sw space-sw--free"></i>Free <b>000 GB</b></span></p>
+    <p id="set-now-words">Reading the disks…<span class="set-now__hold">{% if bare %} Give the libraries a folder under Libraries &amp; Paths to see them.{% else %} of 0.00 TB: 0.00 TB reclaimable and 000 GB free, less the 000 GB the disks keep free. Open the storage panel{% endif %}</span></p>
   </div>
 
   {% call c.setg_card() %}

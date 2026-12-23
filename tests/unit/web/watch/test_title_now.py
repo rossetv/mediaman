@@ -27,7 +27,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
@@ -872,23 +872,26 @@ def test_a_season_names_the_episodes_that_are_not_there_and_where_each_stands(cl
     assert (first["state"], first["wanted"]) == ("stopped", False)
 
 
+def _missing(client) -> list[dict]:
+    return client("mia").get("/api/watch/title/tmdb-tv-601/season/1").json()["missing"]
+
+
 def _episode_states(client) -> list[str]:
-    resp = client("mia").get("/api/watch/title/tmdb-tv-601/season/1")
-    return [e["state"] for e in resp.json()["missing"]]
+    return [e["state"] for e in _missing(client)]
 
 
 @pytest.mark.parametrize(
-    ("why", "state"),
+    ("why", "state", "words"),
     [
-        ("plex", "unset"),
-        ("disk", "away"),
-        ("file", "lost"),
-        ("listing", "unlisted"),
-        ("new", "moving"),
+        ("plex", "unset", "Plex isn’t set up"),
+        ("disk", "away", "Disk isn’t connected"),
+        ("file", "lost", "File can’t be found"),
+        ("listing", "unlisted", "Not listed yet"),
+        ("new", "moving", None),
     ],
 )
 def test_a_held_episode_is_on_its_way_only_where_it_has_just_arrived(
-    client, fake, conn, tmp_path, why, state
+    client, fake, conn, tmp_path, why, state, words
 ):
     fake._roots["tv"] = str(tmp_path / "shows")
     if why != "new":
@@ -905,7 +908,7 @@ def test_a_held_episode_is_on_its_way_only_where_it_has_just_arrived(
         conn.execute("UPDATE engine_root_folders SET path = ?", (str(tmp_path / "shows"),))
         conn.commit()
 
-    assert _episode_states(client) == [state] * 4
+    assert [(e["state"], e.get("why")) for e in _missing(client)] == [(state, words)] * 4
 
 
 def test_a_held_episode_plex_files_under_another_show_says_so(client, fake, conn):
@@ -1018,7 +1021,7 @@ def test_a_film_plex_takes_for_another_says_so_until_plex_is_put_right(client, f
     assert viewer["plex"] == {
         "note": "It’s here, but filed as another film by mistake, so it can’t be played until"
         " an admin puts it right.",
-        "badge": "Can’t play yet",
+        "badge": "Filed as another film",
     }
 
     _plex_lists_film(conn, FILM.tmdb_id)
@@ -1127,19 +1130,21 @@ def test_a_file_plex_has_still_not_listed_a_day_on_is_waited_for(client, fake, c
 
     assert admin["item"] is None
     assert admin["plex"]["note"] == "It’s in place, and waits for Plex to list it."
-    assert viewer["plex"]["badge"] == "Can’t play yet"
+    assert viewer["plex"]["badge"] == "Not listed yet"
     assert "Plex" not in viewer["plex"]["note"]
 
 
 @pytest.mark.parametrize(
-    ("why", "said"),
+    ("why", "said", "short"),
     [
-        ("plex", "Plex isn’t set up"),
-        ("disk", "disk this title is on isn’t connected"),
-        ("file", "file can’t be found"),
+        ("plex", "Plex isn’t set up", "Plex isn’t set up"),
+        ("disk", "disk this title is on isn’t connected", "Disk isn’t connected"),
+        ("file", "file can’t be found", "File can’t be found"),
     ],
 )
-def test_a_held_film_that_cannot_play_says_why(client, fake, conn, tmp_path, why, said):
+def test_a_held_film_that_cannot_play_says_why_on_its_page_and_its_card(
+    client, fake, conn, tmp_path, why, said, short
+):
     file = _on_disk(conn, fake, tmp_path)
     if why != "plex":
         file.unlink()
@@ -1151,7 +1156,8 @@ def test_a_held_film_that_cannot_play_says_why(client, fake, conn, tmp_path, why
     viewer = _film(client, "mia")
 
     assert said in viewer["plex"]["note"]
-    assert viewer["plex"]["badge"] == "Can’t play yet"
+    assert viewer["plex"]["badge"] == short
+    assert catalog.download_view().says("movie", FILM.tmdb_id)["text"] == short
 
 
 def test_a_held_show_that_cannot_play_says_why_and_offers_only_the_seasons_it_lacks(
@@ -1200,3 +1206,18 @@ def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, con
     assert "filed as another show" in _now(client, "tmdb-tv-601", "mia")["plex"]["note"]
     # The page it is filed on plays, so the one wrong episode is not said of the whole show.
     assert theirs["plex"] is None
+
+
+def test_a_disk_that_gives_no_answer_is_not_said_to_have_lost_the_file(
+    client, fake, conn, tmp_path, monkeypatch
+):
+    _on_disk(conn, fake, tmp_path)
+    insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
+    monkeypatch.setattr(on_disk, "look_at_all", lambda *_a, **_k: {})
+
+    viewer = _film(client, "mia")
+
+    assert viewer["plex"] == {
+        "note": "It’s here, but its disk hasn’t answered yet, so it can’t be played just now.",
+        "badge": "Can’t play yet",
+    }

@@ -1,5 +1,5 @@
-// Runs what is said of downloading outside its section (the entry in the list, Overview's line and
-// tiles) with the page's own read and words against the small fake DOM, and prints one scenario's
+// Runs what is said of downloading outside its section (the entry in the list and Overview's line)
+// with the page's own read and words against the small fake DOM, and prints one scenario's
 // outcome as JSON. Usage: node settings_downloading_summary_harness.js <scenario>
 'use strict';
 const fs = require('fs');
@@ -44,14 +44,12 @@ function page(answer, answered) {
       ['svg', { class: 'stx-link__chev' }]],
     ['a', { 'data-ov-downloading': '', hidden: '' }, ['span', { class: 'ov-alert__i' }], ['span', { 'data-title': '' }],
       ['span', { 'data-sub': '' }]],
-    ['div', { 'data-ov-setup': '' }, ['span', { class: 'conn-dot' }]],
-    ['li', { 'data-ov-service': 'nzbget' }]]));
+    ['div', { 'data-ov-setup': '' }, ['span', { class: 'conn-dot' }]]]));
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   /* The answer over Overview's rows: its dot says whether something is already told there. */
   if (answered !== undefined) doc.querySelector('.conn-dot').className = 'conn-dot ' + answered;
   else doc.querySelector('[data-ov-setup]').remove();
   const gets = [];
-  const stood = {};
   const ctx = {
     document: doc, console, Promise, URL,
     CustomEvent: class { constructor(type) { this.type = type; } },
@@ -60,7 +58,7 @@ function page(answer, answered) {
     MM: {
       you: { shown: () => true },
       api: { get: (url) => { gets.push(url); const got = answer(); return got ? Promise.resolve(got) : Promise.reject({ status: 500 }); } },
-      settings: { integrations: { stand: (service, name, tone, word) => { stood[service] = tone && [name, tone, word]; } } },
+      settings: {},
     },
   };
   ctx.window = ctx;
@@ -70,7 +68,10 @@ function page(answer, answered) {
   const row = doc.querySelector('[data-ov-downloading]');
   row.hidden = true;
   return {
-    gets, stood,
+    gets,
+    ctx,
+    dot: (tone) => { doc.querySelector('.conn-dot').className = 'conn-dot ' + tone; },
+    reopen: () => row.removeAttribute('data-placed'),
     card: (p, data) => ctx.MM.settings.downloadingWords.problem(p, data).lead[0],
     open: async (view) => { doc.dispatchEvent({ type: 'mm:you-shown', detail: { group: 'settings', view } }); await settle(); },
     entry: () => {
@@ -90,13 +91,13 @@ const scenarios = {
     for (const [name, data] of Object.entries(VERDICTS)) {
       const p = page(() => data);
       await p.open('settings');
-      out[name] = { entry: p.entry(), line: p.line(), tiles: p.stood };
+      out[name] = { entry: p.entry(), line: p.line() };
     }
     return out;
   },
 
   // Where nothing can be downloaded, whatever the words: [the card's colour, whether the entry is
-  // drawn as stopped, the line's mark, the Indexers tile's colour].
+  // drawn as stopped, the line's mark].
   async nothingDownloads() {
     const dead = (code, level, kinds) => problem(code, level, 'folder', { at: 'file', kinds });
     const cases = {
@@ -108,7 +109,7 @@ const scenarios = {
     for (const [name, data] of Object.entries(cases)) {
       const p = page(() => data);
       await p.open('settings');
-      out[name] = [p.card(data.problems[0], data), p.entry()[1], p.line()[2], p.stood.indexers[1]];
+      out[name] = [p.card(data.problems[0], data), p.entry()[1], p.line()[2]];
     }
     return out;
   },
@@ -149,11 +150,54 @@ const scenarios = {
     return counts;
   },
 
+  // What came with the page, before any read has answered.
+  async sent() {
+    const p = page(() => null, 'ok');
+    p.ctx.MM.settings.downloading.known = VERDICTS.stopped;
+    p.ctx.MM.settings.downloadingSummary.paint();
+    return { gets: p.gets, entry: p.entry(), line: p.line() };
+  },
+
+  // The line as it is first decided, and as what is read afterwards changes it.
+  async decided() {
+    const p = page(() => null, 'checking');
+    const D = p.ctx.MM.settings.downloading;
+    const paint = () => p.ctx.MM.settings.downloadingSummary.paint();
+    D.known = { ...VERDICTS.running_out, checking: true };
+    paint();
+    const first = p.line();
+    p.dot('warn');
+    D.data = VERDICTS.stopped;
+    paint();
+    const faulted = p.line();
+    const q = page(() => null, 'checking');
+    const E = q.ctx.MM.settings.downloading;
+    E.known = { ...VERDICTS.ready, checking: true };
+    q.ctx.MM.settings.downloadingSummary.paint();
+    q.dot('ok');
+    E.data = VERDICTS.running_out;
+    q.ctx.MM.settings.downloadingSummary.paint();
+    const late = q.line();
+    q.reopen();
+    q.ctx.MM.settings.downloadingSummary.paint();
+    return { first, faulted, late, again: q.line() };
+  },
+
+  // A line on show while NZBGet is asked, once the answer over the rows says nothing could be read.
+  async lost() {
+    const p = page(() => null, 'checking');
+    p.ctx.MM.settings.downloading.known = { ...VERDICTS.running_out, checking: true };
+    p.ctx.MM.settings.downloadingSummary.paint();
+    const asking = p.line();
+    p.dot('warn lost');
+    p.ctx.MM.settings.downloadingSummary.paint();
+    return { asking, lost: p.line() };
+  },
+
   async unread() {
     const p = page(() => null);
-    const before = { ...p.stood };
     await p.open('settings');
-    return { before, after: p.stood, entry: p.entry(), line: p.line() };
+    return { entry: p.entry(), line: p.line() };
   },
 };
 

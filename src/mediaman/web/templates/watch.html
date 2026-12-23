@@ -76,14 +76,17 @@
 {# A search, a category or a person in the address opens on its results, so the rows never show first. #}
 {% set asked = request.query_params if request else {} %}
 {% set on_results = q or asked.get("genre") or asked.get("person") %}
-<div class="watch-page" id="watch-page">
+{# At a pane's address the home behind it waits for the pane's own files: watch/behind.js. #}
+{% set at = request.url.path if request is defined and request.url is defined else '' %}
+{% set behind = at.split('/')[1:2] | first in ('settings', 'history', 'profile', 'account', 'storage') or (at == '/' and asked.get('you')) %}
+<div class="watch-page{% if behind %} is-behind{% endif %}" id="watch-page">
   <div class="watch-veil" id="watch-veil"></div>
 
   <div id="watch-browse"{% if on_results or grid %} hidden{% endif %}>
     {% if watch_error %}
     {{ w.error_state(watch_error, is_admin) }}
     {% else %}
-    {% if banner %}{{ hero.lead(banner, dock, dock_title) }}
+    {% if banner %}{{ hero.lead(banner, dock, dock_title, behind) }}
     {% endif %}
 
     {% if plex_unreachable %}

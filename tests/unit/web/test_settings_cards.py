@@ -323,9 +323,8 @@ def _overview_saved(settings: dict[str, str]):
     return _plain(_cards("overview", json.dumps({"settings": settings})))
 
 
-def test_the_overview_says_once_that_every_service_is_connected() -> None:
+def test_a_connected_service_s_tile_says_no_word_of_it() -> None:
     out = _overview(dict.fromkeys(SERVICES, "ok"))
-    assert out["summary"] == "All 6 services connected"
     assert all(
         t["word"] is None and t["name"] == "Connected" and not t["bad"]
         for t in out["tiles"].values()
@@ -342,7 +341,6 @@ def test_an_unset_optional_service_is_shown_as_not_set_up_and_not_as_a_problem()
         "tone": "off",
         "dot": "off",
     }
-    assert out["summary"] == "4 connected · 2 not set up"
 
 
 def test_one_service_down_is_named_in_the_line_above_the_tiles() -> None:
@@ -378,16 +376,17 @@ def test_several_problems_are_counted_apart_from_what_is_not_set_up() -> None:
     # Plex down, email needed and unset, AI's key refused; TMDB can be done without.
     assert out["summary"] == "3 services need attention · 2 connected · 1 not set up"
     # A narrow line breaks between its parts and never inside one.
-    raw = _cards(
-        "overview", json.dumps({"tones": {**dict.fromkeys(SERVICES, "ok"), "tmdb": "off"}})
+    tones = {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "tmdb": "off"}
+    raw = _cards("overview", json.dumps({"tones": tones}))
+    assert raw["list"] == (
+        "Plex\u00a0not\u00a0answering ·\u00a04\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
     )
-    assert raw["summary"] == "5\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
 
 
-def test_the_overview_says_so_when_nothing_is_set_up() -> None:
+def test_the_list_keeps_its_words_when_nothing_is_set_up_at_all() -> None:
     out = _overview(dict.fromkeys(SERVICES, "off"))
     assert len(out["tiles"]) == 6
-    assert out["summary"] == "None set up yet"
+    assert out["list"] == "Plex, email, AI"
 
 
 def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
@@ -400,21 +399,14 @@ def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
 @pytest.mark.parametrize(
     "tones",
     [
-        dict.fromkeys(SERVICES, "ok"),
-        {**dict.fromkeys(SERVICES, "ok"), "docker": "off", "omdb": "off"},
         {**dict.fromkeys(SERVICES, "ok"), "email": "off", "tmdb": "off"},
         {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"},
         {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "tmdb": "warn", "email": "off"},
     ],
 )
-def test_the_section_list_counts_the_services_as_the_overview_does(tones) -> None:
+def test_the_section_list_tells_a_problem_in_the_overview_s_words(tones) -> None:
     out = _overview(tones)
     assert out["list"] == out["summary"]
-
-
-def test_the_overview_says_it_is_checking_until_every_service_has_answered() -> None:
-    out = _overview({"plex": "ok", "email": "untested"})
-    assert out["summary"] == "Checking services…"
 
 
 def test_a_test_buttons_name_follows_its_words() -> None:
@@ -568,10 +560,31 @@ def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_red
     assert still["transform"] == "none"
 
 
-def test_the_integrations_entry_and_overview_count_the_same_services() -> None:
-    got = _cards("standing")
+def test_the_list_s_row_changes_once_when_every_service_has_answered() -> None:
+    seen = _cards("oneChange")
+    lines = [line for line, _ in seen]
+    said = "2 services need attention · 4 of 6 connected"
 
-    services = "All 6 services connected"
-    assert got["asking"] == ["Checking services…", "Plex, email, AI"]
-    assert got["answered"] == ["NZBGet not answering · 7 of 8 connected"] * 2
-    assert got["leftOut"] == [services, services]
+    assert lines == ["Plex, email, AI"] * 5 + [said, said]
+    # Its spoken name counts the failures meanwhile.
+    assert seen[0][1] == "Integrations, 1 service is not answering"
+    assert seen[5][1] == f"Integrations, {said}"
+
+
+def test_the_list_counts_only_the_services_the_integrations_page_lists() -> None:
+    tones = {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"}
+    line = _cards("besideDownloading", json.dumps(tones)).replace("\u00a0", " ")
+
+    assert line == "TMDB not answering · 5 of 6 connected"
+
+
+@pytest.mark.parametrize(
+    "tones",
+    [
+        dict.fromkeys(SERVICES, "ok"),
+        {**dict.fromkeys(SERVICES, "ok"), "docker": "off", "omdb": "off"},
+        {**dict.fromkeys(SERVICES, "ok"), "email": "untested"},
+    ],
+)
+def test_the_list_keeps_its_own_words_while_nothing_is_wrong(tones) -> None:
+    assert _overview(tones)["list"] == "Plex, email, AI"

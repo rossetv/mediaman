@@ -55,23 +55,6 @@ def test_overview_has_a_line_for_the_first_thing_that_needs_someone_and_how_bad_
     }
 
 
-def test_overview_s_two_tiles_say_how_nzbget_and_the_indexers_stand() -> None:
-    tiles = {name: said["tiles"] for name, said in _run("verdicts").items()}
-
-    assert tiles["ready"] == {
-        "nzbget": ["NZBGet", "ok", "Connected"],
-        "indexers": ["Indexers", "ok", "Working"],
-    }
-    assert tiles["stopped"]["nzbget"] == ["NZBGet", "err", "Not answering"]
-    assert tiles["running_out"]["indexers"] == ["Indexers", "warn", "1 of 2 needs a look"]
-    assert tiles["refused"]["indexers"] == ["Indexer", "err", "Refuses your key"]
-    assert tiles["all_off"]["indexers"] == ["Indexer", "err", "Switched off"]
-    assert tiles["setting_up"] == {
-        "nzbget": ["NZBGet", "off", "Not connected"],
-        "indexers": ["Indexers", "off", "None yet"],
-    }
-
-
 def test_the_line_is_left_out_where_overview_already_says_what_is_wrong() -> None:
     assert _run("besideTheAnswer") == {
         "saysAFault": False,
@@ -86,21 +69,44 @@ def test_it_reads_as_the_list_or_overview_is_shown_and_once_from_elsewhere() -> 
     assert _run("reads") == [0, 1, 1, 2, 3]
 
 
-def test_with_no_answer_the_tiles_are_left_out_of_the_count_and_the_entry_as_it_was() -> None:
+def test_what_came_with_the_page_is_said_before_any_read_answers() -> None:
+    got = _run("sent")
+
+    assert got["gets"] == []
+    assert got["entry"][1:] == [True, "2 to look at"]
+    assert got["line"] is not None and got["line"][2] == "is-stop"
+
+
+def test_the_line_is_there_from_the_first_or_not_until_the_next_opening() -> None:
+    got = _run("decided")
+
+    assert got["first"][1:] == ["Still checking NZBGet", "is-warn"]
+    # It stays, telling the fault learned since, so that nothing under it moves.
+    assert got["faulted"][0] == "NZBGet isn’t answering"
+    assert got["late"] is None
+    assert got["again"] is not None
+
+
+def test_the_line_says_it_could_not_check_where_downloading_cannot_be_read() -> None:
+    got = _run("lost")
+
+    assert got["asking"][1] == "Still checking NZBGet"
+    assert got["lost"][1] == "Couldn’t check NZBGet"
+
+
+def test_with_no_answer_the_entry_stays_as_it_was_and_overview_has_no_line() -> None:
     got = _run("unread")
 
-    assert got["before"]["nzbget"] == ["NZBGet", "untested", ""]
-    assert got["after"] == {"nzbget": None, "indexers": None}
     assert (got["entry"], got["line"]) == (["Indexers and NZBGet", False, None], None)
 
 
 def test_where_nothing_can_be_downloaded_every_place_is_red() -> None:
     said = _run("nothingDownloads")
 
-    # [card, entry drawn as stopped, Overview's line, Indexers tile]
-    assert said["mixed"][:3] == ["bad", True, "is-stop"]
-    assert said["slow"][:3] == ["bad", True, "is-stop"]
-    assert said["used_up"] == ["bad", True, "is-stop", "err"]
+    # [card, entry drawn as stopped, Overview's line]
+    assert said["mixed"] == ["bad", True, "is-stop"]
+    assert said["slow"] == ["bad", True, "is-stop"]
+    assert said["used_up"] == ["bad", True, "is-stop"]
 
 
 def test_the_permission_to_delete_is_not_said_again_on_overview_s_line() -> None:

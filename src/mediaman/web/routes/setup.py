@@ -197,9 +197,7 @@ def setup_state(request: Request) -> Response:
     }
     username = _signed_in_admin(request, conn)
     if username is not None:
-        source = get_string_setting(conn, SOURCE_KEY) or None
-        data.update(state.read_state(conn, username, source))
-        data["admin"], data["source"] = True, source
+        data.update(state.admin_state(conn, username))
     return respond_ok(data)
 
 

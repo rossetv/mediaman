@@ -244,7 +244,7 @@
     } else if (a['delete'].id === undefined) {
       admin.pickSeasonDelete(a['delete'].show_rk, a.title, a.seasons || 0);
     } else {
-      admin.confirmDelete(a['delete'].id, a.title, { kind: a['delete'].kind, size: a['delete'].size, showRk: a.is_tv ? a.show_rk : '' });
+      admin.confirmDelete(a['delete'].id, a.title, { kind: a['delete'].kind, size: a['delete'].size, showRk: a.is_tv ? a.show_rk : '', ends: a['delete'].ends });
     }
   }
 

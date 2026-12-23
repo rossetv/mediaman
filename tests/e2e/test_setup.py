@@ -15,6 +15,7 @@ import pytest
 
 from tests.e2e.watch import states
 from tests.e2e.watch.app import WatchApp, running
+from tests.e2e.watch.downloading_scenes import send_with_pane
 
 pytestmark = pytest.mark.e2e
 
@@ -39,15 +40,22 @@ def fresh(browser, tmp_path) -> Iterator[tuple[WatchApp, object]]:
     yield from _open(browser, tmp_path, "fresh")
 
 
+def _press(page, selector: str) -> None:
+    """Press as a person does: what has only just come takes no press, so wait until it could
+    have been read.
+    """
+    page.wait_for_selector(selector)
+    page.wait_for_timeout(450)
+    page.click(selector)
+
+
 def _create_account(page, app: WatchApp) -> None:
     page.goto(f"{app.url}/setup")
     # The code is sent at its eighth letter.
     page.fill(".fs-code__in", CODE)
     page.fill("#su-user", "amy")
     page.fill("#su-pass", PASSWORD)
-    # The form came by itself: a person has read it by the time they press.
-    page.wait_for_timeout(300)
-    page.click("form.pwd button[type=submit]")
+    _press(page, "form.pwd button[type=submit]")
     page.wait_for_selector("#fs-list:not([hidden])")
 
 
@@ -66,7 +74,7 @@ def test_a_fresh_install_goes_from_the_code_to_the_list_and_on_to_the_app(fresh)
     assert page.locator(".fs-item").count() == 5
     # The way on shows once there is something to watch.
     assert page.locator(".fs-end button").is_hidden()
-    page.click("#fs-row-plex button[type=submit]")
+    _press(page, "#fs-row-plex button[type=submit]")
     page.wait_for_selector("#fs-row-plex .fs-lib", timeout=20000)
     # The stand-in's Plex lists no folders, so each library is given one that is there.
     folders = []
@@ -74,14 +82,14 @@ def test_a_fresh_install_goes_from_the_code_to_the_list_and_on_to_the_app(fresh)
         folders.append(app.data / f"media-{i}")
         folders[i].mkdir()
         field.fill(str(folders[i]))
-    page.click("#fs-row-plex button[type=submit]")
+    _press(page, "#fs-row-plex button[type=submit]")
     # Each folder is new and empty, so each is asked about before the row is done.
     for folder in folders:
         asked = page.locator(".ui-confirm-overlay.is-visible")
         asked.filter(has_text=folder.name).wait_for()
         page.wait_for_timeout(400)
         asked.locator(".btn--accent-soft").click()
-    page.click(".fs-end button")
+    _press(page, ".fs-end button")
     page.wait_for_selector(".ui-confirm-overlay.is-visible")
     # The question ignores a press made before it could be read.
     page.wait_for_timeout(400)
@@ -129,7 +137,7 @@ def test_signing_in_with_plex_saves_the_server_and_keeps_the_token_on_it(fresh) 
     app, page = fresh
     _create_account(page, app)
 
-    page.click("#fs-row-plex button[type=submit]")
+    _press(page, "#fs-row-plex button[type=submit]")
     page.wait_for_selector("#fs-row-plex .fs-lib", timeout=20000)
 
     saved = page.request.get(f"{app.url}/api/settings").json()
@@ -151,7 +159,7 @@ def test_the_keyboard_goes_on_from_the_plex_row_to_the_libraries_it_read(fresh) 
 def test_an_open_row_stays_open_over_a_reload_and_back_shuts_it(fresh) -> None:
     app, page = fresh
     _create_account(page, app)
-    _row(page, "tmdb").click()
+    _press(page, '[aria-controls="fs-row-tmdb"]')
     page.wait_for_url(f"{app.url}/setup#tmdb")
 
     page.reload()
@@ -184,7 +192,7 @@ def test_the_overview_opens_the_row_its_address_names(browser, tmp_path) -> None
 
         page.wait_for_selector('[aria-controls="fs-row-email"][aria-expanded="true"]')
         assert page.locator("[data-ov-setup] [data-answer]").inner_text() != ""
-        page.click('#fs-row-email a[href="#intg-email"]')
+        _press(page, '#fs-row-email a[href="#intg-email"]')
         page.wait_for_url(f"{app.url}/settings/integrations/email")
 
 
@@ -198,11 +206,11 @@ def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) 
             ),
         )
         page.goto(f"{app.url}/settings/overview/indexer")
-        page.click('#fs-row-indexer [data-go="ask"]')
+        _press(page, '#fs-row-indexer [data-go="ask"]')
         page.fill('#fs-row-indexer [name="address"]', "http://indexer.test/second")
         page.fill('#fs-row-indexer [name="key"]', "k")
 
-        page.click("#fs-row-indexer button[type=submit]")
+        _press(page, "#fs-row-indexer button[type=submit]")
 
         page.wait_for_selector(".ui-toast:has-text('works')", timeout=20000)
         page.wait_for_selector('[aria-controls="fs-row-indexer"][aria-expanded="false"]:focus')
@@ -212,10 +220,14 @@ def test_a_row_mended_on_the_overview_moves_down_and_keeps_the_keyboard(browser,
     down = {"code": "nzbget_down", "level": "stop", "about": "nzbget", "text": "Away."}
     for app, page, _ in _overview(browser, tmp_path):
         mended: list[bool] = []
+        fault = {**down, "kinds": [], "path": None, "id": None}
+        # The server knows of the fault as the page opens: one found later moves no row.
+        known = page.request.get(f"{app.url}/api/engine/downloading?known=true").json()
+        send_with_pane(page, {**known, "problems": [fault]})
 
-        def answer(route, app=app, page=page, mended=mended) -> None:
+        def answer(route, app=app, page=page, mended=mended, fault=fault) -> None:
             data = page.request.get(f"{app.url}/api/engine/downloading").json()
-            data["problems"] = [] if mended else [{**down, "kinds": [], "path": None, "id": None}]
+            data["problems"] = [] if mended else [fault]
             route.fulfill(json=data)
 
         def check(route, _, mended=mended, answer=answer) -> None:
@@ -226,7 +238,7 @@ def test_a_row_mended_on_the_overview_moves_down_and_keeps_the_keyboard(browser,
         page.route("**/api/engine/downloading/check", check)
         page.goto(f"{app.url}/settings/overview/nzbget")
 
-        page.click('[data-card="left"] #fs-row-nzbget [data-go="checking"]')
+        _press(page, '[data-card="left"] #fs-row-nzbget [data-go="checking"]')
 
         page.wait_for_selector(
             '[data-card="on"] [aria-controls="fs-row-nzbget"]:focus', timeout=20000
@@ -238,7 +250,7 @@ def test_a_folder_fault_of_downloads_leads_to_the_plex_row(browser, tmp_path) ->
     for app, page, _ in _overview(browser, tmp_path):
         page.goto(f"{app.url}/settings/overview/nzbget")
 
-        page.click("#fs-row-nzbget [data-plex]")
+        _press(page, "#fs-row-nzbget [data-plex]")
 
         page.wait_for_selector('[aria-controls="fs-row-plex"][aria-expanded="true"]')
 
