@@ -455,6 +455,14 @@ def test_a_video_of_no_name_is_not_the_episode_while_parts_of_it_are_there_by_na
     assert _taken({"a8f3k2.mkv": (1000, 45), "Show.S01E01.nfo.mkv": (20, 12)}, grab)[0]
 
 
+def test_a_long_video_in_a_folder_of_extras_is_not_taken_for_a_film_that_runs_shorter():
+    extra, name = "Featurettes/a8f3k2.mkv", "Featurettes/Example.Film.2020.mkv"
+    # Though the stored runtime is wrong, and what is beside it is no film either.
+    assert not _taken({extra: (300, 76), "x81hd.mkv": (2300, 6)}, _film(minutes=46))[0]
+    assert _taken({name: (300, 76), "x81hd.mkv": (2300, 6)}, _film(minutes=46))[0] == {name}
+    assert _taken({extra: (300, 46), "x81hd.mkv": (2300, 6)}, _film(minutes=46))[0] == {extra}
+
+
 def test_what_names_a_wanted_episode_is_no_extra_beside_a_larger_other_one():
     files = {
         "Show.S01E01.mkv": (2000, 90),

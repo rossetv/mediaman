@@ -1051,8 +1051,10 @@ class Videos:
         """Of *group*, videos that may each hold the same film or episode, the one to import, or
         None, and the rest with why each is left."""
         doubt = Left(group[0], Reason.NOT_MAIN)
-        may_be = group
-        if self._is_pack and len({copy_name(f) for f in group if not self.unread(f)}) > 1:
+        may_be = [f for f in group if not self._extra_by_its_folder(f)]
+        if not may_be:
+            doubt = Left(group[0], Reason.NOT_MAIN, "it is in a folder of extras")
+        elif self._is_pack and len({copy_name(f) for f in group if not self.unread(f)}) > 1:
             may_be = [f for f in group if self.named(f).named is Named.OURS]
             if not may_be:
                 why = "it holds several films, and no name says which is this one"
@@ -1094,6 +1096,20 @@ class Videos:
             return Left(file, Reason.DUPLICATE if again else Reason.NOT_MAIN)
 
         return best, [left(f) for f in group if f != best]
+
+    def _extra_by_its_folder(self, file: VideoFile) -> bool:
+        """Whether *file* lies in a folder of extras beside another video, runs longer than what is
+        asked for is known to, and does not say by its name that it is the title all the same."""
+        expected, length = self._expected(file), self.length(file)
+        return bool(
+            len(self.files) > 1
+            and _EXTRAS_FOLDER.search(file.relative)
+            and expected
+            and length
+            and length > FITS * expected
+            and self.claim(file) is None
+            and self.named(file).named is not Named.OURS
+        )
 
     def _by_name(self, group: Sequence[VideoFile]) -> tuple[VideoFile | None, Left]:
         """The one of *group* to take where no length says which is the whole, or None with why:

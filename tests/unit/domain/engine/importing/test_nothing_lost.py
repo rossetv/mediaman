@@ -23,7 +23,7 @@ from mediaman.domain.engine.importing import run, select
 from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.domain.engine.importing.run import Importer, is_not_placed, kept_folders
 from mediaman.domain.engine.importing.sample import NotAVideo
-from mediaman.domain.engine.importing.watcher import Watcher
+from mediaman.domain.engine.importing.watcher import KEPT_COPIES, Watcher
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import actions
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
@@ -455,6 +455,29 @@ class _World:
                 if (self.film(kw), holds) in self.in_library(before)[True] or group == "-NEWER":
                     raise _Lost(f"{holds} of a wrong runtime never arrives, {self.grabs()}")
 
+    def made_way(self, uid: int, truth: dict, disk: dict[int, tuple[Path, dict]]) -> bool:
+        """Whether a file went with a download kept for a person as newer ones of the title are
+        kept, as many as ever are, one of them with a video of it as good."""
+        [(grab, title)] = [
+            (g, title)
+            for g, title in self.conn.execute("SELECT id, title_id FROM engine_grabs")
+            if uid in self.landed.get(g, ())
+        ] or [(0, 0)]
+        newer = [
+            self.landed[g]
+            for g, now, error in self.conn.execute(
+                "SELECT id, state, last_error FROM engine_grabs WHERE id > ? AND title_id = ?",
+                (grab, title),
+            )
+            if is_not_placed(now, error)
+        ]
+        kept = [disk[i][1] for i in set().union(*newer) & disk.keys()]
+        return len(newer) >= KEPT_COPIES and any(
+            truth["holds"] in ("something else", t["holds"])
+            and (t["whole"], t["quality"]) >= (truth["whole"], truth["quality"])
+            for t in kept
+        )
+
     def better(self, holds: str, than: int) -> bool:
         """Whether what is had of *holds* is as good as a release of quality *than*."""
         return any(
@@ -466,7 +489,8 @@ class _World:
 
     def poll(self) -> None:
         for grab, state_now, _error in self.grabs():
-            if state_now == "queued" and grab in self.landed:
+            # Nothing is expected of one the client itself found damaged.
+            if state_now == "queued" and not self.landed.get(grab, set()) <= self.may_go:
                 self.expected[grab] = self.sure_of(grab)
         for _ in range(3):
             self.watcher.poll()
@@ -660,6 +684,8 @@ class _World:
                 and (t["whole"], t["quality"]) >= (truth["whole"], truth["quality"])
                 for t in there
             ):
+                continue
+            if self.made_way(uid, truth, after):
                 continue
             raise _Lost(
                 f"{path} ({truth}) is gone after {self.log}, with {self.grabs()} and {library}"
