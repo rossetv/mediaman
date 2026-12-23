@@ -438,6 +438,55 @@ def test_a_pressed_episodes_second_copy_goes_before_the_rest_of_its_season(home)
     assert _places(home.client.sent) == ["S01E07", "S01E01", "S01E02", "S01E03"]
 
 
+def test_a_failed_download_with_no_copy_in_hand_is_searched_for_though_others_wait(home):
+    indexer = home.indexer(*_season(1, 8))
+    home.show(episodes=_episodes((1, 8)))
+    home.search_due()
+    _hold(home)
+    indexer.posts.append(_copy(1, 2, "BRAVO"))
+
+    _failed(home, home.client.sent[1])
+
+    assert _copy(1, 2, "BRAVO").name in home.client.sent
+
+
+def test_another_copy_posted_since_is_searched_for_though_others_wait(home):
+    indexer = home.indexer(*_season(1, 8))
+    show = home.show(episodes=_episodes((1, 8)))
+    unit = Unit("tv", show, 1)
+    home.press(unit)
+    _hold(home)
+    indexer.posts.append(_copy(1, 2, "BRAVO"))
+    grab = _latest_grab(home, home.client.sent[1])["id"]
+    row, now = state.get_grab(home.conn, grab), home.now.isoformat()
+    state.add_blocklist(
+        home.conn, "tv", show, row["release_title"], now, guid=row["guid"],
+        indexer_id=row["indexer_id"], reason=state.TRIED_ANOTHER,
+    )  # fmt: skip
+    state.set_grab_state(home.conn, grab, "cancelled", now, error=state.TRIED_ANOTHER)
+
+    home.parts[0].retry_later(unit, frozenset())
+    home.run_waiting()
+
+    assert _copy(1, 2, "BRAVO").name in home.client.sent
+
+
+def test_a_pressed_episode_not_among_the_finds_is_searched_for(home, monkeypatch):
+    indexer = home.indexer(*_season(1, 8))
+    show = home.show(episodes=_episodes((1, 12)))
+    unit = Unit("tv", show, 1)
+    home.press(unit)
+    _hold(home)
+    indexer.posts.append(_copy(1, 11, "BRAVO"))
+    with monkeypatch.context() as patch:
+        patch.setattr(home, "run_waiting", lambda: None)
+        home.arrive()  # its place is free until the next tick
+
+    home.parts[0].run_job(home.parts[0].press(unit, first=frozenset({EpisodeRef(1, 11)})))
+
+    assert _copy(1, 11, "BRAVO").name in home.client.sent
+
+
 def test_the_feed_sends_four_and_queues_a_search_for_the_rest(home):
     indexer = home.indexer(post("Filler.S01E01.1080p.WEB-DL.x264-ALPHA", hours=5))
     show = home.show(episodes=_episodes((1, 8)), aired=NOW)

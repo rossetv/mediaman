@@ -537,7 +537,7 @@ class SearchRunner:
             replacing -= state.imported_since(conn, unit.kind, unit.title_id, since)
         chosen = replacing
         next_copy = (next_copy or job["reason"] == "retry") and not rest
-        if job["reason"] == "retry" and not rest:
+        if next_copy:
             # A restart forgets what went with a queued job; the download it follows does not.
             theirs = state.asked_items(conn, unit.kind, unit.title_id, unit.season, since)
             asked, chosen = asked or bool(theirs), chosen | theirs
@@ -759,6 +759,7 @@ class SearchRunner:
         sooner: frozenset[EpisodeRef] = frozenset(),
         since: str | None = None,
         next_copy: bool = False,
+        kept: bool = False,
     ) -> str:
         """Grab the best set; a pick that is gone, refused or cannot be fetched now gives way to
         the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``.
@@ -766,7 +767,9 @@ class SearchRunner:
 
         While enough of the title is on its way, only what a person asked for goes: a pressed
         episode, another copy, or the *next_copy* of one that failed. The rest is queued to
-        wait its turn, in the place of the search made at *since*.
+        wait its turn, in the place of the search made at *since*. Where none of those asked for
+        can be sent though something is sent or waits, a search for them follows: the outcome says
+        so for picks *kept* from an earlier one.
 
         When *asked*, a pick is the person's only if it brings something missing or something of
         *chosen*, what they want another copy of: not the upgrades found beside those."""
@@ -779,6 +782,16 @@ class SearchRunner:
         soon = {e.id for e in ctx.episodes if EpisodeRef(e.season, e.number) in sooner} | chosen
         if next_copy:
             soon |= search_state.failed_items(self._connect(), ctx.unit)
+        # Those of them this search is for that are not on their way already.
+        owed = {
+            s
+            for s in soon - ctx.active
+            if s in chosen or (s in ctx.wanted and s not in ctx.standings)
+        }
+        if ctx.unit.kind == "tv":
+            owed &= {e.id for e in ctx.episodes if ctx.unit.season in (None, e.season)}
+        else:
+            owed &= {ctx.unit.title_id}
         full = queued = False
         # The right copy of another show's file only takes what room is left.
         others = allowance.with_another_shows_file(
@@ -904,15 +917,16 @@ class SearchRunner:
                 covered.update(slots)
                 if free is not None:
                     free -= pick.size_bytes
+        unsent = bool(owed) and owed.isdisjoint(covered)
         if grabbed:
-            return "grabbed"
+            return "none_taken" if kept and unsent else "grabbed"
         if unavailable:
             return "not_fetched"
         if no_room:
             return search_state.NO_SPACE
         if queued:
             # With something asked for among it and none of that sent, a search for it follows.
-            return "none_taken" if soon else search_state.IN_LINE
+            return "none_taken" if unsent else search_state.IN_LINE
         return search_state.HELD_BACK if full else "grab_failed"
 
     def retry_next(
@@ -1080,7 +1094,7 @@ class SearchRunner:
             return _none_taken(conn, ctx, verdicts, tried)
         ended = self._grab(
             ranked, ctx, reason, requested_by,
-            asked=asked, chosen=chosen, sooner=sooner, since=since, next_copy=next_copy,
+            asked=asked, chosen=chosen, sooner=sooner, since=since, next_copy=next_copy, kept=True,
         )  # fmt: skip
         if ended == "grabbed":  # else a search follows, which may find one that fits
             self._keep_another(conn, tried, ctx, aired, replacing, now)
