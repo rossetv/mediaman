@@ -4,6 +4,7 @@ at a time, and what becomes of a release group whose posts fail."""
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -731,6 +732,23 @@ def test_the_search_asks_on_by_name_when_what_it_found_is_of_a_group_that_failed
     world.press(unit)
 
     assert world.grabber.names == [other]
+
+
+def test_a_dead_post_posted_again_is_refused_unless_a_person_picks_it(home):
+    indexer = home.indexer(_copy(1, 1, "ALPHA", gb=2.0))
+    show = home.show()
+    home.press(Unit("tv", show, 1))
+    _fail(home, home.client.sent[-1])
+    twin = indexer.posts[0]._replace(name=indexer.posts[0].name + "-xpost", age=timedelta(1))
+    indexer.posts = [twin]
+    ctx = load_context(home.conn, Unit("tv", show, 1), home.now)
+    [item] = indexer.search()
+    candidate = build_candidate(item, ctx, indexer_priority=1)
+    bad = failures.bad_uploads(home.conn, "tv", show)
+
+    assert failures.is_blocked(home.conn, ctx, candidate, bad)
+    picked = replace(ctx, chosen=frozenset({(item.indexer_id, item.guid)}))
+    assert not failures.is_blocked(home.conn, picked, candidate, bad)
 
 
 def test_a_press_on_a_film_starts_the_count_of_its_dead_posts_anew(home):

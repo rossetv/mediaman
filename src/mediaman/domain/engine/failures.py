@@ -32,8 +32,9 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import NamedTuple
 
 from mediaman.domain.engine import state
@@ -122,6 +123,8 @@ class BadUploads(NamedTuple):
     shut: dict[int, str]
     #: Of its seasons those whose packs are, as ``_shut_packs``.
     packs: dict[int, str]
+    #: The sizes of all that came to nothing or were turned down and were not another title's.
+    dropped: Mapping[tuple[str, ...], list[int]] = MappingProxyType({})
 
 
 def articles_missing(job: DownloadJob) -> bool:
@@ -474,16 +477,18 @@ def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
 
 
 def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUploads:
-    """The title's blocklisted releases proved bad, or another title's, read once for a whole pass of
+    """The title's releases that came to nothing or were another title's, read once for a pass of
     judging."""
-    marks = ", ".join("?" for _ in PROVED_BAD)
     broken: dict[tuple[str, ...], list[int]] = {}
-    for title, size in conn.execute(
-        "SELECT release_title, size_bytes FROM engine_blocklist WHERE kind = ? AND title_id = ?"
-        f" AND size_bytes IS NOT NULL AND reason IN ({marks})",
-        (kind, title_id, *PROVED_BAD),
+    dropped: dict[tuple[str, ...], list[int]] = {}
+    for title, size, reason in conn.execute(
+        "SELECT release_title, size_bytes, reason FROM engine_blocklist WHERE kind = ?"
+        " AND title_id = ? AND size_bytes IS NOT NULL AND reason NOT LIKE ? AND reason NOT LIKE ?",
+        (kind, title_id, *(f"{start}%" for start in _ANOTHERS)),
     ):
-        broken.setdefault(release_key(title), []).append(size)
+        if reason in PROVED_BAD:
+            broken.setdefault(release_key(title), []).append(size)
+        dropped.setdefault(release_key(title, with_year=True), []).append(size)
     others: dict[tuple[str, ...], list[int]] = {}
     for title, size in conn.execute(
         "SELECT release_title, size_bytes FROM engine_blocklist WHERE kind = ? AND title_id = ?"
@@ -492,8 +497,9 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
     ):
         others.setdefault(release_key(title, with_year=True), []).extend([size] if size else [])
     if kind == "movie":
-        return BadUploads(broken, others, {}, {})
-    return BadUploads(broken, others, _shut(conn, title_id), _shut_packs(conn, title_id))
+        return BadUploads(broken, others, {}, {}, dropped)
+    shut, packs = _shut(conn, title_id), _shut_packs(conn, title_id)
+    return BadUploads(broken, others, shut, packs, dropped)
 
 
 def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], str | None]:
@@ -686,6 +692,11 @@ def is_blocked(
         # Without a group many releases have the one name.
         if sizes is not None and (
             candidate.parsed.release_group or _is_near(candidate.size_bytes, sizes)
+        ):
+            return True
+        # A repost: "-xpost" and the like leave it the same release.
+        if candidate.parsed.release_group and _is_near(
+            candidate.size_bytes, bad.dropped.get(release_key(candidate.name, with_year=True), ())
         ):
             return True
     if not bad.broken or not candidate.parsed.release_group:

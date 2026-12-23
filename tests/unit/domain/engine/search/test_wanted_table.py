@@ -31,7 +31,6 @@ MISSES = {
     for why, cases in {
         "a German title with no language word is taken as the original": "L24",
         "a web copy is taken days after the cinema opening": "F4",
-        "a failed release posted again with a poster's tail is taken": "L17 W2",
         "a pack that holds an episode already here is refused": "S5 S6",
         "a pack that holds an episode not asked for is refused": "S4 S14 S15",
         "the name Complete Series is not read": "S11",
