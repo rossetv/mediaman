@@ -2,9 +2,29 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Collection
+
 # On screen, past this many lines of one sort the rest are counted, not listed.
 _MAX_LINES = 200
 _TITLE_KINDS = frozenset({"series", "movie"})
+
+# How the reasons for leaving a title out begin, by what they come to.
+_CAUSES = {
+    "match": "no TMDB id|Plex has no TMDB id|TMDB has it no longer|TMDB's answer",
+    "files": "its file|a file of it|none of its files|file |no file ",
+}
+
+
+def common_cause(reasons: Collection[str]) -> str | None:
+    """What kept every one of *reasons*, or ``"<title>: <reason>"`` lines, out: ``match`` where
+    it could not be matched in TMDB, ``files`` where its files could not be found or used;
+    None where they differ or it was something else."""
+    for cause, begins in _CAUSES.items():
+        begun = re.compile(f"(?:^|: )(?:{begins})")
+        if reasons and all(begun.search(reason) for reason in reasons):
+            return cause
+    return None
 
 
 class MigrationReport:

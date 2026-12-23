@@ -16,11 +16,13 @@ import requests
 
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 
-#: 5 s to connect, 120 s between bytes: a whole library is one answer.
-_TIMEOUT_SECONDS = (5.0, 120.0)
-#: How long one request may take in all, its tries included, so a server that trickles its
-#: answer is let go.
-_DEADLINE_SECONDS = 300.0
+#: To connect, and between bytes: a whole library is one answer.
+_TIMEOUT_SECONDS = (5.0, 60.0)
+#: How long one request may take in all, its tries included, so a server that hangs or trickles
+#: its answer is let go.
+_DEADLINE_SECONDS = 120.0
+#: The same for what an app says of itself, which takes it no time.
+_HELLO_SECONDS = 15.0
 #: A library of tens of thousands of titles fits well within this.
 _MAX_BYTES = 64 * 1024 * 1024
 _ATTEMPTS = 4
@@ -127,11 +129,18 @@ class ArrReader:
         return ArrReadError(f"{self._label} answered with an error (HTTP {status})")
 
     # Any: the apps' JSON is passed through as it came.
-    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+    def _get(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        version: str = "v3",
+        within: float | None = None,
+    ) -> Any:
         name = path.partition("?")[0]
         problem = ""
         # One deadline for the request, all its tries included: each gets what is left.
-        deadline = time.monotonic() + _DEADLINE_SECONDS
+        deadline = time.monotonic() + (within or _DEADLINE_SECONDS)
         for attempt in range(_ATTEMPTS):
             if attempt:
                 self._sleep(_PAUSE_SECONDS * attempt)
@@ -142,10 +151,11 @@ class ArrReader:
             try:
                 # No redirect is followed: the key is a header and would go wherever it points.
                 response = self._http.get(
-                    f"/api/v3/{path}",
+                    f"/api/{version}/{path}",
                     retry=False,
                     headers={"X-Api-Key": self._key},
                     params=params,
+                    timeout=(min(_TIMEOUT_SECONDS[0], left), min(_TIMEOUT_SECONDS[1], left)),
                     total_timeout=left,
                     redact=(self._key,),
                 )
@@ -213,10 +223,21 @@ class ArrReader:
         return records
 
     def app_name(self) -> str:
-        """What the app at this address says it is; empty where its answer says nothing."""
-        status = self._get("system/status")
-        name = status.get("appName") if isinstance(status, dict) else None
-        return name if isinstance(name, str) else ""
+        """What the app at this address says it is. One of another kind may know only an older
+        address for the question."""
+        for version in ("v3", "v1"):
+            try:
+                status = self._get("system/status", version=version, within=_HELLO_SECONDS)
+            except (ArrKeyRefused, ArrUnanswered):
+                raise
+            except ArrReadError as exc:
+                refused = exc
+                continue
+            name = status.get("appName") if isinstance(status, dict) else None
+            if isinstance(name, str) and name:
+                return name
+            refused = ArrReadError(f"{self._label} did not say what it is")
+        raise refused
 
     def series(self) -> list[dict[str, Any]]:
         return self._list("series")
@@ -365,6 +386,8 @@ def slim_series(raw: dict[str, Any]) -> dict[str, Any]:
     slim = _slim_title(raw, _SERIES_KEYS)
     if isinstance(raw.get("seasons"), list):
         slim["seasons"] = _pick_each(raw["seasons"], ("seasonNumber", "monitored"))
+    if "statistics" in raw:
+        slim["statistics"] = _pick(raw["statistics"], ("episodeFileCount",))
     return slim
 
 

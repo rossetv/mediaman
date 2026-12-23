@@ -47,8 +47,7 @@ def test_a_problem_unconnects_the_part_it_is_about_and_one_that_passes_does_not(
 
 def test_a_job_under_way_shows_on_the_library_row_and_a_scan_does_not():
     assert _out("state")["jobs"] == [
-        ["now", "Having a look, 640 of 1,326"],
-        ["bad", "Ready to bring over"],
+        ["now", "Bringing it over, 640 of 1,326"],
         ["now", "Reading it from Plex, 1 of 3 libraries"],
         ["", "Bring your library over"],
     ]
@@ -57,9 +56,13 @@ def test_a_job_under_way_shows_on_the_library_row_and_a_scan_does_not():
 def test_a_move_the_person_stopped_reads_as_what_is_saved_and_only_a_failed_one_as_a_fault():
     assert _out("state")["ended"] == [
         ["", "Bring your library over", "library"],
-        ["", "Bring your library over", "library"],
+        ["bad", "A folder wasn’t found. Open it to carry on", "library"],
         ["bad", "It stopped. Open it to carry on", "library"],
     ]
+
+
+def test_an_import_a_restart_cut_short_is_told_on_its_row():
+    assert "restart" in _out("state")["cutShort"]
 
 
 def test_an_indexer_that_refuses_its_key_is_said_to_on_its_row():
@@ -194,11 +197,15 @@ def test_the_setup_page_sizes_its_words_by_the_browsers_text_size():
     assert re.search(r"(?m)^html \{ font-size: [\d.]+%; \}", roots)
 
 
-def test_a_reading_that_brought_in_nothing_is_not_ticked():
+def test_files_plex_lists_that_are_not_here_are_a_fault_and_an_empty_plex_is_not():
     missed, empty = _out("state")["readNothing"]
     assert missed == ["bad", "No films or shows found", "One thing to fix"]
-    # A Plex with nothing in it yet is no fault for the page's heading.
-    assert empty == ["bad", "No films or shows found", "Everything is connected"]
+    assert empty == ["ok", "Nothing in Plex yet", "Everything is connected"]
+
+
+def test_a_plex_of_which_nothing_could_be_taken_in_is_not_called_empty():
+    # As the reading ends, and once its job is forgotten.
+    assert _out("state")["noneTaken"] == ["None of it could be taken in"] * 2
 
 
 def test_coming_back_to_the_list_shows_what_nzbget_says_now_not_a_moment_ago():

@@ -16,19 +16,22 @@ kept may not be given another folder of mediaman's.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import posixpath
 import sqlite3
 from collections.abc import Iterable, Mapping, MutableMapping
 from typing import Any
 
-from mediaman.domain.engine.library import on_disk
+from mediaman.domain.engine.library import on_disk, store
 from mediaman.platform.db import write_transaction
 
 RootMap = list[tuple[str, str]]
 
 #: The ``engine_meta`` key holding the root map last used, as JSON ``[[arr, ours], ...]``.
 ROOT_MAP_KEY = "migrate_root_map"
+#: How many titles of a folder, spread over all of them, tell which folder here it is.
+_SAMPLE = 20
 
 
 class RootMapRefused(ValueError):
@@ -267,3 +270,117 @@ def rename_kept_root_map(conn: sqlite3.Connection, pairs: RootMap) -> None:
     by them too, or *pairs* remembered where none was; joins the caller's transaction."""
     before = remembered_root_map(conn)
     _remember(conn, [(arr, map_path(ours, pairs)) for arr, ours in before] if before else pairs)
+
+
+def find_folders(
+    conn: sqlite3.Connection, data: MutableMapping[str, Any], typed: RootMap
+) -> tuple[RootMap, list[str]]:
+    """*typed* with a pair added for each of the apps' folders that is one of mediaman's own
+    under another name, and those of the apps' folders that fit none. A folder that no title is
+    in and that is not here is taken out of *data*. Call it with no write open.
+
+    One of ours fits when at least half of the sample's files are in it, each at the same place
+    below the folder and of the same size, and no other of ours holds half as many. The apps'
+    own name for the folder comes first. Where no title has a file there is nothing to mistake:
+    that name is taken where it is a folder here, else our only folder of the kind.
+
+    Raises:
+        DiskSilent: nothing fits, and a disk that was asked does not answer.
+    """
+    known = sorted(
+        {**dict(remembered_root_map(conn)), **dict(typed)}.items(),
+        key=lambda pair: len(pair[0]),
+        reverse=True,
+    )
+    ours = conn.execute("SELECT path, kind FROM engine_root_folders ORDER BY path").fetchall()
+    pairs, lost = dict(typed), []
+    for app, key, kinds in (
+        ("sonarr", "sonarr_series", ("tv", "anime")),
+        ("radarr", "radarr_movies", ("movie",)),
+    ):
+        roots = []
+        for root in data.get(f"{app}_rootfolders") or []:
+            path = root.get("path")
+            if not isinstance(path, str) or not path.startswith("/"):
+                roots.append(root)
+                continue
+            theirs = posixpath.normpath(path)
+            below = theirs.rstrip("/") + "/"
+            titles = [
+                title
+                for title in data.get(key) or []
+                if posixpath.normpath(str(title.get("path") or "")).startswith(below)
+            ]
+            named = map_path(theirs, known)
+            if not titles:
+                if on_disk.folders([named]):
+                    roots.append(root)
+                continue
+            roots.append(root)
+            others = [row["path"] for row in ours if row["kind"] in kinds and row["path"] != named]
+            if _match(theirs, known):
+                others = []
+            home = _home(_some_files(data, app, titles, below), named, others)
+            if home is None:
+                lost.append(theirs)
+            elif home != named:
+                pairs[theirs] = home
+        data[f"{app}_rootfolders"] = roots
+    return sorted(pairs.items(), key=lambda pair: len(pair[0]), reverse=True), lost
+
+
+def _some_files(
+    data: Mapping[str, Any], app: str, titles: list[dict[str, Any]], below: str
+) -> dict[str, int]:
+    """One file of up to ``_SAMPLE`` of *titles*, spread over them: its place in the folder,
+    and its size. A file the app gives no size of would prove nothing, so it is not one."""
+    files: dict[str, int] = {}
+    step = max(1, len(titles) // _SAMPLE)
+    for title in (title for first in range(step) for title in titles[first::step]):
+        folder = posixpath.normpath(title["path"])[len(below) :]
+        for f in _files_of(data, app, title):
+            name, size = f.get("relativePath"), f.get("size")
+            if not isinstance(name, str) or not isinstance(size, int) or size <= 0:
+                continue
+            with contextlib.suppress(ValueError):
+                files[store.clean_relative_path(f"{folder}/{name}")] = size
+                break
+        if len(files) == _SAMPLE:
+            break
+    return files
+
+
+def _files_of(data: Mapping[str, Any], app: str, title: dict[str, Any]) -> list[dict[str, Any]]:
+    if app == "radarr":
+        f = title.get("movieFile") or (data.get("radarr_moviefiles") or {}).get(title.get("id"))
+        return [f] if f else []
+    if (title.get("statistics") or {}).get("episodeFileCount") == 0:
+        return []
+    return (data.get("sonarr_episodefiles") or {}).get(title.get("id")) or []
+
+
+def _home(files: dict[str, int], named: str, others: list[str]) -> str | None:
+    """Which of *named* and *others* holds *files*, or None where that cannot be told."""
+    if not files:
+        here = on_disk.folders([named, *others])
+        if named in here:
+            return named
+        return others[0] if len(others) == 1 and others[0] in here else None
+    held: dict[str, int] = {}
+    silent = None
+    for folder in (named, *others):
+        paths = {posixpath.join(folder, name): size for name, size in files.items()}
+        try:
+            held[folder] = len(files) - len(on_disk.unusable(folder, paths))
+        except on_disk.DiskSilent as exc:
+            silent = exc
+            continue
+        if folder == named and held[folder] * 2 >= len(files):
+            return named
+    best = max(held, key=held.__getitem__, default="")
+    if best and held[best] * 2 >= len(files):
+        close = [folder for folder, n in held.items() if n * 2 >= held[best]]
+        return best if close == [best] else None
+    if silent is not None:
+        raise silent
+    return None

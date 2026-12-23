@@ -103,15 +103,18 @@
       if (going && j.kind === 'plex') {
         return part('Your library', 'Reading it from Plex' + (j.total ? ', ' + num(j.done) + ' of ' + many(j.total, 'library', 'libraries') : ''), 'now', ok);
       }
-      if (going) return part('Your library', (j.state === 'applying' ? 'Bringing it over' : 'Having a look') + count(j), 'now', ok);
-      if (j.state === 'ready') return part('Your library', 'Ready to bring over', 'bad', ok);
-      /* One the person stopped, or whose keys ran out, is no fault: what is saved speaks for itself. */
+      if (going) return part('Your library', 'Bringing it over' + count(j), 'now', ok);
+      /* One the person stopped is no fault: what is saved speaks for itself. */
       var code = j.error && j.error.code;
-      if (j.state === 'failed' && code !== 'cancelled' && code !== 'expired') {
+      if (j.state === 'failed' && code === 'missing_roots') {
+        return faulty('Your library', 'A folder wasn’t found. Open it to carry on', ok, 'mediaman couldn’t find a folder of your other app. Open Your library to say where it is.');
+      }
+      if (j.state === 'failed' && code !== 'cancelled') {
         return faulty('Your library', 'It stopped. Open it to carry on', ok, 'Your library stopped partway. Open it to carry on.');
       }
     }
     if (lib.state === 'ask') {
+      if (lib.open && job && job.last && job.last.cut_short) return part('Your library', 'A restart cut it short. Bring it over again', '', false);
       return lib.open ? part('Coming from another app?', 'Bring your library over', '', false)
         : part('Your library', 'Not brought over', '', false);
     }
@@ -125,10 +128,11 @@
     if (lib.unread && (lib.state === 'plex' || lib.state === 'arr')) return part('Your library', 'A library is still to be read', '', true);
     if (lib.state === 'plex') {
       if (lib.held !== false) return part('Your library', 'Read from Plex', 'ok', true);
-      var none = 'No films or shows found';
       /* Files Plex lists and mediaman cannot find are a fault; a Plex with nothing in it is not. */
-      return lib.unfound ? faulty('Your library', none, true, 'mediaman found none of the films or shows Plex lists. Open Your library to see what to check.')
-        : part('Your library', none, 'bad', true);
+      if (lib.unfound) return faulty('Your library', 'No films or shows found', true, 'mediaman found none of the films or shows Plex lists. Open Your library to see what to check.');
+      var came = (j && j.kind === 'plex' && j.summary) || (job && job.last && job.last.read) || {};
+      if (came.skipped_total || came.skipped_libraries) return part('Your library', 'None of it could be taken in', 'bad', true);
+      return part('Your library', 'Nothing in Plex yet', 'ok', true);
     }
     if (lib.state === 'empty') return part('Your library', 'Nothing brought in', 'ok', true);
     var p = part('Your library', 'In mediaman', 'ok', true);

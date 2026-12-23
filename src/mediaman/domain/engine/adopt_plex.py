@@ -81,6 +81,8 @@ class Adopted:
 class Skipped:
     title: str
     reason: str
+    #: The id of the Plex library where the whole of it is meant, else empty.
+    library: str = ""
 
 
 @dataclass
@@ -234,10 +236,10 @@ def adopt_from_plex(
             "SELECT id, path FROM engine_root_folders WHERE id = ?", (settings["root_folder_id"],)
         ).fetchone()
         if root is None:
-            summary.skipped.append(Skipped(name, "no root folder is set for it"))
+            summary.skipped.append(Skipped(name, "no root folder is set for it", plex_id))
             continue
         if names and plex_id not in names:
-            summary.skipped.append(Skipped(name, "Plex no longer has this library"))
+            summary.skipped.append(Skipped(name, "Plex no longer has this library", plex_id))
             continue
         before = owed_now[plex_id] = owed_before.get(plex_id, {})
         missing_now[plex_id] = missing_before.get(plex_id, 0)
@@ -293,7 +295,7 @@ def _say_missing(lib: _Library) -> int:
     """List the titles none of whose files is there. Where so many of the library's files are
     missing that a disk may be out, or its folder is a wrong one, the library is owed instead,
     for a week at most. Returns how many files another reading may find."""
-    root, missing = lib.root["path"], lib.missing
+    root, missing, plex_id = lib.root["path"], lib.missing, lib.settings["plex_library_id"]
     misplaced = sum(lib.not_looked_for[why] for why in (_OUTSIDE, _WINDOWS))
     if lib.not_looked_for and not missing and not lib.there:
         missing = lib.not_looked_for.total()
@@ -302,7 +304,7 @@ def _say_missing(lib: _Library) -> int:
             # Each title says why it was left out; no disk or other folder would help.
             if lib.not_looked_for[_LOOSE]:
                 why = f"its files lie loose in {root}; put each in a folder of its own there"
-                lib.summary.skipped.append(Skipped(lib.name, why))
+                lib.summary.skipped.append(Skipped(lib.name, why, plex_id))
             return missing
     total = missing + lib.there
     if on_disk.too_many_missing(missing, lib.there):
@@ -320,7 +322,8 @@ def _say_missing(lib: _Library) -> int:
             )
             lib.summary.owed.append(Skipped(lib.name, why))
             return missing
-        lib.summary.skipped.append(Skipped(lib.name, f"{why}. It was so a week ago too"))
+        why += ". It was so a week ago too"
+        lib.summary.skipped.append(Skipped(lib.name, why, plex_id))
     lib.summary.skipped.extend(lib.lost)
     return missing
 

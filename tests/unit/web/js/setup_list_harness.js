@@ -32,14 +32,15 @@ function state() {
   out.nothingSaved = of(ready, { nzbget: null, indexers: [], problems: [] }).missing;
   const waiting = STATE.tmdb_connected;
   const job = (kind, jobState, done, total) => ({ job: { kind, state: jobState, done, total }, elsewhere: null });
-  out.jobs = [job('arr', 'running', 640, 1326), job('arr', 'ready'), job('plex', 'running', 1, 3), job('scan', 'running', 1, 3)]
+  out.jobs = [job('arr', 'applying', 640, 1326), job('plex', 'running', 1, 3), job('scan', 'running', 1, 3)]
     .map((j) => { const p = of(waiting, null, j).library; return [p.state, p.line]; });
   // Jobs that ended without bringing anything more: how the row reads, and whether it opens by itself.
   const partly = STATE.tmdb_connected;
-  out.ended = ['cancelled', 'expired', 'failed'].map((code) => {
+  out.ended = ['cancelled', 'missing_roots', 'failed'].map((code) => {
     const parts = of(partly, downloading([problem('nzbget_down', 'stop', 'nzbget')]), { job: { kind: 'arr', state: 'failed', error: { code } }, elsewhere: null });
     return [parts.library.state, parts.library.line, MM.setup.next(parts, partly)];
   });
+  out.cutShort = of(partly, null, { job: null, elsewhere: null, last: { cut_short: true, left: 0 } }).library.line;
   out.tmdb = [{ ok: false, error: 'auth_failed: refused', message: 'Refused.' }, { ok: false, error: 'timeout', message: 'Slow.' }]
     .map((check) => { const p = of(waiting, null, null, { tmdb: check }).tmdb; return [p.state, p.ok]; });
   const keyed = { ...problem('indexer_key', 'stop', 'indexer', 'It is tried again later.'), id: 1, name: 'Example Indexer' };
@@ -70,6 +71,11 @@ function state() {
     const p = of(s, null);
     return [p.library.state, p.library.line, MM.setup.heading(p, s)[0]];
   });
+  const unheld = { ...ready, library: { ...ready.library, state: 'plex', apps: [], unfound: 0, held: false } };
+  out.noneTaken = [
+    { job: { kind: 'plex', state: 'done', summary: { skipped_total: 38, skipped_libraries: 0 } }, elsewhere: null },
+    { job: null, elsewhere: null, last: { cut_short: false, left: 0, read: { skipped_total: 0, skipped_libraries: 1 } } },
+  ].map((j) => of(unheld, null, j).library.line);
   const stopped = of(ready, null, { job: { kind: 'plex', state: 'failed', error: { code: 'plex_unread' } }, elsewhere: null });
   out.stoppedHeading = MM.setup.heading(stopped, ready)[0];
   // What finishing says of another app, by how the library question stands.

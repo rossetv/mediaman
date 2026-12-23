@@ -74,14 +74,15 @@ const libraries = (name) => fixtures.libraries[name];
 
 /* The library part with a finished job of `kind` and what it came to. */
 function cameTo(kind, state, summary, answers, jobState = 'done') {
-  const sum = { series: 0, movies: 0, wanted: 0, profiles: [], roots: [], notes: [], skipped: [], skipped_total: 0, ...summary };
+  const sum = { series: 0, movies: 0, wanted: 0, skipped_total: 0, skipped_why: null, ...summary };
   return open('library', {
     state,
     answers,
     job: { job: { id: 'j1', kind, state: jobState, phase: '', done: 0, total: 0, summary: sum, error: null }, elsewhere: null },
   });
 }
-const named = (n, reason) => Array.from({ length: n }, (_, i) => ({ title: 'Lantern Keepers ' + (i + 1), reason }));
+const asked = (state, error, more) => ({ job: { id: 'j1', kind: 'arr', state, phase: '', done: 0, total: 0, summary: null, error, ...more }, elsewhere: null });
+const lostFolders = (...paths) => asked('failed', { code: 'missing_roots', message: 'Not here.', paths }, { held: true });
 
 const scenarios = {
   // NZBGet's row opened on what was told of downloading without asking NZBGet.
@@ -275,8 +276,8 @@ const scenarios = {
   async whereItOpens() {
     const job = (kind, state, error) => ({ job: { id: 'j1', kind, state, phase: '', done: 0, total: 0, summary: {}, error: error || null }, elsewhere: null });
     const table = {
-      checking: ['tmdb_connected', job('arr', 'running')],
-      ready: ['tmdb_connected', job('arr', 'ready')],
+      connecting: ['tmdb_connected', job('arr', 'running')],
+      folderNotFound: ['tmdb_connected', job('arr', 'failed', { code: 'missing_roots', message: 'Not here.', paths: ['/tv'] })],
       moving: ['tmdb_connected', job('arr', 'applying')],
       moved: ['library_moved', job('arr', 'done')],
       adopting: ['library_reading', job('plex', 'running')],
@@ -296,81 +297,86 @@ const scenarios = {
     return seen;
   },
 
+  /* A key that is refused, put right and tried again, and what is left once all has come. */
   async refusedKey() {
     const job = { job: null, elsewhere: null };
     const t = await open('library', {
       state: 'tmdb_connected',
+      over: { library: { state: 'ask', open: true, apps: ['sonarr', 'radarr'], unfound: 0, unread: 0 } },
       job,
       open: { stage: 'form' },
       answers: {
-        'POST /api/setup/import/arr/dry-run': () => {
-          job.job = { id: 'j1', kind: 'arr', state: 'running', phase: 'Reading your series', done: 0, total: 0, summary: null, error: null };
+        'POST /api/setup/import/app': () => {
+          job.job = asked('running', null).job;
           return { id: 'j1' };
         },
       },
     });
-    await t.type('url0', '192.168.1.20:8989');
+    const stored = [];
+    for (const name of ['localStorage', 'sessionStorage']) t.page.win[name] = { setItem: (k, v) => stored.push(v), getItem: () => null };
+    await t.type('url0', '192.168.1.20:8000/settings/general');
     await t.type('key0', 'key-one');
-    const field = t.q('[name="key0"]');
+    await t.type('url1', '192.168.1.20:8001');
+    await t.type('key1', 'key-two');
     await t.submit();
-    const taken = { sent: t.sent('POST', '/api/setup/import/arr/dry-run'), keyLeft: field.value, stage: t.stage() };
-    Object.assign(job.job, { state: 'failed', error: { code: 'not_identified', message: 'That key was refused. Copy it again.', at: 0, field: 'key' } });
+    const started = { sent: t.sent('POST', '/api/setup/import/app'), stage: t.stage() };
+    Object.assign(job.job, { state: 'failed', error: { code: 'not_identified', message: 'That key was refused. Copy it again.', at: 1, field: 'key' } });
     await t.tick();
     await t.tick();
-    return { taken, stage: t.stage(), address: t.value('url0'), key: t.value('key0'), why: t.help('key0'), invalid: t.invalid('key0') };
+    const typed = () => ['url0', 'key0', 'url1', 'key1'].map((name) => t.value(name));
+    const refused = { stage: t.stage(), typed: typed(), why: t.help('key1'), invalid: [t.invalid('key0'), t.invalid('key1')] };
+    await t.type('key1', 'key-three');
+    await t.submit();
+    Object.assign(job.job, { state: 'done', error: null, summary: { series: 2, movies: 3, wanted: 0, skipped_total: 1, skipped_why: null, partial_total: 0 } });
+    await t.tick();
+    await t.tick();
+    const came = t.stage();
+    t.row.shut();
+    t.row.open(t.ctx, { stage: 'form' });
+    await t.page.settle();
+    return { started, refused, came, after: typed(), stored };
   },
-
   async lostRoot() {
-    const summary = {
-      series: 86, movies: 1240, wanted: 57, profiles: ['HD'], skipped: [], skipped_total: 0, notes: [], notes_total: 0,
-      roots: [
-        { path: '/media/films', present: true, was: '/movies', titles: 1240 },
-        { path: '/tv', present: false, was: null, titles: 86 },
-        { path: '/old', present: false, was: null, titles: 0 },
-        { path: '/media/anime', present: true, was: null, titles: 0 },
-      ],
-    };
     const t = await open('library', {
       state: 'tmdb_connected',
-      job: { job: { id: 'j1', kind: 'arr', state: 'ready', phase: '', done: 0, total: 0, summary, error: null }, elsewhere: null },
+      job: lostFolders('/srv/tv'),
       answers: { 'POST /api/setup/import/j1/map': { id: 'j1' } },
     });
-    const example = t.q('[name="map1"]').getAttribute('placeholder');
-    const lost = { example, blocked: t.q('[type="submit"]').disabled, asked: t.all('input').length, words: t.words() };
-    await t.type('map1', 'media/telly');
-    await t.press('[data-map="1"]');
-    const relative = { invalid: t.invalid('map1'), sent: t.sent('POST', '/api/setup/import/j1/map').length };
-    await t.type('map1', '/media/telly');
-    await t.press('[data-map="1"]');
-    return { lost, relative, sent: t.sent('POST', '/api/setup/import/j1/map') };
+    const url = '/api/setup/import/j1/map';
+    const lost = { stage: t.stage(), example: t.q('[name="map0"]').getAttribute('placeholder'), asked: t.all('input').length, words: t.words() };
+    await t.submit();
+    const lookedAgain = t.sent('POST', url);
+    t.row.body.go('folders');
+    await t.type('map0', 'media/telly');
+    await t.submit();
+    const relative = { invalid: t.invalid('map0'), sent: t.sent('POST', url).length };
+    await t.type('map0', '/media/telly');
+    await t.submit();
+    return { lost, lookedAgain, relative, sent: t.sent('POST', url).pop() };
   },
-
   async refusedFolder() {
-    const roots = ['/movies', '/tv'].map((p) => ({ path: p, present: false, was: null, titles: 86 }));
-    const summary = { series: 86, movies: 0, wanted: 0, profiles: [], skipped: [], skipped_total: 0, notes: [], notes_total: 0, roots };
-    const job = { job: { id: 'j1', kind: 'arr', state: 'ready', phase: '', done: 0, total: 0, summary, error: null }, elsewhere: null };
+    const job = lostFolders('/movies', '/tv');
     const t = await open('library', {
       state: 'tmdb_connected',
       job,
       answers: {
         'POST /api/setup/import/j1/map': () => {
-          job.job.state = 'running';
+          job.job = asked('running', null).job;
           return { id: 'j1' };
         },
       },
     });
-    const example = t.q('[name="map0"]').getAttribute('placeholder');
     await t.type('map0', '/media/films');
     await t.type('map1', '/media/telly');
-    await t.press('[data-map="0"]');
-    Object.assign(job.job, { state: 'ready', error: { code: 'bad_root_map', message: '/media/telly is not a folder.' } });
+    await t.submit();
+    const during = t.stage();
+    job.job = lostFolders('/tv').job;
     await t.tick();
     await t.tick();
-    return { example, stage: t.stage(), typed: [t.value('map0'), t.value('map1')], under: [t.invalid('map0'), t.invalid('map1')], why: t.help('map1') };
+    return { during, stage: t.stage(), typed: t.value('map0'), invalid: t.invalid('map0'), fields: t.all('input').length };
   },
-
   async stopped() {
-    const job = { job: { id: 'j1', kind: 'arr', state: 'applying', phase: 'Adding titles', done: 412, total: 1326, summary: null, error: null }, elsewhere: null };
+    const job = asked('applying', null, { phase: 'Adding titles', done: 412, total: 1326 });
     const t = await open('library', {
       state: 'tmdb_connected',
       job,
@@ -383,13 +389,27 @@ const scenarios = {
     Object.assign(job.job, { state: 'failed', error: { code: 'cancelled', message: 'Stopped.' } });
     await t.tick();
     await t.tick();
-    return { at, cancels: t.sent('POST', '/api/setup/import/j1/cancel').length, waiting, stage: t.stage(), words: t.words() };
+    const hangs = await open('library', { state: 'tmdb_connected', job: asked('running', null), answers: { 'POST /api/setup/import/j1/cancel': null } });
+    await hangs.press('[data-stop]');
+    return { at, cancels: t.sent('POST', '/api/setup/import/j1/cancel').length, waiting, stage: t.stage(), whileItHangs: hangs.stage() };
   },
 
+  /* mediaman was started again while the page watched, and the page opened after it. */
+  async restarted() {
+    const job = asked('applying', null, { phase: 'Adding titles', done: 1, total: 9 });
+    const t = await open('library', { state: 'tmdb_connected', job });
+    job.job = null;
+    await t.tick();
+    await t.tick();
+    const later = await open('library', { state: 'tmdb_connected', job: { job: null, elsewhere: null, last: { cut_short: true, left: 0 } } });
+    const over = { library: { ...copy(fixtures.state.library_moved.library), open: true, unfound: 0, unread: 0 } };
+    const left = await open('library', { state: 'library_moved', over, job: { job: null, elsewhere: null, last: { cut_short: false, left: 3 } } });
+    const plain = await open('library', { state: 'tmdb_connected' });
+    return { watched: [t.stage(), t.words()], later: later.words(), left: left.words(), plain: plain.words() };
+  },
   async leftBehind() {
     const summary = {
-      series: 86, movies: 1239, wanted: 0, profiles: [], roots: [], notes: [], notes_total: 0,
-      skipped: [{ title: 'The Lantern Keepers', reason: 'TMDB has no such film' }], skipped_total: 3,
+      series: 86, movies: 1239, wanted: 0, skipped_total: 3, skipped_why: null, partial_total: 0,
     };
     const t = await open('library', {
       state: 'library_one_app',
@@ -421,7 +441,7 @@ const scenarios = {
       },
     });
     await t.submit();
-    return { sent: t.sent('POST', '/api/setup/import/j1/map'), checked: t.sent('POST', '/api/setup/import/arr/dry-run').length, stage: t.stage(), keyFields: t.all('input').length };
+    return { sent: t.sent('POST', '/api/setup/import/j1/map'), started: t.sent('POST', '/api/setup/import/app').length, stage: t.stage(), keyFields: t.all('input').length };
   },
 
   async moreToCome() {
@@ -446,11 +466,11 @@ const scenarios = {
   async askedFor() {
     const asked = {};
     const record = (t, name) => { t.page.MM.reauth.run = (request, words) => { asked[name] = words || null; return request(); }; };
-    const move = await open('library', { state: 'tmdb_connected', answers: { 'POST /api/setup/import/arr/dry-run': { id: 'j1' } } });
+    const move = await open('library', { state: 'tmdb_connected', answers: { 'POST /api/setup/import/app': { id: 'j1' } } });
     await move.press('[data-bring]');
     await move.type('url0', '192.168.1.20:8989');
     await move.type('key0', 'made-up');
-    record(move, 'check');
+    record(move, 'bring');
     await move.submit();
     const plex = await open('plex', { state: 'nothing_connected', answers: { 'POST /api/setup/plex/pin': { id: 's1', url: 'https://app.plex.tv/auth#x' } } });
     record(plex, 'signIn');
@@ -466,17 +486,12 @@ const scenarios = {
   },
 
   async stillOwed() {
-    const owed = [
-      { title: '<img src=x>', reason: 'TMDB could not be read for it' },
-      { title: 'Attic films', reason: 'Plex could not list it' },
-    ];
     /* The first press is refused; the second is never answered. */
     let presses = 0;
-    const skipped = [{ title: 'Shed Stories', reason: 'mediaman could not save it' }];
-    const t = await cameTo('plex', 'overview_read_still_owed', { series: 86, owed, owed_total: 2, specials: 12, skipped, skipped_total: 1 }, {
+    const t = await cameTo('plex', 'overview_read_still_owed', { series: 86, owed_total: 2, skipped_total: 1 }, {
       'POST /api/setup/import/plex': () => (presses++ ? new Promise(() => {}) : refusal('no_plex', 'Plex is not connected.')),
     });
-    const seen = { words: t.words(), images: t.all('img').length, button: t.q('[type="submit"]').textContent };
+    const seen = { button: t.q('[type="submit"]').textContent };
     await t.submit();
     seen.refused = t.q('[data-bad]').textContent;
     await t.submit();
@@ -485,45 +500,45 @@ const scenarios = {
   },
 
   async oneOfEach() {
-    const t = await cameTo('plex', 'overview_read_still_owed', { owed: named(1, 'TMDB could not be read for it'), owed_total: 1, specials: 1 });
+    const t = await cameTo('plex', 'overview_read_still_owed', { owed_total: 1 });
     /* The same library once the job is forgotten, as after a restart. */
     const later = await open('library', { state: 'overview_read_still_owed' });
     return { words: t.words(), later: later.words() };
   },
 
-  /* A move of series of which all, some or none came: as checked before it, and as it ended. */
+  /* A move of series of which all, some or none came. */
   async whatStayed() {
-    const lost = (n) => ({ skipped: named(n, 'no TMDB id and no TVDB id to find one by'), skipped_total: n });
+    const lost = (n) => ({ skipped_total: n, skipped_why: 'match' });
     const out = {};
     for (const [name, more] of [['nothing', { series: 0, ...lost(5) }], ['some', { series: 3, ...lost(2) }], ['all', { series: 5 }]]) {
-      const ahead = await cameTo('arr', 'tmdb_connected', more, {}, 'ready');
       const after = await cameTo('arr', 'library_one_app', more);
-      out[name] = { ahead: ahead.words(), title: after.q('.fs-h2').textContent, after: after.words() };
+      out[name] = { title: after.q('.fs-h2').textContent, after: after.words() };
     }
+    const none = await cameTo('arr', 'tmdb_connected', {});
+    await none.press('.btn--primary');
+    out.otherAddress = none.stage();
     return out;
   },
-
   /* What a reading of Plex is told to have taken in, left out and still to read. */
   async plexRead() {
     const out = {};
     const read = async (name, summary, state = 'library_from_plex', held = true) => {
-      const job = { job: { id: 'j1', kind: 'plex', state: 'done', phase: '', done: 0, total: 0, error: null, summary: { series: 0, movies: 0, skipped: [], skipped_total: 0, owed: [], owed_total: 0, ...summary } }, elsewhere: null };
+      const job = { job: { id: 'j1', kind: 'plex', state: 'done', phase: '', done: 0, total: 0, error: null, summary: { series: 0, movies: 0, skipped_total: 0, skipped_why: null, skipped_libraries: 0, owed_total: 0, ...summary } }, elsewhere: null };
       const t = await open('library', { state, job, over: { library: { ...fixtures.state[state].library, held, unfound: 0, unread: 0 } } });
       out[name] = t.words();
     };
-    const lost = (n) => ({ skipped: named(n, 'Plex has no TMDB id for it'), skipped_total: n });
+    const lost = (n) => ({ skipped_total: n, skipped_why: 'match' });
     await read('all', { movies: 28, series: 2 });
     await read('some', { movies: 28, ...lost(10) });
     await read('everything', lost(10), 'library_from_plex', false);
-    await read('library', { movies: 3, skipped: [...named(1, 'no file in a folder of its own under the root folder'), { title: 'Attic films', reason: 'no root folder is set for it' }], skipped_total: 2 });
-    await read('owed', { movies: 28, owed: named(1, 'TMDB could not be read for it'), owed_total: 1 }, 'overview_read_still_owed');
-    await read('noneRead', { owed: named(1, 'Plex could not list it'), owed_total: 1 }, 'overview_read_still_owed', false);
+    await read('library', { movies: 3, skipped_total: 1, skipped_why: 'files', skipped_libraries: 1 });
+    await read('owed', { movies: 28, owed_total: 1 }, 'overview_read_still_owed');
+    await read('noneRead', { owed_total: 1 }, 'overview_read_still_owed', false);
     return out;
   },
 
   async focusOfALongResult() {
-    const partial = named(8, '1 file was left out');
-    const t = await cameTo('arr', 'library_one_app', { partial, partial_total: 8 });
+    const t = await cameTo('arr', 'library_one_app', { series: 9, partial_total: 8 });
     t.row.body.focus();
     return { on: t.page.doc.activeElement.textContent };
   },
@@ -557,19 +572,18 @@ const scenarios = {
   async filesNotFound() {
     const over = { library: { state: 'reading', open: true, apps: [], unfound: 3, read: true, more: [] } };
     const later = await open('library', { state: 'library_reading', over });
-    const owed = [{ title: 'Films', reason: 'none of its 3 files is in /media/films as Plex says' }];
     const now = await open('library', {
       state: 'library_reading',
       over,
-      job: { job: { id: 'j1', kind: 'plex', state: 'done', phase: '', done: 1, total: 1, summary: { owed, owed_total: 1, skipped: [], skipped_total: 0 }, error: null }, elsewhere: null },
+      job: { job: { id: 'j1', kind: 'plex', state: 'done', phase: '', done: 1, total: 1, summary: { owed_total: 1, skipped_total: 0, skipped_libraries: 0 }, error: null }, elsewhere: null },
     });
     return { later: later.words(), now: now.words() };
   },
 
   async moveEnded() {
     const out = {};
-    const summary = (more) => ({ series: 86, movies: 1240, wanted: 0, profiles: [], roots: [], notes: [], notes_total: 0, skipped: [], skipped_total: 0, partial: [], partial_total: 0, ...more });
-    for (const [name, more, apps] of [['clean', { wanted: 2 }], ['leftBehind', { skipped: [{ title: 'Shed Stories', reason: 'it has no folder' }], skipped_total: 1 }], ['partly', { partial_total: 1 }], ['oneApp', {}, ['radarr']], ['filmsAfterSeries', { series: 0 }, ['radarr', 'sonarr']], ['nothingThere', { series: 0, movies: 0 }]]) {
+    const summary = (more) => ({ series: 86, movies: 1240, wanted: 0, skipped_total: 0, skipped_why: null, partial_total: 0, ...more });
+    for (const [name, more, apps] of [['clean', { wanted: 2 }], ['leftBehind', { skipped_total: 1 }], ['partly', { partial_total: 1 }], ['oneApp', {}, ['radarr']], ['filmsAfterSeries', { series: 0 }, ['radarr', 'sonarr']], ['nothingThere', { series: 0, movies: 0 }]]) {
       const job = { job: { id: 'j1', kind: 'arr', state: 'applying', phase: '', done: 0, total: 0, summary: null, error: null }, elsewhere: null };
       const library = { ...fixtures.state.library_moved.library, more: [], unfound: 0, unread: 0, open: true };
       if (apps) library.apps = apps;
@@ -602,11 +616,16 @@ const scenarios = {
   },
 
   async readNothing() {
+    const seen = async (unfound) => {
+      const over = { library: { state: 'plex', open: true, apps: [], unfound, held: false, read: true, more: [] } };
+      const t = await open('library', { state: 'library_from_plex', over });
+      return { words: t.words(), warns: t.all('.fs-msg').length, main: t.q('.btn--primary').textContent };
+    };
     const over = { library: { state: 'plex', open: true, apps: [], unfound: 0, held: false, read: true, more: [] } };
-    const t = await open('library', { state: 'library_from_plex', over });
-    return { words: t.words(), button: t.q('[type="submit"]').textContent };
+    const last = { cut_short: false, left: 0, read: { skipped_total: 38, skipped_libraries: 0 } };
+    const later = await open('library', { state: 'library_from_plex', over, job: { job: null, elsewhere: null, last } });
+    return { empty: await seen(0), filesNotHere: await seen(3), noneTaken: later.words() };
   },
-
   async typedFolders() {
     const reopen = async (t) => { t.row.shut(); t.row.open(t.ctx, {}); await t.page.settle(); };
     const p = await open('plex', {
@@ -622,7 +641,7 @@ const scenarios = {
     await p.type('at1', '/media/movies');
     await reopen(p);
 
-    const job = { job: { id: 'j1', kind: 'arr', state: 'ready', phase: '', done: 0, total: 0, error: null, summary: { series: 2, movies: 0, wanted: 0, profiles: [], skipped: [], skipped_total: 0, notes: [], notes_total: 0, roots: [{ path: '/tv', present: false, was: null, titles: 2 }] } }, elsewhere: null };
+    const job = lostFolders('/tv');
     const a = await open('library', { state: 'tmdb_connected', job });
     await a.type('map0', '/media/telly');
     await reopen(a);
