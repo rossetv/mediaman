@@ -1,19 +1,18 @@
 /* The Downloads panel: one list that grows out of the header's chip, a sheet on a phone. It asks
- * GET /api/downloads only while it is open (and once as the pointer or the keyboard comes to the
- * chip), more often while something moves. Open, it stands on a history entry of its own at the
- * page's address, so that the browser's Back shuts it and stays on the page. On MM.downloads.panel:
+ * for nothing itself: it draws what downloading.js last heard, as the chip does, so that both
+ * always say the same. Open, it stands on a history entry of its own at the page's address, so
+ * that the browser's Back shuts it and stays on the page. On MM.downloads.panel:
  *
  *   open(chip, admin, from)
- *                        it grows out of *chip*, which gets aria-expanded; *admin* titles it before
- *                        the first answer is in; shut by the keyboard, the focus goes back to *from*
- *                        (the link that was pressed) while that shows, else to the chip, else, over a
- *                        sheet that has the chip out of reach, to where it was
+ *                        it grows out of *chip*, which gets aria-expanded; shut by the keyboard,
+ *                        the focus goes back to *from* (the link that was pressed) while that
+ *                        shows, else to the chip, else, over a sheet that has the chip out of
+ *                        reach, to where it was
  *   close(returnFocus)
  *   isOpen()
- *   prefetch()           read once while shut, so that it opens drawn
  *   returnTo(fn)         told once as the panel has gone, for what it was opened over
  *
- * Needs core/api.js and dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js,
+ * Needs core/reach.js and dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js,
  * list.js and act.js beside it.
  */
 (function () {
@@ -22,18 +21,6 @@
   window.MM = window.MM || {};
   var D = window.MM.downloads = window.MM.downloads || {};
   var el = window.MM.dom.el;
-
-  var ADDRESS = '/api/downloads';
-  var HURRY_MS = 2000; // after Look now or Try another copy, for HURRY_FOR_MS at most
-  var HURRY_FOR_MS = 60000;
-  var BUSY_MS = 5000;
-  var IDLE_MS = 30000;
-  var FRESH_MS = 5000; // a held answer younger than this is not read again while shut
-  var FAIL_MAX_MS = 60000;
-  var MOVED_MS = 340; // what a change of the list moves has come to a stop
-  // While the engine cannot be asked, the answer lists nothing: what was last drawn stays. A viewer
-  // is told "unavailable" for any of these.
-  var SILENT = { off: true, starting: true, engine: true, unavailable: true };
 
   var root = null;
   var parts = {};
@@ -44,19 +31,10 @@
   var solid = false; // the bar was solid as it opened, under a sheet
   var drops = []; // what lets go of a drag of the sheet under way
   var admin = false;
-  var data = null; // the last answer: {admin, outage, stops, setup, rate, items}
-  var readAt = 0;
-  var failures = 0;
-  var cut = ''; // "unreached" or "signedout", which the answer itself cannot say
-  var timer = null;
-  var asking = false;
-  var again = false;
-  var epoch = 0; // a read that started before a press was answered is out of date
-  var hurried = {}; // by item key: {until, look} of a press whose work goes on
-  var all = {};
-  // lost: whose error is only that the server did not answer; answered: how many copies in doubt of a
-  // title were answered for since the panel opened.
-  var state = { open: null, pressed: null, busy: {}, errors: {}, lost: {}, answered: {}, plans: {} };
+  var state = null; // what downloading.js last told
+  var asOf = 0; // when mediaman last answered
+  var order = []; // every key seen since the panel opened: no row changes places, and one that comes back takes its own
+  var errors = {}; // by key, why a cancel failed
 
   var phone = window.matchMedia('(max-width: 699.98px)');
 
@@ -70,152 +48,45 @@
       getComputedStyle(node).visibility !== 'hidden' && !node.closest('[inert]');
   }
 
-  function moving(item) {
-    return item.state === 'downloading' || item.state === 'almost_ready' || item.state === 'waiting_for_space' || !!item.looking;
-  }
-
-  function wait() {
-    if (failures) return Math.min(BUSY_MS * Math.pow(2, failures - 1), FAIL_MAX_MS);
-    var now = Date.now();
-    var hurry = Object.keys(hurried).some(function (key) { return hurried[key].until > now; });
-    if (hurry) return HURRY_MS;
-    return data && data.items.some(moving) ? BUSY_MS : IDLE_MS;
-  }
-
-  function schedule() {
-    window.clearTimeout(timer);
-    timer = null;
-    if (!isOpen() || document.hidden || cut === 'signedout') return;
-    timer = window.setTimeout(window.MM.api.poll(ask), wait());
-  }
-
-  /* A look that a press started has ended with nothing found: say so once. */
-  function looked(items) {
-    Object.keys(hurried).forEach(function (key) {
-      var item = items.filter(function (i) { return i.key === key; })[0];
-      // A held one says it is searching only by offering no look.
-      var busy = !!item && (!!item.looking || item.state === 'queued' || (item.state === 'needs_attention' && item.can.indexOf('look') < 0));
-      if (busy) return;
-      if (hurried[key].look && item && (item.state === 'searching' || item.state === 'stuck' || item.state === 'given_up')) {
-        window.UIFeedback.toast('Nothing new for ' + item.title + ' yet. It looks again by itself.');
-      }
-      delete hurried[key];
-    });
-  }
-
-  function take(answer) {
-    if (!answer || !Array.isArray(answer.items)) return false;
-    var outage = answer.outage || '';
-    var items = SILENT[outage] && !answer.items.length && data ? data.items : answer.items;
-    data = { admin: !!answer.admin, outage: outage, stops: answer.stops || [], setup: answer.setup || '', rate: answer.rate || 0, items: items };
-    admin = data.admin;
-    readAt = Date.now();
-    failures = 0;
-    cut = '';
-    Object.keys(state.lost).forEach(function (key) { if (state.lost[key]) delete state.errors[key]; });
-    state.lost = {};
-    looked(items);
-    draw();
-    return true;
-  }
-
-  function failed(err) {
-    if (err && err.status === 401) cut = 'signedout';
-    else {
-      failures += 1;
-      // One lost read is the network's hiccup, unless there is nothing yet to show.
-      if (failures > 1 || !data) cut = 'unreached';
-    }
+  function heard(news) {
+    state = news;
+    if (!news.lost) asOf = news.at || Date.now();
     draw();
   }
 
-  function ask() {
-    window.clearTimeout(timer);
-    timer = null;
-    if (asking) { again = true; return Promise.resolve(); }
-    asking = true;
-    var mine = epoch;
-    function over() {
-      asking = false;
-      var soon = again;
-      again = false;
-      if (soon) ask();
-      else schedule();
-    }
-    return window.MM.api.get(ADDRESS, { stay: true }).then(function (answer) {
-      if (mine !== epoch) again = true;
-      else if (!take(answer)) failed(null);
-      over();
-    }, function (err) {
-      failed(err);
-      over();
-    });
+  /* The rows in their places: those that were there first, then the new ones. */
+  function rows() {
+    var all = (state && state.arriving) || [];
+    all.forEach(function (row) { if (order.indexOf(row.key) < 0) order.push(row.key); });
+    return order.map(function (key) { return all.filter(function (row) { return row.key === key; })[0]; }).filter(Boolean);
   }
 
-  /* *how*: 'mine' where the press only unfolds something (MM.dom.moving). */
-  function draw(quiet, how) {
+  function draw(quiet) {
     if (!isOpen()) return;
-    var outage = cut || (data ? data.outage : '');
-    var items = D.visible(data ? data.items : []);
-    var title = admin ? 'Downloads' : 'Your requests';
-    if (parts.title.textContent !== title) parts.title.textContent = title;
-    var down = !outage && items.some(function (i) { return i.state === 'downloading'; });
-    var rate = admin && down && data.rate > 0 ? window.MM.dom.rate(data.rate) : '';
+    var chipSays = (state && state.chip) || {};
+    var lost = window.MM.reach.lost();
+    // Lost while mediaman answers: it answers, but not this.
+    var outage = state && state.signedOut ? 'signedout' : lost ? 'unreached' : state && state.lost ? 'unavailable' : chipSays.outage || '';
+    var shown = rows();
+    var rate = admin && !outage && state && state.rate > 0 && shown.length ? window.MM.dom.rate(state.rate) : '';
     if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
-    var was = list.stands();
-    var still = window.MM.dom.moving(how, parts.body);
-    list.draw({
-      items: items, admin: admin, outage: outage, stops: data ? data.stops : [], setup: data ? data.setup : '', asOf: readAt,
-      loading: !data && !cut, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, answered: state.answered, all: all
-    }, quiet);
-    if (quiet || calm() || list.stands() === was) still();
-    else window.setTimeout(still, MOVED_MS);
+    list.draw({ rows: shown, admin: admin, outage: outage, stops: chipSays.stops || [], asOf: asOf, loading: !state && !outage, errors: errors }, quiet);
   }
 
   var host = {
-    state: state,
-    redraw: function (how) { draw(false, how); },
-    /* *key*: the row whose press this answers. It may stand elsewhere now, and where it was on the
-       screen it stays there. */
-    take: function (answer, key) {
-      var seen = !!key && isOpen() && inView(key);
-      epoch += 1;
-      // The chip and the home page's cards say what the list says.
-      window.MM.downloading.now();
-      if (!take(answer)) ask();
-      else schedule();
-      if (!seen) return;
-      window.setTimeout(function () {
-        var row = isOpen() && rowOf(key);
-        if (row) toView(row);
-      }, MOVED_MS);
+    failed: function (key, why) {
+      errors[key] = why;
+      // With the panel shut the row cannot say it.
+      if (!isOpen()) window.UIFeedback.error(why);
     },
-    reread: function () { ask(); },
-    shows: function (key) { return isOpen() && inView(key); },
-    say: function (words) { parts.said.textContent = words; },
-    hurry: function (key, act) {
-      hurried[key] = { until: Date.now() + HURRY_FOR_MS, look: act === 'look' };
-      schedule();
-    },
-    /* Undo goes with its message, and the keyboard would be left on nothing: it goes to the row
-       that is back, or with the panel shut to the chip. */
-    refocus: function (key) {
+    /* Undo goes with its message, and the keyboard would be left on nothing. */
+    refocus: function () {
       var at = document.activeElement;
       if (at !== document.body && !at.closest('#ui-toast-host')) return;
-      if (isOpen()) (parts.body.querySelector('[data-k="' + key + '"] [data-act="fold"]') || parts.title).focus({ preventScroll: true });
+      if (isOpen()) parts.title.focus({ preventScroll: true });
       else if (reachable(chip)) chip.focus({ preventScroll: true });
     }
   };
-
-  function reach() {
-    if (state.busy.outage) return;
-    state.busy.outage = 'reach';
-    draw();
-    ask().then(function () {
-      delete state.busy.outage;
-      draw();
-    });
-  }
 
   /* Watch has its search on the page; elsewhere Watch is where it is. */
   function search() {
@@ -224,35 +95,6 @@
     close(false, !input);
     if (input) input.focus();
     else window.location[onEntry() ? 'replace' : 'assign']('/');
-  }
-
-  function calm() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
-
-  function rowOf(key) { return parts.body.querySelector('[data-k="' + key + '"]'); }
-
-  function inView(key) {
-    var row = rowOf(key);
-    var r = row && row.getBoundingClientRect();
-    var b = parts.body.getBoundingClientRect();
-    return !!r && r.bottom > b.top && r.top < b.bottom;
-  }
-
-  function toView(row, how) {
-    var still = window.MM.dom.moving(how, parts.body);
-    row.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
-    if (calm()) still();
-    else window.setTimeout(still, MOVED_MS);
-  }
-
-  function fold(row, key) {
-    state.open = state.open === key ? null : key;
-    delete state.plans[key];
-    draw(false, 'mine');
-    if (state.open !== key) return;
-    // Once it has unfolded.
-    window.setTimeout(function () {
-      if (row.isConnected) toView(row, 'mine');
-    }, 240);
   }
 
   function onClick(e) {
@@ -276,25 +118,25 @@
     var button = target.closest('[data-act]');
     if (!button) return;
     var act = button.getAttribute('data-act');
-    if (act === 'more') {
-      var group = button.getAttribute('data-g');
-      all[group] = !all[group];
-      if (!all[group]) state.pressed = null;
-      draw(false, 'mine');
-      if (group === 'back' && all.back) parts.body.scrollTo({ top: parts.body.scrollHeight, behavior: calm() ? 'auto' : 'smooth' });
-    } else if (act === 'search') search();
-    else if (act === 'reach') reach();
-    else if (row) {
-      var item = data.items.filter(function (i) { return i.key === row.getAttribute('data-k'); })[0];
-      if (!item) return;
-      if (act === 'fold') fold(row, item.key);
-      else D.press(act, item, host);
+    if (act === 'search') search();
+    else if (act === 'reach') {
+      // The read that waits for mediaman is made as soon as this finds it.
+      if (window.MM.reach.lost()) window.MM.reach.ask(draw);
+      else window.MM.downloading.now();
+    }
+    else if (row && act === 'cancel') {
+      var key = row.getAttribute('data-k');
+      var item = state.arriving.filter(function (one) { return one.key === key; })[0];
+      if (item) {
+        delete errors[key];
+        D.cancel(item, host);
+      }
     }
   }
 
   function build() {
     parts.veil = el('div', 'dlp__veil');
-    parts.title = el('h2', 'dlp__title', '', { id: 'dlp-title', tabindex: '-1' });
+    parts.title = el('h2', 'dlp__title', 'Downloads', { id: 'dlp-title', tabindex: '-1' });
     parts.rate = el('span', 'dlp__rate');
     var shut = el('button', 'dlp__x', window.MM.dom.icon('i-xmark'), { type: 'button', 'aria-label': 'Close' });
     var head = el('header', 'dlp__head', [el('div', 'dlp__names', [parts.title, parts.rate]), shut]);
@@ -302,8 +144,7 @@
     parts.body = el('div', 'dlp__body', ul);
     parts.grab = el('div', 'dlp__grab profile-handle', null, { 'aria-hidden': 'true' });
     parts.panel = el('section', 'dlp__panel', [parts.grab, head, parts.body]);
-    parts.said = el('p', 'sr-only', null, { role: 'status' });
-    root = el('div', 'dlp', [parts.veil, parts.panel, parts.said], { id: 'dlp', role: 'dialog', 'aria-labelledby': 'dlp-title' });
+    root = el('div', 'dlp', [parts.veil, parts.panel], { id: 'dlp', role: 'dialog', 'aria-labelledby': 'dlp-title' });
     root.inert = true;
     document.body.appendChild(root);
     list = D.list(ul, parts.title);
@@ -396,15 +237,9 @@
     chip = fromChip || null;
     opener = from || null;
     before = document.activeElement;
-    if (!data && asAdmin !== undefined) admin = !!asAdmin;
-    all = {};
-    state.open = null;
-    state.pressed = null;
-    state.errors = {};
-    state.lost = {};
-    state.answered = {};
-    state.plans = {};
-    parts.said.textContent = '';
+    if (asAdmin !== undefined) admin = !!asAdmin;
+    order = [];
+    errors = {};
     root.inert = false;
     // Dragged shut, it was left far below: put back unseen, so that every opening rises alike.
     parts.panel.style.transition = 'none';
@@ -440,7 +275,6 @@
     // Shown with the page, its own address is not yet settled.
     if (parsed) enter();
     else document.addEventListener('DOMContentLoaded', function () { if (isOpen()) enter(); });
-    ask();
   }
 
   function close(returnFocus) {
@@ -448,8 +282,6 @@
     drops.forEach(function (letGo) { letGo(); });
     root.classList.remove('is-open');
     root.inert = true;
-    window.clearTimeout(timer);
-    timer = null;
     window.MM.inertPage.release(root);
     var page = document.documentElement;
     page.classList.remove('has-dlp');
@@ -462,11 +294,6 @@
     var back = returnFocus && [opener, chip, before].filter(reachable)[0];
     if (back) back.focus({ preventScroll: true });
     if (onEntry()) leave();
-  }
-
-  function prefetch() {
-    if (isOpen() || asking || (data && Date.now() - readAt < FRESH_MS)) return;
-    ask();
   }
 
   document.addEventListener('pointerdown', function (e) {
@@ -495,17 +322,10 @@
     e.preventDefault();
     stops[at].focus();
   }, true);
-  // Something was pressed elsewhere on the page.
-  document.addEventListener('mediaman:poll:now', function (e) {
-    if (isOpen() && (e.detail || {}).by !== 'panel') ask();
-  });
-  document.addEventListener('visibilitychange', function () {
-    if (!isOpen()) return;
-    if (document.hidden) schedule();
-    else ask();
-  });
   // Turned, the sheet becomes a menu.
   phone.addEventListener('change', function () { if (isOpen()) close(root.contains(document.activeElement)); });
 
-  D.panel = { open: open, close: close, isOpen: isOpen, prefetch: prefetch, returnTo: returnTo };
+  D.panel = { open: open, close: close, isOpen: isOpen, returnTo: returnTo };
+  if (window.MM.downloading) window.MM.downloading.subscribe(heard);
+  window.MM.reach.watch(function () { draw(); });
 })();

@@ -418,6 +418,57 @@ class TestSearchTmdb:
         assert resp.status_code == 200
         assert resp.json()["items"] == []
 
+    @pytest.fixture
+    def known(self, tmdb, monkeypatch):
+        """TMDB as it searches: each word typed is a word of the title, the last the start of
+        one. The searches it was asked are kept."""
+        names = ["Harbour Watch", "Copper Lantern", "The Quiet Mill: Winter", "Sunday", "Lantern"]
+        asked: list[str] = []
+
+        def get(path, params):
+            asked.append(params["query"])
+            *whole, start = params["query"].casefold().split()
+            found = []
+            for n, name in enumerate(names):
+                words = name.casefold().replace(":", "").split()
+                if set(whole) <= set(words) and any(w.startswith(start) for w in words):
+                    found.append({"id": 900 + n, "media_type": "movie", "title": name})
+            return {"results": found}
+
+        monkeypatch.setattr(tmdb, "_get", get)
+        return asked
+
+    @pytest.mark.parametrize(
+        ("typed", "meant"),
+        [
+            ("coper lantern", ["Copper Lantern"]),
+            ("harbour wathc", ["Harbour Watch"]),
+            ("harbourwatch", ["Harbour Watch"]),
+            ("sundday", ["Sunday"]),
+            ("teh quiet mill", ["The Quiet Mill: Winter"]),
+            ("glas coast", ["Glass Coast"]),
+            ("something else", []),
+            ("mil", []),
+        ],
+        ids=["missing", "swapped", "no space", "doubled", "first words", "held", "other", "short"],
+    )
+    def test_a_misspelt_title_is_guessed(self, viewer, known, arr, typed, meant):
+        said = viewer.get("/api/watch/search/tmdb", params={"q": typed, "guess": 1}).json()
+
+        assert said["guesses"] == meant
+        assert len(known) <= 3
+
+    def test_a_guess_past_the_limit_or_with_tmdb_away_is_no_guess(
+        self, viewer, tmdb, arr, monkeypatch
+    ):
+        ask = {"q": "coper lantern", "guess": 1}
+        tmdb.failing = True
+        away = viewer.get("/api/watch/search/tmdb", params=ask)
+        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", RateLimiter(0, 60, key="actor"))
+        past = viewer.get("/api/watch/search/tmdb", params=ask)
+
+        assert [(r.status_code, r.json()["guesses"]) for r in (away, past)] == [(200, [])] * 2
+
     def test_a_tmdb_failure_is_502(self, viewer, tmdb, arr):
         tmdb.failing = True
 

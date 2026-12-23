@@ -139,11 +139,9 @@ def reclaimable_lines(
         [c.media_item_id for line in evictable.values() for c in line[:shown]]
         + [c.media_item_id for c in skipped],
     )
-    # Nothing is next to go on a disk while Sonarr or Radarr holds the library: no line is told.
     lines = [
         _disk_line(d, states[d.disk.disk_key], evictable[d.disk.disk_key], shown, facts)
         for d in disks
-        if d.held_by != "not_moved_in"
     ]
     every = [c for line in evictable.values() for c in line]
     # What the meter counts: a held, untrusted or stopped disk, or one at its limit, counts none.

@@ -33,7 +33,7 @@ def test_nothing_is_asked_for_until_the_server_has_answered_and_it_is_read_again
     # Still silent: the next read waits twice as long.
     assert out["second"]["disabled"]
     assert 4000 in out["waitsThen"] and 2000 not in out["waitsThen"]
-    assert out["third"]["text"] == "Up next"
+    assert out["third"]["text"] == "Getting it"
     assert out["asks"] == 3
 
 

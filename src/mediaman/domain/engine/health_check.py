@@ -725,7 +725,7 @@ def not_moved_over(conn: sqlite3.Connection) -> str | None:
     if _kept(conn, rekey.REKEYED_KEY) is not None:
         return None
     said = " ".join(
-        f"Another-copy and language rows are not yet moved over from Sonarr and Radarr: {why}."
+        f"Another-copy and language choices made earlier can’t be used yet: {why}."
         for why in rekey.problems(conn)
     )
     return said or None

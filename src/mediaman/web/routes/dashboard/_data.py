@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -36,19 +35,18 @@ from mediaman.domain.eviction.line import (
     available,
     left_today,
 )
-from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.removed import WAITS_FOR
-from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.domain.library.metadata.plex_watch import PlexError, PlexNotConfigured
 from mediaman.domain.media_actions.swap import held_apart
 from mediaman.domain.setup import plex_server
 from mediaman.platform.db import note_in_passing
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
-from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
+from mediaman.shared.settings_reader import ConfigDecryptError, plex_is_configured
 from mediaman.shared.settings_reader import get_media_path as _get_media_path
-from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.dashboard import (
     NoticeRow,
@@ -64,17 +62,11 @@ from mediaman.web.routes.dashboard._one_read import OneRead
 
 logger = logging.getLogger(__name__)
 
-# Cache window for the disk-usage stat of the media folder, read only where no library folder
-# is set. statvfs() is cheap but a busy page on a slow filesystem could still spend tens of
-# milliseconds per render hitting it; 30s is well below the granularity at which a user
-# notices stale "free space" numbers.
-_DISK_USAGE_CACHE_TTL_SECONDS = 30.0
-_disk_usage_cache: dict[str, tuple[float, dict[str, int]]] = {}
-_disk_usage_cache_lock = threading.Lock()
-
 # A reading of what plays on Plex this young stands in for a new one: the figures only
 # estimate, and the evictor reads the sessions itself when it removes anything.
 _SESSIONS_FRESH_SECONDS = 30.0
+# When Plex was last asked, and what plays there; None when it did not say.
+_sessions_read: tuple[float, list[PlexSession] | None] | None = None
 # Free space under these shares of the disks' whole size is called low and nearly out.
 _LOW_SHARE = 0.10
 _NEARLY_OUT_SHARE = 0.05
@@ -88,7 +80,6 @@ _NOTICE_TABS = {
     "waits": _BOTH_TABS,
     "off": _BOTH_TABS,
     "downloads_off": _BOTH_TABS,
-    "not_moved_in": _BOTH_TABS,
     "held_file": _BOTH_TABS,
     "held_waiting": _BOTH_TABS,
     "held_newer": _BOTH_TABS,
@@ -96,13 +87,22 @@ _NOTICE_TABS = {
 
 
 def _sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], Sequence[PlexSession]]:
-    """Reads what plays on Plex from the activity sampler's latest reading."""
+    """Reads what plays on Plex, asking it again only once the last answer is old."""
 
     def read() -> Sequence[PlexSession]:
-        reading = SAMPLER.read(conn, secret_key, max_age=_SESSIONS_FRESH_SECONDS)
-        if reading.sources.get("plex") == "down":
+        global _sessions_read
+        now = time.monotonic()
+        if _sessions_read is None or now - _sessions_read[0] >= _SESSIONS_FRESH_SECONDS:
+            try:
+                found = plex_sessions(conn, secret_key)
+            except PlexNotConfigured:
+                found = []
+            except (PlexError, ConfigDecryptError):
+                found = None
+            _sessions_read = (now, found)
+        if _sessions_read[1] is None:
             raise OSError("Plex did not answer")
-        return reading.sessions
+        return _sessions_read[1]
 
     return read
 
@@ -126,8 +126,8 @@ def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig)
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
-    """What holds eviction on the disk: downloads_off, not_moved_in, or its ``disk_state``."""
-    if figures.held_by in ("downloads_off", "not_moved_in"):
+    """What holds eviction on the disk: downloads_off, or its ``disk_state``."""
+    if figures.held_by == "downloads_off":
         return figures.held_by
     return disk_state(
         notice.kind if notice else None,
@@ -278,23 +278,12 @@ def _read_media_root(base_path: str) -> dict[str, int]:
     return usage
 
 
-def _cached_disk_usage(base_path: str) -> dict[str, int]:
-    """Return the usage of the disks under *base_path*, cached for 30s.
-
-    Raises OSError when no disk could be read; that is not kept here.
-    """
-    now = time.monotonic()
-    with _disk_usage_cache_lock:
-        entry = _disk_usage_cache.get(base_path)
-        if entry is not None and now - entry[0] < _DISK_USAGE_CACHE_TTL_SECONDS:
-            return entry[1]
-    fresh = media_root_reads.read(base_path, _read_media_root)
-    if fresh is None:
+def _media_root_usage(base_path: str) -> dict[str, int]:
+    """The usage of the disks under *base_path*; raises OSError when none could be read."""
+    usage = media_root_reads.read(base_path, _read_media_root)
+    if usage is None:
         raise OSError(f"No disk could be read under {base_path}")
-    with _disk_usage_cache_lock:
-        # Plain assignment so an expired entry is replaced, not kept.
-        _disk_usage_cache[base_path] = (now, fresh)
-    return fresh
+    return usage
 
 
 #: The media folder whose figures were last read, so that a restart does not forget there are any.
@@ -319,8 +308,7 @@ def storage_shape(conn: sqlite3.Connection) -> str:
     """
     if has_library_folders(conn):
         return "libraries"
-    path = _get_media_path()
-    return "whole" if path in _disk_usage_cache or _media_read(conn) == path else "bare"
+    return "whole" if _media_read(conn) == _get_media_path() else "bare"
 
 
 def _media_root_figures(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -329,7 +317,7 @@ def _media_root_figures(conn: sqlite3.Connection) -> dict[str, Any]:
     Nothing is known of its disks, so nothing is evicted there: all that is free is available.
     """
     try:
-        usage = _cached_disk_usage(_get_media_path())
+        usage = _media_root_usage(_get_media_path())
         total, used, free = usage["total_bytes"], usage["used_bytes"], usage["free_bytes"]
         readable = True
     except (OSError, KeyError):
@@ -477,8 +465,6 @@ def _notices(
     if cfg.mode != "off" and engine_mode() != "on":
         # Nothing is evicted, so what a pass last said of the disks no longer holds.
         out = [_notice_dict("downloads_off")]
-    elif library_still_in_arr(conn):
-        out = [_notice_dict("not_moved_in")]
     else:
         out = _disk_notices(conn, st, cfg, rows) if st else []
         if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
@@ -507,14 +493,12 @@ def _notices(
 
 
 def _foot(cfg: EvictionConfig, states: dict[str, str], names: dict[str, str]) -> dict[str, Any]:
-    """What the panel's foot says first: off, downloads off, the library not moved in, a disk
-    stopped or held, a download waiting, else idle."""
+    """What the panel's foot says first: off, downloads off, a disk stopped or held, a
+    download waiting, else idle."""
     if cfg.mode == "off":
         return {"state": "off", "disk": None}
     if engine_mode() != "on":
         return {"state": "downloads_off", "disk": None}
-    if "not_moved_in" in states.values():
-        return {"state": "not_moved_in", "disk": None}
     for wanted, name in (
         (("untrusted", "stopped"), "stopped"),
         (("limit",), "limit"),

@@ -18,12 +18,9 @@ def _run(scenario: str) -> dict:
     return json.loads(result.stdout)
 
 
-def test_titles_not_held_are_offered_for_download_only_where_both_kinds_can_be() -> None:
-    assert _run("personHeads") == {
-        "both": ["In your library", "Available to download"],
-        "films": ["In your library", "Not in your library"],
-        "none": ["In your library", "Not in your library"],
-    }
+def test_a_persons_titles_are_told_apart_by_what_the_library_holds() -> None:
+    # Not every one of the others can be downloaded: one may not be out yet.
+    assert _run("personHeads") == ["In your library", "Not in your library"]
 
 
 def test_a_person_opened_under_a_flying_photo_is_told_once_it_lands() -> None:

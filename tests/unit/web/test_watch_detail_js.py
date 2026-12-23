@@ -843,7 +843,7 @@ def test_a_film_opened_before_radarr_answered_is_asked_once_more_and_drawn_in_pl
     assert out["late"] == {
         "waits": 1,
         "asked": 2,
-        "primary": "Up next",
+        "primary": "Getting it",
         "focus": "primary",
         "told": 1,
     }

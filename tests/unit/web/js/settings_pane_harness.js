@@ -91,6 +91,7 @@ function pane(opts) {
   ctx.window = ctx;
   ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   const load = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   load('core/api.js');
   // Another part of Watch holding edits of its own, loaded before Settings.

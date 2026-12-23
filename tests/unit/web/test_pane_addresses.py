@@ -19,7 +19,7 @@ from mediaman.main import create_app
 from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.account import router as account_router
-from mediaman.web.routes.history import router as history_router
+from mediaman.web.routes.activity import router as activity_router
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
 from tests.helpers.factories import insert_settings
@@ -185,14 +185,12 @@ class _Fragment(HTMLParser):
         self.ids: list[str] = []
         self.forms: list[dict[str, str | None]] = []
         self.tags: set[str] = set()
-        self.hooks: set[str] = set()
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if self.root is None:
             self.root = {"tag": tag, **a}
         self.tags.add(tag)
-        self.hooks.update(k for k in a if k.startswith("data-hist"))
         if a.get("id"):
             self.ids.append(a["id"])
         if "you-view" in (a.get("class") or "").split():
@@ -213,7 +211,7 @@ def _fragment(html: str) -> _Fragment:
 def app(app_factory, conn):
     return app_factory(
         account_router,
-        history_router,
+        activity_router,
         settings_router,
         watch_pages.router,
         conn=conn,
@@ -348,8 +346,6 @@ def test_every_id_and_hook_of_the_three_panes_stays_and_none_is_used_twice(admin
 
     assert set(_PROFILE_IDS) <= set(profile.ids)
     assert set(_SETTINGS_IDS) <= set(settings.ids)
-    assert "history-data" in history.ids
-    assert {"data-hist", "data-hist-clear", "data-hist-said"} <= history.hooks
     every = profile.ids + history.ids + settings.ids
     assert len(every) == len(set(every))
 
@@ -375,16 +371,15 @@ def test_no_pane_id_is_one_watch_already_uses(admin):
 
 
 def test_only_a_form_with_a_real_post_target_declares_post(admin):
-    for path in ("/account?pane=1", "/history?pane=1", "/settings?pane=1"):
+    for path in ("/account?pane=1", "/settings?pane=1"):
         forms = _fragment(admin.get(path).text).forms
         assert forms, path
         assert all(f["method"] != "post" or f["action"] for f in forms), path
     profile = _fragment(admin.get("/account?pane=1").text).forms
     posted = {f["id"] for f in profile if f["method"] == "post"}
     assert posted == {"account-logout"}
-    history = _fragment(admin.get("/history?pane=1").text).forms
     settings = _fragment(admin.get("/settings?pane=1").text).forms
-    assert not [f for f in history + settings if f["method"] == "post"]
+    assert not [f for f in settings if f["method"] == "post"]
 
 
 def test_reading_any_pane_or_its_address_writes_nothing(admin, conn):
@@ -416,7 +411,7 @@ def test_a_viewer_gets_their_own_profile_and_history_fragments(viewer):
 
     assert profile.status_code == history.status_code == 200
     assert "account-tvs-all" not in _fragment(profile.text).ids
-    assert 'class="hx is-mine"' in history.text
+    assert "Nothing in the last 30 days" in history.text
 
 
 @pytest.mark.parametrize(

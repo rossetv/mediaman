@@ -507,12 +507,6 @@ const scenarios = {
     return p.notices('storage');
   },
 
-  async notMovedIn() {
-    const p = await page((s) => { s.stats.notices = [{ kind: 'not_moved_in', tabs: ['storage'] }]; });
-    await p.open();
-    return p.notices('storage');
-  },
-
   async held() { return stoppedDisk(null); },
 
   async heldThenRose() { return stoppedDisk(11 * GB); },
@@ -557,12 +551,10 @@ const scenarios = {
     });
     await p.open();
     const before = p.notices('storage');
-    const told = [];
-    p.doc.addEventListener('mediaman:poll:now', () => told.push(1));
     await p.click(p.one('[data-act="allow"]'));
     p.server.stats.notices = [];
     await p.refresh();
-    return { before, told: told.length, posted: p.posts().map((c) => [c[1], c[2]]), after: p.notices('storage') };
+    return { before, posted: p.posts().map((c) => [c[1], c[2]]), after: p.notices('storage') };
   },
 
   async keep() {

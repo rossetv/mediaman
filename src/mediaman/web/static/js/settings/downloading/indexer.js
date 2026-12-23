@@ -609,7 +609,11 @@
 
   function useRow(f, label, used, limit) {
     var full = limit && used >= limit;
-    return S.row(label, '<span>' + number(used) + (limit ? ' of ' + number(limit) : '') + ' today</span>' +
+    // Past a limit that was lowered today, "23 of 1" would read as nonsense.
+    var said = !full ? number(used) + (limit ? ' of ' + number(limit) : '') + ' today'
+      : 'Today’s ' + (limit === 1 ? '1 ' + (f === 'lq' ? 'search' : 'download') + ' is'
+        : number(limit) + ' ' + label.toLowerCase() + ' are') + ' used up';
+    return S.row(label, '<span>' + said + '</span>' +
       (limit ? '<progress class="watch-bar dlgf-meter' + (full ? ' is-full' : '') + '" max="100" value="' +
         Math.min(100, used / limit * 100) + '" aria-hidden="true"></progress>' : ''),
     '<div class="thresh-field"><input class="inp inp--num dlgf-limit" data-f="' + f + '" inputmode="numeric" value="' +
@@ -635,7 +639,7 @@
     return S.card('Membership', '', S.row('Paid until', reminder(row), '<div class="dlgf-date">' + dateInput(id + '-exp', row.expires_on) +
         '<button type="button" class="btn btn--ghost btn--sm" data-act="clear-date" aria-label="Clear paid until"' +
         (row.expires_on ? '' : ' hidden') + '>Clear</button></div>', 'dlgf-paid')) +
-      S.card('What it allows', 'As their site puts it. The last fifth of the searches is kept for what people ask for.',
+      S.card('What it allows', 'As their site puts it.' + (row.daily_query_limit ? ' Part of the searches is kept for what people ask for.' : ''),
         useRow('lq', 'Searches', used.searches, row.daily_query_limit) + useRow('lg', 'Downloads', used.downloads, row.daily_grab_limit)) +
       S.card('', '', S.row('Use this indexer', '', D.tog('enabled', row.enabled, 'Use this indexer')) +
         D.foldHtml(S.row('Search it for what people ask for', '', D.tog('search', row.search_enabled, 'Search it for what people ask for')) +
@@ -644,11 +648,19 @@
         row.enabled, 'data-use')) +
       S.card('Connection', '', flds(true,
         S.field(id + '-url', 'Address', S.input(id + '-url', 'url', row.base_url, ' inputmode="url"')) +
-        S.field(id + '-key', 'API key', S.secret(id + '-key', 'API key', 'key', row.has_key)) +
-        S.field(id + '-name', 'Name', S.input(id + '-name', 'name', row.name, ' maxlength="100"'))) +
+        S.field(id + '-key', 'API key', S.secret(id + '-key', 'API key', 'key', row.has_key))) +
         rarely(S.field(id + '-path', 'API path', S.input(id + '-path', 'path', row.api_path)) +
           categoriesField(id, (row.categories || []).join(', '))), true) +
       '<button type="button" class="btn yo-wide-btn dlgf-remove" data-act="remove">Remove this indexer</button>';
+  }
+
+  function nameField(id, value, more) {
+    return S.field(id, 'Name', S.input(id, 'name', value, ' maxlength="100"' + (more || '')));
+  }
+
+  /* What mediaman calls the indexer at *url* unless told otherwise. */
+  function givenName(url, id) {
+    return C.nameOf(url, D.data.indexers.filter(function (i) { return i.id !== id; }).map(function (i) { return i.name; }));
   }
 
   /* What of the record the cards show: they are drawn again only when this changes. */
@@ -715,11 +727,14 @@
       ['lq', badLimit(values.lq)],
       ['lg', badLimit(values.lg)],
       ['url', changed('url') ? C.badUrl(values.url) : ''],
-      ['name', values.name ? '' : 'It needs a name.'],
       ['path', changed('path') && !/^\/[^\s?#]*$/.test(values.path) ? 'It starts with a slash, such as /api.' : ''],
       ['cats', changed('cats') ? badCategories(values.cats) : '']
     ]);
     if (no) return false;
+
+    var row = rowOf(id);
+    // Emptied, it goes back to the name taken from the address.
+    if (!values.name && row) values.name = field(v, 'name').value = givenName(values.url || row.base_url, id);
 
     var more = {};
     if (changed('name')) more.name = values.name;
@@ -849,8 +864,11 @@
     var row = rowOf(Number(v.arg));
     var box = v.body.querySelector('[data-cards]');
     var open = box.querySelector('details');
-    var had = box.contains(document.activeElement) && document.activeElement.getAttribute('data-f');
+    var title = v.body.querySelector('[data-name]');
+    var had = (box.contains(document.activeElement) || title.contains(document.activeElement)) &&
+      document.activeElement.getAttribute('data-f');
     var unfolded = open && open.open;
+    title.innerHTML = nameField('dlgf-idx-' + row.id + '-name', row.name);
     box.innerHTML = cardsHtml(row);
     v.shownOf = shownOf(row);
     if (unfolded) box.querySelector('details').open = true;
@@ -876,9 +894,9 @@
     return '<form data-add novalidate>' + S.card('', '', flds(true,
       S.field(id + '-url', 'Address', S.input(id + '-url', 'url', '', ' inputmode="url" placeholder="https://indexer.example"')) +
       S.field(id + '-key', 'API key', S.secret(id + '-key', 'API key', 'key', false)) +
+      nameField(id + '-name', '', ' placeholder="Taken from the address"') +
       S.field(id + '-exp', 'Paid until', dateInput(id + '-exp', ''), D.data.email ? 'You get a mail before it runs out.' : '', true)) +
-      rarely(S.field(id + '-name', 'Name', S.input(id + '-name', 'name', '', ' maxlength="100" placeholder="Taken from the address"')) +
-        S.field(id + '-path', 'API path', S.input(id + '-path', 'path', '/api')) + categoriesField(id, '')), true) +
+      rarely(S.field(id + '-path', 'API path', S.input(id + '-path', 'path', '/api')) + categoriesField(id, '')), true) +
       '<p class="fld-sub is-err dlgf-why" role="alert" data-form-why hidden></p>' +
       '<div class="dlg-acts dlgf-end"><button type="submit" class="btn btn--primary">Add and check</button></div></form>';
   }
@@ -912,7 +930,7 @@
       ['cats', badCategories(typed.cats)]
     ])) return;
     var more = {};
-    if (typed.name) more.name = typed.name;
+    if (form.dlgNamed) more.name = typed.name;
     if (typed.exp) more.expires_on = typed.exp;
     if (typed.cats) more.categories = categories(typed.cats);
     S.sending(form, true);
@@ -929,6 +947,21 @@
       if (err && err.error === 'reauth_cancelled') return;
       S.formWhy(form, MM.api.messageOf(err, NO_ANSWER));
     });
+  }
+
+  /* The name offered follows the address until one is typed over it. */
+  function offerName(v, form) {
+    function offer() {
+      var url = field(v, 'url').value.trim();
+      if (!form.dlgNamed) field(v, 'name').value = url ? givenName(url) : '';
+    }
+    form.addEventListener('input', function (e) {
+      var f = e.target.getAttribute('data-f');
+      if (f === 'name') form.dlgNamed = !!e.target.value.trim();
+      else if (f === 'url') offer();
+    });
+    // Left empty, it is filled again.
+    form.addEventListener('change', offer);
   }
 
   /* One that works goes to its row in the list; one that does not, to its own page. */
@@ -956,9 +989,9 @@
       var adding = v.arg === 'new';
       v.tried = {};
       v.scheme = 'https';
-      v.body.innerHTML = '<div class="setg-block dlg dlgf">' +
+      v.body.innerHTML = '<div class="setg-block dlg dlgf' + (adding ? '' : ' dlgf-named') + '">' +
         D.head(v, adding ? 'The address and key are on your account page at the indexer.' : '') +
-        (adding ? '' : '<div class="dlg-now dlgf-own" data-own hidden></div>') +
+        (adding ? '' : '<div class="dlgf-title" data-name></div><div class="dlg-now dlgf-own" data-own hidden></div>') +
         '<div data-cards></div><p class="sr-only" role="status" data-say></p></div>';
       v.answer = function () { return answer(v); };
       v.press = function (verb, arg) {
@@ -987,6 +1020,7 @@
         var box = v.body.querySelector('[data-cards]');
         box.innerHTML = addHtml();
         var form = box.querySelector('[data-add]');
+        offerName(v, form);
         form.addEventListener('submit', function (e) {
           e.preventDefault();
           add(v, form);

@@ -93,6 +93,18 @@ _LOOKED = (
     search_state.CHOSEN_OVER,
 )
 
+#: The outcomes of a search that an indexer answered and that brought nothing to take. Unlike
+#: ``_LOOKED``, which spares a press the same search, a copy found but not fetched is none.
+_CAME_TO_NOTHING = frozenset(
+    {
+        "none_found",
+        "none_taken",
+        search_state.UNNAMED_PACKS,
+        search_state.CHOSEN_GONE,
+        search_state.CHOSEN_OVER,
+    }
+)
+
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 #: A grab's state as the queue shows it, before the client's word on it.
@@ -801,7 +813,7 @@ class LiveEngine:
         if not missing:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
-        progresses = _progress(conn, list(missing), self._parts.runner.waited_for())
+        progresses, in_vain = _progress(conn, list(missing), self._parts.runner.waited_for())
         # One looked for with room for it says how that search ended.
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
@@ -851,6 +863,7 @@ class LiveEngine:
                     # That a person waits for another copy outlasts a restart in the grab.
                     looking=(progress.looking or unit in another) and asks is None,
                     asks=asks,
+                    sought=unit in in_vain or failed,
                     outcome="another"
                     if unit in another
                     else progress.outcome or ("failed" if failed else ""),
@@ -997,18 +1010,22 @@ def _missing(
 
 def _progress(
     conn: sqlite3.Connection, units: list[Unit], waited: Collection[int]
-) -> dict[Unit, search_state.SearchProgress]:
+) -> tuple[dict[Unit, search_state.SearchProgress], set[Unit]]:
     """How each unit has been searched for, counted as ``search_state.search_progress`` counts
-    it, in two statements for each run of units ``reads.chunks`` makes."""
+    it, in two statements for each run of units ``reads.chunks`` makes; and those of the units a
+    search of which has really ended with nothing, whatever became of the later ones."""
     found: dict[Unit, search_state.SearchProgress] = {}
+    in_vain: set[Unit] = set()
     for chunk in reads.chunks(units):
-        found.update(_progress_of(conn, chunk, waited))
-    return found
+        progresses, vain = _progress_of(conn, chunk, waited)
+        found.update(progresses)
+        in_vain |= vain
+    return found, in_vain
 
 
 def _progress_of(
     conn: sqlite3.Connection, units: Sequence[Unit], waited: Collection[int]
-) -> dict[Unit, search_state.SearchProgress]:
+) -> tuple[dict[Unit, search_state.SearchProgress], set[Unit]]:
     movies = sorted({u.title_id for u in units if u.kind == "movie"})
     shows = sorted({u.title_id for u in units if u.kind == "tv"})
     # The latest grab or failure reset of each movie and season, from when searches count.
@@ -1042,18 +1059,23 @@ def _progress_of(
     ):
         jobs[(r["kind"], r["title_id"])].append(r)
     found = {}
+    in_vain = set()
     for unit in units:
         season = unit.season if unit.kind == "tv" else None
         start = max(
             (at for s, at in starts[(unit.kind, unit.title_id)] if season in (None, s)),
             default=None,
         )
-        found[unit] = search_state.progress_of_jobs(
-            (j for j in jobs[(unit.kind, unit.title_id)] if j["season_number"] in (season, None)),
-            start,
-            waited,
-        )
-    return found
+        its = [j for j in jobs[(unit.kind, unit.title_id)] if j["season_number"] in (season, None)]
+        found[unit] = search_state.progress_of_jobs(its, start, waited)
+        if any(
+            j["outcome"] in _CAME_TO_NOTHING
+            and (made := parse_iso_utc(j["created_at"])) is not None
+            and (start is None or made > start)
+            for j in its
+        ):
+            in_vain.add(unit)
+    return found, in_vain
 
 
 def _close_waiting(

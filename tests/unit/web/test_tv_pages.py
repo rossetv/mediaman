@@ -104,7 +104,11 @@ def test_the_tvs_page_loads_nothing_but_its_own_files(app):
     files = loaded_files(page)
     # The words the site says of a title, which its screen says too, come before that screen.
     loads = [f"js/tv/{name}.js" for name in app_files]
-    loads[loads.index("js/tv/title.js") : 0] = ["js/downloads/say.js", "js/title/words.js"]
+    loads[loads.index("js/tv/title.js") : 0] = [
+        "js/core/reach.js",
+        "js/downloads/say.js",
+        "js/title/words.js",
+    ]
     assert [f for f in files if f.endswith(".js")] == ["js/tv.js", *loads]
     assert page.count("<script") == 1
     assert page.count("<link") == 5

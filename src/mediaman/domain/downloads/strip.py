@@ -161,7 +161,7 @@ def _state_of(item: Mapping[str, object]) -> State:
         return "almost_ready"
     if state == "needs_attention" or item.get("asks"):
         return "needs_attention"
-    # One paused waits as one queued does, and its line says why.
+    # One paused waits as one queued does.
     if state in ("queued", "paused"):
         return "queued"
     return "stuck" if _int(item.get("search_count")) >= STUCK_AFTER_SEARCHES else "searching"
@@ -183,9 +183,7 @@ def _current(item: Mapping[str, object]) -> StripItem:
     tmdb_id = _int(item.get("tmdb_id")) or None
     # "Searched 12x · next attempt in ~4h"
     hint = _text(item.get("search_hint")).partition(" · ")[2] if state == "stuck" else ""
-    if item.get("state") == "paused":
-        hint = _text(item.get("state_label"))
-    elif state == "needs_attention":
+    if state == "needs_attention":
         hint = _text(item.get("stopped"))
     space = _text(item.get("space"))
     return StripItem(

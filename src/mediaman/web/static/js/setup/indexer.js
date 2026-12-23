@@ -61,7 +61,7 @@
         inputmode: 'url', help: 'The site you signed up at.' }) +
         box({ name: 'key', label: 'API key', type: 'password',
           help: row && row.has_key ? 'Saved. Leave it empty to keep it.' : 'On that site, look under your profile or “API”.' }) +
-        (path ? box({ name: 'path', label: 'API path', value: (row && row.api_path) || '/api', mono: true,
+        (path ? box({ name: 'path', label: 'API path', value: paths[key] || (row && row.api_path) || '/api', mono: true,
           help: 'The indexer’s own help names it. It’s usually /api.' }) : '') +
         '<p class="fs-bad" role="alert"></p>',
       acts: '<button type="submit" class="btn btn--primary btn--lg">' + (row ? 'Save and check' : 'Add') + '</button>' +
@@ -127,6 +127,11 @@
       if (result.field && !saved) {
         if (!live()) return;
         undo();
+        // The path is what is wrong and has no field on show: draw the form again with one.
+        if (result.needsPath && !shown) {
+          body.go(row ? 'fix' : 'ask', { id: row && row.id, field: 'path', text: result.text, needsPath: true });
+          return;
+        }
         refuse(el, result.field, result.text);
         return;
       }

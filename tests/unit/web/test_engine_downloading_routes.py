@@ -10,6 +10,7 @@ import json
 import logging
 import threading
 import time
+from datetime import date
 
 import pytest
 import requests
@@ -22,7 +23,6 @@ from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.config import DbStatusStore
-from mediaman.domain.library import activity
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import disk_reads
 from mediaman.platform.storage.disk_reads import DiskReads
@@ -69,6 +69,11 @@ class StandIns:
         #: Hosts of indexers that refuse their key, and of those that never answer.
         self.refusing: set[str] = set()
         self.hanging: set[str] = set()
+        #: Hosts nothing can be reached at, and hosts whose limit is used up.
+        self.gone: set[str] = set()
+        self.limited: set[str] = set()
+        #: Set to make NZBGet refuse the login.
+        self.turned_away = False
         self.release = threading.Event()
 
     def __call__(self, method, url, **kwargs):
@@ -81,7 +86,11 @@ class StandIns:
             # It never answers: an answer once the test is over would be followed by a request
             # that nothing stands in for any more.
             raise RuntimeError("the indexer hung")
-        if host in self.refusing:
+        if host in self.gone:
+            raise requests.ConnectionError("unreachable")
+        if host in self.limited:
+            said = '<error code="500" description="Request limit reached"/>'
+        elif host in self.refusing:
             said = f'<error code="100" description="bad key {kwargs["params"]["apikey"]}"/>'
         else:
             if kwargs["params"]["t"] != "caps":
@@ -94,6 +103,8 @@ class StandIns:
 
     def _nzbget(self, method):
         self.asked.append(method)
+        if self.turned_away:
+            return self._response(status=401)
         if self.broken is not None:
             raise self.broken
         if method == "config" and self.garbled is not None:
@@ -139,6 +150,9 @@ class _Running:
 
     def indexer_answered(self, *answer):
         IndexerStatusService(DbStatusStore()).answered(*answer)
+
+    def indexers_changed(self):
+        pass
 
     def client_read_at(self):
         return None
@@ -209,7 +223,7 @@ def _fail(conn, indexer_id, reason):
     IndexerStatusService(DbStatusStore(lambda: conn)).record_failure(indexer_id, reason)
 
 
-def _grab(conn, client_id, tracking_id="t1", held=None):
+def _grab(conn, client_id, tracking_id="t1"):
     show = store.add_series(conn, tmdb_id=9, title="Harbour Lights", now=NOW)
     episode = store.add_episode(conn, show, 1, 3)
     conn.commit()
@@ -218,11 +232,6 @@ def _grab(conn, client_id, tracking_id="t1", held=None):
         release_title="Harbour.Lights.S01E03-GRP", origin="press", now=NOW,
         episode_ids=[episode], client_id=client_id, client_job_id="7",
     )  # fmt: skip
-    if held:
-        conn.execute(
-            "UPDATE engine_grabs SET state = 'held', our_fault = 1, last_error = ?", (held,)
-        )
-        conn.commit()
 
 
 # --- the door ---
@@ -234,11 +243,9 @@ def _grab(conn, client_id, tracking_id="t1", held=None):
         ("get", "/api/engine/downloading"),
         ("post", "/api/engine/downloading/check"),
         ("post", "/api/engine/downloading/reread"),
-        ("post", "/api/engine/downloading/put-away"),
         ("post", "/api/engine/downloading/resume"),
         ("post", "/api/engine/downloading/categories"),
         ("post", "/api/engine/downloading/stop-renaming"),
-        ("post", "/api/engine/clients/1/use"),
     ],
 )
 def test_the_routes_refuse_a_stranger_and_are_absent_with_the_engine_off(
@@ -398,13 +405,6 @@ def test_an_indexer_whose_key_cannot_be_opened_is_told(api, working, conn):
     conn.execute("UPDATE engine_indexers SET api_key = 'damaged'")
     conn.commit()
     assert _read(api)["indexers"][0]["state"] == "indexer_key_unreadable"
-
-
-def test_held_downloads_say_their_kind(api, working, conn):
-    _grab(conn, working["client"], held="no room")
-    assert _read(api)["held"] == [
-        {"kind": "tv", "title": "Harbour Lights", "episodes": ["S01E03"], "reason": "no room"}
-    ]
 
 
 def test_an_engine_that_did_not_start_is_told(app_factory, authed_client, conn, working, net):
@@ -712,21 +712,6 @@ def test_a_resume_nzbget_turns_away_is_said(api, working, net, fake_http, fake_r
     assert (refused.status_code, refused.json()["error"]) == (409, "nzbget_login")
 
 
-@pytest.mark.parametrize(
-    ("path", "body"),
-    [("resume", None), ("check", {"what": "nzbget"})],
-)
-def test_a_press_nzbget_answers_has_activity_ask_it_anew(
-    path, body, api, working, net, monkeypatch
-):
-    pressed = []
-    monkeypatch.setattr(activity.SAMPLER, "ask_again", pressed.append)
-
-    assert api.post(f"/api/engine/downloading/{path}", json=body).status_code == 200
-
-    assert pressed == ["nzbget"]
-
-
 def test_a_resume_that_hangs_holds_no_page(api, working, net, fake_http, monkeypatch):
     monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.05)
 
@@ -883,59 +868,6 @@ def test_a_check_names_the_folder_whose_disk_did_not_answer(api, working, folder
     assert _libraries(body)["movie"]["state"] == "folder_slow"
 
 
-# --- putting a notice away ---
-
-
-def test_a_notice_put_away_comes_back_only_when_it_says_something_else(api, working, monkeypatch):
-    said = ["Rows are not moved over: one."]
-    monkeypatch.setattr(health_check, "not_moved_over", lambda conn: said[0])
-    assert _codes(_read(api)) == ["not_moved_over"]
-    put = api.post("/api/engine/downloading/put-away", json={"code": "not_moved_over"})
-    assert _codes(put.json()) == []
-    assert _codes(_read(api)) == []
-    said[0] = "Rows are not moved over: two."
-    assert _codes(_read(api)) == ["not_moved_over"]
-
-
-# --- switching NZBGet ---
-
-
-def _enabled(conn):
-    rows = conn.execute("SELECT id FROM engine_download_clients WHERE enabled ORDER BY id")
-    return [row[0] for row in rows]
-
-
-def test_using_the_other_nzbget_switches_the_one_in_use_off(api, working, conn, secret_key):
-    other = _client(conn, secret_key, name="Old", url="http://old.example:6789", enabled=False)
-    assert _read(api)["second"] == {"id": other, "url": "http://old.example:6789"}
-    body = api.post(f"/api/engine/clients/{other}/use").json()
-    assert _enabled(conn) == [other]
-    assert body["nzbget"]["id"] == other
-
-
-def test_nzbget_is_not_switched_while_downloads_are_under_way(api, working, conn, secret_key):
-    other = _client(conn, secret_key, name="Old", enabled=False)
-    _grab(conn, working["client"])
-    refused = api.post(f"/api/engine/clients/{other}/use")
-    assert (refused.status_code, refused.json()["error"], refused.json()["count"]) == (
-        409,
-        "under_way",
-        1,
-    )
-    assert _enabled(conn) == [working["client"]]
-
-
-def test_switching_nzbget_needs_a_recent_password_check_and_a_client_that_is_there(
-    api, app_factory, authed_client, conn, secret_key, working
-):
-    other = _client(conn, secret_key, name="Old", enabled=False)
-    app = app_factory(settings_router, conn=conn)
-    unproven = authed_client(app, conn, username="second")
-    assert unproven.post(f"/api/engine/clients/{other}/use").status_code == 403
-    assert api.post("/api/engine/clients/999/use").status_code == 404
-    assert _enabled(conn) == [working["client"]]
-
-
 def test_the_read_says_when_a_download_last_went_through_the_whole_way(
     api, working, conn, secret_key
 ):
@@ -1039,11 +971,6 @@ def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
 ):
     presence.note_seen(conn, lambda _: True)
     shows = str(folders / "tv")
-    _grab(conn, working["client"], held=f"the root folder {shows} is not mounted")
-    root = conn.execute("SELECT id FROM engine_root_folders WHERE path = ?", (shows,)).fetchone()
-    conn.execute("UPDATE engine_series SET root_folder_id = ?", (root["id"],))
-    conn.commit()
-
     body = _read(api)
 
     # Once, though the folder is both missing from the disks and the library's own trouble.
@@ -1052,6 +979,157 @@ def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
         "library_away",
         {"folder": "TV", "page": "settings/files/library-tv", "unwritable": False},
     )
-    assert [h["reason"] for h in body["held"]] == [
-        "The TV folder is empty. Say whether its disk is connected."
+
+
+# --- saved only once it works ---
+
+
+def _add_indexer(api, host="two.example", **body):
+    body = {"name": "Two", "base_url": f"https://{host}", "api_key": KEY} | body
+    return api.post("/api/engine/indexers", json=body)
+
+
+def _saved(conn, secret_key):
+    return config_store.list_indexers(conn, secret_key, with_secret=True)
+
+
+def test_a_wrong_key_saves_nothing_and_a_retry_leaves_one_indexer(api, conn, secret_key, net):
+    net.refusing.add("two.example")
+
+    refused = _add_indexer(api)
+
+    assert refused.status_code == 422
+    assert refused.json()["field"] == "key"
+    assert "refuses your key, so nothing was saved" in refused.json()["message"]
+    assert KEY not in refused.text
+    assert _saved(conn, secret_key) == []
+
+    net.refusing.clear()
+    first = _add_indexer(api)
+    again = _add_indexer(api, name="Two 2", base_url="https://Two.example/")
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert [row["name"] for row in _saved(conn, secret_key)] == ["Two"]
+
+
+def test_an_indexer_that_cannot_be_reached_is_not_saved(api, conn, secret_key, net):
+    net.gone.add("two.example")
+
+    refused = _add_indexer(api)
+
+    assert refused.json()["field"] == "address"
+    assert "isn’t answering right now" in refused.json()["message"]
+    assert _saved(conn, secret_key) == []
+
+
+def test_an_indexer_over_its_limit_for_now_is_saved(api, conn, secret_key, net):
+    net.limited.add("two.example")
+
+    assert _add_indexer(api).status_code == 201
+    assert len(_saved(conn, secret_key)) == 1
+
+
+@pytest.mark.parametrize("trouble", ["gone", "refusing"])
+def test_a_change_that_fails_its_check_keeps_every_old_value(api, conn, secret_key, net, trouble):
+    indexer_id = _indexer(conn, secret_key, "two.example", daily_query_limit=100)
+    getattr(net, trouble).add("two.example")
+
+    refused = api.put(
+        f"/api/engine/indexers/{indexer_id}",
+        json={"api_key": "another-key", "daily_query_limit": 5},
+    )
+
+    assert refused.status_code == 422
+    assert "so nothing was changed" in refused.json()["message"]
+    (row,) = _saved(conn, secret_key)
+    assert (row["api_key"], row["daily_query_limit"]) == (KEY, 100)
+
+
+def test_what_needs_no_check_is_saved_while_the_indexer_is_away(api, conn, secret_key, net):
+    indexer_id = _indexer(conn, secret_key, "two.example")
+    net.gone.add("two.example")
+    body = {"enabled": False, "api_key": KEY, "base_url": "https://two.example"}
+
+    assert api.put(f"/api/engine/indexers/{indexer_id}", json=body).status_code == 200
+    assert not _saved(conn, secret_key)[0]["enabled"]
+    assert net.asked == []
+
+
+def test_nzbget_is_saved_once_its_login_is_taken_and_only_once(api, conn, secret_key, net):
+    body = {"name": "NZBGet", "url": "http://nzbget.example:6789", "password": PASSWORD}
+    net.turned_away = True
+
+    refused = api.post("/api/engine/clients", json=body)
+
+    assert refused.json()["field"] == "password"
+    assert PASSWORD not in refused.text
+    assert config_store.list_clients(conn, secret_key) == []
+
+    net.turned_away = False
+    assert api.post("/api/engine/clients", json=body).status_code == 201
+    assert api.post("/api/engine/clients", json=body).status_code == 200
+    assert len(config_store.list_clients(conn, secret_key)) == 1
+
+
+# --- an indexer's name ---
+
+
+def _kept(conn, secret_key, indexer_id):
+    """All that is held about an indexer besides its name."""
+    row = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
+    del row["name"]
+    held = [
+        tuple(r)
+        for table in ("engine_indexer_status", "engine_grabs", "engine_blocklist")
+        for r in conn.execute(f"SELECT * FROM {table} WHERE indexer_id = ?", (indexer_id,))
     ]
+    mails = conn.execute(
+        "SELECT key, value FROM engine_meta WHERE key LIKE 'indexer%' ORDER BY key"
+    ).fetchall()
+    return row, held, [tuple(r) for r in mails]
+
+
+def test_a_renamed_indexer_keeps_all_that_is_held_about_it_and_is_not_asked(
+    api, conn, secret_key, working, net
+):
+    indexer_id = working["indexer"]
+    config_store.update_indexer(
+        conn, secret_key, indexer_id, daily_query_limit=100, daily_grab_limit=10, priority=10
+    )
+    config_store.set_indexer_expiry(conn, indexer_id, date(2030, 1, 1), date(2026, 1, 1))
+    config_store.put_indexer_status(
+        conn, indexer_id, query_count=7, grab_count=2, count_day=date(2026, 1, 1)
+    )
+    _grab(conn, working["client"])
+    with conn:
+        conn.execute("UPDATE engine_grabs SET indexer_id = ?", (indexer_id,))
+        conn.execute(
+            "INSERT INTO engine_blocklist (kind, title_id, release_title, indexer_id, created_at)"
+            " VALUES ('tv', 1, 'Harbour.Lights.S01E03-GRP', ?, ?)",
+            (indexer_id, NOW),
+        )
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, '30')",
+            (f"indexer_expiry_sent:{indexer_id}:2030-01-01:admin@example.com",),
+        )
+    before = _kept(conn, secret_key, indexer_id)
+
+    renamed = api.put(f"/api/engine/indexers/{indexer_id}", json={"name": "  My <b>one</b>  "})
+
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["indexer"]["name"] == "My <b>one</b>"
+    assert _kept(conn, secret_key, indexer_id) == before
+    assert net.asked == []
+
+
+def test_two_indexers_are_never_given_one_name(api, conn, secret_key, net):
+    one = _indexer(conn, secret_key, "one.example")
+    two = _indexer(conn, secret_key, "two.example")
+
+    renamed = api.put(f"/api/engine/indexers/{two}", json={"name": "ONE.example"})
+    added = _add_indexer(api, "three.example", name="one.example")
+
+    for refused in (renamed, added):
+        assert (refused.status_code, refused.json()["field"]) == (422, "name")
+        assert "already called" in refused.json()["message"]
+    assert [row["name"] for row in _saved(conn, secret_key)] == ["one.example", "two.example"]
+    assert api.put(f"/api/engine/indexers/{one}", json={"name": "One.example"}).status_code == 200

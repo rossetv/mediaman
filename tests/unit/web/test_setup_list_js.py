@@ -24,10 +24,8 @@ def test_each_state_the_server_answers_names_what_is_still_missing_and_the_part_
     assert seen["nothing_connected"]["missing"] == ["plex", "tmdb", "nzbget", "indexer"]
     assert seen["nothing_connected"]["next"] == "plex"
     assert seen["tmdb_connected"]["next"] == "library"
-    assert seen["library_partly"]["next"] == "nzbget"
     assert seen["downloads_off"]["missing"] == []
-    assert seen["library_partly"]["library"] == ["", "412 titles came over"]
-    assert seen["library_one_app"]["library"] == ["ok", "Brought over from Radarr"]
+    assert seen["library_one_app"]["library"] == ["ok", "In mediaman"]
 
 
 def test_a_problem_unconnects_the_part_it_is_about_and_one_that_passes_does_not():
@@ -58,8 +56,8 @@ def test_a_job_under_way_shows_on_the_library_row_and_a_scan_does_not():
 
 def test_a_move_the_person_stopped_reads_as_what_is_saved_and_only_a_failed_one_as_a_fault():
     assert _out("state")["ended"] == [
-        ["", "412 titles came over", "nzbget"],
-        ["", "412 titles came over", "nzbget"],
+        ["", "Bring your library over", "library"],
+        ["", "Bring your library over", "library"],
         ["bad", "It stopped. Open it to carry on", "library"],
     ]
 
@@ -68,8 +66,8 @@ def test_an_indexer_that_refuses_its_key_is_said_to_on_its_row():
     assert _out("state")["refusedKey"] == "Example Indexer refuses your key"
 
 
-def test_the_plex_row_shows_no_address_while_its_libraries_are_still_to_be_named():
-    assert _out("state")["plexUnasked"].strip() == ""
+def test_plex_and_tmdb_have_no_tick_until_they_have_answered():
+    assert _out("state")["unasked"] == [["now", "Checking Plex"], ["now", "Checking TMDB"]]
 
 
 def test_what_a_move_came_to_is_told_and_a_part_that_only_connected_is_not():
@@ -87,7 +85,6 @@ def test_the_plex_row_takes_the_server_s_name_and_says_which_library_has_no_fold
 def test_finishing_names_only_what_would_be_lost():
     losses = _out("state")["losses"]
     assert losses["nothing"] == 3
-    assert not [line for line in losses["saved"] if "Sonarr" in line]
     assert losses["moved"] == []
 
 
@@ -165,7 +162,6 @@ def test_a_reading_that_found_no_files_says_so_on_its_row_and_over_the_page():
 def test_the_move_is_named_as_lost_only_while_there_is_one_to_lose():
     assert _out("state")["moveLost"] == {
         "unanswered": 1,
-        "stoppedHalfway": 1,
         "readFromPlex": 0,
         "readStillOwed": 0,
         "nothingBroughtIn": 0,

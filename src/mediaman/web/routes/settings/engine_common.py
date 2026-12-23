@@ -77,6 +77,18 @@ Name = Annotated[str, Field(min_length=1, max_length=100), AfterValidator(_clean
 Secret = Annotated[str, Field(max_length=1024), AfterValidator(_clean_secret)]
 
 
+def place(url: str) -> tuple[str, str, str]:
+    """What makes two addresses the same one."""
+    parts = urlsplit(url)
+    return parts.scheme, parts.netloc.lower(), parts.path.rstrip("/")
+
+
+def not_working(field: str, said: str, new: bool) -> JSONResponse:
+    """The 422 answer for what was typed at *field* and did not work when it was tried."""
+    message = f"{said}, so nothing was {'saved' if new else 'changed'}."
+    return respond_err("not_working", status=422, field=field, message=message)
+
+
 def throttled(limiter: RateLimiter, admin: str, what: str) -> JSONResponse | None:
     """The 429 answer once *admin* is over *limiter*, else None; a try is counted."""
     return None if limiter.check(admin) else too_many(limiter, admin, what)

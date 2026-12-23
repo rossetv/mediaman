@@ -185,6 +185,16 @@ async function silentIndexer() {
   return t.doc.activeElement.getAttribute('name');
 }
 
+async function refusedPath() {
+  const t = await open('indexer', downloading([]), {}, {
+    indexer: () => Promise.resolve({ data: downloading([]), id: null, field: 'path', text: 'Nothing at that path.', needsPath: true, checked: false }),
+  });
+  t.field('address').value = 'https://indexer.example/newznab?apikey=abc123';
+  t.fire(t.doc, t.field('address'), 'input', { inputType: 'insertFromPaste' });
+  await t.submit();
+  return { values: ['address', 'key', 'path'].map((n) => t.field(n) && t.field(n).value), under: t.field('path') && t.help('path') };
+}
+
 async function restarting() {
   const pending = () => new Promise(() => {});
   const press = async (answer) => {
@@ -325,7 +335,7 @@ async function checking() {
 
 (async () => {
   const out = {};
-  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, silentIndexer, restarting, removal, typedAndLeft, typedFolder, noFolders, newsFaults, checking]) {
+  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, silentIndexer, refusedPath, restarting, removal, typedAndLeft, typedFolder, noFolders, newsFaults, checking]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

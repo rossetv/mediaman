@@ -47,10 +47,10 @@ def test_with_downloads_off_what_is_looked_for_is_on_hold_as_in_finds_list() -> 
     assert _run("words", "ttl_soon_asked", "", "off")["button"].startswith("Coming ")
 
 
-def test_an_admin_at_the_tv_is_told_what_holds_a_title_up() -> None:
+def test_the_tv_tells_an_admin_and_a_viewer_alike_what_is_being_got() -> None:
     admins, viewers = _run("words", "ttl_stuck", "admin"), _run("words", "ttl_stuck")
-    assert (admins["button"], viewers["button"]) == ("Needs you", "Delayed")
-    assert admins["line"] == admins["webLine"] != viewers["line"]
+    assert admins == viewers
+    assert admins["button"] == "Getting it"
 
 
 def test_a_lost_film_is_told_of_at_the_tv_and_got_again_only_on_the_web() -> None:
@@ -59,12 +59,10 @@ def test_a_lost_film_is_told_of_at_the_tv_and_got_again_only_on_the_web() -> Non
     assert out["line"] == "Its file is lost."
 
 
-@pytest.mark.parametrize("stuck", ["doubt", "other"])
-def test_ok_on_a_question_says_where_the_tv_has_it_answered(stuck: str) -> None:
-    out = _run("needs", "ttl_stuck", stuck)
-
-    assert (out["button"], out["errors"]) == ("Needs you", [])
-    assert out["toast"].endswith("Answer it in Downloads on your phone.") is (stuck == "doubt")
+def test_ok_on_what_is_being_got_asks_nothing_of_anybody() -> None:
+    out = _run("needs", "ttl_stuck", "other")
+    assert (out["button"], out["errors"]) == ("Getting it", [])
+    assert out["toast"].startswith("Quarry")
 
 
 @pytest.mark.parametrize(
@@ -181,7 +179,7 @@ def test_the_content_under_the_tiles_follows_the_focus() -> None:
         "Season 2": "8 episodes",
         "Season 3": "6 of 10 here",
         "Season 4": "34% · 12 min left",
-        "Season 6": "Up next",
+        "Season 6": "Getting it",
         "Season 7": "Waiting for space",
     }
 
@@ -280,7 +278,7 @@ def test_a_film_watched_to_its_end_elsewhere_keeps_no_place() -> None:
 
 def test_a_deleted_season_says_so_to_an_admin_and_offers_to_bring_it_back() -> None:
     said = _run("removed")
-    assert "Deleted by an admin." in said
+    assert "Deleted." in said
     assert "Press OK to get it back." in said
 
 

@@ -80,7 +80,7 @@ def test_a_copy_that_waits_for_room_is_not_said_to_be_downloading() -> None:
     assert "Waiting for space" in out["first"][1][1] and "Downloading" in out["then"][1][1]
     assert out["waited"] == out["after"], "nobody waits for it by the second"
     poor = out["poor"]
-    assert "waits for space" in poor["short"] and "space" in poor["steps"][1]
+    assert poor["line"] == poor["short"] == "Another copy waits for space"
 
 
 def test_a_swap_given_up_on_says_why_and_offers_to_try_again() -> None:

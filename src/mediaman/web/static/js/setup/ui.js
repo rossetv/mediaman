@@ -79,12 +79,11 @@
     return '<svg class="ico' + (cls ? ' ' + cls : '') + '" aria-hidden="true" focusable="false"><use href="#' + id + '"></use></svg>';
   }
 
-  var LOGOS = { plex: 'logo-plex', tmdb: 'logo-tmdb', nzbget: 'logo-nzbget', sonarr: 'logo-sonarr', radarr: 'logo-radarr', email: 'logo-email' };
+  var LOGOS = { plex: 'logo-plex', tmdb: 'logo-tmdb', nzbget: 'logo-nzbget', email: 'logo-email' };
   var GLYPHS = { indexer: 'i-magnifying-glass', library: 'i-film', address: 'i-globe', delete: 'i-hard-drive', off: 'i-circle-exclamation', title: 'i-film' };
 
-  /* A service's square of colour. The library's is Radarr's and Sonarr's, one over the other. */
+  /* A service's square of colour. */
   function tile(name) {
-    if (name === 'pair') return '<span class="fs-pair">' + tile('radarr') + tile('sonarr') + '</span>';
     var inner = LOGOS[name]
       ? '<svg class="fs-logo" aria-hidden="true" focusable="false"><use href="#' + LOGOS[name] + '"></use></svg>'
       : icon(GLYPHS[name] || 'i-plug');

@@ -16,8 +16,7 @@ from mediaman.domain.ai.models import ANTHROPIC, OPENAI
 from mediaman.domain.ai.usage import Usage, log_usage
 from mediaman.platform.db import set_connection
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
-from mediaman.web.routes.settings import router
-from mediaman.web.routes.settings.testers import TEST_CACHE
+from mediaman.web.routes.settings import router, testers
 from tests.helpers.factories import insert_settings
 
 KEY = "sk-ant-fake-key-1234"
@@ -27,10 +26,7 @@ KEY = "sk-ant-fake-key-1234"
 def _clean(monkeypatch):
     SETTINGS_WRITE_LIMITER.reset()
     SETTINGS_TEST_LIMITER.reset()
-    TEST_CACHE.clear()
     monkeypatch.setattr(claude, "_refused_key", None)
-    yield
-    TEST_CACHE.clear()
 
 
 @pytest.fixture
@@ -171,10 +167,11 @@ def test_no_anthropic_key_fails_the_test_without_asking_anthropic(client, anthro
 
 
 def test_a_refused_anthropic_key_is_not_hidden_by_a_pass_kept_from_before(
-    client, conn, anthropic_answers, monkeypatch
+    client, conn, secret_key, anthropic_answers, monkeypatch
 ):
     insert_settings(conn, anthropic_api_key=KEY)
-    TEST_CACHE["anthropic"] = (monotonic() + 100, {"ok": True}, 200)
+    mark = testers.settings_mark(conn, "anthropic", secret_key)
+    testers.keep_answer(conn, "anthropic", {"ok": True}, mark=mark)
     monkeypatch.setattr(claude, "_refused_key", claude._digest(KEY))
     monkeypatch.setattr(claude, "_refused_at", monotonic())
     client.post("/api/settings/test/anthropic?auto=1")

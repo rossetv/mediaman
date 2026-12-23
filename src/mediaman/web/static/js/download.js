@@ -35,13 +35,12 @@
   var _pollStopped = false;
   var _pollsSent = 0;
   var _pollDrawn = 0;
-  var _pollFailures = 0;
+  var _polling = false;
+  var _lastData = null;
   var _lastAt = 0;
   var _lineKey = '';
   var _episodesKey = '';
 
-  /* Failed polls in a row before the page says it cannot reach mediaman. */
-  var RECONNECT_AFTER = 3;
   /* Set once a 401 has reloaded the page, so a second one shows the notice instead of looping. */
   var RELOADED_KEY = 'mm-download-reloaded';
   var CLOSE = 'You can close this page. It carries on by itself.';
@@ -151,7 +150,7 @@
       episode: data.episode, ready: data.ready, of: data.of, episodes: data.episodes || [],
       // Of several downloads the time is until all are in: when the next one lands is not told.
       coming: data.coming, left: data.minutes_left, minutes: data.coming === undefined ? data.minutes_left : null,
-      day: data.day, arriving: data.arriving, setup: data.setup, stuck: data.stuck, told: data.told, asks: data.asks, can: [],
+      day: data.day, arriving: data.arriving, setup: data.setup, stuck: data.stuck, told: data.told, sought: data.sought, next_look: data.next_look, asks: data.asks, can: [],
       looking: (data.state === 'searching' || data.state === 'stuck') && data.looking !== false
     };
   }
@@ -293,22 +292,24 @@
 
   function pollStatus() {
     /* Without a poll token the request can only be refused. */
-    if (!_service || !_tmdbId || !_pollToken) return;
+    if (!_service || !_tmdbId || !_pollToken || _polling) return;
+    _polling = true;
     /* Use the short-lived poll_token, not the long-lived download token. */
     var url = '/api/download/status?service=' + _service + '&tmdb_id=' + _tmdbId
       + '&poll_token=' + encodeURIComponent(_pollToken);
     var poll = ++_pollsSent;
     /* One that a newer answer has overtaken, or that comes once the title is ready. */
     function late() { return poll < _pollDrawn || _downloadState === 'ready'; }
-    window.MM.api.get(url)
+    window.MM.api.get(url, { hold: true })
       .then(function (data) {
+        _polling = false;
         if (late()) return;
         try { sessionStorage.removeItem(RELOADED_KEY); } catch (e) { /* storage blocked */ }
         /* The server hands out a replacement before the current poll token expires. */
         if (data.poll_token) _pollToken = data.poll_token;
         /* The service did not answer: what is drawn is the last it said. */
         if (!data.state || data.state === 'unknown') return;
-        _pollFailures = 0;
+        _lastData = data;
         _lastAt = Date.now();
         _pollDrawn = poll;
         if (data.state === 'stopped') {
@@ -324,6 +325,7 @@
         }
       })
       .catch(function (err) {
+        _polling = false;
         if (late()) return;
         if (err instanceof window.MM.api.APIError && err.status === 401) {
           /* The poll token ran out while the tab sat hidden: a reload brings a fresh one. */
@@ -331,13 +333,17 @@
           _pollStopped = true;
           _stopPolling();
           showReloadNotice();
-        } else if (++_pollFailures === RECONNECT_AFTER) {
-          /* Other failures are transient and the next tick retries; say so when they persist. */
-          var out = D.outage('unreached', false, _lastAt);
-          sentence('', out.title + '. ' + out.line);
-        }
+        } // any other passes, and the next tick asks again
       });
   }
+
+  window.MM.reach.watch(function () {
+    if (_pollInterval === null) return;
+    if (window.MM.reach.lost()) {
+      var away = window.MM.reach.words(_lastAt);
+      sentence('', away.title + '. ' + away.line);
+    } else if (_lastData) draw(_lastData);
+  });
 
   /* True when the page is reloading; false when it already did once for this. */
   function reloadOnce() {
@@ -415,7 +421,9 @@
       fail(false, '', status === 410 ? 'This link does not work any more.' : 'Ask whoever sent you this link.');
       return;
     }
-    fail(true, '', status ? 'Try again in a moment.' : window.MM.api.messageOf(err, 'Try again in a moment.'));
+    /* No answer: whether it was started is not known. */
+    if (status) fail(true, '', 'Try again in a moment.');
+    else fail(true, window.MM.api.messageOf(err, 'Try again in a moment.'));
   }
 
   act.addEventListener('click', function (e) {

@@ -285,8 +285,8 @@ def test_the_monospace_settings_field_is_16px_where_touch_would_zoom() -> None:
     assert rule.search(css, base.end())
 
 
-def test_the_history_search_field_is_16px_at_every_width() -> None:
-    css = _strip("_history.css")
+def test_the_search_field_is_16px_at_every_width() -> None:
+    css = _strip("_search_field.css")
     base = re.search(r"\n\.hx-search input \{([^{}]*)\}", css)
     assert base and re.search(f"font-size: {SIZE_16};", base.group(1))
     # no rule, at any width or pointer, makes it smaller

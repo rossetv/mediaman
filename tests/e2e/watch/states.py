@@ -601,6 +601,8 @@ def import_arr(app: str, data_dir: str, path: str) -> Any:
     disk and a film still to find."""
     root = f"{data_dir}/{IMPORT_ROOTS[app]}"
     added = "2024-03-01T10:00:00Z"
+    if path == "system/status":
+        return {"appName": app.capitalize()}
     if path == "qualityprofile":
         names = ("WEBDL-1080p", "Bluray-1080p")
         return [_profile("Full HD", *names)]
@@ -2029,7 +2031,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         states_setup.STATES[name](conn, secret_key)
     if name in ("ai_anthropic", *TASTE):
         _ai_anthropic(conn, secret_key)
-    # What the evictor's pass keeps of the disks, for Activity to read.
+    # What the evictor's pass keeps of the disks.
     remember_disks(conn, library_disks(conn))
     conn.commit()
 

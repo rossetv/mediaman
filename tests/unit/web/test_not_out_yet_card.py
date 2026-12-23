@@ -1,0 +1,63 @@
+"""The card of a title that is not out yet says when it is, in the words of its own page."""
+
+# ruff: noqa: F811 - the fixtures shared from test_states_agree are taken as arguments
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+from mediaman.domain.downloads import card_words
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.library import catalog
+from mediaman.shared.time import now_utc
+from mediaman.web.routes.watch import title_now
+from tests.helpers.node_batch import run_node
+from tests.unit.web.test_states_agree import (  # noqa: F401 - fixtures
+    _fresh_memo,
+    amy,
+    app,
+    bob,
+    clock,
+    device_app,
+    fake,
+    home,
+    lookups,
+    pages,
+    person,
+    plex,
+    tmdb,
+    tv,
+)
+
+FILM, SHOW = TitleKey("movie", 511), TitleKey("tv", 611)
+PAGE = Path(__file__).parent / "js" / "title_words_harness.js"
+
+
+@pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
+def test_the_card_of_a_title_not_out_yet_says_when_as_its_page_does(
+    conn, fake, tmdb, pages, monkeypatch, key
+):
+    # Until setup is finished every page says that nothing is looked for yet.
+    for module in (card_words, title_now):
+        monkeypatch.setattr(module, "setup_note", lambda *_a, **_k: None)
+    day = now_utc().date() + timedelta(days=40)
+    if key.kind == "movie":
+        fake.know_movie(key.tmdb_id, "Far Lantern", year=now_utc().year + 1, release_date=day)
+    else:
+        fake.know_show(key.tmdb_id, "Far Lantern", tvdb_id=9711, seasons={1: [day]})
+    tmdb.detail[key.tmdb_id] = {"id": key.tmdb_id, "title": "Far Lantern", "name": "Far Lantern"}
+    fake.add_title(key)
+    conn.commit()
+    ref = f"tmdb-{key.kind}-{key.tmdb_id}"
+    d = pages("amy").get(f"/api/watch/title/{ref}").json()
+    ran = run_node(PAGE, json.dumps([["stand", d, d["now"], False]]))
+    assert ran.returncode == 0, ran.stderr
+
+    says = catalog.download_view().says(key.kind, key.tmdb_id)
+
+    assert says is not None and says["text"] == json.loads(ran.stdout)[0]["text"]
+    assert says["text"].startswith(f"Out {day.day}\xa0")

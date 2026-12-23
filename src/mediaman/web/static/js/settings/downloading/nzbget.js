@@ -1,6 +1,6 @@
 /**
- * settings/downloading/nzbget.js — NZBGet's view: connecting it, or its connection and settings, a
- * second saved one, and removing it.
+ * settings/downloading/nzbget.js — NZBGet's view: connecting it, or its connection and settings, and
+ * removing it.
  *
  * Load after indexer.js, whose D.sub draws its answer, fields and presses.
  */
@@ -182,89 +182,18 @@
     v.base = read(v);
   }
 
-  /* ── A second one ── */
-
-  function second(v) {
-    var box = v.body.querySelector('[data-second]');
-    var other = D.data.second;
-    var key = other ? other.id + ' ' + other.url : '';
-    if (v.dropping || box.dlgKey === key) return;
-    box.dlgKey = key;
-    box.innerHTML = other ? '<div class="setg-card dlgf-spare"><div class="setg-row"><div><div class="setg-row-lbl">A second NZBGet was brought over</div>' +
-      '<div class="setg-row-sub">' + esc(W.host(other.url)) + '. mediaman uses only one, and it’s not this one.</div></div>' +
-      '<div class="dlgf-two"><button type="button" class="btn-test" data-act="spare-use">Use it instead</button>' +
-      '<button type="button" class="btn-test" data-act="spare-drop">Remove</button></div>' +
-      '<p class="fld-sub is-err setg-refused" role="alert" data-why hidden></p></div></div>' : '';
-  }
-
-  function underWay(n) {
-    return D.plural(n, 'download') + (n === 1 ? ' is' : ' are') + ' under way in the NZBGet in use. Switch when ' +
-      (n === 1 ? 'it is' : 'they are') + ' done.';
-  }
-
-  function swap(v, button) {
-    var client = D.data.nzbget;
-    var other = D.data.second;
-    var line = v.body.querySelector('[data-second] [data-why]');
-    function no(text) {
-      line.textContent = text;
-      line.hidden = false;
-    }
-    line.hidden = true;
-    if (D.isDirty()) { no('Save or discard your changes first.'); return; }
-    if (client.under_way) { no(underWay(client.under_way)); return; }
-    v.busy = { act: 'spare-use' };
-    button.setAttribute('aria-disabled', 'true');
-    D.act(function () { return MM.api.post(CLIENTS + '/' + other.id + '/use', {}); }, {
-      title: 'Use the other NZBGet?', descText: 'Your password makes sure nobody else can redirect your downloads.'
-    }).then(function () {
-      v.busy = null;
-      S.check(v, { what: 'nzbget' });
-      v.body.querySelector('[data-own] .dlg-now__t').focus({ preventScroll: true });
-    }, function (err) {
-      v.busy = null;
-      button.setAttribute('aria-disabled', 'false');
-      if (err && err.error === 'reauth_cancelled') return;
-      no(err && err.error === 'under_way' ? underWay(err.data.count) : MM.api.messageOf(err, NO_ANSWER));
-    });
-  }
-
   /* A removal that was answered "no such thing" is done: someone else did it meanwhile. */
   function gone(err) {
     if (err && err.status === 404) return null;
     throw err;
   }
 
-  function drop(v) {
-    var other = D.data.second;
-    window.UIFeedback.confirm({
-      title: 'Remove the second NZBGet?',
-      body: 'mediaman doesn’t use it. Its address and password go for good.',
-      confirmLabel: 'Remove',
-      confirmVariant: 'danger'
-    }).then(function (yes) {
-      if (!yes) return;
-      v.dropping = true;
-      D.act(function () { return MM.api.delete(CLIENTS + '/' + other.id).catch(gone); }, { title: 'Remove it?', descText: WHY }).then(function () {
-        D.leave(v.body.querySelector('.dlgf-spare')).then(function () {
-          v.dropping = false;
-          second(v);
-          v.body.querySelector('h2').focus({ preventScroll: true });
-        });
-      }, function (err) {
-        v.dropping = false;
-        S.failed(err);
-      });
-    });
-  }
-
   function remove(v) {
     var client = D.data.nzbget;
-    var other = D.data.second;
     var n = client.under_way;
     window.UIFeedback.confirm({
       title: 'Remove NZBGet?',
-      body: (other ? 'The other one, ' + W.host(other.url) + ', stays saved. ' : 'Nothing can download until you connect one again. ') +
+      body: 'Nothing can download until you connect one again. ' +
         (n ? D.plural(n, 'download') + ' there ' + (n === 1 ? 'is' : 'are') + ' no longer followed. ' : '') +
         'Its password and folder names go for good.',
       confirmLabel: 'Remove',
@@ -341,7 +270,7 @@
     v.fresh = false;
     v.folders = '';
     v.body.innerHTML = '<div class="setg-block dlg dlgf">' + D.head(v, client ? '' : 'The program that does the downloading.') +
-      (client ? '<div class="dlg-now dlgf-own" data-own hidden></div><div data-second></div>' : '') +
+      (client ? '<div class="dlg-now dlgf-own" data-own hidden></div>' : '') +
       '<div data-cards></div><p class="sr-only" role="status" data-say></p></div>';
     if (!client) {
       D.drop();
@@ -355,7 +284,6 @@
       });
       return;
     }
-    second(v);
     cards(v);
     S.paint(v);
     folders(v);
@@ -367,9 +295,7 @@
       v.scheme = 'http';
       v.answer = function () { return answer(v); };
       v.press = function (verb, arg, button) {
-        if (verb === 'spare-use') swap(v, button);
-        else if (verb === 'spare-drop') drop(v);
-        else if (verb === 'remove') remove(v);
+        if (verb === 'remove') remove(v);
       };
       S.wire(v);
       build(v);
@@ -380,7 +306,6 @@
       if ((client ? client.id : null) !== v.id) { build(v); return; }
       if (!client) return;
       if (why === 'saved' || why === 'discard' || !D.isDirty() && v.shownOf !== shownOf(client)) cards(v);
-      second(v);
       S.paint(v);
     },
     gone: function (v) { v.left = true; }

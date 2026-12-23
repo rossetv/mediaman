@@ -253,5 +253,5 @@ def test_a_show_with_nothing_left_to_come_is_ready_though_what_arrived_is_of_a_s
     engine.set_wanted(SHOW, False, frozenset({1}))
     engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(2, 1)}), False)
 
-    assert _mail_says(conn, engine, _row(None)) == ""
+    assert _mail_says(conn, engine, _row(None)) == "1 of 2 episodes is ready"
     assert engine_status(conn, engine, SHOW, None)["state"] == "ready"

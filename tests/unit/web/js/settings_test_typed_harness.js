@@ -14,6 +14,7 @@ function field(id) { return ['input', { id }]; }
 // *answer* is how a typed test's request ends: 'ok', 'fail' or 'cancel' (the password dialog shut).
 async function load({ saved, shown, answer = 'ok' }) {
   const doc = makeDocument();
+  doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   const card = (service, name, ids) => doc.body.appendChild(build(doc,
     ['div', { id: 'intg-' + service, class: 'intg-card' },
       ['div', { class: 'intg-card-hd' }, ['h3', {}, name],
@@ -35,6 +36,7 @@ async function load({ saved, shown, answer = 'ok' }) {
   const asked = [];
   const ctx = {
     document: doc, console, Promise,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     setTimeout: (fn) => { fn(); return 0; }, clearTimeout: () => {},
     matchMedia: () => ({ matches: false }),
     UIFeedback: { toast: (m) => toasts.push(m), success() {}, error() {} },
