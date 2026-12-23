@@ -271,3 +271,14 @@ def test_a_show_written_with_its_country_in_full_is_taken(home):
     home.press(Unit("tv", _show(home, "AU")))
 
     assert home.client.sent == [_episode(".Australia")]
+
+
+def test_a_post_with_the_word_us_and_the_american_mark_is_taken(home):
+    release = "Between.Us.US.S01E01.1080p.WEB-DL.H264-GRP"
+    home.indexer(post(release))
+    show = home.show("Between Us")
+    _told(home, "series", show, {"name": "Between Us", "origin_country": ["US"]})
+
+    home.press(Unit("tv", show))
+
+    assert home.client.sent == [release]
