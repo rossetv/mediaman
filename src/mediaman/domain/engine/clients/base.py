@@ -95,6 +95,8 @@ class DownloadJob:
     nothing_downloaded: bool = False
     #: The client turned the job away as one it has or had already. History only.
     duplicate: bool = False
+    #: When the client was done with it, by the client's clock; 0 where it is not known. History only.
+    ended_at: int = 0
     #: How many of the job's articles were downloaded so far, and how many could not be.
     articles_got: int = 0
     articles_failed: int = 0
@@ -150,6 +152,10 @@ class DownloadClient(Protocol):
     def resume(self, job: DownloadJob) -> None:
         """Let a paused job download again. Raises DownloadClientError when the client cannot be
         reached or does not run the call, and for a job already in its history."""
+        ...
+
+    def started_at(self) -> int:
+        """When the client itself last started, by its own clock. Raises DownloadClientError."""
         ...
 
     def finish_again(self, job: DownloadJob) -> None:
