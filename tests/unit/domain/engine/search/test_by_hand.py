@@ -8,6 +8,7 @@ from datetime import UTC, timedelta
 
 import pytest
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
     HOME_RULES,
     AlreadyComing,
@@ -21,10 +22,12 @@ from mediaman.domain.engine.api import (
     SearchAgain,
     TitleKey,
 )
+from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.types import Refusal
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -390,3 +393,70 @@ def test_a_pack_that_brings_a_missing_episode_is_not_called_no_better(home):
     assert Reason.NOT_AN_UPGRADE not in reasons()
     assert Reason.NOT_AN_UPGRADE not in reasons(2)
     assert Reason.NOT_AN_UPGRADE in reasons(1)
+
+
+def _arrives(home, ref: str, release: str, disk, episodes=(1, 2, 3)) -> None:
+    """The season download *ref* is done, with a video for each of *episodes*, and is put in."""
+    (grab,) = home.conn.execute("SELECT id FROM engine_grabs WHERE tracking_id = ?", (ref,))
+    state.set_grab_state(home.conn, grab["id"], "completed", home.now.isoformat())
+    job = disk / "tv" / ".mediaman-incoming" / "mm-tv" / "job"
+    job.mkdir(parents=True)
+    for n in episodes:
+        (job / f"{release.replace('S01', f'S01E0{n}')}.mkv").write_bytes(b"new")
+    done = DownloadJob(
+        client_id="1", tracking_id=ref, name="job", status=JobStatus.COMPLETED, category="mm-tv",
+        total_bytes=0, remaining_bytes=0, in_history=True,
+    )  # fmt: skip
+    importer = Importer(
+        lambda: home.conn, clock=lambda: home.now.isoformat(), read=lambda _: 3000.0
+    )
+    importer.import_job(done, str(job))
+
+
+@pytest.mark.parametrize(
+    ("have", "pack", "replaced"),
+    [
+        ({1: "1080p.WEB-DL"}, "720p.WEB-DL", []),
+        ({1: "720p.HDTV"}, "1080p.WEB-DL", [1]),
+        ({1: "1080p.BluRay", 2: "720p.HDTV"}, "1080p.WEB-DL", [2]),
+        ({1: "720p.WEB-DL"}, "GERMAN.1080p.WEB-DL", []),
+        ({1: "1080p.WEB-DL", 2: "1080p.WEB-DL", 3: "1080p.WEB-DL"}, "720p.WEB-DL", [1, 2, 3]),
+    ],
+    ids=["worse", "better", "mixed", "another language", "all here"],
+)
+def test_a_season_pack_takes_the_missing_episodes_and_the_files_it_betters(
+    home, monkeypatch, tmp_path, have, pack, replaced
+):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    files = {n: f"Example.Show.S01E0{n}.{of}.H.264-GRP" for n, of in have.items()}
+    series = home.show(episodes=((1, 1), (1, 2), (1, 3)), have=files, original_language="en")
+    path = home.conn.execute("SELECT path FROM engine_series WHERE id = ?", (series,)).fetchone()
+    old = {n: tmp_path / "tv" / path[0] / "Season 1" / f"{name}.mkv" for n, name in files.items()}
+    for file in old.values():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"old")
+    release = f"Example.Show.S01.{pack}.H.264-GRP"
+    home.indexer(post(release, gb=3))
+    live = _live(home)
+    key = _key(home, "tv", series)
+    (listed,) = live.offers(key, 1).releases
+
+    choice = live.choose(key, listed.id, 1)
+    _arrives(home, choice.ref, release, tmp_path)
+
+    assert [n for n, file in old.items() if not file.exists()] == replaced
+    brought = home.conn.execute(
+        "SELECT e.episode_number FROM engine_episodes e"
+        " JOIN engine_episode_files f ON f.id = e.file_id WHERE f.imported_from_grab_id IS NOT NULL"
+    )
+    missing = {1, 2, 3} - set(have)
+    assert {row[0] for row in brought} == missing | set(replaced)
+
+
+def test_the_stand_in_leaves_the_files_there_while_the_season_lacks_an_episode():
+    fake: FakeEngine = show_engine()
+    key = TitleKey("tv", 700)
+    (pack,) = [r for r in fake.offers(key, 1).releases if r.season_pack]
+    fake.choose(key, pack.id, 1)
+    (coming,) = [q for q in fake.queue() if q.release_name]
+    assert [e.number for e in coming.episodes] == [1, 2, 3, 4, 5, 6]

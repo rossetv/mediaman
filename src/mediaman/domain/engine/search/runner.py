@@ -92,6 +92,7 @@ from mediaman.domain.engine.decide.rank import (
 from mediaman.domain.engine.decide.specs import (
     a_surer_may_come,
     awkward,
+    bettered,
     chosen,
     doubt_of,
     evaluate,
@@ -1269,10 +1270,14 @@ class SearchRunner:
             said = tuple(r for r in release.rejections if r.reason is not Reason.NO_SPACE)
             waits = False
             if not has_room(free, release.size_bytes):
+                held = release.episodes
+                if release.season_pack:
+                    with contextlib.suppress(SearchAgain):
+                        held = self.chosen_copy(key, release.id, season, episode).release.episodes
                 its = [
                     e.id
                     for e in ctx.episodes
-                    if e.id in slots and EpisodeRef(e.season, e.number) in release.episodes
+                    if e.id in slots and EpisodeRef(e.season, e.number) in held
                 ]
                 if release.size_bytes > most(its or slots or [ctx.unit.title_id]):
                     why = "no room can be made for it"
@@ -1321,6 +1326,11 @@ class SearchRunner:
                 if i in numbers and numbers[i].season in seasons and i not in ctx.standings
             }
             taken = (set(free) | missing) - coming
+            if episode is None and any(i not in ctx.standings for i in asked):
+                # While one is missing, a file goes only for a copy the home's rules call better.
+                taken &= {i for i in asked if i not in ctx.standings} | bettered(candidate, live)
+                if not taken:
+                    free = []  # all that is missing is on its way
             candidate = replace(
                 candidate,
                 episode_ids=tuple(i for i in candidate.episode_ids if i in (taken or asked)),

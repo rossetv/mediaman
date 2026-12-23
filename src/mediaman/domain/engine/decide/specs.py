@@ -635,6 +635,17 @@ def _upgrade(candidate: Candidate, ctx: TitleContext, *, every: bool) -> list[Re
     ]
 
 
+def bettered(candidate: Candidate, ctx: TitleContext) -> set[int]:
+    """The episodes of the release whose files nothing keeps it from taking the place of."""
+    if _language(candidate, ctx):
+        return set()  # a wrong language betters no file, though the title ranks none
+    return {
+        slot
+        for slot in candidate.episode_ids
+        if not _upgrade(replace(candidate, episode_ids=(slot,)), ctx, every=False)
+    }
+
+
 def _against_the_file(
     candidate: Candidate, ctx: TitleContext, slot: int, offered: Standing, only_alone: str
 ) -> Iterator[tuple[Reason, str]]:

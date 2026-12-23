@@ -672,6 +672,8 @@ class FakeEngine:
                 if e is not None and e.season == season and episode in (None, e.number)
             ]
             missing = [e for e in self._missing(key) if e is not None and e.season == season]
+            if episode is None and any(e not in tracked.files for e in its):
+                its = []  # no copy of the stand-in's betters a file that is there
             taken = tuple(e for e in offered.episodes if e in its or e in missing)
             offered = replace(offered, episodes=taken)
         slots = self._slots_of(offered)

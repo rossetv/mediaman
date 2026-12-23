@@ -115,3 +115,16 @@ def test_a_choice_that_could_not_be_fetched_gets_a_day_from_then_and_costs_no_mo
     chosen.look()
     assert waiting() == []
     assert any("could not be fetched" in line["detail"] for line in _history(world))
+
+
+def test_a_file_a_season_pack_leaves_is_no_room_for_it(world, search):  # noqa: F811
+    with _Hunt(world, ["", ""], _Episodes({"S01": 10}), _Sent(world)) as hunt:
+        conn = world.conn
+        first, _second = [e["id"] for e in store.list_episodes(conn, hunt.unit.title_id)]
+        store.record_episode_file(
+            conn, (first,), "1.mkv", ISO, size_bytes=8 * UNIT, quality_name="WEBDL-1080p",
+            quality_known=1,
+        )  # fmt: skip
+        world.set_free(1)
+        (listed,) = _live(world, hunt).offers(TitleKey("tv", 900), 1).releases
+        assert (listed.can_choose, listed.waits_for_room) == (False, False)
