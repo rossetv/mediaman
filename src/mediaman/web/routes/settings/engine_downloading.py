@@ -127,7 +127,7 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many checks.")
     if refused is not None:
         return refused
-    from mediaman.domain.engine import health_check
+    from mediaman.domain.engine import health_check, news_server
     from mediaman.domain.engine.clients.checks import Level
 
     conn = get_db()
@@ -164,6 +164,7 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     if asked is not None and client is not None:
         checked.insert(0, "nzbget")
         if asked.answer == "ok":
+            news_server.look_again(conn, now=now_iso())
             key = f"client_seen:{client['id']}"
             # Slow is only known by trying a rename, so it is kept from the last check, and
             # from the one before where this one did not get as far.

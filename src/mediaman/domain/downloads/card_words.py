@@ -33,12 +33,15 @@ _WORDS: Final[Mapping[str, tuple[str, str]]] = {
 
 def _search_words(item: titles.Item) -> str:
     told = item.get("told", "")
-    fresh = item["state"] == "searching" and not told and item["group"] == "way"
-    if item.get("looking") or told == "another" or fresh:
+    if item.get("looking") or told == "another":
         return "Looking for a copy"
     if told == "news_server":
         return "On hold"
-    return "Couldn’t find it" if item["state"] == "given_up" else "Not found yet"
+    if told == "turn":
+        return "Not looked for yet"
+    if item["state"] == "given_up":
+        return "Couldn’t find it"
+    return "Last copy failed" if told == "failed" else "Not found yet"
 
 
 def _said(row: titles.Row, outage: str, setup: str) -> Says | None:

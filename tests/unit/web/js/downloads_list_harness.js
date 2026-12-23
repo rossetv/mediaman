@@ -553,10 +553,12 @@ const scenarios = {
     const p = page();
     await p.open();
     const notes = () => p.qa('.dlp-outage').map((n) => n.textContent);
+    const red = () => p.qa('.dlp-outage').map((n) => n.classList.contains('is-bad'));
     const rows = p.qa('.dlp-row').length;
     p.server.answer = { ...answers.admin, stops: ['indexers_off', 'folder_missing'] };
     await p.advance(5000);
     const said = notes();
+    const marked = red();
     const held = p.told('movie-512').when;
     const kept = p.qa('.dlp-row').length === rows;
     p.server.answer = { ...answers.admin, stops: ['indexers_off'], items: [] };
@@ -565,7 +567,7 @@ const scenarios = {
     p.server.answer = answers.admin;
     // With nothing listed it asks less often.
     await p.advance(60000);
-    return { said, held, kept, bare, after: notes() };
+    return { said, marked, held, kept, bare, after: notes() };
   },
 
   async viewerOutage() {

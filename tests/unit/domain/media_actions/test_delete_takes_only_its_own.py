@@ -70,7 +70,9 @@ class World:
         self.film_root = store.add_root_folder(conn, "movie", str(self.films), STAMP)
         self.tv_root = store.add_root_folder(conn, "tv", str(self.tv), STAMP)
         parts = RuntimeParts(
-            mode="on", connect=lambda: conn, runner=None, grabber=None, watcher=None,
+            # No person waits for a search.
+            mode="on", connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
+            grabber=None, watcher=None,
             workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
         )  # fmt: skip
         self.engine = LiveEngine(parts, clock=lambda: NOW)
@@ -948,7 +950,7 @@ def test_a_season_is_deleted_only_as_it_was_shown_and_asked_for_again_its_new_fi
     assert not os.path.exists(path)
     assert titles.built_generation() > build, "Downloads reads anew what is on its way"
     # Asked for again at once: the copy that comes has the name of the one that went.
-    runner = SimpleNamespace(press=lambda *_a, **_k: True)
+    runner = SimpleNamespace(press=lambda *_a, **_k: True, waited_for=frozenset)
     world.engine._parts = replace(world.engine._parts, runner=runner)
     world.engine.set_wanted(SHOW, True, frozenset({1}))
     assert world.engine.states([SHOW])[SHOW].seasons[0].wanted
@@ -1026,7 +1028,7 @@ def test_a_season_somebody_asked_for_and_an_admin_switched_off_is_not_on_its_way
     world.conn.commit()
     insert_admin_user(world.conn, username="bea", role="viewer")
     requested.record_ask(world.conn, "bea", "tv", 11, NOW, asked_for=frozenset({3}))
-    runner = SimpleNamespace(press=lambda *_a, **_k: True)
+    runner = SimpleNamespace(press=lambda *_a, **_k: True, waited_for=frozenset)
     world.engine._parts = replace(world.engine._parts, runner=runner)
     world.engine.set_wanted(SHOW, False, frozenset({3}))
 

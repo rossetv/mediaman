@@ -347,6 +347,8 @@
 .dl-chip[data-mark="needs"] .dl-chip__badge,
 .dl-chip[data-mark="off"] .dl-chip__badge { opacity: 1; transform: none; background: var(--warning); color: var(--color-on-warning); }
 .dl-chip[data-mark="ready"] .dl-chip__badge { opacity: 1; transform: none; background: var(--success); color: var(--color-on-success); }
+.dl-chip[data-mark="stopped"] .dl-chip__badge { opacity: 1; transform: none; background: var(--danger-solid); color: var(--t1); }
+.dl-chip[data-mark="unset"] .dl-chip__badge { opacity: 1; transform: none; background: var(--t3); color: var(--color-on-warning); }
 .dl-chip:not([data-mark="ready"]) .dl-chip__badge > .ico,
 .dl-chip[data-mark="ready"] .dl-chip__badge > b { display: none; }
 .dl-chip__say { overflow: hidden; width: 0; transition: width var(--dur-slow) var(--ease-out), margin var(--dur-slow) var(--ease-out); }

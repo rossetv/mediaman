@@ -23,6 +23,7 @@ from mediaman.domain.engine.api import (
     ReleaseGone,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryWaking
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
@@ -706,6 +707,39 @@ def test_a_copy_asked_while_the_news_server_gives_nothing_says_so(
     message = _ask(alice).json()["message"]
 
     assert message.startswith(said) and "Nothing was asked for" in message
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_a_copy_asked_while_the_titles_disk_is_away_says_to_ask_again_once_it_is_back(
+    alice, engine, conn, monkeypatch, role
+):
+    def refuse(*args, **kwargs):
+        raise LibraryAway("/media/films is not there")
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", refuse)
+    conn.execute("UPDATE admin_users SET role = ? WHERE username = 'alice'", (role,))
+    conn.commit()
+
+    message = _ask(alice).json()["message"]
+
+    assert "disk" in message and "isn’t connected" in message
+    assert "once it’s back" in message and "/media" not in message
+
+
+def test_a_copy_asked_while_the_titles_disk_is_waking_says_to_try_in_a_minute(
+    alice, engine, monkeypatch
+):
+    def refuse(*args, **kwargs):
+        raise LibraryWaking("/media/films is slow")
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", refuse)
+
+    message = _ask(alice).json()["message"]
+
+    assert "isn’t answering yet" in message and "in a minute" in message
+    assert "connected" not in message
 
 
 def test_asking_for_a_copy_makes_the_downloads_list_anew(alice):

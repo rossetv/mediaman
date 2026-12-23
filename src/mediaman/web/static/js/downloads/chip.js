@@ -1,8 +1,9 @@
 /* The header's download chip, always there. Its ring is the next title to arrive, with how long; a
  * tick says one of this person's own is ready and not yet seen, "!" that an admin is needed or
- * downloads are out of order. A press opens the Downloads panel (panel.js), as every link to
- * /?dl=1 does. It also says when one of theirs becomes ready: a message, and a line in the profile
- * menu. What was seen is kept in this browser, by the download's key, while it is still ready.
+ * downloads are out of order, in the colour of the list's own note. A press opens the Downloads panel
+ * (panel.js), as every link to /?dl=1 does. It also says when one of theirs becomes ready: a
+ * message, and a line in the profile menu. What was seen is kept in this browser, by the
+ * download's key, while it is still ready.
  *
  * Needs core/dom.js, downloading.js, ui-feedback.js, and say.js and panel.js beside it.
  */
@@ -100,7 +101,14 @@
     // With nothing moving, the server names one that only waits: that is no arrival to show.
     var first = off || !state.chip ? null : state.chip.next;
     var next = first && (first.state === 'downloading' || first.state === 'almost_ready') ? first : null;
-    var needs = state.chip ? state.chip.needs || 0 : 0;
+    var c = state.chip || {};
+    // The list's own notes, for their colour: the badge and the triangle are one rule.
+    var notes = state.lost ? [] : D.notes(c.outage || '', c.stops || [], admin);
+    var tones = notes.map(function (note) { return note.tone; });
+    var tone = tones.indexOf('bad') !== -1 ? 'bad' : tones.indexOf('care') !== -1 ? 'care' : tones.length ? 'off' : '';
+    var titles = c.needs || 0;
+    // What stops all downloading needs an admin too.
+    var needs = titles + (admin && c.stops && c.stops.length ? 1 : 0);
     var there = !!next && next.state === 'almost_ready';
     var time = there ? 'Nearly there' : next && typeof next.minutes === 'number' ? D.time(next.minutes) : '';
     var word = off ? '' : fresh ? 'Ready' : next ? time : needs ? 'Needs you' : '';
@@ -114,7 +122,10 @@
     chip.classList.toggle('is-going', !!next);
     var share = !next ? 0 : there ? 100 : next.percent || 0;
     ring.style.setProperty('--dl-p', String(share));
-    chip.setAttribute('data-mark', off ? 'off' : needs ? 'needs' : fresh ? 'ready' : '');
+    // The page's own first drawing has no chip: a badge from it would change colour under the eye.
+    var mark = !state.chip && !state.lost ? '' : tone === 'bad' ? 'stopped' : tone === 'care' ? 'off' : tone === 'off' ? (titles ? 'needs' : 'unset')
+      : off ? 'off' : needs ? 'needs' : fresh ? 'ready' : '';
+    chip.setAttribute('data-mark', mark);
     if (word === was) return;
     var turned = !!was && !!word && /(min|h)$/.test(was) !== /(min|h)$/.test(word);
     was = word;

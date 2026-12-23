@@ -157,3 +157,13 @@ def test_a_library_show_found_says_what_the_downloads_row_says_of_it(tv, home, m
     )
     cards = tv.get("app/search?q=gl&only=library").json()["library"]
     assert [c["state"] for c in cards] == ["downloading", None]
+
+
+@pytest.mark.parametrize("state", ["searching", "stuck"])
+def test_a_title_no_search_runs_for_is_said_to_be_wanted(tv, home, monkeypatch, state):
+    items = [{**_item(201, state, 0), "looking": False}]
+    monkeypatch.setattr(
+        tv_app, "api_downloads_strip", lambda request, username: respond_ok({"items": items})
+    )
+    (card,) = tv.get("app/row/downloads").json()["items"]
+    assert card["state"] == "wanted"
