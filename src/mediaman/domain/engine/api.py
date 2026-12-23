@@ -340,9 +340,11 @@ class QueueItem:
     #: While searching: a search waits or runs now; how the last one ended, in the engine's
     #: words ("" where none has since the last download, "another" while a person's other copy
     #: is looked for); when the next is due; and whether it has been given up on, and is looked
-    #: for rarely.
+    #: for rarely. ``sought``: a search has really ended with nothing since the last download, not
+    #: only been put off, however the last one ended.
     looking: bool = False
     outcome: str = ""
+    sought: bool = False
     next_search_at: datetime | None = None
     gave_up: bool = False
     #: Shown as importing, but it is the download client that still repairs or unpacks it.

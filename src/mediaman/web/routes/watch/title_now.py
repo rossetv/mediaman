@@ -562,6 +562,7 @@ def _part(part: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
     """*part* as an admin, or a viewer, is told it."""
     said = {k: part[k] for k in _PART}
     said["looking"] = bool(said["looking"])
+    said.update({k: part[k] for k in ("sought", "next_look") if k in part})
     if said["stuck"] and not admin:
         said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk") else "admin"
     if "asks" in part:

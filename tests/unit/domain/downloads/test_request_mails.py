@@ -260,6 +260,16 @@ def test_still_looking_promises_a_mail_only_where_one_will_come(conn, choice, us
     assert ("and tell you" in html) is promised
 
 
+def test_titles_some_of_which_are_partly_here_are_not_said_to_be_unavailable(conn):
+    part = News(_show(), (1,), "5 of 6 episodes are ready")
+
+    mixed = html_to_text(_mail(conn, "looking", News(_film()), part)[1])
+    none = html_to_text(_mail(conn, "looking", News(_film()), News(_show()))[1])
+
+    assert "We’ll keep looking and tell you." in mixed and "Not available yet" not in mixed
+    assert "Not available yet. We’ll keep looking and tell you." in none
+
+
 class TestFacts:
     @pytest.mark.parametrize(
         ("note", "ready", "waits"),

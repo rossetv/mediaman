@@ -84,9 +84,10 @@ def test_a_season_all_here_says_beside_that_what_waits_for_space():
 @pytest.mark.parametrize(
     "item",
     [
-        {"state": "searching", "looking": False, "told": "none_taken", "group": "looking"},
-        {"state": "searching", "looking": False, "told": "unheard", "group": "looking"},
-        {"state": "given_up", "looking": False, "told": None, "group": "looking"},
+        {"state": "searching", "looking": False, "told": "none_taken", "sought": True},
+        # Searched before, it only waits for tomorrow's searches.
+        {"state": "stuck", "looking": False, "told": "daily_limit", "sought": True},
+        {"state": "given_up", "looking": False, "told": None, "sought": True},
     ],
 )
 def test_what_is_not_to_be_had_yet_is_said_so_with_the_mail_only_where_one_comes(item, admin):
@@ -203,11 +204,28 @@ def test_email_is_promised_before_asking_only_when_on_and_after_only_when_one_wa
     assert _line("ttl_coming", item=item) == ""
 
 
-def test_looking_is_said_only_until_the_first_search_has_ended() -> None:
-    item = TITLES["ttl_lost"]["now"]["item"]
-    fresh = {**item, "told": None, "group": "way", "next_look": None}
-    assert _stand("ttl_lost", item=fresh)["text"] == "Looking for a copy"
-    assert _stand("ttl_lost")["text"] == "Not available yet"
+@pytest.mark.parametrize(
+    ("told", "next_look", "again"),
+    [
+        ("turn", None, ""),
+        ("daily_limit", "2026-12-23T00:00:00+00:00", "Looks again at 00:00. "),
+        ("unavailable", "2026-12-25T06:00:00+00:00", "Looks again on 25 December. "),
+        # A time that has passed says nothing.
+        ("daily_limit", "2026-12-22T14:00:00+00:00", ""),
+    ],
+)
+def test_what_no_search_has_ended_for_is_still_looked_for_and_says_when(
+    told, next_look, again
+) -> None:
+    waits = {"state": "searching", "looking": False, "told": told, "sought": False}
+    item = {**TITLES["ttl_lost"]["now"]["item"], **waits, "next_look": next_look}
+    for admin in (True, False):
+        assert _stand("ttl_lost", admin, item=item)["text"] == "Looking for a copy"
+        assert _line("ttl_lost", admin, item=item) == f"{again}You’ll get an email when it’s ready."
+    d, now = _one_coming({**waits, "next_look": next_look})
+    line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], False, now])
+    assert line["text"] == f"Season 3 is being looked for. {again}".strip()
+    assert row["text"] == "Looking for a copy"
 
 
 def test_a_title_others_asked_for_is_not_said_to_be_in_ones_downloads_and_can_be_told_of_by_mail():
@@ -299,10 +317,20 @@ def test_a_season_an_admin_deleted_is_told_so_and_an_admin_may_get_it_back() -> 
         ["season", gone, True, now],
         ["season", {**gone, "askable": False}, False, now],
     )
-    assert line["text"] == "Season 9 was deleted by an admin."
+    assert line["text"] == "Season 9 was deleted."
     assert line["link"] == {"act": "get", "text": "Get it back", "seasons": [9]}
-    assert (row["text"], row["press"]["act"]) == ("Deleted by an admin", "get")
+    assert (row["text"], row["press"]["act"]) == ("Deleted", "get")
     assert (theirs["text"], theirs["press"]) == ("Deleted by an admin", None)
+    folds = _ask(["run", [gone, gone], now, True], ["run", [gone, gone], now, False])
+    assert [r["text"] for r in folds] == ["Deleted", "Deleted by an admin"]
+
+
+def test_a_show_all_of_which_was_deleted_tells_a_viewer_alone_who_did_it() -> None:
+    d, now = _title("ttl_none_show")
+    now = _deleted(now, 1, 2, 3)
+    admins, viewers = _ask(["line", d, now, True], ["line", d, now, False])
+    assert admins["text"] == "Deleted."
+    assert viewers["text"] == "An admin deleted this show, and only an admin can bring it back."
 
 
 def _deleted(now: dict, *numbers: int) -> dict:
@@ -421,7 +449,7 @@ def _replaced(numbers: list[int], **part) -> tuple[dict, dict]:
         **now["seasons"][0], "status": "held", "have": 30, "out": 30, "all": 30, "coming": [],
         "airs": None, "part": {
             "state": "stuck", "percent": None, "minutes": None, "looking": False,
-            "told": "none_taken", "day": None, "stuck": None, "replacing": numbers, **part,
+            "told": "none_taken", "sought": True, "day": None, "stuck": None, "replacing": numbers, **part,
         },
     }]  # fmt: skip
     return d, now
@@ -567,7 +595,7 @@ SEASONS = {
     8: ("wait", "Getting it", "Cancel"),
     9: ("dl", "Nearly there", None),
     10: ("off", "Out 14 Mar 2027", "Get it then"),
-    11: ("off", "Deleted by an admin", None),
+    11: ("off", "Deleted", None),
     12: ("off", "Can’t be asked for yet", None),
     13: ("part", "5 of 8 here", None),
     14: ("lost", "Not available yet", "Cancel"),

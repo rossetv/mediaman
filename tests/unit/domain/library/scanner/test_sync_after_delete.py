@@ -10,7 +10,6 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.library.scanner import engine as engine_module
 from mediaman.domain.media_actions.deletion import DeletePlan, delete_confirm
 from mediaman.platform.db import init_db
 from mediaman.shared.audit import log_audit
@@ -27,10 +26,9 @@ from tests.unit.domain.library.scanner.test_sync_incremental import (
 
 
 @pytest.fixture
-def home(tmp_path, freezer, monkeypatch):
+def home(tmp_path, freezer):
     """A film and a season beside other titles, each library in a folder of its own."""
     freezer.move_to(T0)
-    monkeypatch.setattr(engine_module, "_left_out", {})
     conn = init_db(str(tmp_path / "m.db"))
     folders = {"1": tmp_path / "films", "2": tmp_path / "tv"}
     insert_settings(
@@ -81,6 +79,17 @@ class _Home:
             if not stored:
                 self.conn.execute("DELETE FROM media_items WHERE id = ?", (key,))
         self.conn.commit()
+
+    def fetch_again(self):
+        """Put another release of each in its place; Plex gives it under the key it had."""
+        for item in self.gone:
+            for entry in item["tracked_files"]:
+                entry["path"] = entry["path"].replace(".mkv", ".Another.Release.mkv")
+            for episode, entry in zip(
+                item.get("episodes", ()), item["tracked_files"], strict=False
+            ):
+                episode["path"] = entry["path"]
+        self.put(*self.gone)
 
     def sync(self, minutes=1):
         self.freezer.tick(timedelta(minutes=minutes))
@@ -171,3 +180,31 @@ def test_a_title_deleted_while_a_sync_runs_is_in_no_library_after_it(
         == {"m1", "A1", "G1", "G2", *(f"f{n}" for n in range(6)), *(f"{s}1" for s in "BCDEF")}
         - gone
     )
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["not stored", "stored by a sync meanwhile"])
+@pytest.mark.parametrize("between", [0, 3], ids=["at once", "after syncs"])
+def test_a_title_fetched_again_as_another_file_is_back_under_its_old_key(home, stored, between):
+    home.sync()
+    home.delete(stored=stored)
+    for _ in range(between):
+        assert home.sync() == set()
+
+    home.fetch_again()
+
+    home.sync()
+    assert home.sync() == {"m1", "A1"}
+    # The weekly read of everything, and the quiet minutes after it.
+    assert home.sync(minutes=8 * 24 * 60) == {"m1", "A1"}
+    assert home.sync() == {"m1", "A1"}
+
+
+def test_only_what_was_deleted_is_read_again_while_plex_still_lists_it(home):
+    home.sync()
+    home.delete()
+    home.sync()
+    home.plex.reads.clear()
+
+    assert home.sync() == set()
+
+    assert sorted({key for keys in home.plex.reads for key in keys}) == ["A", "m1"]

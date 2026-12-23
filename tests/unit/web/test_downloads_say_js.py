@@ -27,7 +27,7 @@ def test_every_state_answers_when_it_can_be_watched() -> None:
     assert _whens("admin") == {
         "movie-501": "",
         "movie-502": "",
-        "tv-602": "",
+        "tv-602": "Getting it",
         "tv-603": "22 min",
         "movie-506": "",
         "movie-510": "Ready",
@@ -39,9 +39,9 @@ def test_every_state_answers_when_it_can_be_watched() -> None:
         "movie-514": "Getting it",
         "movie-515": "Looking",
         "movie-505": "Looking",
-        "movie-503": "Not found yet",
-        "tv-605": "Not found yet",
-        "movie-516": "Couldn’t find it",
+        "movie-503": "Not available yet",
+        "tv-605": "Not available yet",
+        "movie-516": "Not available yet",
         "tv-604": "10\u00a0Mar",
         "movie-517": "2\u00a0Apr",
         "movie-508:better": "26 min",
@@ -52,9 +52,9 @@ def test_the_line_under_the_name_says_what_kind_of_thing_and_how_far() -> None:
     subs = {key: told["say"]["sub"] for key, told in _run("admin").items()}
     assert subs["movie-512"] == "Film · 63%"
     assert subs["tv-601"] == "S1 · 3 of 8 ready · next in 9 min"
-    assert subs["tv-602"] == "Season 2 · 2 of 6 ready · for sam and 2 others"
+    assert subs["tv-602"] == "Season 2 · 2 of 6 ready · getting it · for sam and 2 others"
     assert subs["tv-605"] == "3 seasons · since last week"
-    assert subs["movie-516"] == "Film · still looks once a week · for mia"
+    assert subs["movie-516"] == "Film · since 5\u00a0Jan · for mia"
     assert subs["movie-503"] == "Film · since Tuesday · for mia"
     assert subs["tv-604"] == "Season 4, episode 1"
     assert subs["movie-506"] == "Film"
@@ -108,7 +108,7 @@ def test_a_row_with_play_still_says_how_it_stands() -> None:
     assert [sub.split(" · ")[-1] for _, sub, _ in busy["nearly"]] == [
         "nearly there",
         "getting it",
-        "paused",
+        "on hold",
     ]
     assert [pct for _, _, pct in busy["nearly"]] == [45, 45, 45]
     assert busy["held"][1].endswith("on hold")
@@ -120,7 +120,6 @@ def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed()
         "movie-501": "The download is password protected",
         "movie-502": "Films is full. This one needs 24 GB more. "
         "It goes on by itself once there is room.",
-        "tv-602": "Paused in NZBGet.",
         "tv-603": "Season 1, episode 2: The copy is locked with a password.",
         "movie-506": "The copy found needs 11 GB more on Films. "
         "It goes on by itself once there is room.",
@@ -142,7 +141,7 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
     assert told["movie-501"]["facts"] == ""
     assert told["movie-501"]["pill"]["text"] == "Getting it"
     words = json.dumps(told)
-    assert not any(w in words for w in ("password", "Films", "GB", "Asked for", "Next look"))
+    assert not any(w in words for w in ("password", "Films", "GB", "Asked for", "indexer"))
     assert _run("made")["viewerNoneTaken"] == "No good copy is out there yet."
 
 
@@ -185,13 +184,10 @@ def test_no_time_is_told_while_the_download_program_or_mediaman_cannot_be_reache
 
 
 def test_a_viewer_reads_that_a_title_filed_as_another_cannot_be_played_yet() -> None:
-    for noun, said in zip(("film", "show"), _run("made")["misfiled"], strict=True):
+    for said in _run("made")["misfiled"]:
         assert (said["when"], said["pill"]) == ("Can’t play yet", "Can’t play yet")
         # As the title's own page says it.
-        assert said["sub"] == (
-            f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
-            " an admin puts it right."
-        )
+        assert said["sub"] == "It’s here, but it can’t be played just now."
 
 
 def test_a_title_in_place_that_plex_does_not_list_yet_is_never_ready() -> None:
@@ -213,16 +209,16 @@ def test_the_facts_say_when_the_download_ends_and_how_big_it_is() -> None:
     assert "Downloaded at" not in admin["tv-601"]["facts"]
     assert admin["tv-601"]["facts"].endswith("Asked for by mia.")
     assert admin["movie-503"]["facts"] == (
-        "No good copy is out there yet. mediaman keeps looking by itself. Next look in 40 min."
+        "No good copy is out there yet. mediaman keeps looking by itself. Looks again at 18:40."
     )
     assert admin["tv-605"]["facts"] == (
-        "The copies out there don’t fit its rules. Next look on Sunday."
+        "The copies out there don’t fit its rules. Looks again on Sunday."
     )
     assert admin["tv-604"]["facts"] == (
         "Expected on Tuesday 10 March. It’s looked for by itself from then on."
     )
     told = _run("made")["told"]
-    assert told["daily_limit"].startswith("The indexers are at their daily limit.")
+    assert told["daily_limit"].startswith("Its searches are used up for now.")
     assert told["unavailable"].startswith("No indexer answered.")
     assert "disk isn’t connected" in told["library_away"]
     assert "that had a copy didn’t answer" in told["unheard"]
@@ -264,7 +260,7 @@ def test_the_pill_goes_from_get_it_to_play() -> None:
         "/watch/play/5511?resume=1",
     )
     assert pills["movie-505"]["text"] == "Looking for a copy"
-    assert pills["movie-503"]["text"] == "Not found yet"
+    assert pills["movie-503"]["text"] == "Not available yet"
     assert pills["tv-604"]["text"] == "Out 10\u00a0Mar"
     assert pills["movie-501"]["text"] == "Getting it"
 
@@ -302,7 +298,7 @@ def test_the_pill_says_the_percent_too_where_it_is_asked_to() -> None:
     assert made["percent"] == [
         "63% · 12 min left",
         "Getting it",
-        "Not found yet",
+        "Not available yet",
         "Play",
         "Play",
     ]
@@ -345,8 +341,40 @@ def test_a_stuck_better_copy_is_an_admin_s_to_act_on_though_it_stays_in_the_back
     better = _run("made")["better"]
     assert better["why"] == "The copy is locked."
     assert (better["say"]["when"], better["say"]["sub"]) == ("", "Better copy")
-    assert better["facts"].startswith("This copy won’t be tried again")
+    assert better["facts"] == "6 of 18 GB."
     assert better["pill"]["text"] == "Getting it"
+
+
+def test_searches_that_are_used_up_are_told_with_the_time_they_go_on_until_it_has_come() -> None:
+    out = _run("usedUp")
+    until = "Searches are used up until 23:30"
+    assert out["admin"] == [[until, "It goes on by itself.", "care", False]]
+    # Nobody else is told of searches or indexers.
+    assert out["viewer"] == [["Looking goes on at 23:30", "", "care", False]]
+    assert out["unknown"] == [
+        ["Searches are used up for now", "It goes on by itself.", "care", False],
+        ["Looking goes on by itself", "", "care", False],
+    ]
+    assert out["over"] == []
+    assert [note[0] for note in out["beside"]] == ["Nothing can be filed", until]
+
+
+def test_a_queue_a_full_disk_paused_goes_on_by_itself_and_leads_nowhere() -> None:
+    [[title, line, tone, link]] = _run("usedUp")["full"]
+    assert title == "Nothing is moving" and line.endswith("goes on by itself once there is room.")
+    assert (tone, link) == ("care", False)
+
+
+def test_a_title_no_search_of_which_has_ended_is_still_looked_for() -> None:
+    out = _run("put_off")
+    for who in ("admin", "viewer"):
+        for told, said in out[who].items():
+            assert said["pill"] == "Looking for a copy", (who, told)
+            assert said["facts"].endswith("Looks again at 23:30."), (who, told)
+            assert "good copy" not in said["facts"], (who, told)
+    assert "ndexer" not in str(out["viewer"]) and "earches" not in str(out["viewer"])
+    # It was searched for once, and only waits for more searches.
+    assert out["before"] == "Not available yet"
 
 
 def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -> None:
@@ -401,7 +429,7 @@ def test_notes_under_one_heading_stand_as_one_and_are_red_only_where_nothing_can
 def test_a_title_waiting_its_turn_is_not_said_to_be_looked_for_now() -> None:
     turn = _run("made")["turn"]
 
-    assert turn["say"]["when"] == "Not looked for yet"
+    assert turn["say"]["when"] == "Looking"
     for facts in (turn["facts"], turn["viewers"]):
         assert facts.startswith("It’s looked for by itself when its turn comes."), facts
 
@@ -425,7 +453,8 @@ def test_a_failed_copy_waiting_its_turn_says_it_failed_and_that_another_is_looke
             out["facts"] if isinstance(out["facts"], str) else " ".join(out["facts"]),
         ]
     )
-    assert "Not found yet" not in said and "failed" in said and "turn comes" in said
+    assert out["say"]["when"] == "Not available yet"
+    assert "failed" in said and "turn comes" in said
 
 
 def test_a_title_of_an_empty_folder_waits_for_a_yes_and_not_for_an_absent_disk() -> None:

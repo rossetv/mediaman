@@ -384,15 +384,16 @@ def _preview(mail: MailKind, drawn: Sequence[MailTitle], count: int, ready_mail:
             return ". ".join(filter(None, (drawn[0].facts, play)))
         said = "Both" if count == 2 else f"All {_COUNTS[count - 3] if count <= 10 else count}"
         return f"{said} you asked for are here."
-    return looking_line(drawn[0].note if count == 1 else "", ready_mail)
+    return looking_line([title.note for title in drawn], ready_mail)
 
 
-def looking_line(note: str, ready_mail: bool) -> str:
-    """What is told of what is still looked for, *note* being how much of it is ready."""
-    if note:
-        rest = "We’ll keep looking for the rest"
-        return f"{note}. {rest}{' and tell you' if ready_mail else ''}."
-    return f"Not available yet. We’ll keep looking{' and tell you' if ready_mail else ''}."
+def looking_line(notes: Sequence[str], ready_mail: bool) -> str:
+    """What is told of the titles still looked for, *notes* being how much of each is ready, ""
+    of one nothing of which is."""
+    tell = " and tell you." if ready_mail else "."
+    if len(notes) == 1 and notes[0]:
+        return f"{notes[0]}. We’ll keep looking for the rest{tell}"
+    return f"{'' if any(notes) else 'Not available yet. '}We’ll keep looking{tell}"
 
 
 def build_request_mail(
@@ -418,7 +419,7 @@ def build_request_mail(
         titles=drawn,
         count=count,
         more=count - len(drawn),
-        looking=looking_line(drawn[0].note if count == 1 else "", ready_mail),
+        looking=looking_line([title.note for title in drawn], ready_mail),
         home_url=f"{site}/" if site else "",
         settings_url=settings_url(desk.base_url) if username else "",
         stop_url=stop,

@@ -16,7 +16,6 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import requested, strip, titles
 from mediaman.domain.downloads.strip import Answer, Strip, StripItem
 from mediaman.domain.engine import current as engine_current
-from mediaman.domain.engine import on_fire
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -64,8 +63,11 @@ def api_downloads_strip(
     )
     add_listed(payload, cast("dict[str, object]", glance.pop("listed")))
     if admin:
+        # Imported here: with the engine off none of it is loaded.
+        from mediaman.domain.engine import on_fire
+
         health = titles.built(conn, secret_key).response.get("health")
-        fire = on_fire.call(conn, secret_key, health.found if health else None, now_utc())
+        fire = on_fire.call(conn, health.found if health else None, now_utc())
         cast("dict[str, object]", glance["chip"])["fire"] = fire and asdict(fire)
     return respond_ok({**payload, **glance})
 

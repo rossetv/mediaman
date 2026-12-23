@@ -208,7 +208,7 @@
       needs_attention: 'Needs attention',
       waiting_for_space: 'Waiting for space',
       searching: 'Looking for a copy',
-      stuck: 'Not found yet',
+      stuck: 'Not available yet',
       queued: 'Getting it'
     },
     importing: function (state, percent) { return state === 'almost_ready' || (state === 'downloading' && percent >= 100); }

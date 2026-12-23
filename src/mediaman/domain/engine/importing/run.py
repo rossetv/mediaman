@@ -32,19 +32,22 @@ media safe:
 
 A new file that replaces several old ones carries the first on its step and lists the
 others on steps of their own that only delete, written with it, which never get ahead
-of the new file's step. A fault of ours holds the grab and tells the admin; a release with
-nothing to import fails it, which blocklists it and grabs the next one (engine.failures).
+of the new file's step. A release with nothing to import fails the grab, which blocklists it and
+grabs the next one (engine.failures); anything else that stops it holds the grab, and ``ending``
+says how that ends by itself.
 """
 
 from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import functools
 import json
 import logging
 import os
 import posixpath
+import re
 import sqlite3
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -124,6 +127,7 @@ from mediaman.domain.engine.importing.transfer import (
 )
 from mediaman.domain.engine.importing.watching import Old, Playing, Watching
 from mediaman.domain.engine.library import namesakes, presence, store
+from mediaman.domain.engine.problems import CannotFile, CannotFileFor
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
@@ -138,7 +142,7 @@ from mediaman.platform.storage import (
     unavailable_folder,
 )
 from mediaman.platform.storage.deletion import _SIDECAR_EXTENSIONS, _extension, _is_sidecar
-from mediaman.shared.time import now_iso
+from mediaman.shared.time import now_iso, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +174,18 @@ FINISH_AWAY = (
     "The library’s disk isn’t connected. NZBGet finishes the download by itself once the disk is"
     " back"
 )
+#: Why a grab is held whose job the client no longer lists, with no folder of it found either, and
+#: one whose finished job and folder went before its import.
+MISSING = "the download client no longer lists the download and its folder was not found"
+REMOVED_BEFORE_IMPORT = "the download was removed from the download client before it was imported"
+#: Why a grab is held whose finished job names no folder, or one that is no path of ours.
+NO_FOLDER = "the client gave no folder for the download"
+UNUSABLE = "the download's folder is unusable"
+#: Why a grab is held whose title has no library folder.
+NO_ROOT = "the title has no root folder to import into"
+NO_MOVIE = "the grab names no movie"
+_NO_EPISODES = "the episodes of "
+_NO_PLACE = "the folder for "
 #: Said of a download nobody will look through, after whose it is; shown to people as it is.
 TOO_LARGE = "folder holds too many files, or folders too deep, to look through"
 
@@ -186,6 +202,103 @@ def waits_for_disk(grab_state: str, last_error: str | None) -> bool:
 def disk_is_away(grab_state: str, last_error: str | None) -> bool:
     """``waits_for_disk``, but for a disk that is there and mediaman cannot write to."""
     return waits_for_disk(grab_state, last_error) and not str(last_error).endswith(CANNOT_MARK)
+
+
+class Ending(StrEnum):
+    """How a stopped download ends, or goes on, with nobody doing anything."""
+
+    #: The release is bad: it fails at once, and the next one comes.
+    FAILS = "fails"
+    #: It may come right: it is tried again for ``watcher.PATIENCE_SECONDS``, then its release fails.
+    RETRIES = "retries"
+    #: So may this, but it says nothing of the release: then it is fetched again, the same or not.
+    AGAIN = "again"
+    #: The cause is ours and lasts until it is put right: it is tried again, and nothing blamed.
+    OURS = "ours"
+    #: It waits for room or a disk, and goes on once that is there.
+    WAITS = "waits"
+
+
+#: The endings by how the reason starts. Any other is ``AGAIN``: no release is blocked on a guess.
+_ENDINGS = {
+    NO_FOLDER: Ending.RETRIES,
+    NOT_UNPACKED: Ending.RETRIES,
+    UNREAD_RUNTIME: Ending.RETRIES,
+    "unpack ": Ending.RETRIES,
+    # The next release may be named or numbered otherwise, and fetching this one again changes nothing.
+    f"{Failure.TARGET_EXISTS}:": Ending.RETRIES,
+    "another file is already at ": Ending.RETRIES,
+    "the file at ": Ending.RETRIES,
+    "no place in the library for ": Ending.RETRIES,
+    _NO_PLACE: Ending.RETRIES,
+    f"{Failure.NOT_A_FILE}:": Ending.FAILS,
+    NO_MOVIE: Ending.FAILS,
+    _NO_EPISODES: Ending.FAILS,
+    NO_ROOT: Ending.OURS,
+    UNUSABLE: Ending.OURS,
+    f"{Failure.PERMISSION_DENIED}:": Ending.OURS,
+    f"{Failure.NO_ROOM}:": Ending.WAITS,
+    DISK_AWAY: Ending.WAITS,
+    FINISH_AWAY: Ending.WAITS,
+    "the root folder ": Ending.WAITS,
+}
+#: What the system answers where mediaman may not write or read, or the disk is full.
+_OURS = {errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT}
+#: Which of the causes that may stop every download a reason is of, by how it starts.
+_CAUSES: dict[str, CannotFileFor] = {
+    NO_FOLDER: "no_folder",
+    UNUSABLE: "no_folder",
+    NO_ROOT: "no_folder",
+    CANNOT_READ: "no_folder",
+    NOT_UNPACKED: "not_unpacked",
+    f"{Failure.PERMISSION_DENIED}:": "not_writable",
+    f"{Failure.IO_ERROR}:": "not_writable",
+    _NO_PLACE: "not_writable",
+    "[Errno ": "not_writable",
+}
+#: So many different titles in a row stopped for one cause are no fault of theirs.
+TITLES_IN_A_ROW = 3
+_ERRNO = re.compile(r"\[Errno (\d+)\]")
+
+
+def ending(reason: str) -> Ending:
+    """How a download stopped for *reason*, as the store keeps it, ends or goes on."""
+    said = _ERRNO.search(reason)
+    if said and int(said[1]) in _OURS:
+        return Ending.OURS
+    if said and int(said[1]) == errno.EIO:
+        return Ending.AGAIN
+    return next((how for start, how in _ENDINGS.items() if reason.startswith(start)), Ending.AGAIN)
+
+
+def cause(reason: str) -> CannotFileFor | None:
+    """Which cause that may stop every download *reason* is of; None for one of this one alone,
+    and for a full disk."""
+    said = _ERRNO.search(reason)
+    if said and int(said[1]) in (errno.ENOSPC, errno.EDQUOT):
+        return None
+    return next((what for start, what in _CAUSES.items() if reason.startswith(start)), None)
+
+
+def cannot_file(conn: sqlite3.Connection) -> CannotFile | None:
+    """The one cause for which downloads of ``TITLES_IN_A_ROW`` titles sent since the last import
+    were not put in the library; None where there is none. While there is, no release is blamed for
+    it."""
+    stopped: dict[CannotFileFor, list[sqlite3.Row]] = {}
+    for row in conn.execute(
+        "SELECT kind, title_id, tracking_id, last_error, created_at FROM engine_grabs"
+        " WHERE state IN ('held', 'importing', 'failed') AND last_error IS NOT NULL"
+        " AND created_at > COALESCE("
+        "(SELECT MAX(state_since) FROM engine_grabs WHERE state = 'imported'), '') ORDER BY id"
+    ):
+        if what := cause(row["last_error"]):
+            stopped.setdefault(what, []).append(row)
+    for what, rows in stopped.items():
+        if len({(row["kind"], row["title_id"]) for row in rows}) >= TITLES_IN_A_ROW:
+            since = parse_iso_utc(min(row["created_at"] for row in rows))
+            kinds = tuple(sorted({row["kind"] for row in rows}))
+            return CannotFile(what, since, kinds, library_root(conn, rows[-1]["tracking_id"]))
+    return None
 
 
 #: A row of ``engine_grabs`` named g that waits for a person to fix something.
@@ -225,7 +338,7 @@ class Result(StrEnum):
     NOT_OURS = "not_ours"
     #: The grab is not at a state an import starts from, or already finished.
     NOT_READY = "not_ready"
-    #: A fault of ours (a disk, a mount, a permission, a missing root folder): the grab is held.
+    #: Something stopped it that may pass, or is ours: the grab is held (``ending``).
     HELD = "held"
     #: The release holds nothing to import: the grab failed.
     FAILED = "failed"
@@ -603,9 +716,9 @@ class Importer:
             return ImportResult(Result.NOT_OURS)
         open_steps = any(s["step"] in _OPEN for s in _steps(conn, grab.grab_id))
         done = ImportResult(Result.IMPORTED, grab.grab_id)
-        if grab.state in ("imported", "cancelled") and open_steps:
+        if grab.state in ("imported", "cancelled", "failed") and open_steps:
             return self._over(conn, grab, self._finish(conn, grab, ()), local_path)
-        if grab.state in ("imported", "failed") and not open_steps:
+        if grab.state in ("imported", "failed"):
             if grab.state == "failed":
                 done = ImportResult(Result.FAILED, grab.grab_id)
             return self._over(conn, grab, done, local_path)
@@ -677,13 +790,17 @@ class Importer:
         if not ran:
             return
         state.keep_lengths(conn, grab.grab_id, ran)
-        alike = [
+        wrong = namesakes.given_up(conn, films=grab.kind == "movie")
+        alike = {
             other
             for other, theirs in _refused(conn, grab)
-            if any(
-                theirs.items == mine.items and agree(theirs.seconds, mine.seconds) for mine in ran
-            )
-        ]
+            for mine in ran
+            if theirs.items == mine.items
+            and not failures.is_same_upload(theirs.size, mine.size)
+            and agree(theirs.seconds, mine.seconds)
+            # A good file of the library says how long it runs.
+            and set(_old_files(conn, grab, mine.items)) <= wrong
+        }
         if alike:
             state.free_lengths(conn, [grab.grab_id, *alike])
 
@@ -829,10 +946,10 @@ class Importer:
             elif not set(_old_files(conn, grab, ids)) <= replaced():
                 return
             for _, ran in others():
-                # The same bytes are the same upload, whoever posted them.
+                # One upload vouches for itself under no name.
                 if (
                     ran.items == ids
-                    and ran.size != file.size
+                    and not failures.is_same_upload(ran.size, file.size)
                     and ran.seconds >= (1 - AGREES) * (had or 0)
                 ):
                     yield ran.seconds
@@ -1004,7 +1121,7 @@ class Importer:
             raise _NothingToImport(f"{NOTHING_TO_IMPORT}{detail}", flagged)
         title = _title(conn, grab)
         if title is None:
-            raise _Hold("the title has no root folder to import into")
+            raise _Hold(NO_ROOT)
         if fault := _root_fault(conn, title.root):
             raise _Hold(fault)
         _mark_seen(title.root)
@@ -1247,7 +1364,7 @@ class Importer:
     ) -> ImportResult:
         """Run every open step of the grab, then settle the grab's state."""
         steps = [r for r in _steps(conn, grab.grab_id) if r["step"] in _OPEN]
-        cancelled = _grab_state(conn, grab.grab_id) == "cancelled"
+        cancelled = _grab_state(conn, grab.grab_id) in ("cancelled", "failed")
         title = _title(conn, grab)
         held = stopped = ""
         waiting = watched = False
@@ -1257,7 +1374,7 @@ class Importer:
         for step in mains:
             try:
                 if title is None:
-                    raise _Hold("the title has no root folder to import into")
+                    raise _Hold(NO_ROOT)
                 outcome = (copied or {}).get(step["id"])
                 waiting |= not self._run_main(conn, grab, title, step, items, cancelled, outcome)
             except _Watched:
@@ -1361,7 +1478,7 @@ class Importer:
             try:
                 os.makedirs(posixpath.dirname(target), exist_ok=True)
             except OSError as exc:
-                raise _Hold(f"the folder for {target} cannot be made: {exc}", fail=True) from None
+                raise _Hold(f"{_NO_PLACE}{target} cannot be made: {exc}", fail=True) from None
             current = self._advance(conn, step_id, "transferring")
         if current == "transferring":
             outcome = copied
@@ -1554,11 +1671,11 @@ class Importer:
         try:
             if grab.kind == "movie":
                 if grab.movie_id is None:
-                    raise _Hold("the grab names no movie", fail=True)
+                    raise _Hold(NO_MOVIE, fail=True)
                 store.record_movie_file(conn, grab.movie_id, relative, self._clock(), **fields)
             else:
                 if not episode_ids:
-                    raise _Hold(f"the episodes of {target} cannot be told", fail=True)
+                    raise _Hold(f"{_NO_EPISODES}{target} cannot be told", fail=True)
                 store.record_episode_file(conn, episode_ids, relative, self._clock(), **fields)
         except store.TitleEvicted as exc:
             raise _Stop(str(exc)) from None
@@ -1782,6 +1899,11 @@ class Importer:
         )
 
     def _held(self, conn: sqlite3.Connection, grab_id: int, detail: str) -> ImportResult:
+        if ending(detail) is Ending.FAILS:
+            failures.release_failed(
+                conn, grab_id, detail, now=self._clock(), next_release=self._next_release
+            )
+            return ImportResult(Result.FAILED, grab_id, detail)
         failures.hold(conn, grab_id, detail, now=self._clock())
         return ImportResult(Result.HELD, grab_id, detail)
 

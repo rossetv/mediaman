@@ -109,6 +109,12 @@ _NOT_RENAMED = re.compile(
 _JOB_LOG_ENTRIES = 2000
 
 
+#: What it says as it pauses all downloading by itself: under its DiskSpace, or unable to write.
+_PAUSED_FOR_ROOM = re.compile(r"Low disk space on .*|Could not write to disk\. Pausing download")
+#: The health, in thousandths, under which it gives a download up that has no repair files it
+#: knows of, though it then gives 1000 as the critical one.
+_CRITICAL_UNKNOWN = 850
+
 _CATEGORY_LINE = re.compile(r"Category(\d+)\.")
 #: Has NZBGet, from 24.6 on, give what it unpacks the name of the download where its own is
 #: scrambled: each video of a pack the same name, one written over the other.
@@ -221,10 +227,21 @@ _FINISHING = frozenset(
         "RENAMING",
         "UNPACKING",
         "MOVING",
+        "POST_UNPACK_RENAMING",
+        "POST_DOWNLOAD_RENAMING",
         "EXECUTING_SCRIPT",
         "PP_FINISHED",
     }
 )
+
+
+def _past_repair(group: Mapping[str, object]) -> bool:
+    """Whether too much of a download is missing to repair it, which NZBGet pauses it for where its
+    HealthCheck says so: it does not say why one is paused."""
+    health, critical = group.get("Health"), _count(group.get("CriticalHealth"))
+    return isinstance(health, int) and health < (
+        _CRITICAL_UNKNOWN if critical >= 1000 else critical
+    )
 
 
 class NzbgetClient:
@@ -323,7 +340,7 @@ class NzbgetClient:
             False,  # AddPaused
             "",  # DupeKey
             0,  # DupeScore
-            "all",  # DupeMode
+            "force",  # DupeMode: never judged a duplicate, which "all" is of the same content
             [["drone", tracking_id]],
         ]
         # The body is laid out as json.dumps would lay out {"method": "append", "params":
@@ -359,6 +376,8 @@ class NzbgetClient:
                 pars = _count(g.get("RemainingParCount"))
                 if pars and pars == _count(g.get("RemainingFileCount")):
                     remaining = 0  # repair files it had no need of: the rest is all here
+                elif _past_repair(g):
+                    job_status = JobStatus.FAILED
             else:
                 remaining -= paused
                 idle = not g.get("ActiveDownloads") and remaining != 0
@@ -375,6 +394,8 @@ class NzbgetClient:
                     in_history=False,
                     client_paused=globally_paused,
                     finishing=g.get("Status") in _FINISHING,
+                    message="deleted HEALTH" if job_status is JobStatus.FAILED else "",
+                    nothing_downloaded=g.get("SuccessArticles") == 0,
                     articles_got=_count(g.get("SuccessArticles")),
                     articles_failed=_count(g.get("FailedArticles")),
                 )
@@ -561,6 +582,41 @@ class NzbgetClient:
         total = _int64(status.get("TotalInterDiskSpaceHi"), status["TotalInterDiskSpaceLo"])
         free = _int64(status.get("FreeInterDiskSpaceHi"), status.get("FreeInterDiskSpaceLo"))
         return (total, free) if total > 0 else None
+
+    def spare_room(self) -> int | None:
+        status, frees = self.status(), []
+        for disk in ("", "Inter"):
+            free, total = (
+                _int64(
+                    status.get(f"{what}{disk}DiskSpaceHi"), status.get(f"{what}{disk}DiskSpaceLo")
+                )
+                for what in ("Free", "Total")
+            )
+            # A disk it cannot read has no size; one too old to give sizes gives none at all.
+            if free or total:
+                frees.append(free)
+        try:
+            keeps = int(self._config().get("DiskSpace", "0"))
+        except ValueError as exc:
+            raise DownloadClientError("NZBGet DiskSpace is not a number") from exc
+        return min(frees) - keeps * 1024**2 if frees else None
+
+    def paused_for_room(self, since: float) -> bool:
+        return any(
+            _count(entry.get("Time")) >= int(since)
+            and _PAUSED_FOR_ROOM.fullmatch(str(entry.get("Text"))) is not None
+            for entry in self.call_list("log", [0, _LOG_ENTRIES])
+        )
+
+    def is_free(self, since: float) -> bool:
+        status = self.status()
+        if status.get("DownloadPaused") or status.get("QuotaReached") or status.get("PostJobCount"):
+            return False
+        listed = status.get("NewsServers")
+        servers = [s for s in listed if s.get("Active")] if isinstance(listed, list) else []
+        if servers and all(server.get("QuotaReached") for server in servers):
+            return False
+        return not self.news_server_fails(since)
 
     def news_server_fails(self, since: float) -> bool:
         status = self.call("status")

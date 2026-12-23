@@ -415,7 +415,10 @@ def cancel_item(
             _drop_copies(engine, [download])
         else:
             engine.set_wanted(key, False, None if whole else frozenset(chosen))
-        close_stopped(conn, engine, key)
+        pressed = None if whole else chosen
+        if download is not None and not movie:
+            pressed = [e.season for e in download.episodes]
+        close_stopped(conn, engine, key, user, pressed)
         forget_asked(key.kind, key.tmdb_id)
     except EngineError as exc:
         raise _engine_error(exc) from exc
@@ -432,14 +435,19 @@ def cancel_item(
 
 
 def stopped_by_a_person(
-    conn: sqlite3.Connection, engine: Engine, key: TitleKey, since: datetime
+    conn: sqlite3.Connection,
+    engine: Engine,
+    key: TitleKey,
+    since: datetime,
+    user: str,
+    seasons: Collection[int] | None,
 ) -> None:
-    """Close the asks the stop of the title ended, and its replacements whose downloads were
-    stopped from *since* on, as a person stopped wanting it: no other copy is then looked for in
-    their place."""
+    """Close the asks that *user*'s stop of the title, or of these *seasons*, ended, and its
+    replacements whose downloads were stopped from *since* on, as a person stopped wanting it: no
+    other copy is then looked for in their place."""
     from mediaman.domain.media_actions import swap as swaps
 
-    close_stopped(conn, engine, key)
+    close_stopped(conn, engine, key, user, seasons)
     forget_asked(key.kind, key.tmdb_id)
     # As the engine says it, never by what has left its queue: that may have been imported.
     for event in engine.events(kinds={EventKind.CANCELLED}, since=since):
@@ -574,15 +582,17 @@ def _check_importing(downloads: Sequence[QueueItem], searches: Sequence[QueueIte
         raise JobError("importing", "It’s being imported and can no longer be stopped.")
 
 
-def stop_row(conn: sqlite3.Connection, row: Row, seasons: Collection[int] = ()) -> None:
-    """Stop, as pressed on *row*: see stop_title. A show's *seasons* must be named, so that
+def stop_row(
+    conn: sqlite3.Connection, row: Row, seasons: Collection[int] = (), *, user: str | None = None
+) -> None:
+    """Stop, as *user* pressed on *row*: see stop_title. A show's *seasons* must be named, so that
     nothing is stopped that was listed only after the page was drawn."""
     _check_importing(row.downloads, row.searches)
     _check_offered(row, "stop")
     of_a_show = row.media is not None and row.media.kind == "tv"
     if of_a_show and not seasons and not _looks_again(row):
         raise JobError("changed", _CHANGED)
-    stop_title(conn, row, seasons)
+    stop_title(conn, row, seasons, user=user)
 
 
 def _here(engine: Engine, key: TitleKey) -> set[EpisodeRef | None]:
@@ -595,7 +605,11 @@ def _here(engine: Engine, key: TitleKey) -> set[EpisodeRef | None]:
 
 
 def cancel_row(
-    conn: sqlite3.Connection, row: Row, seasons: Collection[int], shown: Collection[tuple[int, int]]
+    conn: sqlite3.Connection,
+    row: Row,
+    seasons: Collection[int],
+    shown: Collection[tuple[int, int]],
+    user: str,
 ) -> dict[str, object]:
     """stop_row, and what became of it: ``arrived``, how many of the episodes *shown* as arriving
     are here all the same, ``all``, whether everything is, and ``again``, what asks for what was
@@ -620,12 +634,12 @@ def cancel_row(
     )
     listed = {e.season for p in row.parts for e in p.episodes}
     if copy:
-        stop_row(conn, row, seasons)
+        stop_row(conn, row, seasons, user=user)
         return {"arrived": 0, "all": False, "again": []}
     try:
         whole = not engine.files_of(key)
         try:
-            stop_row(conn, row, seasons)
+            stop_row(conn, row, seasons, user=user)
         except JobError as exc:
             # It may have come in while it was pressed.
             came = exc.code in ("importing", "changed") and _here(engine, key)
@@ -653,13 +667,19 @@ def _looks_again(row: Row) -> bool:
 
 
 def stop_title(
-    conn: sqlite3.Connection, row: Row, seasons: Collection[int] = (), *, copies: bool = True
+    conn: sqlite3.Connection,
+    row: Row,
+    seasons: Collection[int] = (),
+    *,
+    copies: bool = True,
+    user: str | None = None,
 ) -> None:
     """Stop the engine fetching what *row* lists and is not here yet, of *seasons* alone where
     any are given, so that later episodes still come. A film stops being wanted, as does a show
     none of which is here when all it lists is picked. A search for another copy is ended. A
     copy on its way to take the place of one that is here is dropped alone, and not at all
-    without *copies*. The library's files stay."""
+    without *copies*. The library's files stay. Of the asks it ends, *user*'s own is closed though
+    some of it is here."""
     key = row.media
     if key is None:
         raise JobError("changed", _CHANGED)
@@ -676,7 +696,7 @@ def stop_title(
         else:
             engine.set_wanted(key, False)
             stopped = row.downloads
-        close_stopped(conn, engine, key)
+        close_stopped(conn, engine, key, user, seasons or None)
         forget_asked(key.kind, key.tmdb_id)
     except EngineError as exc:
         raise _engine_error(exc) from exc

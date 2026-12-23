@@ -25,8 +25,7 @@
   var NEW_DAYS = 14;
   var DAY_MS = 86400000;
   // By what say.js calls it: what the title's own page does, short.
-  var SHORT = { 'Looking for a copy': 'Looking', 'Not looked for yet': 'Looking', Paused: 'On hold',
-    'Not found yet': 'Not available yet', 'Couldn’t find it': 'Not available yet', 'Last copy failed': 'Not available yet' };
+  var SHORT = { 'Looking for a copy': 'Looking' };
   var AGAIN_MS = 5000; // at least, from one asking to the next
   var SWEEP_MS = 1400; // past the arrival's animations
   var FILL_MS = 750; // past the colour's run to the top
@@ -66,7 +65,7 @@
     var live = own[item.key];
     var v = { kind: item.kind === 'movie' ? 'film' : 'show', state: item.state, fill: 0, day: item.release_date, setup: setup };
     if (live) {
-      ['state', 'group', 'told', 'stuck', 'percent', 'minutes', 'ready', 'of', 'several', 'looking', 'play'].forEach(function (name) { v[name] = live[name]; });
+      ['state', 'group', 'told', 'stuck', 'sought', 'percent', 'minutes', 'ready', 'of', 'several', 'looking', 'play'].forEach(function (name) { v[name] = live[name]; });
       v.fill = live.fill || 0;
       v.day = live.day || item.release_date;
       // The strip offers only what just came; what is there plays without that.

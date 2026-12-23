@@ -85,6 +85,7 @@ VIEWER = {
     "item": ITEM
     | {
         "since", "day", "arriving", "at", "copy", "episodes", "stuck", "making", "left", "coming",
+        "sought", "next_look",
     },
     "season": {
         "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
@@ -92,7 +93,7 @@ VIEWER = {
     },
     "part": {
         "state", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck",
-        "making", "replacing",
+        "making", "replacing", "sought", "next_look",
     },
 }  # fmt: skip
 
@@ -470,7 +471,7 @@ def test_each_season_is_told_by_what_is_there_and_what_brings_the_rest(client, f
     ("go", "status", "state"),
     [
         (lambda f, ref: None, "queued", "queued"),
-        (lambda f, ref: f.pause(ref), "queued", "paused"),
+        (lambda f, ref: f.pause(ref), "queued", "queued"),
         (lambda f, ref: f.downloaded(ref), "downloading", "almost_ready"),
         (lambda f, ref: f.hold(ref, "It would not unpack"), "needs_attention", "needs_attention"),
         (lambda f, ref: f.fail(ref, "It would not unpack"), "asked", "searching"),

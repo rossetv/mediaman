@@ -12,6 +12,7 @@ import pytest
 from fastapi.templating import Jinja2Templates
 
 from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
 from mediaman.web.repository import activity
 from mediaman.web.repository.history import viewer_for
 from mediaman.web.routes.activity import router
@@ -82,6 +83,7 @@ def test_an_admin_is_told_what_came_in_was_replaced_removed_or_not_got_and_who_a
         " SELECT id, 'tv_season', 2, 'Night Ferry' FROM audit_log WHERE action = 'evicted'"
     )
     _deed(people, "downloaded", "Added film 'Glass Harbour' by bob [tmdb:7]", hours=6, actor="bob")
+    _deed(people, "downloaded", "Asked for a copy of 'Dry Coast' by root", hours=7, actor="root")
 
     assert _told(people) == [
         (
@@ -93,6 +95,7 @@ def test_an_admin_is_told_what_came_in_was_replaced_removed_or_not_got_and_who_a
                 "ana removed Old Tide",
                 "Night Ferry was removed",
                 "bob asked for Glass Harbour",
+                "You asked for another copy of Dry Coast",
             ],
         )
     ]
@@ -161,6 +164,47 @@ def test_anyone_else_is_told_only_what_they_did_and_what_came_of_it(people):
             ],
         )
     ]
+
+
+def test_what_came_of_an_ask_is_told_for_as_long_as_the_page_goes_back(people):
+    """A request that is done is forgotten after a day; what came of it is not."""
+    asked = NOW - timedelta(days=9)
+    _record_dn(
+        people, email="", title="Night Ferry", media_type="tv", tmdb_id=9, tvdb_id=90,
+        service="sonarr", username="ana",
+    )  # fmt: skip
+    people.execute("UPDATE download_notifications SET created_at = ?", (asked.isoformat(),))
+    _deed(people, "re_downloaded", "Re-downloaded 'Old Tide' by ana", hours=24 * 9,
+          media_item_id="tmdb:8", actor="ana")  # fmt: skip
+    for title, tmdb_id in (("Paper Boats", 4), ("Taken Back", 5)):
+        detail = f"Added film '{title}' by ana [tmdb:{tmdb_id}]"
+        _deed(people, "downloaded", detail, hours=24 * 9, actor="ana")
+    for kind, tmdb_id in (("tv", 9), ("movie", 8), ("movie", 5)):
+        requested.record(people, "ana", kind, tmdb_id, asked)
+    people.execute(
+        "INSERT INTO cancelled_requests (user_id, media_type, tmdb_id, cancelled_at)"
+        " SELECT id, 'movie', 5, ? FROM admin_users WHERE username = 'ana'",
+        ((NOW - timedelta(days=8)).isoformat(),),
+    )
+    people.commit()
+    _event(people, "imported", "Night Ferry", hours=24 * 7, tmdb_id=9, episodes=[[1, 1]])
+    _event(people, "imported", "Old Tide", hours=24 * 7, tmdb_id=8)
+    _event(people, "imported", "A Show Of That Number", hours=24 * 7, tmdb_id=8, episodes=[[1, 1]])
+    _event(people, "imported", "Paper Boats", hours=24 * 7, tmdb_id=4)
+    _event(people, "imported", "Taken Back", hours=24 * 7, tmdb_id=5)
+    _event(people, "imported", "Not Theirs", hours=24 * 7, tmdb_id=6)
+    requested.settle(people, (), NOW - timedelta(days=6))
+    requested.settle(people, (), NOW)
+    assert not people.execute("SELECT 1 FROM user_download_requests").fetchone()
+
+    lines = [line for _, day in _told(people, "ana") for line in day]
+
+    assert sorted(line for line in lines if line.endswith("came in")) == [
+        "Night Ferry came in",
+        "Old Tide came in",
+        "Paper Boats came in",
+    ]
+    assert not [line for _, day in _told(people, "bob") for line in day]
 
 
 def test_the_page_holds_facts_alone(app_factory, authed_client, conn):

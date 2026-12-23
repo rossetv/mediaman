@@ -1835,7 +1835,7 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
         "On the way",
         ["Orchard Sought", "Looking for a copy"],
         ["Orchard Waiting", "Waiting for space"],
-        ["Orchard Held", "Paused"],
+        ["Orchard Held", "On hold"],
         ["Orchard Stopped", "Getting it"],
         # All in is coming in no more, and says what Downloads says of it.
         ["Orchard Nearly", "Nearly there"],
@@ -1845,8 +1845,8 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
         ["Orchard Unlisted", "Nearly there"],
         ["Orchard Row", "Nearly there"],
         "Still looking",
-        ["Orchard Wanted", "Not found yet"],
-        ["Orchard Broke", "Last copy failed"],
+        ["Orchard Wanted", "Not available yet"],
+        ["Orchard Broke", "Not available yet"],
         "Coming up",
         ["Orchard Unmade", "Out 10\u00a0Mar 2099"],
     ]

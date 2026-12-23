@@ -10,6 +10,7 @@ import pytest
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing import select
 from mediaman.domain.engine.importing.run import Folder, Result
 from mediaman.domain.engine.library import namesakes, store
 from tests.unit.domain.engine.test_dubbed_files import DANISH, _Dubs
@@ -229,6 +230,40 @@ def test_eight_refused_downloads_end_the_fetching(show, release, file, minutes):
     # By itself it is looked for once a week from then on.
     week = planner.next_search_at(NOW, gave_up_at=NOW, last_searched_at=NOW) - NOW
     assert row["gave_up_at"] is not None and week == timedelta(days=7)
+
+
+def _fetched_in_ten_rounds(show, copies, reason="backlog", **download):
+    """How often each of *copies*, a release and its size, is fetched while both stay on offer."""
+    count = 0
+    for _ in range(10):
+        for release, size in copies:
+            if show.search(release, reason=reason):
+                count += 1
+                done, _ = _comes(show, release=release, size=size, **download)
+                assert done.result is Result.FAILED
+    return count
+
+
+def test_one_post_under_two_names_is_fetched_once_under_each(show):
+    copies = [(EPISODE.format("ONE"), 0), (EPISODE.format("ONE") + "-Repost", 0)]
+    assert _fetched_in_ten_rounds(show, copies, minutes=29) == 2
+
+
+def test_two_far_longer_copies_are_each_fetched_once_for_a_good_file(show):
+    show.set(show.tagged(1, "Harbour.Lights.S01E01.720p.HDTV.x264-OWN", '["en"]'),
+             quality_name="HDTV-720p", quality_known=1)  # fmt: skip
+    longer = "Harbour.Lights.S01E01.EXTENDED.1080p.WEB-DL.H.264-{}"
+    copies = [(longer.format("ONE"), 1), (longer.format("TWO"), 40)]
+    assert (
+        _fetched_in_ten_rounds(show, copies, "cutoff", minutes=130, there=60, origin="upgrade") == 2
+    )
+
+
+def test_a_release_freed_once_for_its_length_is_not_freed_again(show, monkeypatch):
+    """Whatever has the two refused though they agree."""
+    monkeypatch.setattr(select, "agree", lambda _one, _other: False)
+    copies = [(EPISODE.format("ONE"), 1), (EPISODE.format("TWO"), 40)]
+    assert _fetched_in_ten_rounds(show, copies, minutes=29) == 4
 
 
 def test_a_release_in_another_language_is_not_even_fetched_for_a_file_that_is_wrong_for_that(show):

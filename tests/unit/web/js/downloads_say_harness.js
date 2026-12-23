@@ -40,7 +40,7 @@ const scenarios = {
   notes: () => {
     const notes = (outage, stops, admin) => D.notes(outage, stops, admin, NOW).map((n) => [n.title, n.line, n.link && n.link.href]);
     return {
-      spent: notes('', ['indexer_used_up', 'indexer_limited'], true),
+      spent: notes('', ['indexer_key', 'indexer_down'], true),
       causes: Object.fromEntries(['no_nzbget', 'nzbget_off', 'nzbget_down', 'nzbget_address', 'nzbget_login', 'nzbget_never',
         'nzbget_password_unreadable', 'nzbget_no_history', 'nzbget_paused', 'nzbget_news_server', 'nzbget_no_news', 'not_started', 'no_indexer',
         'indexers_off', 'indexer_key', 'no_folders', 'category_missing', 'library_away', 'folder_missing', 'folder_slow', 'folder_unseen',
@@ -89,8 +89,25 @@ const scenarios = {
     };
   },
   failedCopy: () => {
-    const item = { ...find('admin', 'movie-503'), state: 'searching', told: 'failed', looking: false, group: 'looking' };
+    const item = { ...find('admin', 'movie-503'), state: 'searching', told: 'failed', sought: true, looking: false, group: 'looking' };
     return { say: D.say(item), facts: D.facts(item) };
+  },
+  usedUp: () => {
+    const of = (stops, admin) => D.notes('', stops, admin, NOW).map((n) => [n.title, n.line, n.tone, !!n.link]);
+    const until = 'used_up 2026-03-05T23:30:00+00:00';
+    return {
+      admin: of([until], true), viewer: of([until], false), unknown: [...of(['used_up'], true), ...of(['used_up'], false)],
+      over: [true, false].flatMap((admin) => of(['used_up 2026-03-05T17:59:00+00:00'], admin)),
+      beside: of(['folder_missing', until], true), full: of(['nzbget_full'], true),
+    };
+  },
+  put_off: () => {
+    const as = (who, told, sought) => {
+      const item = { ...find(who, 'movie-503'), told, sought, looking: false, next_look: '2026-03-05T23:30:00+00:00' };
+      return { pill: D.pill(item).text, facts: D.facts(item) };
+    };
+    const each = (who) => Object.fromEntries(['turn', 'daily_limit', 'unavailable', 'client_busy', 'unheard', 'not_fetched'].map((told) => [told, as(who, told, false)]));
+    return { admin: each('admin'), viewer: each('viewer'), before: as('viewer', 'daily_limit', true).pill };
   },
   grouped: () => {
     const of = (stops, admin) => D.notes('', stops, admin, NOW).map((n) => [n.title, n.line, n.tone]);
@@ -140,7 +157,7 @@ const scenarios = {
       noTime: D.say({ ...find('admin', 'movie-512'), minutes: null, percent: null }),
       told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away', 'unheard'].map((told) => [told, D.facts({ ...searching, told })])),
       turn: (() => {
-        const item = { ...searching, looking: false, told: 'turn', group: 'way' };
+        const item = { ...searching, looking: false, told: 'turn', group: 'way', sought: false };
         return { say: D.say(item), facts: D.facts(item), viewers: D.facts({ ...item, can: [] }) };
       })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),

@@ -231,7 +231,7 @@ const SCENARIOS = {
     const out = { searching: seen(p) };
     await p.poll({ state: 'queued', progress: 0 });
     out.queued = seen(p);
-    await p.poll({ state: 'searching', looking: false });
+    await p.poll({ state: 'searching', looking: false, sought: true, told: 'none_found' });
     out.notFound = seen(p);
     await p.poll(RUNNING);
     out.downloading = seen(p);
@@ -273,9 +273,9 @@ const SCENARIOS = {
       noRoom: { state: 'needs_attention', progress: 0, stuck: 'room' },
       room: { state: 'almost_ready', space: 'making_room', progress: 0 },
       quietRoom: { state: 'almost_ready', space: 'waiting', progress: 0 },
-      gaveUp: { state: 'given_up', progress: 0 },
+      gaveUp: { state: 'given_up', progress: 0, sought: true },
       serverDown: { state: 'searching', progress: 0, looking: false, told: 'news_server' },
-      unnamed: { state: 'searching', progress: 0, looking: false, told: 'unnamed_packs' },
+      unnamed: { state: 'searching', progress: 0, looking: false, told: 'unnamed_packs', sought: true },
       turn: { state: 'searching', progress: 0, looking: false, told: 'turn' },
       coming: { state: 'coming', progress: 0, day: '2027-01-12' },
       setup: { state: 'searching', progress: 0, setup: 'An admin has to finish setting up downloads.' },

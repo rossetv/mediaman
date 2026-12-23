@@ -49,7 +49,6 @@ def _title(name: str = "Paper Lanterns", site: str = SITE, **more: object) -> di
         "band": "#35251d",
         "play_url": f"{site}/play/{slug}" if site else "",
         "title_url": f"{site}/title/{slug}" if site else "",
-        "others_carry_on": False,
         **more,
     }
 
@@ -67,7 +66,7 @@ def _request(
         titles=titles or [_title(site=site)],
         count=(len(titles) or 1) + more,
         more=more,
-        looking=looking_line("", ready_mail=True),
+        looking=looking_line([""], ready_mail=True),
         home_url=f"{site}/" if site else "",
         settings_url=f"{site}/settings" if site else "",
         stop_url=f"{site}/stop" if site else "",

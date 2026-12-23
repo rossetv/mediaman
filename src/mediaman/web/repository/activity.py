@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 
 from mediaman.domain.engine.api import EventKind
-from mediaman.domain.engine.live.events import read_events
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
@@ -33,6 +32,9 @@ _DEEDS = {
 }
 _KEEPS = _FILTER_MAP["kept"]
 _SEASON_ID = re.compile(r"(?:tmdb|tvdb):\d+:s(\d+)")
+#: The TMDB id the audit log has of a film, in an event's text, and of a title fetched again.
+_FILM_ID = re.compile(r"\[tmdb:(\d+)\]")
+_TITLE_ID = re.compile(r"tmdb:(\d+)")
 _ANOTHER_COPY = "Asked for a copy of "
 
 #: The words before and after the title, where somebody did it and where mediaman did.
@@ -141,6 +143,9 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
 
 def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
     """How the engine's downloads ended: only what is in the library has come in."""
+    # Imported here: a server with downloads off loads none of the engine's own code.
+    from mediaman.domain.engine.live.events import read_events
+
     asked = None if viewer.is_admin else _asked_at(conn, viewer)
     for event in read_events(conn, since=since, kinds=_ENDS):
         if asked is not None:
@@ -155,12 +160,49 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
 
 
 def _asked_at(conn: sqlite3.Connection, viewer: repo.Viewer) -> dict[tuple[str, int], datetime]:
-    rows = conn.execute(
-        "SELECT media_type, tmdb_id, MIN(requested_at) FROM user_download_requests"
-        " WHERE user_id = ? GROUP BY media_type, tmdb_id",
-        (viewer.user_id,),
-    )
-    return {(kind, tmdb_id): at for kind, tmdb_id, when in rows if (at := parse_iso_utc(when))}
+    """When *viewer* first asked for each title they did not take back, by the notes of asks, which
+    stay when a request is done, and by what the audit log names with its TMDB id."""
+    asks: list[tuple[str, int, str]] = [
+        ("movie" if row[0] == "movie" else "tv", row[1], row[2])
+        for row in conn.execute(
+            "SELECT media_type, tmdb_id, requested_at FROM user_download_requests"
+            " WHERE user_id = ? UNION ALL"
+            " SELECT media_type, tmdb_id, created_at FROM download_notifications"
+            # A name may have been another person's before.
+            " WHERE username = ? AND tmdb_id IS NOT NULL AND created_at >= ?",
+            (viewer.user_id, viewer.username, viewer.created_at),
+        )
+    ]
+    for where in repo.scopes(viewer):
+        where.add("al.action IN ('downloaded', 're_downloaded')")
+        # rationale: *where* is made of fixed fragments; every value is bound
+        for media_id, detail, when in conn.execute(  # nosec B608
+            f"SELECT al.media_item_id, al.detail, al.created_at FROM audit_log al WHERE {where}",
+            where.params,
+        ).fetchall():
+            if found := _FILM_ID.search(detail or ""):
+                asks.append(("movie", int(found[1]), when))
+            elif found := _TITLE_ID.fullmatch(media_id):
+                # A film and a show can have one number: the name says which it is.
+                kinds = conn.execute(
+                    "SELECT DISTINCT title_kind FROM engine_events WHERE tmdb_id = ? AND title = ?",
+                    (int(found[1]), event_title("re_downloaded", media_id, detail)),
+                )
+                asks += [(row[0], int(found[1]), when) for row in kinds]
+    taken_back = {
+        (row[0], row[1]): row[2]
+        for row in conn.execute(
+            "SELECT media_type, tmdb_id, cancelled_at FROM cancelled_requests WHERE user_id = ?",
+            (viewer.user_id,),
+        )
+    }
+    first: dict[tuple[str, int], datetime] = {}
+    for kind, tmdb_id, when in asks:
+        at = parse_iso_utc(when)
+        gone = parse_iso_utc(taken_back.get((kind, tmdb_id)))
+        if at is not None and (gone is None or at > gone):
+            first[kind, tmdb_id] = min(at, first.get((kind, tmdb_id), at))
+    return first
 
 
 def _watched(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:

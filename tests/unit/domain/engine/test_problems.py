@@ -10,6 +10,7 @@ import pytest
 from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING, CLIENT_PAUSED
 from mediaman.domain.engine.problems import (
     CODES,
+    CannotFile,
     Facts,
     IndexerFacts,
     LibraryFacts,
@@ -59,6 +60,10 @@ CASES = [
         "no_folders",
         "setup",
         None,
+    ),
+    *(
+        (replace(FINE, cannot_file=CannotFile(what, NOW, ("tv",))), "cannot_file", "stop", what)
+        for what in ("no_folder", "not_unpacked", "not_writable")
     ),
     (_nzbget("silent"), "nzbget_down", "stop", None),
     (_nzbget("silent", worked=False), "nzbget_never", "stop", None),
@@ -326,3 +331,18 @@ def test_disks_that_have_not_answered_are_each_named(trouble):
 
     assert problem.folders == (("movie", "/media/films"), ("tv", "/other/tv"))
     assert "/media/films" in problem.text and "/other/tv" in problem.text
+
+
+@pytest.mark.parametrize(
+    ("what", "kind", "told"),
+    [
+        ("not_writable", "movie", False),
+        ("not_writable", "tv", True),
+        ("not_unpacked", "movie", True),
+    ],
+)
+def test_a_folder_already_named_is_not_told_of_twice(what, kind, told):
+    facts = replace(
+        _trouble("not_writable", "/media/films"), cannot_file=CannotFile(what, NOW, (kind,))
+    )
+    assert ("cannot_file" in [code for code, _ in _said(facts)]) is told

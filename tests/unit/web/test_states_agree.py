@@ -382,10 +382,11 @@ def test_a_card_says_the_words_of_its_title_s_page(conn, fake, pages, state, key
 
 
 @pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
-def test_a_download_that_is_tried_again_is_being_got_on_the_page_and_its_cards(
-    conn, fake, pages, key
+@pytest.mark.parametrize("go", [_held, _paused], ids=["tried-again", "paused-alone"])
+def test_a_download_that_stands_still_a_while_is_being_got_on_the_page_and_its_cards(
+    conn, fake, pages, key, go
 ):
-    _held(World(conn, fake, key))
+    go(World(conn, fake, key))
     conn.commit()
     harness = Path(__file__).parent / "js" / "title_words_harness.js"
     calls = []
@@ -406,10 +407,12 @@ def test_a_download_that_is_tried_again_is_being_got_on_the_page_and_its_cards(
     ("searches", "outcome", "said"),
     [
         (0, "", "Looking for a copy"),
-        (1, "", "Not available yet"),
+        (0, "daily_limit", "Looking for a copy"),
+        (3, "unavailable", "Looking for a copy"),
+        (1, "none_found", "Not available yet"),
         (1, "grabbed", "Not available yet"),
     ],
-    ids=["never-searched", "found-nothing", "copy-failed"],
+    ids=["never-searched", "used-up", "no-answer", "found-nothing", "copy-failed"],
 )
 def test_a_card_of_a_search_that_only_waits_says_what_its_title_s_page_says(
     conn, fake, pages, monkeypatch, searches, outcome, said, go, key
@@ -470,10 +473,10 @@ def test_a_press_is_told_by_the_page_and_the_list_at_once(conn, fake, pages, mon
         assert {k: item[k] for k in listed} == listed
 
 
-def test_a_paused_download_is_told_as_paused_before_one_that_only_waits(conn, fake):
+def test_one_paused_download_is_told_as_one_that_waits_its_turn(conn, fake):
     _each(_queued, _paused)(World(conn, fake, SHOW))
 
-    assert engine_status(conn, fake, SHOW, None)["state"] == "paused"
+    assert engine_status(conn, fake, SHOW, None)["state"] == "queued"
 
 
 def test_a_card_of_a_title_that_waits_for_a_yes_is_on_hold_as_its_page_is(
