@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
@@ -15,6 +17,8 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import reads
+from mediaman.domain.eviction import aside
+from mediaman.domain.eviction import line as line_module
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.line import (
@@ -26,7 +30,8 @@ from mediaman.domain.eviction.line import (
     scan_zone,
 )
 from mediaman.domain.eviction.playing import PlayingNow
-from mediaman.platform.storage import deletion, mounts
+from mediaman.domain.eviction.removed import note_removal
+from mediaman.platform.storage import deletion, disk_reads, mounts
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
@@ -271,6 +276,41 @@ def test_a_title_whose_dates_cannot_be_read_holds_its_show(conn, root):
         "show-s2",
     }
     assert line[0].media_item_id == "fine"
+
+
+def test_dates_that_cannot_be_read_are_said_only_where_the_files_say_nothing(
+    conn, root, tmp_path_factory, monkeypatch
+):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    monkeypatch.setitem(globals(), "FOLDER", str(elsewhere.parent))
+    _movie(conn, elsewhere, "outside")
+    _movie(conn, root, "inside")
+    conn.execute("UPDATE media_items SET added_at = 'garbage'")
+
+    assert _status(conn) == {
+        "outside": ("outside_folders", None),
+        "inside": ("unreadable", "dates_unread"),
+    }
+
+
+def test_a_season_held_by_a_link_says_so_though_its_show_has_unread_dates(conn, root, tmp_path):
+    _season(conn, root, "show", 1)
+    _season(conn, root, "show", 2)
+    episode = root / "show" / "e1.mkv"
+    episode.parent.mkdir(exist_ok=True)
+    episode.write_bytes(b"x")
+    os.link(episode, tmp_path / "other-link.mkv")
+    _track(conn, "show-s1", str(episode))
+    conn.execute("UPDATE media_items SET added_at = 'garbage' WHERE id = 'show-s2'")
+
+    assert _status(conn)["show-s1"] == ("unreadable", "hardlinked")
+
+
+def test_a_title_whose_file_list_cannot_be_read_is_unreadable(conn, root):
+    _movie(conn, root, "film")
+    conn.execute("UPDATE media_items SET tracked_files = '{'")
+
+    assert _status(conn) == {"film": ("unreadable", None)}
 
 
 def test_a_title_outside_the_delete_folders_is_held(conn, root, tmp_path_factory, monkeypatch):
@@ -683,7 +723,7 @@ def test_a_title_on_another_disk_than_its_delete_root_is_outside_the_folders(
 
     status = _status(conn)
 
-    assert status["mounted"][0] == "outside_folders"
+    assert status["mounted"] == ("unreadable", "cannot_delete")
     assert status["same-disk"][0] == "reclaimable"
 
 
@@ -694,6 +734,79 @@ def test_a_disk_that_cannot_be_read_has_its_available_worked_from_the_mark_it_re
     figures = _figures(conn, disk, [], ON, NOW)
     assert figures.keep_free_bytes == 20 * GB
     assert figures.available_bytes == figures.free_bytes - figures.keep_free_bytes
+
+
+def test_files_a_slow_disk_has_yet_to_give_back_are_not_other(conn, root):
+    disk = _disk()
+    other = available(conn, disks=[disk], playing=NOBODY, cfg=ON, now=NOW).other_bytes
+    waiting = root / deletion.ASIDE / ("0" * 32)
+    waiting.parent.mkdir()
+    waiting.write_bytes(b"x" * 1000)
+    note_removal(conn, str(waiting), 1000, at=NOW)
+
+    storage = available(conn, disks=[disk], playing=NOBODY, cfg=ON, now=NOW)
+
+    assert storage.other_bytes == other - 1000
+    parts = storage.stays_bytes + storage.reclaimable_bytes + storage.free_bytes
+    assert storage.leaving_bytes == 1000
+    assert parts + storage.leaving_bytes == storage.total_bytes
+
+
+def test_silent_folders_of_a_removal_are_waited_for_together_and_an_untrusted_disk_not_asked(
+    conn, root, monkeypatch
+):
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.3)
+    note_removal(conn, f"{root}/{deletion.ASIDE}/{'0' * 32}", 1000, at=NOW)
+    silent = {f"{root}/silent-{n}" for n in range(3)}
+    monkeypatch.setattr(aside, "folders", lambda _conn: {str(root), "/gone/films", *silent})
+    release, asked = threading.Event(), []
+
+    def waiting(folder):
+        asked.append(folder)
+        if folder in silent:
+            release.wait(5)
+        return {f"{folder}/one": 1000}
+
+    monkeypatch.setattr(aside, "waiting", waiting)
+    gone = LibraryDisk("/gone", ("2",), ("/gone",), 0, 0, False, "no answer")
+
+    started = time.monotonic()
+    storage = available(conn, disks=[_disk(), gone], playing=NOBODY, cfg=ON, now=NOW)
+    took = time.monotonic() - started
+    release.set()
+
+    assert took < 0.7
+    assert storage.leaving_bytes == 1000
+    assert "/gone/films" not in asked
+
+
+@pytest.mark.parametrize(
+    ("why", "reason"),
+    [
+        ("hand_picked", "hand_picked"),
+        ("not_tracked", "not_tracked"),
+        ("none_found", "none_found"),
+        ("error", "dates_unread"),
+    ],
+)
+def test_unread_dates_never_hide_why_a_title_could_not_come_back(
+    conn, root, monkeypatch, why, reason
+):
+    _movie(conn, root, "m")
+    conn.execute("UPDATE media_items SET added_at = 'garbage'")
+    if why == "hand_picked":
+        monkeypatch.setattr(line_module, "hand_picked_ids", lambda _conn: {"m"})
+    elif why == "not_tracked":
+        monkeypatch.setattr(line_module, "_engine_keys", lambda _engine, _rows: ({}, set()))
+    else:
+        conn.execute(
+            "INSERT INTO copy_checks (media_item_id, checked_at, found, reason)"
+            " VALUES ('m', ?, 0, ?)",
+            (_ago(1), why),
+        )
+    cfg = replace(ON, evict_only_recoverable=True)
+
+    assert _status(conn, cfg=cfg)["m"] == ("unreadable", reason)
 
 
 def _track(conn, media_id, *paths):
@@ -745,8 +858,8 @@ def test_a_title_whose_path_goes_round_in_a_loop_of_links_holds_back_only_itself
 
     assert _status(conn) == {
         "kept": ("kept", None),
-        "other": ("outside_folders", None),
-        "inside": ("outside_folders", None),
+        "other": ("unreadable", "cannot_delete"),
+        "inside": ("unreadable", "cannot_delete"),
         "sound": ("reclaimable", None),
     }
 

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from mediaman.domain.library.scanner import runner
 from mediaman.platform.db import init_db
@@ -247,6 +248,19 @@ class TestLibraryPlexDidNotAnswerFor:
         summary = self._scan(conn, {"9": "Plex does not list it"}, ids=("9",), listed=())
 
         assert runner.scan_end(summary) == ("error", runner.SCAN_FAILED_NO_LIBRARY)
+
+
+def test_a_sync_names_what_it_could_not_read_and_counts_what_plex_no_longer_lists(conn):
+    _seed_plex_settings(conn, ["1", "9"])
+    plex = _make_plex_mock([{"id": "1", "title": "Films", "type": "movie"}])
+    plex.get_movie_items.side_effect = requests.ConnectionError
+    with (
+        patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=plex),
+        patch("mediaman.platform.crypto.decrypt_value", return_value="fake-token"),
+    ):
+        result = runner.run_library_sync(conn, "test-secret")
+
+    assert (result["errors"], result["unread"], result["gone"]) == (2, ["Films"], 1)
 
 
 @pytest.mark.parametrize("says", ["shed-id", None])

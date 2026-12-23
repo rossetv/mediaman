@@ -8,55 +8,65 @@
 {% set limit_on = settings.get('daily_limit_on', True) not in no %}
 {% set recoverable = settings.get('evict_only_recoverable', True) not in no %}
 
-{# With downloads switched off, nothing is evicted whatever these are set to. #}
-{% set switched_off = "Downloads are switched off on this server, so nothing is evicted." %}
-{% set mode_sub = switched_off if not engine_on else "When on, titles are evicted when a disk needs room. When off, nothing is evicted, and a download waits when its disk is full." %}
-{% set recoverable_sub = "Before a title is evicted, mediaman checks that a copy can still be found on your indexers. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers." if engine_on else switched_off %}
+{% set on = mode == 'on' %}
 
-{% call c.setg_block("setg-cleanup", "Cleanup", "A title is evicted only when its disk needs the room, the longest untouched first. Kept titles are never evicted.") %}
+{% call c.setg_block("setg-cleanup", "Cleanup", "Makes room when a disk runs short. Kept titles always stay.") %}
 
-  {# The same figures as the storage panel, drawn with its bar and swatches; painted by overview.js.
-     Until the disks are read the key and words of about their length hold their room unseen. #}
+  {# The storage panel's figures, bar and swatches, painted by overview.js; until the disks are read
+     a key of about its length holds its room unseen. #}
   {% set bare = storage_shape == 'bare' %}
-  <div class="set-now is-loading" id="set-now">
+  <div class="set-now is-loading" id="set-now"{% if not engine_on %} data-downloads="off"{% endif %}>
     <div class="space-bar__track set-now__bar skel" id="set-now-bar" aria-hidden="true"{% if bare %} hidden{% endif %}></div>
     <p class="set-now__key" id="set-now-key"{% if bare %} hidden{% endif %}><span><i class="space-sw"></i>Stays <b>000 GB</b></span><span><i class="space-sw space-hatch"></i>Reclaimable <b>0.00 TB</b></span><span><i class="space-sw space-sw--free"></i>Free <b>000 GB</b></span></p>
-    <p id="set-now-words">Reading the disks…<span class="set-now__hold">{% if bare %} Give the libraries a folder under Libraries &amp; Paths to see them.{% else %} of 0.00 TB: 0.00 TB reclaimable and 000 GB free, less the 000 GB the disks keep free. Open the storage panel{% endif %}</span></p>
+    <p id="set-now-words">Reading the disks…</p>
   </div>
 
+  {# overview.js shows the rows and the words of each switch's position as the switches are turned. #}
+  {% macro words(switch, is_on, when_on, when_off) -%}
+    <span data-while="{{ switch }}"{% if not is_on %} hidden{% endif %}>{{ when_on }}</span><span data-unless="{{ switch }}"{% if is_on %} hidden{% endif %}>{{ when_off }}</span>
+  {%- endmacro %}
+
   {% call c.setg_card() %}
-    {% call c.setg_row("Automatic eviction", mode_sub) %}
-      <span class="tog {% if mode == 'on' %}on{% endif %}" role="switch" tabindex="0" aria-label="Automatic eviction"
+    {% call c.setg_row("Automatic eviction", words("eviction_mode", on, "Evicts the longest untouched titles when a disk runs short.", "Nothing is evicted. Downloads wait when their disk is full.")) %}
+      <span class="tog {% if on %}on{% endif %}" role="switch" tabindex="0" aria-label="Automatic eviction"
             data-toggle data-target="eviction_mode" data-on-value="on" data-off-value="off"
-            aria-checked="{{ 'true' if mode == 'on' else 'false' }}"></span>
+            aria-checked="{{ 'true' if on else 'false' }}"></span>
       <input type="hidden" id="eviction_mode" value="{{ mode }}">
     {% endcall %}
-    {% call c.setg_row("Keep free on each disk", "Titles are evicted until this much is free again, on top of what is arriving. ZFS and btrfs pools want more: about a tenth of the pool.") %}
+    <div data-row="keep_free_gb"{% if not on %} hidden{% endif %}>
+    {% call c.setg_row("Keep free on each disk") %}
       <div class="thresh-field">
-        <input class="inp inp--num" type="number" id="keep_free_gb" aria-label="Space to keep free on each disk, in GB"
+        <input class="inp inp--num" type="number" id="keep_free_gb" aria-label="Keep free on each disk, in GB"
                value="{{ settings.get('keep_free_gb', 20) }}" min="1" max="1000">
         <span class="unit">GB</span>
       </div>
     {% endcall %}
-    {% call c.setg_row("Most to evict in a day", "The most one disk may evict in a day. A download that needs more than what is left of today’s limit waits. Allow more, in the storage panel, lets it through, and so does the next day’s allowance when it covers the need.") %}
-      <div class="thresh-field">
-        <input class="inp inp--num" type="number" id="daily_limit_gb" aria-label="Most to evict from one disk in a day, in GB"
-               value="{{ settings.get('daily_limit_gb', 250) }}" min="10" max="10000"{% if not limit_on %} disabled{% endif %}>
-        <span class="unit">GB</span>
-      </div>
-    {% endcall %}
-    {% call c.setg_row("Limit what is evicted in a day", "Switch it off to evict as much as a disk needs, however much that is.") %}
-      <span class="tog {% if limit_on %}on{% endif %}" role="switch" tabindex="0" aria-label="Limit what is evicted in a day"
-            data-toggle data-target="daily_limit_on" data-enables="daily_limit_gb"
-            aria-checked="{{ 'true' if limit_on else 'false' }}"></span>
-      <input type="hidden" id="daily_limit_on" value="{{ 'true' if limit_on else 'false' }}">
-    {% endcall %}
-    {% call c.setg_row("Only evict what can be downloaded again", recoverable_sub) %}
+    </div>
+    <div data-row="evict_only_recoverable"{% if not on %} hidden{% endif %}>
+    {% call c.setg_row("Only evict what can be downloaded again", words("evict_only_recoverable", recoverable, "If no other copy is found, the title stays.", "An evicted title may be gone for good.")) %}
       <span class="tog {% if recoverable %}on{% endif %}" role="switch" tabindex="0" aria-label="Only evict what can be downloaded again"
             data-toggle data-target="evict_only_recoverable"
             aria-checked="{{ 'true' if recoverable else 'false' }}"></span>
       <input type="hidden" id="evict_only_recoverable" value="{{ 'true' if recoverable else 'false' }}">
     {% endcall %}
+    </div>
+    <div data-row="daily_limit_on"{% if not on %} hidden{% endif %}>
+    {% call c.setg_row("Limit evictions per day", words("daily_limit_on", limit_on, "A download that needs more waits until the next day.", "A disk evicts as much as it needs.")) %}
+      <span class="tog {% if limit_on %}on{% endif %}" role="switch" tabindex="0" aria-label="Limit evictions per day"
+            data-toggle data-target="daily_limit_on"
+            aria-checked="{{ 'true' if limit_on else 'false' }}"></span>
+      <input type="hidden" id="daily_limit_on" value="{{ 'true' if limit_on else 'false' }}">
+    {% endcall %}
+    </div>
+    <div data-row="daily_limit_gb"{% if not (on and limit_on) %} hidden{% endif %}>
+    {% call c.setg_row("Most per disk each day") %}
+      <div class="thresh-field">
+        <input class="inp inp--num" type="number" id="daily_limit_gb" aria-label="Most per disk each day, in GB"
+               value="{{ settings.get('daily_limit_gb', 250) }}" min="10" max="10000">
+        <span class="unit">GB</span>
+      </div>
+    {% endcall %}
+    </div>
   {% endcall %}
 
 {% endcall %}

@@ -274,3 +274,7 @@ def test_the_row_s_clip_leaves_room_for_an_arrival_s_glow_and_moves_nothing() ->
     assert glow
     assert room[1] == room[2]
     assert int(glow[1]) < int(room[1])
+
+
+def test_behind_what_the_address_names_the_row_waits_until_the_home_is_shown() -> None:
+    assert _run("behind") == {"before": 0, "after": 1, "keys": ["movie-1"]}

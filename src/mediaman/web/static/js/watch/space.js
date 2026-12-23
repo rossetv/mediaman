@@ -40,7 +40,7 @@
     shared_file: 'Another title uses its files',
     unchecked: 'Not checked yet', not_tracked: 'Can’t be downloaded again',
     downloading: 'Downloading', queue_unreadable: 'Couldn’t check downloads',
-    unreadable: 'Can’t be read', outside_folders: 'In a folder mediaman may not delete from',
+    unreadable: 'Can’t be read', dates_unread: 'Dates can’t be read', cannot_delete: 'mediaman can’t delete its files', outside_folders: 'In a folder mediaman may not delete from',
     // A copy check saved before an upgrade can still say this, until it is checked again.
     not_in_arr: 'Can’t be downloaded again'
   };
@@ -2657,7 +2657,8 @@
     if (noFree && pinned === 'free') { pinned = ''; lightPart(''); }
     st.free.box.classList.toggle('is-none', !!k || noFree);
     setStat(st.free, k ? null : s.free_bytes, swap);
-    put(st.free.cap, k ? 'not part of it' : 'empty now', swap);
+    // What was removed and is still on the disk is in none of the three.
+    put(st.free.cap, k ? 'not part of it' : s.leaving_bytes ? size(s.leaving_bytes) + ' more on its way' : 'empty now', swap);
     // The bar: each kind's share, its hatched part what is reclaimable.
     var total = s.total_bytes || 1;
     Z.segs.forEach(function (b) {

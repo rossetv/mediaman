@@ -171,19 +171,19 @@ def test_a_dub_the_title_or_its_rules_want_is_taken(duel, wants):
 def test_english_is_foreign_to_no_show_whose_rules_name_no_language(duel):
     duel.conn.execute("UPDATE engine_series SET original_language = 'ja'")
     duel.conn.commit()
-    assert duel.search(_name(1, said="ENGLISH")) != []
+    assert duel.search(_name(1, said="ENGLISH")) == []
     assert duel.search(_name(1, said="DANISH")) == []
     duel.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'de'")
     duel.conn.commit()
     assert duel.search(_name(1, said="ENGLISH")) == []
 
 
-def test_a_dub_of_a_show_with_a_name_of_its_own_is_taken_as_ever(duel):
+def test_a_dub_of_a_show_with_a_name_of_its_own_is_refused_too(duel):
     alone, _ = duel.show("Quiet Garden", 913, 2015, 45, ("One",), "2015-02-21")
     duel.conn.execute("UPDATE engine_series SET original_language = 'en'")
     duel.conn.commit()
     duel.unit, duel.tags = Unit("tv", alone, 1), {}
-    assert duel.search("Quiet.Garden.S01E01.DANISH.1080p.WEB-DL.H.264-GRP") != []
+    assert duel.search("Quiet.Garden.S01E01.DANISH.1080p.WEB-DL.H.264-GRP") == []
 
 
 def test_the_word_of_a_language_in_an_episodes_title_makes_no_dub_of_it(duel):
@@ -509,7 +509,7 @@ def test_copies_left_as_the_file_there_stays_make_no_season_wary(duel, alone):
     assert duel.search(silent) == [silent]
 
 
-def test_eight_wrong_seasons_are_enough_for_the_one_episode_missing(duel):
+def test_three_wrong_seasons_are_enough_for_the_one_episode_missing(duel):
     for episode in duel.eps[:3]:
         duel.file(duel.old, [episode], _uk(1), name=f"{episode}.mkv", quality="WEBDL-1080p")
     names = [f"Cooking.Duel.S01.v{i}x.1080p.WEB-DL.x264-GR{i:02d}" for i in range(12)]
@@ -523,7 +523,7 @@ def test_eight_wrong_seasons_are_enough_for_the_one_episode_missing(duel):
         )  # fmt: skip
         for name in inside:
             (duel.job / name).unlink(missing_ok=True)
-    assert len(fetched) == 8
+    assert len(fetched) == namesakes.TRIES
 
 
 def test_a_person_who_asks_again_lifts_it(duel):

@@ -114,7 +114,7 @@ class Server {
     if (url.startsWith('/api/dashboard/reclaimable')) return this.recl;
     if (url === '/api/dashboard/evicted') return this.evicted;
     if (url === '/api/downloads') return this.downloads;
-    if (url === '/api/users/me/notifications') return { email: 'a@example.com', ready: true, mail_ready: true };
+    if (url === '/api/users/me/notifications') return { email: null, ready: true, mail_ready: true, mail: null };
     if (url.startsWith('/api/watch/again?')) return { titles: this.coming };
     if (url.startsWith('/api/dashboard/heaviest')) {
       const k = /kind=(\w+)/.exec(url)[1];
@@ -411,6 +411,12 @@ const scenarios = {
   },
 
   // The line that says what makes up the figure, with free space under what the disks keep free.
+  async leaving() {
+    const p = await page((s) => { s.stats.storage.leaving_bytes = 12 * GB; });
+    await p.open();
+    return { stats: p.all('.space-stat').map((s) => s.textContent) };
+  },
+
   async shortOfKeepFree() {
     const p = await page((s) => {
       Object.assign(s.stats.storage, { above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * GB, reclaimable_bytes: 40 * GB, keep_free_bytes: 20 * GB, disks: [s.stats.storage.disks[0]] });

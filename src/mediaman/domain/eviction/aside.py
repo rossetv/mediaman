@@ -41,6 +41,8 @@ _again: set[str] = set()
 _turns: defaultdict[Hashable, threading.Lock] = defaultdict(threading.Lock)
 # The files that could not be removed when last tried, and the folders that could not be read.
 _stuck: set[str] = set()
+# What is being removed now, with its bytes: a disk may take the name out long before the room is back.
+_going: dict[str, int] = {}
 _unread: set[str] = set()
 
 
@@ -78,7 +80,11 @@ def waiting(folder: str) -> dict[str, int] | None:
     """The files put aside in *folder* that are still to go, with the bytes each frees; None when
     the disk does not say, or not in time."""
     found = _reads.read(folder, _look)
-    return found and {path: size for path, size in found.items() if path not in _stuck}
+    if found is None:
+        return None
+    with _lock:
+        going = {p: s for p, s in _going.items() if os.path.dirname(os.path.dirname(p)) == folder}
+    return {path: size for path, size in found.items() if path not in _stuck} | going
 
 
 def free(conn: sqlite3.Connection) -> None:
@@ -131,6 +137,8 @@ def _remove_all(folder: str) -> None:
             # Counted by its name here until it is gone, and by this note from then on.
             note_removal(get_db(), path, size)
             began = time.monotonic()
+            with _lock:
+                _going[path] = size
             try:
                 remove_set_aside(path)
             except OSError as exc:
@@ -139,6 +147,9 @@ def _remove_all(folder: str) -> None:
                     logger.warning("media.delete_aside_stays path=%s — %s", path, exc)
                 _stuck.add(path)
                 continue
+            finally:
+                with _lock:
+                    del _going[path]
             _stuck.discard(path)
             if time.monotonic() - began >= removing.ANSWERS_WITHIN:
                 # Gone only now, and its space may still be late.

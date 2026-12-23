@@ -127,9 +127,9 @@ def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] |
     if mail_missing:
         needs.append("set up Email under Integrations")
     if not base_url:
-        needs.append("set Base URL under General & Schedule")
+        needs.append("set a Web address under General & Schedule")
     elif not base_url.lower().startswith(("http://", "https://")):
-        needs.append("make Base URL start with http:// or https://")
+        needs.append("make the Web address start with http:// or https://")
     if not needs:
         return None
     text = " and ".join(needs)

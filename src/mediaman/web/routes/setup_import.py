@@ -24,6 +24,7 @@ import logging
 import secrets
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -284,6 +285,7 @@ def _carry_out(job: _Job, db_path: str, secret_key: str) -> None:
         raise service.MissingRootsError(unseen)
     conn = open_thread_connection(db_path)
     try:
+        known = _root_folders(conn)
         job.summary = service.apply(
             conn,
             secret_key,
@@ -296,7 +298,7 @@ def _carry_out(job: _Job, db_path: str, secret_key: str) -> None:
         with _jobs_lock:
             # apply wrote the audit entry for the whole import.
             _mark(conn, secret_key, _source_after_move(conn, job.targets))
-        mark_roots(conn)
+        mark_roots(conn, _root_folders(conn) - known)
         with _jobs_lock:
             job.state = "done"
         current.carry_over()
@@ -522,7 +524,7 @@ def _run_plex(job: _Job, app: FastAPI, ip: str, choices: list[dict[str, Any]] | 
             ):
                 _fail(job, _NO_FOLDERS)
                 return
-            mark_roots(conn)
+            mark_roots(conn, () if choices is None else library_folders(conn).values())
             tmdb = tmdb_client(conn, secret_key)
             summary = adopt_run.run(
                 conn,
@@ -563,15 +565,38 @@ def _left_late(job: _Job) -> bool:
     return bool(job.summary and job.summary.get("late_total"))
 
 
-def mark_roots(conn: sqlite3.Connection) -> None:
-    """Take the engine's look at the library folders at once, after one is added: those that
-    hold something are marked, and an empty one is noted to wait for a person's yes."""
+def library_folders(conn: sqlite3.Connection) -> dict[str, str]:
+    """Each library's folder, by the library's id."""
+    rows = conn.execute(
+        "SELECT l.plex_library_id, r.path FROM engine_library_settings l"
+        " JOIN engine_root_folders r ON r.id = l.root_folder_id ORDER BY l.plex_library_id"
+    )
+    return dict(rows.fetchall())
+
+
+def _root_folders(conn: sqlite3.Connection) -> set[str]:
+    return {path for (path,) in conn.execute("SELECT path FROM engine_root_folders")}
+
+
+def mark_roots(conn: sqlite3.Connection, named: Iterable[str], again: Iterable[str] = ()) -> None:
+    """Take the library folders *named* just now as right, empty or not, and the engine's look at
+    all of them at once; *again* as ``presence.choose`` takes it."""
     if engine_mode() != "on":
         return
     from mediaman.domain.engine.importing.run import mark_root
     from mediaman.domain.engine.library import presence
 
+    presence.choose(conn, mark_root, named, again)
     presence.note_seen(conn, mark_root)
+
+
+def said_of_folders(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str]:
+    """What there is to tell a person of the library *folders* they have just chosen."""
+    if engine_mode() != "on":
+        return []
+    from mediaman.domain.engine.library import presence
+
+    return presence.said_of_choice(conn, folders)
 
 
 def _start(work: Any, *args: Any) -> None:

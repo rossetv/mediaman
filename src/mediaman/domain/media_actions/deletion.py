@@ -31,12 +31,14 @@ went of an item that failed half way is taken off its row and off the engine's r
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
 import re
+import stat
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
@@ -85,6 +87,7 @@ from mediaman.platform.storage import (
     still_on_disk,
     unavailable_folder,
 )
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import MOVE_IN_FIRST, library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import plex_is_configured
@@ -320,6 +323,56 @@ def _begin(
         return _record_delete_intent(conn, media_id, "engine", target, files), files
 
 
+def _look(paths: Iterable[str]) -> dict[str, os.stat_result]:
+    """Each of *paths* that could be looked at."""
+    found = {}
+    for path in paths:
+        with contextlib.suppress(OSError):
+            found[path] = os.lstat(path)
+    return found
+
+
+def _frees_nothing(found: Mapping[str, os.stat_result], gone: Collection[str]) -> set[str]:
+    """Those of the files *found* before they went whose removal gives no room back.
+
+    A file's room comes back only when every one of its links is among those *gone*, and then
+    once, however many of them there are.
+    """
+    links: dict[tuple[int, int] | str, list[str]] = {}
+    for path, one in found.items():
+        # Some disks give unrelated files one inode number, so one link is never grouped.
+        key = (one.st_dev, one.st_ino) if one.st_nlink > 1 else path
+        links.setdefault(key, []).append(path)
+    nothing: set[str] = set()
+    for names in links.values():
+        if found[names[0]].st_nlink > len(names) or not set(names) <= set(gone):
+            nothing.update(names)
+        else:
+            nothing.update(names[1:])
+    return nothing
+
+
+_preview_reads: DiskReads[dict[str, os.stat_result]] = DiskReads(16, keeps=False)
+
+
+def _would_free(found: list[tuple[str, MediaDeleteSnapshot]]) -> tuple[int, bool]:
+    """The bytes removing *found* would give back, and whether links leave that at nothing.
+
+    A disk that does not answer in time is taken to hold no links.
+    """
+    size = sum(snap.file_size_bytes or 0 for _, snap in found)
+    paths = list(dict.fromkeys(path for _, snap in found for path in _tracked_paths(snap)))
+    files = _preview_reads.read("\0".join(paths), lambda _key: _look(paths)) or {}
+    # A link or a folder is no file with other links.
+    files = {path: one for path, one in files.items() if stat.S_ISREG(one.st_mode)}
+    nothing = _frees_nothing(files, files)
+    if not nothing:
+        return size, False
+    if len(nothing) == len(paths):
+        return 0, True
+    return max(size - sum(files[path].st_size for path in nothing), 0), False
+
+
 def _run_delete(
     conn: sqlite3.Connection,
     engine: Engine,
@@ -351,8 +404,11 @@ def _run_delete(
     broke: Exception | None = None
     folders, began = _disk_folders(conn, files), time.monotonic()
     noted: dict[str, int] = {}
+    found: dict[str, os.stat_result] = {}
     try:
         with entered(folders) as got_on:
+            # Read while the files are there: their links cannot be counted once they go.
+            found = _look(files)
 
             def note(path: str, size: int) -> None:
                 got_on()
@@ -390,7 +446,7 @@ def _run_delete(
         )
     )
     left = files.keys() - gone
-    freed = sum(files[path].size_bytes for path in gone)
+    freed = sum(files[path].size_bytes for path in gone - _frees_nothing(found, gone))
     done = not left and not plan.missing[media_id]
     if done:
         _confirm_delete_intent(conn, intent_id)
@@ -791,6 +847,8 @@ class DeletePreview:
     #: One entry per title: its name, year, kind and the seasons of it to delete.
     titles: list[dict[str, object]]
     bytes_freed: int
+    #: Nothing comes back, as every file is also linked from outside what goes.
+    hardlinked: bool
     playing_now: bool
     plex_unreadable: bool
     #: Each id that plays now, with its title.
@@ -1082,10 +1140,12 @@ def delete_preview(
     if not (reauthed or kept or running) and len(titles) > allowance:
         raise _over_allowance(allowance, len(titles))
     digest = _digest(found) if len(found) == len(ids) else _digest_of_flagged(ids, statuses)
+    freed, hardlinked = _would_free(found)
     return DeletePreview(
         ids=tuple(ids),
         titles=titles,
-        bytes_freed=sum(snap.file_size_bytes or 0 for _, snap in found),
+        bytes_freed=freed,
+        hardlinked=hardlinked,
         playing_now=bool(playing),
         plex_unreadable=not playing and not readable,
         playing=playing,

@@ -314,7 +314,7 @@ class TestSendNewsletterOutcome:
 
         assert resp.status_code == 400
         assert resp.json()["error"] == "base_url_missing"
-        assert "Base URL" in resp.json()["message"]
+        assert "Web address" in resp.json()["message"]
         assert "General & Schedule" in resp.json()["message"]
 
     def test_a_missing_mail_setting_beside_an_empty_base_url_is_not_blamed_on_the_url_alone(
@@ -331,7 +331,7 @@ class TestSendNewsletterOutcome:
         assert resp.status_code == 400
         assert resp.json()["error"] == "mail_not_configured"
         assert resp.json()["message"] == (
-            "Set up Email under Integrations and set Base URL under General & Schedule first"
+            "Set up Email under Integrations and set a Web address under General & Schedule first"
         )
 
     def test_nothing_set_up_names_the_email_and_the_base_url(self, authed_client, app):
@@ -343,7 +343,7 @@ class TestSendNewsletterOutcome:
         assert resp.status_code == 400
         assert resp.json()["error"] == "mail_not_configured"
         assert resp.json()["message"] == (
-            "Set up Email under Integrations and set Base URL under General & Schedule first"
+            "Set up Email under Integrations and set a Web address under General & Schedule first"
         )
 
     def test_a_chosen_provider_not_set_up_is_named_though_mailgun_is(self, authed_client, app):
@@ -374,7 +374,7 @@ class TestSendNewsletterOutcome:
         resp = self._send(authed_client, ["a@example.com"])
 
         assert resp.json()["message"] == (
-            "Set up Email under Integrations and make Base URL start with http:// or https:// first"
+            "Set up Email under Integrations and make the Web address start with http:// or https:// first"
         )
 
     def test_a_base_url_that_is_not_a_web_address_is_named(self, authed_client, app):

@@ -45,6 +45,7 @@ from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_ti
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
+from mediaman.domain.engine.release.quality import Modifier
 from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.tv.cast.tracks import LANGUAGES
@@ -73,6 +74,14 @@ _SEASON = re.compile(
 
 _PROFILE = RejectionKind.PROFILE
 
+#: MB a minute under or over which no copy of a picture so many lines high is what it says.
+_SIZE_BOUNDS = {720: (3, 150), 1080: (4, 300), 2160: (10, 500)}
+#: MB a minute under which a copy is taken only where there is no other.
+_THIN = {720: 5, 1080: 10, 2160: 25}
+# Anime groups that post the broadcast as it was; Erai-raws adds subtitles despite its name.
+_RAW_GROUP = re.compile(r"(?<!erai)-raws?$", re.I)
+_FRENCH_SUBTITLES = re.compile(r"(?<![a-z0-9])(?:vostfr|subfrench)(?![a-z0-9])", re.I)
+
 
 def evaluate(
     candidate: Candidate, ctx: TitleContext, *, blocklisted: bool, free_bytes: int | None
@@ -90,6 +99,7 @@ def evaluate(
         *_raw_disc(candidate),
         *_unfit(candidate, ctx),
         *_profile(candidate, ctx),
+        *_size(candidate, ctx),
         *_language(candidate, ctx),
         *only_picked(candidate, ctx),
         *_sample(candidate),
@@ -345,13 +355,27 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
         and not by_id
     ):
         return False
-    aliases = (a for a in ctx.aliases if by_id or not _is_anothers(a, candidate, ctx, year, season))
+    aliases = (
+        a
+        for a in ctx.aliases
+        if not _mark_unsaid(a, titles)
+        and (by_id or not _is_anothers(a, candidate, ctx, year, season))
+    )
     known = {normalise(n) for n in (*ctx.names, *aliases)} - {""}
     offered = {normalise(t) for t in titles} - {""}
     # A title known with its year in it ("Example Show (2019)") is named that way too.
     if year >= EARLIEST_YEAR:
         offered |= {t + str(year) for t in offered}
     return bool(known & offered)
+
+
+def _mark_unsaid(alias: str, titles: Iterable[str]) -> bool:
+    """Whether *alias* ends in the American mark where one of *titles* writes it as the word
+    "Us": capital and small letter, in a name not all in lower case."""
+    if not alias.endswith("(US)"):
+        return False
+    rests = (re.subn(r"\bUs\b", "", t) for t in titles)
+    return any(said and rest != rest.lower() for rest, said in rests)
 
 
 def _names_the_film(parsed: ParsedMovie, ctx: TitleContext) -> bool:
@@ -378,15 +402,6 @@ def _profile(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
 def _profile_rejection(
     profile: QualityProfile, candidate: Candidate, ctx: TitleContext
 ) -> str | None:
-    series = candidate.parsed.series
-    special = series is not None and series.is_special
-    runtime = None
-    if not special:
-        # Each episode's own length, else the show's: a double-length finale is twice the size.
-        places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
-        runtime = ctx.show.runs(places) if ctx.show else None
-        if runtime is None and ctx.runtime_minutes:
-            runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
     return profile.rejection(
         candidate.parsed.name,
         candidate.quality,
@@ -394,25 +409,79 @@ def _profile_rejection(
         dolby_vision=candidate.dolby_vision,
         original_language=ctx.original_language,
         size_mb=candidate.size_bytes / _MB if candidate.size_bytes else None,
-        runtime_minutes=runtime,
+        runtime_minutes=_runtime(candidate, ctx),
     )
 
 
+def _runtime(candidate: Candidate, ctx: TitleContext) -> float | None:
+    """How many minutes what the release holds runs; None where not known, and of a special."""
+    series = candidate.parsed.series
+    if series is not None and series.is_special:
+        return None
+    # Each episode's own length, else the show's: a double-length finale is twice the size.
+    places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
+    runtime = ctx.show.runs(places) if ctx.show else None
+    if runtime is None and ctx.runtime_minutes:
+        return ctx.runtime_minutes * max(1, len(candidate.episode_ids))
+    return runtime
+
+
+def _mb_per_minute(candidate: Candidate, ctx: TitleContext) -> float | None:
+    runtime = _runtime(candidate, ctx)
+    if not runtime or not candidate.size_bytes:
+        return None
+    return candidate.size_bytes / _MB / runtime
+
+
+def _size(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    """A size no copy of its picture has. A limit of the home's own takes the place of ours on
+    that side; ``QualityProfile.refusal`` holds the release to it."""
+    per_minute = _mb_per_minute(candidate, ctx)
+    bounds = _SIZE_BOUNDS.get(candidate.quality.resolution)
+    if per_minute is None or bounds is None or chosen(candidate, ctx):
+        return []
+    low, high = bounds
+    remux = candidate.quality.modifier is Modifier.REMUX
+    if ctx.merged.min_mb_per_minute is None and per_minute < low:
+        text = "it is too small a file for how long it runs"
+    elif ctx.merged.max_mb_per_minute is None and per_minute > high and not remux:
+        text = "it is too large a file for how long it runs"
+    else:
+        return []
+    # The kind a person's pick passes.
+    return [Refusal(RejectionKind.GROUP, text, Reason.PROFILE)]
+
+
+def awkward(candidate: Candidate, ctx: TitleContext) -> str:
+    """Why the release is taken only where there is no other, and never in place of a file;
+    empty where it is as good as any."""
+    wish = ctx.merged.preferred_language or ctx.original_language
+    if wish != "fr" and _FRENCH_SUBTITLES.search(candidate.name):
+        return "it has French subtitles"
+    if ctx.series_type == "anime":
+        raw = _RAW_GROUP.search(candidate.parsed.release_group or "")
+        # An anime is small for its length, so its size says nothing.
+        return "it is a raw, with no subtitles" if raw else ""
+    per_minute = _mb_per_minute(candidate, ctx)
+    floor = _THIN.get(candidate.quality.resolution)
+    if per_minute is None or floor is None or per_minute >= floor:
+        return ""
+    return "it is a very small file for how long it runs"
+
+
 def _language(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    """Where another title has the name, a dub into a language nobody asked for is most often of
-    that one, and no use where it is not. Nor is one in the place of a file replaced for that."""
+    """A release holding neither the title's own language nor the one asked for is of no use."""
     languages = list(candidate.languages)
-    instead = not ctx.dubbed.isdisjoint(candidate.episode_ids)
-    foreign = (ctx.namesakes or instead) and ctx.merged.is_foreign(languages, ctx.original_language)
-    if not foreign or chosen(candidate, ctx):
+    if ctx.merged.sound(languages, ctx.original_language) < 2 or chosen(candidate, ctx):
         return []
     held = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
     if ctx.show is not None and ctx.show.names_a_language(held):
         return []  # the word may be of the episode's title
     spoken = " and ".join(LANGUAGES.get(code, code) for code in languages)
-    why = "so is the file it would replace" if instead else "another title has the same name"
-    text = f"it is in {spoken} alone, and {why}"
-    return [Refusal(_PROFILE, text, Reason.PROFILE)]
+    asked = " nor the one you asked for" if ctx.merged.preferred_language else ""
+    text = f"it is in {spoken}, which is not the original language{asked}"
+    # The kind a person's pick passes: they may want exactly this language.
+    return [Refusal(RejectionKind.GROUP, text, Reason.PROFILE)]
 
 
 def only_picked(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
@@ -493,11 +562,15 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         score=ctx.merged.language_score(list(candidate.languages), ctx.original_language),
         release_group=candidate.parsed.release_group,
     )
+    only_alone = "" if chosen(candidate, ctx) else awkward(candidate, ctx)
     for slot in _slots(candidate, ctx):
         current = ctx.standings.get(slot)
         if current is None:
             if _is_of_the_file(candidate, ctx, slot):
                 text = "it is the release of the very file that is to be replaced"
+                return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
+            if slot in ctx.dubbed and only_alone:
+                text = f"{only_alone}, so it does not replace the file there"
                 return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
             if slot in ctx.dubbed and _cannot_tell(candidate, ctx):
                 text = "it may be another title, which nothing in it would tell"
@@ -509,13 +582,16 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         own = name_key(current.release_name or "") == name_key(candidate.name)
         stopped = slot in ctx.stopped
         better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
-        if better and not stopped and not own and not _cannot_tell(candidate, ctx):
+        sure = not _cannot_tell(candidate, ctx)
+        if better and not stopped and not own and not only_alone and sure:
             continue
         text = "it is no better than the file already there"
         if stopped:
             text = "a person stopped another copy of the file already there"
         elif own:
             text = "it is the release the file already there came from"
+        elif better and only_alone:
+            text = f"{only_alone}, so it does not replace the file there"
         elif better:
             text = "it may be another title, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:

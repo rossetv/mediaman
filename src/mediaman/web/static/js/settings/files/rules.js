@@ -615,7 +615,6 @@
       v.body.querySelector('[data-rules]').replaceWith(v.card.el);
       v.folder = F.folderBlock(id, bare);
       v.body.querySelector('[data-folder]').replaceWith(v.folder.el);
-      v.body.querySelector('.setg-block-hd').after(v.folder.ask);
       v.where = null;
       drawWhere(v);
       if (made) F.changed();
@@ -629,7 +628,7 @@
       }
       if (why === 'saved') v.mark = null;
       v.card.sync();
-      v.folder.sync();
+      v.folder.sync(why);
       drawWhere(v);
     },
     shown: flash,

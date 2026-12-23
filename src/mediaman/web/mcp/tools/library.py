@@ -486,9 +486,13 @@ def _preview_delete(
         preview.digest,
         conn=conn,
     )
+    frees = (
+        ". Hardlinked: removing it frees no space. Delete anyway?"
+        if preview.hardlinked
+        else f", freeing {format_bytes(preview.bytes_freed)}?"
+    )
     return ok(
-        f"Delete {_names(preview.titles)}, freeing "
-        f"{format_bytes(preview.bytes_freed)}? Get a clear yes from the user, then call again "
+        f"Delete {_names(preview.titles)}{frees} Get a clear yes from the user, then call again "
         "with this code." + _lift_words(reauthed),
         {**data, "code": new_code},
     )

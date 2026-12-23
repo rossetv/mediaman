@@ -225,7 +225,13 @@ def heaviest(
 
 
 def _why(members: list[Candidate]) -> str | None:
-    """Why none of a title can go: the copy check's reason, else what holds it."""
+    """Why none of a title can go: the copy check's reason, else what holds it. Unread dates are
+    said only where no season has another cause; a later season staying is none."""
+    if any(c.reason == "dates_unread" for c in members):
+        others = [c for c in members if c.reason not in ("dates_unread", "later_season_stays")]
+        if not others:
+            return "dates_unread"
+        members = others
     for c in members:
         if c.reason:
             return c.reason

@@ -86,6 +86,7 @@ from mediaman.domain.engine.decide.rank import (
 )
 from mediaman.domain.engine.decide.specs import (
     a_surer_may_come,
+    awkward,
     chosen,
     doubt_of,
     evaluate,
@@ -1004,6 +1005,7 @@ class SearchRunner:
                 or there is None
                 or offered < there
                 or gives_up_language(file, score)
+                or (awkward(candidate, ctx) and not chosen(candidate, ctx))
                 or (offered == there and (candidate.revision < file.revision or score < file.score))
             ):
                 kept[slot] = file
@@ -1591,7 +1593,7 @@ class SearchRunner:
         of the day. A long backlog comes back to a title so seldom that its searches are
         forgotten before they count up to a turn: then it has one ``NAME_AGAIN`` after its last."""
         due = turn == 2
-        if not backlog or not other_name_queries(ctx, episodes):
+        if not backlog:
             return due, False
         last = search_state.last_by_name(conn, ctx.unit)
         now = self._clock()
@@ -1599,7 +1601,7 @@ class SearchRunner:
             return False, False
         # A first search only starts the count, after which the title's own name comes first.
         asks = due or last is not None
-        other = last is not None and not last[1]
+        other = last is not None and not last[1] and bool(other_name_queries(ctx, episodes))
         search_state.note_by_name(conn, ctx.unit, now.isoformat(), other=other or not asks)
         return asks and not other, other
 

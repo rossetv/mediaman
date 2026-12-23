@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -96,8 +96,8 @@ PACKS_UNTOLD = 2
 #: Once so many of a release group's downloads for a show were another's, or say so inside, no more
 #: of the group's are taken for it, but for one whose own name says it is the show's.
 OTHERS_BY_A_GROUP = 3
-#: Once so many wrong copies came for an episode that has no file, only what is posted since is taken
-#: for it, until a person asks for it again; for one that has a file ``namesakes.TRIES``.
+#: Once so many wrong copies came in a round (``_round``) for an episode that has no file, only what is
+#: posted since is taken for it; for one that has a file, and for a season's packs, ``namesakes.TRIES``.
 WRONG_CAP = 8
 #: Later than any post: what is not to be taken at all for now.
 _NEVER = "9999-12-31T00:00:00+00:00"
@@ -120,6 +120,8 @@ class BadUploads(NamedTuple):
     others: dict[tuple[str, ...], list[int]]
     #: Of a show's episodes ``_shut``.
     shut: dict[int, str]
+    #: Of its seasons those whose packs are, as ``_shut_packs``.
+    packs: dict[int, str]
 
 
 def articles_missing(job: DownloadJob) -> bool:
@@ -235,11 +237,12 @@ def _files_there(conn: sqlite3.Connection, grab: sqlite3.Row) -> list[bool]:
 
 def _is_counted(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> bool:
     """Whether a download that arrived and failed for *reason* counts towards giving up. A wrong copy
-    for files that are all being replaced does not: they play on, and are bounded each for itself."""
+    does not where all it was for has a file that is being replaced: they play on, and are bounded
+    each for itself."""
     if grab["kind"] == "movie" or not reason.startswith(_ANOTHERS):
         return True
     there = _files_there(conn, grab)
-    return not there or any(there)
+    return any(there) or len(there) < len(state.grab_slots(conn, grab["id"]))
 
 
 def recount_give_ups(conn: sqlite3.Connection, now: str) -> int:
@@ -488,7 +491,9 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
         (kind, title_id, *(f"{start}%" for start in _ANOTHERS)),
     ):
         others.setdefault(release_key(title, with_year=True), []).extend([size] if size else [])
-    return BadUploads(broken, others, _shut(conn, title_id) if kind == "tv" else {})
+    if kind == "movie":
+        return BadUploads(broken, others, {}, {})
+    return BadUploads(broken, others, _shut(conn, title_id), _shut_packs(conn, title_id))
 
 
 def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], str | None]:
@@ -522,6 +527,34 @@ def seasons_with_wrong_copies(
     return frozenset()
 
 
+def _round(conn: sqlite3.Connection, series_id: int) -> str:
+    """From when the wrong copies of the show count: ``namesakes.REST`` before its latest search, so
+    that a search a week after them tries again."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes
+
+    (latest,) = conn.execute(
+        "SELECT MAX(started_at) FROM engine_search_jobs WHERE kind = 'tv' AND title_id = ?",
+        (series_id,),
+    ).fetchone()
+    return (datetime.fromisoformat(latest) - namesakes.REST).isoformat() if latest else ""
+
+
+def _shut_packs(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
+    """The seasons of which only a pack posted after the time given is taken, as so many of this
+    round were wrong. An episode whose turn has just come opens no season to more of them."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes
+
+    since, came = "", dict[int, list[str]]()
+    for season, release, at in state.wrong_releases(conn, series_id):
+        since = since or _round(conn, series_id)
+        series = parse_release(release, "tv").series
+        if at >= since and series is not None and series.is_full_season:
+            came.setdefault(season, []).append(at)
+    return {season: at[-1] for season, at in came.items() if len(at) >= namesakes.TRIES}
+
+
 def _shut(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
     """The episodes of the show for which only what is posted after the time given is taken: so many
     copies that came were wrong, or its file waits for its turn to be replaced."""
@@ -531,7 +564,7 @@ def _shut(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
     wrong, turns = state.wrong_copies(conn, series_id), namesakes.turns(conn, series_id)
     if not wrong and not turns:
         return {}
-    asked = state.asked_anew(conn, series_id)
+    asked, began = state.asked_anew(conn, series_id), _round(conn, series_id)
     shut = {}
     for row in conn.execute(
         "SELECT e.id, e.season_number, e.file_id, f.added_at, f.other_show_state AS state"
@@ -539,7 +572,7 @@ def _shut(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
         " WHERE e.series_id = ?",
         (series_id,),
     ):
-        since = "" if row["file_id"] is None else row["added_at"]
+        since = began if row["file_id"] is None else row["added_at"]
         turn = turns.get(row["file_id"]) if row["state"] in namesakes.NOT_THERE else None
         if turn is not None:
             waits = turn.ended or _NEVER
@@ -647,7 +680,7 @@ def is_blocked(
     if too_many_untold(conn, candidate) or name_key(candidate.name) in ctx.refused:
         return True
     if (candidate.indexer_id, candidate.guid) not in ctx.chosen:
-        if _is_shut(ctx, candidate, bad.shut):
+        if _is_shut(ctx, candidate, bad):
             return True
         sizes = bad.others.get(release_key(candidate.name, with_year=True)) if bad.others else None
         # Without a group many releases have the one name.
@@ -672,11 +705,17 @@ def _is_left(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> bool:
     return state.grab_slots(conn, grab["id"]) <= _shut(conn, grab["title_id"]).keys()
 
 
-def _is_shut(ctx: TitleContext, candidate: Candidate, shut: Mapping[int, str]) -> bool:
+def _is_shut(ctx: TitleContext, candidate: Candidate, bad: BadUploads) -> bool:
     """Whether *candidate* was posted too early for what it brings (``_shut``): each episode of it
-    that has no file, or one that counts as none."""
-    until = [shut[e] for e in candidate.episode_ids if e in shut]
-    if not until or any(e not in shut and e not in ctx.standings for e in candidate.episode_ids):
+    that has no file, or one that counts as none; or for a pack of its season (``_shut_packs``)."""
+    shut, held = bad.shut, candidate.episode_ids
+    until = [shut[e] for e in held if e in shut]
+    if any(e not in shut and e not in ctx.standings for e in held):
+        until = []
+    if candidate.season_pack and bad.packs:
+        seasons = {e.season for e in ctx.episodes if e.id in held}
+        until += [bad.packs[s] for s in seasons if s in bad.packs]
+    if not until:
         return False
     posted = candidate.published_at
     return posted is None or datetime.fromisoformat(posted) <= min(

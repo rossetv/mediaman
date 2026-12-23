@@ -40,6 +40,10 @@ def test_available_is_free_above_keep_free_plus_reclaimable_everywhere():
     ]
 
 
+def test_removed_files_still_on_the_disk_are_said_beside_free():
+    assert _plain("leaving")["stats"][2] == "Free45 GB12 GB more on its way"
+
+
 def test_with_plex_not_set_up_the_pane_sends_an_admin_to_set_it_up():
     assert _run("plexNotSetUp") == {
         "words": "Then this shows how full your disks are.",
@@ -264,7 +268,7 @@ def test_download_again_goes_queued_downloading_ready_play_and_the_row_leaves():
         "Play Windward",
     ]
     assert out["asked"] == [["/api/media/redownload", {"title": "Windward", "tmdb_id": 6014}]]
-    assert out["toast"].startswith("Windward is queued.")
+    assert out["toast"] == "Windward is queued."
     assert out["during"] == ["Windward", "Sundial"]
     assert out["after"] == ["Sundial"]
     assert out["followed"] == ["/api/watch/again?movie=6014"]

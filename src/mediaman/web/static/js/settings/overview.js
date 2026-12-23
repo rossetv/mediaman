@@ -8,7 +8,7 @@
  *     (#ov-storage-*) and the strip above Cleanup's settings (#set-now), at the same times. Solid is
  *     what stays, hatched is reclaimable, and free is an empty track. The strip is drawn with the
  *     storage panel's own bar and swatches (_watch_space.css), as the panel can open over it.
- *   - Keep Cleanup's side line to the switch.
+ *   - Keep Cleanup's side line, rows and their words to its switches.
  *   - Paint each service's tile (#ov-status) as its check answers.
  *
  * Cross-module dependencies:
@@ -74,9 +74,9 @@
       }
       return String(value || '').trim();
     }
-    // The provider's own settings first: the Base URL alone sends nothing.
+    // The provider's own settings first: the Web address alone sends nothing.
     if (!MM.settings.integrations.mailFields(kept).every(kept)) return { to: '#intg-email', say: 'Set up email' };
-    return kept('base_url') ? null : { to: '#setg-general', say: 'Add a Base URL' };
+    return kept('base_url') ? null : { to: '#setg-general', say: 'Add a Web address' };
   }
 
   function paintSchedule() {
@@ -223,7 +223,7 @@
       : 'Whole media folder. Give each library a folder under Libraries & Paths to see what is reclaimable.';
   }
 
-  var shownStorage = null;
+  var shownData = null;
 
   /* *box* as it was served, while the disks were read, is never made smaller by what comes of it:
      what is under it would jump up. One not on screen has no height to keep. */
@@ -231,9 +231,9 @@
     if (box && reading && box.offsetHeight) box.style.minHeight = box.offsetHeight + 'px';
   }
 
-  // What the eviction switch on the page says, or null with no switch to read.
-  function evictionOn() {
-    var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
+  // What a switch on the page says, or null with no switch to read.
+  function switchOn(target) {
+    var tog = document.querySelector('[data-toggle][data-target="' + target + '"]');
     return tog ? tog.getAttribute('aria-checked') === 'true' : null;
   }
 
@@ -268,6 +268,8 @@
     if (kept) line += ', less the ' + nb(size(kept)) + (read.length > 1 ? ' the disks keep' : ' the disk keeps') + ' free';
     if (!room && free) line += '; nothing is reclaimable';
     line += '. ';
+    // What was removed and is still on the disk is in none of the three.
+    if (f.leaving_bytes) line += nb(size(f.leaving_bytes)) + ' of removed files is still on its way. ';
     if (under === 1) {
       line += (read.length === 1 ? 'The disk is ' : 'A disk is ') + nb(size(short)) + ' under what it keeps free' +
         (uncovered ? ', more than it can reclaim' : '') + '. ';
@@ -280,9 +282,31 @@
     return line;
   }
 
-  // The same figures as a bar, its key and a line, above Cleanup's settings.
-  function paintNow(f) {
-    shownStorage = f;
+  // With eviction off no download is noted as waiting, so a disk under what it would keep is short.
+  function isShort(data, disk, on) {
+    var held = disk.state === 'waiting' || disk.state === 'stopped' || (disk.state === 'limit' &&
+      (data.notices || []).some(function (n) { return n.kind === 'limit' && n.disk === disk.key && n.need_bytes; }));
+    return held || (!on && disk.free_bytes < disk.keep_free_bytes);
+  }
+
+  // The strip's one line: a disk that can't be read, then downloads off, then a disk short of room.
+  function nowLine(data, on, downloadsOff) {
+    var f = data.storage;
+    var disks = f.disks || [];
+    var unread = disks.filter(function (d) { return d.readable === false; });
+    if (unread.length) return (unread.length === 1 ? unread[0].path : unread.length + ' disks') + ' can’t be read.';
+    if (downloadsOff) return 'Downloads are off, so nothing is evicted.';
+    if (!f.configured) return 'Give each library a folder under Libraries & Paths to see what is reclaimable.';
+    var short = disks.filter(function (d) { return isShort(data, d, on); });
+    if (!short.length) return 'All disks have room.';
+    var who = short.length === 1 ? short[0].path + ' is' : short.length + ' disks are';
+    return who + ' short of room' + (on ? '. See why in Storage.' : ', and eviction is off.');
+  }
+
+  // The same figures as a bar and its key, and one line, above Cleanup's settings.
+  function paintNow(data) {
+    shownData = data;
+    var f = data && data.storage;
     var box = document.getElementById('set-now');
     var bar = document.getElementById('set-now-bar');
     var key = document.getElementById('set-now-key');
@@ -299,25 +323,14 @@
     if (bar.hidden) {
       words.textContent = f && !f.configured
         ? 'Not set up: give the libraries a folder under Libraries & Paths to see their disks here.'
-        : UNREAD + ' ';
+        : 'The disks can’t be read. ';
       if (!f || f.configured) words.appendChild(tryAgain());
       return;
     }
-    // The switch turned and not yet saved: read as it will once saved. Off, only the free space is
-    // available; on, each disk's free space above what it keeps free plus what it could reclaim.
-    if (f.configured && !f.would_be && evictionOn() === false) {
-      f = Object.assign({}, f, { would_be: true, available_bytes: f.free_bytes, above_keep_free_bytes: f.free_bytes, short_of_keep_free_bytes: 0 });
-    } else if (f.configured && f.would_be && evictionOn() === true) {
-      var above = 0, available = 0;
-      (f.disks || []).forEach(function (d) {
-        above += Math.max(d.free_bytes - d.keep_free_bytes, 0);
-        available += Math.max(d.free_bytes + d.reclaimable_bytes - d.keep_free_bytes, 0);
-      });
-      f = Object.assign({}, f, {
-        would_be: false, available_bytes: available, above_keep_free_bytes: above,
-        short_of_keep_free_bytes: Math.max(above + f.reclaimable_bytes - available, 0),
-      });
-    }
+    // The switch turned and not yet saved: read as it will once saved.
+    var on = switchOn('eviction_mode');
+    if (on === null) on = data.mode === 'on';
+    if (f.configured) f = Object.assign({}, f, { would_be: !on });
     box.classList.toggle('is-idle', f.would_be);
     var total = f.total_bytes || 1;
     // A part with nothing in it is left out, so the bar's round ends are those of the parts it has.
@@ -342,19 +355,12 @@
       item.appendChild(el('b', '', nb(size(f[p.key]))));
       key.appendChild(item);
     });
-    words.appendChild(el('b', '', nb(size(f.available_bytes)) + ' available'));
-    var rest = ' of ' + nb(size(f.total_bytes));
-    if (!f.configured) {
-      rest += ', all of it free space. Give each library a folder under Libraries & Paths and mediaman can tell what is reclaimable. ';
-    } else if (f.would_be) {
-      rest += ': only what is free, with eviction off. ';
-    } else {
-      rest += ': ' + nowSum(f);
-    }
-    words.appendChild(document.createTextNode(rest));
-    var open = el('button', 'set-now__link', 'Open the storage panel');
+    // Its press reaches over the whole strip.
+    var line = nowLine(data, on, box.getAttribute('data-downloads') === 'off');
+    var open = el('button', 'set-now__open', line);
     open.type = 'button';
     open.setAttribute('data-space-open', 'storage');
+    open.setAttribute('aria-label', line + ' Open the storage panel');
     words.appendChild(open);
   }
 
@@ -393,7 +399,7 @@
       .then(function (data) {
         if (mine !== storageAsked) return;
         paintOverviewStorage(data.storage, data.mode, data.foot);
-        paintNow(data.storage);
+        paintNow(data);
       }, function () { if (mine === storageAsked) { paintOverviewStorage(null); paintNow(null); } });
   }
 
@@ -402,12 +408,35 @@
     off: 'Automatic eviction is off',
   };
 
-  // The side list says what the switch is set to, as it is turned.
+  // Rows and words that hang on a switch. A number that can't be saved stays on show, to be put right.
+  function paintRows() {
+    var eviction = switchOn('eviction_mode');
+    if (eviction === null) return;
+    var limit = switchOn('daily_limit_on') !== false;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-row]'), function (row) {
+      var key = row.getAttribute('data-row');
+      var shown = eviction && (key !== 'daily_limit_gb' || limit);
+      var field = document.getElementById(key);
+      if (!shown && field && field.type === 'number') {
+        var n = Number(field.value);
+        shown = field.value === '' || n < Number(field.getAttribute('min')) || n > Number(field.getAttribute('max'));
+      }
+      row.hidden = !shown;
+    });
+    ['while', 'unless'].forEach(function (when) {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-' + when + ']'), function (node) {
+        node.hidden = switchOn(node.getAttribute('data-' + when)) !== (when === 'while');
+      });
+    });
+  }
+
+  // The side list and the rows say what the switches are set to, as they are turned.
   function paintSideLine() {
     var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
     var line = document.querySelector('.stx-link[data-sec="cleanup"] .stx-link__sub');
     if (tog && line) line.textContent = SIDE_LINES[tog.getAttribute('aria-checked') === 'true' ? 'on' : 'off'];
-    if (shownStorage) paintNow(shownStorage);
+    paintRows();
+    if (shownData) paintNow(shownData);
   }
 
   // A field changed since the last save was sent shows something else than the server has.
