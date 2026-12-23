@@ -172,6 +172,13 @@ const SCENARIOS = {
     return out;
   },
 
+  // A film here whose other copy is all downloaded.
+  async copyNearly() {
+    const f = fixture('ttl_here');
+    f.now.copy = { ...fixture('ttl_coming').now.item, copy: 'another', state: 'almost_ready' };
+    const t = await titled(f);
+    return { line: t.line(), errors: t.errors };
+  },
   async words(name, who, outage) {
     const f = fixture(name);
     if (outage) f.now.outage = outage;

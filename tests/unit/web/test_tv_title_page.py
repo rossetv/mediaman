@@ -452,3 +452,8 @@ def test_after_a_stop_the_episodes_no_longer_looked_for_say_their_day() -> None:
     assert out["said"][1] != out["said"][0] and "Oct" in out["said"][1][0]
     assert out["reads"] == 1
     assert out["same"] and out["row"][0] == out["row"][1] and out["errors"] == []
+
+
+def test_another_copy_that_is_nearly_there_is_said_in_one_sentence() -> None:
+    out = _run("copyNearly")
+    assert out["line"].startswith("Another copy: nearly there") and out["errors"] == []
