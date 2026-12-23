@@ -37,6 +37,8 @@ _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 OTHER_SHOW = "the download is of another show: "
 #: The same where it may be.
 MAYBE_OTHER_SHOW = "the download may be of another show: "
+#: What follows it where nothing is said against the copy, but what is there is not to go for it.
+FILE_STAYS = "the file there stays: "
 #: What follows it where the file names a title, with that title.
 NAMES = "its name says "
 #: Why a download was stopped whose season's others, or release group's, were another show's.
@@ -1536,19 +1538,21 @@ def count_anew(conn: sqlite3.Connection, series_id: int, season: int, now: str) 
 
 def wrong_copies(
     conn: sqlite3.Connection, series_id: int | None = None
-) -> list[tuple[int, int, int, str]]:
-    """The downloads that were another show's, or may be, since a person last asked for their season,
-    each as the id of its show, the season, its own id and why; those of one show, or of all."""
+) -> dict[tuple[int, int], int]:
+    """How many downloads for each season, by its show's id and its number, were another show's, or
+    may be, since a person last asked for it; of one show, or of all."""
     rows = conn.execute(
-        f"SELECT DISTINCT g.title_id, e.season_number, g.id, b.reason{_BLOCKED_SQL}"
+        f"SELECT g.title_id, e.season_number, COUNT(DISTINCT g.id){_BLOCKED_SQL}"
         " LEFT JOIN engine_meta m"
         " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
         f" WHERE b.kind = 'tv' AND (? IS NULL OR b.title_id = ?) AND {_WRONG_SQL}"
+        f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%'"
         # Not one a person said is the show's.
-        " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')",
+        " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
+        " GROUP BY g.title_id, e.season_number",
         (series_id, series_id),
     )
-    return [(row[0], row[1], row[2], row[3]) for row in rows]
+    return {(row[0], row[1]): row[2] for row in rows}
 
 
 def reset_attempts(
