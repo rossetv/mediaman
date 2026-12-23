@@ -421,22 +421,27 @@ def _arrives(home, ref: str, release: str, disk, episodes=(1, 2, 3)) -> None:
         ({1: "1080p.BluRay", 2: "720p.HDTV"}, "1080p.WEB-DL", [2]),
         ({1: "720p.WEB-DL"}, "GERMAN.1080p.WEB-DL", []),
         ({1: "1080p.WEB-DL", 2: "1080p.WEB-DL", 3: "1080p.WEB-DL"}, "720p.WEB-DL", [1, 2, 3]),
+        ({1: "720p.WEB-DL"}, "DV.1080p.WEB-DL", []),
+        ({1: "720p.WEB-DL"}, "1080p.WEB-DL.TINY", []),
     ],
-    ids=["worse", "better", "mixed", "another language", "all here"],
+    ids=["worse", "better", "mixed", "another language", "all here", "dolby vision", "very small"],
 )
 def test_a_season_pack_takes_the_missing_episodes_and_the_files_it_betters(
     home, monkeypatch, tmp_path, have, pack, replaced
 ):
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
     files = {n: f"Example.Show.S01E0{n}.{of}.H.264-GRP" for n, of in have.items()}
-    series = home.show(episodes=((1, 1), (1, 2), (1, 3)), have=files, original_language="en")
+    series = home.show(
+        episodes=((1, 1), (1, 2), (1, 3)), have=files, original_language="en", runtime_minutes=50,
+        profile_id=home.profile("tv", dolby_vision_allowed=0),
+    )  # fmt: skip
     path = home.conn.execute("SELECT path FROM engine_series WHERE id = ?", (series,)).fetchone()
     old = {n: tmp_path / "tv" / path[0] / "Season 1" / f"{name}.mkv" for n, name in files.items()}
     for file in old.values():
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(b"old")
-    release = f"Example.Show.S01.{pack}.H.264-GRP"
-    home.indexer(post(release, gb=3))
+    release = f"Example.Show.S01.{pack.removesuffix('.TINY')}.H.264-GRP"
+    home.indexer(post(release, gb=0.9 if pack.endswith("TINY") else 3))
     live = _live(home)
     key = _key(home, "tv", series)
     (listed,) = live.offers(key, 1).releases
@@ -490,3 +495,26 @@ def test_the_stand_in_leaves_the_files_there_while_the_season_lacks_an_episode()
     fake.choose(key, pack.id, 1)
     (coming,) = [q for q in fake.queue() if q.release_name]
     assert [e.number for e in coming.episodes] == [1, 2, 3, 4, 5, 6]
+
+
+#: What is said of one file, which is weighed episode by episode, or of the room. Any other reason
+#: against a pack, one added later too, leaves every file that is there.
+OF_ONE_FILE = {
+    "not_an_upgrade", "same_release", "copy_stopped", "file_kept", "passed_over", "no_space",
+    "no_spare_room",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("reason", list(Reason))
+def test_a_pack_with_anything_against_it_takes_only_what_is_missing(home, monkeypatch, reason):
+    have = {1: "Example.Show.S01E01.720p.HDTV.H.264-GRP"}
+    key = _key(home, "tv", home.show(episodes=((1, 1), (1, 2)), have=have))
+    home.indexer(post(PACK, gb=8))
+    live = _live(home)
+    (listed,) = live.offers(key, 1).releases
+    _refuses(monkeypatch, reason)
+
+    take = home.parts[0].chosen_copy(key, listed.id, 1, None)
+
+    expected = [1, 2] if reason.value in OF_ONE_FILE else [2]
+    assert [e.number for e in take.release.episodes] == expected

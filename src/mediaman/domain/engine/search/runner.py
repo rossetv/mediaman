@@ -261,6 +261,21 @@ def searches_wait(conn: sqlite3.Connection) -> bool:
     return any(gap.startswith(("indexer", "client")) for gap in download_gaps(conn))
 
 
+#: What is said against a copy that is of one file, which ``bettered`` weighs episode by episode, or
+#: of the room. Any other reason is against the whole copy.
+_OF_ONE_FILE = frozenset(
+    {
+        Reason.NOT_AN_UPGRADE,
+        Reason.SAME_RELEASE,
+        Reason.COPY_STOPPED,
+        Reason.FILE_KEPT,
+        Reason.PASSED_OVER,
+        Reason.NO_SPACE,
+        Reason.NO_SPARE_ROOM,
+    }
+)
+
+
 class ToTake(NamedTuple):
     """A copy chosen by hand, as it is to be taken."""
 
@@ -1327,8 +1342,13 @@ class SearchRunner:
             }
             taken = (set(free) | missing) - coming
             if episode is None and any(i not in ctx.standings for i in asked):
-                # While one is missing, a file goes only for a copy the home's rules call better.
-                taken &= {i for i in asked if i not in ctx.standings} | bettered(candidate, live)
+                # While one is missing, a file goes only for a copy with nothing against it.
+                aired = aired_ids(conn, ctx.unit, now)
+                bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
+                verdict = self._verdict(conn, candidate, ctx, aired, None, bad, every=True)
+                barred = any(r.reason not in _OF_ONE_FILE for r in verdict.rejections)
+                better = set() if barred else bettered(candidate, ctx)
+                taken &= {i for i in asked if i not in ctx.standings} | better
                 if not taken:
                     free = []  # all that is missing is on its way
             candidate = replace(

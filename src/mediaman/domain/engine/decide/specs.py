@@ -636,9 +636,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext, *, every: bool) -> list[Re
 
 
 def bettered(candidate: Candidate, ctx: TitleContext) -> set[int]:
-    """The episodes of the release whose files nothing keeps it from taking the place of."""
-    if _language(candidate, ctx):
-        return set()  # a wrong language betters no file, though the title ranks none
+    """The episodes of the release whose files nothing about the file keeps it from replacing."""
     return {
         slot
         for slot in candidate.episode_ids
