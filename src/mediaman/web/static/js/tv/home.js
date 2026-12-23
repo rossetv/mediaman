@@ -572,6 +572,8 @@
       }
       // people.js has it: who is watching is asked again.
       if (status === 409 && NO_VIEWER[got.error]) return;
+      // The dialog over the screen says these, and what can be done.
+      if (status === 422 && /^(another_title|unplayable)/.test(got.error || '')) return;
       TV.toast(said(status, got.error));
     });
   }

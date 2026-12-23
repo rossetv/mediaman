@@ -328,6 +328,12 @@ const scenarios = {
     await t.step(400);
     return { played, plays: t.paths('play').length, opened: t.win.log.slice(-1)[0] };
   },
+  async refusedPlay(error) {
+    const t = await onFind({ play: [422, { ok: false, error }] }, { asked: { ready: [come('Lanterns')] } });
+    await t.go(LEFT, OK);
+    await t.step(50);
+    return { plays: t.paths('play').length, toast: t.toast() };
+  },
   // What was asked for is read again while Find shows, sooner while something downloads, and never
   // under a title's page or a film; what arrives under the focus keeps it.
   async follows() {

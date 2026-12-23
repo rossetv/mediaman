@@ -374,6 +374,12 @@ def test_ideas_come_under_what_was_found_one_press_from_the_button_that_asked() 
     assert out["focused"] == out["label"] == "Something like it" and out["first"] == "Moon"
 
 
+@pytest.mark.parametrize("error", ["unplayable", "another_title"])
+def test_a_film_that_cannot_play_is_left_to_the_dialog_that_says_so(error) -> None:
+    out = _run("refusedPlay", error)
+    assert out["plays"] == 1 and not out["toast"]
+
+
 @pytest.mark.parametrize(
     ("status", "error", "said", "again"),
     [
