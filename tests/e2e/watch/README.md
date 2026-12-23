@@ -60,6 +60,7 @@ It is always Saturday 12 December 2026.
 | `files_first` | Nothing set up yet |
 | `files_wrong` | Folders full, missing or not allowed |
 | `files_many`, `files_long` | Very many rules; very long names |
+| `files_titles` | As `files`, with titles that can be given a quality of their own |
 
 The `fresh` states work only at start: `python -m tests.e2e.watch fresh`. The others switch in any order.
 
