@@ -53,6 +53,8 @@ logger = logging.getLogger(__name__)
 #: How long a title is searched for, and a request waits, before its requester hears it is
 #: still being looked for: one not found within the hour rarely is.
 STILL_LOOKING_AFTER_SECONDS = 3600
+#: How long before its request row is written the search of a press may have started.
+_PRESS_LEAD_SECONDS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +66,8 @@ class Sought:
     season: int | None = None
     tvdb_id: int | None = None
     gave_up: bool = False
+    #: When the last search started, where all it found is of release groups that are left out.
+    left_out_at: float | None = None
     #: Of a show, its wanted seasons, and those with a download under way.
     seasons: tuple[SeasonState, ...] = ()
     coming: frozenset[int] = frozenset()
@@ -94,10 +98,10 @@ def sought(engine: Engine, today: date) -> list[Sought]:
     for q in searches:
         assert q.searching_since is not None  # asked above
         since = q.searching_since.timestamp()
-        # With only posts that never arrive on offer, there is no hour to wait out.
-        gave_up = q.gave_up or q.all_left_out
+        searched = q.last_searched_at if q.all_left_out and not q.looking else None
+        left_out_at = searched.timestamp() if searched else None
         if q.key.kind == "movie":
-            found.append(Sought(q.key, since, gave_up=gave_up))
+            found.append(Sought(q.key, since, gave_up=q.gave_up, left_out_at=left_out_at))
             continue
         title, state = ids[q.key], states.get(q.key)
         found += [
@@ -106,7 +110,8 @@ def sought(engine: Engine, today: date) -> list[Sought]:
                 since,
                 season,
                 title.tvdb_id if title else None,
-                gave_up,
+                q.gave_up,
+                left_out_at,
                 tuple(s for s in state.seasons if s.wanted) if state else (),
                 frozenset(coming[q.key]),
             )
@@ -145,8 +150,12 @@ def _due(conn: sqlite3.Connection, searched: Sequence[Sought], now: float) -> li
             if now - waited >= STILL_LOOKING_AFTER_SECONDS:
                 due.append(News(row, seasons=seasons))
             continue
+        # With only posts that never arrive on offer there is no hour to wait out, once a
+        # search made for this ask has found so.
         if not any(
-            one.gave_up or now - max(one.since, waited) >= STILL_LOOKING_AFTER_SECONDS
+            one.gave_up
+            or (one.left_out_at or 0) >= waited - _PRESS_LEAD_SECONDS
+            or now - max(one.since, waited) >= STILL_LOOKING_AFTER_SECONDS
             for one in mine
         ):
             continue

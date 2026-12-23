@@ -92,17 +92,23 @@ def test_an_episode_found_and_in_line_is_not_looked_for():
     assert request_updates.sought(engine, date(2026, 1, 1)) == []
 
 
-def test_with_only_left_out_posts_on_offer_the_mail_waits_no_hour():
-    now = datetime(2026, 1, 1, tzinfo=UTC)
+@pytest.mark.parametrize(
+    ("searched_ago", "mails"), [(10, 1), (HOUR, 0)], ids=["since-the-ask", "before-the-ask"]
+)
+def test_only_left_out_posts_are_mailed_at_once_after_a_search_of_the_ask_s_own(
+    conn, mailgun, searched_ago, mails
+):
+    now = datetime.fromtimestamp(NOW - searched_ago, UTC)
     engine = FakeEngine(now=now)
     key = TitleKey("movie", 42)
-    engine.know_movie(42, "Ember Coast", year=2024)
+    engine.know_movie(42, "Dune", year=2024)
     engine.add_title(key)
     engine.searched(key, outcome="all_left_out")
+    _ask(conn, created_at=_iso(600))
 
-    (one,) = request_updates.sought(engine, now.date())
+    _pass(conn, request_updates.sought(engine, now.date()))
 
-    assert one.gave_up
+    assert mailgun.send.call_count == mails
 
 
 class TestStillLooking:
