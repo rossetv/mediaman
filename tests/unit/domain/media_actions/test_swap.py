@@ -19,6 +19,8 @@ from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
+    ANOTHER_COPY,
+    NO_ROOM_CAME,
     DailyLimitUsed,
     EngineError,
     EngineUnavailable,
@@ -346,6 +348,56 @@ def test_a_copy_there_is_no_room_for_waits_and_is_put_in_once_there_is(monkeypat
     assert done.step == "done" and file_of(fake, FILM) != old
 
 
+def test_a_copy_with_no_room_in_a_day_is_said_to_wait_for_that(monkeypatch, conn, plex):
+    fake = film_engine()
+    fake.make_room(3_999)
+    pressed_film(monkeypatch, conn, plex, fake)
+    monkeypatch.setattr(swap, "_DOWNLOAD_FOR", timedelta(0))
+
+    after = run(conn)
+
+    assert after.step == "retry" and "no room yet" in after.reason
+    assert after.download_id and len(coming(fake)) == 1
+
+
+def _waiting_for_room(monkeypatch, conn, plex) -> FakeEngine:
+    """The swap found a copy there is no room for, and is left to the daily look."""
+    fake = film_engine()
+    fake.make_room(3_999)
+    pressed_film(monkeypatch, conn, plex, fake)
+    monkeypatch.setattr(swap, "_DOWNLOAD_FOR", timedelta(0))
+    assert run(conn).step == "retry"
+    return fake
+
+
+def test_the_daily_look_takes_no_copy_for_a_file_another_has_replaced_since(
+    monkeypatch, conn, plex
+):
+    fake = _waiting_for_room(monkeypatch, conn, plex)
+    small = replace(release(FILM, "Film.2020.GERMAN", quality="WEBDL-1080p"), size_bytes=1_000)
+    fake.offer(small)
+    fake.drop_unfetched(ANOTHER_COPY)
+    fake.finish(fake.grab(small, replace_existing=True, picked=True))
+    now = file_of(fake, FILM)
+
+    after = run(conn)
+
+    assert (after.step, after.reason) == ("done", swap._CHANGED)
+    assert coming(fake) == [] and file_of(fake, FILM) == now
+
+
+def test_a_swap_no_room_came_for_ends_and_can_be_pressed_again(monkeypatch, conn, plex):
+    fake = _waiting_for_room(monkeypatch, conn, plex)
+    fake.drop_unfetched(NO_ROOM_CAME)
+
+    for _ in range(2):
+        after = run(conn)
+    told = swap.state(after)
+
+    assert told["step"] is None and told["gave_up"] is True and "no room" in told["reason"]
+    assert coming(fake) == []
+
+
 def test_a_copy_there_is_room_for_goes_before_a_better_one_there_is_none_for(
     monkeypatch, conn, plex
 ):
@@ -400,7 +452,9 @@ def test_the_walk_asks_an_indexer_for_a_few_gone_copies_and_is_taken_up_again(
     runner = SimpleNamespace(
         verdict_for=lambda found, **_: (Verdict(world.release(ctx, name=found.name)), ctx)
     )
-    live = LiveEngine(SimpleNamespace(mode="on", grabber=world.grabber(), runner=runner))
+    live = LiveEngine(
+        SimpleNamespace(mode="on", connect=lambda: conn, grabber=world.grabber(), runner=runner)
+    )
     monkeypatch.setattr(fake, "grab", live.grab)
     pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
 
@@ -1280,7 +1334,9 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
     runner = SimpleNamespace(
         verdict_for=lambda found, **_: (Verdict(world.release(ctx, name=found.name)), ctx)
     )
-    live = LiveEngine(SimpleNamespace(mode="on", grabber=world.grabber(), runner=runner))
+    live = LiveEngine(
+        SimpleNamespace(mode="on", connect=lambda: conn, grabber=world.grabber(), runner=runner)
+    )
     monkeypatch.setattr(fake, "grab", live.grab)
     pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
 

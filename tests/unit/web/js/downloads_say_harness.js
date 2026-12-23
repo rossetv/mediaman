@@ -77,7 +77,7 @@ const scenarios = {
       long: D.say({ ...find('admin', 'movie-512'), minutes: 1285 }).when,
       short: D.say({ ...find('admin', 'movie-512'), minutes: 0 }).when,
       noTime: D.say({ ...find('admin', 'movie-512'), minutes: null, percent: null }),
-      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away'].map((told) => [told, D.facts({ ...searching, told })])),
+      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away', 'unheard'].map((told) => [told, D.facts({ ...searching, told })])),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
       maybeAnother: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'maybe_another', next_look: null })),

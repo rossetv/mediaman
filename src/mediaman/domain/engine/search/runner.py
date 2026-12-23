@@ -990,7 +990,8 @@ class SearchRunner:
             wishes.put_off(conn, wish.ref, now)
         except (Evicted, GrabRefused, ReleaseGone, UnknownTitle) as exc:
             logger.info("%s was not taken: %s", chosen.release.name, exc)
-            wishes.end(conn, wish.ref, now, str(exc), stopped=False)
+            said = "It could no longer be had"
+            wishes.end(conn, wish.ref, now, str(exc), stopped=False, said=said)
         except Exception:
             # rationale: the others that wait, and the searches after them, are still to be made
             logger.exception("%s could not be fetched", chosen.release.name)

@@ -45,6 +45,12 @@ def test_a_stuck_copy_says_mediaman_will_not_put_it_in_place() -> None:
     assert "mediaman won’t put it in place" in _run("stuck")
 
 
+def test_a_copy_there_is_no_room_for_says_so_before_it_is_asked_for() -> None:
+    out = _run("waitsForRoom")
+    assert ["room" in card for card in out["cards"]] == [False, True]
+    assert "no room for it yet" in out["facts"] and "titles may be removed" in out["facts"]
+
+
 def test_a_failed_copy_search_says_mediaman_did_not_answer_or_the_servers_words() -> None:
     out = _run("searchFails")
     assert out["silent"][0] == "mediaman didn’t answer"

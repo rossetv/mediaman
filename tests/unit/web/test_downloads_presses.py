@@ -426,6 +426,22 @@ def test_a_smaller_copy_drops_the_held_one_only_when_there_is_one(fake, admin, s
         assert _refused(reply) == (409, "none_smaller")
 
 
+def test_a_smaller_copy_is_not_looked_for_in_place_of_one_a_person_chose(fake, admin):
+    chosen, other = EpisodeRef(1, 1), EpisodeRef(1, 2)
+    fake.add_title(SHOW, frozenset({1}))
+    fake.finish(_downloading(fake, _release(SHOW, "there", chosen)))
+    fake.hold(_downloading(fake, _release(SHOW, "held", other)), NO_ROOM)
+    fake.make_room(100)
+    fake.offer(_release(SHOW, "chosen", chosen))
+    fake.grab(_release(SHOW, "chosen", chosen), replace_existing=True, picked=True, waits=True)
+    fake.offer(_release(SHOW, "small", other, size=50))
+    fake.offer(_release(SHOW, "small too", chosen, size=50))
+
+    assert _press(admin, "tv-601", "another", smaller=True).status_code == 200
+
+    assert {name for name, _ in _queued(fake)} == {"chosen", "small"}
+
+
 def test_remove_drops_a_kept_download_with_its_folder(fake, admin):
     fake.add_title(FILM)
     ref = _downloading(fake, _release(FILM, "one"))

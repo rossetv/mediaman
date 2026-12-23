@@ -234,9 +234,10 @@ const scenarios = {
     p.open();
     await settle();
     const first = p.shown().steps;
+    const waited = p.delay();
     await p.tick();
     await p.tick();
-    return { first, then: p.shown().steps };
+    return { first, waited, then: p.shown().steps, after: p.delay() };
   },
   async end() {
     const out = {};

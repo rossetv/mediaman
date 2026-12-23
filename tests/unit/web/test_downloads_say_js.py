@@ -160,6 +160,7 @@ def test_the_facts_say_when_the_download_ends_and_how_big_it_is() -> None:
     assert told["daily_limit"].startswith("The indexers are at their daily limit.")
     assert told["unavailable"].startswith("No indexer answered.")
     assert "disk isn’t connected" in told["library_away"]
+    assert "that had a copy didn’t answer" in told["unheard"]
 
 
 def test_the_episodes_say_what_is_next_only_as_far_as_it_is_known() -> None:

@@ -22,6 +22,7 @@ from mediaman.domain.engine.api import (
     EVENTS_KEPT,
     INDEXER_DOWN,
     NO_ROOM,
+    NO_ROOM_CAME,
     STOPPED,
     UNWANTED,
     Added,
@@ -640,6 +641,14 @@ class FakeEngine:
             grab.status, grab.attention = QueueStatus.NEEDS_ATTENTION, NO_ROOM
             grab.unfetched = True
         return ref
+
+    def drop_unfetched(self, reason: str) -> None:
+        """What waited for room waits no more, for *reason*."""
+        kind = EventKind.FAILED if reason == NO_ROOM_CAME else EventKind.CANCELLED
+        for ref, grab in list(self._grabs.items()):
+            if grab.unfetched:
+                del self._grabs[ref]
+                self._emit(kind, grab, reason=reason)
 
     def make_room(self, bytes_free: int | None) -> None:
         """There is room for a release of so many bytes from now on, None for any; each copy that

@@ -1182,6 +1182,8 @@ def test_a_release_a_person_picked_is_asked_for_however_many_of_the_title_are_go
         with pytest.raises(ReleaseGone):
             g.grab(Verdict(release), ctx, origin="backlog")
     runner = SimpleNamespace(verdict_for=lambda _release, **_: (Verdict(picked), ctx))
-    engine = LiveEngine(SimpleNamespace(mode="on", grabber=g, runner=runner))  # type: ignore[arg-type]
+    engine = LiveEngine(
+        SimpleNamespace(mode="on", connect=lambda: world.conn, grabber=g, runner=runner)
+    )  # type: ignore[arg-type]
     engine.grab(object(), picked=True)  # type: ignore[arg-type]
     assert len(source.links) == 6 and len(world.client.adds) == 1

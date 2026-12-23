@@ -490,16 +490,19 @@ class LiveEngine:
         if grabber is None:
             raise EngineUnavailable("no download client is set up")
         verdict, ctx = self._parts.runner.verdict_for(release, replace_existing=replace_existing)
+        conn, now = self._conn(), self._clock()
         try:
-            return grabber.grab(
+            ref = grabber.grab(
                 verdict, ctx, origin="press", replace_existing=replace_existing, pressed=pressed,
                 picked=picked,
             )  # fmt: skip
         except LacksRoom:
             if not waits:
                 raise
-        now = self._clock()
-        return wishes.keep(self._conn(), ctx.unit, verdict.candidate, now, picked=picked)
+            return wishes.keep(conn, ctx.unit, verdict.candidate, now, picked=picked)
+        # Another copy that waits for room to take the place of the same file does so no more.
+        wishes.tidy(conn, now)
+        return ref
 
     # --- Downloads ----------------------------------------------------------------
 

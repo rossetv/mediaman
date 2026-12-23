@@ -405,6 +405,12 @@ def test_a_search_whose_find_may_be_another_titles_says_so(outcome, server_down,
     assert row.item["told"] == told
 
 
+def test_a_search_an_indexer_left_unanswered_says_so():
+    (row,) = _gathered(_queued("searching", 1, outcome="unheard", searches=1))
+
+    assert row.item["told"] == "unheard"
+
+
 def test_a_search_no_title_makes_room_for_says_why_it_waits():
     (row,) = _gathered(_queued("searching", 1, outcome="unsure_no_space", searches=1))
 

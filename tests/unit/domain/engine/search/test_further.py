@@ -492,7 +492,9 @@ def test_a_release_picked_from_the_list_is_grabbed_though_reading_the_list_met_t
     assert world.status.is_blocked(indexer.id)
     slots = {s.id: s for s in world._slots}
     grabber = Grabber(client, slots, world.status, clock=world.clock)
-    engine = LiveEngine(SimpleNamespace(mode="on", grabber=grabber, runner=world.runner))
+    engine = LiveEngine(
+        SimpleNamespace(mode="on", connect=lambda: world.conn, grabber=grabber, runner=world.runner)
+    )
 
     engine.grab(pick, picked=True)
 

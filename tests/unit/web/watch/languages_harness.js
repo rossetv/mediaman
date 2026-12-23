@@ -99,6 +99,23 @@ const scenarios = {
     return p.langs.audioRows()[0].querySelector('.lp-state').textContent;
   },
 
+  /* Of two copies found only the second waits for room: what its card, and what the question before
+     it is asked for, say. */
+  async waitsForRoom() {
+    const copy = (waits) => ({ languages: ['fr'], quality: '1080p', size_bytes: 1e9, age_days: 1, indexer: 'one', season_pack: false, loses: [], waits });
+    const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status: 'failed' }] },
+      { have: { languages: ['en'] }, found: [copy(false), copy(true)] }]);
+    p.langs.opened();
+    await settle();
+    press(p.langs.audioRows()[0]);
+    await settle();
+    const cards = p.host.querySelectorAll('.lp-ver');
+    const said = cards.map((c) => c.textContent);
+    press(cards[1]);
+    await settle();
+    return { cards: said, facts: p.host.querySelector('.lp-facts').textContent };
+  },
+
   /* A copy search that fails says so in the server's words, else that mediaman did not answer. */
   async searchFails() {
     const out = {};

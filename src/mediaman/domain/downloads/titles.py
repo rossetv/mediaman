@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
@@ -230,6 +230,8 @@ class Part:
     told: str = ""
     another: bool = False
     room: dict[str, object] | None = None
+    #: Short of room that no title goes for, whoever asks.
+    costs_none: bool = False
     looking: bool = False
     #: A search of it has ended.
     searched: bool = False
@@ -324,7 +326,11 @@ def _download_part(
 
 
 def _search_part(
-    q: QueueItem, room: Mapping[str, tuple[bool, dict[str, object]]], *, server_down: bool
+    q: QueueItem,
+    room: Mapping[str, tuple[bool, dict[str, object]]],
+    *,
+    server_down: bool,
+    costs_none: bool = False,
 ) -> Part:
     waiting, needed = room.get(q.ref, (False, None))
     state: State = (
@@ -349,7 +355,14 @@ def _search_part(
         return part
     if waiting:
         return replace(part, state="waiting_for_space", told="", room=needed)
-    return replace(part, state="needs_attention", stuck="room", told="no_space", room=needed)
+    return replace(
+        part,
+        state="needs_attention",
+        stuck="room",
+        told="no_space",
+        room=needed,
+        costs_none=costs_none,
+    )
 
 
 def _part_name(part: Part) -> str:
@@ -366,7 +379,7 @@ def _can(state: State, parts: Sequence[Part], *, outage: str, makes_room: bool) 
     """The presses that would work on a title of *parts* now."""
     downloads = [p for p in parts if p.download is not None]
     can: list[Press] = []
-    if makes_room and any(p.stuck == "room" for p in parts):
+    if makes_room and any(p.stuck == "room" and not p.costs_none for p in parts):
         can.append("room")
     # Only of a copy that is held is there a smaller one to ask for.
     if any(p.stuck == "room" and p.download and not p.download.unfetched for p in downloads):
@@ -570,12 +583,14 @@ def gather(
     room: Mapping[str, tuple[bool, dict[str, object]]] | None = None,
     outage: str = "",
     makes_room: bool = False,
+    costs_none: Collection[str] = (),
     server_down: bool = False,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, and how the try stands) and of what *arrived*, in the list's
     order. *room* says, by ref, of each download or search short of room whether room is on its
-    way, and what it needs. *server_down*: NZBGet gets nothing from its news server."""
+    way, and what it needs, and *costs_none* which of the searches no title goes for though an
+    admin asks. *server_down*: NZBGet gets nothing from its news server."""
     room = room or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
@@ -589,7 +604,9 @@ def gather(
     for card in [*([hero] if hero else []), *response["queue"]]:
         for q in cast("tuple[QueueItem, ...]", card.get("q", ())):
             if q.status is QueueStatus.SEARCHING:
-                main[q.key].append(_search_part(q, room, server_down=server_down))
+                main[q.key].append(
+                    _search_part(q, room, server_down=server_down, costs_none=q.ref in costs_none)
+                )
             else:
                 # A better copy nobody asked for is no news of the title: it has its own row.
                 unasked = q.replaces_existing and not q.asked
@@ -861,6 +878,20 @@ def _room_of(
     return found
 
 
+def _costs_none(engine: Engine, response: DownloadsResponse) -> set[str]:
+    """The searches short of room whose find is none of the engine's wishes, as where a file is
+    there that is to be replaced: no title goes for it."""
+    hero = response["hero"]
+    short = [
+        q
+        for card in [*([hero] if hero else []), *response["queue"]]
+        for q in cast("tuple[QueueItem, ...]", card.get("q", ()))
+        if q.status is QueueStatus.SEARCHING and q.attention == NO_ROOM
+    ]
+    wished = {landing.key for landing, _ in engine.wishes()} if short else set()
+    return {q.ref for q in short if q.key not in wished}
+
+
 def _still_there(engine: Engine, arrived: Sequence[Event]) -> list[Event]:
     """Those of *arrived* whose files the engine still has: what was deleted since is not there
     to watch."""
@@ -917,6 +948,7 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
             room=_room_of(conn, engine, response),
             outage=outage,
             makes_room=not library_still_in_arr(conn),
+            costs_none=_costs_none(engine, response),
             server_down=bool(news_server.problems(conn)),
         )
         rows = _dress(conn, secret_key, engine, rows, now.date())

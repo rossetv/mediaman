@@ -35,7 +35,9 @@ from plexapi.exceptions import NotFound
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    ANOTHER_COPY,
     DELETED_BY_HAND,
+    NO_ROOM_CAME,
     STOPPED,
     UNWANTED,
     AlreadyImporting,
@@ -255,7 +257,7 @@ def state(swap: Swap) -> dict[str, object]:
     # One a person stopped, or that mediaman gave up on, is told as none under way: nothing
     # tries it again by itself, so a press is offered.
     over = swap.step == "not_in_arr"
-    gave_up = over and _GAVE_UP in (swap.reason or "")
+    gave_up = over and any(said in (swap.reason or "") for said in (_GAVE_UP, _NO_ROOM_CAME))
     stopped = over and (swap.reason or "").startswith(_STOPPED)
     said: dict[str, object] = {
         "step": None if gave_up or stopped else swap.step,
@@ -855,6 +857,9 @@ NOT_HANDED_OVER = "The indexer didn’t hand over that copy."
 _HELD_UP = "An admin has to look at the downloads first."
 # Of ``allowance.FAILED_COPIES`` copies.
 _GAVE_UP = "mediaman got three copies it couldn’t use, so it stopped looking."
+_NO_ROOM_CAME = (
+    "In a week there was no room for the copy that was found, so mediaman stopped waiting."
+)
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 # A sample or an extra is named for its title and is no copy of it.
@@ -1226,6 +1231,14 @@ def _follow_engine(
             after = end.seq if end is not None else (found[-1].seq if found else after)
             if end is not None and end.kind is EventKind.IMPORTED:
                 return _finish_engine(conn, engine, swap, key, secret_key)
+            if end is not None and end.reason == ANOTHER_COPY:
+                # Whether that one is in, or came to nothing, is for the next look to say.
+                return _save(
+                    conn, swap, step="looking", reason=_SAYS["looking"], release=None,
+                    download_id=None,
+                )  # fmt: skip
+            if end is not None and end.reason == NO_ROOM_CAME:
+                return _close_stopped(conn, swap, _NO_ROOM_CAME)
             if end is not None and end.kind is EventKind.FAILED and _out_of_tries(conn, swap):
                 _cancel_retry(conn, engine, swap, key, end)
                 return _give_up(conn, swap)
