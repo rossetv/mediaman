@@ -397,14 +397,13 @@ def _on_the_way(
     entries = []
     # NZBGet's last word of a download stands while it cannot be asked: not that it moves.
     held = built.outage in _HOLDS or sources.get("nzbget") == "down"
-    if not held:
-        # What moves is told of though a part of it is asked about, a disk's line names it, or it
-        # is only a better copy: the speed is of all of it.
-        way += [
-            r.item
-            for r in built.rows
-            if r.item["state"] in _MOVES and not any(r is x for x in rest)
-        ]
+    moves = [r for r in built.rows if not held and r.item["state"] in _MOVES]
+    # A better copy nobody asked for is no news, but it is what downloads.
+    way += [
+        r.item
+        for r in moves
+        if r.item["group"] == "back" and not _is_stuck(r) and not told_already(r)
+    ]
     if way:
         held = held or any(i.get("told") == "news_server" for i in way)
         moving = sorted(
@@ -428,6 +427,12 @@ def _on_the_way(
         if moving:
             entry.update(rate=rate, live=True)
         entries.append(entry)
+    elif moves:
+        # Each is named where it is asked about, or by its disk: here is only that it moves.
+        count = len(moves)
+        title = "1 title is downloading" if count == 1 else f"{count} titles are downloading"
+        entry = _entry("downloading", "downloading", title, count=count, to="downloads")
+        entries.append({**entry, "rate": rate, "live": True})
     if looking and can_search:
         one = len(looking) == 1
         entries.append(

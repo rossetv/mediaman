@@ -559,7 +559,9 @@ def test_titles_whose_room_cannot_be_told_stand_in_that_line_alone(conn, fake):
     said = say(conn)
 
     # They go ahead all the same, and the speed is of them.
-    assert [e["kind"] for e in said["needs"] + said["now"]] == ["disk", "downloading"]
+    disk, way = said["needs"] + said["now"]
+    assert disk["kind"] == "disk"
+    assert (way["title"], way["names"]) == ("2 titles are downloading", [])
 
 
 def _part(fake, number):
@@ -581,7 +583,8 @@ def test_a_show_that_waits_for_a_word_and_downloads_as_well_says_both(conn, fake
     [asks] = said["needs"]
     assert asks["title"] == "A copy of Salt Road may be another title’s"
     [way] = said["now"]
-    assert (way["title"], way["rate"]) == ("Downloading Salt Road", 5.0)
+    # Named in one line only: the other tells that it moves, and how fast.
+    assert (way["title"], way["names"], way["rate"]) == ("1 title is downloading", [], 5.0)
 
 
 def test_a_title_stuck_for_something_else_is_not_asked_about_by_the_disk_as_well(conn, fake):
