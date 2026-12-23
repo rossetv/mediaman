@@ -877,6 +877,7 @@ class LiveEngine:
                         out_at=dates.get(unit) if unit.kind == "movie" else None,
                         unit=unit,
                         asked_at=asked_at(unit),
+                        unanswered=progress.unanswered,
                     ),
                     gave_up=gave_up_at is not None,
                 )

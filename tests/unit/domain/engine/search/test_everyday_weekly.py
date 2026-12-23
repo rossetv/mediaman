@@ -10,6 +10,7 @@ import pytest
 from mediaman.domain.engine import current
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner
+from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import rss
@@ -135,3 +136,15 @@ def test_a_gap_in_the_feed_searches_only_what_it_may_have_missed(
     home.poll()
 
     assert min(indexer.searched, 1) == searches
+
+
+def test_a_search_no_indexer_answered_is_tried_again_soon_and_the_page_says_so(home, monkeypatch):
+    _old_film(home)
+    home.indexer().error = NewznabIndexerError("down")
+    engine = _engine(home, monkeypatch)
+
+    home.search_due()
+    (item,) = engine.queue()
+
+    assert item.next_search_at == NOW + timedelta(minutes=15)
+    assert planner.due_searches(home.conn, item.next_search_at) != []

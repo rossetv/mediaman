@@ -180,12 +180,14 @@ def next_search_at(
     out_at: datetime | None = None,
     unit: Unit | None = None,
     asked_at: datetime | None = None,
+    unanswered: bool = False,
 ) -> datetime:
     """When a missing unit is next due; a time at or before ``now`` means it is due now.
 
     ``searches`` and ``last_searched_at`` are its searches since it was last grabbed or
     reset; ``not_before`` is a time its failure record holds it back until, and ``out_at``
-    a movie's release date. Without ``unit`` it never turns weekly for its age.
+    a movie's release date. Without ``unit`` it never turns weekly for its age, nor while
+    its latest search is ``unanswered``: that one has not looked.
     """
     if pressed:
         return now
@@ -205,7 +207,7 @@ def next_search_at(
     if due is None:
         due = now if last_searched_at is None else last_searched_at + backoff(searches)
     to_come = out_at is not None and out_at > now
-    if unit is not None and last_searched_at is not None and not to_come:
+    if unit is not None and last_searched_at is not None and not (to_come or unanswered):
         started = max((t for t in (last_aired, out_at, asked_at) if t is not None), default=None)
         # By when it is due, not by now, so that the time shown ahead is the one that comes.
         if started is not None and due - started >= DAILY_FOR:
@@ -275,6 +277,7 @@ def _missing_due(
             out_at=item.out_at,
             unit=item.unit,
             asked_at=asked_at(item.unit),
+            unanswered=progress.unanswered,
         )
         if when <= now:
             gave_up = record is not None and record["gave_up_at"] is not None
