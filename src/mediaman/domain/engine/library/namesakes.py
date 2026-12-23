@@ -942,6 +942,17 @@ def is_as_known(row: sqlite3.Row, path: str | Path) -> bool:
     return bool(row["size_bytes"] == int(now.split(":")[0]))
 
 
+def _is_whole(row: sqlite3.Row, path: str) -> bool:
+    """Whether the file at *path* is as it is on record in *row*; of one whose size is not known,
+    whether there is anything in it."""
+    if row["size_bytes"] or row["length_stamp"]:
+        return is_as_known(row, path)
+    try:
+        return os.stat(path).st_size > 0
+    except OSError:
+        return False
+
+
 def read_again(conn: sqlite3.Connection, file_id: int, path: str | Path) -> None:
     """Forget what is known of a file in whose place there is another, for the next look."""
     try:
@@ -1036,16 +1047,17 @@ def has_its_own(
         return False
     gone = os.path.realpath(path)
     held = set()
-    for season, number, relative in conn.execute(
-        "SELECT e.season_number, e.episode_number, f.relative_path FROM engine_episodes e"
+    for row in conn.execute(
+        "SELECT e.season_number, e.episode_number, f.* FROM engine_episodes e"
         " JOIN engine_episode_files f ON f.id = e.file_id"
         " WHERE e.series_id = ? AND COALESCE(f.other_show_state, 'kept') = 'kept'",
         (other.series_id,),
-    ):
-        if (season, number) in places:
-            own = os.path.join(folder, relative)
-            if os.path.isfile(own) and os.path.realpath(own) != gone:
-                held.add((season, number))
+    ).fetchall():
+        place = (row["season_number"], row["episode_number"])
+        if place in places:
+            own = os.path.join(folder, row["relative_path"])
+            if os.path.isfile(own) and os.path.realpath(own) != gone and _is_whole(row, own):
+                held.add(place)
     return held.issuperset(places)
 
 
@@ -1263,9 +1275,9 @@ class Line:
 
     @property
     def shown(self) -> str:
-        """What stands for its files, and what is said of each, in the answer of a person who was
-        shown them."""
-        return _digest(self.rows)
+        """What stands for its files, and what is said of each and whether it is wanted, in the
+        answer of a person who was shown them."""
+        return f"{_digest(self.rows)}-{_wanted(self.rows)}"
 
 
 def _digest(rows: Iterable[sqlite3.Row]) -> str:
@@ -1274,6 +1286,12 @@ def _digest(rows: Iterable[sqlite3.Row]) -> str:
         for row in rows
     }
     return hashlib.sha256(json.dumps(sorted(said)).encode()).hexdigest()[:16]
+
+
+def _wanted(rows: Iterable[sqlite3.Row]) -> str:
+    """The same of which files a replacement is of: a person was told how many."""
+    files = sorted({row["file_id"] for row in rows if row["wanted"]})
+    return hashlib.sha256(json.dumps(files).encode()).hexdigest()[:16]
 
 
 def lines(conn: sqlite3.Connection) -> list[Line]:
@@ -1420,7 +1438,9 @@ def settle(
     ).fetchall()
     if not files:
         raise LookupError(f"file {file_id} is not known to be another title's")
-    if shown is not None and shown != _digest(files):
+    # Of a file in no line, nothing tells any more whether it is wanted.
+    now = _digest(files) if line is None else line.shown
+    if shown is not None and shown != now and (line or shown.partition("-")[0] != now):
         raise Changed(f"other files are asked about now than were shown with file {file_id}")
     title_id, other = files[0][owner], files[0]["other_show"]
     if sure is not None:

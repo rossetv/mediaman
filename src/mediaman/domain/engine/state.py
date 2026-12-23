@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta
@@ -560,18 +561,33 @@ def hand_over(
     why: str,
 ) -> bool:
     """Keep a download kept in doubt for these episodes of the show *series_id* instead, as it is
-    of that one; *why* is what is asked of it there until a person says that it is used. False when
-    it is no longer kept."""
+    of that one; *why* is what is asked of it there until a person says that it is used. For the
+    show it was fetched for it is over as one let go, and still counts as a wrong copy of its
+    season. False when it is no longer kept."""
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
     with own_transaction(conn):
+        was = _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
         moved = conn.execute(
             "UPDATE engine_grabs AS g SET title_id = ?, last_error = ?, updated_at = ?"
             f" WHERE g.id = ? AND g.kind = 'tv' AND g.in_doubt = 1 AND {KEPT_SQL}",
             (series_id, why, now, grab_id),
         ).rowcount
-        if moved:
-            conn.execute("DELETE FROM engine_grab_items WHERE grab_id = ?", (grab_id,))
+        if moved and was is not None:
+            left = {name: was[name] for name in was.keys() if name != "id"} | {  # noqa: SIM118
+                "tracking_id": uuid.uuid4().hex, "client_job_id": None, "kept_file": None,
+                "state": "cancelled", "state_since": now, "updated_at": now, "our_fault": 0,
+                "last_error": "it went to the show it is of",
+            }  # fmt: skip
+            marks = ", ".join("?" for _ in left)
+            stays = conn.execute(
+                f"INSERT INTO engine_grabs ({', '.join(left)}) VALUES ({marks})",  # nosec B608
+                tuple(left.values()),
+            ).lastrowid
+            conn.execute(
+                "UPDATE engine_grab_items SET grab_id = ?, active = 0 WHERE grab_id = ?",
+                (stays, grab_id),
+            )
             conn.executemany(
                 "INSERT INTO engine_grab_items (grab_id, episode_id, active) VALUES (?, ?, 0)",
                 [(grab_id, episode_id) for episode_id in episode_ids],

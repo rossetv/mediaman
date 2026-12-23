@@ -330,7 +330,9 @@ class LiveEngine:
         rows = conn.execute(
             f"SELECT g.* FROM engine_grabs g WHERE {KEPT_SQL} ORDER BY g.id"
         ).fetchall()
-        return tuple(self._downloads(conn, rows, {}, {}, of_others.of_others(conn, rows)))
+        return tuple(
+            self._downloads(conn, rows, {}, {}, of_others.of_others(conn, rows, all_held=True))
+        )
 
     def events(
         self,

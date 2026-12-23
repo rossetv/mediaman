@@ -333,7 +333,7 @@ def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(
     ]
     assert [w["reason"] for s in asked["seasons"] for w in s["why"]] == ["unsure", "taken"]
     assert asked["move"] is None and asked["keep"] == {"files": 6}
-    assert {k: v["files"] for k, v in asked["replace"].items() if k != "may_remove"} == {
+    assert {k: v["files"] for k, v in asked["replace"].items()} == {
         "theirs": 4, "untold": 2,
     }  # fmt: skip
     # Not even a file the other show has itself is replaced before a person says so.
@@ -387,23 +387,6 @@ def test_a_part_of_a_show_is_replaced_and_the_rest_kept(api, conn):
     # What is being replaced can still be kept.
     assert _answer(api, sure, replace=False).status_code == 200
     assert api.get(REVIEW).json()["others"] == []
-
-
-@pytest.mark.parametrize(
-    ("year", "how", "may"),
-    [
-        (2005, "lacks", True),
-        # A file taken in doubt waits for spare room.
-        (2005, "taken", False),
-        # Where no year tells the two shows apart, every copy's name is in doubt.
-        (2024, "lacks", False),
-        (None, "lacks", False),
-    ],
-)
-def test_a_question_says_titles_may_be_removed_only_where_they_may(api, conn, year, how, may):
-    _files(conn, (1, 1, how), year=year)
-    [asked] = api.get(REVIEW).json()["shows"]
-    assert asked["replace"]["may_remove"] is may
 
 
 def test_each_card_of_a_show_with_two_others_of_its_name_adds_up_to_its_files(api, conn, tmp_path):

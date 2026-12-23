@@ -2371,7 +2371,15 @@ def _nothing_tells(conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ..
     if _a_person_says(fetched):
         return None
     rows = [_file_row(conn, grab.kind, f) for f in _old_files(conn, grab, ids)]
-    if all(row is None or _other_show_state(row) not in (None, namesakes.TAKEN) for row in rows):
+    if not any(
+        row is not None
+        and (
+            _other_show_state(row) in (None, namesakes.TAKEN)
+            # A good file but for its language, whoever wants another in its place.
+            or row["other_show_why"] == namesakes.DUBBED
+        )
+        for row in rows
+    ):
         return None
     noun = "film" if grab.kind == "movie" else "episode"
     return f"nothing tells it from {_likeliest(grab).label}, and the {noun} has a file"

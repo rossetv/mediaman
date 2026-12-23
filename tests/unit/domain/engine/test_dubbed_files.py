@@ -7,7 +7,8 @@ import os
 
 import pytest
 
-from mediaman.domain.engine.importing.run import Result
+from mediaman.domain.engine.importing.run import Result, _tracking
+from mediaman.domain.engine.importing.select import find_grab
 from mediaman.domain.engine.library import dubbed, mixed, moves, namesakes, store
 from tests.unit.domain.engine.test_mixed_shows import Home, _videos
 from tests.unit.domain.engine.test_shows_of_one_name import RIGHT
@@ -174,6 +175,58 @@ def test_the_file_goes_once_the_right_copy_is_in_and_its_subtitles_stay(show):
         name.endswith(".en.srt") for *_, names in os.walk(show.folder(show.old)) for name in names
     )
     assert show.asked() == []
+
+
+def test_a_copy_that_may_be_another_shows_never_takes_the_place_of_a_file_being_replaced(show):
+    show.add_newer()
+    show.lengths(23, 23)  # both shows run alike: a length tells nothing
+    show.tagged(1)
+    [[file]] = show.asked()
+    show.answer(file, replace=True)
+    silent = "Harbour.Lights.S01E01.1080p.WEB-DL.x264-GRP"
+    assert show.search(silent) == []
+    done, _ = show.download(silent, "a.mkv", minutes=23, there=23)
+    assert done.result is not Result.IMPORTED
+    assert store.get_episode(show.conn, show.eps[0])["file_id"] == file
+    assert [w.split("|")[0] for w in _videos(show.folder(show.old))] == ["old"]
+
+
+def test_a_file_replaced_for_its_language_counts_as_a_good_one_until_then(show):
+    """Nothing in doubt takes the place of a good file; of one that is another show's it may."""
+    show.tagged(1)
+    [[file]] = show.asked()
+    show.answer(file, replace=True)
+    show.download("x", episodes=[show.eps[0]], tracking="later")
+    assert find_grab(show.conn, _tracking("later")).filled == {show.eps[0]}
+    show.set(file, other_show_why=namesakes.LACKS)
+    assert find_grab(show.conn, _tracking("later")).filled == frozenset()
+
+
+def test_the_length_of_a_file_being_replaced_for_its_language_still_tells_the_shows(show):
+    """The guide says 23 minutes and is wrong: the file there runs 45, as the new copy does."""
+    show.tagged(1)
+    [[file]] = show.asked()
+    show.answer(file, replace=True)
+    done, _ = show.download("The.Lamplighters.S01E01.1080p.WEB-GRP", "a.mkv", minutes=45, there=45)
+    assert done.result is Result.IMPORTED
+
+
+def test_a_yes_is_asked_again_where_another_file_is_wanted_since(show):
+    show.tagged(1)
+    show.tagged(2)
+    wanted = "UPDATE engine_episodes SET monitored = ? WHERE id = ?"
+    show.conn.execute(wanted, (0, show.eps[1]))
+    show.conn.commit()
+    [[first, second]] = show.asked()
+    [line] = namesakes.lines(show.conn)
+    show.conn.execute(wanted, (1, show.eps[1]))
+    show.conn.commit()
+    with pytest.raises(namesakes.Changed):
+        namesakes.settle(show.conn, first, replace=True, shown=line.shown)
+    assert show.state_of(first) == show.state_of(second) == namesakes.DUBBED
+    [line] = namesakes.lines(show.conn)
+    namesakes.settle(show.conn, first, replace=True, shown=line.shown)
+    assert show.state_of(second) == namesakes.ASKED
 
 
 def test_keep_takes_a_replacement_back_and_the_question_with_it(show):

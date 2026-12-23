@@ -191,7 +191,6 @@
       !rest ? '' : 'The other ' + one(rest, 'one isn’t wanted, so it stays as it is and is still asked about.',
         rest + ' aren’t wanted, so they stay as they are and are still asked about.'),
       (rest ? 'Each file replaced' : 'Each file here') + ' is deleted once its new copy is in.',
-      q.replace.may_remove ? 'Films and shows may be deleted to make room.' : '',
       'Keep takes this back until a new copy is in. A deleted file can’t be brought back.'
     ];
   }

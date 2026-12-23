@@ -511,7 +511,7 @@
       body: [
         (n === 1 ? 'A new copy is' : n + ' new copies are') + ' downloaded instead' + (x.dubbed.bytes ? ', about ' + MM.settings.rows.bytes(x.dubbed.bytes) : '') + '.',
         !rest ? '' : 'The other ' + (rest === 1 ? 'one isn’t wanted, so it stays as it is.' : rest + ' aren’t wanted, so they stay as they are.'),
-        'Each file replaced is deleted once its new copy is in. Films and shows may be deleted to make room.',
+        'Each file replaced is deleted once its new copy is in.',
         'Keep takes this back until a new copy is in. A deleted file can’t be brought back.'
       ].filter(Boolean).join(' '),
       confirmLabel: 'Replace ' + F.plural(n, 'file'),

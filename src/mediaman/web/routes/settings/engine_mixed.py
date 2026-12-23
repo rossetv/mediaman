@@ -105,10 +105,6 @@ def _question(asked: Mixed, title: str) -> dict[str, Any]:
     counts = {kind: asked.count(kind) for kind in kinds}
     sure = {row["file_id"] for row in line.rows if row["why"] in namesakes.SURE}
     rest = set(line.files) - sure
-    # Only where a release's name can say by its year which of the two shows it is, and not for a
-    # file taken in doubt.
-    taken = any(row["why"] == namesakes.TAKEN for row in line.rows)
-    told = line.year is not None and not (line.other or "").endswith(f"({line.year})")
     return {
         **_head(line, title),
         "shown": asked.shown,
@@ -131,7 +127,6 @@ def _question(asked: Mixed, title: str) -> dict[str, Any]:
         "replace": {
             "theirs": _downloads(asked, sure),
             "untold": _downloads(asked, rest),
-            "may_remove": told and not taken,
         },
         "keep": {"files": len(line.files)},
     }

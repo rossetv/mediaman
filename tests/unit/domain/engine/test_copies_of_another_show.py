@@ -4,6 +4,7 @@ rest."""
 
 from __future__ import annotations
 
+import os
 from datetime import timedelta
 
 import pytest
@@ -51,7 +52,7 @@ class _Held(World):
     def kept(self):
         """Of each held download, the show it is of and whether that has it, as a page is told."""
         rows = self.conn.execute(f"SELECT g.* FROM engine_grabs g WHERE {KEPT_SQL}").fetchall()
-        others = of_others.of_others(self.conn, rows)
+        others = of_others.of_others(self.conn, rows, all_held=True)
         copies = [reads.kept_copy(self.conn, row, others.get(row["id"])) for row in rows]
         return {c.ref: (c.other, c.other_has) for c in copies if c is not None}
 
@@ -114,6 +115,44 @@ def test_a_copy_whose_file_there_has_gone_since_it_was_shown_is_not_cleared(worl
     assert world.kept()["held-1"][1] is (gone == "file")
     assert world.clear("held-1", "held-2") == 1
     assert (world.state_of_grab("held-1"), world.state_of_grab("held-2")) == ("held", "cancelled")
+
+
+@pytest.mark.parametrize("left", [0, 3])
+def test_a_copy_is_not_cleared_where_the_other_shows_file_was_cut_short(world, left):
+    world.theirs(1, 2)
+    for n in (1, 2):
+        size = (world.folder(world.new) / f"n{n}.mkv").stat().st_size
+        world.set("engine_episode_files", "relative_path", f"n{n}.mkv", size_bytes=size)
+        world.hold(n)
+    os.truncate(world.folder(world.new) / "n1.mkv", left)
+    assert world.clear("held-1", "held-2") == 1
+    assert (world.state_of_grab("held-1"), world.state_of_grab("held-2")) == ("held", "cancelled")
+
+
+def test_a_copy_is_not_cleared_for_an_empty_file_whose_size_was_never_known(world):
+    world.theirs(1)
+    world.hold(1)
+    os.truncate(world.folder(world.new) / "n1.mkv", 0)
+    assert world.clear("held-1") == 0
+
+
+def test_a_copy_put_in_its_own_show_still_counts_as_a_wrong_one_of_the_season(world, monkeypatch):
+    monkeypatch.setattr(state, "WRONG_CAP", 2)
+    world.hold(2)
+    name = f"{THEIRS.format(1)}.mkv"
+    world.download(
+        THEIRS.format(1), name, minutes=45, there=45, episodes=[world.eps[0]], tracking="held-1"
+    )
+    counted = {(world.old, 1)}
+    assert state.seasons_with_wrong_copies(world.conn) == counted
+    world.give("held-1")
+    assert state.seasons_with_wrong_copies(world.conn) == counted
+    assert world.again().result is Result.IMPORTED
+    assert state.seasons_with_wrong_copies(world.conn) == counted
+    # It is no download of the first show's any more, for a person or for the client.
+    assert [row["title_id"] for row in state.kept_in_doubt(world.conn, "tv", world.old)] == [
+        world.old
+    ]
 
 
 def test_a_copy_a_person_said_is_the_shows_meanwhile_is_not_cleared(world):
@@ -257,7 +296,15 @@ def test_the_names_are_read_once_while_nothing_changes(world, monkeypatch):
     of_others._known.clear()
     assert world.kept() == world.kept() == {"held-1": (NEWER, True)}
     assert len(read) == 1
+    # A look at one of them for a press, or for its room, leaves the others known.
+    world.hold(2)
+    world.kept()
+    [row] = world.conn.execute("SELECT * FROM engine_grabs WHERE tracking_id = 'held-1'")
+    of_others.of_others(world.conn, [row])
+    read.clear()
+    world.kept()
+    assert read == []
     # What the other show has is asked anew each time.
     world.set("engine_episodes", "id", world.new_eps[0], file_id=None)
-    assert world.kept() == {"held-1": (NEWER, False)}
-    assert len(read) == 1
+    assert world.kept()["held-1"] == (NEWER, False)
+    assert read == []

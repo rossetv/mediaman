@@ -556,6 +556,23 @@ def test_the_copies_another_show_has_already_are_cleared_in_one_press_and_no_oth
     )  # fmt: skip
 
 
+def test_a_copy_someone_else_removed_already_is_not_said_to_stay(fake, admin):
+    fake.add_title(SHOW)
+    refs = _others(fake, True, True, True)
+    fake.remove_kept(refs[0])
+    reply = _press(admin, "tv-601", "clear-others", downloads=refs)
+    assert (reply.json()["removed"], reply.json()["stay"]) == (2, 0)
+
+
+@pytest.mark.parametrize("press", ["clear-others", "give"])
+def test_only_an_admin_answers_for_the_copies_of_another_show(fake, client, press):
+    fake.add_title(SHOW)
+    refs = _others(fake, True, True)
+    body = {"downloads": refs} if press == "clear-others" else {"download": refs[0]}
+    assert _press(client("sam"), "tv-601", press, **body).status_code == 403
+    assert len(fake.kept_downloads()) == 2
+
+
 def test_a_copy_that_came_after_the_page_was_drawn_is_not_cleared_with_the_rest(fake, admin):
     fake.add_title(SHOW)
     first, second, later = _others(fake, True, True, True)

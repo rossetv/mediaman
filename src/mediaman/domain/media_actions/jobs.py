@@ -948,14 +948,17 @@ def clear_others(row: Row, downloads: Collection[str]) -> tuple[int, int]:
     if not still:
         raise JobError("changed", _CHANGED)
     try:
-        gone = _engine().remove_others(still)
+        engine = _engine()
+        gone = engine.remove_others(still)
+        # One that someone else answered for meanwhile is not there to stay.
+        stay = sum(kept.ref in shown for kept in engine.kept_downloads())
     except EngineError as exc:
         raise _engine_error(exc) from exc
     finally:
         forget_built()
     if not gone:
-        raise JobError("changed", _NONE_CLEARED)
-    return gone, len(shown) - gone
+        raise JobError("changed", _NONE_CLEARED if stay else _CHANGED)
+    return gone, stay
 
 
 def _answer_found(download: str, *, use: bool) -> None:

@@ -296,9 +296,10 @@ def test_replacing_a_show_s_files_says_the_figures_first_and_may_be_backed_out()
         "24 new copies",
         "18 GB",
         "deleted once its new copy is in",
-        "may be deleted to make room",
     ):
         assert said in got["said"]
+    # A file is there still, so no title goes for its new copy.
+    assert "make room" not in got["said"]
     assert got["sent"] == {"answer": "replace", "of": "theirs", "shown": "digest"}
     assert (got["left"], got["done"]) == (0, 1)
 
@@ -562,9 +563,9 @@ def test_replacing_files_for_their_language_says_the_figures_first_and_may_be_ba
         "30 GB",
         "The other one isn’t wanted",
         "deleted once its new copy is in",
-        "may be deleted to make room",
     ):
         assert said in got["asked"]["body"]
+    assert "make room" not in got["asked"]["body"]
     assert got["asked"]["confirmVariant"] == "danger"
     assert got["sent"] == [
         "POST",

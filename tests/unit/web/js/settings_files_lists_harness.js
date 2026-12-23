@@ -206,7 +206,7 @@ function aQuestion(more) {
     state: 'asks', reading: null, reason: 'Some files here are Harbour Lights (2024).', files: 51, ours: 24, theirs: 24, untold: 3, kept: 0, replacing: 0,
     seasons: [{ season: 1, name: 'Season 1', files: 13, ours: 9, theirs: 3, untold: 1, kept: 0, replacing: 0, ours_which: '1–9', theirs_which: '10–12', untold_which: '13', why: [] }],
     move: { files: 22, bytes: 41e9, adds_show: true, copies: 0, stays: [{ reason: 'no_episode', files: 2, text: 'The other show has no such episode.' }] },
-    replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, may_remove: true },
+    replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 1, downloads: 1, bytes: 8e8 } },
     keep: { files: 25 },
   }, more);
 }
@@ -707,13 +707,13 @@ const scenarios = {
   async mixedLeftOut() {
     const none = aQuestion({
       other: null, move: null, untold: 0,
-      replace: { theirs: { files: 2, downloads: 0, bytes: 0 }, untold: { files: 0, downloads: 0, bytes: 0 }, may_remove: false },
+      replace: { theirs: { files: 2, downloads: 0, bytes: 0 }, untold: { files: 0, downloads: 0, bytes: 0 } },
       keep: { files: 0 },
     });
     const doubtfulOnly = aQuestion({
       file_id: 813, series_id: 32, move: null,
       theirs: 0,
-      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 0 }, may_remove: false },
+      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 0 } },
     });
     const reading = aQuestion({ file_id: 814, series_id: 33, state: 'reading', reading: { read: 4, of: 9 }, seasons: [], move: null, replace: null, keep: null });
     const p = await mixedPage(() => ({ shows: [none, doubtfulOnly, reading] }), {});
@@ -728,7 +728,7 @@ const scenarios = {
   /* None of the other show's files is of a wanted episode; one doubtful file is. */
   async mixedUnwanted() {
     const p = await mixedPage(() => ({ shows: [aQuestion({
-      replace: { theirs: { files: 24, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, may_remove: true },
+      replace: { theirs: { files: 24, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 8e8 } },
     })] }), {});
     return p.top().querySelectorAll('[data-answer]').map((b) => b.getAttribute('data-answer') + ' ' + (b.getAttribute('data-of') || ''));
   },
@@ -768,7 +768,7 @@ const scenarios = {
       ours_which: '1', theirs_which: '', untold_which: '2', why: [] });
     const p = await mixedPage(() => ({ shows: [aQuestion({
       untold: 15, seasons: Array.from({ length: 23 }, (_, i) => season((i + 1) % 23)),
-      replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 7, downloads: 7, bytes: 8e8 }, may_remove: true },
+      replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 7, downloads: 7, bytes: 8e8 } },
     })] }), {});
     const card = p.top().querySelector('[data-mix]');
     return {
@@ -1153,7 +1153,7 @@ const scenarios = {
   /* Only some of the other show's episodes are wanted. */
   async mixedPartial() {
     const p = await mixedPage(() => ({ shows: [aQuestion({
-      replace: { theirs: { files: 24, downloads: 14, bytes: 9e9 }, untold: { files: 0, downloads: 0, bytes: 0 }, may_remove: false },
+      replace: { theirs: { files: 24, downloads: 14, bytes: 9e9 }, untold: { files: 0, downloads: 0, bytes: 0 } },
     })] }), {
       'POST /api/engine/mixed-shows/812': { ok: true, others: [], shows: [], moves: [] },
     });
@@ -1183,7 +1183,7 @@ const scenarios = {
   async mixedDoubtfulOnly() {
     const p = await mixedPage(() => ({ shows: [aQuestion({
       theirs: 0, move: null,
-      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 3, downloads: 3, bytes: 3e9 }, may_remove: false },
+      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 3, downloads: 3, bytes: 3e9 } },
       keep: { files: 3 },
     })] }), {
       'POST /api/engine/mixed-shows/812': { ok: true, others: [], shows: [], moves: [] },

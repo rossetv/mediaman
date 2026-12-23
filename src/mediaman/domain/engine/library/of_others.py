@@ -33,24 +33,30 @@ class Other:
     lacks: bool
 
 
-#: What the names of the downloads held for each show gave, for as long as they and the shows are
-#: the same: a page asks every few seconds, and there may be a hundred.
-_known: dict[int, tuple[Hashable, dict[int, tuple[Show, frozenset[Place]]]]] = {}
+type _Of = tuple[Show, frozenset[Place]]
+
+#: By show, for as long as it and those of its name are the same: what the names of each download
+#: held for it gave, by id with what they were read from. A page asks every few seconds, and there
+#: may be a hundred.
+_known: dict[int, tuple[Hashable, dict[int, tuple[Hashable, _Of | None]]]] = {}
 
 
-def of_others(conn: sqlite3.Connection, grabs: Iterable[sqlite3.Row]) -> dict[int, Other]:
+def of_others(
+    conn: sqlite3.Connection, grabs: Iterable[sqlite3.Row], *, all_held: bool = False
+) -> dict[int, Other]:
     """By id, those of the held *grabs* whose file names a show of the library that is not the one
     it was fetched for, where it is certain which of its episodes they are and nothing speaks
-    against it. The rest a person judges one by one."""
+    against it. The rest a person judges one by one. *all_held* says there are no others held, so
+    what is known of any more is let go."""
     held: dict[int, list[sqlite3.Row]] = {}
     for grab in grabs:
         if grab["kind"] == "tv" and grab["in_doubt"] and NAMES in (grab["last_error"] or ""):
             held.setdefault(grab["title_id"], []).append(grab)
-    for gone in set(_known) - held.keys():
+    for gone in set(_known) - held.keys() if all_held else ():
         _known.pop(gone, None)
     found: dict[int, Other] = {}
     for series_id, rows in held.items():
-        read = _read(conn, series_id, rows)
+        read = _read(conn, series_id, rows, all_held=all_held)
         for show in {show.series_id: show for show, _ in read.values()}.values():
             there, free = _files_of(conn, show)
             for grab_id, (of, places) in read.items():
@@ -66,22 +72,23 @@ def still_has(conn: sqlite3.Connection, other: Other, file: str) -> bool:
 
 
 def _read(
-    conn: sqlite3.Connection, series_id: int, rows: Sequence[sqlite3.Row]
-) -> dict[int, tuple[Show, frozenset[Place]]]:
+    conn: sqlite3.Connection, series_id: int, rows: Sequence[sqlite3.Row], *, all_held: bool
+) -> dict[int, _Of]:
     ours = namesakes.load_show(conn, series_id)
     others = namesakes.namesakes(conn, series_id)
     if ours is None or not any(o.series_id for o in others):
         return {}
-    key = (
-        tuple((r["id"], r["release_title"], r["last_error"], r["kept_file"]) for r in rows),
-        tuple((s.label, s.names, frozenset(s.episodes.items())) for s in (ours, *others)),
-    )
+    shows = tuple((s.label, s.names, frozenset(s.episodes.items())) for s in (ours, *others))
     before = _known.get(series_id)
-    if before is not None and before[0] == key:
-        return before[1]
-    read = _read_anew(conn, series_id, rows, ours, others)
-    _known[series_id] = key, read
-    return read
+    known = before[1] if before is not None and before[0] == shows else {}
+    said = {r["id"]: (r["release_title"], r["last_error"], r["kept_file"]) for r in rows}
+    new = [r for r in rows if r["id"] not in known or known[r["id"]][0] != said[r["id"]]]
+    read = _read_anew(conn, series_id, new, ours, others) if new else {}
+    now = {i: known[i] for i in said if i in known} | {
+        r["id"]: (said[r["id"]], read.get(r["id"])) for r in new
+    }
+    _known[series_id] = shows, now if all_held else {**known, **now}
+    return {i: found for i, (_, found) in now.items() if found is not None}
 
 
 def _read_anew(
@@ -90,7 +97,7 @@ def _read_anew(
     rows: Sequence[sqlite3.Row],
     ours: Show,
     others: tuple[Show, ...],
-) -> dict[int, tuple[Show, frozenset[Place]]]:
+) -> dict[int, _Of]:
     series = store.get_series(conn, series_id)
     if series is None:
         return {}
