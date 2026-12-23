@@ -249,6 +249,27 @@ def test_a_season_with_episodes_that_wait_for_a_check_is_not_said_to_be_all_here
     assert "check" in episode
 
 
+def test_episodes_the_guide_lists_no_longer_are_told_apart_and_leave_the_season_whole() -> None:
+    _, now = _title("ttl_mixed")
+    whole = next(s for s in now["seasons"] if s["status"] == "held")
+
+    def said(unlisted: int, sought: int, **at: object) -> str:
+        season = {**whole, "unlisted": unlisted, "sought": sought, **at}
+        return _ask(["unlisted", season, {**now, "outage": at.get("outage")}])[0]
+
+    assert said(6, 6) == (
+        "6 more are no longer in the episode guide. mediaman still looks for them."
+    )
+    assert said(1, 1) == "1 more is no longer in the episode guide. mediaman still looks for it."
+    assert said(6, 4).endswith("guide. mediaman still looks for 4 of them.")
+    # Nothing looks for them.
+    alone = "6 more are no longer in the episode guide."
+    assert (said(6, 0), said(6, 6, outage="off")) == (alone, alone)
+    assert (said(0, 0), said(6, 0, refusal="removed")) == ("", "")
+    [row] = _ask(["season", {**whole, "unlisted": 6, "sought": 6}, True, now])
+    assert row["mark"] == "here"
+
+
 def test_episodes_that_wait_for_a_check_are_told_beside_whatever_else_is_so_of_the_season() -> None:
     _, now = _title("ttl_mixed")
     seasons = {s["number"]: s for s in now["seasons"]}

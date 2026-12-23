@@ -566,6 +566,15 @@
     return r;
   };
 
+  /* Said apart of the episodes the guide lists no longer: the season is whole without them. */
+  W.unlisted = function (s, now) {
+    if (!s || !now || !s.unlisted || s.refusal || s.evicted) return '';
+    var one = s.unlisted === 1;
+    var sought = now.setup || !W.takes(now) ? 0 : s.sought;
+    return s.unlisted + ' more ' + (one ? 'is' : 'are') + ' no longer in the episode guide.' +
+      (sought ? ' mediaman still looks for ' + (one ? 'it' : sought < s.unlisted ? sought + ' of them' : 'them') + '.' : '');
+  };
+
   /* What is said of a copy that is to take the place of the season's; '' where none is. */
   W.copyOf = function (s, admin, now) {
     var copy = now.copy;

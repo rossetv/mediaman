@@ -79,6 +79,7 @@ from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch import all_titles, list_page, ratings_warm
 from mediaman.web.routes.watch.card_marks import scored, title_key, tmdb_ref
 from mediaman.web.routes.watch.library_order import library_page
+from mediaman.web.routes.watch.title_seasons import seasons_on_card
 
 router = APIRouter()
 
@@ -385,8 +386,8 @@ def movie_card(
 
 def show_subtitle(show: lib.LibraryShow, seen: lib.ShowSeen | None = None) -> str:
     parts = ["Anime" if show.anime else "TV"]
-    if show.season_count:
-        parts.append("1 season" if show.season_count == 1 else f"{show.season_count} seasons")
+    if count := seasons_on_card(show.seasons, show.tmdb_id):
+        parts.append("1 season" if count == 1 else f"{count} seasons")
     if seen is not None and seen.left:
         parts.append(f"{seen.left} left")
     return " · ".join(parts)

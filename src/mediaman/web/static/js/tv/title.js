@@ -522,6 +522,7 @@
     p.tiles = strip(s.page, p.low, '', 'is-tiles', { still: true, onFocus: function (item, at, how) { onTile(s, item, how); } });
     p.tiles.track.mmRow.entry = function () { return tileOf(s, s.season); };
     p.eps = strip(s.page, p.low, '', 'is-eps', { still: true });
+    p.old = p.eps.section.appendChild(node('p', 'tvt-old'));
     p.none = p.low.appendChild(node('section', 'tvt-sec tvt-none'));
     p.noneName = p.none.appendChild(node('h2'));
     p.noneSaid = p.none.appendChild(node('p'));
@@ -1040,8 +1041,10 @@
     var away = Boolean(season) && !here(season);
     hide(p.none, !away);
     hide(p.eps.section, !season || away);
+    var old = season ? W.unlisted(season.now, s.now) : '';
+    if (p.old.textContent !== old) p.old.textContent = old;
     if (away) {
-      var name = season.own || season.name, said = seasonSaid(s, season);
+      var name = season.own || season.name, said = seasonSaid(s, season) + (old ? ' ' + old : '');
       if (p.noneName.textContent !== name) p.noneName.textContent = name;
       if (p.noneSaid.textContent !== said) p.noneSaid.textContent = said;
     }

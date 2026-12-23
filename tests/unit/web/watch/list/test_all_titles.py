@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import DownloadView, EngineView
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
@@ -404,6 +405,29 @@ def _evict(conn, key, title, *, action="evicted", tmdb_id=None, tvdb_id=None, se
         title=title,
     )
     conn.commit()
+
+
+def test_the_card_of_an_evicted_season_counts_the_seasons_its_shows_page_lists(
+    titled, viewer, conn, monkeypatch
+):
+    insert_media_item(
+        conn, id="81", plex_rating_key="81", title="Season 2", show_title="Northern Line",
+        media_type="tv_season", season_number=2, show_rating_key="80",
+    )  # fmt: skip
+    conn.execute("UPDATE media_items SET tvdb_id = 90, tmdb_id = 9 WHERE id = '81'")
+    conn.execute(
+        "INSERT INTO engine_series (id, tmdb_id, tvdb_id, title, added_at)"
+        " VALUES (7, 9, 90, 'Northern Line', '2026-01-01')"
+    )
+    conn.execute("INSERT INTO engine_seasons (series_id, season_number) VALUES (7, 1), (7, 2)")
+    _evict(conn, "72", "Northern Line", tmdb_id=9, tvdb_id=90, season=1)
+    [card] = viewer.get(f"{ROW}?type=evicted").json()["items"]
+    assert card["subtitle"] == "TV · 2 seasons"
+
+    seasons = [{"number": n} for n in (1, 2, 3)]
+    monkeypatch.setattr(catalog, "held_details", lambda *_a: {"tmdb_seasons": seasons})
+    [card] = viewer.get(f"{ROW}?type=evicted").json()["items"]
+    assert card["subtitle"] == "TV · 3 seasons"
 
 
 def test_anyone_finds_what_was_evicted_as_ordinary_cards_that_open_its_title(titled, viewer, conn):
