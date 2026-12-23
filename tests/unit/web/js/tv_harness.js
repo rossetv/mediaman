@@ -7155,6 +7155,41 @@ Object.assign(ADAPTING, {
     return { texts, steps: steps(t).map((s) => s.what), picture: t.node('fr').classes };
   },
 });
+Object.assign(ADAPTING, {
+  // mediaman restarts with 20 s of the film still held by the TV, and its first answer has the film started again as
+  // a new play. `how`: 'on', nothing else happens; 'error', the old stream then fails; 'stuck', it freezes;
+  // 'seek', the phone seeks past what is held; 'picked', no restart, but a change made on a phone.
+  async restartHeld(how) {
+    let boot = 'a', commands = [];
+    const t = tv({ kept: 'old' });
+    t.answers.poll = () => ready({ play: t.now, boot, commands });
+    t.now = film();
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(10000);
+    const end = t.video.time + 20;
+    t.video.buffered = { length: 1, start: () => 0, end: () => end };
+    if (how !== 'picked') boot = 'b';
+    t.now = film({ play_id: 'p2', url: '/api/cast/t2/index.m3u8', start_s: 104 });
+    const seen = [];
+    let loadedAt = null, reported = null;
+    for (let i = 0; i < 300 && loadedAt === null; i += 1) {
+      await t.step(100);
+      if (i === 30 && how === 'error') { t.video.error = { code: 2 }; t.video.fire('error'); }
+      if (i === 30 && how === 'stuck') t.video.stuck = true;
+      if (i === 30 && how === 'seek') commands = [{ id: 1, kind: 'seek', position_s: 900 }];
+      if (t.video.attrs.src === t.now.url) loadedAt = t.video.sets[t.video.sets.length - 1];
+      else {
+        seen.push(t.ov());
+        const r = (t.last('poll').body || {}).report;
+        if (r && r.play_id === 'p2') reported = r.state;
+      }
+    }
+    return { held: Math.round(end - (loadedAt || 0)), loadedAt, waited: seen.length / 10, reported, controls: seen.some((c) => c === 'ov'), picture: t.node('fr').classes, errors: t.errors };
+  },
+});
 scenarios.adapting = (name, arg) => ADAPTING[name](arg);
 
 Object.assign(PLAYER, {
