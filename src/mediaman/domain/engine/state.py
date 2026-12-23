@@ -1102,7 +1102,8 @@ def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[
     whatever later searches find; one an earlier version kept lacks the last two. ``looked``,
     ``missing``, since when each post is, ``gone``, whether it is, ``tried``, the queries answered
     without it since it was last missed or seen, ``seen``, when a search last saw one, and ``told``,
-    when one last told of any, are kept by ``look_for_chosen``."""
+    when one last told of any, are kept by ``look_for_chosen``; ``silent``, when each query last got
+    no answer, by ``note_silent``."""
     row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
     return [
         {**one, "copies": [(i, g) for i, g in one["copies"]]}
@@ -1246,6 +1247,28 @@ def look_for_chosen(
                 one["told"] = now.isoformat()
         _set_chosen(conn, kind, title_id, chosen)
     return gone
+
+
+def note_silent(
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    posts: Collection[tuple[int | None, str]],
+    queries: Iterable[str],
+    now: datetime,
+) -> None:
+    """None of the *queries* (``silent_key``) asked for the choice of *posts* got an answer *now*."""
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        for one in chosen:
+            if set(posts) == set(one["copies"]):
+                one["silent"] = one.get("silent", {}) | dict.fromkeys(queries, now.isoformat())
+        _set_chosen(conn, kind, title_id, chosen)
+
+
+def silent_key(indexer_id: int, way: str) -> str:
+    """What a query is kept under in the ``silent`` of a choice."""
+    return f"{indexer_id} {way}"
 
 
 def put_off_chosen(

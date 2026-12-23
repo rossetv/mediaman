@@ -57,6 +57,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import zip_longest
+from operator import itemgetter
 from typing import Any
 
 from mediaman.domain.engine import failures, shadow, state
@@ -1439,15 +1440,15 @@ class SearchRunner:
         """*found* with what each query brings that once brought a release a person chose for the
         job's unit, where the search itself did not see that: by those alone can it tell. It asks
         ``AGAIN_MOST`` of them, of the one no search told of for longest first, and leaves the rest
-        to the next searches."""
+        to the next searches: one that gets no answer comes again after the others."""
         resting = {
             o.indexer_id for o in (*found.outcomes, *found.rests) if o.status == "rate_limited"
         }
         slots = {s.id: s for s in self._searching() if s.id not in kept_out | resting}
         seen = {_hit_key(h) for h in found.hits}
         unseen = [one for one in _choices_for(conn, job) if seen.isdisjoint(one["copies"])]
-        wanted: dict[tuple[int, str], None] = {}
-        for one in sorted(unseen, key=lambda one: one.get("told") or ""):
+        turns: list[tuple[str, dict[str, Any], list[tuple[int, str]]]] = []
+        for one in unseen:
             tried = one.get("tried") or [{}] * len(one["copies"])
             left = [
                 [(indexer, way) for way in ways if indexer in slots and way not in done]
@@ -1456,10 +1457,15 @@ class SearchRunner:
                 )
             ]
             # Of each post in turn, so that all are told of at one pace.
-            wanted |= dict.fromkeys(call for turn in zip_longest(*left) for call in turn if call)
+            its = [call for turn in zip_longest(*left) for call in turn if call]
+            silent = {c: one.get("silent", {}).get(state.silent_key(*c), "") for c in its}
+            its.sort(key=silent.__getitem__)
+            turns.append((max([one.get("told") or "", *silent.values()]), one, its))
+        turns.sort(key=itemgetter(0))
+        wanted = dict.fromkeys(call for _, _, its in turns for call in its)
         order = [call for call in wanted if call not in found.read][:AGAIN_MOST]
         calls = [(SearchRequest.asking(way), slots[indexer]) for indexer, way in order]
-        sent = 0
+        sent, mute = 0, set[tuple[int, str]]()
         for page in range(1, MAX_PAGES + 1):
             # One at least is read as far as any is, and its turn is then over.
             calls = [
@@ -1498,11 +1504,18 @@ class SearchRunner:
                     if o.status == "ok" and o.hollow and page > 1
                 },
             )
+            mute |= {(s.id, r.way) for r, s in calls} - {(s.id, r.way) for r, s, _ in answers}
             calls = [
                 (replace(r, offset=o.next_offset), s)
                 for r, s, o in answers
                 if o.next_offset is not None
             ]
+        mute -= found.followed
+        for _, one, its in turns:
+            if none := [state.silent_key(*call) for call in its if call in mute]:
+                state.note_silent(
+                    conn, job["kind"], job["title_id"], one["copies"], none, self._clock()
+                )
         return found
 
     def _by_name(

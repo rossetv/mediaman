@@ -38,6 +38,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabIndexerError,
     NewznabPage,
     NewznabRateLimitedError,
+    NewznabUnsupportedSearchError,
 )
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import reads
@@ -1149,7 +1150,10 @@ def test_a_second_yes_for_an_episode_claims_no_room_beside_the_first(world, sear
         assert claims() == [13], "the other may still come"
 
 
-@pytest.mark.parametrize("fate", ["gone", "offered by its name alone"])
+SILENT = "gone, and the first queries never get an answer"
+
+
+@pytest.mark.parametrize("fate", ["gone", "offered by its name alone", SILENT])
 def test_a_season_chosen_before_it_was_kept_how_is_looked_for_a_few_queries_at_a_time(
     world,  # noqa: F811
     search,  # noqa: F811
@@ -1160,9 +1164,11 @@ def test_a_season_chosen_before_it_was_kept_how_is_looked_for_a_few_queries_at_a
 
     def answers(kind, *, ids=None, episode=None, **how):
         asked.append((ids is None, episode))
+        if fate == SILENT and ids and int(episode or 0) in range(1, 7):
+            raise NewznabUnsupportedSearchError("not like that")
         # The very last of all the queries that can have found it.
         named = ids is None and episode is None and how.get("season") == 1
-        return brings(kind) if fate != "gone" and named else []
+        return brings(kind) if fate == "offered by its name alone" and named else []
 
     with _Hunt(world, [""] * 24, had, _Sent(world)) as hunt:
         conn.execute("UPDATE engine_series SET tvdb_id = 4242")
@@ -1182,16 +1188,19 @@ def test_a_season_chosen_before_it_was_kept_how_is_looked_for_a_few_queries_at_a
             return len(asked) - before
 
         without = max(costs() for _ in range(8))
+        asked.clear()
         state._set_chosen(conn, "tv", title, [kept])
         conn.commit()
         days = 0
         while state.titles_chosen_for(conn) and days < 40:
             days += 1
             assert costs() <= without + 8
-            if fate == "gone":
+            if fate != "offered by its name alone":
                 assert world.engine.wishes() == ()
         if fate == "gone":
             assert 14 <= days <= 30
+        elif fate == SILENT:
+            assert {int(e) for _, e in asked if e} == set(range(1, 25)), "each has its turn"
         else:
             assert days == 40 and len(world.engine.wishes()) == 1
 

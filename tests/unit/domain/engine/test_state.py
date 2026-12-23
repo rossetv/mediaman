@@ -344,6 +344,9 @@ _WRITES = {
     "look_for_chosen": lambda c: state.look_for_chosen(
         c, "tv", 1, [(1, "g")], datetime.now(UTC), [state.Look()]
     ),
+    "note_silent": lambda c: state.note_silent(
+        c, "tv", 1, [(1, "g")], ["1 way"], datetime.now(UTC)
+    ),
     "add_post": lambda c: state.add_post(c, "tv", 1, "wish-1-0", {}, "way"),
     "put_off_chosen": lambda c: state.put_off_chosen(c, "tv", 1, "wish-1-0", tries=1, after=NOW),
     "remove_blocklist": lambda c: state.remove_blocklist(c, "tv", 1),
@@ -372,6 +375,7 @@ def test_every_write_of_the_state_store_is_guarded():
         "in_doubt_by_slot",
         "chosen_releases",
         "titles_chosen_for",
+        "silent_key",
         "grab_slots",
         "another_copy_of",
         "imported_since",
