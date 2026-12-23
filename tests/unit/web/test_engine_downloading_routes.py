@@ -975,6 +975,19 @@ def test_what_is_known_tells_of_what_nzbget_last_answered(api, working, net):
     assert "nzbget_never" in asked and "nzbget_never" in known
 
 
+def test_what_nzbget_last_said_is_still_known_after_a_restart(api, working, net, monkeypatch):
+    net.config["RenameAfterUnpack"] = "yes"
+    assert "nzbget_renames" in _codes(_read(api))
+    # A restart: nothing the process held is left.
+    monkeypatch.setattr(health_check, "_said", {}, raising=False)
+    net.asked.clear()
+
+    known = _codes(_known(api))
+
+    assert net.asked == []
+    assert "nzbget_renames" in known
+
+
 def test_an_answer_to_another_login_is_not_told_as_known(api, working, net, conn, secret_key):
     net.broken = requests.ConnectionError("refused")
     _read(api)

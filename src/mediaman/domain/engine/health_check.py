@@ -231,11 +231,6 @@ class Found(NamedTuple):
     mappings: list[tuple[str, str]]
 
 
-# What each client last said, by database, client and the time its login last changed, for the
-# read that asks nothing. An answer to another login says nothing of this one.
-_said: dict[tuple[str, int, str], Asked] = {}
-
-
 def find(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -254,8 +249,8 @@ def find(
     engine should be running and is not. A running engine gives *paused*, how it learns
     whether the client is paused, and *read_at*, when it last read the client's queue.
     Without *probe* only what is already known is read: the client is not asked, no folder is
-    looked at, and what either would tell counts as well. What the client last said still
-    counts against it.
+    looked at, and what either would tell counts as well. What the client last said, kept when
+    it is asked, still counts against it.
     """
     from mediaman.domain.mail.indexer_expiry import local_today
 
@@ -266,12 +261,10 @@ def find(
     if probe and (paused is not None or in_use is not None):
         asked = heard = ask(client, paused)
     if in_use is not None:
-        database = conn.execute("PRAGMA database_list").fetchone()[2]
-        login = config_store.changed_at(conn, "client", in_use["id"], "login_changed")
         if asked is not None:
-            _said[database, in_use["id"], login] = asked
+            _keep_answer(conn, in_use["id"], asked)
         elif not probe:
-            heard = _said.get((database, in_use["id"], login))
+            heard = _kept_answer(conn, in_use["id"])
     seen = kept_json(conn, f"client_seen:{client['id']}") if client else {}
     checked_at = parse_iso_utc(seen.get("ok_at") or "")
 
@@ -640,6 +633,26 @@ def _import_folders(conn: sqlite3.Connection, kind: str) -> list[str]:
 
 
 # === Kept beside the settings ===
+
+
+def _keep_answer(conn: sqlite3.Connection, client_id: int, asked: Asked) -> None:
+    """Keep what the client said, and to which login, for a read that asks nothing, one after a
+    restart too; its folders are not among it."""
+    login = config_store.changed_at(conn, "client", client_id, "login_changed")
+    value = json.dumps({**asked._asdict(), "categories": [], "login": login}, sort_keys=True)
+    key = f"client_answer:{client_id}"
+    # Read at every look, so written only when it says something new.
+    if _kept(conn, key) != value:
+        keep(conn, key, value)
+
+
+def _kept_answer(conn: sqlite3.Connection, client_id: int) -> Asked | None:
+    """What the client last said to the login it has now; None where it said nothing to it."""
+    kept = kept_json(conn, f"client_answer:{client_id}")
+    login = config_store.changed_at(conn, "client", client_id, "login_changed")
+    if kept.pop("login", None) != login:
+        return None
+    return Asked(**{**kept, "categories": ()})
 
 
 def keep(conn: sqlite3.Connection, key: str, value: str) -> None:
