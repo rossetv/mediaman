@@ -307,7 +307,7 @@ def test_a_short_code_and_a_dub_word_written_as_one_are_audio(tag: str, code: st
         ("Show.S02E05.Find.A.CATALAN.1080p", ["ca"]),
         ("Show.2x05.What.Is.The.FRENCH.1080p", ["fr"]),
         ("Show.S02E05.Part.A.German.1080p", ["de"]),
-        ("[Grp] Show - 05 GERMAN Uncensored [1080p]", ["de"]),
+        ("Show - 05 GERMAN Uncensored [1080p]", ["de"]),
     ],
 )
 def test_a_dub_tag_standing_where_an_episode_title_stands_is_audio(
@@ -324,11 +324,11 @@ def test_capitals_say_dub_when_only_the_series_title_shows_the_name_is_mixed_cas
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        ("[Grp] Moon Tide - 05 [German][Judas][1080p]", ["de"]),
-        ("[Grp] Moon Tide - 05 [RUS(ext), JAP+Sub] [720p]", ["ru"]),
-        ("[Grp] Moon Tide - 05 [ITA][Funsub][1080p]", ["it"]),
-        ("[Grp] Moon Tide - 05 (French) [Judas] [1080p]", ["fr"]),
-        ("[Grp] Moon Tide - 05 GERMAN Version [1080p]", ["de"]),
+        ("Moon Tide - 05 [German][Judas][1080p]", ["de"]),
+        ("Moon Tide - 05 [RUS(ext), JAP+Sub] [720p]", ["ru"]),
+        ("Moon Tide - 05 [ITA][Funsub][1080p]", ["it"]),
+        ("Moon Tide - 05 (French) [Judas] [1080p]", ["fr"]),
+        ("Moon Tide - 05 GERMAN Version [1080p]", ["de"]),
         ("Moon Tide - 01-12 [German][Batch][1080p]", ["de"]),
         ("Show 2x05 [Spanish][Newpct][720p]", ["es"]),
         ("Show.2024.05.06.GERMAN.DOKU.1080p.WEB-GRP", ["de"]),
@@ -391,6 +391,33 @@ def test_a_list_of_subtitle_languages_is_not_sound(name: str, expected: list[str
     ],
 )
 def test_a_language_before_a_word_for_many_subtitles_is_sound(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("[Grp] Moon Tide - 05 [ENG] [1080p]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [ENG][FRE][GER]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [CHS]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [1080p][CHT]", [UNKNOWN]),
+        ("[Grp][Moon Tide][05][CHS]", [UNKNOWN]),
+        # Japanese in the list, or a word for the sound, says what is heard.
+        ("[Grp] Moon Tide - 05 [JPN+ENG]", ["ja", "en"]),
+        ("[Grp] Moon Tide - 05 [ENG.JPN]", ["en", "ja"]),
+        ("[Grp] Moon Tide - 05 [ENG DUB]", ["en"]),
+        ("[Grp] Moon Tide - 05 ITA DUB SUB ITA", ["it"]),
+        ("[Grp] Moon Tide - 05 [Dual Audio][ENG][GER]", [MULTI, "en", "de"]),
+        ("[Grp] Moon Tide - 05 [MULTi][FRE]", [MULTI, "fr"]),
+        ("[Grp] Moon Tide - 05 TRUEFRENCH", ["fr"]),
+        ("Moon.Tide.S01E05.GERMAN.1080p-GRP", ["de"]),
+        # A title that is itself in brackets is not a group.
+        ("[Moon].2020.GERMAN.1080p-GRP", ["de"]),
+    ],
+)
+def test_a_bare_tag_on_an_anime_style_name_says_nothing_of_the_sound(
     name: str, expected: list[str]
 ) -> None:
     assert parse_languages(name) == expected

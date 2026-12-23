@@ -100,6 +100,10 @@ _DUB_WORDS = frozenset({"dub", "dubbed", "dubbing", "dabing", "lektor"})
 _CODE_BY_TOKEN |= {s + word: code for s, code in _SHORT_CODES.items() for word in _DUB_WORDS}
 # Nationalities that group names, and titles after "the" or "a", hold more often than a dub tag.
 _TITLE_NATIONALITIES = frozenset({"brazilian", "catalan", "georgian", "irish", "persian"})
+# An anime-style name begins with its group in brackets: "[Group] Title".
+_ANIME_STYLE = re.compile(r"\[[^\[\]]+\][ _]*[^ _.\d]")
+# Tags that only ever mean a dubbed voice track, so they say what is heard wherever they stand.
+_VOICE_TAGS = frozenset({"truefrench", "vf", "vff", "vfq", "vfi", "vf2"})
 # What may follow the release group at the end of a name.
 _AFTER_GROUP = re.compile(
     r"(?:[ ._]*\[[^\[\]]*\])*(?:\.(?:mkv|mp4|m4v|avi|ts|m2ts|nzb|torrent))?", re.I
@@ -406,4 +410,14 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     # "Dual Audio" that names neither language is the original one and an English dub.
     if found == [MULTI] and "dualaudio" in tokens:
         found.append("en")
+    # "[Group] Show [ENG]" most often says what its subtitles are in.
+    if (
+        _ANIME_STYLE.match(name)
+        and "ja" not in tags
+        and not {MULTI, UNKNOWN}.intersection(found)
+        and not any(
+            "dub" in t or "audio" in t or t in _DUB_WORDS or t in _VOICE_TAGS for t in tokens
+        )
+    ):
+        return [UNKNOWN]
     return found or [UNKNOWN]
