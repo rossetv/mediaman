@@ -528,7 +528,13 @@ const scenarios = {
 
   async held() {
     const p = await asked();
-    const enter = async (repeat) => { fire(p.doc, p.go(), 'keydown', { key: 'Enter', repeat }); click(p.doc, p.go(), { detail: 0 }); await settle(); };
+    // As in a browser, a key that was stopped makes no click.
+    const enter = async (repeat) => {
+      let stopped = false;
+      fire(p.doc, p.go(), 'keydown', { key: 'Enter', repeat, preventDefault() { stopped = true; } });
+      if (!stopped) click(p.doc, p.go(), { detail: 0 });
+      await settle();
+    };
     p.clock.now += 1000;
     await enter(false);
     await p.answer(0); await p.answer(1); await p.answer(2);
