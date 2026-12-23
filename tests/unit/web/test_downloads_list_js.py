@@ -28,6 +28,10 @@ def test_each_moment_stands_as_rows_with_what_is_not_found_under_what_comes() ->
     assert seen["looking/admin"]["rows"][0] == (
         "Copper Orchard, 2016|Still looking|None fits your rules. Looks again tomorrow at 16:10"
     )
+    # One not out yet says its date; only those looked for wait behind a chevron.
+    assert seen["looking/admin"]["rows"][3] == "Winter Parcel, 2026|Out 14 January|"
+    assert "Winter Parcel, 2026" not in seen["looking/admin"]["chevrons"]
+    assert len(seen["looking/admin"]["chevrons"]) == 3
     assert seen["mixed/admin"]["heads"] == ["Not found yet"]
     assert seen["broken/admin"]["buttons"] == ["Look now", "Stop looking", "Open the film"]
     assert seen["mend/admin"]["rows"][1] == "Red Quarter, 2024|Making room|11 GB still to free"
@@ -57,6 +61,12 @@ def test_a_row_opens_in_place_one_at_a_time_and_shows_the_season_s_numbers() -> 
     # The episodes are asked for only while the panel is open.
     assert seen["asked"] == "/api/downloads/strip?panel=1"
     assert seen["shut"] == "/api/downloads/strip"
+
+
+def test_an_open_panel_is_read_for_every_few_seconds_and_a_shut_one_is_not() -> None:
+    seen = _run("pace")
+    assert seen["open"] >= 3
+    assert seen["shut"] <= 1
 
 
 def test_what_is_under_one_s_eyes_keeps_its_place_and_says_ready_until_the_panel_is_shut() -> None:

@@ -150,6 +150,7 @@ const scenarios = {
         out[name + '/' + who] = {
           rows: p.keys().map((k) => { const t = p.told(k); return [t.title, t.when, t.sub].join('|'); }),
           open: p.openRows(),
+          chevrons: p.doc.body.querySelectorAll('.la').filter((li) => li.querySelector('.la__chev')).map((li) => p.told(li.getAttribute('data-key')).title),
           heads: p.all('.yo-group__head'),
           notes: p.all('.dl-stop h3'),
           empty: p.all('.dl-none h3'),
@@ -181,6 +182,17 @@ const scenarios = {
     await many.act('tv-201', 'row');
     out.none = many.openRows();
     out.atKey = (await page({ name: 'mixed' }).open('movie-102')).openRows();
+    return out;
+  },
+
+  // With nothing coming, the panel is still read for while it is looked at.
+  async pace() {
+    const p = await page({ name: 'empty' }).open();
+    const reads = async () => { const n = p.sent.got.length; await p.advance(20000); return p.sent.got.length - n; };
+    const out = { open: await reads() };
+    p.panel.close();
+    await p.advance(60000);
+    out.shut = await reads();
     return out;
   },
 

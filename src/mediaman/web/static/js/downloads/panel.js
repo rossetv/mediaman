@@ -193,6 +193,8 @@
     parts.main.style.setProperty('--dir', copies ? '-1' : '1');
     parts.back.classList.toggle('is-off', !copies);
     parts.back.inert = !copies;
+    // Unseen, the way back would still take its words' room from the title.
+    parts.backWords.textContent = copies ? 'Downloads' : '';
     parts.title.textContent = copies ? 'Copies' : 'Downloads';
   }
 
@@ -306,7 +308,8 @@
   function build() {
     var icon = window.MM.dom.icon;
     var shut = el('button', 'you__close', icon('i-xmark'), { type: 'button', 'aria-label': 'Close' });
-    parts.back = el('button', 'you__back is-off', [icon('i-chevron-left'), el('span', 'you__back-label', 'Downloads')], { type: 'button' });
+    parts.backWords = el('span', 'you__back-label');
+    parts.back = el('button', 'you__back is-off', [icon('i-chevron-left'), parts.backWords], { type: 'button' });
     parts.back.inert = true;
     parts.title = el('h2', 'you__title', 'Downloads', { id: 'dlp-title', tabindex: '-1' });
     parts.grab = el('div', 'you__grab', null, { 'aria-hidden': 'true' });

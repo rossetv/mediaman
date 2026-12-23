@@ -142,7 +142,7 @@
     };
     var play = says.done && playable(row);
     if (play) out.push(el('a', 'btn btn--sm watch-btn--play la__play', [icon('i-play'), 'Play'], { href: play.href, 'data-act': 'open', 'data-key': 'play' }));
-    if (view.admin && view.copies && row.copies && !says.done) add('copies', look ? 'See the copies' : 'Other copies');
+    if (view.admin && view.copies && row.copies && !says.done && row.state !== 'later') add('copies', look ? 'See the copies' : 'Other copies');
     if (view.admin && row.look && look) {
       var busy = view.busy[row.key];
       add('look', busy ? [el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }), 'Looking…'] : 'Look now', busy ? { 'aria-disabled': 'true' } : {});
@@ -177,7 +177,8 @@
   function rowOf(row, view) {
     var says = D.tell(row, view.over);
     var open = view.open === row.key;
-    var look = looked(row);
+    // One not out yet says when it is where the others say their time.
+    var look = row.state === 'looking';
     var play = playable(row);
     var pic = el('span', 'la__poster', null);
     pic.appendChild(poster(row.title, row.kind, row.poster_url, 'la__art'));

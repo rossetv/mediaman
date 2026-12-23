@@ -4,7 +4,7 @@
 /* Opened by its address over Profile, History or Settings, it stands over them. */
 html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp .dl-main { gap: 0; }
-.dl-main h3 { margin: 0; font-size: inherit; }
+.dl-stop h3, .dl-none h3 { margin: 0; }
 /* The messages stand clear of the panel: at the other side of a wide screen; on a phone at the
    foot of the sheet, and what it holds can be scrolled up out from under them. */
 @media (min-width: 700px) {
@@ -34,7 +34,7 @@ html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
 /* What stops all of it */
 .dl-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 4px 0 14px; padding: 14px; border-radius: 14px; background: var(--s2); }
 .dl-stop__ico { flex: none; align-self: flex-start; padding-top: 1px; font-size: 17px; color: var(--g-warning-text); }
-.dl-stop__text { flex: 1 1 calc(170rem / 17); min-width: 0; }
+.dl-stop__text { flex: 1 1 calc(150rem / 17); min-width: 0; }
 .dl-main .dl-stop h3 { font: 600 calc(15rem / 17)/1.3 var(--font-text); letter-spacing: -.01em; }
 .dl-stop p { margin-top: 2px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--t2); }
 .dl-stop .btn, .la__acts .btn, .dl-none .btn { height: auto; padding-block: 4px; font-size: calc(13rem / 17); white-space: normal; text-align: center; }

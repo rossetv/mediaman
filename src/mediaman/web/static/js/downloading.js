@@ -55,7 +55,8 @@
 
   function busy() {
     var sum = state.summary;
-    return sum.active > 0 || Date.now() < eagerUntil ||
+    // Somebody looking at the panel is told soon of what another device asks for.
+    return withEps || sum.active > 0 || Date.now() < eagerUntil ||
       state.items.some(function (item) { return item.state === 'queued'; }) ||
       state.rows.some(function (row) { return row.state !== 'looking' && row.state !== 'later'; }) ||
       state.quiet.length > 0 ||
