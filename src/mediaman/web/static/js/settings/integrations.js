@@ -3,6 +3,7 @@
  *
  * Responsibilities:
  *   - Each service's answer: its row's dot (and the overview's tile), and why a check failed
+ *   - The section list's Integrations line, which keeps its own words until something is wrong
  *   - A Save beside the Test of an open card that holds edits
  *   - Manual test buttons (<button data-test-service="…">), which test what their card holds
  *   - Auto-test configured services on page load, and those a save has changed
@@ -194,19 +195,14 @@
   /* How each service last answered, by service: its tone and its word. */
   var standing = {};
 
-  /* Overview's tiles that another script paints (downloading/summary.js): counted with the
-     checked services. */
-  var others = [];
-
   /* How the services stand, in one line, for the overview and the section list alike:
      "All 6 services connected", "4 connected · 2 not set up", or a problem first, by name when it is
      the only one: "TMDB not answering · 5 of 6 connected". A needed service left unset is a
      problem; an optional one is only not set up. */
   function summary() {
-    var counted = AUTO_CHECKS.concat(others);
-    var total = counted.length;
+    var total = AUTO_CHECKS.length;
     var ok = 0, spare = 0, unset = 0, problems = [];
-    var checking = counted.some(function (c) {
+    var checking = AUTO_CHECKS.some(function (c) {
       var s = standing[c.service];
       if (!s || s.tone === 'untested') return true;
       if (s.tone === 'ok') ok += 1;
@@ -424,14 +420,15 @@
     });
   }
 
-  /* The list's Integrations line says how the services stand once every check has answered. */
+  /* The list's Integrations line speaks up only for a problem, so its words do not change under the
+     reader of a page where all is well. */
   function paintListLine(item, f) {
     var line = item.querySelector('.stx-link__sub');
     if (!line) return;
     if (line.getAttribute('data-idle') === null) line.setAttribute('data-idle', line.textContent);
     var failed = f.down + f.refused;
     var said = summary();
-    line.textContent = said.checking ? (failed ? failureWords(f) : line.getAttribute('data-idle')) : said.text;
+    line.textContent = said.problems ? said.text : failed ? failureWords(f) : line.getAttribute('data-idle');
     line.classList.toggle('is-bad', !!(failed || said.problems));
   }
 
@@ -440,16 +437,6 @@
     /* A row's answer is a dot named by its word; the word is shown beside it only for a problem,
        or quietly for an optional service left unset. */
     summary: summary,
-
-    /* How a tile of Overview that no check here answers for stands; a tone of null leaves it
-       out of the count. */
-    stand: function (service, name, tone, word) {
-      others = others.filter(function (o) { return o.service !== service; });
-      if (tone) others.push({ service: service, name: name });
-      standing[service] = { tone: tone, word: word };
-      if (MM.settings.overview) MM.settings.overview.paintService(service, tone || 'untested', word, false);
-      MM.settings.integrations.paintListCount();
-    },
 
     setConnStatus: function (service, tone, label, typed) {
       // A check of what the card holds answers for the provider shown at the press; any other, for the one saved.

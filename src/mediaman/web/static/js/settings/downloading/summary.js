@@ -1,6 +1,6 @@
 /**
  * settings/downloading/summary.js — how downloading stands, outside its own section: the entry in
- * the list of sections, and Overview's line and two tiles. It says what the page's read says, in
+ * the list of sections, and Overview's line. It says what the page's read says, in
  * the page's words (words.js), and reads again as the list or Overview is shown.
  *
  * Exposes:
@@ -18,7 +18,6 @@
   // words of its own.
   var SOFT = ['indexer_used_up', 'indexer_limited', 'folder_slow'];
   var EXPIRY = ['indexer_expiring', 'indexer_expired'];
-  var TONES = { ok: 'ok', care: 'warn', bad: 'err', off: 'off' };
 
   var read = false; // whether this has asked for a read yet
 
@@ -75,31 +74,6 @@
     row.querySelector('[data-sub]').textContent = how + more;
   }
 
-  /* The Indexers tile: the worst of the indexers that need someone, as [tone, word]. */
-  function indexers(data, all) {
-    var rows = data.indexers || [];
-    if (!rows.length) return ['off', 'None yet'];
-    if (all.some(function (p) { return p.code === 'indexers_off'; })) return ['bad', 'Switched off'];
-    var ids = all.filter(function (p) { return p.about === 'indexer'; }).map(function (p) { return p.id; });
-    var lines = rows.filter(function (row) { return ids.indexOf(row.id) !== -1; })
-      .map(function (row) { return W.indexerLine(row, data); });
-    var worst = lines.filter(function (l) { return l[0] === 'bad'; })[0] || lines[0];
-    if (!worst || (worst[0] !== 'bad' && worst[0] !== 'care')) return ['ok', 'Working'];
-    if (rows.length === 1) return [worst[0], worst[2] || worst[1].split(/[.,]/)[0]];
-    return [worst[0], lines.length + ' of ' + rows.length + (lines.length === 1 ? ' needs a look' : ' need a look')];
-  }
-
-  function tile(service, name, tone, word) {
-    MM.settings.integrations.stand(service, name, tone, word);
-  }
-
-  function tiles(data, all) {
-    var client = data.nzbget ? W.nzbgetLine(data) : ['off', 'Not connected'];
-    tile('nzbget', 'NZBGet', TONES[client[0]], client[0] === 'ok' ? 'Connected' : client[2] || client[1].replace(/ since .*/, ''));
-    var found = indexers(data, all);
-    tile('indexers', (data.indexers || []).length === 1 ? 'Indexer' : 'Indexers', TONES[found[0]], found[1]);
-  }
-
   /* ── When ── */
 
   function paint() {
@@ -108,7 +82,6 @@
     var all = needs(data);
     entry(data, all);
     line(data, all);
-    tiles(data, all);
   }
 
   function ask() {
@@ -116,18 +89,7 @@
     D.reload();
   }
 
-  // Counted while it is being asked, so the line above the tiles does not speak without them.
-  if (document.querySelector('[data-ov-service="nzbget"]')) {
-    tile('nzbget', 'NZBGet', 'untested', '');
-    tile('indexers', 'Indexers', 'untested', '');
-  }
-
-  document.addEventListener('mm:downloading-read', function () {
-    if (D.data) { paint(); return; }
-    // With no answer there is nothing to count, and the line says what the checks said.
-    tile('nzbget', 'NZBGet', null, '');
-    tile('indexers', 'Indexers', null, '');
-  });
+  document.addEventListener('mm:downloading-read', paint);
   document.addEventListener('mm:you-shown', function (e) {
     var d = e.detail || {};
     if (d.group !== 'settings') return;

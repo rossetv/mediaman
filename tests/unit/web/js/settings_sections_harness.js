@@ -150,17 +150,6 @@ const scenarios = {
     };
   },
 
-  // A tile another script paints, for what is not set up yet.
-  async unsetTile() {
-    const p = page([
-      ['ul', {}, ['li', { 'data-ov-service': 'nzbget' }, ['a', { class: 'ov-svc' }, ['span', { 'data-ov-word': '' }],
-        ['span', { class: 'conn-dot' }]]]],
-    ], ['overview', 'integrations']);
-    p.ctx.MM.settings.integrations.stand('nzbget', 'NZBGet', 'off', 'Not connected');
-    const tile = p.ctx.document.querySelector('[data-ov-service="nzbget"]');
-    return { tone: tile.getAttribute('data-tone'), dot: tile.querySelector('.conn-dot').className };
-  },
-
   async overview() {
     const p = page([
       ['div', { id: 'ov-scan-big' }], ['div', { id: 'ov-scan-when' }], ['div', { id: 'ov-scan-support' }],

@@ -400,14 +400,12 @@ def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
 @pytest.mark.parametrize(
     "tones",
     [
-        dict.fromkeys(SERVICES, "ok"),
-        {**dict.fromkeys(SERVICES, "ok"), "docker": "off", "omdb": "off"},
         {**dict.fromkeys(SERVICES, "ok"), "email": "off", "tmdb": "off"},
         {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"},
         {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "tmdb": "warn", "email": "off"},
     ],
 )
-def test_the_section_list_counts_the_services_as_the_overview_does(tones) -> None:
+def test_the_section_list_tells_a_problem_in_the_overview_s_words(tones) -> None:
     out = _overview(tones)
     assert out["list"] == out["summary"]
 
@@ -568,10 +566,20 @@ def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_red
     assert still["transform"] == "none"
 
 
-def test_the_integrations_entry_and_overview_count_the_same_services() -> None:
-    got = _cards("standing")
+def test_the_list_counts_only_the_services_the_integrations_page_lists() -> None:
+    tones = {**dict.fromkeys(SERVICES, "ok"), "tmdb": "err"}
+    line = _cards("besideDownloading", json.dumps(tones)).replace("\u00a0", " ")
 
-    services = "All 6 services connected"
-    assert got["asking"] == ["Checking services…", "Plex, email, AI"]
-    assert got["answered"] == ["NZBGet not answering · 7 of 8 connected"] * 2
-    assert got["leftOut"] == [services, services]
+    assert line == "TMDB not answering · 5 of 6 connected"
+
+
+@pytest.mark.parametrize(
+    "tones",
+    [
+        dict.fromkeys(SERVICES, "ok"),
+        {**dict.fromkeys(SERVICES, "ok"), "docker": "off", "omdb": "off"},
+        {**dict.fromkeys(SERVICES, "ok"), "email": "untested"},
+    ],
+)
+def test_the_list_keeps_its_own_words_while_nothing_is_wrong(tones) -> None:
+    assert _overview(tones)["list"] == "Plex, email, AI"
