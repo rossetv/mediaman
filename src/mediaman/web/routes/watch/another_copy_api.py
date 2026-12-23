@@ -37,7 +37,6 @@ _ENGINE_UNREACHABLE = (
     "The download engine couldn’t be read just now. Nothing changed; try again in a moment."
 )
 
-_STOPPED = "New copies of this were stopped, so only an admin can get another one."
 
 router = APIRouter()
 
@@ -176,7 +175,7 @@ def get_another_copy(
     pressed = {target.episode_id} if target.episode_id else set()
     kind = target.key.kind
     if not admin and swaps.copies_stopped(conn, kind, target.arr_id, pressed):
-        return _cannot(_STOPPED)
+        return _cannot(swaps.COPIES_STOPPED)
     if item.type == "movie":
         name, media_id = item.title, item.rating_key
     else:

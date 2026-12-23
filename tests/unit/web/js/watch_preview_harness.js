@@ -147,7 +147,7 @@ function load(opts = {}) {
     },
     post(url, body) {
       posts.push([url, body]);
-      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post, says: opts.says, data: opts.setup && { setup: opts.setup } })) : Promise.resolve(opts.reply || { ok: true });
+      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post, says: opts.says, data: opts.data || opts.setup && { setup: opts.setup } })) : Promise.resolve(opts.reply || { ok: true });
     },
     messageOf: (e, fallback) => (e && e.says) || fallback,
   };
@@ -848,6 +848,27 @@ const scenarios = {
       h.pv().querySelector('.pv__first').click();
       await h.pass(50);
       out[name] = h.toasts;
+    }
+    return out;
+  },
+  // A lost film on a card: its disk is away, then its file is there again. Nothing is on its way.
+  async lostUnchanged() {
+    const film = { ...OUTSIDE, now: nowOf({ plex: { note: 'Its file is lost.', badge: 'B', request: { url: '/again', body: {} } } }) };
+    const cases = {
+      away: { post: 409, data: { unchanged: true, message: 'The disk is away.' }, says: 'The disk is away.' },
+      back: { reply: { ok: true, back: true, message: 'It is there again.' } },
+    };
+    const out = {};
+    for (const [name, opts] of Object.entries(cases)) {
+      const h = load({ ...opts, api: { 'tmdb-movie-9': film } });
+      const told = [];
+      h.doc.addEventListener('mm:title-changed', (e) => told.push(e.detail.download_state));
+      await h.rest('outside');
+      const go = h.pv().querySelector('.pv__first');
+      const offered = go.textContent;
+      go.click();
+      await h.pass(50);
+      out[name] = { offered, toasts: h.toasts, told, again: h.pv().querySelector('.pv__first').getAttribute('aria-disabled') !== 'true' };
     }
     return out;
   },

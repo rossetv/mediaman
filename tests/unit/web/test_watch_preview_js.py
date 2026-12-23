@@ -216,6 +216,23 @@ def test_a_second_asker_and_a_refused_viewer_read_what_the_server_says() -> None
     }
 
 
+def test_a_lost_film_that_was_not_got_again_is_not_said_to_be_queued() -> None:
+    assert _run("lostUnchanged") == {
+        "away": {
+            "offered": "Get it again",
+            "toasts": ["The disk is away."],
+            "told": [],
+            "again": True,
+        },
+        "back": {
+            "offered": "Get it again",
+            "toasts": ["It is there again."],
+            "told": [],
+            "again": True,
+        },
+    }
+
+
 def test_a_download_that_fails_can_be_tried_again_and_one_already_there_cannot() -> None:
     assert _run("downloadFails") == {
         "500": ["Get this film", True, 1],

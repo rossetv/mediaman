@@ -601,7 +601,8 @@
 
   /* The one button: the web's, but that something is always there for the focus to stand on. */
   function mainOf(s, stand) {
-    if (stand.mode !== 'none') return stand;
+    // A lost file is got again from the web alone.
+    if (stand.mode !== 'none' && !(stand.mode === 'get' && s.now.plex && s.now.plex.request)) return stand;
     // Only Plex not answering can change by asking again.
     if (s.data.in_library && s.data.plex_error === 'unreachable') return { mode: 'retry', text: 'Try again', pct: null };
     return { mode: 'back', text: 'Back', pct: null };
