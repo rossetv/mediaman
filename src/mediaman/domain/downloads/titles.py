@@ -15,7 +15,7 @@ import time
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
 
 from mediaman.domain.downloads.queue import (
@@ -253,6 +253,8 @@ class Item(TypedDict):
     part: NotRequired[str]
     #: On a show's row that asks about a copy, what waits for room: the question is not of it.
     room_for: NotRequired[str]
+    #: On the same, what is paused.
+    paused: NotRequired[str]
     room: NotRequired[dict[str, object]]
     kept: NotRequired[Kept]
     told: NotRequired[str]
@@ -297,6 +299,9 @@ class Part:
     minutes: int | None = None
     size: Size | None = None
     added: float = 0.0
+    #: Of a show something of which has landed lately: since when it has been looked for, though a
+    #: download of it was taken only later; None where not known.
+    wanted: float | None = None
     stuck: Stuck | None = None
     why: str = ""
     told: str = ""
@@ -653,12 +658,15 @@ def _tell_all(
 ) -> None:
     """Tell the *item* of a show, or of a season of it, of all that comes of it: the one figure of
     how far it is that every page gives. What of this go has landed (*events*) or *waits* for a
-    person counts as here, what is still looked for as not begun. By the first to land alone it
-    would start over at each one."""
+    person counts as here, and what is still looked for, for however long, as not begun: it starts
+    at nothing once it is found. By the first to land alone it would start over at each one."""
     downloads = [p for p in parts if p.download is not None]
-    # One given up on is no part of it: it would hold the figure down for good.
-    sought = [p for p in parts if p.search is not None and p.state not in ("stuck", "given_up")]
-    start = min((p.added for p in downloads or sought), default=0.0)
+    sought = [p for p in parts if p.search is not None]
+    # One found long after the rest landed was looked for all the while: it is of the same go.
+    start = min(
+        (p.added if p.wanted is None else min(p.added, p.wanted) for p in downloads + sought),
+        default=0.0,
+    )
     far: dict[EpisodeRef, int] = {}
     for event in sorted(events, key=lambda e: e.at, reverse=True):
         if event.at.timestamp() < start - _ONE_GO.total_seconds():
@@ -676,7 +684,8 @@ def _tell_all(
     far |= {e: p.percent or 0 for p in downloads for e in p.episodes}
     if not far:
         return
-    item["percent"] = sum(far.values()) // len(far)
+    # Not all of it, whatever is in, while any of it is looked for.
+    item["percent"] = min(sum(far.values()) // len(far), 99 if sought else 100)
     if not downloads:
         return
     item["coming"] = len({e for p in downloads if not p.stuck for e in p.episodes})
@@ -813,6 +822,8 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
     item.pop("part", None)  # that was of what waits for room
     if short := {e for p in row.parts if p.stuck == "room" for e in p.episodes}:  # none of a film
         item["room_for"] = _part_name(tuple(short))
+    if paused := {e for p in row.parts if p.stuck == "paused" for e in p.episodes}:
+        item["paused"] = _part_name(tuple(paused))
     if item["state"] not in _MOVES:
         item["state"] = "needs_attention"
         if not row.parts or item["kind"] == "film":
@@ -916,6 +927,7 @@ def gather(
     there: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
     landed: Sequence[Event] | None = None,
     betters: Collection[str] = (),
+    wanted: Mapping[str, float] | None = None,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, how the try stands and the seasons it was for) and of what
@@ -925,9 +937,9 @@ def gather(
     *replacing* the searches short of room for what is there already. *server_down*: NZBGet gets
     nothing from its news server. *there* holds the episodes that are there of the shows that
     download, and *landed* what came of them, longer ago too: without it, what *arrived*. *betters*
-    are the refs of those among these that were better copies nobody asked for. All the *past*
-    folders have one row."""
-    room, there = room or {}, there or {}
+    are the refs of those among these that were better copies nobody asked for. *wanted* says, by
+    ref, since when a download or search has been looked for. All the *past* folders have one row."""
+    room, there, wanted = room or {}, there or {}, wanted or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     names: dict[TitleKey, str] = {}
@@ -947,15 +959,14 @@ def gather(
                     costs_none=q.ref in costs_none,
                     replaces=q.ref in replacing,
                 )
-                main[q.key].append(part)
+                main[q.key].append(replace(part, wanted=wanted.get(q.ref)))
             else:
                 # A better copy nobody asked for is no news of the title: it has its own row.
                 unasked = q.replaces_existing and not q.asked
-                (better if unasked else main)[q.key].append(
-                    _download_part(
-                        q, room, outage, server_down=server_down, there=there.get(q.key, ())
-                    )
+                part = _download_part(
+                    q, room, outage, server_down=server_down, there=there.get(q.key, ())
                 )
+                (better if unasked else main)[q.key].append(replace(part, wanted=wanted.get(q.ref)))
             name(q.key, card)
     for card in response["upcoming"]:
         entry = cast("Any", card["entry"])
@@ -1339,6 +1350,56 @@ def _there(
     return found
 
 
+def _wanted(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    response: DownloadsResponse,
+    landed: Sequence[Event],
+) -> dict[str, float]:
+    """By ref, since when each download or search of a show something of which has *landed* has
+    been looked for: since the first search of its season, but for an episode that aired later."""
+    hero = response["hero"]
+    came = {event.key for event in landed if event.key.kind == "tv"}
+    queue = [
+        q
+        for card in [*([hero] if hero else []), *response["queue"]]
+        for q in cast("tuple[QueueItem, ...]", card.get("q", ()))
+        if q.key in came
+    ]
+    shows = {q.key for q in queue}
+    if not shows:
+        return {}
+    first: dict[tuple[int, int | None], float] = {}
+    # rationale: only "?" placeholders are interpolated; every value is bound
+    for tmdb_id, season, at in conn.execute(
+        "SELECT s.tmdb_id, j.season_number, MIN(j.created_at) FROM engine_search_jobs j"  # nosec B608
+        " JOIN engine_series s ON s.id = j.title_id WHERE j.kind = 'tv'"
+        f" AND s.tmdb_id IN ({','.join('?' * len(shows))}) GROUP BY 1, 2",
+        [show.tmdb_id for show in shows],
+    ):
+        first[tmdb_id, season] = _epoch(parse_iso_utc(at))
+    found: dict[str, float] = {}
+    for show in shows:
+        try:
+            aired = {e.episode: e.air_date for e in engine.episodes(show)}
+        except (UnknownTitle, ValueError):
+            continue  # dropped since the queue was read
+        for q in (q for q in queue if q.key == show):
+            since = []
+            for e in q.episodes:
+                # A search for all of the show has no season.
+                asks = [
+                    first[k] for k in ((show.tmdb_id, e.season), (show.tmdb_id, None)) if k in first
+                ]
+                if asks:
+                    day = aired.get(e)
+                    out = datetime(day.year, day.month, day.day, tzinfo=UTC) if day else None
+                    since.append(max(min(asks), _epoch(out)))
+            if since:
+                found[q.ref] = min(since)
+    return found
+
+
 def _still_there(engine: Engine, arrived: Sequence[Event]) -> list[Event]:
     """Those of *arrived* whose files the engine still has: what was deleted since is not there
     to watch."""
@@ -1419,6 +1480,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             there=_there(engine, response, kept),
             landed=landed,
             betters=_unasked(conn, now - _LANDED_FOR),
+            wanted=_wanted(conn, engine, response, landed),
         )
     except EngineError:
         return Built(response, outage="engine")
@@ -1760,13 +1822,16 @@ def glance(
         key=lambda i: (_all_in(i) is None, _all_in(i) or 0, -(i["percent"] or 0)),
         default=way[0] if way else None,
     )
+    soon = min((i["minutes"] for i in moving if i["minutes"] is not None), default=None)
     return {
         "listed": _listed_rows(conn, found, listed, of, admin=admin),
         "chip": {
-            # The time until all of a show is in only where several come: else there is one time.
+            # How far, and when, of the title that is all in first, with when the next one of any
+            # title lands. The time until all of a show is in only where several come of it.
             "next": first
             and {
                 **{k: first[k] for k in ("state", "percent", "minutes")},
+                "soon": soon,
                 **({"left": first.get("left")} if "coming" in first else {}),
             },
             # A better copy that needs a person keeps its place in the background.

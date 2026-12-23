@@ -36,6 +36,7 @@
   var COUNTS = ['None', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
   var UNFILED = 'Can’t be filed yet';
+  var PAUSED = 'Paused in NZBGet.';
   var DISK_AWAY = 'The library’s disk isn’t connected. It goes on once the disk is back.';
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
@@ -404,11 +405,12 @@
     if (!D.holds(item)) return '';
     var room = item.room || {};
     if (item.stuck === 'doubt') {
-      return doubtOf(item) + (room.said ? ' Making room for ' + D.roomFor(item) + ' fell short. ' + shortfall(room) : '');
+      return doubtOf(item) + (room.said ? ' Making room for ' + D.roomFor(item) + ' fell short. ' + shortfall(room) : '')
+        + (item.paused ? ' ' + item.paused + ': ' + PAUSED : '');
     }
     var disk = room.disk || 'the disk';
     var text;
-    if (item.stuck === 'paused') text = isAdmins(item) ? 'Paused in NZBGet.' : 'Paused in the download program.';
+    if (item.stuck === 'paused') text = isAdmins(item) ? PAUSED : 'Paused in the download program.';
     else if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
     else if (room.said) text = shortfall(room);
     else if (known(room.need)) text = D.waitsWhy(item);

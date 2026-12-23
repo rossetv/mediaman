@@ -205,6 +205,8 @@ def test_what_is_paused_can_be_resumed_beside_the_question_about_a_held_copy() -
     out = _run("pausedAndHeld")
     assert {"use", "remove", "resume", "stop"} <= set(out["acts"])
     assert out["posted"] == ["/api/downloads/tv-602/resume"]
+    # The row folds with the pressed button in it: the keyboard goes to the row's own.
+    assert (out["open"], out["focus"], out["inRow"]) == (False, "fold", True)
 
 
 def test_removing_the_leftovers_of_a_title_says_how_many_go() -> None:

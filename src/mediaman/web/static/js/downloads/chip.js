@@ -95,8 +95,9 @@
   var words = say.firstElementChild;
   var was = '';
 
-  /* *state*: downloading.js's, whose chip is the strip's {next: {state, percent, minutes, left}, needs}:
-   * `left` only where several downloads of a show come, until all are in, or null where none can say. */
+  /* *state*: downloading.js's, whose chip is the strip's {next: {state, percent, minutes, left, soon}, needs}:
+   * the title that is all in first, its `left` only where several downloads of a show come, until all are in,
+   * or null where none can say; `soon` is when the next one of any title lands. */
   function drawChip(state, fresh) {
     var off = !!(state.lost || state.outage);
     // With nothing moving, the server names one that only waits: that is no arrival to show.
@@ -112,9 +113,9 @@
     var needs = titles + (admin && c.stops && c.stops.length ? 1 : 0);
     var there = !!next && next.state === 'almost_ready';
     var timeOf = function (minutes) { return typeof minutes === 'number' ? D.time(minutes) : ''; };
-    var soon = there ? 'nearly there' : next && timeOf(next.minutes);
-    var all = !next || there || next.left === undefined ? '' : timeOf(next.left);
-    var time = there ? 'Nearly there' : next && next.left !== undefined ? all : next ? timeOf(next.minutes) : '';
+    var all = !next || there ? '' : timeOf(next.left === undefined ? next.minutes : next.left);
+    var soon = there ? 'nearly there' : next && (timeOf(next.soon) || timeOf(next.minutes));
+    var time = there ? 'Nearly there' : all;
     var word = off ? '' : fresh ? 'Ready' : time || (needs && (!next || next.left === null) ? 'Needs you' : '');
     var label = ['Downloads',
       off && 'not available',

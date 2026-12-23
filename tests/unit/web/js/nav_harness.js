@@ -465,6 +465,7 @@ const scenarios = {
     const next = (more) => ({ state: 'downloading', percent: 63, minutes: 12, ...more });
     const ready = [{ key: 'a', state: 'ready', playable: true, mine: true }];
     return {
+      others: at({ next: next({ minutes: 20, soon: 2 }), needs: 0 }),
       several: at({ next: next({ minutes: 2, left: 260 }), needs: 0 }), stopped: at({ next: next({ minutes: 2, left: null }), needs: 1 }),
       none: at(null),
       next: at({ next: next(), needs: 0 }),

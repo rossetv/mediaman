@@ -390,7 +390,7 @@ def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck
 
     # The stuck one has yet to come too, and the two that are looked for: no time for all.
     assert (chip["next"], chip["needs"]) == (
-        {"state": "downloading", "percent": 18, "minutes": 16, "left": None},
+        {"state": "downloading", "percent": 18, "minutes": 16, "soon": 16, "left": None},
         1,
     )
 
@@ -882,7 +882,9 @@ def test_a_show_coming_in_tells_each_episode_and_plays_the_first_not_watched(con
     assert [e["state"] for e in item["episodes"]] == ["ready", "ready", "moving", "waits"]
     own = titles.glance(conn, KEY, "alex", admin=True)["chip"]
     # Two of four have landed, and three quarters of the third; the last is looked for.
-    assert own["next"] == {"state": "downloading", "percent": 68, "minutes": 1, "left": None}
+    assert own["next"] == {
+        "state": "downloading", "percent": 68, "minutes": 1, "soon": 1, "left": None,
+    }  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -1126,7 +1128,8 @@ def test_a_shows_progress_only_grows_as_its_downloads_land(conn, people, fake):
             seen.append(_busy_row(conn)["percent"])
 
     assert seen == sorted(seen)
-    assert (seen[0], seen[1], seen[-1]) == (0, 4, 100)
+    # The one held is looked for again, so it is not all there yet.
+    assert (seen[0], seen[1], seen[-1]) == (0, 4, 99)
 
 
 def test_an_episode_that_came_on_another_day_is_no_part_of_todays_progress():
@@ -1288,6 +1291,8 @@ def test_every_place_gives_one_figure_of_a_mixed_show_and_it_never_falls(
     _here(fake, 1, 2)
     # Those came long before.
     fake._events = [replace(e, at=e.at - timedelta(days=2)) for e in fake._events]
+    # The one searched for has been for so long that it is told as stuck.
+    fake.searched(BUSY, 1, times=STUCK_AFTER_SEARCHES)
     copies = [_asked_copy(fake, n) for n in (1, 2)]
     new = []
     for n in (3, 4, 5, 6, 7):
@@ -1393,6 +1398,54 @@ def test_a_held_copy_whose_episode_is_looked_for_too_takes_no_time_from_the_rest
     # The engine goes on looking for the episode, but a copy of it is in.
     assert any(q.status is QueueStatus.SEARCHING for q in fake.queue())
     assert (row["kept"]["download"], row["left"]) == (held, 27)
+
+
+@pytest.mark.parametrize("state", ["searching", "stuck", "given_up"])
+def test_a_show_is_not_all_there_while_a_part_of_it_is_still_looked_for(state):
+    landed = Event(
+        1, NOW, EventKind.IMPORTED, "", SHOW, "Small Hours",
+        episodes=tuple(EpisodeRef(1, n) for n in range(1, 4)),
+    )  # fmt: skip
+    last = _queued("downloading", 1, 4, size_bytes=100, remaining_bytes=0, bytes_per_second=1)
+
+    (row,) = _gathered(last, _queued(state, 2), landed=[landed])
+
+    assert (row.item["percent"], row.item["left"]) == (80, None)
+    # Found, it starts at nothing done, which it counted as before.
+    (row,) = _gathered(last, _queued("queued", 2), landed=[landed])
+    assert row.item["percent"] == 80
+
+
+def test_a_show_is_not_all_there_while_another_copy_of_a_held_one_is_looked_for(conn, people, fake):
+    held, last = _busy(fake, 2)
+    fake.fail_in_doubt(held, "a.mkv", "its name says another country")
+    fake.downloaded(last)
+
+    assert _busy_row(conn)["percent"] == 99
+
+
+def test_the_chip_says_when_the_very_next_one_of_any_title_lands(conn, people, fake):
+    first, *_ = _busy(fake)
+    fake.progress(first, 120, bytes_per_second=1)  # the next of a show that takes hours
+    fake.add_title(FILM)
+    film = _release(FILM, "Film")
+    fake.offer(film)
+    fake.progress(fake.grab(film), 1200, bytes_per_second=1)
+    titles.forget_built()
+
+    following = titles.glance(conn, KEY, "alex", admin=True)["chip"]["next"]
+
+    assert (following["minutes"], following["soon"], "left" in following) == (20, 2, False)
+
+
+def test_a_held_show_names_the_part_of_it_that_is_paused(conn, people, fake):
+    held, paused, *_ = _busy(fake)
+    fake.fail_in_doubt(held, "a.mkv", "its name says another country")
+    assert "paused" not in _busy_row(conn)
+
+    fake.pause(paused)
+
+    assert _busy_row(conn)["paused"] == "Episode 2"
 
 
 def test_the_chip_tells_when_the_next_one_lands_and_when_all_are_in(conn, people, fake):
