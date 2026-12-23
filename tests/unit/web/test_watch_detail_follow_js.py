@@ -1,4 +1,4 @@
-"""The title overlay following what changes around it: a refused lookup, a window resized, an Arr slow
+"""The title overlay following what changes around it: a refused lookup, a downloader slow
 to answer, run under node against the fake DOM."""
 
 from __future__ import annotations
@@ -24,38 +24,31 @@ def test_a_refused_lookup_says_there_are_too_many_not_that_something_broke() -> 
     assert out["retry"] is True
 
 
-def test_no_download_is_offered_until_the_arr_has_answered_and_it_is_asked_again_till_then() -> (
+def test_nothing_is_asked_for_until_the_server_has_answered_and_it_is_read_again_till_then() -> (
     None
 ):
     out = _run("arrSlow")
-    assert out["first"] is None
-    assert out["firstSays"] == "Checking if it is asked for"
+    assert out["first"]["text"] == "Checking…" and out["first"]["disabled"]
     assert 2000 in out["waits"]
-    # Still silent: nothing yet, and the next ask waits twice as long.
-    assert out["second"] is None
-    assert out["secondSays"] == "Checking if it is asked for"
+    # Still silent: the next read waits twice as long.
+    assert out["second"]["disabled"]
     assert 4000 in out["waitsThen"] and 2000 not in out["waitsThen"]
-    assert out["third"]["text"] == "Queued"
-    assert out["thirdSays"] != "Checking if it is asked for"
+    assert out["third"]["text"] == "Up next"
     assert out["asks"] == 3
 
 
-def test_an_arr_that_never_answers_is_asked_a_few_times_and_then_download_is_offered() -> None:
+def test_a_server_that_never_answers_is_read_a_few_times_and_then_get_is_offered() -> None:
     out = _run("arrSilent")
-    assert out["beforeLast"] is None
-    assert out["beforeLastSays"] == "Checking if it is asked for"
+    assert out["beforeLast"]["disabled"]
     assert out["asks"] == 4
-    assert "Download" in out["primary"]["text"] and not out["primary"]["disabled"]
-    assert "answering" in out["says"] and "Checking" not in out["says"]
+    assert out["primary"]["text"] == "Get this film" and not out["primary"]["disabled"]
     # Pressed, it asks as ever and its own error says what failed.
     assert out["posts"] == ["/api/search/download"]
     assert "Radarr did not answer" in out["error"]
 
 
-def test_a_shows_seasons_are_not_offered_while_the_arr_has_not_answered() -> None:
-    out = _run("showSeasonsWaitForArr")
-    assert out["answered"]["chips"] == out["silent"]["chips"] > 0
-    assert out["answered"]["picks"] > 0
-    assert out["silent"]["picks"] == 0
-    assert "Download" in out["answered"]["primary"]["text"]
-    assert out["silent"]["primary"] is None
+def test_a_press_in_downloads_has_the_open_title_read_at_once_and_its_own_is_told_once() -> None:
+    out = _run("pressedInDownloads")
+    assert out["before"][1] == 0
+    assert out["after"] == 1
+    assert (out["heard"], out["own"]) == (["title"], 1), "its own telling does not come back to it"

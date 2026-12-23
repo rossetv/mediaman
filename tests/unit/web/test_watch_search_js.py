@@ -291,13 +291,17 @@ def test_what_radarr_or_sonarr_has_is_never_under_available_to_download() -> Non
 
 def test_a_download_badge_names_its_percentage_and_a_library_one_its_class() -> None:
     out = _run("stateBadges")
-    assert out["texts"] == ["Downloading 95%", "Downloading", "Importing"]
+    assert out["texts"] == ["Downloading 95%", "Downloading", "Nearly there"]
     assert out["said"] == [["Downloading "], [], []]
     assert out["owned"].endswith("watch-badge--in")
 
 
+def test_a_download_that_stands_still_says_so_beside_how_far_it_got() -> None:
+    assert _run("stateBadges")["held"] == ["34% · On hold", "On hold"]
+
+
 def test_a_badge_says_importing_by_the_rule_every_page_shares() -> None:
-    assert _run("stateBadges")["shared"] == "Importing"
+    assert _run("stateBadges")["shared"] == "Nearly there"
 
 
 def test_a_download_radarr_will_not_import_says_it_needs_attention_and_never_importing() -> None:
@@ -645,8 +649,8 @@ def test_a_persons_page_lists_what_the_library_holds_first_under_its_own_heading
     assert [t.split("Movie")[0] for t in out["second"]] == [
         "T3",
         "Available to download2 titles",
-        "T4Queued",
-        "T5Queued",
+        "T4Up next",
+        "T5Up next",
     ]
 
 
@@ -815,7 +819,7 @@ def test_an_evicted_card_is_drawn_as_any_title_s_with_the_badge_of_its_download(
     assert (resting["sub"], resting["badges"], resting["imgs"]) == ("Movie · 2019", [], 1)
     assert all(b.startswith("card-tool ") for b in resting["buttons"])
     assert coming["badges"] == ["Downloading 40%"]
-    assert queued["badges"] == ["Queued"]
+    assert queued["badges"] == ["Up next"]
 
 
 def test_a_search_before_the_categories_are_in_waits_for_them_and_lists_its_own() -> None:
@@ -1485,7 +1489,7 @@ def test_a_chip_narrows_the_answer_and_pressed_again_gives_all_of_it_back() -> N
 def test_a_film_of_an_answer_queued_from_its_page_says_so_on_its_card() -> None:
     out = _run("askDownload")
     assert out["before"] == [["Ready"], []]
-    assert out["queued"] == [["Ready"], ["Queued"]]
+    assert out["queued"] == [["Ready"], ["Up next"]]
     # the card follows the page's word alone: nothing is read or posted for it
     assert out["calls"] == []
 
@@ -1703,7 +1707,7 @@ def test_where_no_title_has_the_words_return_is_still_said_to_ask() -> None:
 
 def test_a_card_of_an_answer_drawn_again_keeps_the_focus() -> None:
     out = _run("askFocus")
-    assert out == {"ref": "tmdb-movie-2", "there": True, "badge": "Queued"}
+    assert out == {"ref": "tmdb-movie-2", "there": True, "badge": "Up next"}
 
 
 def test_clearing_forgets_the_answers_and_the_question_remembered() -> None:
@@ -1778,7 +1782,7 @@ def test_a_title_picked_from_half_its_name_is_kept_by_its_name() -> None:
 def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already() -> None:
     out = _run("downloading")
     gate = ["The Órchard Gate", "42% · 14 min left", "tmdb-movie-9", "/#title=tmdb-movie-9"]
-    salt = ["Salt", "Queued", None, "/?dl=1"]
+    salt = ["Salt", "Up next", None, "/?dl=1"]
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
     assert out["calls"] == [0, 4]
@@ -1787,7 +1791,7 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     assert out["heads"] == ["Downloading", "In your library"]
     assert out["status"].startswith("1 downloading, 1 in your library")
     assert out["later"] == "50% · 14 min left"
-    assert out["allIn"] == "Importing", "all in, it imports, with no time left"
+    assert out["allIn"] == "Nearly there", "all in, it imports, with no time left"
     assert out["done"] == [[], ["In your library", "Available to download"]]
     # Found alone, it is not said that nothing matches.
     assert out["alone"] == [[salt], ["Downloading"], False]
@@ -2227,4 +2231,4 @@ def test_a_heading_over_a_card_that_arrives_with_tmdb_does_not_glide_beside_it()
 
 
 def test_a_badge_says_a_download_held_for_room_waits_for_space() -> None:
-    assert _run("stateBadges")["room"] == "Waiting for space"
+    assert _run("stateBadges")["room"] == "Making room"

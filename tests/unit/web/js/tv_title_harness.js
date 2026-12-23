@@ -72,9 +72,9 @@ const SCENARIOS = {
       [`app/title/${to}`]: held,
       [`app/title/${to}/season/2`]: { ok: true, episodes: [EPISODE(1)] },
     });
-    const out = { buttons: t.labels(), focus: t.focus(), tabs: t.labels('.tvt-tab') };
+    const out = { buttons: t.labels(), focus: t.focus(), tabs: t.labels('.tvt-tile b') };
     if (out.tabs.length) {
-      t.hit('Season 2', '.tvt-tab');
+      t.hit('Season 2', '.tvt-tile');
       await t.step(50);
     }
     t.fireWin('pagehide');
@@ -93,14 +93,14 @@ const SCENARIOS = {
     });
     const asked = () => [2, 3].map((n) => t.paths('app/title/show-5/season/' + n).length);
     const out = { opened: asked() };
-    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tab')[0]);
+    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tile')[0]);
     await t.step(400);
     out.rested = asked();
     t.key(RIGHT);
     await t.step(100);
     out.passing = asked();
     await t.step(400);
-    out.moved = { asked: asked(), eps: t.labels('.is-eps .tvt-card .tvt-cap'), on: t.appDoc.querySelector('.tvt-tab.is-on').textContent };
+    out.moved = { asked: asked(), eps: t.labels('.is-eps .tvt-card .tvt-cap'), on: t.appDoc.querySelector('.tvt-tile.is-at b').textContent };
     out.errors = t.errors;
     return out;
   },
@@ -115,19 +115,19 @@ const SCENARIOS = {
     t.answers['app/title/show-5/season/2'] = () => (++calls === 1 && how === 'fail'
       ? [502, { ok: false, error: 'unreachable' }, null, 700]
       : [200, { ok: true, episodes: [EPISODE(1), EPISODE(2)] }, null, calls === 1 ? 700 : 50]);
-    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tab')[0]);
+    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tile')[0]);
     await t.step(350);
-    t.hit('Season 2', '.tvt-tab');
+    t.hit('Season 2', '.tvt-tile');
     await t.step(50);
     const out = { waiting: t.appDoc.querySelector('.is-eps .tvt-track').textContent, asked: t.paths('app/title/show-5/season/2').length };
     if (how === 'away') {
-      t.hit('Season 1', '.tvt-tab');
+      t.hit('Season 1', '.tvt-tile');
       await t.step(50);
       t.win.TV.focus.to(t.appDoc.querySelectorAll('.is-eps .tvt-card')[1]);
     }
     await t.step(1000);
     out.eps = t.labels('.is-eps .tvt-card .tvt-cap');
-    out.on = t.appDoc.querySelector('.tvt-tab.is-on').textContent;
+    out.on = t.appDoc.querySelector('.tvt-tile.is-at b').textContent;
     out.focus = t.focus();
     out.asked = t.paths('app/title/show-5/season/2').length;
     out.errors = t.errors;
@@ -140,7 +140,7 @@ const SCENARIOS = {
       'app/title/show-5/season/2': [502, { ok: false, error: 'plex_unreachable' }],
     });
     // The focus rests on the tab, as the remote leaves it.
-    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tab')[1]);
+    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tile')[1]);
     await t.step(400);
     const eps = () => t.appDoc.querySelector('.is-eps .tvt-track');
     const out = { failed: { said: eps().textContent, focus: t.focus() } };
@@ -164,13 +164,13 @@ const SCENARIOS = {
       'app/title/show-5': SHOW(),
       'app/title/show-5/season/2': [200, { ok: true, episodes: [EPISODE(1), EPISODE(2)] }, null, 500],
     });
-    t.hit('Season 2', '.tvt-tab');
+    t.hit('Season 2', '.tvt-tile');
     await t.step(50);
-    t.hit('Season 1', '.tvt-tab');
+    t.hit('Season 1', '.tvt-tile');
     await t.step(50);
     t.answers['app/title/show-5/season/2'] = how === 'fail' ? [502, { ok: false, error: 'unreachable' }, null, 1500]
       : [200, { ok: true, episodes: [EPISODE(1), EPISODE(2)] }, null, 1500];
-    t.hit('Season 2', '.tvt-tab');
+    t.hit('Season 2', '.tvt-tile');
     await t.step(600);
     t.win.TV.focus.to(t.appDoc.querySelectorAll('.is-eps .tvt-card')[1]);
     await t.step(1500);
@@ -186,13 +186,13 @@ const SCENARIOS = {
       'app/title/show-5': SHOW(),
       'app/title/show-5/season/2': [502, { ok: false, error: 'unreachable' }, null, 300],
     });
-    t.hit('Season 2', '.tvt-tab');
+    t.hit('Season 2', '.tvt-tile');
     await t.step(50);
-    t.hit('Season 1', '.tvt-tab');
+    t.hit('Season 1', '.tvt-tile');
     await t.step(50);
     t.answers['app/title/show-5/season/2'] = how === 'fail' ? [502, { ok: false, error: 'unreachable' }, null, 1500]
       : [200, { ok: true, episodes: [EPISODE(1), EPISODE(2)] }, null, 1500];
-    t.hit('Season 2', '.tvt-tab');
+    t.hit('Season 2', '.tvt-tile');
     await t.step(400);
     t.key(DOWN);
     await t.step(50);
@@ -238,7 +238,7 @@ const SCENARIOS = {
     t.win.TV.focus.to(track.children[3]);
     await t.step(50);
     const slid = moves.length;
-    t.hit('Season 2', '.tvt-tab');
+    t.hit('Season 2', '.tvt-tile');
     await t.step(400);
     return { slid, switched: moves.slice(slid), transition: slider.style.transition || '', errors: t.errors };
   },
@@ -259,7 +259,6 @@ const SCENARIOS = {
     out.held = { buttons: t.labels(), note: t.note(), focus: t.focus() };
     await t.step(800);
     out.after = { buttons: t.labels(), note: t.note(), focus: t.focus() };
-    out.page = t.appDoc.querySelector('.tvt-page').className;
     out.asked = t.paths('app/title/show-5').length;
     out.errors = t.errors;
     return out;
@@ -268,27 +267,6 @@ const SCENARIOS = {
   async plexRefused(error) {
     const t = await titled('show-5', { 'app/title/show-5': SHOW({ play: null, plex_error: error, seasons: [], episodes: [], cast: [] }) });
     return { buttons: t.labels(), note: t.note(), errors: t.errors };
-  },
-  // A film evicted for room, on its way back at `step`: its state, and what OK on it says.
-  async evicted(step) {
-    const t = await titled('movie-101', { 'app/title/movie-101': MOVIE({ in_library: false, play: null, evicted: { step, pct: null } }) });
-    const out = { state: t.labels('.tvt-state') };
-    t.hit(out.state[0], '.tvt-state');
-    await t.step(50);
-    out.said = t.toast();
-    out.errors = t.errors;
-    return out;
-  },
-  // A show not in the library, its one evicted season looked for again.
-  async evictedShow() {
-    const show = SHOW({ in_library: false, play: null, seasons: [], episodes: [], download: { state: 'searching' }, evicted_seasons: [{ season: 1, step: 'searching', pct: null }] });
-    const t = await titled('show-5', { 'app/title/show-5': show });
-    return { state: t.labels('.tvt-state'), errors: t.errors };
-  },
-  // A film with nothing under its buttons (`how` 'bare'), or with its cast ('cast').
-  async bare(how) {
-    const t = await titled('movie-101', { 'app/title/movie-101': MOVIE(how === 'bare' ? { cast: [] } : {}) });
-    return { page: t.appDoc.querySelector('.tvt-page').className, focus: t.focus(), errors: t.errors };
   },
   // A play the server took, after which the TV plays nothing (`how` 'none'), or starts it
   // ('started'), or starts it before the server's answer is in and stops it soon after ('raced').

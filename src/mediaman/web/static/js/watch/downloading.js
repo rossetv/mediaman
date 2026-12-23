@@ -15,7 +15,7 @@
     var shared = window.MM.downloading;
     var label = shared.label;
     if (item.state === 'ready') return item.line || 'Ready to watch';
-    if (shared.importing(item.state, item.percent)) return item.line || 'Importing';
+    if (shared.importing(item.state, item.percent)) return item.line || 'Nearly there';
     // One mediaman stopped replacing says so alone: the reason is in the grid's menu.
     if (item.state === 'needs_attention' && item.line) return item.line;
     if (item.state === 'needs_attention') return label.needs_attention + (item.attention ? ' · ' + item.attention : '');

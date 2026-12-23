@@ -2285,16 +2285,7 @@
         // It may be to delete again, and too small now to be among the heaviest.
         var rest = ids.filter(function (id) { return gone.indexOf(String(id)) < 0; })[0];
         if (rest !== undefined) (undone[k] = undone[k] || []).push(rest);
-        var why = MM.api.messageOf(err, 'Try again.');
-        var part = ids.filter(function (id) { return gone.indexOf(String(id)) >= 0; }).length;
-        if (part) {
-          core.toast(part === ids.length ? item.title + ' was deleted, but the server then reported a problem. ' + why
-            : 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why,
-            { variant: 'error', duration: 8000 });
-        } else if (away) {
-          core.toast('Part or all of ' + item.title + (err.error === 'already_deleted'
-            ? ' was already deleted. Nothing was deleted now.' : ' is no longer in the library. Nothing was deleted.'), { duration: 8000 });
-        } else core.sayNotDeleted(item.title, err);
+        core.sayNotDeleted(item.title, err, ids.length);
         refreshQuietly();
       });
     });

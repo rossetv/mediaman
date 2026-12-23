@@ -37,7 +37,7 @@ SETTINGS_TESTS = (
     *SETUP_TESTS,
 )
 SIGN_IN_TESTS = (f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py", *SETUP_TESTS)
-TITLE_TESTS = (f"{E2E}watch/test_title_*.py", f"{E2E}watch/test_huge_season.py")
+TITLE_TESTS = (f"{E2E}watch/test_title_*.py",)
 WATCH_TESTS = (f"{E2E}watch/test_*.py",)
 
 # The bundles only one page loads; a file in any other bundle is in every page.

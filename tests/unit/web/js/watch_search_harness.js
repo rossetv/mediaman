@@ -923,6 +923,7 @@ const scenarios = {
         p.ctx.MM.downloading.importing = own;
         return text;
       })(),
+      held: [34, null].map((pct) => p.ctx.MMWatch.search.tmdbCard({ ...TM, download_state: 'downloading', download_pct: pct, download_says: { text: 'On hold', icon: 'i-arrow-down' } }).querySelector('.watch-badge--state').textContent),
       room: p.ctx.MMWatch.search.tmdbCard({ ...TM, download_state: 'waiting_for_space' }).querySelector('.watch-badge--state').textContent,
       stuck: ((b) => b && [b.textContent, b.className])(p.ctx.MMWatch.search.tmdbCard({ ...TM, download_state: 'needs_attention', download_pct: 100 }).querySelector('.watch-badge--state')),
     };

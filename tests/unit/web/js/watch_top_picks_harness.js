@@ -34,7 +34,8 @@ function load(opts = {}) {
     MutationObserver: class { observe() {} disconnect() {} },
     ResizeObserver: class { constructor(fn) { resized.push(fn); } observe() {} disconnect() {} },
     innerHeight: 900, scrollX: 0, scrollY: 0,
-    MM: { api: { get: () => Promise.resolve({ in_library: false, download: { state: null, request: { url: '/api/x' } } }),
+    MM: { api: { get: () => Promise.resolve({ kind: 'movie', in_library: false, seasons: [], download: { request: { url: '/api/x' } },
+        now: { setup: '', outage: null, item: null, copy: null, evicted: null, airs: null, seasons: [] } }),
       post: () => Promise.resolve({}), messageOf: (e, f) => f } },
     UIFeedback: { toast: () => {} },
     addEventListener() {}, removeEventListener() {},
@@ -42,7 +43,7 @@ function load(opts = {}) {
   ctx.window = ctx;
   doc.documentElement.clientWidth = 1400;
   vm.createContext(ctx);
-  ['core/dom.js', 'watch/core.js', 'watch/spotlight.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
+  ['core/dom.js', 'downloads/say.js', 'title/words.js', 'watch/core.js', 'watch/spotlight.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
   // A card as browse.js draws one: its link, which the detail opens by its ref, over its poster.
   ctx.MMWatch.browse = { card: (item) => {
     const card = build(doc, ['article', { class: 'watch-card' },

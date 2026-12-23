@@ -911,7 +911,7 @@
   document.addEventListener('mm:title-changed', function (e) {
     function now(t) {
       if (t.ref !== e.detail.ref) return t;
-      return Object.assign({}, t, { download_state: e.detail.download_state, download_pct: e.detail.download_pct });
+      return Object.assign({}, t, { download_state: e.detail.download_state, download_pct: e.detail.download_pct, download_says: e.detail.download_says });
     }
     items.forEach(function (item) {
       // Its rows and top picks stay the same lists, so they are not drawn again: their cards follow by themselves.
