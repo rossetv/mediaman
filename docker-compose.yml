@@ -50,13 +50,14 @@ services:
     # adding `tmpfs: /tmp` plus any cache dirs the runtime touches —
     # tracked separately rather than blocked on this rollout.
     #
-    # Resource caps so a runaway scan or a memory leak in a third-party
-    # client (Plex/NZBGet) cannot starve the host. 1 GiB / 1 CPU
-    # is comfortably above the steady-state footprint of a single
-    # mediaman process under heavy scan load. Operators with very large
-    # libraries (>500k items) can override.
+    # A memory cap, so a leak in a third-party client (Plex/NZBGet) cannot
+    # starve the host; 1 GiB is comfortably above the steady-state footprint.
+    # Operators with very large libraries (>500k items) can override.
     mem_limit: 1g
-    cpus: 1.0
+    # A low share of a busy CPU, never a hard cap (`cpus:`). Docker on a Mac
+    # counts the wait for a shared folder's disk as CPU time, so with a cap a
+    # disk that takes seconds to answer uses it up and freezes the whole app.
+    cpu_shares: 512
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${MEDIAMAN_PORT:-8282}/healthz')\" || exit 1"]
       interval: 30s
