@@ -243,7 +243,7 @@ def _base(
         imdb_id=title["imdb_id"],
         original_language=title["original_language"],
         runtime_minutes=title["runtime_minutes"],
-        in_doubt=state.in_doubt_by_slot(conn, unit.kind, unit.title_id),
+        refused=state.refused(conn, unit.kind, unit.title_id),
         chosen=frozenset(
             post
             for one in state.chosen_releases(conn, unit.kind, unit.title_id)
@@ -257,7 +257,7 @@ def _standing(file: sqlite3.Row, base: TitleContext) -> Standing:
     mark = file["other_show_state"]
     return replace(
         file_standing(file, base.merged, base.original_language),
-        left_alone=mark is not None,
+        left_alone=mark == namesakes.KEPT,
         length=file["length_seconds"] if base.unit.kind == "tv" else None,
     )
 

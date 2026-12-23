@@ -21,7 +21,6 @@ from mediaman.domain.downloads.format._types import (
 )
 from mediaman.domain.engine.api import (
     ANOTHERS,
-    MAYBE_ANOTHER,
     NO_ROOM,
     UNNAMED_PACKS,
     CalendarEntry,
@@ -49,9 +48,6 @@ RECENT = timedelta(days=7)
 
 #: What a download that needs a person says an admin can do about it.
 TRY_ANOTHER = "Waits for you to try another copy"
-#: The same of one kept only for its video.
-_REMOVING_DELETES = "Removing it deletes the video"
-
 #: What is said of a title still looked for whose copy found the disk has no room for.
 _NO_ROOM_YET = "No room on the disk for the copy found"
 
@@ -169,8 +165,6 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         hint = f"{_NO_ROOM_YET} · {hint}"
     elif any(q.attention == ANOTHERS for q in searches):
         hint = f"{ANOTHERS} · {hint}"
-    elif any(q.attention == MAYBE_ANOTHER for q in searches):
-        hint = f"{MAYBE_ANOTHER} · {hint}"
     elif any(q.attention == UNNAMED_PACKS for q in searches):
         hint = f"{UNNAMED_PACKS} · {hint}"
     item = build_item(
@@ -194,13 +188,6 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         kind=_media_type(key),
     )
     item["looking"] = any(q.looking for q in searches)
-    if kept := next((q.kept for q in searches if q.kept), None):
-        why = kept.why or "it may be another title’s"
-        text = f"mediaman isn’t sure that {kept.file} is this title: {why}"
-        if kept.found:
-            item["offers"] = text
-        else:
-            item["asks"] = text
     return _with_id(item, key, *searches)
 
 
@@ -337,12 +324,6 @@ def engine_queue(
     recent_items = [{**item, "readiness": _readiness(k, states.get(k))} for k, item in recent]
     rate = sum(q.bytes_per_second for q in downloads)
     return items, list(upcoming.values()), recent_items, rate
-
-
-def kept_cards(engine: Engine) -> list[dict[str, object]]:
-    """A card for each failed download kept for a video nobody could place."""
-    cards = [_download_card(q) for q in engine.kept_downloads()]
-    return [{**card, "kept": True, "stopped": _REMOVING_DELETES} for card in cards]
 
 
 def label_films(conn: sqlite3.Connection, engine: Engine, items: Sequence[DownloadItem]) -> None:

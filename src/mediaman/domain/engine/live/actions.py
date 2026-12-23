@@ -9,12 +9,9 @@ search runner's calls. A download's ref is its tracking id.
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import json
 import logging
-import os
-import posixpath
 import sqlite3
 from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
@@ -31,32 +28,24 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     Evicted,
     Kind,
-    Landing,
     MediaFile,
     Overrides,
-    RoomLeft,
-    TakesAFilesPlace,
     TitleKey,
     UnknownDownload,
     UnknownTitle,
 )
-from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup, naming
 from mediaman.domain.engine.importing.run import (
     CANNOT_MARK,
     DISK_AWAY,
     FINISH_AWAY,
-    USED,
     disk_is_away,
-    folder_owners,
-    is_not_placed,
-    kept_folders,
+    unfinished_titles,
     waits_for_disk,
 )
-from mediaman.domain.engine.library import asking, namesakes, of_others, store, wanted
-from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
-from mediaman.domain.engine.live import reads, unwritten
+from mediaman.domain.engine.library import asking, store, wanted
+from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
 from mediaman.domain.engine.reasons import plain_reason
@@ -222,7 +211,9 @@ def _remove_jobs(
     mapper: PathMapper,
 ) -> bool:
     """Remove each job with its folder; whether every one of them went."""
-    removed = cleanup.remove_jobs(client, tracking_ids, mapper=mapper, titles=folder_owners(conn))
+    removed = cleanup.remove_jobs(
+        client, tracking_ids, mapper=mapper, titles=unfinished_titles(conn)
+    )
     all_gone = True
     for tracking, done in removed.items():
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
@@ -233,17 +224,12 @@ def _remove_jobs(
     return all_gone and bool(tracking_ids)
 
 
-def _download(conn: sqlite3.Connection, ref: str, *, kept: bool = False) -> sqlite3.Row:
-    """The grab with this ref, if it can still be stopped; *kept* asks for one kept only for a
-    video nobody could place, which is no download any more."""
+def _download(conn: sqlite3.Connection, ref: str) -> sqlite3.Row:
+    """The grab with this ref, if it can still be stopped."""
     row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM engine_grabs WHERE tracking_id = ? ORDER BY id DESC LIMIT 1", (ref,)
     ).fetchone()
-    if (
-        row is None
-        or row["state"] in _FINISHED
-        or is_not_placed(row["state"], row["last_error"]) is not kept
-    ):
+    if row is None or row["state"] in _FINISHED:
         raise UnknownDownload(f"no download {ref}")
     if row["state"] == "importing" and not state.import_waits(conn, row["id"]):
         raise AlreadyImporting(f"{ref} is being imported")
@@ -269,178 +255,6 @@ def cancel(
         raise AlreadyImporting(f"{ref} is being imported")
 
 
-def use_kept(
-    conn: sqlite3.Connection,
-    mode: EngineMode,
-    ref: str,
-    *,
-    replace: Collection[int],
-    now: datetime,
-    client: DownloadClient | None,
-    mapper: PathMapper,
-    short: bool = False,
-) -> None:
-    """Have this download kept in doubt imported, as a person said that it is its title's, *short*
-    of room to begin with. What else is on its way for no more than it holds is stopped first."""
-    _require_on(mode)
-    row = _download(conn, ref, kept=True)
-    slots = state.grab_slots(conn, row["id"])
-    film = row["kind"] == "movie"
-    if store.is_evicted(
-        conn, episode_ids=() if film else slots, movie_id=row["title_id"] if film else None
-    ):
-        raise Evicted(f"the title of {ref} was evicted")
-    kept = reads.kept_copy(conn, row)
-    if kept is None or not kept.videos:
-        raise UnknownDownload(f"nothing of {ref} can be used")
-    if not set(kept.replaces) <= set(replace):
-        raise TakesAFilesPlace(f"the title of {ref} has a file nobody was told of")
-    marks = ", ".join("?" for _ in slots)
-    others = conn.execute(
-        "SELECT DISTINCT g.id, g.state, g.used FROM engine_grab_items i JOIN engine_grabs g"
-        " ON g.id = i.grab_id WHERE i.active = 1 AND g.id != ? AND g.kind = ?"
-        f" AND COALESCE(i.movie_id, i.episode_id) IN ({marks})",
-        (row["id"], row["kind"], *slots),
-    ).fetchall()
-    stop = [o["id"] for o in others if state.grab_slots(conn, o["id"]) <= slots]
-
-    def stays(other: sqlite3.Row) -> bool:
-        # One that a person chose before is theirs, though its disk may be away and nothing begun.
-        # One that only waits for who watches the file there can still be stopped.
-        goes = other["id"] in stop and state.import_waits(conn, other["id"])
-        return bool(other["used"]) or (other["state"] == "importing" and not goes)
-
-    if any(map(stays, others)):
-        raise AlreadyImporting(f"another copy than {ref} is being imported")
-    if _stop_grabs(conn, stop, now.isoformat(), STOPPED, client=client, mapper=mapper):
-        raise AlreadyImporting(f"another copy than {ref} is being imported")
-    at = now.isoformat()
-    if not state.use_kept(conn, row["id"], at, why=USED, replace=replace, short=short):
-        raise UnknownDownload(f"no download {ref}")
-
-
-def _lacking(conn: sqlite3.Connection, grab: sqlite3.Row) -> of_others.Other:
-    """The show the kept download *grab* is of, which wants it and has no file of it."""
-    other = of_others.of_others(conn, [grab]).get(grab["id"])
-    if other is None or not other.lacks:
-        raise UnknownDownload(f"no show lacks {grab['tracking_id']}")
-    return other
-
-
-def give_kept(conn: sqlite3.Connection, mode: EngineMode, ref: str, *, now: datetime) -> None:
-    """Keep this download for the show it is of, which lacks it: to be used there next."""
-    _require_on(mode)
-    row = _download(conn, ref, kept=True)
-    other = _lacking(conn, row)
-    ours = namesakes.load_show(conn, row["title_id"])
-    head, stop, _why = str(row["last_error"]).partition("): ")
-    why = f"{head}{stop}it was kept for {ours.label}" if ours else row["last_error"]
-    episodes = of_others.episodes_at(conn, other)
-    if not state.hand_over(
-        conn, row["id"], other.show.series_id or 0, episodes, now.isoformat(), why=why
-    ):
-        raise UnknownDownload(f"no download {ref}")
-
-
-def remove_others(
-    conn: sqlite3.Connection, mode: EngineMode, refs: Collection[str], *, now: datetime
-) -> int:
-    """Let go those of these kept downloads that are of a show which has a file of each on its disk,
-    each looked at just before; how many. The watcher removes their folders, and one not come to
-    when mediaman stops is still kept, and asked about."""
-    _require_on(mode)
-    rows, gone = [], 0
-    for ref in refs:
-        with contextlib.suppress(UnknownDownload, AlreadyImporting):
-            rows.append(_download(conn, ref, kept=True))
-    others = of_others.of_others(conn, rows)
-    for row in rows:
-        other = others.get(row["id"])
-        file = json.loads(row["kept_file"] or "{}").get("file") or ""
-        if other is None or not of_others.still_has(conn, other, file):
-            continue
-        with contextlib.suppress(ValueError):  # a person said something else of it meanwhile
-            state.set_grab_state(
-                conn, row["id"], "cancelled", now.isoformat(), error="removed by request",
-                held_as=row["last_error"],
-            )  # fmt: skip
-            gone += 1
-    return gone
-
-
-def room_for_kept(
-    conn: sqlite3.Connection, ref: str, now: datetime, *, given: bool = False
-) -> RoomLeft:
-    """``Engine.room_for_kept``. It reads the disks."""
-    # Imported here: what they read leads back to this module.
-    from mediaman.domain.engine.search import wishes
-    from mediaman.domain.eviction.forecast import room_left
-
-    grab = _download(conn, ref, kept=True)
-    other = _lacking(conn, grab) if given else None
-    unit = Unit(grab["kind"], other.show.series_id or 0 if other else grab["title_id"])
-    table = "engine_movies" if unit.kind == "movie" else "engine_series"
-    title = conn.execute(
-        f"SELECT t.tmdb_id, t.title, r.path AS root, t.path FROM {table} t"  # nosec B608
-        " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.id = ?",
-        (unit.title_id,),
-    ).fetchone()
-    if title is None:
-        return "unknown"
-    root, into = title["root"], posixpath.join(title["root"], title["path"] or "")
-    came = next((at for at, by in kept_folders(conn).items() if ref in by.get("by", ())), None)
-    if came is not None and unwritten.is_moved(came, into):
-        return "enough"
-    size = json.loads(grab["kept_file"] or "{}").get("bytes") or grab["size_bytes"] or 0
-    uses = (unwritten.to_copy(root, size),)
-    slots = set(of_others.episodes_at(conn, other)) if other else state.grab_slots(conn, grab["id"])
-    use = wishes.beside_old_files(conn, unit, slots, root, uses)[0]
-    key = TitleKey(unit.kind, title["tmdb_id"])
-    return room_left(conn, Landing(ref, key, title["title"], into, size), use, now)
-
-
-def remove_kept(
-    conn: sqlite3.Connection,
-    mode: EngineMode,
-    ref: str,
-    *,
-    now: datetime,
-    client: DownloadClient | None,
-    mapper: PathMapper,
-) -> bool:
-    """Drop this kept download with its folder; whether the folder has gone now. Where the
-    client lists it no more, the folder is left to the watcher and this is False."""
-    _require_on(mode)
-    row = _download(conn, ref, kept=True)
-    removals: list[Removal] = []
-    _stop_grabs(
-        conn,
-        [row["id"]],
-        now.isoformat(),
-        "removed by request",
-        client=client,
-        mapper=mapper,
-        later=removals.append,
-    )
-    gone = [removal(conn) for removal in removals]
-    return gone == [True] and not _left_on_disk(client, row["release_title"], mapper)
-
-
-def _left_on_disk(client: DownloadClient | None, name: str, mapper: PathMapper) -> bool:
-    """Whether a folder of this release is still in one of the client's category folders, or
-    that cannot be told. A job the client lists no more takes no folder with it."""
-    if client is None or any(c in name for c in "/\\\0") or name in ("", ".", ".."):
-        return True
-    try:
-        return any(
-            os.path.isdir(mapper.map(f"{category.dest_dir.rstrip('/')}/{name}"))
-            for category in client.categories()
-            if category.dest_dir.strip()
-        )
-    except (DownloadClientError, ValueError):
-        return True
-
-
 def retry(
     conn: sqlite3.Connection,
     mode: EngineMode,
@@ -454,7 +268,8 @@ def retry(
     disk_missing: Callable[[str], str | None] = lambda _ref: None,
 ) -> str | None:
     """Stop this download, blocklist its release with its twins and fetch the next one for each
-    season or movie it was for, unless *next_release* is None. Nothing is counted as a failure.
+    season or movie it was for. With *next_release* None nothing is fetched, and only a release
+    that proved bad is blocklisted. Nothing is counted as a failure.
     Returns the new download's ref, None when nothing was taken (the unit is searched for
     then).
 
@@ -489,8 +304,8 @@ def retry(
     # Not TRIED_ANOTHER where nothing follows: that says a person waits for another copy.
     said = state.TRIED_ANOTHER if next_release else STOPPED
     reason = held_as if held_as in failures.PROVED_BAD else said
-    # What a drop with no next brings of what is missing may be the only copy of it.
-    if not next_release and held_as not in failures.PROVED_BAD and _brings_missing(conn, row["id"]):
+    # A stop says nothing against the release: it may be asked for again.
+    if not next_release and held_as not in failures.PROVED_BAD:
         entries = []
     # Blocklisted first, so a stop from here on cannot leave the release free to be taken again.
     added = []
@@ -548,22 +363,6 @@ def retry(
             _search_again(conn, unit, stamp)
         fetched = fetched or _active_ref(conn, unit)
     return fetched
-
-
-def _brings_missing(conn: sqlite3.Connection, grab_id: int) -> bool:
-    """Whether the download is for anything that has no file of its own."""
-    return (
-        conn.execute(
-            "SELECT 1 FROM engine_grab_items i"
-            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-            " LEFT JOIN engine_movies m ON m.id = i.movie_id"
-            " WHERE i.grab_id = ? AND (COALESCE(e.file_id, m.file_id) IS NULL"
-            f" OR e.file_id IN ({NOT_THERE_SQL})"
-            f" OR m.file_id IN ({FILMS_NOT_THERE_SQL})) LIMIT 1",
-            (grab_id,),
-        ).fetchone()
-        is not None
-    )
 
 
 def _search_again(conn: sqlite3.Connection, unit: Unit, now: str) -> None:
@@ -719,24 +518,6 @@ def add_title(
     assert title is not None  # it was found or created above
     _press(press, _units(key, row, _unevicted(conn, key, row, scope)))
     return Added(title, outcome, _is_followed(conn, key) and not followed)
-
-
-def add_beside(
-    conn: sqlite3.Connection,
-    mode: EngineMode,
-    tmdb_id: int,
-    series_id: int,
-    *,
-    now: datetime,
-    sources: RefreshSources,
-    refresh_title: RefreshTitle,
-) -> None:
-    """Track a show in the library and folder of the show *series_id*, with nothing of it wanted."""
-    _require_on(mode)
-    key = TitleKey("tv", tmdb_id)
-    beside = conn.execute("SELECT * FROM engine_series WHERE id = ?", (series_id,)).fetchone()
-    if beside is not None and _find(conn, key) is None:
-        _create(conn, key, frozenset(), now, sources, refresh_title, beside=beside)
 
 
 def _is_followed(conn: sqlite3.Connection, key: TitleKey) -> bool:

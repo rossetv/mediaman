@@ -17,8 +17,6 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
-import uuid
-from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
@@ -31,6 +29,8 @@ GRAB_ORIGINS = frozenset({"press", "rss", "upgrade", "backlog", "retry"})
 SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"})
 #: Why a grab a person had another copy looked for was cancelled, and its release blocklisted.
 TRIED_ANOTHER = "tried another release"
+#: Why the release of a file a person asked another copy in place of is blocklisted.
+REFUSED = "a person asked for another copy"
 #: The same once a person has cleared what was said of the try for another copy.
 _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 #: How the reason starts of a release that turned out to be of another show of the same name. It
@@ -44,9 +44,6 @@ FILE_STAYS = "the file there stays: "
 NAMES = "its name says "
 #: Why a download was stopped whose season's others, or release group's, were another show's.
 LIKE_ANOTHERS = "too many downloads like it were of another show"
-#: The most downloads of a film, or of an episode, kept for a person to say whether they are another
-#: title's: each takes the room of a film.
-MOST_IN_DOUBT = 3
 _BLOCKS_SQL = (
     f"(title_id = ? OR (COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%'"
     f" AND COALESCE(reason, '') NOT LIKE '{MAYBE_OTHER_SHOW}%'))"
@@ -86,6 +83,14 @@ _FINISHED = frozenset({"imported", "failed", "cancelled"})
 _SENT = frozenset({"queued", "downloading", "completed"})
 
 FAILURE_CAP = 8
+#: How the reasons start for which earlier versions held a download for a person.
+_ONCE_KEPT = (
+    "mediaman couldn’t place the video in this download%",
+    "The videos’ names don’t say which episode each one is%",
+    "The video’s name doesn’t say which episode it is%",
+    "NZBGet kept 1 of the %",
+    "It’s being put in its place%",
+)
 _WRONG_SQL = f"(b.reason LIKE '{OTHER_SHOW}%' OR b.reason LIKE '{MAYBE_OTHER_SHOW}%')"
 #: The downloads behind the title's entries b of the blocklist, with their episodes.
 _BLOCKED_SQL = (
@@ -93,33 +98,26 @@ _BLOCKED_SQL = (
     " JOIN engine_grabs g ON g.kind = b.kind AND g.title_id = b.title_id AND g.guid = b.guid"
     " JOIN engine_grab_items i ON i.grab_id = g.id JOIN engine_episodes e ON e.id = i.episode_id"
 )
+#: Of such an entry: only the length of the file there spoke against the copy, which says nothing
+#: of whose that is.
+_UNLIKE_THE_FILE_SQL = (
+    f"(b.reason LIKE '{MAYBE_OTHER_SHOW}it runs % minutes, and the file there %'"
+    f" OR b.reason LIKE '{MAYBE_OTHER_SHOW}it runs %, and the length of the file there%')"
+)
 #: From when a season's wrong copies count, in ``engine_meta``.
 _COUNT_ANEW_SQL = (
     "INSERT INTO engine_meta (key, value) VALUES ('wrong_from:' || ? || ':' || ?, ?)"
     " ON CONFLICT (key) DO UPDATE SET value = excluded.value"
 )
-#: The failures counted for a row of ``engine_wanted_attempts`` named a that were none of the
-#: season's: the download was another show's, or may be.
-_ANOTHERS_SQL = (
-    f"(SELECT COUNT(DISTINCT g.id){_BLOCKED_SQL}"
-    f" WHERE a.kind = 'tv' AND b.kind = a.kind AND b.title_id = a.title_id AND {_WRONG_SQL}"
-    " AND b.created_at > COALESCE(a.reset_at, '') AND e.season_number = a.season_number"
-    # An upgrade is never counted, and one imported was no failure.
-    " AND g.origin != 'upgrade' AND g.state != 'imported')"
-)
-#: Whether what such a row is of has given up, and not through those: without them its failures would
-#: not have come to the cap.
-GAVE_UP_SQL = (
-    f"(a.gave_up_at IS NOT NULL AND a.failures - {_ANOTHERS_SQL} >= MIN(a.failures, {FAILURE_CAP}))"
-)
+#: Whether what a row of ``engine_wanted_attempts`` named a is of has given up.
+GAVE_UP_SQL = "a.gave_up_at IS NOT NULL"
 BLOCKLIST_TIME_SLACK = timedelta(minutes=2)
 _KINDS = frozenset({"movie", "tv"})
 _GRAB_COLUMNS = frozenset(
     {
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
-        "revision_real", "priority", "requested_by", "asked", "picked", "in_doubt",
-        "unsure", "kept_file", "used",
+        "revision_real", "priority", "requested_by", "asked", "picked", "unsure",
     }
 )  # fmt: skip
 
@@ -329,18 +327,14 @@ def asked_items(
     queued: str | None = None,
 ) -> frozenset[int]:
     """``asked_of`` the movie's, season's or (with no season) show's download that last failed
-    or was turned down, when a person asked for it: having another copy fetched is asking. One
-    kept for its video failed too. Empty otherwise, and where another was sent between it and
+    or was turned down, when a person asked for it: having another copy fetched is asking. Empty otherwise, and where another was sent between it and
     *queued*, when a search was: that one follows the other."""
-    # Imported here: the import writes through this module.
-    from mediaman.domain.engine.importing.run import KEPT_SQL
-
     row = conn.execute(
         "SELECT g.id, g.asked OR g.state = 'cancelled' FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ?"
-        f" AND (g.state = 'failed' OR {KEPT_SQL} OR (g.state = 'cancelled' AND g.last_error = ?))"
+        " AND (g.state = 'failed' OR (g.state = 'cancelled' AND g.last_error = ?))"
         " AND (? IS NULL OR e.season_number = ?)"
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
         (kind, title_id, TRIED_ANOTHER, season, season),
@@ -381,9 +375,8 @@ def parts_since(
 ) -> int:
     """How many copies a person asked for in place of the files of *items* (the movie or episodes
     of the title), sent since *since*, were only parts of it, or could not be placed."""
-    # Imported here: these write through this module.
+    # Imported here: it writes through this module.
     from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
-    from mediaman.domain.engine.importing.run import KEPT_SQL
 
     marks = ", ".join("?" * len(items))
     row = conn.execute(
@@ -391,9 +384,9 @@ def parts_since(
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 1"
         " AND julianday(g.created_at) >= julianday(?)"
-        f" AND ({KEPT_SQL} OR {LET_GO_SQL} OR g.state = 'failed' AND g.last_error = ?)"
+        " AND g.state = 'failed' AND g.last_error LIKE ?"
         f" AND COALESCE(i.episode_id, i.movie_id) IN ({marks})",
-        (kind, title_id, since, NOTHING_TO_IMPORT, *items),
+        (kind, title_id, since, f"{NOTHING_TO_IMPORT}%", *items),
     ).fetchone()
     return int(row[0])
 
@@ -541,196 +534,74 @@ def fail_sending_grab(
     return bool(moved)
 
 
-# A person's word that a kept download is the title's no longer holds: they are asked again.
-_UNSAID = "picked = CASE WHEN used THEN 0 ELSE picked END, used = 0"
+class Ran(NamedTuple):
+    """How long a video ran that was refused for that alone."""
+
+    #: The episodes it was taken to hold; empty for a film's.
+    items: tuple[int, ...]
+    seconds: float
+    size: int
 
 
-def use_kept(
-    conn: sqlite3.Connection,
-    grab_id: int,
-    now: str,
-    *,
-    why: str,
-    replace: Collection[int],
-    short: bool = False,
-) -> bool:
-    """A person said that this download kept in doubt is the title's, told that it takes the place of
-    the files *replace*: it waits with *why* to be imported, which *short* says there is no room
-    for yet, and holds again what no other download is for. False when it is no longer kept."""
-    from mediaman.domain.engine.importing.run import KEPT_SQL
-
+def keep_lengths(conn: sqlite3.Connection, grab_id: int, ran: Sequence[Ran]) -> None:
+    """Remember how long the videos of a download ran that were refused for their length alone."""
     with own_transaction(conn):
-        moved = conn.execute(
-            "UPDATE engine_grabs AS g SET last_error = ?, state_since = ?, updated_at = ?,"
-            # Room is made for it as for any a person picked, and a wait it had before is over.
-            " picked = 1, asked = 1, used = 1, unsure = 0, doubted_since = NULL,"
-            " size_bytes = COALESCE(size_bytes, json_extract(kept_file, '$.bytes')),"
-            " kept_file = json_set(COALESCE(kept_file, '{}'),"
-            "  '$.held_as', last_error, '$.replaces', json(?), '$.short', json(?))"
-            f" WHERE g.id = ? AND g.in_doubt = 1 AND {KEPT_SQL}",
-            (why, now, now, json.dumps(sorted(replace)), json.dumps(short), grab_id),
-        ).rowcount
-        if moved:
-            conn.execute(
-                "UPDATE engine_grab_items AS i SET active = 1 WHERE grab_id = ?"
-                " AND NOT EXISTS (SELECT 1 FROM engine_grab_items j WHERE j.active = 1"
-                "  AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id))",
-                (grab_id,),
-            )
-    return bool(moved)
+        conn.execute("UPDATE engine_grabs SET ran = ? WHERE id = ?", (json.dumps(ran), grab_id))
 
 
-def hand_over(
-    conn: sqlite3.Connection,
-    grab_id: int,
-    series_id: int,
-    episode_ids: Collection[int],
-    now: str,
-    *,
-    why: str,
-) -> bool:
-    """Keep a download kept in doubt for these episodes of the show *series_id* instead, as it is
-    of that one; *why* is what is asked of it there until a person says that it is used. For the
-    show it was fetched for it is over as one let go, and still counts as a wrong copy of its
-    season. False when it is no longer kept."""
-    from mediaman.domain.engine.importing.run import KEPT_SQL
-
-    with own_transaction(conn):
-        was = _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
-        moved = conn.execute(
-            "UPDATE engine_grabs AS g SET title_id = ?, last_error = ?, updated_at = ?"
-            f" WHERE g.id = ? AND g.kind = 'tv' AND g.in_doubt = 1 AND {KEPT_SQL}",
-            (series_id, why, now, grab_id),
-        ).rowcount
-        if moved and was is not None:
-            left = {name: was[name] for name in was.keys() if name != "id"} | {  # noqa: SIM118
-                "tracking_id": uuid.uuid4().hex, "client_job_id": None, "kept_file": None,
-                "state": "cancelled", "state_since": now, "updated_at": now, "our_fault": 0,
-                "last_error": "it went to the show it is of",
-            }  # fmt: skip
-            marks = ", ".join("?" for _ in left)
-            stays = conn.execute(
-                f"INSERT INTO engine_grabs ({', '.join(left)}) VALUES ({marks})",  # nosec B608
-                tuple(left.values()),
-            ).lastrowid
-            conn.execute(
-                "UPDATE engine_grab_items SET grab_id = ?, active = 0 WHERE grab_id = ?",
-                (stays, grab_id),
-            )
-            conn.executemany(
-                "INSERT INTO engine_grab_items (grab_id, episode_id, active) VALUES (?, ?, 0)",
-                [(grab_id, episode_id) for episode_id in episode_ids],
-            )
-    return bool(moved)
-
-
-def ask_again(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
-    """Keep again, as it was kept, a download a person said is the title's: what they said it of has
-    changed."""
-    with own_transaction(conn):
-        conn.execute(
-            "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?, our_fault = 1,"
-            f" last_error = json_extract(kept_file, '$.held_as'), {_UNSAID}"
-            " WHERE id = ? AND used AND state = 'importing'",
-            (now, now, grab_id),
-        )
-        conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
-        # A plan not begun names the file there was then: the next yes plans anew.
-        conn.execute(
-            "UPDATE engine_import_steps SET step = ?, updated_at = ?"
-            " WHERE grab_id = ? AND step = 'planned' AND target_path IS NOT NULL",
-            (IMPORT_FAILED, now, grab_id),
-        )
-
-
-#: Set in a held grab's ``kept_file`` once a person has stopped or switched off what it is for.
-ASK_OVER = "$.ask_over"
-
-
-def end_asks(conn: sqlite3.Connection, items_sql: str, params: Iterable[object]) -> None:
-    """A person stopped or switched off the items of ``engine_grab_items`` that *items_sql*
-    picks: what they had asked for of them is over. Lands with the caller's change, so only
-    inside its transaction."""
-    if not conn.in_transaction:
-        raise OpenTransactionError("end the ask inside the transaction of the change that ends it")
-    conn.execute(
-        "UPDATE engine_grabs SET kept_file = json_set(COALESCE(kept_file, '{}'), ?, 1)"  # nosec B608
-        " WHERE state = 'held' AND id IN"
-        f" (SELECT grab_id FROM engine_grab_items WHERE {items_sql})",
-        (ASK_OVER, *params),
-    )
-
-
-def hold_failed_grab(
-    conn: sqlite3.Connection,
-    grab_id: int,
-    now: str,
-    *,
-    error: str,
-    in_doubt: bool = False,
-    kept_file: str | None = None,
-) -> bool:
-    """Hold, as a fault of ours, a grab failed for its release that left a video a person should
-    see. Its episodes or movie stay free for another release, and it keeps no size, as nothing of
-    it is still to arrive: no version of mediaman then makes room for it. *in_doubt* says it is
-    kept as it may be another title's, and *kept_file* what of it a person could use. False when
-    the grab is not a failed release."""
-    with own_transaction(conn):
-        return (
-            conn.execute(
-                "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?,"
-                " last_error = ?, our_fault = 1, size_bytes = NULL, in_doubt = ?,"
-                f" kept_file = COALESCE(?, kept_file), {_UNSAID}"
-                " WHERE id = ? AND state = 'failed' AND our_fault = 0",
-                (now, now, error, int(in_doubt), kept_file, grab_id),
-            ).rowcount
-            > 0
-        )
-
-
-def name_kept_file(conn: sqlite3.Connection, grab_id: int, kept_file: str) -> None:
-    """Note *kept_file* of a download held in doubt since before that was kept."""
-    with own_transaction(conn):
-        conn.execute(
-            "UPDATE engine_grabs SET kept_file = json_patch(COALESCE(kept_file, '{}'), ?)"
-            " WHERE id = ? AND state = 'held' AND in_doubt = 1",
-            (kept_file, grab_id),
-        )
-
-
-#: Of a row of ``engine_grabs``: only the runtime that is listed speaks against what is kept of it.
-BY_LENGTH_SQL = "json_extract(kept_file, '$.by_length') IS NOT NULL"
-
-
-def kept_in_doubt(
-    conn: sqlite3.Connection, kind: str, title_id: int, slots: Collection[int] | None = None
-) -> list[sqlite3.Row]:
-    """The downloads of the title kept as they may be another title's, newest first; with *slots*,
-    those for nothing but these episodes, or this movie."""
+def kept_lengths(
+    conn: sqlite3.Connection, kind: str, title_id: int
+) -> list[tuple[int, str, list[Ran]]]:
+    """What ``keep_lengths`` kept of the title's downloads, by id and release."""
     rows = conn.execute(
-        "SELECT * FROM engine_grabs WHERE kind = ? AND title_id = ? AND state = 'held'"
-        f" AND in_doubt = 1 AND NOT {BY_LENGTH_SQL} ORDER BY id DESC",
-        (kind, title_id),
+        "SELECT id, release_title, ran FROM engine_grabs"
+        " WHERE kind = ? AND title_id = ? AND ran IS NOT NULL",
+        ("movie" if kind == "movie" else "tv", title_id),
     ).fetchall()
-    if slots is None:
-        return rows
-    return [row for row in rows if grab_slots(conn, row["id"]) <= set(slots)]
+    return [
+        (row[0], row[1], [Ran(tuple(items), *rest) for items, *rest in json.loads(row[2])])
+        for row in rows
+    ]
 
 
-def in_doubt_by_slot(conn: sqlite3.Connection, kind: str, title_id: int) -> Counter[int]:
-    """How many downloads of each episode of the title, or of the movie, are kept in doubt, or
-    were until they were removed for being nobody's to look at, since one was last imported."""
-    rows = conn.execute(
-        "SELECT COALESCE(i.episode_id, i.movie_id) FROM engine_grabs g"
-        " JOIN engine_grab_items i ON i.grab_id = g.id"
-        f" WHERE g.kind = ? AND g.title_id = ? AND g.in_doubt = 1 AND NOT {BY_LENGTH_SQL}"
-        " AND (g.state = 'held'"
-        "  OR g.state = 'failed' AND NOT EXISTS (SELECT 1 FROM engine_grab_items j"
-        "   JOIN engine_grabs n ON n.id = j.grab_id WHERE n.id > g.id AND n.state = 'imported'"
-        "   AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id)))",
-        (kind, title_id),
-    )
-    return Counter(slot for (slot,) in rows)
+def free_lengths(conn: sqlite3.Connection, grab_ids: Collection[int]) -> None:
+    """Take the releases of these downloads off the blocklist, where nothing but their lengths spoke
+    against them: each once, so one fetched again and refused again stays blocked."""
+    # Imported here: it writes through this module.
+    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
+
+    marks = ", ".join("?" for _ in grab_ids)
+    with own_transaction(conn):
+        conn.execute(
+            "DELETE FROM engine_blocklist AS b WHERE b.reason LIKE ? AND EXISTS ("
+            "SELECT 1 FROM engine_grabs g WHERE g.kind = b.kind AND g.title_id = b.title_id"
+            f" AND g.release_title = b.release_title AND g.id IN ({marks})"
+            " AND NOT EXISTS (SELECT 1 FROM engine_grabs o WHERE o.id != g.id AND o.kind = g.kind"
+            "  AND o.title_id = g.title_id AND o.release_title = g.release_title"
+            "  AND o.ran IS NOT NULL))",
+            (f"{NOTHING_TO_IMPORT}%", *grab_ids),
+        )
+
+
+def fail_kept(conn: sqlite3.Connection, now: str) -> int:
+    """Fail for good the downloads an earlier version held for a person to say what is in them; how
+    many. Their releases are blocked already, and the watcher removes them as any that failed."""
+    # Imported here: it writes through this module.
+    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
+
+    held = " OR ".join("last_error LIKE ?" for _ in _ONCE_KEPT)
+    with own_transaction(conn):
+        grabs = conn.execute(
+            f"SELECT id FROM engine_grabs WHERE state = 'held' AND ({held})", _ONCE_KEPT
+        ).fetchall()
+        for (grab_id,) in grabs:
+            conn.execute(
+                "UPDATE engine_grabs SET state = 'failed', our_fault = 0, last_error = ?,"
+                " updated_at = ? WHERE id = ?",
+                (NOTHING_TO_IMPORT, now, grab_id),
+            )
+            conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+    return len(grabs)
 
 
 def grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:
@@ -742,32 +613,6 @@ def grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:
             (grab_id,),
         )
     }
-
-
-#: A row of ``engine_grabs`` named g, once kept in doubt and let go: a try that brought nothing.
-LET_GO_SQL = "(g.state = 'cancelled' AND g.in_doubt = 1)"
-
-
-def drop_in_doubt(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
-    """Let go a download kept in doubt that nobody needs any more; the watcher removes its folder."""
-    with contextlib.suppress(ValueError):  # a person let it go meanwhile
-        set_grab_state(conn, grab_id, "cancelled", now, error="no longer needed")
-
-
-def release_kept(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
-    """A grab held for its video, once that is removed: failed for its release again, from when
-    it was held, so that it still counts as a copy that could not be used."""
-    # Imported here: these write through this module.
-    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
-    from mediaman.domain.engine.importing.run import KEPT_SQL
-
-    with own_transaction(conn):
-        conn.execute(
-            "UPDATE engine_grabs AS g SET state = 'failed', our_fault = 0, last_error = ?,"
-            f" updated_at = ? WHERE g.id = ? AND {KEPT_SQL}",
-            (NOTHING_TO_IMPORT, now, grab_id),
-        )
-        _await_its_files(conn, grab_id)
 
 
 def replaced_by(conn: sqlite3.Connection, grab_id: int) -> str | None:
@@ -812,12 +657,10 @@ def fail_release(
     error: str,
     blocklist: Iterable[Mapping[str, Any]] = (),
     ours: bool = False,
-    keep: bool = False,
 ) -> list[int] | None:
     """Fail the grab for its release's fault, blocklist *blocklist* and count one failure for
     each season (-1 for a movie) the grab was for, all in one transaction. With *ours* the
-    fault is ours and no failure is counted. With *keep* the grab is held rather than failed, as
-    ``hold_failed_grab`` leaves one, for the videos in its folder.
+    fault is ours and no failure is counted.
 
     Each entry of *blocklist* holds ``release_title`` and may hold ``guid``, ``indexer_id``,
     ``published_at`` and ``size_bytes``; one whose guid is listed already is skipped. A
@@ -831,12 +674,11 @@ def fail_release(
         if row is None or "failed" not in GRAB_TRANSITIONS[row["state"]]:
             return None
         conn.execute(
-            "UPDATE engine_grabs SET state = ?, state_since = ?, updated_at = ?, last_error = ?,"
-            " our_fault = ?, size_bytes = CASE WHEN ? THEN NULL ELSE size_bytes END WHERE id = ?",
-            ("held" if keep else "failed", now, now, error, int(ours or keep), keep, grab_id),
+            "UPDATE engine_grabs SET state = 'failed', state_since = ?, updated_at = ?,"
+            " last_error = ?, our_fault = ? WHERE id = ?",
+            (now, now, error, int(ours), grab_id),
         )
-        if not keep:
-            _await_its_files(conn, grab_id)
+        _await_its_files(conn, grab_id)
         units = grab_units(conn, grab_id)
         conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
         _grab_event(conn, "failed", grab_id, now)
@@ -930,10 +772,7 @@ def clear_replacements_asked_again(conn: sqlite3.Connection, kind: str, tmdb_id:
 def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
     """The grabs (id, kind, tmdb_id, title) whose replacement of a file a person had another copy
     looked for, at or after *since*: while the movie or an episode it was for still has a file,
-    and no grab of those since got to the client but one that failed, or is kept as only a part."""
-    # Imported here: the import writes through this module.
-    from mediaman.domain.engine.importing.run import KEPT_SQL
-
+    and no grab of those since got to the client but one that failed."""
     return conn.execute(
         "SELECT g.id, g.kind, t.tmdb_id, t.title FROM engine_grabs g JOIN ("
         " SELECT 'movie' AS kind, id, tmdb_id, title FROM engine_movies UNION ALL"
@@ -947,8 +786,7 @@ def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlit
         " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
         " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
         " JOIN engine_grabs n ON n.id = j.grab_id"
-        " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed'"
-        f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL} OR {LET_GO_SQL}))",
+        " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed')",
         (TRIED_ANOTHER, since),
     ).fetchall()
 
@@ -1101,6 +939,30 @@ def add_blocklist(
             ),
         )
     return int(cur.lastrowid or 0)
+
+
+def refuse_file(conn: sqlite3.Connection, kind: str, title_id: int, release: str, now: str) -> None:
+    """A person wants another copy in place of a file of the title that came from *release*, which is
+    never taken for it again."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.decide.rank import name_key
+
+    if name_key(release) not in refused(conn, kind, title_id):
+        add_blocklist(conn, kind, title_id, release, now, reason=REFUSED)
+
+
+def refused(conn: sqlite3.Connection, kind: str, title_id: int) -> frozenset[str]:
+    """The releases of the title that a person asked for another copy in place of, each by its
+    ``name_key``: whoever posts one again."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.decide.rank import name_key
+
+    rows = conn.execute(
+        "SELECT release_title FROM engine_blocklist WHERE kind = ? AND title_id = ?"
+        " AND reason IN (?, ?)",
+        (kind, title_id, REFUSED, TRIED_ANOTHER),
+    ).fetchall()
+    return frozenset(name_key(name) for (name,) in rows)
 
 
 def is_blocklisted(
@@ -1269,47 +1131,6 @@ def titles_chosen_for(conn: sqlite3.Connection) -> list[tuple[str, int]]:
     return [(kind, int(title_id)) for r in rows for _, kind, title_id in [r["key"].split(":")]]
 
 
-def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome: str) -> None:
-    """A person said that what the search *job_id* found at *rank* is its title's: it is in doubt no
-    longer, and the search ended as *outcome*."""
-    with own_transaction(conn):
-        job = _one(conn, "SELECT * FROM engine_search_jobs WHERE id = ?", job_id)
-        copies = _copies(conn, job_id, rank)
-        if job is None or not copies:
-            return
-        posts = [(c["indexer_id"], c["guid"]) for c in copies]
-        kept = [json.loads(c["parsed"] or "{}") for c in copies]
-        episodes, pack = kept[0].get("episode_ids") or [], bool(kept[0].get("season_pack"))
-        ways = [one.get("ways") or [] for one in kept]
-        wish = {
-            "ref": f"wish-{job_id}-{rank}",
-            "name": copies[0]["release_title"],
-            "size": max(c["size_bytes"] or 0 for c in copies),
-            "reason": job["reason"],
-            "requested_by": job["requested_by"],
-            "posts": [{k: c[k] for k in _POST} for c in copies],
-            "tries": 0,
-            "after": "",
-        }
-        # This one is what they want for all it brings: another stands only for what it has beside.
-        others = [
-            one
-            for one in _without(chosen_releases(conn, job["kind"], job["title_id"]), posts)
-            if not set(one["episodes"]) <= set(episodes)
-        ]
-        _set_chosen(
-            conn, job["kind"], job["title_id"],
-            [*others, {"season": job["season_number"], "episodes": episodes, "of": len(episodes),
-                       "pack": pack, "copies": posts, "ways": ways, "wish": wish}],
-        )  # fmt: skip
-        conn.execute(
-            "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.unsure', json('false'))"
-            " WHERE search_job_id = ? AND rank = ?",
-            (job_id, rank),
-        )
-        conn.execute("UPDATE engine_search_jobs SET outcome = ? WHERE id = ?", (outcome, job_id))
-
-
 def add_post(
     conn: sqlite3.Connection, kind: str, title_id: int, ref: str, post: Mapping[str, Any], way: str
 ) -> None:
@@ -1436,26 +1257,6 @@ def put_off_chosen(
         _set_chosen(conn, kind, title_id, chosen)
 
 
-def refuse_release(
-    conn: sqlite3.Connection, job_id: int, rank: int, now: str, *, reason: str
-) -> None:
-    """Blocklist what the search *job_id* found at *rank* for its title, and find it no more."""
-    with own_transaction(conn):
-        conn.execute(
-            "INSERT INTO engine_blocklist (kind, title_id, release_title, guid, indexer_id,"
-            " published_at, size_bytes, reason, created_at)"
-            " SELECT j.kind, j.title_id, c.release_title, c.guid, c.indexer_id, c.published_at,"
-            "  c.size_bytes, ?, ? FROM engine_release_candidates c"
-            " JOIN engine_search_jobs j ON j.id = c.search_job_id"
-            " WHERE c.search_job_id = ? AND c.rank = ?",
-            (reason, now, job_id, rank),
-        )
-        conn.execute(
-            "UPDATE engine_release_candidates SET rank = NULL WHERE search_job_id = ? AND rank = ?",
-            (job_id, rank),
-        )
-
-
 def narrow_chosen(
     conn: sqlite3.Connection,
     kind: str,
@@ -1562,14 +1363,12 @@ def _count_failure(
         " next_search_at = excluded.next_search_at",
         (kind, title_id, season_number, now, next_search_at),
     )
-    if (before is not None and before[0]) or (
-        kind == "tv" and reason.startswith((OTHER_SHOW, MAYBE_OTHER_SHOW))
-    ):
+    if before is not None and before[0]:
         return False
     cur = conn.execute(
         "UPDATE engine_wanted_attempts AS a SET gave_up_at = ?"
         " WHERE a.kind = ? AND a.title_id = ? AND a.season_number = ?"
-        f" AND a.failures - {_ANOTHERS_SQL} >= ?",
+        " AND a.failures >= ?",
         (now, *row, FAILURE_CAP),
     )
     gave_up = cur.rowcount == 1
@@ -1596,7 +1395,7 @@ def wrong_copies(
         " LEFT JOIN engine_meta m"
         " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
         f" WHERE b.kind = 'tv' AND (? IS NULL OR b.title_id = ?) AND {_WRONG_SQL}"
-        f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%'"
+        f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
         # Not one a person said is the show's.
         " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
         " GROUP BY g.title_id, e.season_number",

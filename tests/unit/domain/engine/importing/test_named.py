@@ -8,7 +8,6 @@ import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
-from mediaman.domain.engine.importing.run import Folder, Result, is_not_placed
 from mediaman.domain.engine.importing.select import (
     Elsewhere,
     Reason,
@@ -17,8 +16,6 @@ from mediaman.domain.engine.importing.select import (
     select_files,
 )
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.reasons import plain_reason
-from tests.unit.domain.engine.test_shows_of_one_name import World
 
 NOW = "2026-01-01T12:00:00+00:00"
 
@@ -375,19 +372,6 @@ def test_a_copy_a_person_picked_may_run_long_but_not_be_another_title(conn):
     _show(conn, "Pier.S01E01-GRP", picked=1)
     assert _pick(conn, {"a8f3k2.mkv": (900, 58)}, had=22)[0]
     assert _pick(conn, {"Other.Show.S01E01.mkv": (900, 23)}, had=22)[0] == {}
-
-
-def test_a_person_is_told_what_the_file_that_was_left_says_it_is(conn, monkeypatch, tmp_path):
-    world = World(conn, monkeypatch, tmp_path)
-    old = world.file(world.old, [world.eps[0]], None)
-    name = "Other.Show.S01E01.1080p.WEB-GRP.mkv"
-    done, grab = world.download(
-        "Harbour.Lights.S01E01.1080p.WEB-GRP", name, minutes=60, origin="upgrade"
-    )
-    assert (done.result, done.folder) == (Result.FAILED, Folder.KEPT)
-    assert store.get_episode(conn, world.eps[0])["file_id"] == old and (world.job / name).exists()
-    assert is_not_placed(grab["state"], grab["last_error"])
-    assert plain_reason(grab["last_error"]).endswith("its name says Other Show")
 
 
 # === A name that contradicts, beside a good file ===

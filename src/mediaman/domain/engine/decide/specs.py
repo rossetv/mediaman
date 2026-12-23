@@ -47,7 +47,6 @@ from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
 from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
-from mediaman.domain.engine.state import MOST_IN_DOUBT
 from mediaman.domain.tv.cast.tracks import LANGUAGES
 
 _MB = 1024 * 1024
@@ -505,7 +504,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
                 return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
             continue
         if current.left_alone:
-            text = "whether the file there stays is a person's to say"
+            text = "a person keeps the file there"
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
         stopped = slot in ctx.stopped
@@ -549,7 +548,7 @@ def _is_of_the_file(candidate: Candidate, ctx: TitleContext, slot: int) -> bool:
 
 def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release would take the place of a file though nothing would show it to be this
-    title's, or though that file is a person's to judge."""
+    title's, or though a person keeps that file."""
     there = [s for slot in _slots(candidate, ctx) if (s := ctx.standings.get(slot))]
     good = bool(there) or not ctx.dubbed.isdisjoint(candidate.episode_ids)
     return any(s.left_alone for s in there) or (good and _cannot_tell(candidate, ctx))
@@ -558,14 +557,12 @@ def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
 def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release may be a namesake's as well as this title's, and the length of the video
     would not show it to be the namesake's, or is this title's by the indexer's id alone: no file
-    is given up for one. While enough wait for a person already, a length is not waited for."""
+    is given up for one."""
     if by_id_alone(candidate, ctx):
         return True
     if ctx.show is None or not candidate.whose.among:
         return False
     if candidate.whose.torn:
-        return True
-    if all(ctx.in_doubt.get(s, 0) >= MOST_IN_DOUBT for s in _slots(candidate, ctx)):
         return True
     places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
     # Whatever the guide says, a file there that runs as the namesake's does shows that none tells.
