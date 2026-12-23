@@ -349,25 +349,38 @@ def _limited_home(home, limit):
     return home.indexer(post(E1), daily_query_limit=limit)
 
 
+def _reads(indexer):
+    """The reads of *indexer*'s feed, as they are made."""
+    read = []
+    indexer.rss = lambda *_args, **_kwargs: read.append(1) or []
+    return read
+
+
 @pytest.mark.parametrize("limit", [2, 5, 25])
 def test_half_of_an_indexers_daily_limit_is_kept_for_presses(home, limit):
     limited = _limited_home(home, limit)
+    read = _reads(limited)
     home.search_due()
-    automatic = limited.searched
+    home.poll()
+    unasked = limited.searched + len(read)
     home.press(_show()(home))
 
-    assert 0 < automatic <= limit // 2
+    assert 0 < unasked <= limit // 2
     assert home.client.sent == [E1]
 
 
-def test_presses_past_their_half_leave_the_automatic_searches_their_own(home):
-    limited = _limited_home(home, 100)
-    for _ in range(60):
-        home.status.begin_query(limited.id, query_limit=100, grab_limit=None)
+@pytest.mark.parametrize("limit", [2, 5, 10, 100])
+def test_the_searches_of_what_is_missing_never_leave_the_feed_unread(home, limit):
+    limited = _limited_home(home, limit)
+    read = _reads(limited)
 
     home.search_due()
+    home.poll()
 
-    assert limited.searched > 0
+    assert read
+    assert limited.searched + len(read) <= limit // 2
+    # From eight a day there is some for both.
+    assert bool(limited.searched) == (limit >= 8)
 
 
 @pytest.mark.parametrize("limit", [2, 3, 5, 100])

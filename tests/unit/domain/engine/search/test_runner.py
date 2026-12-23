@@ -742,8 +742,11 @@ def test_every_release_seen_is_kept_for_six_hours_with_its_rejections_and_withou
 
 def _spend_automatic(world, slots, count):
     """*count* queries of the day that nobody pressed for."""
-    for _ in range(count):
-        assert runner_module.take_query(world.conn, world.status, slots[0], pressed=False)
+    fed = runner_module.feed_part(slots[0].daily_query_limit)
+    for n in range(count):
+        assert runner_module.take_query(
+            world.conn, world.status, slots[0], pressed=False, feed=n < fed
+        )
 
 
 def test_a_search_nobody_pressed_for_leaves_half_of_the_daily_queries_for_presses(world):

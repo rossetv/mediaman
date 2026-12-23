@@ -17,10 +17,10 @@ An indexer's health is settled once per search from all its answers, so one slow
 counted as failing once, not once per query. All that nobody pressed for, the feed and a copy
 check among it (unless a download a person asked for is under way), shares ``AUTOMATIC_SHARE`` of
 each indexer's daily queries and downloads, counted apart from what a person presses for, so the
-rest is kept for them. A press may take more where it is free, but never what the feed has yet to
-use of its ``RSS_SHARE``. The backlog and the sweep ask an indexer only while those queries are
-behind an even spread over the day of ``BACKLOG_PACE`` of that share, so the feed and the new
-episodes find some at any hour. A search
+rest is kept for them. The feed goes first: what it has yet to read with of its part (``RSS_SHARE``, or
+under ``SMALL_LIMIT`` the whole share) is kept from presses and every other search. The backlog
+and the sweep ask an indexer only while their queries are behind an even spread over the day of
+``BACKLOG_PACE`` of what the feed leaves, so the new episodes find some at any hour. A search
 of the backlog made without an indexer that had none left is owed to it, and is brought forward
 once it has. A search a person asked for that the daily limits stopped says so; one nobody waits
 for keeps its place until an indexer may be asked. A search that finds nothing is no failure.
@@ -164,6 +164,7 @@ CANDIDATES_KEPT = timedelta(hours=6)
 AUTOMATIC_SHARE = 0.5
 #: The feed's part of the daily queries, out of that share: the other searches have as much.
 RSS_SHARE = 0.25
+SMALL_LIMIT = 8
 _COUNTING = threading.Lock()
 #: The part of that share the backlog and the sweep are spread over the day. The rest is there
 #: for an evening's new episodes, which would else wait for the next day.
@@ -1849,14 +1850,20 @@ class SearchRunner:
     def _share_gone(self, slot: IndexerSlot, *, paced: bool) -> bool:
         """Whether what nobody pressed for has had its queries of the day, or with *paced* those
         an even spread of the backlog's part has come to by this time of the (UTC) day."""
-        if slot.daily_query_limit is None:
+        limit = slot.daily_query_limit
+        if limit is None:
             return False
-        most: float = _automatic_part(slot.daily_query_limit)
-        if paced:
-            now = self._clock().astimezone(UTC)
-            day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            most = math.ceil(most * BACKLOG_PACE * ((now - day) / timedelta(days=1)))
-        return _unasked_today(self._connect(), slot.id, self._status.today())[0] >= most
+        conn = self._connect()
+        spent = _day_allows(conn, self._status, slot, pressed=False)[1]
+        if spent or not paced:
+            return spent
+        # The feed's part is apart: the spread is of what it leaves.
+        held = feed_part(limit) if slot.rss_enabled else 0
+        now = self._clock().astimezone(UTC)
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        most = (_automatic_part(limit) - held) * BACKLOG_PACE * ((now - day) / timedelta(days=1))
+        unasked, fed = _unasked_today(conn, slot.id, self._status.today())
+        return unasked - fed >= math.ceil(most)
 
     def _out_of_turn(self) -> frozenset[int]:
         """The indexers a search of the backlog leaves be now, as they are ahead of the day's
@@ -2057,9 +2064,9 @@ def _automatic_part(limit: int) -> int:
 
 
 def feed_part(limit: int) -> int:
-    """The queries of a daily *limit* the feed may read with: one at least, where the automatic
-    share holds any."""
-    return max(1, int(limit * RSS_SHARE)) if _automatic_part(limit) else 0
+    """The queries of a daily *limit* the feed may read with: under ``SMALL_LIMIT`` all of the
+    automatic share, as new releases come by it."""
+    return _automatic_part(limit) if limit < SMALL_LIMIT else int(limit * RSS_SHARE)
 
 
 def _unasked_key(indexer_id: int) -> str:
@@ -2084,7 +2091,12 @@ def fed_today(conn: sqlite3.Connection, slot: IndexerSlot, status: IndexerStatus
 
 
 def _day_allows(
-    conn: sqlite3.Connection, status: IndexerStatusService, slot: IndexerSlot, *, pressed: bool
+    conn: sqlite3.Connection,
+    status: IndexerStatusService,
+    slot: IndexerSlot,
+    *,
+    pressed: bool,
+    feed: bool = False,
 ) -> tuple[int | None, bool]:
     """What the day's whole count of queries may come to with one more, and whether the share of
     what nobody pressed for is gone."""
@@ -2092,13 +2104,13 @@ def _day_allows(
     if limit is None:
         return None, False
     unasked, fed = _unasked_today(conn, slot.id, status.today())
-    if not pressed:
-        return limit, unasked >= _automatic_part(limit)
-    kept = 0
-    if slot.rss_enabled:
-        # No more than the share still holds, so a press always has its half.
-        kept = min(feed_part(limit) - fed, _automatic_part(limit) - unasked)
-    return limit - max(kept, 0), False
+    automatic = _automatic_part(limit)
+    if feed:
+        return limit, unasked >= automatic or fed >= feed_part(limit)
+    # What the feed has yet to read with is nobody else's; never more than the share still
+    # holds, so a press always has its half.
+    kept = max(0, min(feed_part(limit) - fed, automatic - unasked)) if slot.rss_enabled else 0
+    return limit - kept, not pressed and unasked + kept >= automatic
 
 
 def take_query(
@@ -2110,18 +2122,15 @@ def take_query(
     feed: bool = False,
 ) -> bool:
     """Count one more query against the indexer's day, unless it may not be asked."""
-    limit = slot.daily_query_limit
     with _COUNTING:
-        most, spent = _day_allows(conn, status, slot, pressed=pressed)
-        if spent:
+        most, spent = _day_allows(conn, status, slot, pressed=pressed, feed=feed)
+        if spent or not status.begin_query(
+            slot.id, query_limit=most, grab_limit=slot.daily_grab_limit
+        ):
             return False
-        day = status.today()
-        unasked, fed = _unasked_today(conn, slot.id, day)
-        if feed and limit is not None and fed >= feed_part(limit):
-            return False
-        if not status.begin_query(slot.id, query_limit=most, grab_limit=slot.daily_grab_limit):
-            return False
-        if limit is not None and not pressed:
+        if slot.daily_query_limit is not None and not pressed:
+            day = status.today()
+            unasked, fed = _unasked_today(conn, slot.id, day)
             value = json.dumps([day.isoformat(), unasked + 1, fed + feed])
             with state.own_transaction(conn):
                 conn.execute(

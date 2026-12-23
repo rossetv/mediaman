@@ -406,16 +406,16 @@ def test_a_feed_that_fails_is_counted_against_it_and_the_others_are_still_read(w
     assert world.status.get(good.id).failure_count == 0
 
 
-def _spend(world, slot, count, *, feed=False):
-    """*count* queries of the day that nobody pressed for."""
-    for _ in range(count):
-        assert take_query(world.conn, world.status, slot, pressed=False, feed=feed)
+def _spend(world, slot, count, *, fed=0):
+    """*count* queries of the day that nobody pressed for, the first *fed* of them feed reads."""
+    for n in range(count):
+        assert take_query(world.conn, world.status, slot, pressed=False, feed=n < fed)
 
 
 def test_an_indexer_is_not_read_past_half_of_its_daily_queries(world):
     feed = _Indexer(_item(E01, 0))
     slots = world.indexers(feed, daily_query_limit=10)
-    _spend(world, slots[feed.id], 5)
+    _spend(world, slots[feed.id], 5, fed=2)
     assert world.loop(slots).poll() == 0
     assert feed.asked == []
 
@@ -423,7 +423,7 @@ def test_an_indexer_is_not_read_past_half_of_its_daily_queries(world):
 def test_an_indexer_just_under_half_is_read_once_more(world):
     feed = _Indexer(_item(E01, 0))
     slots = world.indexers(feed, daily_query_limit=10)
-    _spend(world, slots[feed.id], 4)
+    _spend(world, slots[feed.id], 4, fed=1)
     assert world.loop(slots).poll() == 1
 
 
@@ -540,7 +540,7 @@ def test_each_page_counts_against_the_daily_share_and_stopping_short_is_a_gap(wo
     loop.poll()
     clock[0] = NOW + timedelta(hours=5)
     # All but one of the feed's quarter.
-    _spend(world, slots[feed.id], 23, feed=True)
+    _spend(world, slots[feed.id], 23, fed=23)
     feed.items = _filler(feed.id, rss.PAGE_SIZE * 2)
 
     loop.poll()
@@ -965,25 +965,19 @@ def test_a_limited_feed_reads_no_longer_at_a_time_than_lets_it_keep_up(world, mo
     assert len(feed.asked) - before <= 50 * 30 / 24 + 2
 
 
-def test_a_feed_with_a_daily_limit_rests_twice_as_long_while_a_backlog_waits_for_its_queries(world):
+def test_a_backlog_that_waits_does_not_slow_the_feed(world):
     clock = [NOW]
     world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
     feed = _Indexer(_old_post())
     # A quarter of the limit is a read every half hour.
     loop = world.loop(world.indexers(feed, daily_query_limit=192), clock=lambda: clock[0])
-    unit = Unit("movie", world.movie)
+    search_state.enqueue(world.conn, Unit("movie", world.movie), "backlog", ISO)
 
-    read_at = []
-    for quarter in range(20):
+    for quarter in range(8):
         clock[0] = NOW + quarter * timedelta(minutes=15)
-        if quarter == 5:
-            search_state.enqueue(world.conn, unit, "backlog", ISO)
-        before = len(feed.asked)
         loop.poll()
-        if len(feed.asked) > before:
-            read_at.append(quarter / 4)
 
-    assert read_at == [0, 0.5, 1, 2, 3, 4]
+    assert len(feed.asked) == 4
 
 
 def test_a_film_posted_under_another_year_it_was_released_in_is_grabbed(world):

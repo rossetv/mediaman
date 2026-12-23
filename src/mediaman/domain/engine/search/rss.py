@@ -25,9 +25,7 @@ hour's part covers, so the rest is never over an hour (longer only where that pa
 query an hour) and a long one cannot bring a backlog that keeps it long. A read takes as many
 pages as the hour's part covers, or what the time since the last one has saved up, as far as the
 day's even spread has room.
-While searches of the backlog wait for the indexer's queries, its feed rests twice as long after
-a read of one page; a busier one needs its share to keep up. The thread is built with the loop and
-started only by ``start``.
+The thread is built with the loop and started only by ``start``.
 """
 
 from __future__ import annotations
@@ -459,8 +457,7 @@ class RssLoop:
 
     def _rested(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> bool:
         """Whether the feed was last read long enough ago for its daily query limit: over
-        time the polls take no more than the feed's part of it, and leave more of it while a
-        backlog waits."""
+        time the polls take no more than the feed's part of it."""
         if not slot.daily_query_limit:
             return True
         part = feed_part(slot.daily_query_limit)
@@ -472,8 +469,6 @@ class RssLoop:
         cursor = _load_cursor(conn, slot.id)
         pages = 1 if cursor is None else min(cursor.pages, self._most_pages(slot))
         rest = timedelta(days=1) * pages / part
-        if pages == 1 and search_state.backlog_waits(conn, slot.id):
-            rest *= 2
         return now - last >= rest
 
     def _fetch(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> _Fetched | None:

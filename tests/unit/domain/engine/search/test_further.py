@@ -146,7 +146,12 @@ class _World:
                 (f"indexer-{n}", f"https://indexer-{n}.example.invalid", START.isoformat()),
             ).lastrowid
             limit = limits[n] if limits else None
-            slots.append(IndexerSlot(indexer.id, f"Indexer {n}", indexer, daily_query_limit=limit))
+            # No feed is read here, so none of a limit is held for one.
+            slots.append(
+                IndexerSlot(
+                    indexer.id, f"Indexer {n}", indexer, daily_query_limit=limit, rss_enabled=False
+                )
+            )
         self.conn.commit()
         self._slots = slots
         self.restart()
