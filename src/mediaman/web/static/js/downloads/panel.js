@@ -1,6 +1,7 @@
 /* The Downloads panel: one list that grows out of the header's chip, a sheet on a phone. It asks
  * GET /api/downloads only while it is open (and once as the pointer or the keyboard comes to the
- * chip), more often while something moves. On MM.downloads.panel:
+ * chip), more often while something moves. Open, it stands on a history entry of its own at the
+ * page's address, so that the browser's Back shuts it and stays on the page. On MM.downloads.panel:
  *
  *   open(chip, admin, from)
  *                        it grows out of *chip*, which gets aria-expanded; *admin* titles it before
@@ -214,9 +215,9 @@
   /* Watch has its search on the page; elsewhere Watch is where it is. */
   function search() {
     var input = document.querySelector('.watch-search__input');
-    close(false);
+    close(false, !input);
     if (input) input.focus();
-    else window.location.assign('/');
+    else window.location[onEntry() ? 'replace' : 'assign']('/');
   }
 
   function calm() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
@@ -252,7 +253,15 @@
     var link = target.closest('a');
     if (link) {
       // Followed, the page goes on without the panel; in another tab it stays.
-      if (!e.button && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) close(false);
+      if (!e.button && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+        // The panel's history entry is left before the link is followed: under the page it leads
+        // to, it would stand in the way of Forward. To where the page already is, nothing follows.
+        var here = link.href === window.location.href;
+        var entered = onEntry();
+        if (here || entered) e.preventDefault();
+        close(false);
+        if (entered && !here) waiting = link;
+      }
       return;
     }
     var button = target.closest('[data-act]');
@@ -304,6 +313,66 @@
 
   var held = false;
 
+  /* ── Back ── */
+
+  var stoodAt = ''; // the address under the panel's history entry, until that entry has been left
+  var going = false; // on the way back off it
+  var late = null;
+  var waiting = null; // what was pressed meanwhile
+  var parsed = document.readyState === 'complete';
+  document.addEventListener('DOMContentLoaded', function () { parsed = true; });
+
+  function onEntry() { var s = window.history.state; return !!(s && s.mmDl); }
+
+  function enter() {
+    if (onEntry()) return;
+    window.history.pushState(Object.assign({}, window.history.state, { mmDl: true }), '');
+    stoodAt = window.location.href;
+  }
+
+  function leave() {
+    if (going) return;
+    going = true;
+    stoodAt = window.location.href;
+    late = window.setTimeout(gone, 1000); // a browser that never answers must not keep the presses
+    window.history.back();
+  }
+
+  function gone() {
+    going = false;
+    window.clearTimeout(late);
+    var press = waiting;
+    waiting = null;
+    if (press) press.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  }
+
+  // Ahead of the page's own listeners: under the panel nothing changed, and they hear nothing.
+  window.addEventListener('popstate', function (e) {
+    // An entry of the panel's with the panel shut, as after Forward: it is passed over.
+    if (onEntry()) {
+      gone();
+      if (!isOpen()) leave();
+      return;
+    }
+    if (window.location.href === stoodAt) e.stopImmediatePropagation();
+    stoodAt = '';
+    if (!going) close(false);
+    else if (isOpen()) enter(); // opened again before the browser had gone back
+    gone();
+  }, true);
+
+  // A press that comes before the browser has gone back waits for it: the page it opened would
+  // be the one gone back from.
+  window.addEventListener('click', function (e) {
+    if (!going) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    waiting = e.target.closest('a, button, input, label, summary') || e.target;
+  }, true);
+
+  // Loaded again on the panel's entry, which the panel is no longer on.
+  window.addEventListener('pageshow', function () { if (!isOpen() && onEntry()) leave(); });
+
   function open(fromChip, asAdmin, from) {
     if (!root) build();
     if (isOpen()) return;
@@ -350,6 +419,9 @@
       });
     }
     parts.title.focus({ preventScroll: true });
+    // Shown with the page, its own address is not yet settled.
+    if (parsed) enter();
+    else document.addEventListener('DOMContentLoaded', function () { if (isOpen()) enter(); });
     ask();
   }
 
@@ -371,6 +443,7 @@
     if (chip) chip.setAttribute('aria-expanded', 'false');
     var back = returnFocus && [opener, chip, before].filter(reachable)[0];
     if (back) back.focus({ preventScroll: true });
+    if (onEntry()) leave();
   }
 
   function prefetch() {
@@ -413,7 +486,6 @@
     if (document.hidden) schedule();
     else ask();
   });
-  window.addEventListener('popstate', function () { close(false); });
   // Turned, the sheet becomes a menu.
   phone.addEventListener('change', function () { if (isOpen()) close(root.contains(document.activeElement)); });
 

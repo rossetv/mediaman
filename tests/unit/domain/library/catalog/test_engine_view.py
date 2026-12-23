@@ -9,7 +9,9 @@ import pytest
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library import store
 from mediaman.domain.library import catalog
+from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import PersonMarks
 from mediaman.web.routes.watch import all_titles, explore_api, next_api
@@ -313,3 +315,45 @@ def test_a_title_held_for_room_reads_as_coming_in_only_where_room_is_on_its_way(
         )
     conn.commit()
     assert said() == (("waiting_for_space", None), "waiting_for_space")
+
+
+def test_a_card_of_a_file_plex_has_yet_to_list_is_not_left_to_read_ready(fake, conn):
+    fake.advance(timedelta(days=-9000))
+    fake.add_title(FILM)
+    fake.finish(_grab(fake, _film()))
+
+    said = catalog.download_view().says("movie", FILM.tmdb_id)
+
+    assert said == {
+        "text": "Can’t play yet",
+        "icon": "i-circle-exclamation",
+        "stuck": False,
+        "arriving": True,
+    }
+
+
+def test_a_card_of_a_film_plex_takes_for_another_wants_an_admin(fake, conn):
+    stamp = NOW.isoformat()
+    root = store.add_root_folder(conn, "movie", "/films", stamp)
+    film = store.add_movie(
+        conn, tmdb_id=FILM.tmdb_id, title="Paper Lanterns", now=stamp, year=2024,
+        root_folder_id=root, path="Paper Lanterns",
+    )  # fmt: skip
+    store.add_movie_file(conn, film, "one.mkv", stamp)
+    path = "/films/Paper Lanterns/one.mkv"
+    upsert_media_item(
+        conn,
+        item={
+            "plex_rating_key": "300", "title": "Paper Lanterns", "year": 2024, "tmdb_id": 999,
+            "file_path": path, "tracked_files": [{"path": path, "size": 1}],
+        },
+        library_id="1", media_type="movie", import_date=stamp,
+    )  # fmt: skip
+    conn.commit()
+    fake.add_title(FILM)
+    fake.finish(_grab(fake, _film()))
+
+    said = catalog.download_view().says("movie", FILM.tmdb_id)
+
+    assert said is not None and said["stuck"]
+    assert said["text"] == "Can’t play yet"

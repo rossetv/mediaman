@@ -1379,6 +1379,28 @@ def test_storage_a_list_at_its_end_stays_whole_above_the_toast_of_a_delete(
         capture.close(page)
 
 
+def test_storage_a_list_at_its_end_does_not_jump_for_a_long_error(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        _movies(page)
+        pane = "document.querySelector('.space-pane.is-on')"
+        page.evaluate(f"() => {{ const p = {pane}; p.scrollTop = p.scrollHeight; }}")
+        stood = page.evaluate(f"() => {pane}.scrollTop")
+        page.evaluate("() => UIFeedback.error('2 files are still on disk. '.repeat(12))")
+        page.wait_for_selector(".ui-toast.is-visible")
+        capture.settle(page)
+        # The pane ends above the message, and what was on show has not moved.
+        assert page.evaluate(
+            f"() => {pane}.getBoundingClientRect().bottom"
+            " <= document.querySelector('.ui-toast').getBoundingClientRect().top"
+        )
+        assert page.evaluate(f"() => {pane}.scrollTop") == stood
+    finally:
+        capture.close(page)
+
+
 def test_storage_a_delete_the_server_refuses_leaves_the_title_where_it_was(
     browser: Any, watch_state: WatchApp
 ) -> None:

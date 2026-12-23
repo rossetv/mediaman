@@ -140,17 +140,19 @@ def _engine_work(conn: sqlite3.Connection, work: dict[str, object]) -> None:
     work["care"] = care
 
 
-def _work(conn: sqlite3.Connection) -> dict[str, object]:
-    """What mediaman itself is busy with, from the engine and its own tables."""
+def _work(conn: sqlite3.Connection, *, engine: bool = True) -> dict[str, object]:
+    """What mediaman itself is busy with, from the engine and its own tables; without *engine*
+    it is not read, as that can ask NZBGet, and the care lines are None."""
     work: dict[str, object] = {
         "searching": {},
         "searching_titles": [],
         "scanning": False,
         "ai": None,
-        "care": [],
+        "care": None,
     }
     try:
-        _engine_work(conn, work)
+        if engine:
+            _engine_work(conn, work)
         work["scanning"] = is_scan_running(conn)
         row = conn.execute(
             "SELECT status, started_at FROM user_ai_runs ORDER BY id DESC LIMIT 1"
@@ -167,10 +169,14 @@ def _work(conn: sqlite3.Connection) -> dict[str, object]:
 
 
 def live_payload(
-    conn: sqlite3.Connection, reading: Reading, live: list[dict[str, object]]
+    conn: sqlite3.Connection,
+    reading: Reading,
+    live: list[dict[str, object]],
+    *,
+    engine: bool = True,
 ) -> dict[str, object]:
     """Everything the Activity tab shows now: the newest point, the last minute, the
-    downloads, who is watching and what mediaman is doing."""
+    downloads, who is watching and what mediaman is doing (``_work``)."""
     nzb = reading.nzb
     downloads = None
     if nzb is not None:
@@ -225,7 +231,7 @@ def live_payload(
             }
             for title in reading.own
         ],
-        "work": _work(conn),
+        "work": _work(conn, engine=engine),
     }
 
 

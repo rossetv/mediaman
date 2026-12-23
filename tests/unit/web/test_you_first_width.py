@@ -36,7 +36,7 @@ def _pane_classes(client: TestClient, path: str) -> set[str]:
     assert page.status_code == 200, path
     found = re.search(r'<div class="([^"]*)" id="you"', page.text)
     assert found, path
-    return set(found[1].split())
+    return set(found[1].split()) - {"is-open", "is-loading"}
 
 
 @pytest.mark.parametrize(
@@ -72,3 +72,35 @@ def test_a_viewer_left_on_watch_at_a_settings_address_gets_no_wide_pane(app, vie
     assert _pane_classes(client, "/?you=settings") == {"you"}
     assert _pane_classes(client, "/history") == {"you", "is-wide"}
     assert _pane_classes(client, "/profile/taste") == {"you"}
+
+
+def _shell(client: TestClient, path: str) -> tuple[set[str], str]:
+    page = client.get(path, headers={"sec-fetch-mode": "navigate"})
+    assert page.status_code == 200, path
+    found = re.search(r'<div class="([^"]*)" id="you"([^>]*)>', page.text)
+    assert found, path
+    return set(found[1].split()), found[2]
+
+
+@pytest.mark.parametrize(
+    ("path", "group"),
+    [
+        ("/settings/overview", "settings"),
+        ("/?you=settings/downloading", "settings"),
+        ("/history", "history"),
+        ("/account", "profile"),
+        # Nothing to draw before the scripts: Watch itself, and the check-in over it.
+        ("/", None),
+        ("/?you=profile/taste", None),
+    ],
+)
+def test_at_a_pane_s_address_its_frame_is_drawn_before_any_script_runs(
+    app, authed_client, conn, path, group
+):
+    classes, rest = _shell(authed_client(app, conn), path)
+    if group is None:
+        assert " hidden" in rest and "is-open" not in classes
+        return
+    assert " hidden" not in rest
+    assert {"is-open", "is-loading"} <= classes
+    assert f'data-wait="{group}"' in rest

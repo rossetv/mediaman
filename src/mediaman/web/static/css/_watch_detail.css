@@ -8,16 +8,22 @@ html.has-ttl { overflow: hidden; }
 html.has-ttl .watch-keep-menu { z-index: var(--z-modal); }
 html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* An error can be tall and stay long: over a title it stands at the top, under the close button,
-   so it never lies over Keep or Delete further down. The other messages stay at the foot, where
-   an Undo may be about to be pressed. The player, the remote and the language sheet keep their
-   own places for it. */
-html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) body .ui-toast-host:has(.ui-toast--error) {
+   so it never lies over Keep or Delete further down, with the title's sheet open too, or it would
+   leap there as the sheet shuts. The other messages stay at the foot, where an Undo may be about
+   to be pressed. The player and the remote keep their own places for it. */
+html.has-ttl:not(.has-player, .has-tv-rem) body .ui-toast-host:has(.ui-toast--error) {
   --toast-top: calc(env(safe-area-inset-top, 0px) + 104px);
   top: var(--toast-top);
   max-height: calc(100dvh - var(--toast-top) - 12px); /* to the foot it has on a phone */
 }
-html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) .ui-toast--error { order: -1; }
-html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) .ui-toast--error:not(:has(~ .ui-toast--error)) { margin-bottom: auto; }
+html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error { order: -1; }
+/* The last that stays holds the room under the errors: one on its way out stands apart already. */
+html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :has(~ .ui-toast--error:not(.is-leaving))) { margin-bottom: auto; }
+/* A phone's sheet rises from the foot, and all its messages go to the top together (_ui_feedback.css). */
+@media (max-width: 699.98px) {
+  html.has-ttl.has-lang-sheet:not(.has-player, .has-tv-rem) body .ui-toast-host:has(.ui-toast--error) { top: auto; max-height: calc(100dvh - var(--nav-h) - 24px); }
+  html.has-ttl.has-lang-sheet:not(.has-player, .has-tv-rem) .ui-toast--error { order: 0; margin-bottom: 0; }
+}
 
 .ttl {
   --ttl-bar: 56px;  /* holds Close, over a trailer on a phone */

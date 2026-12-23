@@ -89,6 +89,22 @@ def test_the_first_problem_leads_the_card_and_every_other_one_is_a_line(seen) ->
     assert several["rows"][1].startswith("Example Indexer isn’t answering")
 
 
+def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen) -> None:
+    got = seen["knownFirst"]
+    assert got["title"] == "Checking…"
+    assert got["groups"] == ["Found on", "Downloaded by", "Filed into"]
+    indexer, client, library = got["rows"]
+    assert "Example Indexer" in indexer and "Working" not in client
+    assert "Checking" in client and "/media/films" in library
+    # the buttons to come are in their places, and take no press yet
+    assert "Asking NZBGet." in got["card"]
+    assert got["held"] == [["Try a real download", "true"], ["Check now", "true"]]
+    # what is known to stand in the way is told, and a client switched off is not asked
+    assert got["off"]["title"] != "Checking…" and "Asking" not in got["off"]["card"]
+    # no mark of the way is ticked before anything has answered
+    assert got["marks"] == [True, True, True]
+
+
 def test_what_passes_by_itself_leaves_the_card_ready_with_its_line(seen) -> None:
     waiting = seen["verdicts"]["waiting"]
     assert waiting["title"] == "Ready to download"
@@ -97,6 +113,14 @@ def test_what_passes_by_itself_leaves_the_card_ready_with_its_line(seen) -> None
 
 def test_a_last_real_download_that_failed_is_said(seen) -> None:
     assert "18 December, didn’t work" in seen["verdicts"]["failedRun"]["card"]
+
+
+def test_a_download_that_went_through_is_said_with_its_day_and_nothing_left_to_prove(seen) -> None:
+    for name, day in (("proven", "3 December"), ("provenSince", "20 December")):
+        card = seen["verdicts"][name]["card"]
+        assert f"went through on {day}" in card
+        assert "proves the whole way" not in card and "didn’t work" not in card
+        assert "btn--secondary" in dict(seen["verdicts"][name]["buttons"])["Try a real download"]
 
 
 def test_a_warning_leaves_the_real_download_and_the_check_at_hand(seen) -> None:
