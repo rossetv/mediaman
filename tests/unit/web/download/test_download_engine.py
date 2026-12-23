@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,7 +20,9 @@ from mediaman.web.routes.download import status as status_routes
 from mediaman.web.routes.download.confirm import router as confirm_router
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
+from tests.helpers.factories import insert_settings
 from tests.unit.web.download.test_status_api import _authed_client
+from tests.unit.web.test_download_token_page import _app_with_real_templates
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 PAST = NOW.date() - timedelta(days=30)
@@ -264,6 +267,62 @@ def test_the_page_says_a_finished_film_is_in_the_library_only_once_the_library_h
     app = app_factory(confirm_router, conn=conn, state_extras={"templates": templates_stub})
     item = TestClient(app).get(f"/download/{_token(secret_key)}").json()["item"]
     assert item["download_state"] == state
+
+
+def _held_film_not_listed(fake, monkeypatch, tmp_path) -> None:
+    """The engine holds the film's file and the library does not list it."""
+    monkeypatch.setattr(confirm, "library_title", lambda *a: None)
+    monkeypatch.setattr(status_routes, "library_title", lambda *a: None)
+    fake._roots["movie"] = str(tmp_path / "films")
+    fake.add_title(FILM)
+    fake.offer(_film())
+    fake.finish(fake.grab(_film()))
+
+
+def test_the_page_of_a_held_film_that_cannot_play_says_why_and_offers_no_get(
+    app_factory, conn, secret_key, fake, monkeypatch, tmp_path
+):
+    _held_film_not_listed(fake, monkeypatch, tmp_path)
+    app = _app_with_real_templates(app_factory, conn)
+
+    page = TestClient(app).get(f"/download/{_token(secret_key)}").text
+
+    assert '<span class="share-pill__in">Plex isn’t set up</span>' in page
+    assert "It’s here, but Plex isn’t set up yet" in page
+    assert "data-dl" not in page
+    assert "On its way" not in page
+
+
+def test_get_pressed_for_a_held_film_that_cannot_play_says_why(
+    app_factory, conn, secret_key, fake, monkeypatch, tmp_path
+):
+    _held_film_not_listed(fake, monkeypatch, tmp_path)
+
+    resp = _post(app_factory, conn, _token(secret_key))
+
+    assert resp.status_code == 409
+    assert "Plex isn’t set up" in resp.json()["unplayable"]["note"]
+
+
+@pytest.mark.parametrize(
+    ("there", "badge"),
+    [(False, "File can’t be found"), (True, None)],
+    ids=["file gone", "file there"],
+)
+def test_the_poll_says_a_held_film_cannot_play_only_where_that_is_so(
+    db_path, secret_key, fake, monkeypatch, tmp_path, there, badge
+):
+    client = _authed_client(db_path, secret_key)
+    insert_settings(get_db(), plex_url="http://plex.example:32400", plex_token="token")
+    _held_film_not_listed(fake, monkeypatch, tmp_path)
+    if there:
+        for file in fake.files_of(FILM):
+            Path(file.path).parent.mkdir(parents=True)
+            Path(file.path).write_bytes(b"film")
+
+    data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
+
+    assert (data["state"], data.get("unplayable", {}).get("badge")) == ("almost_ready", badge)
 
 
 # --- the status poll ------------------------------------------------------------------------
