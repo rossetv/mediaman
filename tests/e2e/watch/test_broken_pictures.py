@@ -12,8 +12,18 @@ from playwright.sync_api import expect
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
 from tests.e2e.watch.test_answer_page import _QUESTION, answer, stub
+from tests.e2e.watch.test_title_deep_link import FILM
 
 pytestmark = pytest.mark.e2e
+
+_MENU = """() => {
+  const wrap = document.body.appendChild(document.createElement('div'));
+  wrap.id = 'menu';
+  wrap.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647';
+  MM.tracks.create({ wraps: [wrap] }).set({ key: '1', title: 'Copper Lane', art: '/api/poster/1',
+    audio_tracks: [{ id: '1', language: 'en' }], subtitle_tracks: [] });
+}"""
+
 
 def _page(browser: Any, app: WatchApp, who: str, viewport: str) -> Any:
     context = capture.new_context(
@@ -79,5 +89,49 @@ def test_a_check_in_poster_that_does_not_load_says_its_title(
         expect(large.locator(".ck-pp__name")).to_be_visible()
         assert large.locator(".ck-pp__name").inner_text() == large.get_attribute("title")
         _shot(page, browser, frames, f"check-in-{viewport}")
+    finally:
+        capture.close(page)
+
+
+def test_a_search_suggestion_with_no_poster_to_load_shows_none(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "amy", "1280")
+    try:
+        _no_pictures(page)
+        page.goto(f"{watch_state.url}/")
+        page.focus("#watch-search")
+        capture.settle(page)
+        page.fill("#watch-search", "la")
+        picture = page.locator(".watch-mini > img").first
+        expect(picture).to_have_attribute("data-broken", "")
+        expect(picture).to_be_hidden()
+    finally:
+        capture.close(page)
+
+
+def test_a_copy_on_its_way_shows_no_picture_that_did_not_load(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "amy", "1280")
+    info = {
+        "languages": [{"code": "fr", "name": "French", "native": "Français"}],
+        "copies": [{"id": 7, "language": "fr", "status": "downloading", "progress": 40}],
+        "have": {"languages": ["en"]},
+        "season": None,
+    }
+    try:
+        _no_pictures(page)
+        page.route("**/api/watch/languages/**", lambda r: r.fulfill(json=info))
+        page.goto(f"{watch_state.url}{FILM}")
+        page.wait_for_selector(".lp-door")
+        # The player's whole menu, which lists the copies on their way, over this page.
+        page.evaluate(_MENU)
+        page.locator("#menu button").first.click()
+        page.locator(".lp-pending").dispatch_event("click")
+        for part in (".dw__art", ".dw__fill"):
+            picture = page.locator(f".lp-onway-view {part}")
+            expect(picture).to_have_attribute("data-broken", "")
+            expect(picture).to_be_hidden()
     finally:
         capture.close(page)
