@@ -74,7 +74,7 @@ from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
-from mediaman.domain.engine.decide.specs import evaluate
+from mediaman.domain.engine.decide.specs import evaluate, in_doubt, unsure
 from mediaman.domain.engine.decide.types import (
     Candidate,
     Episode,
@@ -120,6 +120,7 @@ from mediaman.domain.engine.search.queries import (
     yearless_movie_query,
 )
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
+from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
@@ -524,6 +525,7 @@ class SearchRunner:
         self._record(
             conn,
             job["id"],
+            ctx,
             verdicts,
             [*ranked, *short],
             now,
@@ -805,10 +807,14 @@ class SearchRunner:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
         files of *replacing* count as absent unless the release is a step down from them:
         a lower quality, the same with a lower revision or language score, or one that gives up
-        the preferred language. A file whose quality cannot be ranked stays."""
+        the preferred language. A file whose quality cannot be ranked stays, and so does any a
+        release in doubt would replace: a person who wants another copy has not said that this one
+        is the title's."""
         if verdict.accepted:
             return True
         candidate = verdict.candidate
+        if in_doubt(candidate, ctx):
+            return False
         # Only a file the release would take the place of can change the verdict, and only
         # what the files refuse, so the blocklist is not asked again.
         if not replacing & set(_slots(candidate, ctx)) or any(
@@ -1351,6 +1357,7 @@ class SearchRunner:
         season pack is refused while an episode it holds has not aired. With *any_size* none is
         refused for want of room."""
         free = None if any_size else free_bytes_for(conn, ctx.unit)
+        room = allowance.room_for(conn, ctx, free)
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         verdicts: dict[tuple[int, str], Verdict] = {}
         for hit in hits:
@@ -1361,7 +1368,7 @@ class SearchRunner:
                 candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
                 if _key(candidate) not in verdicts:
                     verdicts[_key(candidate)] = self._verdict(
-                        conn, candidate, ctx, aired, free, bad
+                        conn, candidate, ctx, aired, room(candidate), bad
                     )
             except sqlite3.Error:
                 # The database failing is no fault of this post's.
@@ -1393,6 +1400,7 @@ class SearchRunner:
         self,
         conn: sqlite3.Connection,
         job_id: int,
+        ctx: TitleContext,
         verdicts: list[Verdict],
         ranked: list[Candidate],
         now: datetime,
@@ -1401,6 +1409,7 @@ class SearchRunner:
         """Keep every release the search saw for *kept*, with its place among those it would
         take."""
         places = {_key(x): i for i, c in enumerate(ranked) for x in (c, *c.fallbacks)}
+        doubted = {_key(x) for c in ranked if unsure(c, ctx) for x in (c, *c.fallbacks)}
         state.purge_expired_candidates(conn, now.isoformat())
         state.record_candidates(
             conn,
@@ -1412,7 +1421,7 @@ class SearchRunner:
                     "release_title": v.candidate.name,
                     "size_bytes": v.candidate.size_bytes or None,
                     "published_at": v.candidate.published_at,
-                    "parsed": _parsed(v.candidate),
+                    "parsed": _parsed(v.candidate) | {"unsure": _key(v.candidate) in doubted},
                     "rank": places.get(_key(v.candidate)),
                     "rejection": json.dumps(
                         [
@@ -1475,12 +1484,17 @@ def _none_taken(
     conn: sqlite3.Connection, ctx: TitleContext, verdicts: list[Verdict], tried: Iterable[Verdict]
 ) -> str:
     """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
-    one out of those still *tried*, ``UNNAMED_PACKS`` when there was nothing else."""
-    full = any(
-        v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections) for v in tried
-    )
+    one out of those still *tried*, ``UNSURE_NO_SPACE`` when no title is to go for any such,
+    ``UNNAMED_PACKS`` when there was nothing else."""
+    full = [
+        v.candidate
+        for v in tried
+        if v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections)
+    ]
     if full:
-        return search_state.NO_SPACE
+        evicts = read_eviction_config(conn).mode == "on"
+        spared = evicts and all(unsure(c, ctx) for c in full)
+        return search_state.UNSURE_NO_SPACE if spared else search_state.NO_SPACE
     only = _only_unnamed_packs(conn, ctx, verdicts)
     return search_state.UNNAMED_PACKS if only else "none_taken"
 
@@ -1525,21 +1539,25 @@ def _short_of_room(
     now: datetime,
 ) -> list[Candidate]:
     """What the search would take of what is out and missing, were there room: what takes the place
-    of a file, be it another show's, only where nothing else brings it."""
+    of a file, be it another show's, only where nothing else brings it, and what may be another
+    title's, which no room is made for, only where nothing else does either."""
     found = [
         v.candidate
         for v in verdicts
         if v.rejections
         and all(r.reason is Reason.NO_SPACE for r in v.rejections)
         and any(
-            s not in ctx.standings and (ctx.unit.kind == "movie" or s in aired)
+            s not in ctx.standings
+            and s not in ctx.mistaken
+            and (ctx.unit.kind == "movie" or s in aired)
             for s in _slots(v.candidate, ctx)
         )
     ]
     others = allowance.with_another_shows_file(conn, {i for c in found for i in c.episode_ids})
     there = ctx.standings.keys() | others
     fills = [c for c in found if there.isdisjoint(_slots(c, ctx))]
-    return best_set(rank(fills or found, ctx, now=now), ctx)
+    ranked = rank(fills or found, ctx, now=now)
+    return best_set(sorted(ranked, key=lambda c: unsure(c, ctx)), ctx)
 
 
 def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:

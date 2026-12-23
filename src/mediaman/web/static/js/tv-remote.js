@@ -126,11 +126,12 @@
     track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     rate_limited: 'Too many tries. Wait a minute.',
     not_set_up: 'Plex isn’t set up.',
+    another_title: MM.anotherCopy.WRONG_TITLE.line,
     unplayable: 'Plex can’t play this file.',
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on the TV, and Plex can’t convert it.',
   };
   // What no try can mend: no Try again is offered for it.
-  var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
+  var FOR_GOOD = { another_title: 1, unplayable: 1, unplayable_dolby_vision_5: 1 };
   var REFUSED = {
     tv_off: 'The TV isn’t answering. Check it still shows mediaman.',
     in_use: 'Someone else is watching on that TV.',
@@ -144,6 +145,7 @@
     track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     not_found: 'It is no longer in the library.',
     not_set_up: 'Plex isn’t set up.',
+    another_title: MM.anotherCopy.WRONG_TITLE.line,
     unplayable: 'This file can’t play here. Plex can’t play this file.',
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on the TV, and Plex can’t convert it.',
   };
@@ -233,6 +235,8 @@
   function isOff() { return offline && !isCast(); }
   function name() { return (tv && tv.name) || (gone && gone.tv.name) || 'the TV'; }
   // A stream that stopped or never came is not the TV failing to play: said as its card says it.
+  /* Refused for the title and not for the TV, so it would be refused on this device too. */
+  function wrongTitle(p) { return !!p && p.state === 'failed' && p.error === 'another_title'; }
   function failedSay(p, n, other) {
     return p.error === 'cut_off' ? 'Stopped coming to ' + n : p.error === 'not_coming' ? 'Didn’t start on ' + n : other + n;
   }
@@ -1319,7 +1323,7 @@
     var n = name();
     var line1 = coming ? 'Bringing it here' : gone ? 'Stopped on ' + n + (onward(gone.last) && !isCast() ? ' · tap to resume' : ' · tap to see why')
       : away ? 'Can’t reach mediaman' : isLost() ? (reconnecting() ? 'Reconnecting to ' + n + '…' : n + ' isn’t answering')
-        : p.state === 'failed' ? failedSay(p, n, 'Can’t play on ')
+        : p.state === 'failed' ? (wrongTitle(p) ? MM.anotherCopy.WRONG_TITLE.title : failedSay(p, n, 'Can’t play on '))
           : p.state === 'still' ? 'Still watching on ' + n + '?'
             : p.state === 'upnext' && p.upnextAt != null ? 'Next episode in ' + Math.max(0, Math.ceil((p.upnextAt - now()) / 1000)) + ' s'
               : p.state === 'ended' || p.state === 'upnext' ? 'Finished on ' + n
@@ -1812,6 +1816,7 @@
     // Another person's title is stopped for them, their place kept, and goes on here from one's own.
     var phone = device();
     MM.dom.setText(els.bringText, 'Watch on this ' + phone);
+    setHidden(els.bring, !gone && wrongTitle(p));
     attr(els.bringIco, 'href', phone === 'phone' ? '#i-phone' : '#i-laptop');
     els.bring.disabled = els.stop.disabled = !!leaving || coming || !p;
     els.sess.classList.toggle('is-dead', !!gone || isOff() || coming);
@@ -1993,10 +1998,11 @@
     var convertedFailed = p.error === 'tv' && FELL_BACK[p.original_why];
     if (p.state === 'failed' && (/^unplayable/.test(p.error || '') || convertedFailed)) return copyCard(p, n, here);
     if (p.state === 'failed') {
-      var title = p.error === 'cut_off' ? 'This stopped coming to ' + n : p.error === 'not_coming' ? 'This didn’t start on ' + n : 'This can’t play on ' + n;
+      var wrong = wrongTitle(p);
+      var title = wrong ? MM.anotherCopy.WRONG_TITLE.title : p.error === 'cut_off' ? 'This stopped coming to ' + n : p.error === 'not_coming' ? 'This didn’t start on ' + n : 'This can’t play on ' + n;
       return { key: 'failed' + p.error, title: title, ask: true,
         line: (FAILED[p.error] || FAILED.tv) + ' Your place is kept.',
-        acts: (FOR_GOOD[p.error] ? [] : [['Try again', function () { start({ kind: 'again' }); }]]).concat([here]) };
+        acts: (FOR_GOOD[p.error] ? [] : [['Try again', function () { start({ kind: 'again' }); }]]).concat(wrong ? [] : [here]) };
     }
     if (p.state === 'still') {
       var mins = p.still_in_s == null ? 10 : Math.max(1, Math.ceil(p.still_in_s / 60));

@@ -55,6 +55,7 @@ const scenarios = {
   made: () => {
     const show = find('admin', 'tv-601');
     const searching = find('admin', 'movie-503');
+    const tried = find('admin', 'movie-507:tried');
     return {
       // A film or episode in place that Plex does not list yet is never "Ready".
       arriving: D.say({ ...find('admin', 'movie-510'), arriving: true, play: null }),
@@ -79,6 +80,9 @@ const scenarios = {
       told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away'].map((told) => [told, D.facts({ ...searching, told })])),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
+      maybeAnother: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'maybe_another', next_look: null })),
+      unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
+      triedInDoubt: { ...D.say({ ...tried, told: 'maybe_another' }), facts: D.facts({ ...tried, told: 'maybe_another' }) },
       plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
       nothing: D.pill(null),
       held: (() => {

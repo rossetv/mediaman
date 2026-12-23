@@ -60,7 +60,7 @@ def aired_then(
     said = _by_title(_words(words), [_title_keys(titles[place]) for place in near])[0]
     named = {near[at] for at in said}
     found = [place for place in near if days[place] == day and told[place].sure]
-    if named and not named & set(found) and not _has_words(words, [titles[p] for p in found]):
+    if named and not named & set(found) and not has_words(words, [titles[p] for p in found]):
         found = sorted(named)
     elif found:
         # One that may have aired that day as well.
@@ -76,15 +76,28 @@ def aired_then(
     return tuple(p for p in found if all(what in _run_on(titles[p]) for what in beside))
 
 
-def _has_words(after: str, titles: Sequence[str]) -> bool:
+def has_words(after: str, titles: Sequence[str]) -> bool:
     """Whether the words before the tags in *after* stand together in one of *titles*, as one of
     two guests may in the title of a night with both."""
-    said = [word[1] for word in takewhile(lambda word: not _tag(word), _words(after))]
+    said = _said(after)
     for title in titles:
         own = [folded for _, folded in _words(title)]
         if any(own[at : at + len(said)] == said for at in range(len(own))):
             return True
     return False
+
+
+def _said(after: str) -> list[str]:
+    return [word[1] for word in takewhile(lambda word: not _tag(word), _words(after))]
+
+
+def says_the_same(one: ParsedSeries, other: ParsedSeries) -> bool:
+    """Whether two names give one day, and the same words before their tags."""
+    return (
+        one.air_date is not None
+        and one.air_date == other.air_date
+        and _said(one.after) == _said(other.after)
+    )
 
 
 def _run_on(text: str) -> str:

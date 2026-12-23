@@ -130,6 +130,29 @@ def test_the_entry_says_how_many_episodes_wait_to_be_checked(admin, conn, monkey
     assert '<span class="stx-link__sub is-warn">2 episodes to check</span>' in html
 
 
+def test_the_entry_counts_the_titles_that_wait_too_and_none_that_is_being_replaced(
+    admin, conn, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    films = [
+        store.add_movie(conn, tmdb_id=n, title=f"Lantern {n}", now=_NOW, year=2019)
+        for n in (1, 2, 3)
+    ]
+    for film, state in zip(films, ("taken", "taken", "again"), strict=True):
+        store.add_movie_file(
+            conn, film, f"{film}.mkv", _NOW, other_show="Lantern (2020)", other_show_state=state
+        )
+    conn.commit()
+    entry = '<span class="stx-link__sub is-warn">{} to check</span>'
+    assert entry.format("2 titles") in admin.get("/settings?pane=1").text
+
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=_NOW)
+    store.add_episode(conn, series, 1, 1)
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1, monitored = 1")
+    conn.commit()
+    assert entry.format("1 episode and 2 titles") in admin.get("/settings?pane=1").text
+
+
 def test_a_viewer_is_kept_from_an_engine_section_with_the_engine_on(
     app, viewer_client, conn, monkeypatch
 ):

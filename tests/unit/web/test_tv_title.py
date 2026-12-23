@@ -169,6 +169,12 @@ def test_a_season_chip_keeps_its_width_when_unticked() -> None:
     assert "display" not in ticked and unticked.get("visibility") == "hidden"
 
 
+def test_a_refusal_the_tvs_own_page_says_is_not_said_again_over_it() -> None:
+    for error in ("another_title", "unplayable", "unplayable_dolby_vision_5"):
+        assert _title("playRefused", error) == {"plays": 1, "said": "", "errors": []}
+    assert "Plex is not answering" in _title("playRefused", "unreachable")["said"]
+
+
 def test_a_toast_never_covers_the_top_bar() -> None:
     toast, bar = style(".tvx-toast", "tv-app.css"), style(".tva-bar", "tv-app.css")
     assert "top" not in toast or px(toast["top"]) >= px(bar["top"]) + px(bar["height"])

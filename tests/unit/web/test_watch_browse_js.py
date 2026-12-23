@@ -74,6 +74,10 @@ def test_a_title_change_reaches_the_pick_of_the_same_title_kind_and_year() -> No
     assert out["downloading"] == ["Downloading 42%", "Downloading 42%", None, None]
 
 
+def test_a_title_change_reaches_no_card_of_a_namesake_with_another_id() -> None:
+    assert _run("titleChangedOfANamesake") == [None, None, "Queued", None]
+
+
 def test_a_failed_discover_row_says_which_and_try_again_loads_it_in_place() -> None:
     out = _run("discoverFailed")
     assert out["notes"][0].startswith("Couldn’t load Trending this week.")

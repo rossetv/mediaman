@@ -61,7 +61,7 @@ class APIError extends Error {
 }
 
 /* The pane with Quality & Files on *view*. *answers* are the server's, by "METHOD url". */
-async function page(view, data, answers) {
+async function page(view, data, answers, realHome) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg', 'data-stx': '' },
     ['a', { class: 'stx-link', 'data-sec': 'files' }, ['span', { class: 'stx-link__sub' }]],
@@ -132,7 +132,7 @@ async function page(view, data, answers) {
   ctx.MM.reauth.openModal = (how) => dialogs.push(how);
   const F = ctx.MM.settings.files;
   F.qualityName = (name) => ({ 'WEBDL-2160p': '4K streaming', SDTV: 'SD TV recording' }[name] || name);
-  F.register('home', { title: () => '', draw() {} });
+  if (!realHome) F.register('home', { title: () => '', draw() {} });
   ['library', 'rules'].forEach((name) => F.register(name, { title: () => name, draw: (v) => { seen.opened.push([v.path, v.state]); } }));
   F.init();
 
@@ -197,12 +197,12 @@ async function doneAsShown(p) {
 
 const scenarios = {
   async otherShows() {
-    const file = (id, asks) => ({ file_id: id, series_title: 'Example Show', season_number: 1, episode_number: id,
+    const file = (id, asks) => ({ file_id: id, series_title: 'Example Show', season_number: 1, episode_number: id, episodes: 1, title_id: 1, shown: 'digest-' + id,
       title: 'Pilot', reason: 'This is Example Show (2024), not Example Show.', asks });
     const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 1 } }, {
       'GET /api/engine/numbering-review': { episodes: [], others: [file(1, false), file(2, true)] },
       'POST /api/engine/other-shows/1': new APIError('not_found', 'This file was dealt with already.', 404),
-      'POST /api/engine/other-shows/2': { ok: true },
+      'POST /api/engine/other-shows/2': { ok: true, reason: 'Looking for the right one.', looked_for: true, others: [file(1, false), file(2, false)] },
     });
     const buttons = () => p.top().querySelectorAll('.stxl-file').map((li) => li.querySelectorAll('button').map((b) => b.textContent));
     const before = { buttons: buttons(), nav: p.nav(), settled: p.count('.stxl-done') };
@@ -210,6 +210,108 @@ const scenarios = {
     const after = { buttons: buttons(), nav: p.nav() };
     await p.press(p.button('Keep'));
     return { before, after, left: buttons().length, posted: p.calls, errors: p.errors };
+  },
+
+  async otherFilms() {
+    const row = (more) => ({ file_id: 1, title: null, reason: 'This may be another film.', asks: true, ...more });
+    const show = row({ series_title: 'Example Show', season_number: null, episode_number: null, episodes: 12, title_id: 1, shown: 'twelve', which: 'Season 1: 1–12' });
+    const film = row({ film: true, title_id: 1, shown: 'one', series_title: 'Lantern (2019)', season_number: null, episode_number: null });
+    const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 2 } }, {
+      'GET /api/engine/numbering-review': { episodes: [], others: [show, film] },
+      'POST /api/engine/other-films/1': { ok: true, others: [show] },
+      'POST /api/engine/other-shows/1': new APIError('changed', '', 409, null, { message: 'The list had changed.' }),
+    });
+    const rows = () => p.top().querySelectorAll('.stxl-file');
+    const names = rows().map((li) => li.querySelector('.stxl-ep__n').textContent);
+    const nav = p.nav(), buttons = rows()[0].querySelectorAll('button').map((b) => b.textContent);
+    await p.press(rows()[1].querySelectorAll('button')[0]);
+    const kept = rows().length;
+    await p.press(rows()[0].querySelectorAll('button')[1]);
+    return { names, nav, buttons, kept,  left: rows().map((li) => li.querySelector('.stxl-ep__n').textContent), posted: p.calls, errors: p.errors };
+  },
+
+  /* Each press, by a keyboard: which file has the focus after it, or what else has. */
+  async otherFocus() {
+    const row = (id, more) => ({ file_id: id, title_id: id, film: true, series_title: 'Film ' + id, episodes: 1, shown: 's' + id, title: null, reason: 'May be another.', asks: true, ...more });
+    let fails = true;
+    const say = 'This film isn’t wanted, so the right one isn’t looked for.';
+    let rows = Array.from({ length: 25 }, (_, i) => row(i + 1));
+    const kept = (id) => () => ({ ok: true, reason: '', looked_for: false, others: (rows = rows.filter((x) => x.file_id !== id)) });
+    const replaced = () => ({ ok: true, reason: say, looked_for: false, others: (rows = rows.map((x) => (x.file_id === 2 ? row(2, { asks: false, reason: say }) : x))) });
+    const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 25, files_to_check: 25 } }, {
+      'GET /api/engine/numbering-review': { episodes: [], others: rows },
+      'POST /api/engine/other-films/1': kept(1),
+      'POST /api/engine/other-films/2': () => (fails ? new APIError('unreachable', '', 500) : replaced()),
+      'POST /api/engine/other-films/25': kept(25),
+    });
+    const line = (id) => p.top().querySelector('[data-file="other-films/' + id + '"]');
+    const at = () => {
+      const el = p.doc.activeElement;
+      const file = el.closest('[data-file]');
+      return [el.tagName.toLowerCase(), file ? file.getAttribute('data-file') : el.textContent];
+    };
+    const press = async (id, kind) => {
+      const button = line(id).querySelector('[data-settle="' + kind + '"]');
+      button.focus();
+      await p.press(button);
+      return at();
+    };
+    const out = { heading: p.text('h2') };
+    out.kept = await press(1, 'keep');
+    out.failed = await press(2, 'replace');
+    out.failedSays = line(2).querySelector('.stxl-err').textContent;
+    fails = false;
+    out.replaced = await press(2, 'replace');
+    out.said = [line(2).querySelector('small').textContent, p.toasts[p.toasts.length - 1].message];
+    const more = p.button('Show 12 more');
+    more.focus();
+    await p.press(more);
+    out.more = at();
+    out.last = await press(25, 'keep');
+    return out;
+  },
+
+  /* Only files that are being replaced: no question waits. */
+  async onlyReplaced() {
+    const show = { file_id: 1, title_id: 1, series_title: 'Example Show', season_number: 1, episode_number: 1, episodes: 1, shown: 's', title: null, reason: 'Looking for the right one.', asks: false };
+    const waits = { episodes: 0, shows: [], show_count: 0, other_files: 1, files_to_check: 0 };
+    const p = await page('settings/files/doubts', { doubts: waits }, { 'GET /api/engine/numbering-review': { episodes: [], others: [show] } });
+    const out = { headings: p.text('h2').concat(p.text('h3')), nav: p.nav() };
+    p.F.data.doubts = { ...waits, episodes: 1, shows: ['Tidewater'], show_count: 1 };
+    await p.go('settings/files');
+    await p.go('settings/files/doubts');
+    out.withEpisodes = p.text('h2');
+    return out;
+  },
+
+  /* The rows of the first view that lead to what waits, and where each opens. */
+  async homeRows() {
+    const film = { file_id: 1, title_id: 1, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true };
+    const read = { 'GET /api/engine/numbering-review': { episodes: [episode(2, 'Tidewater', 1, 4)], others: [film] } };
+    const waits = { episodes: 1, shows: ['Tidewater'], show_count: 1, other_files: 1, files_to_check: 1 };
+    const out = {};
+    for (const [name, more] of Object.entries({ asks: {}, replaced: { files_to_check: 0 } })) {
+      const p = await page('settings/files', { doubts: { ...waits, ...more } }, read, true);
+      const rows = p.top().querySelectorAll('.stxf-top button');
+      out[name] = rows.map((b) => [b.querySelector('.stxf-name').textContent, b.querySelector('.yo-row__ico').classList.contains('stxf-ico--ask')]);
+      if (name === 'asks') {
+        await p.press(rows[1]);
+        out.opensAt = p.doc.activeElement.textContent;
+        out.backTo = p.doc.querySelectorAll('[data-you-from="settings/files/doubts"], [data-you-go="settings/files/doubts"]').map((b) => b.querySelector('.stxf-name').textContent);
+      }
+    }
+    return out;
+  },
+
+  async bothKinds() {
+    const film = { file_id: 1, title_id: 1, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true };
+    const p = await page('settings/files/doubts', { doubts: { episodes: 1, shows: ['Tidewater'], show_count: 1, other_files: 1, files_to_check: 1 } }, {
+      'GET /api/engine/numbering-review': { episodes: [episode(2, 'Tidewater', 1, 4)], others: [film] },
+      'POST /api/engine/other-films/1': { ok: true, reason: '', looked_for: false, others: [] },
+    });
+    const before = { heading: p.text('h2'), nav: p.nav(), files: p.text('h3') };
+    await p.press(p.top().querySelector('[data-settle="keep"]'));
+    return { before, after: { heading: p.text('h2'), nav: p.nav() } };
   },
 
   async doubtsSend() {

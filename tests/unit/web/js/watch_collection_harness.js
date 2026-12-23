@@ -23,7 +23,7 @@ class APIError extends Error {
 
 function film(n, over) {
   const why = (over && over.why_not) || null;
-  return Object.assign({ ref: 'tmdb-movie-' + n, kind: 'movie', title: 'Film ' + n, year: 2000 + n, poster_url: null,
+  return Object.assign({ ref: 'tmdb-movie-' + n, tmdb_ref: 'tmdb-movie-' + n, kind: 'movie', title: 'Film ' + n, year: 2000 + n, poster_url: null,
     in_library: why === 'held', library_ref: why === 'held' ? 'movie-' + (40 + n) : null, download_state: null, download_pct: null,
     release_date: (2000 + n) + '-06-14', here: n === 2, can_request: !why, why_not: why }, over);
 }
@@ -604,6 +604,20 @@ const scenarios = {
     return { get: p.get() };
   },
 
+  // A film of the same name and year but another id got elsewhere; then this one under another ref.
+  async namesake() {
+    const p = load(SAGA());
+    await p.into('rec-9');
+    const out = [p.get()];
+    p.told(2, { ref: 'tmdb-movie-99' });
+    out.push(p.get());
+    p.told(2, { ref: 'rec-50', tmdb_ref: 'tmdb-movie-99' });
+    out.push(p.get());
+    p.told(2, { ref: 'rec-50', tmdb_ref: 'tmdb-movie-2', title: 'Renamed' });
+    out.push(p.get());
+    return out;
+  },
+
   // The title on show goes by another ref than its card.
   async pick() {
     const p = load(SAGA());
@@ -611,7 +625,7 @@ const scenarios = {
     await p.press(p.q('.coll__get'));
     await p.press(p.go());
     await p.answer(0);
-    return { refs: p.events.map((e) => e.ref) };
+    return { refs: p.events.map((e) => e.ref), films: p.events.map((e) => e.tmdb_ref) };
   },
 };
 

@@ -231,7 +231,8 @@ function load(opts) {
   ctx.window = ctx;
   vm.createContext(ctx);
   return { ctx, clock, video, root, asked, answers, fetched, fetchedAt, fetchAnswers, hlses, host: () => host,
-    run() { vm.runInContext(fs.readFileSync(path.join(JS, 'player.js'), 'utf8'), ctx); } };
+    // In the order the page runs them: the player takes its words from another-copy.js.
+    run() { ['watch/another-copy.js', 'player.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx)); } };
 }
 
 function started(data) {

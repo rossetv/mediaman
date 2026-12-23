@@ -89,6 +89,26 @@ class TestLibraryRefOfAnotherTitle:
     def test_the_same_tmdb_id_still_matches(self):
         assert self.index.library_ref("tv", 5500, "Glass Coast", _view(), year=2019) == "show-500"
 
+    @pytest.mark.parametrize("year", [2019, None])
+    def test_a_film_of_the_same_name_but_another_id_is_not_the_held_one(self, year):
+        index = catalog.LibraryIndex.build(
+            [("100", "The Glasshouse", 11)], [], ids={"movie-100": (11, 2019)}
+        )
+        held = _view(films_held=[12])
+
+        assert index.library_ref("movie", 12, "The Glasshouse", held, year=year) is None
+
+    @pytest.mark.parametrize("year", [2019, None])
+    def test_a_copy_with_no_id_is_found_behind_a_namesake_of_another_id(self, year):
+        index = catalog.LibraryIndex.build(
+            [("100", "The Glasshouse", 11), ("101", "The Glasshouse", None)],
+            [],
+            ids={"movie-100": (11, 2019), "movie-101": (None, 2019)},
+        )
+        held = _view(films_held=[12])
+
+        assert index.library_ref("movie", 12, "The Glasshouse", held, year=year) == "movie-101"
+
 
 class TestLibraryRef:
     index = catalog.LibraryIndex.build(
@@ -104,11 +124,12 @@ class TestLibraryRef:
         assert self.index.library_ref("tv", 77, "Renamed", held) == "show-500"
 
     def test_a_title_alone_matches_only_when_the_engine_has_it_downloaded(self):
+        index = catalog.LibraryIndex.build([("100", "The Glasshouse", None)], [])
         held = _view(films_held=[12])
 
-        assert self.index.library_ref("movie", 12, "the glasshouse!", held) == "movie-100"
+        assert index.library_ref("movie", 12, "the glasshouse!", held) == "movie-100"
         # A remake TMDB knows under the same title, which the engine does not hold.
-        assert self.index.library_ref("movie", 13, "The Glasshouse", _view()) is None
+        assert index.library_ref("movie", 13, "The Glasshouse", _view()) is None
 
     def test_a_remake_downloaded_is_not_the_older_title_it_shares_a_name_with(self):
         index = catalog.LibraryIndex.build(

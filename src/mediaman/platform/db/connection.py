@@ -221,12 +221,24 @@ _ADDED_COLUMNS = (
     ("engine_indexers", "inside_address", "INTEGER"),
     # 1 when a person asked for the download, so that fetching its next copy is theirs too.
     ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 when a person chose this very release, and so said that it is the title's.
+    ("engine_grabs", "picked", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 when the download is kept for a person to say whether it is another title's.
+    ("engine_grabs", "in_doubt", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 when its name left open whether it is the title's, and no person chose it: no title goes
+    # for its room.
+    ("engine_grabs", "unsure", "INTEGER NOT NULL DEFAULT 0"),
     # 1 while nothing is to take the file's place by itself: a person stopped a copy of it.
     ("engine_movie_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
     ("engine_episode_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
     # The show of the same name a file turned out to be of, and what is done about it.
     ("engine_episode_files", "other_show", "TEXT"),
     ("engine_episode_files", "other_show_state", "TEXT"),
+    ("engine_movie_files", "other_show", "TEXT"),
+    ("engine_movie_files", "other_show_state", "TEXT"),
+    # Its state from before a person answered: what was known of it, whatever is done about it.
+    ("engine_episode_files", "other_show_why", "TEXT"),
+    ("engine_movie_files", "other_show_why", "TEXT"),
     # How long the file runs, read once where that may tell two shows of one name apart.
     ("engine_episode_files", "length_seconds", "REAL"),
     # The night the episode aired where it was shown, an ISO date and as its releases are named;

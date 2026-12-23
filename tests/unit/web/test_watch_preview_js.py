@@ -205,6 +205,7 @@ def test_download_is_sent_once_and_every_card_is_told() -> None:
         ["/api/search/download", {"media_type": "movie", "tmdb_id": 9, "title": "Salt"}]
     ]
     assert out["said"] == [["tmdb-movie-9", "queued"]]
+    assert out["films"] == ["tmdb-movie-9"]
     assert out["now"] == "Queued"
 
 
