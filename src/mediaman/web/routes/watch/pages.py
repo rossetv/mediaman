@@ -980,26 +980,28 @@ def _arrived(
     skip: set[str],
 ) -> list[tuple[datetime, lib.LibraryMovie | lib.LibraryShow, asked_repo.Request]]:
     """What this person asked for that is now in the library, unwatched and not in *skip*, with
-    when it came and the request, newest first. One the library held before they asked is left out: when it came
-    for them is not known."""
+    when it came and the newest request there for it, which the title's card goes by, newest
+    first. One the library held before they asked is left out: when it came for them is not known."""
     requests = asked_repo.requests_of(conn, username)
     if not requests:
         return []
     held = asked_repo.held_library(conn, username, libraries, index)
     found: dict[str, tuple[datetime, lib.LibraryMovie | lib.LibraryShow, asked_repo.Request]] = {}
+    newest: dict[str, asked_repo.Request] = {}
     for request in requests:
         ref = held.ref_of(request)
         if ref is None or ref in skip or not held.is_there(ref, request.season):
             continue
         if held.is_watched(ref, request.season):
             continue
+        newest.setdefault(ref, request)
         kind, _, key = ref.partition("-")
         title = held.movies.get(key) if kind == "movie" else held.shows.get(key)
         if title is None:
             continue
         landed = _added(title.added_at)
         if landed >= request.asked_at and (ref not in found or found[ref][0] < landed):
-            found[ref] = (landed, title, request)
+            found[ref] = (landed, title, newest[ref])
     return sorted(found.values(), key=lambda came: came[0], reverse=True)
 
 

@@ -259,7 +259,8 @@
     var can = others(list);
     button.hidden = !can.length;
     var all = nothing(list) && !list.some(function (s) { return s.now && s.now.refusal === 'removed'; });
-    text(button, (all ? 'Get all ' : 'Get the other ') + can.length + ' seasons');
+    var half = can.some(function (s) { return s.now.status === 'partly_held'; });
+    text(button, half ? 'Get the rest' : (all ? 'Get all ' : 'Get the other ') + can.length + ' seasons');
     attr(button, 'aria-disabled', sending.rest ? 'true' : null);
   }
 
