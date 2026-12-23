@@ -29,6 +29,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.plex_watch import PlexError
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.domain.media_actions import requests as media_requests
@@ -618,6 +619,48 @@ def test_a_library_show_known_by_its_tvdb_id_alone_is_told_the_engines_way(clien
 
     assert (now["tracked"], now["item"]["key"]) == (True, "tv-601")
     assert {s["number"]: s["status"] for s in now["seasons"]}[1] == "held"
+
+
+def _show_with_no_id(conn, monkeypatch) -> None:
+    insert_media_item(
+        conn, id="501", plex_rating_key="501", title="Season 1", show_title="Harbour Lights",
+        media_type="tv_season", season_number=1, show_rating_key="500",
+        file_path="/tv/Harbour Lights/Season 1",
+    )  # fmt: skip
+    conn.commit()
+
+    def away(*_a, **_k):
+        raise PlexError("away")
+
+    monkeypatch.setattr(pages, "PlexWatch", away)
+
+
+def test_a_show_plex_has_no_id_for_is_asked_for_by_the_engines(client, fake, conn, monkeypatch):
+    _show_with_no_id(conn, monkeypatch)
+    fake._roots["tv"] = "/tv"
+    fake.add_title(SHOW, frozenset({1}))
+
+    said = client("alex").get("/api/watch/title/show-500").json()
+
+    assert any(s["askable"] for s in said["now"]["seasons"])
+    assert said["seasons_request"] == {
+        "url": "/api/search/download",
+        "body": {"media_type": "tv", "tmdb_id": 601, "title": "Harbour Lights"},
+    }
+
+
+def test_a_show_nothing_has_an_id_for_offers_no_season_to_ask_for(client, fake, conn, monkeypatch):
+    _show_with_no_id(conn, monkeypatch)
+    record_deleted_media(
+        conn, log_audit(conn, "501", "deleted", "by hand", actor="alex"), media_type="tv_season",
+        tmdb_id=None, tvdb_id=None, season_number=1, title="Harbour Lights",
+    )  # fmt: skip
+    conn.commit()
+
+    said = client("alex").get("/api/watch/title/show-500").json()
+
+    assert said["seasons_request"] is None
+    assert [s["number"] for s in said["now"]["seasons"] if s["askable"]] == []
 
 
 def test_a_season_plex_lists_but_none_of_which_the_engine_has_is_told_by_its_search(

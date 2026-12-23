@@ -280,7 +280,7 @@ def judge(facts: Facts) -> list[Problem]:
             _problem(
                 "not_started",
                 "stop",
-                "Downloading didn’t start. Restart mediaman; its log says why.",
+                "Downloading didn’t start. Restart mediaman where it’s installed.",
             )
         )
     found += [_gap(code) for code in gaps if code == "nzbget_off"]
