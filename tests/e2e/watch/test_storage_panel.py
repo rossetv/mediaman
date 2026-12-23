@@ -1583,7 +1583,8 @@ def test_storage_a_title_that_is_playing_is_deleted_only_after_a_second_yes(
         page.wait_for_timeout(450)
         page.click(".ui-confirm-card .btn--danger")
         page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
-        assert sent == [None, {"even_if_playing": True}]
+        first, second = sent
+        assert set(first) == {"shown"} and second == {**first, "even_if_playing": True}
     finally:
         capture.close(page)
 
