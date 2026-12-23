@@ -508,12 +508,11 @@
     var sum = job && job.kind === 'arr' && job.state === 'done' && job.summary;
     var last = body.ctx.job && body.ctx.job.last, cut = library.open ? cutShort(body) : '', none = sum && !brought(sum);
     var left = stayed(sum || (last && last.moved) || {});
-    var again = library.open && !none && (cut || left);
+    var again = library.open && !none && (cut || left) ? other('Bring it over again', 'data-bring', cut ? 'primary' : 'secondary') : '';
     var view = {
       acts: (unfound(library) ? main('Read it again') : library.unread ? main('Read it from Plex') : '') +
         (none && library.open ? other('Try another address', 'data-bring', unfound(library) || library.unread ? 'secondary' : 'primary') : '') +
-        (again ? other('Bring it over again', 'data-bring', cut ? 'primary' : 'secondary') : '') +
-        onward(body.ctx, unfound(library) || library.unread || none || cut) + theOtherApp(library),
+        (cut ? again : '') + onward(body.ctx, unfound(library) || library.unread || none || cut) + (cut ? '' : again) + theOtherApp(library),
       wire: function (el) { wireBring(body, el); wireOnward(body, el); },
       submit: function (el, btn) { read(body, el, btn); },
     };
