@@ -745,8 +745,7 @@
       told.mailed = true;
       told.seasons = s.now.seasons.map(function (n) { return n.askable ? plain(n) : n; });
       var line = W.line(s.data, told, !!s.data.admin);
-      // The words for how a copy stands begin with a capital, which the one after its name loses.
-      if (line) { text = line.text.replace(MAILED, TURNS_UP).replace(': Nearly there', ': nearly there'); bad = line.bad; }
+      if (line) { text = line.text.replace(MAILED, TURNS_UP); bad = line.bad; }
       if (!text && s.playGo) text = s.playGo.left;
       // The web's words offer the show "now", as if seasons were on their way.
       var only = onlyNotOut(s);

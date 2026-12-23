@@ -83,10 +83,10 @@
   /* What brings it, as say.js takes it, with no word of what plays already; null where nothing does,
      or where it only replaces what is here. */
   function coming(card, from) {
-    var d = card.download, day = card.release_date;
+    var d = card.download;
     if (!d) {
       if (card.asked_state === 'arriving') d = { state: 'ready', arriving: true };
-      else if (card.group === 'later' || card.asked_state === 'coming') d = { state: 'coming', day: day };
+      else if (card.group === 'later' || card.asked_state === 'coming') d = { state: 'coming', says: card.comes || 'Not out yet' };
       else return null;
     } else if ((d.copy && LIBRARY.test(card.ref)) || (d.state === 'ready' && !d.arriving)) return null;
     var it = {};
@@ -158,10 +158,7 @@
       else if (it.seasons && it.seasons.length > 1) out.push(it.seasons.length + ' seasons');
     }
     if (right.pct !== null && right.text.slice(-1) !== '%') out.push(Math.floor(right.pct) + '%');
-    if (!it && !card.group && card.release_date) {
-      var says = card.kind === 'show' ? 'Out ' : card.at_home ? 'At home from ' : 'In cinemas from ';
-      out.push(says + TV.rows.day(card.release_date));
-    }
+    if (!it && !card.group && card.comes) out.push(card.comes);
     return out;
   }
 

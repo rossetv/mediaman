@@ -856,3 +856,58 @@ def test_a_play_since_the_first_ask_does_not_rename_a_film_that_is_ready_again(t
     _ask(conn, ARRIVED, days_ago=1, there=True)
     conn.commit()
     assert _arrival(tv) == first
+
+
+@pytest.mark.parametrize(
+    ("kind", "details", "record", "home_known", "words"),
+    [
+        ("movie", {"release_date": 30, "home_date": 90}, 90, True, "At home from"),
+        ("movie", {"release_date": 90}, 90, False, "In cinemas from"),
+        ("movie", {"release_date": 30, "home_date": 90}, None, False, "At home from"),
+        ("tv", {}, 90, False, "Out"),
+    ],
+)
+def test_an_asked_title_not_out_comes_in_the_words_of_its_own_page(
+    tv, home, conn, monkeypatch, kind, details, record, home_known, words
+):
+    def day(ahead: int) -> str:
+        return (now_utc().date() + timedelta(days=ahead)).isoformat()
+
+    told = {"title": "Glass Ferry", **{key: day(ahead) for key, ahead in details.items()}}
+    monkeypatch.setattr(catalog, "held_details", lambda *_a: told)
+    if kind == "movie" and record:
+        row = conn.execute(
+            "INSERT INTO engine_movies (tmdb_id, title, added_at, release_date)"
+            " VALUES (801, 'Glass Ferry', '', ?)",
+            (day(record),),
+        ).lastrowid
+        if home_known:
+            conn.execute(
+                "INSERT INTO engine_meta (key, value) VALUES (?, '1')", (f"home_release:{row}",)
+            )
+    elif record:
+        conn.execute(
+            "INSERT INTO engine_series (id, tmdb_id, title, added_at)"
+            " VALUES (1, 801, 'Glass Ferry', '')"
+        )
+        conn.execute(
+            "INSERT INTO engine_episodes (series_id, season_number, episode_number, air_date_utc)"
+            " VALUES (1, 1, 1, ?)",
+            (day(record),),
+        )
+    insert_download_notification(
+        conn, title="Glass Ferry", media_type=kind, tmdb_id=801,
+        season_number=1 if kind == "tv" else None, username="amy", email="amy@example.com",
+    )  # fmt: skip
+    conn.commit()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    monkeypatch.setattr(current, "_published", [])
+
+    (card,) = tv.get("app/asked").json()["later"]
+
+    assert card["download"] is None
+    assert card["comes"].startswith(f"{words}\xa0") or card["comes"].startswith(f"{words} ")
+    now = tv.get(f"app/title/tmdb-{kind}-801/now").json()
+    # A show's page says it of each season, on its tile, in the same words.
+    if kind == "movie":
+        assert card["comes"] == now["comes"]

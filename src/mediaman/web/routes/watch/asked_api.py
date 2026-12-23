@@ -179,6 +179,10 @@ def owed_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
         return []
     row = _quick_row(conn, username)
     over = asked.is_over(conn, username, requests)
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.metadata.refresh import home_dated_films
+
+    home_dated = home_dated_films(conn)
     cards: dict[str, dict[str, Any]] = {}
     for request in requests:
         ref = row.held.ref_of(request)
@@ -191,6 +195,7 @@ def owed_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
         home = None if day else details.get("home_date")
         released = day or home or details.get("release_date")
         coming = bool(is_still_to_air(released))
+        at_home = bool(home) or (bool(day) and kind == "movie" and tmdb_id in home_dated)
         cards.setdefault(
             key,
             {
@@ -204,7 +209,7 @@ def owed_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
                 "download_state": None,
                 "state": "coming" if coming else "queued",
                 "release_date": released if coming else None,
-                "comes": date_words(kind, released, at_home=bool(home)) if coming else None,
+                "comes": date_words(kind, released, at_home=at_home) if coming else None,
                 "arrived_at": None,
             },
         )

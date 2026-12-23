@@ -245,7 +245,7 @@ def test_the_tile_of_an_evicted_season_says_its_day_in_short(day: str, tile: str
     [
         ("unlisted", "Can’t ask yet", "Can’t be asked for yet"),
         ("filing", "34% · Can’t file yet", "Can’t be filed yet"),
-        ("nearly", "E10 · Nearly there", "Episode 10 · Nearly there"),
+        ("nearly", "E10 · Almost ready", "Episode 10 · Almost ready"),
     ],
 )
 def test_a_tile_says_in_shorter_words_what_it_has_no_room_for(
@@ -479,15 +479,10 @@ def test_a_download_with_no_time_left_to_say_is_said_by_how_far_it_is() -> None:
     assert _run("untimed") == "34%"
 
 
-def test_after_a_stop_the_episodes_no_longer_looked_for_say_their_day() -> None:
+def test_after_a_stop_the_episodes_no_longer_looked_for_say_so() -> None:
     out = _run("stopEpisodes")
     assert out["at"] == ["btn", "Stop"] and out["after"][0] == "main"
     assert out["said"][0] == ["Looking for it"]
-    assert out["said"][1] != out["said"][0] and "Oct" in out["said"][1][0]
+    assert out["said"][1] == ["Not asked for"]
     assert out["reads"] == 1
     assert out["same"] and out["row"][0] == out["row"][1] and out["errors"] == []
-
-
-def test_another_copy_that_is_nearly_there_is_said_in_one_sentence() -> None:
-    out = _run("copyNearly")
-    assert out["line"].startswith("Another copy: nearly there") and out["errors"] == []
