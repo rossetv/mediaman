@@ -38,6 +38,8 @@ def test_a_confirm_is_not_answered_by_the_rest_of_a_double_click_on_what_asked()
     assert out["doubleClick"] == [None, None, None]
     # nor by a second tap, which a touch screen does not number
     assert out["early"] == [None, None, None]
+    # but a key on Cancel shuts it that soon
+    assert out["cancelKey"] is False
     assert out["meant"] == [True, False, False]
     assert out["byKey"] == [True, False]
 

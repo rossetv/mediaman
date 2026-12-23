@@ -41,7 +41,7 @@ from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
-from mediaman.domain.engine.decide.specs import EARLIEST_YEAR, evaluate, names_meant
+from mediaman.domain.engine.decide.specs import EARLIEST_YEAR, evaluate, names_meant, unsure
 from mediaman.domain.engine.decide.types import (
     Candidate,
     KnownName,
@@ -602,7 +602,13 @@ class RssLoop:
                     candidate, ctx, blocklisted=blocklisted, free_bytes=room(candidate)
                 )
                 verdicts.append(verdict)
-                if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
+                # While one a person chose waits, none as much in doubt comes before it.
+                overtakes = bool(ctx.chosen) and unsure(candidate, ctx)
+                if (
+                    verdict.accepted
+                    and not overtakes
+                    and not holds_unaired(ctx.unit, candidate, aired)
+                ):
                     accepted.append(candidate)
             except sqlite3.Error:
                 raise

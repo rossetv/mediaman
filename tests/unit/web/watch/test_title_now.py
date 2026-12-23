@@ -15,7 +15,15 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EpisodeRef, EpisodeState, Release, TitleKey
+from mediaman.domain.engine.api import (
+    NO_ROOM,
+    EpisodeRef,
+    EpisodeState,
+    QueueItem,
+    QueueStatus,
+    Release,
+    TitleKey,
+)
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -66,12 +74,13 @@ VIEWER = {
         "ok", "library_ref", "tracked", "follows", "setup", "outage", "mail", "mailed", "item",
         "copy", "evicted", "airs", "seasons",
     },
-    "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck"},
+    # "making" only picks between "Making room" and "Waiting for space", as a viewer's cards say.
+    "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck", "making"},
     "season": {
         "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
         "airs", "evicted", "part", "coming",
     },
-    "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck"},
+    "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck", "making"},
 }  # fmt: skip
 
 
@@ -271,6 +280,39 @@ def test_another_copy_of_a_film_that_is_there_is_its_copy_for_whoever_downloads_
         assert (now["item"], now["copy"]["copy"], now["copy"]["percent"]) == (None, "another", 50)
     jos = _now(client, "movie-100", "jo")
     assert (jos["item"], jos["copy"]) == (None, None)
+
+
+def test_a_chosen_copy_that_waits_for_room_is_the_films_copy(client, fake, conn):
+    _library_film(conn)
+    _in_the_engine_alone(fake)
+    fake.make_room(100)
+    chosen = _release(FILM, "b")
+    fake.offer(chosen)
+    fake.grab(chosen, replace_existing=True, picked=True, waits=True)
+
+    now = _now(client, "movie-100")
+
+    assert (now["item"], now["copy"]["state"], now["copy"]["stuck"], now["copy"]["looking"]) == (
+        None, "needs_attention", "room", False,
+    )  # fmt: skip
+
+
+def test_what_is_to_replace_a_marked_film_waits_for_room_as_its_copy(
+    client, fake, conn, monkeypatch
+):
+    _library_film(conn)
+    _in_the_engine_alone(fake)
+    found = QueueItem(
+        "search-movie-501", FILM, "Quarry", QueueStatus.SEARCHING, size_bytes=8000,
+        searches=1, attention=NO_ROOM, outcome="no_space",
+    )  # fmt: skip
+    monkeypatch.setattr(fake, "queue", lambda: (found,))
+
+    now = _now(client, "movie-100")
+
+    assert (now["item"], now["copy"]["state"]) == (None, "waiting_for_space")
+    # No title can be removed for it, so there is nothing anybody need do.
+    assert "stuck" not in now["copy"] and "room" not in now["copy"]["can"]
 
 
 def test_a_better_copy_nobody_asked_for_is_an_admins_alone(client, fake, conn):

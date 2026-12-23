@@ -172,7 +172,7 @@
   /* A film's copy on its way has its percent in what the page reads. */
   function percent(item, v) {
     var copy = !item.episode && T.page && T.page.now() && T.page.now().copy;
-    return v.kind === 'run' && v.at === 1 && copy && copy.percent != null ? ', ' + Math.round(copy.percent) + '%' : '';
+    return v.kind === 'run' && v.at === 1 && !v.waits && copy && copy.percent != null ? ', ' + Math.round(copy.percent) + '%' : '';
   }
 
   /* *failed*: the copy the swap brought did not play either, so another may be asked for. */

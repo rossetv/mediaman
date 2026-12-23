@@ -41,6 +41,14 @@ def test_an_admin_at_the_tv_is_told_what_holds_a_title_up() -> None:
     assert admins["line"] == admins["webLine"] != viewers["line"]
 
 
+@pytest.mark.parametrize("stuck", ["doubt", "other"])
+def test_ok_on_a_question_says_where_the_tv_has_it_answered(stuck: str) -> None:
+    out = _run("needs", "ttl_stuck", stuck)
+
+    assert (out["button"], out["errors"]) == ("Needs you", [])
+    assert out["toast"].endswith("Answer it in Downloads on your phone.") is (stuck == "doubt")
+
+
 @pytest.mark.parametrize("name", ["ttl_none", "ttl_coming", "ttl_here", "ttl_lost", "ttl_room"])
 def test_the_button_has_the_icon_the_web_s_has(name: str) -> None:
     out = _run("words", name)
@@ -143,7 +151,7 @@ def test_the_content_under_the_tiles_follows_the_focus() -> None:
         "Season 3": "6 of 10 here",
         "Season 4": "34% · 12 min left",
         "Season 6": "Up next",
-        "Season 7": "Making room",
+        "Season 7": "Waiting for space",
     }
 
 

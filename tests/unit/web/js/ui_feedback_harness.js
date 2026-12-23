@@ -217,6 +217,7 @@ const stray = async () => ({
   doubleClick: [await clicked('main', 150, 2), await clicked('backdrop', 150, 2), await clicked('cancel', 150, 2)],
   // a second tap, which no browser numbers, or a slow click before the dialog could be read
   early: [await clicked('main', 250, 1), await clicked('backdrop', 250, 1), await clicked('cancel', 250, 1)],
+  cancelKey: await clicked('cancel', 100, 0),
   meant: [await clicked('main', 400, 1), await clicked('backdrop', 400, 1), await clicked('cancel', 400, 1)],
   // a double click that began in it, on its words
   run: await clicks([['title', 1000, 1], ['main', 1200, 2]]),

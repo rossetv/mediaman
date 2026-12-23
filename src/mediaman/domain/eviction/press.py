@@ -41,6 +41,7 @@ from mediaman.domain.eviction.orders import (
     write_orders,
 )
 from mediaman.domain.eviction.removed import read_there, read_watch, removals, save_watch
+from mediaman.domain.eviction.removing import DiskHangs
 from mediaman.domain.eviction.run import (
     _DISK_AUDIT_ID,
     _foresee,
@@ -60,6 +61,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_eviction_ids,
     tracked_paths,
 )
+from mediaman.domain.setup import plex_server
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.evicted import not_evicted
@@ -270,6 +272,8 @@ def work_out(
         raise Refused(
             "not_moved_in", "Bring the library over from Sonarr and Radarr first, under Settings."
         )
+    if plex_server.is_another(conn):
+        raise Refused("plex_unread", plex_server.trouble(conn) or "")
     now = now or now_utc()
     engine = current.engine()
     disks = remember_disks(conn, library_disks(conn), now, keep=False)
@@ -587,6 +591,10 @@ def _carry_out(run: _Pass, orders: list[Order]) -> None:
     """Carry out *orders*, those of one press: no title goes from any of their disks unless what
     was shown can still make the room on each."""
     conn = run.conn
+    if any(order.going and _disk_of(run, order) is None for order in orders):
+        # Whether that title went is not known, and looking for its files could hang.
+        hold(conn, orders, "disk", run.now)
+        return
     orders = _after_a_crash(conn, orders, run.time())
     held = _short_of_room(run.queue())
     # Releases that wait for room are of the queue only as long as they do.
@@ -647,9 +655,15 @@ def _elsewhere(run: _Pass, orders: Sequence[Order], refs: Collection[str]) -> li
     ]
 
 
+def _disk_of(run: _Pass, order: Order) -> LibraryDisk | None:
+    """The disk of *order*, None while it does not answer."""
+    found = (d for d in run.disks if d.disk_key == order.disk and d.trusted and not run.hangs(d))
+    return next(found, None)
+
+
 def _begin(run: _Pass, order: Order, refs: Collection[str], held: Collection[str]) -> _Work:
     """The work on *order*, its disk looked at. Raises _Waits where that cannot be."""
-    disk = next((d for d in run.disks if d.disk_key == order.disk and d.trusted), None)
+    disk = _disk_of(run, order)
     look = run.look(disk) if disk else None
     if disk is None or look is None or not _all_seen(run, refs):
         raise _Waits("disk")
@@ -721,7 +735,14 @@ def _remove_next(run: _Pass, work: _Work) -> None:
     candidate = _fewest(room, work.ready or (), need)[0]
     work.order = replace(work.order, going=candidate.media_item_id, need=need, held=None, waits="")
     save_orders(conn, [work.order])
-    freed, after = _go(run, work.disk, work.look, candidate, work.plan, work.plan.short(work.start))
+    short = work.plan.short(work.start)
+    try:
+        freed, after = _go(run, work.disk, work.look, candidate, work.plan, short)
+    except DiskHangs:
+        # What is left of it goes once the disk answers, whatever becomes of the order.
+        work.order = replace(work.order, rest=(*work.order.rest, candidate.media_item_id))
+        save_orders(conn, [work.order])
+        raise _Waits("disk") from None
     if freed is None:
         room.stay(candidate)
         work.stays.setdefault(candidate.media_item_id, _CANNOT_GO)

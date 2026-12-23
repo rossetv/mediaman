@@ -225,9 +225,17 @@ _ADDED_COLUMNS = (
     ("engine_grabs", "picked", "INTEGER NOT NULL DEFAULT 0"),
     # 1 when the download is kept for a person to say whether it is another title's.
     ("engine_grabs", "in_doubt", "INTEGER NOT NULL DEFAULT 0"),
+    # What a person would use of a download kept so, as JSON, with the ids of the files they were told
+    # it replaces; and 1 once they said that it is the title's.
+    ("engine_grabs", "kept_file", "TEXT"),
+    ("engine_grabs", "used", "INTEGER NOT NULL DEFAULT 0"),
     # 1 when its name left open whether it is the title's, and no person chose it: no title goes
     # for its room.
     ("engine_grabs", "unsure", "INTEGER NOT NULL DEFAULT 0"),
+    # Since when its import waits for someone who may only be watching the file it replaces.
+    ("engine_grabs", "doubted_since", "TEXT"),
+    # The size of the file to import: what a stopped import may take back out of the library.
+    ("engine_import_steps", "size_bytes", "INTEGER"),
     # 1 while nothing is to take the file's place by itself: a person stopped a copy of it.
     ("engine_movie_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
     ("engine_episode_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),

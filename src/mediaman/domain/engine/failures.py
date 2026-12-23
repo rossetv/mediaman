@@ -231,9 +231,14 @@ def deleted_by_hand(conn: sqlite3.Connection, kind: str, title_id: int, release:
 
 def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
     """Each grab held for a fault of ours, in plain words for the admin, as health reports."""
+    from mediaman.domain.engine.importing.run import USED
+
     rows = conn.execute(
         "SELECT release_title, last_error FROM engine_grabs"
-        " WHERE state = 'held' AND our_fault = 1 ORDER BY state_since, id"
+        # One a person has just said is the title's is no problem.
+        " WHERE state = 'held' AND our_fault = 1 AND COALESCE(last_error, '') != ?"
+        " ORDER BY state_since, id",
+        (USED,),
     ).fetchall()
     return tuple(
         f"{r['release_title']} is held: {plain_reason(r['last_error'] or 'no reason given')}"

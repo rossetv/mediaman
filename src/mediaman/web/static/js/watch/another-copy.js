@@ -36,6 +36,8 @@
   var DOWNLOAD_POLL_MS = 30000;
   var UNDER_WAY = { looking: 0, downloading: 1, replacing: 2 };
   var STEPS = ['Looking for a copy that plays', 'Downloading it', 'Replacing the old copy'];
+  // The second of them while the copy found is not fetched yet for want of room.
+  var WAITS = 'Waiting for space';
   var LEAVE = 'You can leave this page — the copy keeps coming.';
   var OFFER_TITLE = 'This file can’t play here';
   // Only a Dolby Vision 5 file has a rule for a copy that plays; any other is a different release, with no proof.
@@ -62,6 +64,9 @@
     note: 'The one here stays until the new one is in.',
     steps: ['Look for a copy', 'Download it', 'Swap it in'],
     rows: ['Looking for another copy…', 'Another copy is coming', 'Swapping it in'],
+    // The second of each while the copy found is not fetched yet for want of room.
+    waitsStep: 'Wait for space',
+    waitsRow: 'Another copy waits for space',
     leave: 'You can close this. The one here plays on until the new one is in.',
     twice: 'It has been replaced twice, which is the most it does by itself. ',
   };
@@ -78,7 +83,8 @@
     var s = data && data.step;
     if (UNDER_WAY[s] !== undefined) {
       var at = UNDER_WAY[s];
-      return { name: 'run-' + s, kind: 'run', at: at, title: 'Getting another copy', line: STEPS[at] + ' (' + (at + 1) + ' of ' + STEPS.length + ')', note: LEAVE };
+      var waits = s === 'downloading' && data.waits === true;
+      return { name: 'run-' + (waits ? 'waiting' : s), kind: 'run', at: at, waits: waits, title: 'Getting another copy', line: (waits ? WAITS : STEPS[at]) + ' (' + (at + 1) + ' of ' + STEPS.length + ')', note: LEAVE };
     }
     if (s === 'done') {
       // The server's own words where it has them, as when the file was changed by someone else meanwhile.
@@ -106,10 +112,9 @@
       v.note = POOR.note;
       v.label = v.short = 'Get another copy';
     } else if (v.kind === 'run') {
-      v.steps = POOR.steps;
-      v.line = POOR.rows[v.at];
+      v.steps = v.waits ? [POOR.steps[0], POOR.waitsStep, POOR.steps[2]] : POOR.steps;
+      v.line = v.short = v.waits ? POOR.waitsRow : POOR.rows[v.at];
       v.note = POOR.leave;
-      v.short = POOR.rows[v.at];
     } else if (v.done) {
       v.title = 'The new copy is in';
       v.line = data.reason || 'Press play to try it.';
@@ -220,7 +225,7 @@
     function schedule() {
       // Nothing is under way while the offer shows: the press is what starts it.
       if (closed || ended || timer || polling || document.hidden || showing === 'offer') return;
-      timer = setTimeout(MM.api.poll(poll), showing === 'run-downloading' ? DOWNLOAD_POLL_MS : POLL_MS);
+      timer = setTimeout(MM.api.poll(poll), showing === 'run-downloading' || showing === 'run-waiting' ? DOWNLOAD_POLL_MS : POLL_MS);
     }
 
     function onVisible() {
@@ -316,7 +321,7 @@
       var acts = [['Back', function () { if (o.onBack) o.onBack(); }]];
       var parts;
       if (v.kind === 'run') {
-        parts = [steps(v.at), note(v.note)];
+        parts = [steps(v.at, v.waits ? [STEPS[0], WAITS, STEPS[2]] : null), note(v.note)];
       } else if (v.done) {
         var all = el('ol', 'copy-steps');
         STEPS.forEach(function (text) { all.appendChild(row('done', text)); });

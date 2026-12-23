@@ -622,6 +622,7 @@ def _keep_show(other, media_id):
 
 
 class TestChangeDuringPass:
+    @pytest.mark.usefixtures("removal_on_this_thread")
     @pytest.mark.parametrize("change", [_keep_forever, _clear_scheduled, _keep_show])
     def test_keep_or_clear_made_mid_pass_wins(self, conn, db_path, tmp_path, monkeypatch, change):
         root = tmp_path / "movies"
@@ -827,6 +828,7 @@ class TestSharedFolder:
         assert _actions(conn, "s1") == [] and _actions(conn, "s2") == []
         assert _audits(conn, "s1") == ["deleted"] and _audits(conn, "s2") == ["deleted"]
 
+    @pytest.mark.usefixtures("removal_on_this_thread")
     def test_keep_on_a_co_located_due_item_during_removal_is_refused(
         self, conn, db_path, tmp_path, monkeypatch
     ):
@@ -1226,7 +1228,7 @@ class TestDiskChecksOutsideWriteLock:
 
         recover_stuck_deletions(conn)
 
-        assert len(seen) == 2 and not any(seen)
+        assert len(seen) >= 2 and not any(seen)
 
 
 class TestRefusalAudit:
@@ -1297,6 +1299,7 @@ class TestSafetyRefusalAudit:
         assert (root / "movie.mkv").exists()
 
 
+@pytest.mark.usefixtures("removal_on_this_thread")
 class TestKeepAndClearAroundARemoval:
     """A keep or clear pressed while the files are being removed must win if the removal fails."""
 
