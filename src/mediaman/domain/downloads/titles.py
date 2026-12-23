@@ -41,6 +41,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
@@ -196,8 +197,10 @@ class Kept(TypedDict):
     stops_pick: bool
     #: How many more of the title wait after this one.
     more: int
-    #: Only found, and not downloaded: titles may go to make room for it.
+    #: Only found, and not downloaded: it waits for room.
     found: bool
+    #: Titles may go for it after a yes with no further press, as eviction is on.
+    evicts: bool
 
 
 class Item(TypedDict):
@@ -635,7 +638,7 @@ def _with_year(engine: Engine, row: Row) -> str:
     return f"{title} ({known.year})"
 
 
-def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem]) -> Row:
+def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: bool) -> Row:
     """*row* with the first of *waits*, or else of the releases found for it, put to an admin, unless
     something else of it is stuck: that comes first, but for a picked copy that only waits for room
     to be fetched, which could take days."""
@@ -670,6 +673,7 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem]) -> Row:
         "stops_pick": first.stops_pick,
         "more": len(waits) - 1,
         "found": first.found,
+        "evicts": evicts,
     }
     return replace(
         row,
@@ -1160,10 +1164,13 @@ def _gathered(conn: sqlite3.Connection) -> Built:
     return Built(response, tuple(rows), outage, _doubted(kept))
 
 
-def _asked_of(engine: Engine, found: Built) -> Built:
+def _asked_of(conn: sqlite3.Connection, engine: Engine, found: Built) -> Built:
     """*found* with what a person has to say of a copy put to an admin in its title's row."""
     waits = {f"{key.kind}-{key.tmdb_id}": kept for key, kept in found.doubted.items()}
-    rows = [_asking(engine, row, waits.get(row.item["key"], ())) for row in found.rows]
+    evicts = read_eviction_config(conn).mode == "on"
+    rows = [
+        _asking(engine, row, waits.get(row.item["key"], ()), evicts=evicts) for row in found.rows
+    ]
     return replace(found, rows=tuple(_ordered(rows)), doubted={})
 
 
@@ -1175,7 +1182,7 @@ def _build(conn: sqlite3.Connection, secret_key: str, *, ask_posters: bool = Tru
     try:
         engine = current.engine()
         rows = _dress(conn, secret_key, engine, found.rows, today, ask_posters=ask_posters)
-        return _asked_of(engine, replace(found, rows=tuple(_labelled(conn, engine, rows))))
+        return _asked_of(conn, engine, replace(found, rows=tuple(_labelled(conn, engine, rows))))
     except EngineError:
         return Built(found.response, outage="engine")
 
@@ -1499,7 +1506,7 @@ def standing(conn: sqlite3.Connection) -> Built:
         return held
     found = _gathered(conn)
     try:
-        return _asked_of(current.engine(), found) if found.rows else found
+        return _asked_of(conn, current.engine(), found) if found.rows else found
     except EngineError:
         return Built(found.response, outage="engine")
 

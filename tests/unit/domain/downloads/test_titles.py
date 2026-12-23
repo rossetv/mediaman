@@ -180,7 +180,7 @@ def test_a_copy_that_may_be_another_titles_is_the_titles_one_row_and_asks_an_adm
     assert item["kept"] == {
         "download": ref, "file": "Ember.Coast.mkv", "videos": 1, "bytes": 4000,
         "why": "its name says Ember Coast (1998)", "replaces": [], "more": 0, "found": False,
-        "stops_pick": False,
+        "stops_pick": False, "evicts": False,
     }  # fmt: skip
     assert item["can"][-2:] == ["use", "remove"] and item["href"]
     # Which one it is about is the question: its year is told though no other has its name.
@@ -211,6 +211,22 @@ def test_a_release_found_in_doubt_asks_an_admin_and_a_viewer_reads_that_it_is_lo
         "unsure_no_space",
     )
     assert seen["can"] == ["forget"] and not {"stuck", "kept"} & seen.keys()
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_the_question_says_whether_a_yes_may_remove_titles_by_itself(conn, people, fake, mode):
+    insert_settings(conn, eviction_mode=mode)
+    fake.add_title(FILM)
+    fake.find_in_doubt(FILM, "Ember.Coast.1080p", "its name could also mean another")
+
+    asked = [
+        _one(conn),
+        titles.one(conn, titles.standing(conn), "movie-601", "alex", admin=True),
+    ]
+    titles.forget_built()  # read again without what only draws the list
+    asked.append(titles.one(conn, titles.standing(conn), "movie-601", "alex", admin=True))
+
+    assert [item["kept"]["evicts"] for item in asked] == [mode == "on"] * 3
 
 
 def test_what_else_of_the_title_moves_or_is_stuck_keeps_its_say(conn, people, fake):
