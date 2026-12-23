@@ -383,8 +383,8 @@ def test_the_searches_of_what_is_missing_never_leave_the_feed_unread(home, limit
 
     assert read
     assert limited.searched + len(read) <= limit // 2
-    # From eight a day there is some for both.
-    assert bool(limited.searched) == (limit >= 8)
+    # From four a day there is some for both.
+    assert bool(limited.searched) == (limit >= 4)
 
 
 @pytest.mark.parametrize("limit", [2, 3, 5, 100])
@@ -422,6 +422,27 @@ def test_with_presses_past_their_half_the_waiting_searches_come_to_an_end(
     assert limited.searched - before < limit - presses
     # Without a limit, each search asks a few times at most.
     assert unlimited is None or unlimited.searched < 20
+
+
+@pytest.mark.parametrize("limit", [4, 5, 7])
+def test_a_limit_of_a_few_searches_still_finds_what_is_missing(home, limit):
+    films = [f"Old.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA" for n in range(6)]
+    indexer = home.indexer(
+        *(post(name, gb=8, hours=24 * 300) for name in films),
+        daily_query_limit=limit,
+        rss_enabled=True,
+    )
+    indexer.rss = lambda *_args, **_kwargs: []
+    for n in range(6):
+        home.film(f"Old Film {n}")
+    home.now = NOW.replace(hour=0)
+
+    for _ in range(6 * 24):
+        home.search_due()
+        home.poll()
+        home.now += timedelta(hours=1)
+
+    assert sorted(home.client.sent) == films
 
 
 @pytest.mark.parametrize(("limit", "unasked"), [(1, 0), (2, 1), (5, 2), (8, 4)])

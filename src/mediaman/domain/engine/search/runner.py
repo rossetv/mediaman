@@ -17,8 +17,8 @@ An indexer's health is settled once per search from all its answers, so one slow
 counted as failing once, not once per query. All that nobody pressed for, the feed and a copy
 check among it (unless a download a person asked for is under way), shares ``AUTOMATIC_SHARE`` of
 each indexer's daily queries and downloads, counted apart from what a person presses for, so the
-rest is kept for them. The feed goes first: what it has yet to read with of its part (``RSS_SHARE``, or
-under ``SMALL_LIMIT`` the whole share) is kept from presses and every other search. The backlog
+rest is kept for them. The feed goes first: what it has yet to read with of its part
+(``RSS_SHARE``) is kept from presses and every other search. The backlog
 and the sweep ask an indexer only while their queries are behind an even spread over the day of
 ``BACKLOG_PACE`` of what the feed leaves, so the new episodes find some at any hour. A search
 of the backlog made without an indexer that had none left is owed to it, and is brought forward
@@ -164,7 +164,6 @@ CANDIDATES_KEPT = timedelta(hours=6)
 AUTOMATIC_SHARE = 0.5
 #: The feed's part of the daily queries, out of that share: the other searches have as much.
 RSS_SHARE = 0.25
-SMALL_LIMIT = 8
 _COUNTING = threading.Lock()
 #: The part of that share the backlog and the sweep are spread over the day. The rest is there
 #: for an evening's new episodes, which would else wait for the next day.
@@ -2082,9 +2081,9 @@ def _automatic_part(limit: int) -> int:
 
 
 def feed_part(limit: int) -> int:
-    """The queries of a daily *limit* the feed may read with: under ``SMALL_LIMIT`` all of the
-    automatic share, as new releases come by it."""
-    return _automatic_part(limit) if limit < SMALL_LIMIT else int(limit * RSS_SHARE)
+    """The queries of a daily *limit* the feed may read with: one at least, where the automatic
+    share holds any."""
+    return max(1, int(limit * RSS_SHARE)) if _automatic_part(limit) else 0
 
 
 def _unasked_key(indexer_id: int) -> str:
