@@ -78,6 +78,8 @@ CHOSEN_OVER = "chosen_over"
 _OWED_KEY = "owed_searches"
 #: What the ``engine_meta`` keys of the backlog's last ask by a name start with, one a unit.
 _BY_NAME = "by_name:"
+#: The same of a person's last press for a unit: a search it finds waiting keeps its own time.
+_PRESSED = "pressed:"
 #: How a search ends that found, of what is missing, only packs left out for their videos' names.
 UNNAMED_PACKS = "unnamed_packs"
 
@@ -146,15 +148,10 @@ def enqueue(
             )
             return int(cur.lastrowid or 0)
         if reason == "retry":  # what it is for waits for nothing
-            if row["outcome"] == IN_LINE:  # what was imported since is counted from here
-                conn.execute(
-                    "UPDATE engine_search_jobs SET created_at = MAX(created_at, ?) WHERE id = ?",
-                    (now, row["id"]),
-                )
             conn.execute("UPDATE engine_search_jobs SET outcome = NULL WHERE id = ?", (row["id"],))
         if priority > row["priority"]:
             # When it was last asked for is read from here. A press that waits keeps its place,
-            # and a retry the moment what has come or been stopped since is counted from.
+            # and a retry its time, as it is no new asking for what a person stopped.
             if reason == "press" and row["reason"] != "retry":
                 conn.execute(
                     "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?", (now, row["id"])
@@ -165,6 +162,37 @@ def enqueue(
                 (reason, priority, requested_by, row["id"]),
             )
         return int(row["id"])
+
+
+def _pressed_key(unit: Unit) -> str:
+    return f"{_PRESSED}{unit.kind}:{unit.title_id}:{_season_param(unit)}"
+
+
+def note_press(conn: sqlite3.Connection, unit: Unit, now: str) -> None:
+    """Keep that a person pressed for *unit* at *now*."""
+    with own_transaction(conn):
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (_pressed_key(unit), now),
+        )
+
+
+def asked_at(conn: sqlite3.Connection, unit: Unit) -> str:
+    """When *unit* was last pressed for or a search of it planned; when its title was added if
+    neither is known."""
+    table = "engine_movies" if unit.kind == "movie" else "engine_series"
+    row = conn.execute(
+        "SELECT MAX(at) FROM (SELECT created_at AS at FROM engine_search_jobs WHERE kind = ?"  # nosec B608
+        " AND title_id = ? AND (season_number IS ? OR season_number IS NULL)"
+        " AND reason NOT IN ('retry', 'chosen')"
+        # A download deleted in the client is written down as a search of the backlog.
+        " AND COALESCE(outcome, '') != 'deleted_by_hand'"
+        " UNION ALL SELECT value FROM engine_meta WHERE key = ?"
+        f" UNION ALL SELECT added_at FROM {table} WHERE id = ?)",
+        (unit.kind, unit.title_id, _season_param(unit), _pressed_key(unit), unit.title_id),
+    ).fetchone()
+    return str(row[0] or "")
 
 
 def mark_in_line(conn: sqlite3.Connection, job_ids: Collection[int]) -> None:
@@ -635,11 +663,12 @@ def failed_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
 
 
 def stopped_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
-    """The episodes (or the film) of the unit's title whose last download a person stopped: here,
-    or by deleting it in the download client."""
+    """The episodes (or the film) of the unit's title whose last download a person stopped, here
+    or by deleting it in the download client, since the unit was last pressed or planned for."""
     by_them = (STOPPED, DELETED_BY_HAND, "cancelled by request")
     marks = ", ".join("?" for _ in by_them)
-    return _last_ended(conn, unit, f"g.state = 'cancelled' AND g.last_error IN ({marks})", by_them)
+    so = f"g.state = 'cancelled' AND g.last_error IN ({marks}) AND g.state_since >= ?"
+    return _last_ended(conn, unit, so, (*by_them, asked_at(conn, unit)))
 
 
 def _last_ended(

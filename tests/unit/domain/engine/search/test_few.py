@@ -549,6 +549,21 @@ def _restart(home) -> None:
     _hold(home)
 
 
+def _failed(home, name: str) -> None:
+    """The latest download of *name* comes to nothing."""
+    home.now += timedelta(minutes=5)
+    grab = _latest_grab(home, name)["id"]
+    state.set_grab_state(home.conn, grab, "downloading", home.now.isoformat())
+    failures.release_failed(
+        home.conn,
+        grab,
+        "the download failed",
+        now=home.now.isoformat(),
+        next_release=lambda unit: home.parts[0].retry_next(unit, asked=False),
+    )
+    home.run_waiting()
+
+
 @pytest.mark.parametrize("stop", [_deleted_in_the_client, _cancelled])
 @pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted"])
 @pytest.mark.parametrize("pressed", [True, False], ids=["pressed", "by itself"])
@@ -576,20 +591,23 @@ def test_a_stopped_download_is_not_sent_again_from_the_line(home, stop, restarte
     assert _places(home.client.sent[8:]) == ["S01E01"]
 
 
-def test_a_new_press_takes_a_stopped_episode_at_once_though_the_title_is_full(home):
-    home.indexer(*_season(1, 8))
-    show = home.show(episodes=_episodes((1, 8)))
+def test_stopped_episodes_wait_their_turn_when_their_season_is_pressed_again(home):
+    home.indexer(*_season(1, 12))
+    show = home.show(episodes=_episodes((1, 12)))
     unit = Unit("tv", show, 1)
     home.press(unit)
-    _deleted_in_the_client(home, home.client.sent[0])
-    home.run_waiting()
-    assert len(_under_way(home)) == 4
     _hold(home)
+    for name in list(home.client.sent[:3]):
+        _deleted_in_the_client(home, name)
+        home.run_waiting()
 
     home.now += timedelta(minutes=1)
     home.parts[0].run_job(home.parts[0].press(unit))
+    assert len(_under_way(home)) == 4
 
-    assert _places(home.client.sent[5:]) == ["S01E01"]
+    _restart(home)
+    assert _all_arrive(home) == 4
+    assert _files(home) == 12
 
 
 def test_a_stopped_season_pack_is_not_sent_again_from_the_line(home):
@@ -634,3 +652,37 @@ def test_a_failure_after_a_stop_does_not_bring_the_stopped_one_back(home):
     home.fail()  # its own next copy follows, and the freed place is not the stopped one's
 
     assert "S01E01" not in _places(home.client.sent[4:])
+
+
+def test_a_stopped_episode_stays_away_though_others_are_stopped_and_fail_later(home):
+    home.indexer(*_season(1, 12))
+    show = home.show(episodes=_episodes((1, 12)))
+    home.press(Unit("tv", show, 1))
+    _hold(home)
+    for name in list(home.client.sent[:2]):
+        _deleted_in_the_client(home, name)
+        home.run_waiting()
+    _restart(home)
+
+    _failed(home, _under_way(home)[0])
+    _all_arrive(home)
+
+    again = {"S01E01", "S01E02"}.intersection(_places(home.client.sent[2:]))
+    assert (again, _files(home)) == (set(), 9)
+
+
+@pytest.mark.parametrize("single", [False, True], ids=["no other copy", "a copy of its own"])
+def test_a_release_holding_a_stopped_episode_still_brings_what_nothing_else_has(home, single):
+    indexer = home.indexer(_copy(1, 1, "ALPHA"), *_season(1, 6)[2:])
+    show = home.show(episodes=_episodes((1, 6)))
+    home.press(Unit("tv", show, 1))
+    _hold(home)
+    double = post("Example.Show.S01E01E02.1080p.WEB-DL.x264-ALPHA", gb=3, hours=300)
+    indexer.posts += [double, _copy(1, 2, "BRAVO")] if single else [double]
+
+    _deleted_in_the_client(home, home.client.sent[0])
+    _restart(home)
+    home.run_waiting()
+    _all_arrive(home)
+
+    assert (double.name in home.client.sent, _files(home)) == (not single, 5 if single else 6)
