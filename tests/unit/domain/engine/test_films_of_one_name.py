@@ -37,7 +37,7 @@ class Films(World):
         self.films = store.add_root_folder(conn, "movie", str(films), ISO)
         self.film = self.add("Lantern", 801, 2019, 100)
         self.unit = Unit("movie", self.film)
-        self.tags = {"categories": (2040,)}
+        self.tags = {"categories": (2040,), "size": 8 * 1024**3}  # no thin 4K copy
 
     def add(self, title, tmdb_id, year, minutes, *, path=None):
         film = store.add_movie(

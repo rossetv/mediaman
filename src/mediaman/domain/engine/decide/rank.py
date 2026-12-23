@@ -3,10 +3,12 @@ the most wanted episodes.
 
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 DecisionEngine/DownloadDecisionComparer.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
-Order, first difference wins: quality, revision, language (Dolby Vision breaks a tie), episode
-count (a season pack outranks any other release, then a standard show prefers fewer episodes and
-an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up to a week,
-then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
+Order, first difference wins: language (the one asked for, then the original), a copy to take
+only where there is no other (``specs.awkward``), quality, revision, which languages a tie holds,
+Dolby Vision (after the rest where nothing else shows it too), episode count (a season pack
+outranks any other release, then a standard show prefers fewer episodes and an anime more), lowest
+episode, indexer priority, age (under an hour, up to a day, up to a week, then logarithmic buckets,
+newer first) and size (in 200 MB steps per episode, larger first).
 A release that may be another show's of the same name comes after all that are not, and of those
 one tagged with the title's id first; one known by that id alone, where no other title has the name,
 comes after those as good that say so themselves, a pack too.
@@ -24,6 +26,7 @@ from math import log10
 
 from mediaman.domain.engine.decide.types import Candidate, TitleContext
 from mediaman.domain.engine.decide.whose import Says
+from mediaman.domain.engine.release.quality import Source
 
 #: Twins differ in size by at most this share of the larger, and in posting time by at most this.
 TWIN_SIZE_TOLERANCE = 0.001
@@ -168,12 +171,23 @@ def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
     return -1 if chosen(c, ctx) else _DOUBT.get(c.whose.says, tagged), unsure(c, ctx)
 
 
+def _picture(c: Candidate, ctx: TitleContext) -> int:
+    """1 for Dolby Vision with a picture behind it, -1 for it alone, which a screen without it
+    shows in wrong colours, 0 for the rest."""
+    if not (c.dolby_vision and ctx.merged.dolby_vision_allowed):
+        return 0
+    return 1 if c.parsed.hdr or c.quality.source is Source.BLURAY else -1
+
+
 def _key(
     c: Candidate, ctx: TitleContext, numbers: dict[int, tuple[int, int]], now: datetime
 ) -> tuple[int | float | tuple[int, int], ...]:
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import awkward
+
     doubt, by_id = _doubt(c, ctx)
     quality = ctx.merged.rank(c.quality)
-    score = ctx.merged.ranking_score(list(c.languages), c.dolby_vision, ctx.original_language)
+    languages = list(c.languages)
     lowest = min((numbers.get(i, (0, 0)) for i in c.episode_ids), default=(0, 0))
     count = len(c.episode_ids)
     return (
@@ -181,10 +195,14 @@ def _key(
         # its quality: the other show's may come in a better one. One with a year that is no
         # show's comes last.
         doubt,
+        # The language comes before the picture: a dub is not watched however sharp it is.
+        ctx.merged.sound(languages, ctx.original_language),
+        bool(awkward(c, ctx)),
         -(quality if quality is not None else -1),
         -c.revision.real,
         -c.revision.version,
-        -score,
+        -_picture(c, ctx),
+        *ctx.merged.language_tie(languages, ctx.original_language),
         by_id,
         not c.season_pack,
         -count if ctx.series_type == "anime" else count,

@@ -86,6 +86,7 @@ from mediaman.domain.engine.decide.rank import (
 )
 from mediaman.domain.engine.decide.specs import (
     a_surer_may_come,
+    awkward,
     chosen,
     doubt_of,
     evaluate,
@@ -1004,6 +1005,7 @@ class SearchRunner:
                 or there is None
                 or offered < there
                 or gives_up_language(file, score)
+                or (awkward(candidate, ctx) and not chosen(candidate, ctx))
                 or (offered == there and (candidate.revision < file.revision or score < file.score))
             ):
                 kept[slot] = file
