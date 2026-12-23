@@ -1025,7 +1025,7 @@ def test_posts_that_name_no_group_are_not_held_against_each_other(home):
     assert len(home.client.sent) == 12
 
 
-def _refused_twin(home, reason: str, posted_after_days: float) -> bool:
+def _refused_twin(home, reason: str, posted_after_days: float, judged_after_days: int = 3) -> bool:
     """Whether a repost is refused of a release blocklisted for *reason*."""
     home.indexer()
     show = home.show()
@@ -1034,7 +1034,7 @@ def _refused_twin(home, reason: str, posted_after_days: float) -> bool:
         home.conn, "tv", show, name, NOW.isoformat(), guid="gone", size_bytes=2 * 1024**3,
         reason=reason,
     )  # fmt: skip
-    home.now = NOW + timedelta(days=3)
+    home.now = NOW + timedelta(days=judged_after_days)
     twin = post(f"{name}-xpost", gb=2, hours=-24 * posted_after_days + 1)
     home.indexers[0].posts = [twin]
     ctx = load_context(home.conn, Unit("tv", show, 1), home.now)
@@ -1055,3 +1055,22 @@ def test_a_repost_is_refused_only_when_it_was_there_as_the_download_failed(
 @pytest.mark.parametrize("reason", [GONE, SUSPECT, failures.SKIPPED, news_server.SET_ASIDE])
 def test_what_says_nothing_of_a_post_refuses_no_repost_of_it(home, reason):
     assert not _refused_twin(home, reason, 0)
+
+
+def test_the_only_copy_left_posted_again_before_the_failure_arrives_after_a_week(home):
+    original = post("Example.Film.2019.1080p.BluRay.x264-ALPHA", gb=8, hours=300)
+    indexer = home.indexer(original)
+    film = home.film()
+    home.press(film)
+    indexer.posts = [post(f"{original.name}-xpost", gb=8, hours=200)]
+    _fail(home, original.name)
+
+    home.pass_time(timedelta(days=6))
+    assert home.client.sent == [original.name]
+    home.pass_time(timedelta(days=14))
+
+    assert home.client.sent == [original.name, f"{original.name}-xpost"]
+
+
+def test_a_repost_of_what_a_person_turned_down_stays_refused(home):
+    assert _refused_twin(home, state.REFUSED, 0, judged_after_days=30)

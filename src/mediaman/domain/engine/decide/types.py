@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import NamedTuple
 
@@ -59,6 +59,11 @@ class KnownName:
     #: Set when the name is an alias; ``season`` then ties it to one season, or None for all.
     alias: str | None = None
     season: int | None = None
+
+
+#: A release group left out, and a repost refused, are tried again this long after: else what only
+#: they offer would never be fetched unless a person asked.
+TRY_AGAIN = timedelta(days=7)
 
 
 class GroupRecord(NamedTuple):
@@ -136,6 +141,8 @@ class TitleContext:
     #: The record of a release group's downloads, by its name in small letters and a slot, whose
     #: season it is of; None for a group that has had none there, and for releases naming none.
     record_of: Callable[[str, int | None], GroupRecord | None] = lambda _group, _slot: None
+    #: When the context was read; None where nothing lapses with time.
+    read_at: datetime | None = None
     #: Slots whose file counts as none, as it is another title's: the right copy takes its place.
     mistaken: frozenset[int] = frozenset()
     #: Of those the ones whose file is being replaced for its language.

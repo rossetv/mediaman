@@ -42,7 +42,7 @@ from mediaman.domain.engine.api import DELETED_BY_HAND as DELETED_BY_HAND
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
-from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
+from mediaman.domain.engine.decide.types import TRY_AGAIN, Candidate, TitleContext, Unit
 from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.news_server import SET_ASIDE
@@ -123,9 +123,9 @@ class BadUploads(NamedTuple):
     shut: dict[int, str]
     #: Of its seasons those whose packs are, as ``_shut_packs``.
     packs: dict[int, str]
-    #: The size, and when the entry was made, of each that came to nothing or was turned down and
-    #: was not another title's.
-    dropped: Mapping[tuple[str, ...], list[tuple[int, str]]] = MappingProxyType({})
+    #: The size, when the entry was made, and whether a person turned it down, of each that came to
+    #: nothing or was turned down and was not another title's.
+    dropped: Mapping[tuple[str, ...], list[tuple[int, str, bool]]] = MappingProxyType({})
 
 
 def articles_missing(job: DownloadJob) -> bool:
@@ -486,7 +486,7 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
     # These say nothing of the post itself, which another may well have whole.
     not_the_post = (GONE, SUSPECT, SKIPPED, SET_ASIDE)
     broken: dict[tuple[str, ...], list[int]] = {}
-    dropped: dict[tuple[str, ...], list[tuple[int, str]]] = {}
+    dropped: dict[tuple[str, ...], list[tuple[int, str, bool]]] = {}
     for title, size, reason, made in conn.execute(
         "SELECT release_title, size_bytes, reason, created_at FROM engine_blocklist WHERE kind = ?"
         " AND title_id = ? AND size_bytes IS NOT NULL AND reason NOT LIKE ? AND reason NOT LIKE ?",
@@ -495,7 +495,9 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
         if reason in PROVED_BAD:
             broken.setdefault(release_key(title), []).append(size)
         if reason not in not_the_post:
-            dropped.setdefault(release_key(title, with_year=True), []).append((size, made))
+            theirs = reason in (state.REFUSED, state.TRIED_ANOTHER)
+            entry = size, made, theirs
+            dropped.setdefault(release_key(title, with_year=True), []).append(entry)
     others: dict[tuple[str, ...], list[int]] = {}
     for title, size in conn.execute(
         "SELECT release_title, size_bytes FROM engine_blocklist WHERE kind = ? AND title_id = ?"
@@ -701,24 +703,27 @@ def is_blocked(
             candidate.parsed.release_group or _is_near(candidate.size_bytes, sizes)
         ):
             return True
-        if candidate.parsed.release_group and _is_repost(candidate, bad):
+        if candidate.parsed.release_group and _is_repost(ctx, candidate, bad):
             return True
     if not bad.broken or not candidate.parsed.release_group:
         return False
     return _is_near(candidate.size_bytes, bad.broken.get(release_key(candidate.name), ()))
 
 
-def _is_repost(candidate: Candidate, bad: BadUploads) -> bool:
+def _is_repost(ctx: TitleContext, candidate: Candidate, bad: BadUploads) -> bool:
     """Whether *candidate* is one of *bad.dropped* under another name, "-xpost" and the like. One
-    posted since is a new upload, which may well be whole."""
+    posted since is a new upload, which may well be whole. An older one is tried after
+    ``TRY_AGAIN``, as it may be the only copy left, unless a person turned the release down: its
+    own failure blocks it, so once at most."""
     if candidate.published_at is None:
         return False
     posted = datetime.fromisoformat(candidate.published_at)
-    there = [
-        size
-        for size, made in bad.dropped.get(release_key(candidate.name, with_year=True), ())
-        if posted <= datetime.fromisoformat(made)
-    ]
+    there = []
+    for size, made, theirs in bad.dropped.get(release_key(candidate.name, with_year=True), ()):
+        at = datetime.fromisoformat(made)
+        lapsed = ctx.read_at is not None and ctx.read_at - at >= TRY_AGAIN
+        if posted <= at and (theirs or not lapsed):
+            there.append(size)
     return _is_near(candidate.size_bytes, there)
 
 

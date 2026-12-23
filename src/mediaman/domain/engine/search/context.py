@@ -17,6 +17,7 @@ from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import (
+    TRY_AGAIN,
     Candidate,
     Episode,
     GroupRecord,
@@ -38,9 +39,6 @@ from mediaman.domain.engine.release.upgrade import Standing
 #: A season pack is taken once every episode in it has aired, or airs within this. Only the
 #: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
 AIRS_SOON = timedelta(days=1)
-#: A group left out is tried again this long after its last dead post: else what only it posts
-#: would never be fetched unless a person asked.
-TRY_AGAIN = timedelta(days=7)
 #: An id a title's folder may be tagged with: "{tvdb-77}", "[tmdbid-77]".
 _ID_TAG = re.compile(r"[\[{](?:tvdb|tmdb|imdb)(?:id)?[-=][^\]}]*[\]}]", re.I)
 
@@ -407,6 +405,7 @@ def _movie(
     return replace(
         base,
         record_of=_record_of(conn, base, base.series_type, now),
+        read_at=now,
         show=film,
         namesakes=tuple(others),
         # A release a year off can be another film of the name that the library does not
@@ -527,6 +526,7 @@ def _series(
         namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),
         record_of=_record_of(conn, base, series["series_type"], now),
+        read_at=now,
         # The first season is numbered alike by the sources and by releases. A frozen series
         # takes no new episode while XEM is silent, and its stored numbers need no XEM.
         awaiting_xem=frozenset(e.id for e in episodes if e.scene_season is None and e.season != 1)
