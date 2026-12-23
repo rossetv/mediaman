@@ -23,7 +23,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import WaitingFull
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.config import SavedClient
-from mediaman.platform.db import init_db, set_connection
+from mediaman.platform.db import get_db, init_db, set_connection
 from mediaman.shared.time import now_utc
 from tests.unit.domain.engine.clients.test_nzbget_setup import (
     CONFIG,
@@ -593,6 +593,25 @@ def test_a_new_nzbget_is_sent_nothing_while_its_disks_are_tested(conn, nzbget):
     _look()
 
     assert held and all(held)
+
+
+def test_a_name_told_while_nzbget_is_looked_at_is_taken_up_at_once(conn, nzbget, tmp_path):
+    client = config_store.list_clients(conn, KEY)[0]["id"]
+    config_store.add_path_mapping(conn, client, "/wrong", str(tmp_path / "tv"))
+
+    def tested(folder):
+        if not folder.startswith("/wrong"):
+            return ""
+        config_store.add_path_mapping(get_db(), client, "/shows", str(tmp_path / "tv"))
+        nzbget_right.look(KEY, asked=True)
+        return NOT_THERE
+
+    nzbget.why_not = tested
+
+    _look()
+
+    assert b"DestDir=/shows/.mediaman-incoming/mm-tv" in nzbget.file
+    assert len(nzbget.tested) == 2
 
 
 def test_a_home_that_downloads_is_not_held_by_a_folder_nzbget_does_not_have(conn, nzbget, tmp_path):
