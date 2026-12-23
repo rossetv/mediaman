@@ -80,6 +80,13 @@ const scenarios = {
     p.api.get(URL, recent);
     return p.sent.length;
   },
+  async aConnectionCheckLeavesTheReads() {
+    const p = load();
+    p.api.get(URL, recent);
+    p.api.post('/api/settings/test/plex?auto=1');
+    p.api.get(URL, recent);
+    return p.sent.filter((r) => r.method === 'GET').length;
+  },
   async asksAgainAfterAFailure() {
     const p = load();
     p.api.get(URL, recent).catch(() => {});

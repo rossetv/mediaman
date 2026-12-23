@@ -34,3 +34,7 @@ def test_an_answer_of_moments_ago_serves_only_who_asked_for_a_recent_one(seen) -
 def test_after_a_write_or_a_failure_the_server_is_asked_again(seen) -> None:
     assert seen["asksAgainAfterAWrite"] == 3
     assert seen["asksAgainAfterAFailure"] == 2
+
+
+def test_checking_a_connection_changes_nothing_so_the_read_is_still_shared(seen) -> None:
+    assert seen["aConnectionCheckLeavesTheReads"] == 1

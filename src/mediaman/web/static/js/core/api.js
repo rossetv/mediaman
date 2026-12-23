@@ -77,7 +77,7 @@
  * ``MM.api.get(endpoint, {recent: true})`` takes the read of that endpoint under way, or
  * answered in the last few seconds, in place of a request of its own, for a part of a page
  * that draws what another part has just asked for. A plain read joins one asked so while it
- * is under way. Any write drops them all.
+ * is under way. A write drops them all, a connection check apart.
  *
  * No external dependencies. Load this before any page-specific script
  * that calls MM.api.*.
@@ -209,8 +209,12 @@
     return mine.promise;
   }
 
+  // A connection check is a POST that changes nothing a page reads.
+  var CHECK = /^\/api\/settings\/test\//;
+
   /* What was read before or during a write may no longer be so. */
   function write(method, endpoint, body, options) {
+    if (CHECK.test(endpoint)) return request(method, endpoint, body, options);
     reads = {};
     var sent = request(method, endpoint, body, options);
     function drop() { reads = {}; }
