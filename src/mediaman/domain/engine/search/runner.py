@@ -279,13 +279,13 @@ _OF_ONE_FILE = frozenset(
 def _taking(
     verdict: Verdict,
     ctx: TitleContext,
-    coming: frozenset[int],
+    live: TitleContext,
     season: int | None,
     episode: int | None,
 ) -> tuple[Candidate, list[int], list[int]]:
     """What choosing the judged copy for a season or episode, or the film, takes: the copy, holding
-    only those episodes, what was asked for, and those of it no download is under way for. *coming*
-    is what downloads are under way for."""
+    only those episodes, what was asked for, and those of it no download is under way for. *ctx*
+    is what the copy is judged in, where all is wanted; *live* has what is wanted and coming."""
     candidate = verdict.candidate
     if ctx.unit.kind == "movie":
         asked = [ctx.unit.title_id]
@@ -298,13 +298,14 @@ def _taking(
             and (e.id in candidate.episode_ids if episode is None else e.number == episode)
         ]
         held = candidate.episode_ids
+    coming = live.active
     free = [i for i in asked if i not in coming]
     if candidate.season_pack and ctx.unit.kind == "tv":
         seasons = {e.season for e in ctx.episodes if e.id in asked}
         missing = {
             e.id
             for e in ctx.episodes
-            if e.season in seasons and e.id in ctx.wanted and e.id not in ctx.standings
+            if e.season in seasons and e.id in live.wanted and e.id not in ctx.standings
         }
         taken = (set(free) | missing) - coming
         if episode is None and any(i not in ctx.standings for i in asked):
@@ -1373,7 +1374,7 @@ class SearchRunner:
         its = [e for e in ctx.episodes if season is None or e.season == season]
         if episode is not None and not any(e.number == episode for e in its):
             raise ValueError(f"{key} has no episode {episode} in season {season}")
-        coming = load_context(conn, ctx.unit, now, holds_waiting=False).active
+        live = load_context(conn, ctx.unit, now, holds_waiting=False)
         aired = aired_ids(conn, ctx.unit, now)
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         verdict = self._verdict(conn, candidate, ctx, aired, None, bad, every=True)
@@ -1381,7 +1382,7 @@ class SearchRunner:
             e.id in candidate.episode_ids and episode in (None, e.number) for e in its
         ):
             raise SearchAgain
-        candidate, asked, free = _taking(verdict, ctx, coming, season, episode)
+        candidate, asked, free = _taking(verdict, ctx, live, season, episode)
         release = self._release(key, candidate, (), numbers, now)
         release = _with_takes(release, candidate, ctx, free)
         replaces = any(slot in ctx.standings for slot in _slots(candidate, ctx))
@@ -1436,11 +1437,11 @@ class SearchRunner:
         ]
         numbers = {e.id: e for e in ctx.episodes}
         # Once for all the copies: there may be hundreds.
-        coming = load_context(conn, ctx.unit, now, holds_waiting=False).active
+        live = load_context(conn, ctx.unit, now, holds_waiting=False)
         releases = []
         for c in listed:
             verdict = by_key[_key(c)]
-            taken, _, free = _taking(verdict, ctx, coming, season, episode)
+            taken, _, free = _taking(verdict, ctx, live, season, episode)
             release = self._release(key, c, verdict.rejections, numbers, now)
             releases.append(_with_takes(release, taken, ctx, free))
         unheard = tuple(
