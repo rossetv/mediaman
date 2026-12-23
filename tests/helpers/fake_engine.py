@@ -657,9 +657,6 @@ class FakeEngine:
                 grab.status, grab.attention = QueueStatus.QUEUED, ""
                 grab.unfetched = False
 
-    def carry_over(self) -> None:
-        """The fake keeps no row by another app's id."""
-
     def indexer_answered(
         self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
     ) -> None:

@@ -23,6 +23,7 @@ from .base import (
     DownloadNoAnswerError,
     DownloadNoMatchError,
     JobStatus,
+    category_folder,
 )
 from .nzbget import NzbgetClient
 from .path_mapping import PathMapper
@@ -85,7 +86,6 @@ def check_nzbget(
         logger.info("could not read the settings of NZBGet: %s", exc)
         results.append(_problem("Could not read NZBGet's settings, its categories among them."))
         return results
-    found = {c.name: c.dest_dir for c in settings.categories}
     results.append(_check_history_kept(settings.history_days))
     if settings.renames:
         results.append(
@@ -101,7 +101,8 @@ def check_nzbget(
     wanted = {c: [r] if isinstance(r, str) else list(r) for c, r in categories.items()}
     roots = [r for rs in wanted.values() for r in rs]
     for category, folders in wanted.items():
-        if category not in found:
+        dest = category_folder(settings.categories, category)
+        if dest is None:
             results.append(
                 _problem(
                     f"NZBGet has no category '{category}'. Add it in NZBGet under "
@@ -109,9 +110,7 @@ def check_nzbget(
                 )
             )
             continue
-        results += [
-            _Category(category, found[category], root, roots, mapper).check() for root in folders
-        ]
+        results += [_Category(category, dest, root, roots, mapper).check() for root in folders]
     return results
 
 

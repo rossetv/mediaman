@@ -486,6 +486,20 @@ def test_a_title_no_longer_as_it_was_shown_stays_and_none_takes_its_place(home, 
     assert [name for name, _ in found.kept_back] == ["Old 1"]
 
 
+def test_a_title_whose_dates_stop_being_readable_is_told_in_those_words(home):
+    for _ in range(5):
+        home.title(4)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    home.conn.execute("UPDATE media_items SET added_at = 'garbage' WHERE id = 'old1'")
+    home.conn.commit()
+
+    home.run_pass()
+    home.run_pass()
+
+    assert told(home).kept_back == (("Old 1", "has dates that can’t be read"),)
+
+
 def test_a_title_kept_while_another_goes_stays_and_the_row_says_what_is_missing(home, monkeypatch):
     for _ in range(5):
         home.title(4)

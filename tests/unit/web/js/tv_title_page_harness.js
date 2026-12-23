@@ -119,6 +119,59 @@ const SCENARIOS = {
     return { button: t.look().button, toast: t.toast(), errors: t.errors };
   },
 
+  // A film that is here, said from the sofa to be the wrong one. The server answers the press
+  // at once and searches on: a copy is listed only once one was found, *found* seconds later.
+  async wrong(found = 'found') {
+    const f = fixture('ttl_here');
+    let swap = { step: null, reason: null, tried: false };
+    const t = await titled(f);
+    t.answers['app/another-copy/501'] = () => [200, { ok: true, ...swap }];
+    const gets = () => t.paths('app/another-copy/501').filter((c) => c.body === null || c.body === undefined).length;
+    const out = { buttons: t.look().buttons, at: t.at() };
+    const press = async () => {
+      while (t.at()[1] !== out.buttons[out.buttons.length - 1]) await t.press(RIGHT);
+      await t.press(OK, 100);
+      out.dialog = t.dialog();
+      swap = { step: 'looking', reason: 'Looking for a copy that plays.', tried: true };
+      await t.press(OK, 100);
+    };
+    await press();
+    out.said = t.toast();
+    await t.step(8000);
+    out.looking = { line: t.line(), buttons: t.look().buttons, at: t.at()[0] };
+    // Out of sight, then left, it asks nothing; opened anew, the swap is taken up again.
+    let before = gets();
+    t.hide(true);
+    await t.step(60000);
+    out.hidden = gets() - before;
+    t.hide(false);
+    t.win.TV.screen.pop();
+    await t.step(500);
+    before = gets();
+    await t.step(60000);
+    out.left = gets() - before;
+    t.win.TV.screen.push('title', { ref: t.ref });
+    await t.step(1000);
+    out.anew = { line: t.line(), buttons: t.look().buttons };
+    if (found === 'found') {
+      swap = { step: 'downloading', reason: null, tried: true };
+      f.now = { ...f.now, copy: { ...fixture('ttl_coming').now.item, copy: 'another' } };
+      await t.step(15000);
+      out.coming = { line: t.line(), buttons: t.look().buttons };
+      swap = { step: 'done', reason: 'The new copy is in.', tried: true };
+      f.now = { ...f.now, copy: null };
+    } else {
+      swap = { step: 'waiting', reason: 'No other copy that plays was found yet. mediaman keeps looking.', tried: true };
+    }
+    await t.step(45000);
+    out.end = t.look();
+    before = gets();
+    await t.step(120000);
+    out.after = gets() - before;
+    out.errors = t.errors;
+    return out;
+  },
+
   async words(name, who, outage) {
     const f = fixture(name);
     if (outage) f.now.outage = outage;
@@ -138,14 +191,13 @@ const SCENARIOS = {
     const out = { steps: [] };
     const step = () => out.steps.push({ same: t.button() === button, focused: t.win.TV.focus.current() === button, ...t.look() });
     step();
-    await t.press(OK, 400);
-    out.asked = t.dialog();
     t.answers['app/request'] = () => {
       f.now = fixture('ttl_coming').now;
       f.now.library_ref = null;
       return [200, { ok: true, outcome: 'queued', message: 'On the way.' }];
     };
-    await t.press(OK, 100);
+    await t.press(OK, 1000);
+    out.asked = t.dialog();
     out.sent = t.sentTo('app/request');
     step();
     const here = fixture('ttl_here');
@@ -153,10 +205,61 @@ const SCENARIOS = {
     t.answers[t.path] = () => [200, answerOf({ d, now: here.now })];
     t.answers['app/title/movie-4321'] = () => [200, answerOf({ d, now: here.now })];
     f.now = { ...f.now, library_ref: 'movie-4321', item: null };
-    await t.step(6000);
+    await t.step(11000);
     step();
     out.errors = t.errors;
     return out;
+  },
+  // Get pressed twice at once, then Stop: `how` is what the server says became of it.
+  async stop(how) {
+    const f = fixture('ttl_none');
+    f.d.cast = FACES;
+    const t = await titled(f);
+    t.answers['app/request'] = () => {
+      f.now = { ...fixture('ttl_coming').now, library_ref: null, stop: 'movie-501' };
+      return [200, { ok: true, outcome: 'queued' }];
+    };
+    const out = {};
+    await t.press(OK, 40);
+    await t.press(OK, 1000);
+    out.asked = t.sentTo('app/request').length;
+    out.coming = [t.look().buttons, t.at()[0]];
+    await t.press(RIGHT);
+    out.on = t.at();
+    await t.press(DOWN);
+    await t.press(UP);
+    out.back = t.at()[0];
+    await t.press(RIGHT);
+    t.answers['app/stop'] = () => {
+      f.now = how === 'shared' ? { ...f.now, stop: null } : { ...fixture('ttl_none').now };
+      return [200, { ok: true, outcome: how }];
+    };
+    await t.press(OK, 40);
+    out.sent = t.sentTo('app/stop');
+    out.said = t.toast();
+    out.after = [t.look().buttons, t.at()[0]];
+    await t.press(OK, 40);
+    out.atOnce = t.sentTo('app/request').length;
+    await t.step(600);
+    await t.press(OK, 40);
+    out.later = t.sentTo('app/request').length;
+    out.errors = t.errors;
+    return out;
+  },
+  // Only the season that is not out yet has been asked for.
+  async askedNotOut() {
+    const f = fixture('ttl_none_show');
+    Object.assign(f.now.seasons[2], { asked: true, askable: false, part: { state: 'coming', percent: null, minutes: null, looking: false, told: null, day: '2027-03-14', stuck: null } });
+    f.now = { ...f.now, tracked: true, item: { ...fixture('ttl_coming_show').now.item, state: 'coming', percent: null, minutes: null, season: 3, day: '2027-03-14' } };
+    const t = await titled(f);
+    return { line: t.line(), buttons: t.look().buttons, tile: t.tiles()[2][1] };
+  },
+  // A download that says nothing of how long is left, as Home and Find say it too.
+  async untimed() {
+    const f = fixture('ttl_coming');
+    Object.assign(f.now.item, { minutes: null });
+    const t = await titled(f);
+    return t.look().button;
   },
   // What a press on Get sends for a show of `arg` seasons: `whole` keeps every tick, `pick` takes
   // the second off, `tracked` is a show already followed.
@@ -170,14 +273,13 @@ const SCENARIOS = {
     out.panel = t.panel();
     out.at = t.at();
     if (how === 'pick') {
-      await t.press(UP);
-      await t.press(UP);
+      await t.press(DOWN);
       out.row = t.at();
       await t.press(OK);
       out.unticked = t.panel();
-      await t.press(DOWN);
-      await t.press(DOWN);
+      await t.press(UP);
     }
+    for (let i = 0; i < 3; i++) await t.press(DOWN);
     await t.press(OK, 100);
     out.sent = t.sentTo('app/request');
     out.errors = t.errors;
@@ -186,20 +288,22 @@ const SCENARIOS = {
   // A show of `n` seasons: its tiles, what Get opens, and the walk to its button and back.
   async seasons(n) {
     const t = await titled(showOf(Number(n)));
+    t.answers['app/request'] = { ok: true, outcome: 'queued' };
     const out = { tiles: t.tiles().length, first: t.at() };
     await t.press(OK, 400);
+    out.sent = t.sentTo('app/request').length;
     out.dialog = t.dialog();
     out.panel = t.panel();
     out.at = t.at();
     if (out.panel) {
+      for (let i = 0; i < Number(n); i++) await t.press(DOWN, 20);
+      out.button = t.at();
       await t.press(UP);
       out.last = t.at();
       for (let i = 0; i < Number(n); i++) await t.press(UP, 20);
       out.top = t.at();
-      for (let i = 0; i < Number(n); i++) await t.press(DOWN, 20);
-      out.back = t.at();
+      await t.press(BACK, 400);
     }
-    await t.press(BACK, 400);
     out.closed = t.at();
     await t.press(DOWN);
     for (let i = 0; i < Number(n) + 2; i++) await t.press(RIGHT, 20);
@@ -254,15 +358,18 @@ const SCENARIOS = {
     t.answers['app/request'] = { ok: true, outcome: 'queued' };
     await t.press(OK, 400);
     const out = { panel: t.panel() };
+    for (let i = 0; i < 3; i++) await t.press(DOWN);
     await t.press(OK, 100);
     out.sent = t.sentTo('app/request');
     const one = showOf(1);
     one.now.tracked = true;
     one.now.seasons[0].refusal = 'removed';
     const u = await titled(one);
+    u.answers['app/request'] = { ok: true, outcome: 'queued' };
     out.button = u.button().textContent;
     await u.press(OK, 400);
     out.dialog = u.dialog();
+    out.one = u.sentTo('app/request');
     out.errors = t.errors.concat(u.errors);
     return out;
   },
@@ -289,7 +396,6 @@ const SCENARIOS = {
     const out = { button: t.button().textContent, tile: t.all('.tvt-tile')[0].querySelector('small').textContent };
     await t.press(OK, 400);
     out.dialog = t.dialog();
-    await t.press(OK, 100);
     out.sent = t.sentTo('app/request');
     out.errors = t.errors;
     return out;
@@ -310,10 +416,7 @@ const SCENARIOS = {
     const tile = t.all('.tvt-tile').filter((n) => n.querySelector('b').textContent === 'Season 1')[0];
     t.win.TV.focus.to(tile);
     await t.press(OK, 400);
-    const out = { dialog: t.dialog(), at: t.at() };
-    await t.press(OK, 100);
-    out.sent = t.sentTo('app/request');
-    out.after = t.at();
+    const out = { dialog: t.dialog(), sent: t.sentTo('app/request'), after: t.at() };
     out.errors = t.errors;
     return out;
   },
@@ -342,6 +445,8 @@ const SCENARIOS = {
     const f = fixture(name);
     f.d.cast = FACES;
     if (how === 'plex') f.now.plex = { note: 'N', badge: 'B' };
+    if (how === 'nearly') f.now.item.state = 'almost_ready';
+    if (how === 'full') f.now.item.percent = 100;
     const t = await titled(f);
     if (how === 'covered') {
       t.win.TV.screen.push('person', { id: 7, name: 'Ana Lund' });
@@ -377,13 +482,9 @@ const SCENARIOS = {
     const out = { before: t.look() };
     await t.press(OK, 400);
     out.dialog = t.dialog();
-    t.answers['app/request'] = () => {
-      f.now = { ...fixture('ttl_setup').now, setup: f.now.setup };
-      return [200, { ok: true, outcome: 'queued', setup: f.now.setup }];
-    };
-    await t.press(OK, 100);
     out.toast = t.toast();
-    out.after = t.look();
+    out.sent = t.sentTo('app/request').length;
+    f.now = { ...fixture('ttl_setup').now, setup: f.now.setup };
     const u = await titled(f);
     out.reload = u.look();
     out.errors = t.errors.concat(u.errors);
@@ -393,9 +494,19 @@ const SCENARIOS = {
   async refused() {
     const t = await titled(fixture('ttl_none'));
     t.answers['app/request'] = [502, { ok: false, error: 'no', message: 'mediaman said no', outcome: 'refused' }];
-    await t.press(OK, 400);
     await t.press(OK, 100);
     return { ...t.look(), at: t.at(), error: /\bis-err\b/.test(t.screen().querySelector('.tvt-note').className), errors: t.errors };
+  },
+  // mediaman's own crash, a 500 that says nothing, at a play and at a title's read.
+  async crashed() {
+    const t = await titled(fixture('ttl_here'));
+    t.answers.play = [500, {}];
+    await t.press(OK, 100);
+    const play = t.toast();
+    t.answers['app/title/movie-9'] = [500, {}];
+    t.win.TV.screen.push('title', { ref: 'movie-9' });
+    await t.step(500);
+    return { play, read: t.screen().querySelector('.tvt-fail p').textContent, errors: t.errors };
   },
   // An evicted film comes back by Re-download.
   async back() {
@@ -405,7 +516,6 @@ const SCENARIOS = {
     const out = { button: t.button().textContent };
     await t.press(OK, 400);
     out.dialog = t.dialog();
-    await t.press(OK, 100);
     out.sent = { again: t.sentTo('app/redownload'), request: t.sentTo('app/request').length };
     out.errors = t.errors;
     return out;
@@ -424,11 +534,10 @@ const SCENARIOS = {
         gone.now = { ...gone.now, evicted: { ...gone.now.evicted }, item: fixture('ttl_coming').now.item };
         return [200, { ok: true }];
       };
-      await t.press(OK, 400);
-      await t.press(OK, 100);
+      await t.press(OK, 500);
       t.answers['app/title/movie-4321'] = answerOf(here);
       gone.now = { ...gone.now, library_ref: 'movie-4321', evicted: null, item: null };
-      await t.step(6000);
+      await t.step(11000);
     }
     if (how === 'finished') {
       t.answers[t.path] = answerOf({ d, now: here.now });
@@ -540,8 +649,7 @@ const SCENARIOS = {
   async againRefused(how) {
     const t = await titled(fixture('ttl_evicted'));
     t.answers['app/redownload'] = how === 'offline' ? [502, null] : [403, { ok: false, error: 'admins_only', message: 'Only an admin can bring this back.' }];
-    await t.press(OK, 400);
-    await t.press(OK, 100);
+    await t.press(OK, 500);
     const out = { ...t.look(), at: t.at() };
     await t.step(61000);
     out.reads = t.reads();
@@ -567,7 +675,7 @@ const SCENARIOS = {
     for (const name of ['ttl_coming', 'ttl_mixed']) {
       const t = await titled(fixture(name), { old: true });
       await t.press(OK, 400);
-      await t.step(6000);
+      await t.step(11000);
       out[name] = { ...t.look(), tiles: t.all('.tvt-tile').length, reads: t.reads(), errors: t.errors };
     }
     return out;

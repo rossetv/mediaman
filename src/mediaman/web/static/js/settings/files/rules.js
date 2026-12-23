@@ -1,6 +1,6 @@
 /**
- * settings/files/rules.js — the rules of a library or of single titles: the card they are chosen
- * in, the library's page around it and the pages of named and new rules.
+ * settings/files/rules.js — the rules of a library or of a single title: the card they are chosen
+ * in and the library's page around it. No set of rules is named on the page.
  *
  *   F.rules                 who uses which rules, their names and the changes a control makes
  *   F.rulesCard({pid(), library}) → {el, sync, openMore}
@@ -30,11 +30,6 @@
     refused_terms: [], min_mb_per_min: null, max_mb_per_min: null
   };
 
-  /* Rules asked to be deleted, while their toast still offers Undo. */
-  var deleted = {};
-
-  function isNew(id) { return /^new-/.test(String(id)); }
-
   function fieldsOf(profile) {
     var out = {};
     FIELDS.forEach(function (key) { out[key] = JSON.parse(JSON.stringify(profile[key])); });
@@ -47,9 +42,8 @@
       .map(function (l) { return String(l.plex_library_id); });
   }
 
-  /* The library these rules are called after, or null for rules with a name of their own: those
-     made for single titles, and those no library uses. Where several share them, the one they were
-     named after, else the first. */
+  /* The library whose rules these are, or null for rules made for single titles and those no
+     library uses. Where several share them, the one they were named after, else the first. */
   function owner(profile) {
     if (profile.for_titles) return null;
     var held = users(profile.id);
@@ -58,27 +52,6 @@
       var its = F.libraryName(id);
       return name === its || name.replace(/ \d+$/, '') === its;
     })[0] || held[0] || null;
-  }
-
-  /* New rules nobody has touched: they are not saved, and not listed. */
-  function blank(profile) {
-    return isNew(profile.id) && !profile.for_library && !String(profile.name || '').trim() &&
-      !users(profile.id).length && JSON.stringify(fieldsOf(profile)) === profile._blank;
-  }
-
-  /* Listed with the rules for single titles: made for them, given to one, or nobody's. A library's
-     rules are reached from its own page; those it has just left are listed once a save has kept them. */
-  function named(profile) {
-    if (deleted[profile.id] || blank(profile)) return false;
-    if (profile.for_titles || profile.titles.length) return true;
-    if (users(profile.id).length || profile.for_library || profile.name === DEFAULTS[profile.kind]) return false;
-    return !F.saved.libraries.some(function (l) { return String(l.profile_id) === String(profile.id); });
-  }
-
-  function label(profile) {
-    var of = owner(profile);
-    if (of !== null) return F.libraryName(of);
-    return String(profile.name || '').trim() || (profile.for_library ? F.libraryName(profile.for_library) : 'New rules');
   }
 
   /* The rules a library with none yet starts from: its kind's default ones, as the server picks. */
@@ -158,22 +131,10 @@
 
   /* What Save must not send. */
   F.checks.push(function () {
-    var seen = {};
-    var all = F.draft.profiles.filter(function (p) {
-      return !deleted[p.id] && !blank(p) && !(isNew(p.id) && p.for_library && !users(p.id).length);
-    });
-    for (var i = 0; i < all.length; i++) {
-      var p = all[i];
-      var name = String(p.name || '').trim();
-      var at = { profile: String(p.id) };
-      if (!name && !(isNew(p.id) && p.for_library)) return { message: 'Give the rules a name.', at: at };
-      if (name && seen[name]) return { message: 'There are already rules called “' + name + '”.', at: at };
-      if (name) seen[name] = true;
-      if (p.min_mb_per_min !== null && p.max_mb_per_min !== null && p.min_mb_per_min > p.max_mb_per_min) {
-        return { message: 'The smallest file is bigger than the largest.', at: at };
-      }
-    }
-    return null;
+    var bad = F.draft.profiles.filter(function (p) {
+      return p.min_mb_per_min !== null && p.max_mb_per_min !== null && p.min_mb_per_min > p.max_mb_per_min;
+    })[0];
+    return bad ? { message: 'The smallest file is bigger than the largest.', at: { profile: String(bad.id) } } : null;
   });
 
   /* ── The card ── */
@@ -421,24 +382,21 @@
       var shared = others.length || profile.for_titles;
       var of = owner(profile);
       if (shared) {
-        var withThem = F.esc(F.join(others)) + '. A change here changes them too.';
-        // A library's rules have no name to lead with: the page is already called by it.
-        q('who').innerHTML = of !== null ? 'Shared with ' + withThem
-          : '<b>' + F.esc(label(profile)) + '</b>' + (others.length ? ', shared with ' + withThem : ', the rules you made for single titles.');
+        q('who').textContent = others.length ? 'Shared with ' + F.join(others) + '. A change here changes them too.'
+          : 'These were made for single titles. A change here changes them too.';
       }
       F.fold(q('shared'), !!shared, first);
 
-      // A library's own are offered under its name, this one's as the first choice.
+      // Another library's are offered under its name, this one's own as the first choice.
       var mine = of === libraryId;
       var choices = F.draft.profiles.filter(function (p) {
-        if (p.kind !== kind || p === profile && mine) return false;
         var theirs = owner(p);
-        return theirs !== libraryId && (theirs !== null || named(p));
+        return p.kind === kind && theirs !== null && theirs !== libraryId;
       });
       var select = q('same');
       select.innerHTML = '<option value="own">' + F.esc(F.libraryName(libraryId)) + '</option>' + choices.map(function (p) {
-        return '<option value="' + F.esc(p.id) + '">' + F.esc(label(p)) + '</option>';
-      }).join('');
+        return '<option value="' + F.esc(p.id) + '">' + F.esc(F.libraryName(owner(p))) + '</option>';
+      }).join('') + (!mine && of === null ? '<option value="' + F.esc(profile.id) + '">Made for single titles</option>' : '');
       select.value = mine ? 'own' : String(profile.id);
       F.fold(q('samef'), !!choices.length, first);
     }
@@ -606,11 +564,14 @@
       var entry = F.library(id);
       v.mark = made ? JSON.stringify([entry, F.profile(entry.profile_id)]) : null;
       var bare = !entry.root_folder_id && !entry.new_folder;
+      // What needs mending comes first, so that its note is seen without scrolling.
+      var at = F.libs.folder(entry);
+      var mend = bare || !!(at && F.folders.wrong(at.root));
       var shows = entry.kind !== 'movie';
-      var where = '<h3 class="yo-group__head' + (bare ? ' stxf-h1' : '') + '">' + (shows ? 'New shows' : 'New films') + '</h3>' +
+      var where = '<h3 class="yo-group__head' + (mend ? ' stxf-h1' : '') + '">' + (shows ? 'New shows' : 'New films') + '</h3>' +
         '<div class="setg-card"><div class="setg-card-bd" data-where><div data-folder></div><div data-rest></div></div></div>' +
         '<p class="stxf-foot" data-stay></p>';
-      v.body.innerHTML = F.head(v) + (bare ? where + '<h3 class="yo-group__head">Quality</h3><div data-rules></div>'
+      v.body.innerHTML = F.head(v) + (mend ? where + '<h3 class="yo-group__head">Quality</h3><div data-rules></div>'
         : '<div data-rules></div>' + where);
       v.card = rulesCard({ pid: function () { var e = F.library(id); return e && e.profile_id; }, library: id });
       v.body.querySelector('[data-rules]').replaceWith(v.card.el);
@@ -644,221 +605,6 @@
     }
   });
 
-  /* ── Named rules ── */
-
-  /* What deleting saved rules does to the files on them, in words, as a save's change is said: each
-     library using them gets Full HD rules of its own, and their titles follow their library's. */
-  function cost(profile) {
-    var pid = String(profile.id);
-    var fullHd = Object.assign(fieldsOf(FULL_HD), { id: 'full-hd' });
-    var result = F.effect.work({
-      stock: F.data.stock, qualities: F.data.qualities, saved: F.saved,
-      draft: {
-        gone: pid,
-        profiles: F.saved.profiles.concat(fullHd),
-        libraries: F.saved.libraries.map(function (l) {
-          return String(l.profile_id) === pid ? Object.assign({}, l, { profile_id: fullHd.id }) : l;
-        })
-      },
-      pick: function (was) { return !!was && String(was.id) === pid; }
-    });
-    var short = F.effect.short(result, rootOf, null);
-    if (short) short.name = 'the disk for ' + F.libraryName(short.library);
-    return F.effect.say(result, profile.kind === 'movie' ? 'film' : 'episode', short, true).replace(/<[^>]+>/g, '');
-  }
-
-  /* Takes out of the draft what was changed about rules that are to be deleted, so that no save
-     sends it; the function returned puts it back. */
-  function setAside(pid) {
-    var stored = savedIn(F.saved.profiles, 'id', pid);
-    var profile = F.profile(pid);
-    var edits = {};
-    FIELDS.concat('name').forEach(function (key) {
-      if (JSON.stringify(profile[key]) !== JSON.stringify(stored[key])) edits[key] = profile[key];
-    });
-    Object.assign(profile, JSON.parse(JSON.stringify(stored)));
-    var moved = F.draft.libraries.filter(function (l) {
-      var was = saved(l.plex_library_id);
-      return String(l.profile_id) === String(pid) && !(was && String(was.profile_id) === String(pid));
-    }).map(function (l) {
-      var was = saved(l.plex_library_id);
-      var kind = F.libs.rulesKind(l.kind);
-      l.profile_id = was ? was.profile_id
-        : F.addProfile(Object.assign(starting(kind), { kind: kind, for_library: String(l.plex_library_id) }));
-      return { id: String(l.plex_library_id), to: l.profile_id };
-    });
-    return function () {
-      if (F.profile(pid)) Object.assign(F.profile(pid), edits);
-      moved.forEach(function (m) {
-        var entry = F.library(m.id);
-        if (entry && entry.profile_id === m.to) entry.profile_id = pid;
-      });
-    };
-  }
-
-  function removeRules(profile) {
-    var pid = profile.id;
-    var name = label(profile);
-    var libraries = F.saved.libraries.filter(function (l) { return String(l.profile_id) === String(pid); })
-      .map(function (l) { return F.libraryName(l.plex_library_id); });
-    var titles = profile.titles.length;
-    var body = libraries.length || titles
-      ? (libraries.length ? F.join(libraries) + (libraries.length > 1 ? ' get' : ' gets') + ' Full HD rules. ' : '') +
-        (titles ? F.plural(titles, 'title') + (titles > 1 ? ' follow their library. ' : ' follows its library. ') : '') + cost(profile)
-      : 'Nothing uses them.';
-    window.UIFeedback.confirm({
-      title: 'Delete “' + (name.length > 60 ? name.slice(0, 57) + '…' : name) + '”?',
-      body: body, confirmLabel: 'Delete', confirmVariant: 'danger'
-    }).then(function (yes) {
-      if (!yes) return;
-      deleted[pid] = true;
-      var back = setAside(pid);
-      F.changed();
-      F.up();
-      function keep() {
-        delete deleted[pid];
-        back();
-        F.changed();
-        F.home.paint();
-      }
-      function gone() { F.reload().then(function () { delete deleted[pid]; }); }
-      F.later('Rules deleted', { method: 'DELETE', url: '/api/engine/profiles/' + pid + '?let_go=1' }, keep).then(function (answer) {
-        if (answer) gone();
-      }, function (err) {
-        // Deleted by someone else meanwhile.
-        if (err && err.status === 404) { gone(); return; }
-        keep();
-        var held = err && err.data && err.data.titles;
-        window.UIFeedback.error(MM.api.messageOf(err, 'The rules couldn’t be deleted.') +
-          (held ? ' ' + held.slice(0, 3).join(', ') + (held.length > 3 ? '…' : '') : ''));
-      });
-    });
-  }
-
-  function drawUsed(v) {
-    var profile = F.profile(v.pid);
-    var box = v.body.querySelector('[data-used]');
-    if (isNew(v.pid)) { box.innerHTML = ''; return; }
-    var libraries = users(profile.id);
-    var titles = profile.titles;
-    var listed = v.allTitles || titles.length <= SHOWN ? titles : titles.slice(0, SHOWN - 1);
-    var out = '<h3 class="yo-group__head">Used by</h3><div class="setg-card"><div class="setg-card-bd">' +
-      (libraries.length || titles.length
-        ? '<ul class="stxf-used">' + libraries.map(function (id) {
-          return '<li>' + F.esc(F.libraryName(id)) + '<small>Library</small></li>';
-        }).join('') + listed.map(function (t) { return '<li>' + F.esc(t.name) + '</li>'; }).join('') + '</ul>' +
-          (listed.length < titles.length ? '<button type="button" class="stxf-more" data-all><span>Show all ' + titles.length + '</span>' + F.ico('i-chevron-down') + '</button>' : '')
-        : '<div class="tv-empty">Nothing yet. Pick these rules on a title’s own page.</div>') +
-      '</div></div><button type="button" class="btn yo-wide-btn" data-kill>Delete these rules</button>';
-    if (out === v.used) return;
-    v.used = out;
-    box.innerHTML = out;
-    var all = box.querySelector('[data-all]');
-    if (all) all.addEventListener('click', function () { v.allTitles = true; drawUsed(v); });
-    box.querySelector('[data-kill]').addEventListener('click', function () { removeRules(F.profile(v.pid)); });
-  }
-
-  function addBlank(kind, name) {
-    var fields = fieldsOf(FULL_HD);
-    return F.addProfile(Object.assign(fields, {
-      kind: kind, name: name, for_titles: true, _blank: JSON.stringify(fieldsOf(FULL_HD))
-    }));
-  }
-
-  function drawCard(v) {
-    v.card = rulesCard({ pid: function () { return v.pid; } });
-    var box = v.body.querySelector('[data-rules]');
-    box.textContent = '';
-    box.appendChild(v.card.el);
-  }
-
-  function drawRules(v) {
-    var profile = F.profile(v.pid);
-    var choose = isNew(v.pid) && !users(v.pid).length;
-    var head = owner(profile) === null
-      ? '<div class="setg-card"><div class="setg-card-bd">' +
-        F.row('Name', '', '<input class="inp inp--fluid" type="text" maxlength="100" aria-label="Name" placeholder="Such as Small files" autocomplete="off" data-name>') +
-        (choose ? F.row('For', '', F.seg('for', [['movie', 'Films'], ['tv', 'Shows']], profile.kind, 'For')) : '') +
-        '</div></div>'
-      : '';
-    v.used = null;
-    v.body.innerHTML = F.head(v) + head + '<div data-rules></div><div data-used></div>';
-    var input = v.body.querySelector('[data-name]');
-    if (input) {
-      input.value = profile.name || '';
-      input.addEventListener('input', function () {
-        F.profile(v.pid).name = input.value;
-        input.removeAttribute('aria-invalid');
-        F.changed();
-      });
-    }
-    if (choose) {
-      F.wireSeg(v.body.querySelector('[data-seg="for"]'), function (kind) {
-        var name = F.profile(v.pid).name;
-        drop(v.pid);
-        v.pid = addBlank(kind, name);
-        drawCard(v);
-        F.changed();
-      });
-    }
-    drawCard(v);
-    drawUsed(v);
-  }
-
-  function drop(pid) {
-    F.draft.profiles = F.draft.profiles.filter(function (p) { return p.id !== pid; });
-  }
-
-  function syncRules(v) {
-    var input = v.body.querySelector('[data-name]');
-    if (input && document.activeElement !== input) input.value = F.profile(v.pid).name || '';
-    v.card.sync();
-    drawUsed(v);
-  }
-
-  function refusedName(v, at) {
-    if (at.profile === undefined || String(at.profile) !== String(v.pid)) return;
-    var input = v.body.querySelector('[data-name]');
-    if (!input) return;
-    input.setAttribute('aria-invalid', 'true');
-    v.el.scrollTop = 0;
-    input.focus({ preventScroll: true });
-  }
-
-  F.register('rules', {
-    title: function (v) { var p = F.profile(v.arg); return p ? label(p) : 'Rules'; },
-    exists: function (v) { return !!F.profile(v.arg) && !deleted[v.arg]; },
-    draw: function (v) { v.pid = F.profile(v.arg).id; drawRules(v); },
-    redraw: syncRules,
-    shown: flash,
-    refused: refusedName
-  });
-
-  F.register('new', {
-    title: function () { return 'New rules'; },
-    draw: function (v) {
-      v.pid = v.state.pid && F.profile(v.state.pid) ? v.state.pid : addBlank('movie', '');
-      drawRules(v);
-    },
-    redraw: function (v, why, ids) {
-      if (ids && ids[v.pid] !== undefined) {
-        v.pid = ids[v.pid];
-        drawRules(v);
-      } else if (F.profile(v.pid)) syncRules(v);
-      else setTimeout(F.up, 0);
-    },
-    shown: function (v) {
-      if (!window.matchMedia('(pointer: coarse)').matches) v.body.querySelector('[data-name]').focus({ preventScroll: true });
-    },
-    refused: refusedName,
-    gone: function (v) {
-      var profile = F.draft && F.profile(v.pid);
-      if (!profile || !blank(profile)) return;
-      drop(v.pid);
-      F.changed();
-    }
-  });
-
   /* What a library's titles are fetched: its own choice, else what saving it will set. */
   function follows(entry, shows) {
     return entry.monitor_new || (F.data.follow_new ? (shows ? 'future' : 'none') : 'all');
@@ -867,14 +613,12 @@
   F.rules = {
     follows: follows,
     users: users,
-    named: named,
-    label: label,
+    fieldsOf: fieldsOf,
     starting: starting,
-    deleted: function (id) { return !!deleted[id]; },
+    isDefault: function (profile) { return profile.name === DEFAULTS[profile.kind]; },
     edit: edit,
     use: use,
     useOwn: useOwn,
-    remove: removeRules,
     shownGb: shownGb,
     typedMb: typedMb,
     languagePatch: languagePatch

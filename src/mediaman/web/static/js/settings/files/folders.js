@@ -97,8 +97,7 @@
       ? F.effect.size(root.free_bytes) + ' free of ' + F.effect.size(root.total_bytes) : 'Full, ' + F.effect.size(root.total_bytes) + ' used');
   }
 
-  /* Says what a second look at a folder found; *read* is false where nothing answered. The
-     finished-download folders are checked the same way. */
+  /* Says what a second look at a folder found; *read* is false where nothing answered. */
   F.checked = function (read, path, exists) {
     if (!read) window.UIFeedback.error('mediaman didn’t answer. Try again.');
     else if (exists) window.UIFeedback.success(path + ' is back');
@@ -372,6 +371,6 @@
     return lost ? { message: 'Choose a folder for ' + F.libraryName(lost.plex_library_id) + ' first.', at: { library: String(lost.plex_library_id) } } : null;
   });
 
-  F.folders = { typed: typed, forget: forget };
+  F.folders = { typed: typed, forget: forget, wrong: function (root) { return !!state(root, false); } };
   F.folderBlock = folderBlock;
 })();

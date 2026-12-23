@@ -59,6 +59,7 @@
   font-size: calc(11rem / 17); font-weight: 700; line-height: 1.15; color: var(--t1); overflow-wrap: anywhere;
   -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3;
 }
+.ck-pp > img:not([data-broken]) ~ .ck-pp__name { visibility: hidden; }
 
 .ck-art { display: flex; align-items: center; justify-content: center; min-width: 0; }
 .ck-art > .ck-pp { width: 40%; border-radius: var(--r-lg); box-shadow: var(--shadow-card), 0 0 0 1px var(--hair-strong); transition: opacity var(--dur) var(--ease-out), filter var(--dur) var(--ease-out); }

@@ -2322,42 +2322,84 @@ const scenarios = {
     return (await p.save()).disk_thresholds;
   },
 
-  // The Cleanup settings are saved as changed; the day's limit field follows its switch, and a switch with nothing to ask is shut.
-  async evictionSave() {
-    const h = build();
-    const page = h.add('div', { className: 'setg-pg' });
-    const bar = h.add('div', { id: 'setg-savebar' });
-    const save = h.add('button', { id: 'btn-save' }, bar);
-    const mode = h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
-    const keep = h.add('input', { id: 'keep_free_gb', value: '20', type: 'number' }, page);
-    const limit = h.add('input', { id: 'daily_limit_gb', value: '250', type: 'number' }, page);
-    const hidden = (id, value) => h.add('input', { id, value, type: 'hidden' }, page);
-    const limitOn = hidden('daily_limit_on', 'true');
-    const tog = (target, on, more) => {
-      const node = h.add('span', { className: on ? 'tog on' : 'tog' }, page);
-      node.setAttribute('data-toggle', ''); node.setAttribute('data-target', target);
-      Object.entries(more || {}).forEach(([k, v]) => node.setAttribute(k, v));
-      return node;
+  // Cleanup's rows and their words follow its switches, and a save sends only what was changed.
+  async cleanupRows() {
+    const open = () => {
+      const h = build();
+      const page = h.add('div', { className: 'setg-pg' });
+      const bar = h.add('div', { id: 'setg-savebar' });
+      const save = h.add('button', { id: 'btn-save' }, bar);
+      const rows = {};
+      const row = (key) => {
+        rows[key] = h.add('div', {}, page);
+        rows[key].setAttribute('data-row', key);
+        return rows[key];
+      };
+      const fields = {};
+      const input = (id, value, type, parent) => {
+        fields[id] = h.add('input', { id, value, type }, parent);
+        fields[id].setAttribute('min', id === 'keep_free_gb' ? '1' : '10');
+        fields[id].setAttribute('max', id === 'keep_free_gb' ? '1000' : '10000');
+      };
+      const words = [];
+      const toggle = (target, parent, on, off) => {
+        const node = h.add('span', { className: 'tog on' }, parent);
+        node.setAttribute('data-toggle', ''); node.setAttribute('data-target', target);
+        node.setAttribute('aria-checked', 'true');
+        if (off) { node.setAttribute('data-on-value', on); node.setAttribute('data-off-value', off); }
+        input(target, on, 'hidden', parent);
+        ['while', 'unless'].forEach((when) => {
+          const said = h.add('span', { textContent: target + ' ' + when }, parent);
+          said.setAttribute('data-' + when, target);
+          said.hidden = when === 'unless';
+          words.push(said);
+        });
+        return node;
+      };
+      const togs = { mode: toggle('eviction_mode', page, 'on', 'off') };
+      input('keep_free_gb', '20', 'number', row('keep_free_gb'));
+      togs.recoverable = toggle('evict_only_recoverable', row('evict_only_recoverable'), 'true');
+      togs.limit = toggle('daily_limit_on', row('daily_limit_on'), 'true');
+      input('daily_limit_gb', '250', 'number', row('daily_limit_gb'));
+      const sent = [];
+      h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.reject({}), put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
+      h.ctx.MM.reauth = { run: (f) => f() };
+      ['settings/savebar.js', 'settings/general.js', 'core/dom.js', 'settings/overview.js', 'settings/toggles.js'].forEach((f) => h.load(f));
+      h.ctx.innerHeight = 800; h.ctx.scrollY = 0;
+      h.ctx.MM.settings.toggles.init();
+      h.ctx.MM.settings.savebar.init({ getPayload: h.ctx.MM.settings.general.collectSettings });
+      return {
+        togs,
+        edit: (id, v) => { fields[id].value = v; fields[id].fire('input'); },
+        value: (id) => fields[id].value,
+        shown: () => Object.keys(rows).filter((k) => !rows[k].hidden),
+        said: () => words.filter((w) => !w.hidden).map((w) => w.textContent),
+        press: async () => { save.fire('click'); await h.flush(); h.drain(); return sent.length ? sent[sent.length - 1] : null; },
+      };
     };
-    const modeTog = tog('eviction_mode', true, { 'data-on-value': 'on', 'data-off-value': 'off' });
-    const limitTog = tog('daily_limit_on', true, { 'data-enables': 'daily_limit_gb' });
-    const sent = [];
-    h.ctx.MM.api = { poll: (fn) => fn, put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
-    h.ctx.MM.reauth = { run: (f) => f() };
-    ['savebar', 'general', 'toggles'].forEach((f) => h.load('settings/' + f + '.js'));
-    h.ctx.innerHeight = 800; h.ctx.scrollY = 0;
-    h.ctx.MM.settings.toggles.init();
-    h.ctx.MM.settings.savebar.init({ getPayload: h.ctx.MM.settings.general.collectSettings });
-    const press = async () => { save.fire('click'); await h.flush(); h.drain(); return sent[sent.length - 1]; };
-    const edit = (el, v) => { el.value = v; el.fire('input'); };
     const out = {};
-    modeTog.fire('click');
-    edit(keep, '30');
-    out.edited = await press();
-    limitTog.fire('click');
-    out.switchedOff = { disabled: limit.disabled, value: limitOn.value, sent: await press() };
-    limitTog.fire('click');
-    out.switchedOn = { disabled: limit.disabled, value: limitOn.value };
+    let p = open();
+    p.togs.mode.fire('click');
+    out.off = { shown: p.shown(), said: p.said(), values: ['keep_free_gb', 'evict_only_recoverable', 'daily_limit_on', 'daily_limit_gb'].map(p.value), sent: await p.press() };
+    p.togs.mode.fire('click');
+    out.back = p.shown();
+    p = open();
+    p.togs.limit.fire('click');
+    out.noLimit = { shown: p.shown(), said: p.said(), value: p.value('daily_limit_gb'), sent: await p.press() };
+    p = open();
+    p.togs.recoverable.fire('click');
+    out.anyCopy = { said: p.said(), sent: await p.press() };
+    // Typed, then hidden: the number is kept and still saved, as it was changed.
+    p = open();
+    p.edit('keep_free_gb', '30');
+    p.edit('daily_limit_gb', '400');
+    p.togs.mode.fire('click');
+    out.typed = await p.press();
+    // A number that can't be saved stays on show, where its reason can be read.
+    p = open();
+    p.edit('keep_free_gb', '5000');
+    p.togs.mode.fire('click');
+    out.wrong = p.shown();
     return out;
   },
 
@@ -2387,75 +2429,57 @@ const scenarios = {
     return out;
   },
 
-  // Cleanup's "Right now" card reads as it will once saved: off says only the free space is available.
-  async nowFollowsSwitch() {
-    const h = build();
+  // The one line of Cleanup's strip, for each state of the disks.
+  async cleanupLines() {
     const G = 1 << 30;
-    ['set-now-bar', 'set-now-key', 'set-now-words'].forEach((id) => h.add('div', { id }));
-    h.add('div', { id: 'set-now' });
-    const page = h.add('div', { className: 'setg-pg' });
-    const input = h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
-    const tog = h.add('span', { className: 'tog on' }, page);
-    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'eviction_mode');
-    tog.setAttribute('data-on-value', 'on'); tog.setAttribute('data-off-value', 'off');
-    tog.setAttribute('aria-checked', 'true');
-    const storage = {
-      configured: true, readable: true, would_be: false, total_bytes: 1000 * G, free_bytes: 45 * G,
-      above_keep_free_bytes: 25 * G, short_of_keep_free_bytes: 0, keep_free_bytes: 20 * G, disks: [{}],
-      reclaimable_bytes: 300 * G, available_bytes: 325 * G, stays_bytes: 655 * G,
+    const disk = (n, over) => Object.assign({ key: 'd' + n, path: 'Disk ' + n, readable: true, state: 'ok', free_bytes: 45 * G, keep_free_bytes: 20 * G }, over);
+    const draw = async ({ disks, notices, on = true, off = false, readable = true }) => {
+      const h = build();
+      ['set-now-bar', 'set-now-key', 'set-now-words'].forEach((id) => h.add('div', { id }));
+      const box = h.add('div', { id: 'set-now' });
+      if (off) box.setAttribute('data-downloads', 'off');
+      const page = h.add('div', { className: 'setg-pg' });
+      h.add('input', { id: 'eviction_mode', value: on ? 'on' : 'off', type: 'hidden' }, page);
+      const tog = h.add('span', { className: on ? 'tog on' : 'tog' }, page);
+      tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'eviction_mode');
+      tog.setAttribute('data-on-value', 'on'); tog.setAttribute('data-off-value', 'off');
+      tog.setAttribute('aria-checked', String(on));
+      const storage = {
+        configured: true, readable, would_be: false, total_bytes: 1000 * G, free_bytes: 45 * G,
+        reclaimable_bytes: 300 * G, available_bytes: 325 * G, stays_bytes: 655 * G, disks: disks || [disk(1)],
+        kinds: {},
+      };
+      h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ mode: 'on', storage, notices: notices || [] }) };
+      h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
+      h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
+      h.ctx.MM.settings.overview.init({ boot: {} });
+      h.ctx.MM.settings.toggles.init();
+      await h.flush();
+      const look = () => {
+        const words = h.doc.getElementById('set-now-words');
+        const open = words.children[0];
+        return { line: words.textContent, opens: (open && open.getAttribute('data-space-open')) || null, idle: box.classList.contains('is-idle'), bar: !h.doc.getElementById('set-now-bar').hidden };
+      };
+      return { first: look(), turn: () => { tog.fire('click'); return look(); } };
     };
-    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ mode: 'on', storage }) };
-    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
-    h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
-    h.ctx.MM.settings.overview.init({ boot: {} });
-    h.ctx.MM.settings.toggles.init();
-    await h.flush();
-    const words = () => h.doc.getElementById('set-now-words').textContent;
-    const out = { start: words() };
-    tog.fire('click');
-    out.turnedOff = words();
-    out.turnedOffIdle = h.doc.getElementById('set-now').classList.contains('is-idle');
-    input.value = 'on';
-    h.ctx.MM.settings.toggles.sync();
-    out.discarded = words();
-    return out;
-  },
-
-  // Saved off and switched on: the card reads as eviction on would, each disk keeping its own free space.
-  async nowFollowsSwitchOn() {
-    const h = build();
-    const G = 1 << 30;
-    ['set-now-bar', 'set-now-key', 'set-now-words'].forEach((id) => h.add('div', { id }));
-    h.add('div', { id: 'set-now' });
-    const page = h.add('div', { className: 'setg-pg' });
-    h.add('input', { id: 'eviction_mode', value: 'off', type: 'hidden' }, page);
-    const tog = h.add('span', { className: 'tog' }, page);
-    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'eviction_mode');
-    tog.setAttribute('data-on-value', 'on'); tog.setAttribute('data-off-value', 'off');
-    tog.setAttribute('aria-checked', 'false');
-    // One disk 25 GB above its keep-free; the other 5 GB short of it, with 300 GB reclaimable there.
-    const disks = [
-      { free_bytes: 45 * G, keep_free_bytes: 20 * G, reclaimable_bytes: 0 },
-      { free_bytes: 15 * G, keep_free_bytes: 20 * G, reclaimable_bytes: 300 * G },
-    ];
-    const storage = {
-      configured: true, readable: true, would_be: true, total_bytes: 1000 * G, free_bytes: 60 * G,
-      above_keep_free_bytes: 60 * G, short_of_keep_free_bytes: 0, keep_free_bytes: 40 * G, disks,
-      reclaimable_bytes: 300 * G, available_bytes: 60 * G, stays_bytes: 640 * G,
+    const state = async (s) => (await draw(s)).first;
+    const switched = await draw({ disks: [disk(2, { state: 'waiting', free_bytes: 5 * G })] });
+    return {
+      well: await state({}),
+      short: await state({ disks: [disk(1), disk(2, { state: 'waiting' })] }),
+      two: await state({ disks: [disk(1, { state: 'stopped' }), disk(2, { state: 'waiting' })] }),
+      // today's limit used up, with and without a download that needs more than is left of it
+      limitIdle: await state({ disks: [disk(2, { state: 'limit' })], notices: [{ kind: 'limit', disk: 'd2', need_bytes: null }] }),
+      limitWaits: await state({ disks: [disk(2, { state: 'limit' })], notices: [{ kind: 'limit', disk: 'd2', need_bytes: G }] }),
+      // eviction off notes no wait: the disk under its reserve is the short one
+      offShort: await state({ on: false, disks: [disk(2, { free_bytes: 5 * G })] }),
+      offWell: await state({ on: false }),
+      downloadsOff: await state({ off: true, disks: [disk(2, { state: 'waiting' })] }),
+      unread: await state({ off: true, disks: [disk(1, { state: 'waiting' }), disk(2, { readable: false })] }),
+      none: await state({ readable: false, disks: [disk(2, { readable: false })] }),
+      turnedOff: switched.turn(),
+      turnedOn: switched.turn(),
     };
-    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ mode: 'off', storage }) };
-    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
-    h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
-    h.ctx.MM.settings.overview.init({ boot: {} });
-    h.ctx.MM.settings.toggles.init();
-    await h.flush();
-    const words = () => h.doc.getElementById('set-now-words').textContent;
-    const idle = () => h.doc.getElementById('set-now').classList.contains('is-idle');
-    const out = { start: words(), startIdle: idle() };
-    tog.fire('click');
-    out.turnedOn = words();
-    out.turnedOnIdle = idle();
-    return out;
   },
 
   // Each library card says which libraries share its disk, from how the disks read.
@@ -3729,6 +3753,7 @@ const scenarios = {
       held: await Promise.all(['downloads_off'].map((state) => draw(Object.assign(stats(figures()), { foot: { state } })))),
       // no library has a folder: the media folder's figures, with nothing reclaimable
       folder: await draw(stats(figures({ configured: false, would_be: true, reclaimable_bytes: 0, available_bytes: 45 * (1 << 30) }))),
+      leaving: await draw(stats(figures({ leaving_bytes: 12 * (1 << 30), stays_bytes: 643 * (1 << 30) }))),
       // nothing reclaimable, and all of it free: a part with nothing in it is not drawn
       // one disk 15 GB under the 20 GB it keeps free: the sentence says so, and still adds up
       short: await draw(stats(figures({ free_bytes: 5 * (1 << 30), above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * (1 << 30), reclaimable_bytes: 40 * (1 << 30), available_bytes: 25 * (1 << 30), disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 40 * (1 << 30) }] }))),
@@ -3779,6 +3804,45 @@ const scenarios = {
     };
   },
 
+
+  // Overview's figures and the strip follow the server until it has no newer ones to come.
+  async storageFollows() {
+    const h = build();
+    ['ov-storage-chips', 'ov-storage-big', 'ov-storage-note', 'ov-storage-key', 'set-now-key', 'set-now-words',
+      'ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free', 'set-now-bar'].forEach((id) => h.add('div', { id }));
+    const card = h.add('div', { className: 'ov-storage' });
+    h.add('div', { id: 'ov-storage-bar', className: 'skel' }, card);
+    const strip = h.add('div', { id: 'set-now', className: 'set-now is-loading' });
+    let watching = null;
+    h.ctx.IntersectionObserver = function (fn) { this.observe = () => { watching = fn; }; this.disconnect = () => { watching = null; }; };
+    const G = 1 << 30;
+    const kind = { size_bytes: 0, reclaimable_bytes: 0 };
+    const says = (free, more) => ({ mode: 'on', ...more, storage: { configured: true, readable: true, total_bytes: 900 * G, free_bytes: free * G,
+      available_bytes: free * G, stays_bytes: 0, reclaimable_bytes: 0, disks: [], kinds: { movie: kind, tv: kind, anime: kind, other: kind } } });
+    const answers = [says(100, { reading: true, outdated: true }), null, says(200, { reading: true }), 500, says(300, {}), says(400, {})];
+    const asked = [], out = [];
+    h.ctx.MM.api = { poll: (fn) => fn, get: (u, o) => { asked.push(o && o.recent ? 'recent' : 'new'); const a = answers.shift(); return a && a !== 500 ? Promise.resolve(a) : Promise.reject({ status: a || 503 }); } };
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
+    const look = async () => { await h.flush(); out.push([h.doc.getElementById('ov-storage-big').textContent, h.doc.getElementById('set-now-words').textContent.includes('can’t be read'),
+      [card, strip].map((b) => b.classList.contains('is-outdated')), asked.length, h.timers.map((t) => t.ms)]); };
+    const due = () => h.timers.splice(0).forEach((t) => t.fn());
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    await look();
+    due();
+    watching([{ isIntersecting: false }, { isIntersecting: false }]);
+    await h.flush();
+    const unseen = asked.length;
+    for (let i = 0; i < 4; i++) {
+      if (!watching) due();
+      watching([{ isIntersecting: false }, { isIntersecting: true }]);
+      await look();
+    }
+    // a save asks anew, and nothing from before it asks beside it
+    h.ctx.MM.settings.savebar = { isEdited: () => false };
+    h.ctx.MM.settings.overview.refreshOverviewHero();
+    await look();
+    return { out, unseen, asked, watching: !!watching };
+  },
 
   // The height each of the two drawings keeps once the figures of a fresh install are painted.
   async storageKeepsRoom() {

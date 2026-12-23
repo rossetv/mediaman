@@ -38,6 +38,7 @@ SETTINGS_TESTS = (
 )
 SIGN_IN_TESTS = (f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py", *SETUP_TESTS)
 TITLE_TESTS = (f"{E2E}watch/test_title_*.py",)
+PICTURE_TESTS = f"{E2E}watch/test_broken_pictures.py"
 WATCH_TESTS = (f"{E2E}watch/test_*.py",)
 
 # The bundles only one page loads; a file in any other bundle is in every page.
@@ -141,7 +142,7 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}static/css/_watch_search.css",
             f"{W}routes/search/*",
         ),
-        (f"{E2E}watch/test_search.py",),
+        (f"{E2E}watch/test_search.py", PICTURE_TESTS),
     ),
     (
         (
@@ -169,7 +170,7 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}routes/watch/title_seasons.py",
             f"{W}routes/watch/languages_api.py",
         ),
-        TITLE_TESTS,
+        (*TITLE_TESTS, PICTURE_TESTS),
     ),
     (
         (
@@ -199,7 +200,7 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}static/js/activity.js",
             f"{W}static/css/_you.css",
         ),
-        (f"{E2E}watch/test_you_*.py", f"{E2E}watch/test_top_bar_panels.py"),
+        (f"{E2E}watch/test_you_*.py", f"{E2E}watch/test_top_bar_panels.py", PICTURE_TESTS),
     ),
     (
         (f"{W}templates/_watch_bar.html",),

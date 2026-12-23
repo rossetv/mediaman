@@ -3,8 +3,8 @@
  * views, bar and parts in settings/views.js. All of it is MM.settings.files (F below).
  *
  * A view registers under a name, and its address picks it (v.arg is the id):
- *   home `settings/files`, library `…/library-<id>`, rules `…/rules-<id>`,
- *   new, paths.
+ *   home `settings/files`, library `…/library-<id>`, title `…/title-<movie|tv>-<tmdb id>`,
+ *   choose, paths.
  *
  *   F.register(name, {
  *     title(v),                 its heading and the bar's title, from v.arg alone
@@ -26,9 +26,10 @@
  * core's. F.save() is the bar's Save for a button in a view: it resolves true once stored, false
  * where it was not (the bar says why). F.pending() names what that save would carry. F.reload() reads again and resolves once that has ended,
  * well or not. New rules: F.addProfile(fields) returns their id. A library set up by the draft is a new
- * entry in F.draft.libraries. A key starting with _ is never sent. `ids` in redraw('saved') maps
- * the ids of new rules to those the server gave them. F.checks takes functions that return
- * {message, at} to stop a save.
+ * entry in F.draft.libraries. A key starting with _ is never sent. New rules with `_title`
+ * {ref, name} are given to that title once stored, and are not sent while they are as they were
+ * added. `ids` in redraw('saved') maps the ids of new rules to those the server gave them.
+ * F.checks takes functions that return {message, at} to stop a save.
  */
 (function () {
   'use strict';
@@ -40,8 +41,9 @@
   var NO_ANSWER = 'mediaman didn’t answer. Your changes are still here.';
   // Rules' fields that are the server's to say.
   var SERVERS = ['id', 'own_of', 'libraries', 'titles', 'for_titles'];
+  var SLOW_MS = 10000; // then a save says that it takes longer than it should
 
-  var frame = MM.settings.views({ base: 'settings/files', name: 'files', attr: 'data-files', ids: ['library', 'rules'], load: load });
+  var frame = MM.settings.views({ base: 'settings/files', name: 'files', attr: 'data-files', ids: ['library', 'title'], load: load });
   var F = MM.settings.files = frame.page;
   Object.assign(F, { plex: null, saved: null, draft: null, checks: [] });
   var bar = frame.bar;
@@ -49,6 +51,7 @@
 
   var fresh = {}; // new rules as they were added, by id
   var added = 0;
+  var kept = {}; // sets a save stored and could not give to their title: id by the new rules' own
   var ready = false; // init found the section and its bar
   var loading = null;
   var saving = false;
@@ -60,6 +63,18 @@
   function same(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }
   function picked(data) { return { profiles: clone(data.profiles), libraries: clone(data.libraries) }; }
   function isNew(id) { return /^new-/.test(String(id)); }
+  function untouched(profile) { return fresh[profile.id] === JSON.stringify(profile); }
+  function manage(ref) { return '/api/watch/manage/' + encodeURIComponent(ref) + '/profile'; }
+
+  /* *name*, or with a number after it where rules are called that already: names must differ, and
+     nobody is shown them. */
+  function free(name) {
+    var taken = F.saved.profiles.concat(F.draft.profiles).map(function (p) { return p.name; });
+    var short = name.slice(0, 90);
+    var out = short;
+    for (var n = 2; taken.indexOf(out) !== -1; n++) out = short + ' ' + n;
+    return out;
+  }
 
   function profileIn(list, id) {
     return list.filter(function (p) { return String(p.id) === String(id); })[0] || null;
@@ -100,8 +115,8 @@
     return out;
   }
 
-  /* What a save of *mine* over *base* sends. New rules nobody uses are not sent while they have no
-     name and are a library's copy, or are still as they were added. */
+  /* What a save of *mine* over *base* sends. New rules nobody uses are not sent while they are a
+     library's copy, or a title's still as they were added. */
   function changes(base, mine) {
     var profiles = [];
     mine.profiles.forEach(function (p) {
@@ -112,7 +127,7 @@
         return;
       }
       var used = mine.libraries.some(function (l) { return String(l.profile_id) === String(p.id); });
-      if (!used && !String(p.name || '').trim() && (p.for_library || fresh[p.id] === JSON.stringify(p))) return;
+      if (!used && (p._title ? untouched(p) : p.for_library)) return;
       profiles.push(Object.assign({ key: String(p.id) }, fieldsOf(p)));
     });
     var libraries = mine.libraries.map(function (l) {
@@ -217,8 +232,9 @@
       return entries.indexOf(String(l.plex_library_id)) !== -1 || profiles.indexOf(String(l.profile_id)) !== -1;
     }).map(function (l) { return libraryName(l.plex_library_id); });
     F.draft.profiles.forEach(function (p) {
-      var used = F.draft.libraries.some(function (l) { return String(l.profile_id) === String(p.id); });
-      if (!used && profiles.indexOf(String(p.id)) !== -1) out.push(String(p.name || '').trim() || 'New rules');
+      if (profiles.indexOf(String(p.id)) === -1) return;
+      var its = p._title ? [p._title] : ((F.data && F.data.own) || []).filter(function (t) { return t.profile_id === p.id; });
+      its.forEach(function (t) { out.push(t.name); });
     });
     return out;
   }
@@ -259,15 +275,51 @@
     return underWay;
   }
 
-  /* The lines of a save's answer that add to what the page shows: one about a folder that has a
-     note here says what the note says, and sends the person to this page. */
+  /* What of a save's answer is said: every line but one about the folder whose note the person is
+     looking at, and the folders among them that take no writing, to try once more. */
   function news(answer) {
-    var noted = answer.roots.filter(function (r) { return r.away || r.unmarked; });
-    return (answer.said || []).filter(function (line) {
-      return !noted.some(function (r) {
-        return line.indexOf('folder ' + r.path + ' ') !== -1 || line.indexOf('folder ' + r.path + ',') !== -1;
-      });
+    var top = frame.top();
+    var open = top && top.name === 'library' ? libraryIn(F.draft.libraries, top.arg) : null;
+    function about(line, r) {
+      return line.indexOf('folder ' + r.path + ' ') !== -1 || line.indexOf('folder ' + r.path + ',') !== -1;
+    }
+    var seen = answer.roots.filter(function (r) { return open && r.id === open.root_folder_id && (r.away || r.unmarked); });
+    var lines = (answer.said || []).filter(function (line) {
+      return !seen.some(function (r) { return about(line, r); });
     });
+    var stuck = answer.roots.filter(function (r) {
+      return r.unmarked && lines.some(function (line) { return about(line, r); });
+    });
+    return { words: lines.join(' '), stuck: stuck };
+  }
+
+  /* Says *said*; one of a folder that takes no writing is no good news, and can be tried again. */
+  function tell(said) {
+    if (!said.words) return;
+    if (!said.stuck.length) { window.UIFeedback.toast(said.words); return; }
+    window.UIFeedback.toast(said.words, {
+      variant: 'error',
+      action: { label: 'Try again', onClick: function () { said.stuck.forEach(tryAgain); } }
+    });
+  }
+
+  function tryAgain(root) {
+    var failed = null;
+    MM.api.post('/api/engine/roots/' + root.id + '/connected').catch(function (err) {
+      failed = err;
+    }).then(load).then(function () {
+      if (failed) window.UIFeedback.error(MM.api.messageOf(failed, 'mediaman didn’t answer. Try again.'));
+      else window.UIFeedback.success('mediaman uses ' + root.path + ' now.');
+    });
+  }
+
+  /* Gives each title its new rules, and reads again so that the page says who has which. */
+  function assign(made, ids) {
+    return Promise.all(made.map(function (p) {
+      var choice = { profile_id: ids[p.id] };
+      if (p._title.overridden) choice.overrides = {}; // the new rules hold what they said
+      return MM.api.post(manage(p._title.ref), choice);
+    })).then(function () { return MM.api.get(API); });
   }
 
   function send(fromKeyboard) {
@@ -276,14 +328,62 @@
       var no = F.checks[i]();
       if (no) { fail(no.message, bar.label(), no.at); return Promise.resolve(false); }
     }
+    // Rules made since, from elsewhere, have taken the name.
+    F.draft.profiles.forEach(function (p) {
+      var taken = p._title && !kept[p.id] && !untouched(p) && F.saved.profiles.some(function (q) { return q.name === p.name; });
+      if (taken) p.name = free(p._title.name);
+    });
     var sent = clone(F.draft);
     var body = changes(F.saved, sent);
     if (!body.profiles.length && !body.libraries.length) { changed(); return Promise.resolve(true); }
+    // A set a try has made is changed where it is, never made again.
+    body.profiles = body.profiles.map(function (change) {
+      var was = profileIn(F.saved.profiles, kept[change.key]);
+      return was ? Object.assign({ key: String(was.id) }, fieldsOf(profileIn(sent.profiles, change.key), was)) : change;
+    });
     var setup = isSetup(body);
+    var half = false; // the rules are stored, and no title has them yet
     saving = true;
     bar.saving(setup ? 'Ready to set up' : 'Unsaved changes');
+    var slow = setTimeout(function () { bar.say('Saving…', 'This is taking longer than usual.'); }, SLOW_MS);
     return MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
-      var ids = idsOf(sent, answer);
+      var ids = Object.assign(idsOf(sent, answer), kept);
+      var made = sent.profiles.filter(function (p) { return p._title && ids[p.id] !== undefined; });
+      if (!made.length) return stored(answer, ids);
+      half = true;
+      made.forEach(function (p) { kept[p.id] = ids[p.id]; });
+      return assign(made, ids).then(function (now) {
+        now.said = answer.said;
+        return stored(now, ids);
+      });
+    }).catch(function (err) {
+      clearTimeout(slow);
+      var wait = err && err.status === 429 && err.data && err.data.retry_after;
+      if (wait && wait <= 60 && !half) {
+        return new Promise(function (done) {
+          countDown(Math.ceil(wait), function () { done(send(fromKeyboard)); });
+        });
+      }
+      saving = false;
+      // Gone since the page was read: until it is read again, every try and Discard meet the same answer.
+      if (half || (err && err.status === 404 && err.data && err.data.at)) {
+        return load().then(function () {
+          var words = MM.api.messageOf(err, NO_ANSWER) + (half ? '' : ' Someone changed the settings meanwhile.');
+          if (isDirty()) fail(words, bar.label());
+          else window.UIFeedback.error(words);
+          return false;
+        });
+      }
+      // The password box was shut: that was the person's own doing, and needs no word.
+      if (err && err.error === 'reauth_cancelled') { changed(); return false; }
+      if (wait) fail('Too many changes. Try again in ' + howLong(wait) + '.');
+      else if (!err || !err.status || err.status >= 500) fail(NO_ANSWER);
+      else fail(MM.api.messageOf(err, NO_ANSWER), null, err.data && err.data.at);
+      return false;
+    });
+
+    function stored(answer, ids) {
+      clearTimeout(slow);
       F.draft = rebase(sent, F.draft, picked(answer), ids);
       F.data = answer;
       F.saved = picked(answer);
@@ -293,32 +393,9 @@
       nav();
       if (isDirty()) { changed(); return true; }
       bar.saved('Saved', 'Counts from the next search.', fromKeyboard);
-      var said = news(answer);
-      if (said.length) window.UIFeedback.toast(said.join(' '));
+      tell(news(answer));
       return true;
-    }).catch(function (err) {
-      var wait = err && err.status === 429 && err.data && err.data.retry_after;
-      if (wait && wait <= 60) {
-        return new Promise(function (done) {
-          countDown(Math.ceil(wait), function () { done(send(fromKeyboard)); });
-        });
-      }
-      saving = false;
-      // Gone since the page was read: until it is read again, every try and Discard meet the same answer.
-      if (err && err.status === 404 && err.data && err.data.at) {
-        return load().then(function () {
-          var words = MM.api.messageOf(err, NO_ANSWER) + ' Someone changed the settings meanwhile.';
-          if (isDirty()) fail(words, bar.label());
-          else window.UIFeedback.error(words);
-          return false;
-        });
-      }
-      if (err && err.error === 'reauth_cancelled') fail('Confirm it’s you to save.', setup ? 'Set Up' : 'Save Settings');
-      else if (wait) fail('Too many changes. Try again in ' + howLong(wait) + '.');
-      else if (!err || !err.status || err.status >= 500) fail(NO_ANSWER);
-      else fail(MM.api.messageOf(err, NO_ANSWER), null, err.data && err.data.at);
-      return false;
-    });
+    }
   }
 
   /* Names the folder a library is saved with once more, in a save of its own: the server takes that
@@ -337,13 +414,14 @@
       var root = answer.roots.filter(function (r) { return r.id === was.root_folder_id; })[0];
       var said = news(answer);
       if (root && root.away) window.UIFeedback.error(root.path + ' still isn’t connected');
-      else if (root && root.unmarked) window.UIFeedback.error(answer.said.join(' '));
-      else if (root && root.exists) window.UIFeedback.success(['mediaman uses ' + root.path + ' again.'].concat(said).join(' '));
-      else if (said.length) window.UIFeedback.toast(said.join(' '));
+      else if (root && root.unmarked) tell({ words: answer.said.join(' '), stuck: [root] });
+      else if (root && root.exists) window.UIFeedback.success(['mediaman uses ' + root.path + ' again.', said.words].join(' ').trim());
+      else tell(said);
       return false; // nothing of the draft was stored
     }, function (err) {
       saving = false;
       changed();
+      if (err && err.error === 'reauth_cancelled') return false;
       window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
       return false;
     });
@@ -430,6 +508,9 @@
     chooseAgain: chooseAgain,
     pending: function () { return changedNames(changes(F.saved, F.draft)); },
     addProfile: addProfile,
+    untouched: untouched,
+    freeName: free,
+    manage: manage,
     profile: function (id) { return profileIn(F.draft.profiles, id); },
     library: function (id) { return libraryIn(F.draft.libraries, id); },
     libraryName: libraryName,

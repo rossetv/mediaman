@@ -32,6 +32,11 @@
     });
   }
 
+  // A full disk is no problem of the read's, so only what stops or is not set up outranks it.
+  function saysFull(p, data) {
+    return !(p && (p.level === 'stop' || p.level === 'setup')) && (data.libraries || []).some(W.diskFull);
+  }
+
   /* ── The entry in the list ── */
 
   function entryWords(p, data) {
@@ -46,9 +51,7 @@
     if (!link) return;
     var p = all[0];
     var sub = link.querySelector('.stx-link__sub');
-    // A full disk is no problem of the read's, so only what stops or is not set up outranks it.
-    var full = !(p && (p.level === 'stop' || p.level === 'setup')) &&
-      (data.libraries || []).some(function (l) { return l.full; });
+    var full = saysFull(p, data);
     sub.textContent = full ? 'The disk is full' : p ? entryWords(p, data) : 'Indexers and NZBGet';
     sub.classList.toggle('is-bad', full || (!!p && p.level === 'stop'));
     var badge = link.querySelector('.stx-badge');
@@ -81,7 +84,8 @@
     } else if (!row.hidden) row.style.visibility = p ? '' : 'hidden';
     if (!p) return;
     var words = W.problem(p, data);
-    var how = p.level === 'setup' ? 'Downloading isn’t ready yet'
+    var how = saysFull(p, data) ? 'The disk is full'
+      : p.level === 'setup' ? 'Downloading isn’t ready yet'
       // Where the answer over the rows says nothing could be read ('lost'), nor was NZBGet.
       : p.level === 'warn' && tone('lost') ? 'Couldn’t check NZBGet'
       : p.level === 'warn' && data.checking ? 'Still checking NZBGet'

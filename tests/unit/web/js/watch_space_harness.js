@@ -162,6 +162,7 @@ class Server {
   }
 }
 
+const SEEN = { day: '2026-12-12', allowed_bytes: 0, allow_gb: 250 }; // what a limit notice was drawn with
 const KEPT = { action: 'protected', execute_at: '2027-01-11T12:30:00+00:00', kept_at: '2026-12-12T12:30:00+00:00', days: 30, label: '30 days' };
 
 function markup() {
@@ -330,10 +331,10 @@ const scenarios = {
     const p = await page((s) => { s.fail['/api/dashboard/stats'] = { status: 503 }; });
     const m = p.$('meter');
     const asks = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
-    const next = () => p.waits().filter((ms) => ms >= 5000);
+    const next = () => p.waits().filter((ms) => ms >= 2000);
     const look = () => [m.className, m.getAttribute('aria-busy'), asks(), next()];
     const out = { missed: [look()] };
-    for (const ms of [5000, 15000, 60000]) { await p.run(ms); out.missed.push(look()); }
+    for (const ms of [2000, 5000, 15000, 60000]) { await p.run(ms); out.missed.push(look()); }
     p.doc.visibilityState = 'hidden';
     await p.run(60000);
     out.hidden = look();
@@ -343,6 +344,31 @@ const scenarios = {
     await settle();
     out.came = look();
     out.words = p.text('#meter');
+    return out;
+  },
+
+  // Kept figures come first, then the newest; then a delete the first answer does not show yet;
+  // then none that can be told.
+  async meterFollows() {
+    const p = await page((s) => { s.stats.reading = true; });
+    const asks = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
+    const look = () => [p.text('#meter'), p.doc.documentElement.classList.contains('has-old-figures'), asks(), p.waits().filter((ms) => ms >= 2000)];
+    const tell = (free, reading, outdated) => Object.assign(p.server.stats, { reading, outdated }) && (p.server.stats.storage.available_bytes = free * 1024 ** 3);
+    const out = { kept: look() };
+    tell(500, false, false);
+    await p.run(2000);
+    out.newest = look();
+    tell(500, true, true);
+    p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'delete', id: 'a' } });
+    await p.run(1000);
+    out.pressed = look();
+    tell(600, false, false);
+    await p.run(2000);
+    out.shown = look();
+    p.server.fail['/api/dashboard/stats'] = { status: 503 };
+    p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'keep', id: 'b' } });
+    await p.run(1000);
+    out.silent = look();
     return out;
   },
 
@@ -386,6 +412,12 @@ const scenarios = {
   },
 
   // The line that says what makes up the figure, with free space under what the disks keep free.
+  async leaving() {
+    const p = await page((s) => { s.stats.storage.leaving_bytes = 12 * GB; });
+    await p.open();
+    return { stats: p.all('.space-stat').map((s) => s.textContent) };
+  },
+
   async shortOfKeepFree() {
     const p = await page((s) => {
       Object.assign(s.stats.storage, { above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * GB, reclaimable_bytes: 40 * GB, keep_free_bytes: 20 * GB, disks: [s.stats.storage.disks[0]] });
@@ -547,7 +579,7 @@ const scenarios = {
 
   async allow() {
     const p = await page((s) => {
-      s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_bytes: 250 * GB, allow_gb: 250 }];
+      s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_bytes: 250 * GB, allow_gb: 250, seen: SEEN }];
     });
     await p.open();
     const before = p.notices('storage');
@@ -555,6 +587,58 @@ const scenarios = {
     p.server.stats.notices = [];
     await p.refresh();
     return { before, posted: p.posts().map((c) => [c[1], c[2]]), after: p.notices('storage') };
+  },
+
+  // The figures that come after the press are still those from before it, its notice included.
+  async allowOutdated() {
+    const old = { kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_gb: 250, seen: SEEN };
+    const p = await page((s) => { s.stats.notices = [old]; });
+    await p.open();
+    Object.defineProperty(p.server.stats, 'notices', { enumerable: true, configurable: true, get: () => [old], set() {} });
+    Object.assign(p.server.stats, { reading: true, outdated: true });
+    const said = [];
+    const press = async () => { const b = p.one('[data-act="allow"]'); if (b) await p.click(b); said.push(p.notices('storage')); };
+    await press();
+    await press();
+    await p.run(2000);
+    await press();
+    Object.defineProperty(p.server.stats, 'notices', { enumerable: true, value: [] });
+    Object.assign(p.server.stats, { reading: false, outdated: false });
+    await p.run(2000);
+    await press();
+    return { said, posted: p.posts().length };
+  },
+
+  // The server allows nothing, as more was allowed since the notice was drawn.
+  async allowRefused() {
+    const refused = async (held) => {
+      const p = await page((s) => {
+        s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_gb: 250, seen: SEEN }];
+      });
+      await p.open();
+      const now = { ...SEEN, allowed_bytes: 250 * GB, allow_gb: 500 };
+      p.server.fail['/api/eviction/allow'] = { status: 409, error: 'limit_changed', message: 'Nothing was allowed.', data: { held, seen: now } };
+      if (held) p.server.fail['/api/dashboard'] = { status: 500 }; else p.server.stats.notices = [];
+      await p.click(p.one('[data-act="allow"]'));
+      const out = { notices: p.notices('storage'), toasts: p.toasts.map((t) => t.message) };
+      p.server.fail = {};
+      const b = p.one('[data-act="allow"]');
+      if (b) await p.click(b);
+      out.sent = p.posts().map((c) => c[2].seen.allowed_bytes / GB);
+      return out;
+    };
+    return { held: await refused(true), free: await refused(false) };
+  },
+
+  // The panel is open while newer figures are read.
+  async figuresAlone() {
+    const p = await page((s) => { s.stats.reading = true; });
+    await p.open();
+    const during = async (go) => { const n = p.server.calls.length; await go(); return [...new Set(p.server.calls.slice(n).map((c) => c[1].split('?')[0]))].sort(); };
+    const soon = await during(() => p.later(2000));
+    let last;
+    for (let i = 0; i < 8; i++) last = (await during(() => p.later(2000))).length > 1 || last;
+    return { soon, listsLater: last };
   },
 
   async keep() {

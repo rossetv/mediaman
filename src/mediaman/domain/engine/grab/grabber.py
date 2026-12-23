@@ -133,7 +133,7 @@ class LibraryWaking(LibraryAway):
     """That disk has not answered yet, and may only be waking."""
 
 
-class LibraryAsks(LibraryAway):
+class LibraryShut(LibraryAway):
     """mediaman could not write to that folder when it was chosen."""
 
     def __init__(self, message: str, asks: Asks) -> None:
@@ -359,7 +359,7 @@ class Grabber:
             if presence.waking(folder):
                 raise LibraryWaking(presence.WAKING.format(folder=folder))
             if asks := asking.pages(conn).get(folder):
-                raise LibraryAsks(presence.why_away(conn, folder), asks)
+                raise LibraryShut(presence.why_away(conn, folder), asks)
             raise LibraryAway(presence.why_away(conn, folder))
 
         asked = asked or picked or origin == "press"

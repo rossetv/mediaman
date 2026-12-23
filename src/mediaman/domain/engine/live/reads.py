@@ -34,6 +34,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.library import namesakes
+from mediaman.domain.engine.library.wanted import LOOKED_FOR
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
@@ -49,11 +50,11 @@ _AIRED = (
     " THEN datetime(trim(e.air_date_utc), '+1 day') ELSE datetime(e.air_date_utc) END <= ?)"
 )
 # A season is judged by the episodes the source lists now. One it lists no longer, with no file, is
-# told apart (``unlisted``), unless it aired of late or is to, as the source may only be behind, or
-# is on its way. Of a season it lists nothing of, all are counted.
+# told apart (``unlisted``), unless it is on its way, or is still looked for and aired of late or is
+# to. Of a season it lists nothing of, all are counted.
 COUNTED = (
     "NOT (e.gone_from_source_at IS NOT NULL AND e.file_id IS NULL"
-    " AND NOT COALESCE(datetime(e.air_date_utc) > datetime(?, '-60 days'), 0)"
+    f" AND NOT (COALESCE(datetime(e.air_date_utc) > datetime(?, '-60 days'), 0) AND {LOOKED_FOR})"
     " AND NOT EXISTS (SELECT 1 FROM engine_grab_items d WHERE d.episode_id = e.id AND d.active = 1)"
     " AND EXISTS (SELECT 1 FROM engine_episodes l"
     " WHERE l.series_id = e.series_id AND l.season_number = e.season_number"
@@ -363,7 +364,7 @@ def _seasons_of(
             for r in conn.execute(
                 "SELECT e.series_id, e.season_number, COUNT(*) AS episodes, SUM(t.monitored"
                 " AND s.monitored AND s.evicted_at IS NULL AND e.monitored"
-                " AND e.air_date_utc IS NOT NULL) AS sought"
+                f" AND e.air_date_utc IS NOT NULL AND {LOOKED_FOR}) AS sought"
                 " FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
                 " JOIN engine_seasons s ON s.series_id = e.series_id"
                 " AND s.season_number = e.season_number"
@@ -463,7 +464,8 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
         "FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id "
         "JOIN engine_seasons s ON s.series_id = e.series_id AND s.season_number = e.season_number "
         "WHERE t.monitored = 1 AND s.monitored = 1 AND e.monitored = 1 "
-        f"AND {_NOT_SHADOWED} AND e.air_date_utc >= ? AND e.air_date_utc < ?",
+        f"AND {_NOT_SHADOWED} AND (e.file_id IS NOT NULL OR {LOOKED_FOR}) "
+        "AND e.air_date_utc >= ? AND e.air_date_utc < ?",
         (lo, after),
     ).fetchall()
     movies = conn.execute(
@@ -709,7 +711,7 @@ def blocklist(conn: sqlite3.Connection, key: TitleKey) -> tuple[BlockedRelease, 
 
 
 def ids_of(conn: sqlite3.Connection, key: TitleKey) -> TitleIds:
-    """The title's own row id, its episodes' and its files', as migrate.rekey writes them.
+    """The title's own row id, its episodes' and its files', as ``TitleIds`` says.
     Raises UnknownTitle."""
     title_id = _title_id(conn, key)
     found: dict[EpisodeRef, int] = {}

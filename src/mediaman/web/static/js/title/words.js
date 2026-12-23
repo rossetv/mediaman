@@ -596,16 +596,13 @@
   function deletedSaid(admin) { return admin ? 'Deleted' : 'Deleted by an admin'; }
 
   function seasonRow(s, admin, now, listed) {
-    var checks = s.checks || 0;
-    var count = checks ? (s.all || 0) + checks : s.all || s.out || listed.episode_count;
+    var count = s.all || s.out || listed.episode_count;
     var episodes = count ? plural(count, 'episode') : '';
     var lead = episodes ? episodes + ' · ' : '';
     // Of a season only some of which is wanted, an admin may get the rest.
     var more = s.askable || (admin && s.stopped > 0 && s.asked);
     function get(text) { return more && W.takes(now) ? { act: 'get', text: text } : null; }
 
-    if (checks && !s.part && !s.have && /^(held|partly_held|asked)$/.test(s.status)) return row('lost', lead + NOT_YET);
-    if (checks && s.status === 'held') return row('part', s.have + ' of ' + count + ' here', { pct: s.have / count * 100 });
     if (s.status === 'partly_held') {
       if (!known(s.have)) return row('part', 'Partly here', { press: get('Get') });
       var here = s.have + ' of ' + count + ' here';
@@ -675,7 +672,6 @@
     // Of a season nobody asked for, the day it was on says more than that it is not here.
     if (m.state === 'stopped') return s.asked || !m.day ? 'Not fetched' : day(m.day, true);
     if (m.state === 'landed') return 'Nearly there';
-    if (m.state === 'check') return NOT_YET;
     if (m.state === 'later') return m.day ? 'Out ' + day(m.day, true) : 'Not out yet';
     if (m.state === 'moving') {
       if (stalled('downloading', now.outage)) return 'On hold';

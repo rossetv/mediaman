@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.scheduled_actions import token_hash
 from mediaman.platform.crypto import generate_download_token, generate_keep_token
 from mediaman.shared.time import now_utc
@@ -19,6 +18,7 @@ from mediaman.web.routes.download.submit import router as submit_router
 from mediaman.web.routes.keep import _KEEP_POST_LIMITER
 from mediaman.web.routes.keep import router as keep_router
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture(autouse=True)

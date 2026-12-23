@@ -11,10 +11,10 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, MediaFile, Overrides, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import manage_api
 from tests.helpers.factories import insert_admin_user, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 PAST = NOW.date() - timedelta(days=30)

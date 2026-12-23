@@ -531,8 +531,8 @@ class TestKeepShowCoversUnlistedSeasons:
         self, app_factory, authed_client, conn, tmp_path, monkeypatch
     ):
         from mediaman.domain.engine import current
-        from mediaman.domain.engine.fake import FakeEngine
         from mediaman.domain.library.scanner.deletions import DeletionExecutor
+        from tests.helpers.fake_engine import FakeEngine
 
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         monkeypatch.setattr(

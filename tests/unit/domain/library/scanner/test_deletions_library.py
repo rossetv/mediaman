@@ -9,12 +9,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.domain.library.scanner.repository import is_already_scheduled
 from mediaman.platform.db import init_db
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture(autouse=True)

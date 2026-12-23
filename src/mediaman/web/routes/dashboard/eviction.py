@@ -13,9 +13,11 @@ from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
-from mediaman.domain.eviction.run import allow_more_today, check_again
+from mediaman.domain.eviction.line import GB, limit_stopped
+from mediaman.domain.eviction.run import LimitState, allow_more_today, check_again, limit_states
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.repository.dashboard import mark_upgrade_notice_seen
 from mediaman.web.responses import respond_err, respond_ok
@@ -32,12 +34,25 @@ class _DiskBody(BaseModel):
     disk_key: str = Field(min_length=1, max_length=4096)
 
 
+class _LimitSeen(BaseModel):
+    day: str = Field(max_length=10)
+    allowed_bytes: int = Field(ge=0, lt=1 << 63)
+    allow_gb: int
+
+
+class _AllowBody(_DiskBody):
+    #: The limit notice's own ``seen``; a page that sends none was drawn by an older version.
+    seen: _LimitSeen | None = None
+
+
 @router.post("/api/eviction/allow")
 @rate_limit(_ALLOW_LIMITER, key="actor")
 def api_eviction_allow(
-    request: Request, body: _DiskBody, admin: str = Depends(get_current_admin)
+    request: Request, body: _AllowBody, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
-    """Let one more daily limit be evicted from a disk today; the next pass makes the room."""
+    """Let one more daily limit be evicted from a disk today; the next pass makes the room.
+
+    Allows nothing, and answers with how it stands now, when that is not what the page showed."""
     conn = get_db()
     cfg = read_eviction_config(conn)
     if not cfg.daily_limit_on:
@@ -46,7 +61,20 @@ def api_eviction_allow(
         )
     if body.disk_key not in {d.disk_key for d in library_disks(conn)}:
         return respond_err("unknown_disk", status=404, message="No library disk has that path.")
-    allowed = allow_more_today(conn, body.disk_key, actor=admin)
+    seen = LimitState(**body.seen.model_dump()) if body.seen else None
+    allowed = allow_more_today(conn, body.disk_key, seen=seen, actor=admin) if seen else None
+    if allowed is None:
+        now = limit_states(conn)[body.disk_key]
+        more = seen is not None and seen.day == now.day and now.allowed_bytes > seen.allowed_bytes
+        return respond_err(
+            "limit_changed",
+            status=409,
+            message=f"{now.allowed_bytes // GB} GB more was already allowed there today, so nothing was added."
+            if more
+            else "Nothing was allowed: today’s limit has changed since this page was drawn.",
+            seen=now._asdict(),
+            held=limit_stopped(conn, body.disk_key, cfg, now_utc()),
+        )
     logger.info("eviction.allow user=%s bytes=%d", _sanitise_log_field(admin), allowed)
     return respond_ok(
         {"disk": body.disk_key, "allowed_bytes": allowed, "allowed_gb": cfg.daily_limit_gb}

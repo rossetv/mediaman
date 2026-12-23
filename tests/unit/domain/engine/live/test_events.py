@@ -65,26 +65,6 @@ def test_reading_events_since_a_time_leaves_out_older_ones(conn):
     assert [e.ref for e in events.read_events(conn, since=NOON - timedelta(days=30))] == ["new"]
 
 
-def test_a_titles_events_are_paged_newest_first_and_hold_only_that_title(conn):
-    series = store.add_series(conn, tmdb_id=5, title="Show 5", now=_at(9))
-    for n in range(5):
-        ep = store.add_episode(conn, series, 1, n + 1)
-        gid = state.begin_grab(
-            conn, tracking_id=f"t{n}", kind="tv", title_id=series, release_title="r",
-            origin="press", now=_at(5 - n), episode_ids=[ep],
-        )  # fmt: skip
-        state.fail_sending_grab(conn, gid, _at(5 - n), error="x", our_fault=False)
-    _fail(conn, 6, "other", _at(1))
-    key = api.TitleKey("tv", 5)
-
-    page = events.title_events(conn, key, limit=2)
-    older = events.title_events(conn, key, before=page[-1].seq, limit=2)
-    rest = events.title_events(conn, key, before=older[-1].seq, limit=2)
-
-    assert [e.ref for e in page + older + rest] == ["t4", "t3", "t2", "t1", "t0"]
-    assert events.title_events(conn, api.TitleKey("movie", 5)) == ()
-
-
 def test_pruning_drops_only_events_past_the_retention_and_never_reuses_a_seq(conn):
     _fail(conn, 1, "old", _at(events.RETENTION.days + 1))
     _fail(conn, 2, "edge", _at(events.RETENTION.days - 1))

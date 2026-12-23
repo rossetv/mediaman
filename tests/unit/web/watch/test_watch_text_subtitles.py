@@ -186,7 +186,11 @@ def test_a_window_of_the_subtitle_comes_as_webvtt_at_the_titles_own_times(
     assert resp.headers["cache-control"] == "private, max-age=3600"
     assert resp.text == "WEBVTT\n\n00:05:01.250 --> 00:05:03.000\nIn it.\n\n"
     asked = _calls(ffmpeg)[0]
-    assert asked[asked.index("-i") + 1 :][:3] == [f"file:{video}", "-map", "0:2"]
+    source = asked.index("-i")
+    assert asked[source + 1] == f"file:{video}"
+    assert asked[asked.index("-map") + 1] == "0:2"
+    # Beside -copyts, only an end given to the output stops ffmpeg reading the rest of the file.
+    assert "-t" not in asked and asked.index("-to") > source
 
 
 def test_a_subtitle_beside_the_video_comes_whole_from_plex(alice, plex, film):

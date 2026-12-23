@@ -1075,6 +1075,9 @@ def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
     that is, or once nobody offers it (``_is_over``): that file is left for ``REST``, but for what is
     posted since. Not one a person keeps or picked, nor of what is not wanted. Returns how many are
     new."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library.wanted import LOOKED_FOR
+
     now = now or now_iso()
     by_show: dict[int, dict[int, list[sqlite3.Row]]] = defaultdict(lambda: defaultdict(list))
     for row in conn.execute(
@@ -1087,6 +1090,7 @@ def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
         " WHERE f.other_show_state IS NOT NULL AND f.other_show_state != ?"
         " AND s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
         " AND NOT e.numbering_review AND NOT f.upgrades_stopped AND COALESCE(g.picked, 0) = 0"
+        f" AND {LOOKED_FOR}"
         " ORDER BY e.season_number, e.episode_number",
         (KEPT,),
     ).fetchall():
@@ -1206,14 +1210,23 @@ def _is_over(
     wrong: Mapping[int, Sequence[str]],
 ) -> bool:
     """Whether nobody offers the right copy of the file of *rows*, looked for *since* then: enough
-    that came were wrong, or a search brought nothing for it."""
+    that came were wrong, or a search brought nothing for it. While another search waits or runs
+    nothing says so yet: what was found for it may wait for a place among the show's downloads."""
     if _last_try(conn, rows, since)[0]:
         return False
-    return any(
-        sum(at >= since for at in wrong.get(row["episode"], ())) >= TRIES for row in rows
-    ) or all(
-        _was_searched(conn, series_id, season, rows, since, answered=True)
-        for season in {row["season"] for row in rows}
+    if any(sum(at >= since for at in wrong.get(row["episode"], ())) >= TRIES for row in rows):
+        return True
+    seasons = {row["season"] for row in rows}
+    searching = {
+        season
+        for (season,) in conn.execute(
+            "SELECT season_number FROM engine_search_jobs WHERE kind = 'tv' AND title_id = ?"
+            " AND finished_at IS NULL",
+            (series_id,),
+        )
+    }
+    return searching.isdisjoint({None, *seasons}) and all(
+        _was_searched(conn, series_id, season, rows, since, answered=True) for season in seasons
     )
 
 

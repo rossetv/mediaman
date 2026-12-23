@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 import pytest
+from playwright.sync_api import expect
 
 from tests.e2e.watch import states
 from tests.e2e.watch.app import WatchApp, running
@@ -181,6 +182,55 @@ def _overview(
         page.wait_for_url(lambda url: urlsplit(url).path != "/login")
         yield app, page, thrown
         assert thrown == []
+
+
+def test_a_token_pasted_during_a_check_takes_the_place_of_the_one_before(browser, tmp_path) -> None:
+    opened = _open(browser, tmp_path, "usual")
+    app, page = next(opened)
+    # Applied to the running app: one started in it takes itself for set up long ago.
+    app.state("setup_tmdb")
+    held, checked, saved = [], [], []
+
+    def check(route) -> None:
+        checked.append(route.request.post_data_json["tmdb_read_token"])
+        if not held:
+            held.append(route)
+        else:
+            route.fulfill(json={"ok": True})
+
+    def save(route) -> None:
+        if route.request.method != "PUT":
+            route.fallback()
+            return
+        saved.append(route.request.post_data_json["tmdb_read_token"])
+        route.fulfill(json={"ok": True})
+
+    page.context.add_cookies([{"name": "session_token", "value": app.token("amy"), "url": app.url}])
+    page.route("**/api/settings/test/tmdb", check)
+    page.route("**/api/settings", save)
+    first, second = "eyJ" + "a" * 100, "eyJ" + "b" * 100
+    field = page.locator('[name="tok"]')
+    said = page.locator('[data-field="tok"] .fs-help')
+    for pasted in (first, second):
+        held.clear(), checked.clear(), saved.clear()
+        page.goto(f"{app.url}/setup")
+        field.focus()
+        # As a paste does, and unlike fill(), this goes in at the selection.
+        page.keyboard.insert_text(first)
+        expect(said).to_have_text("Checking with TMDB…")
+        page.keyboard.insert_text(pasted)
+        held[0].fulfill(json={"ok": True})
+        expect(said).to_have_text("TMDB accepts it.")
+        assert saved == [pasted]
+
+    # Entered by leaving the field: the check does not take the focus back.
+    held.append(None)
+    page.goto(f"{app.url}/setup")
+    field.press_sequentially("eyJ" + "c" * 45)
+    page.keyboard.press("Tab")
+    expect(said).to_have_text("TMDB accepts it.")
+    expect(field).not_to_be_focused()
+    next(opened, None)
 
 
 def test_the_overview_opens_the_row_its_address_names(browser, tmp_path) -> None:

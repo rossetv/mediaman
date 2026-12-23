@@ -95,6 +95,8 @@ from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadJob,
     JobStatus,
+    category_folder,
+    same_category,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
@@ -330,6 +332,9 @@ class Watcher:
         self._open_at: float | None = None
         self._room_asked_at = -math.inf
         self._resumed_at = -math.inf
+        # The jobs that lacked articles while the client was paused for its full disk, by tracking id:
+        # it counts what it could not write as missing.
+        self._cut_short: set[str | None] = set()
         # So that a disk that hangs never holds the rounds up. The reads of each disk, or of the
         # disks a download goes between, are apart: one takes no other's few threads.
         self._disk_reads: dict[tuple[str, str | None], DiskReads[Judge]] = defaultdict(
@@ -698,6 +703,8 @@ class Watcher:
         at = self._clock()
         self._watch_news_server(client, jobs, at)
         self._watch_pause(client, at)
+        if client.queue_paused and paused_for_room(self._connect()):
+            self._cut_short |= {job.tracking_id for job in jobs if job.articles_failed}
         self._watch_standing(jobs, at)
         self._speeds = _speeds(self._last_queue, jobs, at)
         self._last_queue = (jobs, at)
@@ -738,7 +745,8 @@ class Watcher:
         try:
             if itself is None:
                 ran = _last_ran(conn)
-                itself = ran is not None and client.paused_for_room(ran)
+                # With no record, or one still to come, nothing tells whose pause it is.
+                itself = ran is not None and ran <= at and client.paused_for_room(ran)
                 _PAUSED_ITSELF[database] = itself
             if not itself or (spare := client.spare_room()) is None:
                 return
@@ -881,7 +889,8 @@ class Watcher:
         """End *grab*, whose *job* stood for *still* seconds, and for *seconds* of them was not
         waiting for another, unless the client says what keeps it, or may hold it back. The others
         begin their time again: one goes at a time, should it be something nobody sees that holds
-        all of them."""
+        all of them. Where another release stood still too, and none came in since, it is that: none is
+        blamed then, and the next is sent after longer and longer waits, this one left as it is."""
         self._standing = {tracking: (still, 0.0) for tracking, (still, _) in self._standing.items()}
         client, now = self._client_for(), self._clock()
         try:
@@ -894,10 +903,18 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("the download client's state not read: %s", exc)
             return False
-        ended = failures.release_failed(
-            conn, grab["id"], failures.STOOD_STILL, now=_iso(now), next_release=self._next_release
-        )
-        if ended is None:
+        at, following = _iso(now), self._next_release
+        if failures.another_stood_still(conn, grab["release_title"]):
+            if failures.next_waits(conn, grab["id"], now=at):
+                return False
+            failures.blameless(
+                conn, grab["id"], failures.STOOD_STILL, now=at, next_release=following
+            )
+        else:
+            failures.release_failed(
+                conn, grab["id"], failures.STOOD_STILL, now=at, next_release=following
+            )
+        if self._state_of(conn, grab) != "failed":
             return False
         self._remove(job, "a download that stood still")
         return True
@@ -1010,7 +1027,8 @@ class Watcher:
         wanted = {names[k] for names in (self._categories, DEFAULT_CATEGORIES) for k in kinds}
         places = []
         for category in client.categories() if categories is None else categories:
-            if category.name not in wanted or not category.dest_dir.strip():
+            ours = any(same_category(category.name, name) for name in wanted)
+            if not ours or not category.dest_dir.strip():
                 continue
             # NZBGet names a finished job's folder after the NZB.
             with contextlib.suppress(ValueError):
@@ -1144,7 +1162,7 @@ class Watcher:
             and news_server.at_fault(conn, grab["id"], now=now, server_fails=self._server_fails)
         ):
             return failures.set_aside(conn, grab["id"], news_server.SET_ASIDE, now=now)
-        reason = job.message or "the download failed"
+        reason = self._why_failed(job, job.message or "the download failed")
         failed = failures.release_failed(
             conn,
             grab["id"],
@@ -1154,6 +1172,11 @@ class Watcher:
             dead=failures.articles_missing(job),
         )
         return failed is not None
+
+    def _why_failed(self, job: DownloadJob | None, reason: str) -> str:
+        """*reason*, or that a full disk cut *job* short, which is forgiven once."""
+        cut = job and job.tracking_id in self._cut_short and failures.articles_missing(job)
+        return failures.CUT_SHORT if cut else reason
 
     def _evicted(self, conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
         if grab["tracking_id"] in self._pending:
@@ -1417,6 +1440,7 @@ class Watcher:
         if skipped:
             failures.skipped(conn, ended, now=now, next_release=following)
         elif blamed:
+            reason = self._why_failed(job, reason)
             failures.release_failed(conn, ended, reason, now=now, next_release=following, dead=dead)
         else:
             failures.blameless(conn, ended, reason, now=now, next_release=following)
@@ -1608,10 +1632,9 @@ class Watcher:
 
     def _finishes_in(self, client: DownloadClient, job: DownloadJob) -> Path | None:
         """The folder the client finishes *job* in. Raises DownloadClientError."""
-        for category in client.categories():
-            if category.name == job.category:
-                with contextlib.suppress(ValueError):
-                    return Path(self._mapper.map(category.dest_dir))
+        with contextlib.suppress(ValueError):
+            if (dest := category_folder(client.categories(), job.category)) is not None:
+                return Path(self._mapper.map(dest))
         return None
 
     def _lacked_room(self, grab: sqlite3.Row, job: DownloadJob) -> bool:
@@ -2060,7 +2083,7 @@ class Watcher:
         try:
             if not self._may_remove(client, job, what, None if look is None else look[1]):
                 return cleanup.Outcome.ALREADY_GONE  # this grab's entry is not there
-            root = next((c.dest_dir for c in client.categories() if c.name == job.category), None)
+            root = category_folder(client.categories(), job.category)
             if not job.client_id and self._sharer(client, job, jobs) is not cleanup.Sharer.NOBODY:
                 logger.info("the folder of %s was kept: %s", what, cleanup.SHARED)
                 return cleanup.Outcome.KEPT
