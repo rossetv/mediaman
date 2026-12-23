@@ -296,3 +296,21 @@ def test_a_tag_for_subtitles_alone_is_not_heard_as_english_or_chinese(
     name, kind, series_type, expected
 ):
     assert parse_release(name, kind, series_type).languages == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "locked"),
+    [
+        ("Quiet.Orchard.2019.1080p.WEB.H264-GRP.password", "movie", True),
+        ("Quiet.Orchard.S01E04.1080p.WEB.H264-GRP.password.nzb", "tv", True),
+        ("Quiet.Orchard.2019.1080p.WEB.H264-GRP{{secret}}", "movie", True),
+        ("Quiet.Orchard.S01E04.1080p.WEB.H264-GRP {{password}}", "tv", True),
+        ("Quiet.Orchard.S01E04.{{x9Qa}}", "tv", True),
+        ("The.Password.2019.1080p.WEB.H264-GRP", "movie", False),
+        ("Quiet.Orchard.S01E04.The.Password.1080p.WEB.H264-GRP", "tv", False),
+        ("Quiet.Orchard.S01E04.Half-Spare.Password", "tv", False),
+        ("Quiet.Orchard.S01E04.1080p.WEB.The.Password", "tv", False),
+    ],
+)
+def test_the_marks_posters_give_a_password_are_read(name, kind, locked):
+    assert (parse_release(name, kind).unfit == "it needs a password") is locked

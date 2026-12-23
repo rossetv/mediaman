@@ -50,6 +50,9 @@ _PASSWORD_ELSEWHERE = _tags(
     r"(?:password|pass|pw)[-_. :]+(?:is[-_. ]+)?in[-_. ]+(?:the[-_. ]+)?"
     r"(?:nfo|desc(?:ription)?|comments)"
 )
+# How posts carry the password itself, or say there is one, at the end of the name.
+_PASSWORD_IN_BRACES = re.compile(r"\{\{[^{}]+\}\}")
+_PASSWORD_SUFFIX = re.compile(r"-[a-z0-9]+\.password(?:\.nzb)?$", re.I)
 _PICTURE_OR_SOURCE = _tags(
     r"\d{3,4}[pi]|4k|uhd|web(?:[-_. ]?(?:dl|rip))?|[hp]dtv|sdtv|blu-?ray|b[dr]rip|dvd(?:rip)?"
     r"|hdrip|remux"
@@ -177,7 +180,10 @@ def names_an_extra(episode: ParsedSeries, title: str) -> bool:
 def _is_locked(tail: str, *, episode: bool) -> bool:
     """Whether the post says that it needs a password. An episode's own title may hold the words,
     so there they count only behind what says the picture, where the name has that."""
-    if _PASSWORD_ELSEWHERE.search(tail):
+    if _PASSWORD_ELSEWHERE.search(tail) or _PASSWORD_IN_BRACES.search(tail):
+        return True
+    # A title may end so too, but none behind what says the picture.
+    if (mark := _PASSWORD_SUFFIX.search(tail)) and _PICTURE_OR_SOURCE.search(tail, 0, mark.start()):
         return True
     picture = _PICTURE_OR_SOURCE.search(tail) if episode else None
     return _LOCKED.search(tail, picture.end() if picture else 0) is not None
