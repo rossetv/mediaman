@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from tests.unit.web._css import px, rgb, rules, style, token
+from tests.unit.web._css import rgb, rules, style, token
 
 STYLES = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css"
 SHEETS = ("_watch_detail.css", "_watch_cast.css")
@@ -57,11 +57,6 @@ def test_the_buttons_of_a_title_held_never_stand_beside_the_thumbs_below_820() -
     thumbs = ".ttl__main > :is(.rate"
     assert not any(h.startswith(thumbs) for hs, _ in _rules("(min-width: 700px)") for h in hs)
     assert any(h.startswith(thumbs) for hs, _ in _rules("(min-width: 820px)") for h in hs)
-
-
-def test_a_season_to_be_ticked_is_tall_enough_for_a_finger() -> None:
-    assert "min-height: 56px" in _of(".season-chip")
-    assert "min-height: 44px" in _of(".season-pick__go")
 
 
 def test_close_stands_above_a_trailer_and_not_on_it() -> None:
@@ -174,17 +169,6 @@ def test_metascore_is_said_shorter_on_a_phone_and_still_read_in_full() -> None:
     assert not _of(".ttl-rating__full") + _of(".ttl-rating__brief::after")
 
 
-def test_what_waits_for_room_comes_at_once_where_nothing_moves() -> None:
-    for line in (
-        ".season-pick__why.fade-in",
-        ".season-pick__out > .fade-in",
-    ):
-        assert "animation-delay: var(--dur)" in _of(line)
-        assert "animation-delay: 0s" in _of(line, "prefers-reduced-motion")
-    # An error kept for its room alone is not seen.
-    assert "opacity: 0" in _of(".ttl__error[inert]") and "opacity: 0" in _of(".ttl__note[inert]")
-
-
 def test_the_line_under_the_button_fades_in_its_place_without_waiting() -> None:
     assert "animation-delay" not in _of(".ttl__under > .fade-in")
     assert "animation-duration: var(--dur-fast)" in _of(".ttl__under > .fade-in")
@@ -192,15 +176,6 @@ def test_the_line_under_the_button_fades_in_its_place_without_waiting() -> None:
 
 def test_the_line_under_the_button_comes_in_place_and_at_once_under_reduced_motion() -> None:
     assert "animation: none" in _of(".ttl__under > .fade-in", "prefers-reduced-motion")
-
-
-def test_the_seasons_button_is_one_width_in_every_state() -> None:
-    way = "".join(
-        body for heads, body in _rules() if ".season-pick__go:is(.is-queued" in ", ".join(heads)
-    )
-    queued = re.search(r"min-width:\s*(\d+)px", way)
-    counted = re.search(r"min-width:\s*(\d+)px", _of(".season-pick__go"))
-    assert queued and counted and queued.group(1) == counted.group(1)
 
 
 def test_select_all_is_lit_only_while_it_has_something_to_do() -> None:
@@ -258,41 +233,6 @@ def test_at_every_width_the_page_never_shows_through_the_sheet() -> None:
     assert token("--g-opaque") == "rgb(var(--g-tint))"
 
 
-def test_on_a_wide_screen_the_place_held_for_a_download_s_state_takes_the_row_as_the_state_does() -> (
-    None
-):
-    wide = "(min-width: 700px)"
-    held = ":is(.dl-state, .ttl__asking, .dl-progress):first-child"
-    assert style(f".ttl__actions > {held}", "_watch_detail.css", wide)["grid-column"] == "1 / -1"
-    # The buttons pair under it alike, an odd one out across the row.
-    pairs = f".ttl__actions:has(> {held}) > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title))"
-    assert style(pairs, "_watch_detail.css", wide)["grid-column"] == "1 / -1"
-
-
-def test_on_a_wide_screen_a_download_s_block_reaches_over_the_mark_and_holds_the_mark_under_it() -> (
-    None
-):
-    wide = "(min-width: 700px)"
-    held = ":is(.dl-state, .ttl__asking, .dl-progress):first-child"
-    over = style(f".ttl__actions:has(> .mk-title) > {held}", "_watch_detail.css", wide)
-    assert over["margin-right"] == "-54px", "its right end is the mark's"
-    assert (
-        style(".ttl__actions:has(> .mk-title)", "_watch_detail.css", wide)["padding-right"]
-        == "54px"
-    )
-    # The pill, 6px, the 18px line of figures and the row's gap of 10px.
-    mark = style(
-        ".ttl__actions:has(> .dl-progress:first-child) > .mk-title", "_watch_detail.css", wide
-    )
-    assert mark["top"] == "78px"
-    block = style(".ttl__actions > .dl-progress", "_watch_detail.css")
-    assert (block["gap"], block["width"]) == ("6px", "auto")
-    assert (
-        style(".ttl__actions > .dl-progress > .dl-progress__line", "_watch_detail.css")["height"]
-        == "18px"
-    )
-
-
 def test_the_sheet_s_handle_shows_on_a_phone_only_and_the_sheet_follows_the_finger_at_once() -> (
     None
 ):
@@ -300,32 +240,6 @@ def test_the_sheet_s_handle_shows_on_a_phone_only_and_the_sheet_follows_the_fing
     grab = style(".ttl__grab", "_watch_detail.css", PHONE)
     assert (grab["display"], grab["touch-action"]) == ("block", "none")
     assert style(".ttl__sheet.is-dragged", "_watch_detail.css", PHONE)["transition"] == "none"
-
-
-def test_the_languages_line_s_buttons_start_in_line_with_its_words_when_they_wrap() -> None:
-    pad = re.search(r"padding: 0 (\d+)px", _of(".ttl__retry"))
-    assert pad
-    player = (STYLES / "_player.css").read_text(encoding="utf-8")
-    add = re.search(r"\.lp-langs-add \{([^}]*)\}", player)
-    assert add and "padding" not in add[1]
-    pulled = f"margin: -12px -{pad[1]}px"
-    assert pulled in add[1] and pulled in _of(".lp-langs-again")
-
-
-def test_the_languages_line_s_focus_rings_keep_clear_of_the_words_above_when_they_wrap() -> None:
-    # The buttons' 44px boxes reach 12px up into the line above, so a ring round the box would
-    # cross its words; the ring is drawn nearer the button's own words, inside that reach.
-    gap = px(style(".ttl__credit.lp-langs", "_watch_detail.css")["row-gap"])
-    margins = {
-        ".lp-langs-add": style(".lp-langs-add", "_player.css")["margin"],
-        ".lp-langs-again": style(".lp-langs-again", "_watch_detail.css")["margin"],
-    }
-    for button, margin in margins.items():
-        assert style(f"{button}:focus-visible", "_watch_detail.css")["outline"] == "none"
-        ring = style(f"{button}:focus-visible::after", "_watch_detail.css")
-        assert ring["border"].startswith("2px solid")
-        reach = -px(margin.split()[0]) - px(ring["inset"].split()[0])
-        assert gap - reach >= 4, (button, reach, gap)
 
 
 def test_on_a_phone_toasts_stand_clear_of_the_add_a_language_sheet_at_its_foot() -> None:
@@ -369,15 +283,6 @@ def test_the_add_a_language_sheet_hides_no_toast_and_leaves_the_player_its_own_p
     for sel, decls in over_sheet:
         assert "display" not in decls and "visibility" not in decls, sel
         assert ":not(.has-player)" in sel.split()[0], sel
-
-
-def test_a_download_s_fill_shows_in_high_contrast() -> None:
-    for part in ("::-webkit-progress-value", "::-moz-progress-bar"):
-        assert "Highlight" in _of(".dl-state__fill" + part, "(forced-colors: active)")
-
-
-def test_a_downloading_pill_keeps_its_outline_in_high_contrast() -> None:
-    assert "1px solid CanvasText" in _of(".dl-state--downloading", "(forced-colors: active)")
 
 
 def test_a_seasons_rows_stand_in_a_block_with_their_gap_not_in_a_flex_column() -> None:

@@ -146,7 +146,15 @@
 .pv__actions > .pv__round.is-on { color: var(--accent-hi); }
 .pv__gap { flex: 1; }
 .pv__actions > .pv__waiting { height: 40px; color: transparent; opacity: 1; cursor: inherit; }
-.pv__actions > .pv__state { padding-inline: 12px; opacity: .8; cursor: default; }
+
+/* Get, or how far the title is, and the line under it: the title page's, here and on the
+   picks large over Recommended. */
+.pv__actions > .pv__first.ttl-go, .rec-spot__get.ttl-go { position: relative; isolation: isolate; overflow: hidden; font-variant-numeric: tabular-nums; }
+.pv__actions > .pv__first.ttl-go { min-width: 0; flex: 0 1 auto; padding-inline: 14px; font-weight: 600; }
+.pv__actions > .pv__first[aria-disabled="true"] { opacity: .8; cursor: default; }
+.pv__line, .rec-spot__line { display: flex; align-items: flex-start; gap: 7px; font-size: 13px; line-height: 1.4; color: var(--t2); text-wrap: pretty; }
+.pv__line > .ico, .rec-spot__line > .ico { flex: none; margin-top: .2em; }
+.pv__line.ttl-bad > .ico, .rec-spot__line.ttl-bad > .ico { color: var(--warning); }
 
 /* Rating. What it opens lies over the buttons, and its line has its place from the start. */
 .pv__round > .rate-th { width: 22px; height: 20px; }

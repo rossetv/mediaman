@@ -183,6 +183,26 @@ def test_a_file_names_the_release_it_was_imported_from_and_one_without_names_non
     assert files["S01E01.mkv"].release_name == ""
 
 
+def test_a_file_says_whether_the_engine_downloaded_it_and_from_where(conn, tv_root, show):
+    eps = {r["episode_number"]: r["id"] for r in store.list_episodes(conn, show)}
+    conn.execute(
+        "INSERT INTO engine_indexers (id, name, base_url, api_key, added_at)"
+        " VALUES (3, 'Example Index', 'https://indexer.example', 'k', ?)",
+        (STAMP,),
+    )
+    conn.commit()
+    _grab(conn, "tv", show, "t1", "imported", episode_ids=[eps[2]], indexer_id=3)
+    grab_id = conn.execute("SELECT id FROM engine_grabs").fetchone()[0]
+    store.add_episode_file(conn, eps[2], "S01E02.mkv", STAMP, imported_from_grab_id=grab_id)
+
+    taken_over, downloaded = reads.files_of(conn, SHOW)
+
+    assert (taken_over.grabbed, taken_over.indexer) == (False, "")
+    assert (downloaded.grabbed, downloaded.indexer) == (True, "Example Index")
+    conn.execute("DELETE FROM engine_indexers")
+    assert [(f.grabbed, f.indexer) for f in reads.files_of(conn, SHOW)] == [(False, ""), (True, "")]
+
+
 def test_movie_files_and_imported_at_cover_every_tracked_file(conn, show):
     root = store.add_root_folder(conn, "movie", "/media/film", STAMP)
     mid = store.add_movie(conn, tmdb_id=21, title="Example Film", now=STAMP)
@@ -277,6 +297,8 @@ def test_an_aired_episode_held_for_review_with_no_file_is_not_missing(conn, show
     conn.commit()
     got = reads.states(conn, [SHOW], NOW)[SHOW]
     assert (got.status, got.seasons[0].missing) == (TitleStatus.IN_LIBRARY, 0)
+    held = [e.episode.number for e in reads.episodes(conn, SHOW, NOW, 1) if e.held]
+    assert held == [2]
 
 
 def test_a_show_with_an_episode_held_for_review_is_ready_with_a_word_of_what_is_missing(conn, show):

@@ -36,13 +36,15 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     import sqlite3
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
@@ -254,7 +256,8 @@ def _work_out(
             error="upstream_check_failed",
         ) from exc
     except RemovalRefused as exc:
-        why = str(exc)
+        logger.warning("Not deleted: %s", exc)
+        why = exc.plain
         why = f"{why[0].upper()}{why[1:]}; nothing was deleted"
         raise _about(DeleteRefused(why), found, exc.media_id) from exc
     for item, (each, snapshot) in zip(items, found, strict=True):
@@ -597,7 +600,8 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str
         )
         whole = intent["target_id"].endswith(_WHOLE_SHOW)
         if whole and not _asked_since(conn, found[0][1], intent["started_at"]):
-            _stop_following(conn, engine, plan, found, True)
+            # Who pressed is not on record, so nobody's ask is left out.
+            _stop_following(conn, engine, plan, found, None, True)
         return True
 
 
@@ -692,16 +696,33 @@ def _finalise_delete(
     logger.info("Deleted %s (%s) by %s", media_id, title, _sanitise_log_field(username or "-"))
 
 
+class Shown(NamedTuple):
+    """What a person was shown of an item: its season number, None for a film, and its size."""
+
+    season: int | None
+    size_bytes: int
+
+
 @dataclass(frozen=True)
 class DeletePlan:
     """What a preview showed, to hand back to `delete_confirm`."""
 
     ids: tuple[str, ...]
-    #: The preview's digest; None when nothing was shown first, as on the web, which then has
-    #: no earlier state to compare with.
+    #: The preview's digest; None when there was no preview, as on the web.
     digest: str | None
-    #: The seasons are the whole show, so that nothing more of it is wanted once they are gone.
+    #: By id, what the web page showed of each item; None when it did not say.
+    shown: Mapping[str, Shown] | None = None
+    #: The seasons are the whole show, so that nothing more of it is wanted once they are gone,
+    #: unless another season is on its way or asked for: that one stays.
     whole_show: bool = False
+
+    def is_still(self, found: list[tuple[str, MediaDeleteSnapshot]]) -> bool:
+        """Whether every item *found* is as the person was shown it, where that is known."""
+        if self.digest is not None and _digest(found) != self.digest:
+            return False
+        return self.shown is None or self.shown == {
+            each: Shown(snap.season_number, snap.file_size_bytes or 0) for each, snap in found
+        }
 
 
 @dataclass(frozen=True)
@@ -1063,6 +1084,9 @@ def delete_confirm(
             conn, plan, user, via, even_if_playing, secret_key, batch, sent, len(groups), before
         )
     finally:
+        # The list of downloads is told of what went at once, not at its next build.
+        if sent:
+            forget_built()
         # Titles the delete never reached give their slot back; one that was sent keeps it.
         untouched = sum(1 for group in groups if not any(each in sent for each in group))
         for at in reserved[len(reserved) - untouched :]:
@@ -1077,16 +1101,51 @@ def _more_to_come(engine: Engine, key: TitleKey) -> bool:
     )
 
 
+def _still_to_come(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    key: TitleKey,
+    gone: set[int | None],
+    username: str | None,
+) -> list[int]:
+    """The seasons of the show, besides those *gone*, that are on their way, looked for, there
+    already for the engine alone, or asked for by somebody."""
+    state = engine.states([key]).get(key)
+    seasons = state.seasons if state is not None else ()
+    coming = {e.season for q in engine.queue() if q.key == key for e in q.episodes}
+    coming |= {s.number for s in seasons if s.with_file or s.missing}
+    # One that was switched off since comes no more, whoever asked for it.
+    wanted = frozenset(s.number for s in seasons if s.wanted)
+    coming |= wanted & requested.seasons_asked_for(conn, key.tmdb_id, wanted, besides=username)
+    return sorted(n for n in coming if n not in gone)
+
+
+def _that_stay(seasons: list[int]) -> str:
+    if not seasons:
+        return ""
+    if len(seasons) == 1:
+        name = f"Season {seasons[0]}" if seasons[0] else "Specials"
+        return f". {name} is still on its way and stays"
+    names = [str(n) for n in seasons if n]
+    said = f"Seasons {', '.join(names[:-1])} and {names[-1]}" if names[1:] else f"Season {names[0]}"
+    if 0 in seasons:
+        said += " and the specials"
+    return f". {said} are still on their way and stay"
+
+
 def _stop_following(
     conn: sqlite3.Connection,
     engine: Engine,
     plan: RemovalPlan,
     found: list[tuple[str, MediaDeleteSnapshot]],
+    username: str | None,
     whole_show: bool,
-) -> None:
+) -> list[int]:
     """Have the engine want nothing more of a show the library has no season left of: a season
     that comes later is not fetched then. Without *whole_show* only where several seasons went
-    and the engine wants, fetches or holds no other."""
+    and the engine wants, fetches or holds no other. A show with a season still to come that the
+    delete did not name is followed on, *whole_show* or not; returns those of a *whole_show*."""
+    staying: list[int] = []
     ids: dict[str, list[str]] = {}
     for each, snap in found:
         if snap.media_type != "movie" and snap.show_rating_key:
@@ -1097,11 +1156,18 @@ def _stop_following(
             continue
         for key in {target.key for target in plan.targets if target.media_id in seasons}:
             try:
-                if whole_show or not _more_to_come(engine, key):
+                if whole_show:
+                    gone = {snap.season_number for each, snap in found if each in seasons}
+                    staying += (coming := _still_to_come(conn, engine, key, gone, username))
+                    drop = not coming
+                else:
+                    drop = not _more_to_come(engine, key)
+                if drop:
                     engine.forget_files(key, None, ())
             except EngineError as exc:
                 # The seasons are deleted and booked; only what comes later is still wanted.
                 logger.warning("media.delete_still_followed show=%s — %s", show, exc)
+    return staying
 
 
 def _batch_summary(done: list[MediaDeleteSnapshot]) -> str:
@@ -1154,9 +1220,10 @@ def _delete_all(
         taken.append(at)
 
     found = _snapshots(conn, list(plan.ids), batch)
-    if plan.digest is not None and _digest(found) != plan.digest:
+    if not plan.is_still(found):
         raise DeleteRefused(
-            "This changed since it was shown; look at it again before deleting.",
+            "This changed since it was shown; look at it again before deleting. "
+            "Nothing was deleted",
             error="plan_changed",
         )
     if not even_if_playing and (why := _playing(conn, secret_key, found)) is not None:
@@ -1232,7 +1299,7 @@ def _delete_all(
                 raise
             deleted.append(each)
             outcome, came = done.message, came + done.came
-        _stop_following(conn, engine, removal, found, plan.whole_show)
+        staying = _stop_following(conn, engine, removal, found, username, plan.whole_show)
     if len(deleted) > 1:
         outcome = (
             _batch_summary([snap for _, snap in found])
@@ -1241,4 +1308,6 @@ def _delete_all(
         )
     if came:
         outcome = outcome.rstrip(".") + _that_came(came)
+    if staying:
+        outcome = outcome.rstrip(".") + _that_stay(staying)
     return DeleteResult(id=plan.ids[0], ids=deleted, message=outcome)

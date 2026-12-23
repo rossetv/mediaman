@@ -182,6 +182,63 @@ def test_a_search_whose_find_could_not_be_sent_meanwhile_runs_again_once_an_arti
     assert waiting_units(world.conn) == {films["client_busy"]}
 
 
+def test_looked_at_again_what_was_set_aside_is_tried_and_the_fault_can_come_back(world):
+    first, second = world.dies("Alpha"), world.dies("Beta")
+
+    news_server.look_again(world.conn, now=world.now.isoformat())
+
+    assert not world.told() and world.may_send() and world.blocked() == set()
+    assert waiting_units(world.conn) == {_unit(world, first), _unit(world, second)}
+    # Nothing got through, so the same releases dying again still tell of the account.
+    world.dies("Alpha")
+    world.dies("Beta")
+    assert world.told()
+
+
+@pytest.mark.parametrize("tried_first", [False, True], ids=["at once", "after a try"])
+def test_looked_at_again_an_account_still_broken_is_found_out_every_time(world, tried_first):
+    hours = news_server.GIVE_BACK_AFTER.total_seconds() + TIDY_SECONDS
+    world.dies("Alpha")
+    world.dies("Beta")
+    if tried_first:
+        # Given back after hours with nothing tried, and dead again.
+        world.poll(hours)
+        world.dies("Alpha")
+        world.dies("Beta")
+
+    for _ in range(3):
+        world.poll(hours)
+        news_server.look_again(world.conn, now=world.now.isoformat())
+        world.restart()
+        assert not world.told()
+
+        world.dies("Alpha")
+        world.dies("Beta")
+
+        # The first to fail is blamed until the second shows why, as when an account lapses.
+        assert world.told() and world.failures() == 1
+
+    world.send("Gamma")
+    world.gets_an_article()
+    assert world.blocked() == set() and world.failures() == 0
+
+
+def test_an_account_mended_and_looked_at_stays_well_and_a_dead_release_is_given_up(world):
+    world.dies("Alpha")
+    world.dies("Beta")
+    news_server.look_again(world.conn, now=world.now.isoformat())
+    world.restart()
+    world.send("Gamma")
+    world.gets_an_article()
+    assert not world.told() and world.blocked() == set() and world.failures() == 0
+
+    world.dies("Alpha")
+    world.dies("Beta")
+
+    assert not world.told()
+    assert world.blocked() == {"Alpha.One", "Beta.One"} and world.failures() == 2
+
+
 def test_a_download_that_finished_between_two_looks_shows_the_account_is_well(world):
     world.dies("Alpha")
     world.dies("Beta")

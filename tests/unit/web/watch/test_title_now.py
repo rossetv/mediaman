@@ -1,0 +1,808 @@
+"""`now`, how a title and each of its seasons stand: true in every state, a viewer told only
+what a viewer may be, and read without asking Plex or TMDB. With it, the episodes of a season
+that are not there, and the search for one by its name."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.notifications import has_unsent_notification
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EpisodeRef, EpisodeState, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.media_actions import requests as media_requests
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes.watch import catalog_api, pages, title_now, title_preview_api
+from tests.helpers.factories import (
+    insert_admin_user,
+    insert_download_notification,
+    insert_media_item,
+    insert_settings,
+)
+
+NOW = datetime.now(UTC).replace(microsecond=0)
+PAST = date(2024, 1, 1)
+# Within the year the calendar looks ahead.
+SOON = NOW.date() + timedelta(days=30)
+FILM, SHOW = TitleKey("movie", 501), TitleKey("tv", 601)
+
+#: What TMDB was last heard to say of each title.
+HELD = {
+    ("movie", 501): {"title": "Quarry", "year": 2024, "release_date": "2024-01-01"},
+    ("tv", 601): {
+        "title": "Harbour Lights",
+        "year": 2024,
+        "tvdb_id": 9601,
+        "tmdb_seasons": [
+            {"number": n, "name": f"Season {n}", "episode_count": 4, "air_date": "2024-01-01"}
+            for n in (1, 2, 3)
+        ]
+        + [
+            {"number": 4, "name": "Season 4", "episode_count": 2, "air_date": SOON.isoformat()},
+            {"number": 5, "name": "Season 5", "episode_count": 2, "air_date": "2024-01-01"},
+        ],
+    },
+}
+
+ITEM = {
+    "key", "group", "state", "kind", "title", "href", "poster_url", "percent", "minutes", "season",
+    "episode", "ready", "of", "play", "mine", "can", "looking", "told",
+}  # fmt: skip
+#: Every field a viewer's answer may hold, at each level.
+VIEWER = {
+    "now": {
+        "ok", "library_ref", "tracked", "follows", "setup", "outage", "mail", "mailed", "item",
+        "copy", "evicted", "airs", "seasons",
+    },
+    "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck"},
+    "season": {
+        "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
+        "airs", "evicted", "part", "coming",
+    },
+    "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck"},
+}  # fmt: skip
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    engine = FakeEngine(now=NOW - timedelta(minutes=5))
+    engine.know_movie(FILM.tmdb_id, "Quarry", year=2024)
+    engine.know_show(
+        SHOW.tmdb_id, "Harbour Lights", tvdb_id=9601,
+        seasons={
+            1: [PAST] * 4, 2: [PAST] * 4, 3: [PAST, PAST, SOON], 4: [SOON] * 2, 5: [PAST] * 2,
+        },
+        titles={EpisodeRef(2, 1): "The Long Tide", EpisodeRef(3, 2): "Low Water"},
+    )  # fmt: skip
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    monkeypatch.setattr(catalog, "held_details", lambda kind, i: HELD.get((kind, i)))
+    monkeypatch.setattr(TmdbClient, "from_db", lambda *_a, **_k: None)
+
+    def no_plex(*_a, **_k):
+        raise AssertionError("Plex was asked")
+
+    monkeypatch.setattr(pages, "PlexWatch", no_plex)
+    catalog.clear_library_index()
+    yield engine
+    catalog.clear_library_index()
+
+
+@pytest.fixture
+def client(app_factory, conn, fake):
+    insert_settings(conn, plex_libraries='["1"]')
+    web = app_factory(title_now.router, catalog_api.router, title_preview_api.router, conn=conn)
+    for name, role in (("alex", "admin"), ("mia", "viewer"), ("jo", "viewer")):
+        insert_admin_user(conn, username=name, role=role)
+
+    def as_(name: str) -> TestClient:
+        made = TestClient(web)
+        made.cookies.set(HOST_SESSION_COOKIE, create_session(conn, name))
+        return made
+
+    return as_
+
+
+def _now(client, ref: str, who: str = "alex") -> dict:
+    resp = client(who).get(f"/api/watch/title/{ref}/now")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _film(client, who: str = "alex") -> dict:
+    return _now(client, "tmdb-movie-501", who)
+
+
+def _seasons(client, who: str = "alex", ref: str = "tmdb-tv-601") -> dict[int, dict]:
+    return {s["number"]: s for s in _now(client, ref, who)["seasons"]}
+
+
+def _release(key: TitleKey, guid: str, *numbers: tuple[int, int], size: int = 8000) -> Release:
+    return Release(
+        key=key, guid=guid, indexer_id=1, indexer="Indexer A", name=f"Release.{guid}",
+        quality="WEBDL-1080p", size_bytes=size, age_days=1,
+        episodes=tuple(EpisodeRef(*n) for n in numbers),
+    )  # fmt: skip
+
+
+def _grab(fake, key: TitleKey, guid: str, *numbers, replace: bool = False) -> str:
+    release = _release(key, guid, *numbers)
+    fake.offer(release)
+    return fake.grab(release, replace_existing=replace)
+
+
+def _ask(conn, name: str, key: TitleKey) -> None:
+    conn.execute(
+        "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
+        " SELECT id, ?, ?, ? FROM admin_users WHERE username = ?",
+        (key.kind, key.tmdb_id, NOW.isoformat(), name),
+    )
+    conn.commit()
+
+
+def _library_film(conn, **fields) -> None:
+    insert_media_item(conn, id="100", plex_rating_key="100", title="Quarry", **fields)
+    conn.execute("UPDATE media_items SET tmdb_id = 501 WHERE id = '100'")
+    conn.commit()
+
+
+# --- a film ------------------------------------------------------------------------------------
+
+
+def _wanted(fake):
+    fake.add_title(FILM)
+
+
+def _looked(fake):
+    fake.add_title(FILM)
+    fake.searched(FILM, times=2, outcome="none_taken")
+
+
+def _downloading(fake):
+    fake.add_title(FILM)
+    fake.progress(_grab(fake, FILM, "a"), 6000, bytes_per_second=100)
+
+
+def _importing(fake):
+    fake.add_title(FILM)
+    fake.downloaded(_grab(fake, FILM, "a"))
+
+
+def _held(fake):
+    fake.add_title(FILM)
+    fake.hold(_grab(fake, FILM, "a"), "The download is password protected")
+
+
+def test_a_season_that_only_waits_for_its_day_says_the_day(client, fake):
+    fake.add_title(SHOW, frozenset({4}))
+
+    season = _seasons(client)[4]
+
+    assert (season["status"], season["part"]["state"], season["part"]["day"]) == (
+        "not_out", "coming", SOON.isoformat(),
+    )  # fmt: skip
+
+
+def _not_out(fake):
+    fake.know_movie(FILM.tmdb_id, "Quarry", year=SOON.year, release_date=SOON)
+    fake.add_title(FILM)
+
+
+def _in_the_engine_alone(fake):
+    fake.add_title(FILM)
+    fake.finish(_grab(fake, FILM, "a"))
+
+
+@pytest.mark.parametrize(
+    ("go", "tracked", "item"),
+    [
+        (lambda fake: None, False, None),
+        (_wanted, True, ("searching", None, None)),
+        (_looked, True, ("searching", None, None)),
+        (_downloading, True, ("downloading", 25, 1)),
+        (_importing, True, ("almost_ready", 100, None)),
+        (_held, True, ("needs_attention", None, None)),
+        (_not_out, True, ("coming", None, None)),
+        # Plex does not list it yet, so it is not there to play.
+        (_in_the_engine_alone, True, ("almost_ready", 100, None)),
+    ],
+)
+def test_a_film_is_told_as_it_stands(client, fake, go, tracked, item):
+    go(fake)
+
+    now = _film(client)
+
+    said = now["item"] and (now["item"]["state"], now["item"]["percent"], now["item"]["minutes"])
+    assert (now["tracked"], said, now["copy"], now["seasons"]) == (tracked, item, None, [])
+
+
+def test_a_film_that_is_not_out_says_when_it_is_whether_asked_for_or_not(client, fake, monkeypatch):
+    held = {"title": "Quarry", "release_date": SOON.isoformat()}
+    monkeypatch.setitem(HELD, ("movie", 501), held)
+    assert _film(client)["airs"] == SOON.isoformat()
+
+    _not_out(fake)
+
+    assert _film(client)["airs"] == SOON.isoformat()
+
+
+def test_a_film_already_out_has_no_day_to_wait_for(client, fake):
+    assert _film(client)["airs"] is None
+
+
+def test_a_library_film_nothing_of_which_is_on_its_way_has_no_item(client, fake, conn):
+    _library_film(conn)
+
+    now = _now(client, "movie-100")
+
+    assert (now["library_ref"], now["item"], now["copy"]) == ("movie-100", None, None)
+    assert _film(client)["library_ref"] == "movie-100"
+
+
+def test_what_has_arrived_is_no_longer_on_its_way(client, fake, conn):
+    _library_film(conn)
+    _in_the_engine_alone(fake)
+
+    assert _now(client, "movie-100")["item"] is None
+
+
+def test_another_copy_of_a_film_that_is_there_is_its_copy_for_whoever_downloads_shows_it(
+    client, fake, conn
+):
+    _library_film(conn)
+    _in_the_engine_alone(fake)
+    fake.progress(_grab(fake, FILM, "b", replace=True), 4000)
+    _ask(conn, "mia", FILM)
+
+    for who in ("alex", "mia"):
+        now = _now(client, "movie-100", who)
+        assert (now["item"], now["copy"]["copy"], now["copy"]["percent"]) == (None, "another", 50)
+    jos = _now(client, "movie-100", "jo")
+    assert (jos["item"], jos["copy"]) == (None, None)
+
+
+def test_a_better_copy_nobody_asked_for_is_an_admins_alone(client, fake, conn):
+    _library_film(conn)
+    _in_the_engine_alone(fake)
+    ref = fake._start(_release(FILM, "b"), replace_existing=True)
+    fake.progress(ref, 2000)
+    _ask(conn, "mia", FILM)
+
+    admins = _now(client, "movie-100")
+    assert (admins["item"], admins["copy"]["copy"], admins["copy"]["percent"]) == (
+        None, "better", 75,
+    )  # fmt: skip
+    assert _now(client, "movie-100", "mia")["copy"] is None
+
+
+def test_an_evicted_film_says_when_and_what_for_and_how_to_get_it_back(client, fake, conn):
+    record_deleted_media(
+        conn, log_audit(conn, "100", "evicted", "keep_free:Vault"), media_type="movie",
+        tmdb_id=501, tvdb_id=None, season_number=None, title="Quarry",
+    )  # fmt: skip
+    conn.execute(
+        "INSERT INTO pruned_progress (username, rating_key, media_item_id, file_path,"
+        " position_s, duration_s, watched, updated_at, pruned_at)"
+        " VALUES ('mia', '100', '100', '/media/Quarry.mkv', 2520.7, 6000, 0, :at, :at)",
+        {"at": NOW.isoformat()},
+    )
+    conn.commit()
+
+    admins, mias = _film(client)["evicted"], _film(client, "mia")["evicted"]
+
+    assert "free on Vault" in admins["said"]
+    assert mias == {
+        "said": "Evicted today to make room.",
+        "kept_place": 2520,
+        "request": {"url": "/api/media/redownload", "body": {"title": "Quarry", "tmdb_id": 501}},
+    }
+    # The key the film had in the library leads to where it now is.
+    assert _now(client, "movie-100", "mia") == {"ok": True, "library_ref": "tmdb-movie-501"}
+
+
+def test_what_was_just_asked_for_shows_at_once(client, fake, conn, monkeypatch):
+    # The list is built at most once in a while, however many screens read it.
+    monkeypatch.setattr(titles, "HOLD_S", 60.0)
+    assert _film(client, "mia")["item"] is None
+
+    media_requests.add_title(
+        conn, kind="movie", tmdb_id=501, seasons=None, user="mia", via="web", title="Quarry",
+        secret_key="0" * 64,
+    )  # fmt: skip
+
+    item = _film(client, "mia")["item"]
+    assert (item["state"], item["mine"], item["can"]) == ("searching", True, ["forget"])
+
+
+def test_an_ask_held_only_as_a_mail_notice_is_ones_own_on_the_page_as_in_the_list(
+    client, fake, conn
+):
+    _wanted(fake)
+    insert_download_notification(
+        conn, title="Quarry", tmdb_id=501, username="mia", email="mia@example.com", notified=0
+    )
+    [listed] = titles.items(conn, titles.built(conn, "0" * 64), "mia", admin=False)
+
+    said = {who: _film(client, who)["item"] for who in ("mia", "jo")}
+
+    assert listed["mine"] is True
+    assert (said["mia"]["mine"], said["mia"]["can"]) == (True, listed["can"])
+    assert said["jo"]["mine"] is False
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_mail_may_be_asked_for_while_plex_is_still_to_list_what_came(client, fake, conn, kind):
+    key, name = (FILM, "Quarry") if kind == "movie" else (SHOW, "Harbour Lights")
+    if kind == "movie":
+        _wanted(fake)
+        fake.finish(_grab(fake, key, "a"))
+    else:
+        fake.add_title(key, frozenset({1}))
+        fake.finish(_grab(fake, key, "s1", *[(1, n) for n in (1, 2, 3, 4)]))
+    ref = f"tmdb-{kind}-{key.tmdb_id}"
+    item = _now(client, ref, "mia")["item"]
+    assert (item["state"], item["arriving"], item["mine"]) == ("almost_ready", True, False)
+
+    answer = media_requests.add_title(
+        conn, kind=kind, tmdb_id=key.tmdb_id, user="mia", via="web", title=name,
+        seasons=None if kind == "movie" else media_requests.SeasonPicks(search_seasons=[1]),
+        secret_key="0" * 64, limited=False,
+    )  # fmt: skip
+
+    assert (answer.ok, answer.extra.get("joined")) == (True, True)
+    assert has_unsent_notification(
+        conn, email=None, username="mia", tmdb_id=key.tmdb_id, tvdb_id=None,
+        service="radarr" if kind == "movie" else "sonarr",
+        season_number=None if kind == "movie" else 1,
+    )  # fmt: skip
+    assert _now(client, ref, "mia")["item"]["mine"] is True
+
+
+# --- a show ------------------------------------------------------------------------------------
+
+
+def _mixed(fake):
+    """Season 1 there, 2 coming whole, 3 part there with an episode coming, 4 yet to air, 5 not
+    asked for."""
+    fake.add_title(SHOW, frozenset({1, 2, 3, 4}))
+    fake.finish(_grab(fake, SHOW, "s1", *[(1, n) for n in (1, 2, 3, 4)]))
+    fake.finish(_grab(fake, SHOW, "s3e1", (3, 1)))
+    fake.progress(_grab(fake, SHOW, "s2", *[(2, n) for n in (1, 2, 3, 4)]), 6000)
+    fake.progress(_grab(fake, SHOW, "s3e2", (3, 2)), 2000)
+
+
+def test_each_season_is_told_by_what_is_there_and_what_brings_the_rest(client, fake):
+    _mixed(fake)
+
+    seasons = _seasons(client)
+
+    assert {
+        n: (
+            s["status"],
+            (s["have"], s["out"], s["all"]),
+            s["part"] and (s["part"]["state"], s["part"]["percent"]),
+            s["coming"],
+            s["askable"],
+        )
+        for n, s in seasons.items()
+    } == {
+        1: ("held", (4, 4, 4), None, [], False),
+        # All of a season at once: no episode of it is counted by itself.
+        2: ("downloading", (0, 4, 4), ("downloading", 25), [], False),
+        3: ("partly_held", (1, 2, 3), ("downloading", 75), [{"n": 2, "percent": 75}], False),
+        # The list awaits one episode of a show at a time: the next, of season 3.
+        4: ("not_out", (0, 0, 2), None, [], False),
+        5: ("not_asked", (0, 2, 2), None, [], True),
+    }
+    assert (seasons[3]["airs"], seasons[4]["airs"]) == (SOON.isoformat(), SOON.isoformat())
+    assert seasons[4]["asked"] is True
+
+
+@pytest.mark.parametrize(
+    ("go", "status", "state"),
+    [
+        (lambda f, ref: None, "queued", "queued"),
+        (lambda f, ref: f.pause(ref), "queued", "paused"),
+        (lambda f, ref: f.downloaded(ref), "downloading", "almost_ready"),
+        (lambda f, ref: f.hold(ref, "It would not unpack"), "needs_attention", "needs_attention"),
+        (lambda f, ref: f.fail(ref, "It would not unpack"), "asked", "searching"),
+    ],
+)
+def test_a_seasons_word_never_disagrees_with_its_download(client, fake, go, status, state):
+    fake.add_title(SHOW, frozenset({2}))
+    go(fake, _grab(fake, SHOW, "s2", *[(2, n) for n in (1, 2, 3, 4)]))
+
+    season = _seasons(client)[2]
+
+    assert (season["status"], season["part"]["state"]) == (status, state)
+
+
+def test_a_season_given_up_on_is_still_asked_for_and_says_so(client, fake):
+    fake.add_title(SHOW, frozenset({2}))
+    for n in range(8):
+        fake.fail(_grab(fake, SHOW, f"f{n}", *[(2, e) for e in (1, 2, 3, 4)]), "bad")
+
+    season = _seasons(client)[2]
+
+    assert (season["status"], season["part"]["state"]) == ("asked", "given_up")
+
+
+def test_a_season_all_there_is_not_on_its_way_for_an_episode_yet_to_air_or_a_new_copy(client, fake):
+    fake.add_title(SHOW, frozenset({3}))
+    fake.finish(_grab(fake, SHOW, "s3", (3, 1), (3, 2)))
+
+    season = _seasons(client)[3]
+    assert (season["status"], season["part"], season["airs"]) == ("held", None, SOON.isoformat())
+
+    fake.progress(_grab(fake, SHOW, "again", (3, 1), replace=True), 100)
+
+    season = _seasons(client)[3]
+    assert (season["status"], season["part"], season["coming"]) == ("held", None, [])
+
+
+def test_a_show_not_followed_yet_lists_what_tmdb_last_said(client, fake):
+    now = _now(client, "tmdb-tv-601")
+
+    assert (now["tracked"], now["follows"], now["item"]) == (False, False, None)
+    assert [(s["number"], s["status"], s["have"], s["askable"]) for s in now["seasons"]] == [
+        (1, "not_asked", None, True),
+        (2, "not_asked", None, True),
+        (3, "not_asked", None, True),
+        (4, "not_out", None, True),
+        (5, "not_asked", None, True),
+    ]
+
+
+def test_a_library_show_known_by_its_tvdb_id_alone_is_told_the_engines_way(client, fake, conn):
+    insert_media_item(
+        conn, id="501", plex_rating_key="501", title="Season 1", show_title="Harbour Lights",
+        media_type="tv_season", season_number=1, show_rating_key="500",
+    )  # fmt: skip
+    conn.execute("UPDATE media_items SET tvdb_id = 9601 WHERE id = '501'")
+    conn.commit()
+    fake.add_title(SHOW, frozenset({2}))
+
+    now = _now(client, "show-500")
+
+    assert (now["tracked"], now["item"]["key"]) == (True, "tv-601")
+    assert {s["number"]: s["status"] for s in now["seasons"]}[1] == "held"
+
+
+def test_a_season_plex_lists_but_none_of_which_the_engine_has_is_told_by_its_search(
+    client, fake, conn
+):
+    insert_media_item(
+        conn, id="502", plex_rating_key="502", title="Season 2", show_title="Harbour Lights",
+        media_type="tv_season", season_number=2, show_rating_key="500",
+    )  # fmt: skip
+    conn.execute("UPDATE media_items SET tmdb_id = 601 WHERE id = '502'")
+    conn.commit()
+    assert _seasons(client)[2]["status"] == "held"
+
+    fake.add_title(SHOW, frozenset({2}))
+
+    season = _seasons(client)[2]
+    assert (season["status"], season["part"]["state"]) == ("asked", "searching")
+
+
+def test_an_evicted_season_says_so_until_something_brings_it_again(client, fake, conn):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.finish(_grab(fake, SHOW, "s1", *[(1, n) for n in (1, 2, 3, 4)]))
+    fake.forget_files(SHOW)
+    record_deleted_media(
+        conn, log_audit(conn, "501", "evicted", "for:Saltmarsh"), media_type="tv_season",
+        tmdb_id=601, tvdb_id=9601, season_number=1, title="Harbour Lights",
+    )  # fmt: skip
+    conn.commit()
+
+    gone = _seasons(client, "mia")[1]
+    assert (gone["evicted"], gone["askable"], gone["part"]) == (
+        {"said": "Evicted today to make room for Saltmarsh."}, True, None,
+    )  # fmt: skip
+
+    fake.set_wanted(SHOW, True, frozenset({1}))
+
+    back = _seasons(client, "mia")[1]
+    assert (back["evicted"], back["part"]["state"]) == (None, "searching")
+
+
+# --- who is told what --------------------------------------------------------------------------
+
+
+def _every_state(fake):
+    yield "nothing"
+    _mixed(fake)
+    yield "mixed"
+    fake.hold(next(q.ref for q in fake.queue() if q.progress == 25), "It would not unpack")
+    yield "stuck"
+    fake.fail(next(q.ref for q in fake.queue() if q.progress == 75), "bad")
+    fake.searched(SHOW, 3, times=3, outcome="none_found")
+    yield "searched"
+
+
+def _keys(now: dict) -> dict[str, set[str]]:
+    rows = [now["item"], now["copy"]]
+    return {
+        "now": set(now),
+        "item": set().union(*[set(r) for r in rows if r]),
+        "season": set().union(*[set(s) for s in now["seasons"]]),
+        "part": set().union(*[set(s["part"]) for s in now["seasons"] if s["part"]]),
+    }
+
+
+def test_a_viewer_is_told_only_what_a_viewer_may_be_in_every_state(client, fake, conn):
+    _ask(conn, "jo", SHOW)
+    for state in _every_state(fake):
+        now = _now(client, "tmdb-tv-601", "mia")
+
+        for level, keys in _keys(now).items():
+            assert keys <= VIEWER[level], (state, level, keys - VIEWER[level])
+        said = json.dumps(now)
+        for hidden in ("jo", "Release.", "Indexer", "would not unpack"):
+            assert f'"{hidden}"' not in said and (hidden == "jo" or hidden not in said), state
+        if now["item"]:
+            # Somebody else's title: it is told, and nothing of it is theirs to press.
+            assert (now["item"]["mine"], now["item"]["can"]) == (False, []), state
+        assert [s["part"]["stuck"] for s in now["seasons"] if s["part"] and s["part"]["stuck"]] in (
+            [],
+            ["admin"],
+        )
+
+
+def test_an_admin_is_told_why_a_season_is_stuck(client, fake):
+    fake.add_title(SHOW, frozenset({2}))
+    fake.hold(_grab(fake, SHOW, "s2", (2, 1), (2, 2)), "It would not unpack")
+
+    part = _seasons(client)[2]["part"]
+
+    assert (part["stuck"], part["why"]) == ("other", "It would not unpack")
+
+
+def _engine_rows(conn, *, follows: str = "all") -> None:
+    conn.execute(
+        "INSERT INTO engine_series (id, tmdb_id, tvdb_id, title, year, monitored, monitor_new,"
+        " added_at) VALUES (7, 601, 9601, 'Harbour Lights', 2024, 1, ?, ?)",
+        (follows, NOW.isoformat()),
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize(("monitor_new", "follows"), [("all", True), ("none", False)])
+def test_a_show_says_whether_later_seasons_come_by_themselves(
+    client, fake, conn, monitor_new, follows
+):
+    fake.add_title(SHOW, frozenset({1}))
+    _engine_rows(conn, follows=monitor_new)
+
+    assert _film(client)["follows"] is False
+    assert _now(client, "tmdb-tv-601", "mia")["follows"] is follows
+
+
+def test_an_admin_alone_is_told_when_it_was_looked_for_and_why_nothing_was_taken(
+    client, fake, conn
+):
+    fake.add_title(SHOW, frozenset({2}))
+    fake.searched(SHOW, 2, times=1, outcome="none_taken")
+    _engine_rows(conn)
+    at = (datetime.now(UTC) - timedelta(minutes=20)).replace(microsecond=0)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (id, kind, title_id, season_number, reason, priority,"
+        " created_at, started_at, finished_at, outcome) VALUES"
+        " (3, 'tv', 7, 2, 'press', 0, :at, :at, :at, 'none_taken')",
+        {"at": at.isoformat()},
+    )
+    conn.execute(
+        "INSERT INTO engine_release_candidates (search_job_id, guid, release_title, rejection,"
+        " expires_at) VALUES (3, 'g', 'Made.Up.Release', ?, ?)",
+        (
+            json.dumps([{"reason": "profile", "text": "x"}]),
+            (at + timedelta(hours=6)).isoformat(),
+        ),
+    )
+    conn.commit()
+
+    now = _now(client, "tmdb-tv-601")
+
+    for said in (now["item"], now["seasons"][1]["part"]):
+        assert (said["last_look"], said["seen"]) == (at.isoformat(), {"n": 1, "why": "rules"})
+    viewers = _now(client, "tmdb-tv-601", "mia")
+    assert not {"seen", "last_look", "next_look"} & (
+        set(viewers["item"]) | set(viewers["seasons"][1]["part"])
+    )
+
+
+def test_setup_not_done_is_said_at_every_read(client, fake, monkeypatch):
+    _wanted(fake)
+    monkeypatch.setattr(title_now, "setup_note", lambda _conn, role: f"Unfinished, says {role}.")
+
+    assert _film(client)["setup"] == "Unfinished, says admin."
+    assert _film(client, "mia")["setup"] == "Unfinished, says viewer."
+
+
+@pytest.mark.parametrize(
+    ("break_", "admins", "viewers"),
+    [
+        (lambda fake, mp: mp.setenv("MEDIAMAN_ENGINE", "off"), "off", "off"),
+        (lambda fake, mp: mp.setattr(current, "_published", [None]), "starting", "unavailable"),
+        (lambda fake, mp: fake.pause_client(), "paused", "waiting"),
+        (lambda fake, mp: None, None, None),
+    ],
+)
+def test_a_viewer_is_told_whether_asking_works_and_not_what_is_out(
+    client, fake, monkeypatch, break_, admins, viewers
+):
+    break_(fake, monkeypatch)
+
+    assert (_film(client)["outage"], _film(client, "mia")["outage"]) == (admins, viewers)
+
+
+@pytest.mark.parametrize("what", ["title", "preview"])
+def test_a_pick_saved_without_a_tmdb_id_stands_as_nothing(client, conn, what):
+    conn.execute(
+        "INSERT INTO user_picks (username, title, media_type, tmdb_id, reason, batch_id, created_at)"
+        " VALUES ('mia', 'Old Pick', 'movie', NULL, '', 'b', ?)",
+        (NOW.isoformat(),),
+    )
+    conn.commit()
+    (pick,) = conn.execute("SELECT MAX(id) FROM user_picks").fetchone()
+
+    now = client("mia").get(f"/api/watch/{what}/pick-{pick}").json()["now"]
+
+    assert set(now) == VIEWER["now"]
+    assert (now["item"], now["seasons"], now["outage"]) == (None, [], None)
+
+
+@pytest.mark.parametrize("choice", ["on", "off"])
+def test_mail_says_the_persons_choice_and_whether_a_notice_waits(
+    client, fake, conn, monkeypatch, choice
+):
+    monkeypatch.setattr(catalog_api, "load_mailer", lambda *_a: object())
+    conn.execute(
+        "UPDATE admin_users SET email = 'mia@example.com', notify_ready = ? WHERE username = 'mia'",
+        (int(choice == "on"),),
+    )
+    fake.add_title(SHOW, frozenset({2}))
+    assert (_now(client, "tmdb-tv-601", "mia")["mailed"],) == (False,)
+    # A season asked for by itself has a notice of its own.
+    insert_download_notification(
+        conn, title="Harbour Lights", tmdb_id=601, username="mia", email="mia@example.com",
+        season_number=2, media_type="tv", service="sonarr", notified=0,
+    )  # fmt: skip
+
+    mias = _now(client, "tmdb-tv-601", "mia")
+
+    assert (mias["mail"], mias["mailed"]) == (choice, True)
+    assert (_film(client)["mail"], _film(client)["mailed"]) == ("none", False)
+
+
+@pytest.mark.parametrize("season", [1, 2])
+def test_the_mail_of_a_season_that_only_waits_for_plex_is_said_to_come(
+    client, fake, conn, monkeypatch, season
+):
+    monkeypatch.setattr(catalog_api, "load_mailer", lambda *_a: object())
+    conn.execute("UPDATE admin_users SET email = 'mia@example.com' WHERE username = 'mia'")
+    fake.add_title(SHOW, frozenset({1}))
+    fake.finish(_grab(fake, SHOW, "s1", *[(1, n) for n in (1, 2, 3, 4)]))
+    insert_download_notification(
+        conn, title="Harbour Lights", tmdb_id=601, username="mia", email="mia@example.com",
+        season_number=season, media_type="tv", service="sonarr", notified=0,
+    )  # fmt: skip
+
+    assert _now(client, "tmdb-tv-601", "mia")["mailed"] is (season == 1)
+
+
+def test_a_show_numbered_by_the_year_here_lists_none_of_tmdbs_seasons_beside_its_own(
+    client, fake, conn, monkeypatch
+):
+    fake.know_show(777, "The Late Desk", tvdb_id=8777, seasons={2025: [PAST], 2026: [PAST]})
+    fake.add_title(TitleKey("tv", 777), frozenset({2025, 2026}))
+    listed = [{"number": n, "episode_count": 100, "air_date": "2020-01-05"} for n in (0, 1, 2)]
+    told = {"title": "The Late Desk", "tmdb_seasons": listed}
+    monkeypatch.setattr(title_now.catalog, "held_details", lambda *_a: told)
+
+    assert list(_seasons(client, "mia", ref="tmdb-tv-777")) == [0, 2025, 2026]
+
+
+def test_a_ref_that_is_not_there_is_404_and_a_person_who_asks_too_often_is_429(
+    client, fake, monkeypatch
+):
+    for ref in ("movie-4", "show-4", "pick-4", "rec-4", "nonsense"):
+        assert client("alex").get(f"/api/watch/title/{ref}/now").status_code == 404, ref
+    monkeypatch.setattr(title_now, "_NOW_LIMITER", RateLimiter(1, 60, key="actor"))
+    _film(client)
+
+    assert client("alex").get("/api/watch/title/tmdb-movie-501/now").status_code == 429
+
+
+@pytest.mark.parametrize("who", ["alex", "mia"])
+def test_the_title_and_its_preview_come_with_the_same_now(client, fake, conn, monkeypatch, who):
+    _mixed(fake)
+    monkeypatch.setattr(
+        catalog,
+        "details",
+        lambda _c, kind, i, **_k: {
+            **catalog.tmdb_fields({}, kind), **HELD[kind, i],
+        },
+    )  # fmt: skip
+    monkeypatch.setattr(TmdbClient, "from_db", lambda *_a, **_k: object())
+
+    polled = _now(client, "tmdb-tv-601", who)
+
+    assert client(who).get("/api/watch/title/tmdb-tv-601").json()["now"] == polled
+    assert client(who).get("/api/watch/preview/tmdb-tv-601").json()["now"] == polled
+
+
+# --- episodes not there, and one by its name ----------------------------------------------------
+
+
+def test_a_season_names_the_episodes_that_are_not_there_and_where_each_stands(client, fake):
+    fake.add_title(SHOW, frozenset({3}))
+    fake.progress(_grab(fake, SHOW, "s3e2", (3, 2)), 100)
+
+    def missing(who: str) -> list[dict]:
+        resp = client(who).get("/api/watch/title/tmdb-tv-601/season/3")
+        assert resp.json()["episodes"] == []
+        return resp.json()["missing"]
+
+    assert missing("mia") == [
+        {"number": 1, "title": "", "day": "2024-01-01", "state": "looking"},
+        {"number": 2, "title": "Low Water", "day": "2024-01-01", "state": "moving"},
+        {"number": 3, "title": "", "day": SOON.isoformat(), "state": "later"},
+    ]
+    assert [e["wanted"] for e in missing("alex")] == [True, True, True]
+
+    fake.set_episodes_wanted(SHOW, frozenset({EpisodeRef(3, 1)}), False)
+
+    first = missing("alex")[0]
+    assert (first["state"], first["wanted"]) == ("stopped", False)
+
+
+def test_an_episode_that_waits_for_a_check_is_not_said_to_be_looked_for(client, fake, monkeypatch):
+    _mixed(fake)
+    states, episodes = fake.states, fake.episodes
+
+    def held(keys):
+        found = states(keys)
+        seasons = tuple(replace(s, held=int(s.number == 1)) for s in found[SHOW].seasons)
+        return {SHOW: replace(found[SHOW], seasons=seasons)}
+
+    def listed(key, season=None):
+        extra = EpisodeState(EpisodeRef(1, 5), "", PAST, True, False, False, held=True)
+        return (*episodes(key, season), extra)
+
+    monkeypatch.setattr(fake, "states", held)
+    monkeypatch.setattr(fake, "episodes", listed)
+
+    assert _seasons(client)[1]["checks"] == 1
+    season = client("alex").get("/api/watch/title/tmdb-tv-601/season/1").json()
+    assert [(m["number"], m["state"]) for m in season["missing"]][-1] == (5, "check")
+
+
+def test_an_episode_is_found_by_three_letters_of_its_name(client, fake):
+    fake.add_title(SHOW, frozenset({1}))
+
+    def find(q: str, ref: str = "tmdb-tv-601") -> list[dict]:
+        resp = client("mia").get(f"/api/watch/title/{ref}/find", params={"q": q})
+        return resp.json()["items"]
+
+    assert find("TID") == [{"season": 2, "episode": 1, "title": "The Long Tide"}]
+    assert (find("ti"), find("zzz"), find("tide", "tmdb-movie-501")) == ([], [], [])
+
+
+def test_a_search_for_an_episode_is_limited(client, fake, monkeypatch):
+    monkeypatch.setattr(title_now, "_FIND_LIMITER", RateLimiter(1, 60, key="actor"))
+    url = "/api/watch/title/tmdb-tv-601/find?q=tide"
+
+    assert [client("mia").get(url).status_code for _ in range(2)] == [200, 429]

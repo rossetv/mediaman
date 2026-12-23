@@ -191,11 +191,26 @@
     changed(film, 'queued', null);
   }
 
-  function changed(film, state, pct) {
+  function changed(film, state, pct, says) {
     film.download_state = state;
     film.download_pct = pct;
+    film.download_says = says;
     film.can_request = false;
     film.why_not = /^(queued|downloading|needs_attention|waiting_for_space)$/.test(state || '') ? 'requested' : 'held';
+  }
+
+  /* Why nothing is being looked for, as the page on show was told it of this person; ''. */
+  function setupNote() {
+    var page = window.MM.title && window.MM.title.page;
+    var now = page && page.now();
+    return (now && now.setup) || '';
+  }
+
+  /* While setup lacks something, a film asked for says on its card that it is not looked for. */
+  function relabel(card, film, setup) {
+    if (!setup || !/^(queued|searching)$/.test(film.download_state)) return;
+    var badge = card.querySelector('.watch-badge--queued');
+    if (badge) badge.childNodes[badge.childNodes.length - 1].textContent = 'Not looking yet';
   }
 
   /* The row of the view, in its place and scrolled to where it was. */
@@ -254,6 +269,10 @@
   }
 
   function cardOf(v, film) {
+    // The film on show says on its card what its page says of it, which may have spoken before the row came.
+    var page = isOf(film, v.ref) && window.MM.title && window.MM.title.page;
+    var says = page && page.says && page.says();
+    if (says) film.download_says = says;
     var card = watch.browse.card(film);
     card.setAttribute('role', 'listitem');
     var link = linkOf(card);
@@ -359,10 +378,17 @@
     var held = films.filter(function (f) { return f.why_not === 'held'; }).length;
     v.name.textContent = v.coll.name + ' · ' + plural(films.length, 'film', 'films') +
       (held ? ' · ' + (held === films.length ? 'all' : held) + ' in the library' : '');
+    var setup = setupNote();
+    v.cards.forEach(function (card, i) { relabel(card, films[i], setup); });
+    // Under the name, in its box: a phone places the box's first and last child by themselves.
+    if (setup && films.some(function (f) { return f.why_not === 'requested'; })) {
+      v.name.appendChild(el('br'));
+      v.name.appendChild(el('span', 'coll__setup', setup));
+    }
     var n = missing(v.coll).length;
     var busy = job && job.busy && job.coll.name === v.coll.name;
     var text = busy ? 'Adding ' + Math.min(job.count, job.at + 1) + ' of ' + job.count + '…'
-      : n === 1 ? 'Download the missing film' : 'Download the missing ' + n;
+      : window.MM.title.words.missing(n);
     var gone = !n && !busy;
     if (gone && v.button === document.activeElement) v.title.focus({ preventScroll: true });
     v.button.hidden = gone;
@@ -511,11 +537,11 @@
 
   function fill() {
     var d = dialog;
-    d.title.textContent = job.items.length === 1 ? 'Download the missing film' : 'Download the missing films';
+    d.title.textContent = job.items.length === 1 ? window.MM.title.words.missing(1) : 'Get the missing films';
     d.lead.textContent = job.coll.name;
     d.said.textContent = job.text || '';
     d.list.textContent = '';
-    d.list.setAttribute('aria-label', 'Films to download');
+    d.list.setAttribute('aria-label', 'Films to get');
     job.items.forEach(function (item) { d.list.appendChild(rowOf(item)); });
     d.out.textContent = '';
     var wanted = job.items.map(function (i) { return i.film.ref; });
@@ -603,7 +629,7 @@
     var tried = job.items.some(function (i) { return i.state; });
     d.go.textContent = job.busy ? 'Adding ' + Math.min(job.count, job.at + 1) + ' of ' + job.count + '…'
       : !rest ? 'Done'
-      : !n ? 'Pick films' : (tried ? 'Try again with ' : 'Download ') + n;
+      : !n ? 'Pick films' : (tried ? 'Try again with ' : 'Get ') + n;
     if (job.busy || (rest && !n)) d.go.setAttribute('aria-disabled', 'true');
     else d.go.removeAttribute('aria-disabled');
     d.all.textContent = n < rest ? 'Select all' : 'Select none';
@@ -717,10 +743,15 @@
     return window.MM.api.post('/api/search/download', {
       media_type: 'movie', tmdb_id: Number(f.ref.replace('tmdb-movie-', '')), title: f.title
     }).then(function (r) {
-      if (r && r.setup) unsearched(j, item, r.setup); else done(item, 'Queued');
+      if (r && r.setup) unsearched(j, item, r.setup); else done(item, 'Asked for');
     }, function (err) {
       if (j.run !== run) return;
-      if (err && err.data && err.data.setup) { unsearched(j, item, err.data.setup); return; }
+      var setup = err && err.data && err.data.setup;
+      if (setup) {
+        if (err.status === 409) unsearched(j, item, setup); // asked for already
+        else refused(j, item, setup);
+        return;
+      }
       if (err && err.status === 409) {
         done(item, 'Already added');
         return;
@@ -738,8 +769,14 @@
     });
   }
 
-  /* Setup keeps it from being searched for: the server's sentence stands for it and the summary. */
+  /* Asked for, though setup keeps it from being looked for: the server's sentence is the summary. */
   function unsearched(j, item, said) {
+    done(item, 'Not looking yet');
+    j.setup = said;
+  }
+
+  /* Setup keeps it from being asked for. */
+  function refused(j, item, said) {
     item.state = 'failed';
     item.note = said;
     j.setup = said;
@@ -775,15 +812,15 @@
     var unasked = items.filter(function (i) { return i.state === 'unasked'; }).length;
     var failed = items.length - got - unasked;
     j.busy = false;
-    var queued = items.some(function (i) { return i.had; }) ? 'queued or in the library.' : 'queued.';
+    var asked = items.some(function (i) { return i.had; }) ? 'asked for or in the library.' : 'asked for.';
     var name = items[0].film.title;
     var words = [];
     if (got) words.push((items.length === 1 ? name + ' is ' : got === items.length ? got + ' films are '
-      : got + ' of ' + items.length + (got === 1 ? ' films is ' : ' films are ')) + queued);
+      : got + ' of ' + items.length + (got === 1 ? ' films is ' : ' films are ')) + asked);
     if (failed) words.push(got ? plural(failed, 'was', 'were') + ' not.'
-      : items.length === 1 ? name + ' was not queued.'
-      : failed === items.length ? 'None of the ' + failed + ' films was queued.'
-      : plural(failed, 'film was', 'films were') + ' not queued.');
+      : items.length === 1 ? name + ' was not asked for.'
+      : failed === items.length ? 'None of the ' + failed + ' films was asked for.'
+      : plural(failed, 'film was', 'films were') + ' not asked for.');
     if (unasked) words.push((items.length === 1 ? name + ' is' : got || failed ? plural(unasked, 'is', 'are')
       : unasked + ' films are') + ' not asked for yet: ' + WHEN);
     var text = j.setup || words.join(' ');
@@ -805,7 +842,7 @@
         var same = byId !== null ? byId : d.kind === 'movie' && f.title === d.title && f.year === d.year;
         if (!isOf(f, d.ref) && !same) return;
         if (d.download_state) {
-          changed(f, d.download_state, d.download_pct);
+          changed(f, d.download_state, d.download_pct, d.download_says);
           gotElsewhere(f);
         } else {
           if (view) view.stale = true;

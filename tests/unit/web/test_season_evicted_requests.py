@@ -100,33 +100,3 @@ def test_a_viewer_is_offered_an_evicted_season_though_the_last_scan_lists_it(peo
     found = _fill(people, _page(1, 2), _view(_sonarr_season(1, files=8), _sonarr_season(2)))
 
     assert found[2] == ("not_asked", False, True, None)
-
-
-def test_a_show_whose_every_season_was_evicted_reads_download_again(people):
-    _removal(people, 1, action="evicted")
-    _removal(people, 2, action="evicted")
-    page = _page(1, 2)
-
-    _fill(people, page, _view(_sonarr_season(1), _sonarr_season(2)))
-
-    assert page["download_again"] is True
-
-
-def test_a_show_with_a_season_still_held_or_deleted_by_hand_is_not_download_again(people):
-    _removal(people, 1, action="evicted")
-    held = _page(1, 2, held=(2,))
-    _fill(people, held, _view(_sonarr_season(1), _sonarr_season(2, files=8)))
-    _removal(people, 2, actor="boss", media_item_id="x")
-    byhand = _page(1, 2)
-    _fill(people, byhand, _view(_sonarr_season(1), _sonarr_season(2)))
-
-    assert (held["download_again"], byhand["download_again"]) == (False, False)
-
-
-def test_a_show_sonarr_does_not_track_is_never_download_again(people):
-    _removal(people, 1, action="evicted")
-    page = _page(1)
-
-    _fill(people, page, _view())
-
-    assert page["download_again"] is False

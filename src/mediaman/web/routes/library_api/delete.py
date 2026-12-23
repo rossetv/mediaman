@@ -23,6 +23,7 @@ from mediaman.domain.media_actions.deletion import (
     MAX_SEASONS,
     DeletePlan,
     DeleteRefused,
+    Shown,
     delete_confirm,
 )
 from mediaman.platform.db import get_db
@@ -34,15 +35,25 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+class _Shown(BaseModel):
+    """An item as the page showed it: its season number, None for a film, and its size."""
+
+    model_config = ConfigDict(extra="forbid")
+    season: int | None = None
+    bytes: int
+
+
 class _DeleteBody(BaseModel):
     """Optional: the other seasons of the same show to delete with this one, a yes to delete
-    a title that is playing now, and that the whole show is meant, so that nothing more of it is
-    wanted after."""
+    a title that is playing now, that the whole show is meant, so that nothing more of it is
+    wanted after, and by id what the person was shown of each item, which are then deleted only
+    while every one still is that."""
 
     model_config = ConfigDict(extra="forbid")
     seasons: list[str] = Field(default_factory=list, max_length=MAX_SEASONS)
     even_if_playing: bool = False
     whole_show: bool = False
+    shown: dict[str, _Shown] | None = Field(default=None, max_length=MAX_SEASONS + 1)
 
 
 def _refusal_response(refused: DeleteRefused) -> JSONResponse:
@@ -72,10 +83,13 @@ def api_media_delete(
     body = body or _DeleteBody()
     conn = get_db()
     ids = list(dict.fromkeys([media_id, *(s for s in body.seasons if s != media_id)]))
+    shown = None
+    if body.shown is not None:
+        shown = {each: Shown(was.season, was.bytes) for each, was in body.shown.items()}
     try:
         result = delete_confirm(
             conn,
-            DeletePlan(ids=tuple(ids), digest=None, whole_show=body.whole_show),
+            DeletePlan(ids=tuple(ids), digest=None, shown=shown, whole_show=body.whole_show),
             user=username,
             # get_current_admin has already refused anyone who is not an admin.
             role="admin",

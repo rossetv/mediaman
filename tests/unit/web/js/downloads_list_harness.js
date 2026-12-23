@@ -46,6 +46,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
   asABrowser();
   const doc = makeDocument();
   doc.animated = [];
+  doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
   const chip = doc.createElement('button');
   doc.body.appendChild(chip);
 
@@ -111,7 +112,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
   };
 
   const ctx = vm.createContext({
-    window: win, document: doc, Date: Clocked, Promise,
+    window: win, document: doc, Date: Clocked, Promise, CustomEvent: class { constructor(type, o) { this.type = type; Object.assign(this, o); } },
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
   });
   ['core/dom.js', 'downloads/say.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js']
@@ -166,6 +167,26 @@ const without = (answer, key) => ({ ...answer, items: answer.items.filter((i) =>
 const changed = (answer, key, more) => ({ ...answer, items: answer.items.map((i) => (i.key === key ? { ...i, ...more } : i)) });
 
 const scenarios = {
+  /* What is pressed here is told to the page, and what the page was pressed for is read here. */
+  async oneMoment() {
+    const p = page();
+    const heard = [];
+    p.doc.addEventListener('mediaman:poll:now', (e) => heard.push(e.detail.by));
+    const reads = () => p.sent.got.length;
+    const press = async (by) => { const was = reads(); p.doc.dispatchEvent({ type: 'mediaman:poll:now', detail: { by } }); await settle(); return reads() - was; };
+    const shut = await press('title');
+    await p.open();
+    const open = await press('title');
+    heard.length = 0;
+    const was = reads();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    const early = heard.slice();
+    p.sent.later[0].go();
+    await settle();
+    return { shut, open, early, sent: heard, readAgain: reads() - was };
+  },
+
   async admin() {
     // Two more on the way, so that group is cut short.
     const queued = answers.admin.items.find((i) => i.key === 'movie-514');
@@ -574,10 +595,12 @@ const scenarios = {
     const p = page();
     await p.open();
     const notes = () => p.qa('.dlp-outage').map((n) => n.textContent);
+    const red = () => p.qa('.dlp-outage').map((n) => n.classList.contains('is-bad'));
     const rows = p.qa('.dlp-row').length;
     p.server.answer = { ...answers.admin, stops: ['indexers_off', 'folder_missing'] };
     await p.advance(5000);
     const said = notes();
+    const marked = red();
     const held = p.told('movie-512').when;
     const kept = p.qa('.dlp-row').length === rows;
     p.server.answer = { ...answers.admin, stops: ['indexers_off'], items: [] };
@@ -586,7 +609,7 @@ const scenarios = {
     p.server.answer = answers.admin;
     // With nothing listed it asks less often.
     await p.advance(60000);
-    return { said, held, kept, bare, after: notes() };
+    return { said, marked, held, kept, bare, after: notes() };
   },
 
   async viewerOutage() {

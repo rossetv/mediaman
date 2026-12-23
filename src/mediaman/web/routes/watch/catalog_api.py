@@ -20,10 +20,10 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import Future
-from dataclasses import asdict, replace
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import timedelta
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -36,13 +36,10 @@ from mediaman.domain.ai.picks.repository import (
 )
 from mediaman.domain.ai.picks.taste import disliked_titles
 from mediaman.domain.ai.picks.user_picks import fetch_pick
-from mediaman.domain.auth.middleware import get_current_admin, get_current_user
+from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.eviction.config import read_eviction_config
-from mediaman.domain.eviction.copies import is_fresh
-from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR, scan_zone
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.item_enrichment import tidy_summary
 from mediaman.domain.library.metadata.omdb import get_omdb_key, is_key_refused, lookup_ratings
@@ -56,28 +53,21 @@ from mediaman.domain.library.metadata.plex_watch import (
     is_in_libraries,
 )
 from mediaman.domain.library.metadata.tmdb import TmdbClient
-from mediaman.domain.library.scanner.repository.scheduled_actions import (
-    fetch_ids_without_own_files,
-)
 from mediaman.domain.mail.choices import user_choices
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
-from mediaman.shared.arr_move import library_still_in_arr
-from mediaman.shared.format import format_bytes
-from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
+from mediaman.shared.time import now_iso, now_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_PARTIAL
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.repository.kept import fetch_keep
 from mediaman.web.repository.library_query import (
     FORGIVEN,
     TitleSearch,
     loosened,
-    protection_label,
     title_distance,
 )
 from mediaman.web.repository.search import fetch_ratings_cache, upsert_ratings_cache
@@ -85,18 +75,14 @@ from mediaman.web.repository.watch_progress import (
     KeptProgress,
     WatchProgress,
     get_progress,
-    kept_place,
     kept_place_by_tmdb_id,
     kept_show_places,
-    later,
-    set_aside_last_watch,
     show_progress,
 )
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.download.confirm import validate_youtube_id
 from mediaman.web.routes.search import _enrichment
 from mediaman.web.routes.search._enrichment import _QUERY_LIMITER
-from mediaman.web.routes.watch import all_titles
 from mediaman.web.routes.watch.browse_api import library_items
 from mediaman.web.routes.watch.card_marks import (
     card_marks,
@@ -120,7 +106,7 @@ from mediaman.web.routes.watch.pages import (
     resumable,
 )
 from mediaman.web.routes.watch.title_seasons import (
-    fill_season_status,
+    fill_seasons_request,
     missing_seasons,
 )
 
@@ -627,18 +613,9 @@ def _payload(ref: str, kind: str, tmdb_configured: bool) -> dict[str, Any]:
         "play": None,
         # Of a library title: "gone" when Plex no longer has it, else as ``plex_error_code``.
         "plex_error": None,
-        # Of a film evicted for room and not back: when, what for and its step on the way back;
-        # of a show, each season so evicted.
-        "evicted": None,
-        "evicted_seasons": [],
-        # What the page says of it in one line: when it was evicted and what for.
-        "evicted_note": None,
-        # Every season out was evicted: Download brings the show back.
-        "download_again": False,
         "seasons": [],
         "episodes": [],
         "more_seasons": [],
-        "seasons_pending": False,
         "seasons_request": None,
         "download": None,
         "tmdb_configured": tmdb_configured,
@@ -929,7 +906,7 @@ def _read_show(
         if any(n == s.index for n, _ in kept):
             _with_kept(progress, kept, episodes_of(s.rating_key), s.index, show_key)
     primary, primary_season = _primary_episode(plex, show, progress, episodes_of, origin, counted)
-    selected = next((s for s in show.seasons if s.index == primary_season), None)
+    selected = next((s for s in show.every_season if s.index == primary_season), None)
     if selected is None and show.seasons:
         selected = show.seasons[0]
     episodes = episodes_of(selected.rating_key) if selected else []
@@ -986,10 +963,10 @@ def _show_title(
     if show is not None:
         season_watched = {
             s.rating_key: _season_watched(episodes_cache.get(s.rating_key), progress, counted, s)
-            for s in show.seasons
+            for s in show.every_season
         }
         out.update(
-            watched=bool(season_watched) and all(season_watched.values()),
+            watched=bool(show.seasons) and all(season_watched[s.rating_key] for s in show.seasons),
             title=show.title or listed.title,
             year=show.year_first,
             year_end=show.year_last if show.year_last != show.year_first else None,
@@ -1007,7 +984,7 @@ def _show_title(
             seasons=[
                 {
                     "number": s.index,
-                    "name": s.title or f"Season {s.index}",
+                    "name": s.title or (f"Season {s.index}" if s.index else "Specials"),
                     "episode_count": len(episodes_cache[s.rating_key])
                     if s.rating_key in episodes_cache
                     else s.episode_count,
@@ -1017,7 +994,7 @@ def _show_title(
                     "watched": season_watched[s.rating_key],
                     **_season_about(s, episodes_cache.get(s.rating_key, ()), None),
                 }
-                for s in show.seasons
+                for s in show.every_season
             ],
             episodes=_described_rows(episodes, progress, origin, None),
         )
@@ -1041,83 +1018,13 @@ def _show_title(
         tmdb_seasons = fields["tmdb_seasons"]
         if show is not None:
             out["more_seasons"] = missing_seasons(out["seasons"], tmdb_seasons)
-    view = catalog.download_view()
-    fill_season_status(
+    fill_seasons_request(
         out,
-        conn,
-        view,
-        username,
+        catalog.download_view(),
         tmdb_id=tmdb_id,
         tvdb_id=listed.tvdb_id,
-        tmdb_seasons=tmdb_seasons,
-    )
-    fill_evicted(
-        out,
-        conn,
-        libraries,
-        view,
-        kind="tv",
-        tmdb_id=tmdb_id,
-        tvdb_id=listed.tvdb_id,
-        admin=is_admin,
     )
     return out
-
-
-def fill_evicted(
-    out: dict[str, Any],
-    conn: sqlite3.Connection,
-    libraries: list[str],
-    view: catalog.DownloadView | None,
-    *,
-    kind: str,
-    tmdb_id: int | None,
-    tvdb_id: int | None = None,
-    username: str | None = None,
-    admin: bool = False,
-) -> None:
-    """What of the title was evicted for room and is not back: a film's ``evicted``, which
-    makes its button Download again, or a show's ``evicted_seasons``; each step as *view* has it,
-    without which it is only evicted or queued. Given *username*, a film's ``kept_place`` is
-    where they left it, in seconds, or None where they have no place in it to go back to."""
-    if tmdb_id is None and tvdb_id is None:
-        return
-    keep_free = read_eviction_config(conn).keep_free_gb
-    found = lib.evicted_titles(
-        conn,
-        libraries,
-        tmdb_ids=[tmdb_id] if tmdb_id is not None else [],
-        tvdb_ids=[tvdb_id] if tvdb_id is not None and kind != "movie" else [],
-    )
-    seasons: list[lib.Evicted] = []
-    for e in found:
-        if kind == "movie" and e.season_number is None and e.tmdb_id == tmdb_id:
-            place = kept_place(conn, username, e.media_key) if username else None
-            out["evicted"] = all_titles.evicted_fields(e, view, keep_free, admin=admin) | {
-                "request": all_titles.again_request(e.title, e.tmdb_id),
-                "kept_place": None if place is None else int(place),
-            }
-            out["download_again"] = True
-            out["evicted_note"] = _evicted_note(conn, [e], keep_free, admin, bool(place))
-            return
-        is_of_show = (tvdb_id and e.tvdb_id == tvdb_id) or (tmdb_id and e.tmdb_id == tmdb_id)
-        if kind != "movie" and e.season_number is not None and is_of_show:
-            fields = all_titles.evicted_fields(e, view, keep_free, admin=admin)
-            out["evicted_seasons"].append(fields)
-            if fields["step"] == "evicted":
-                seasons.append(e)
-    out["evicted_seasons"].sort(key=lambda f: f["season"])
-    if seasons:
-        out["evicted_note"] = _evicted_note(conn, seasons, keep_free, admin, False)
-
-
-def _evicted_note(
-    conn: sqlite3.Connection, found: list[lib.Evicted], keep_free: int, admin: bool, kept: bool
-) -> str | None:
-    """The line a title's page says of what of it was evicted, on the admin's clock."""
-    return all_titles.evicted_note(
-        found, keep_free, admin=admin, kept=kept, now=now_utc(), zone=scan_zone(conn)
-    )
 
 
 def _tmdb_title(
@@ -1136,6 +1043,45 @@ def _tmdb_title(
     fields = catalog.details(client, kind, tmdb_id, allow_fetch=allow_fetch)
     return _title_of_fields(
         request, conn, username, client, ref, kind, tmdb_id, download_url, fields
+    )
+
+
+def mail_of(
+    conn: sqlite3.Connection, secret_key: str, username: str, email: str | None
+) -> str | None:
+    """Whether a ready email will reach this person: "on" or "off" by their choice, "none"
+    with no address; None where the server sends no mail."""
+    if load_mailer(conn, secret_key) is None:
+        return None
+    if email is None:
+        return "none"
+    choices = user_choices(conn, username)
+    return "on" if choices and choices["ready"] else "off"
+
+
+def has_notice(
+    conn: sqlite3.Connection,
+    username: str,
+    email: str | None,
+    kind: str,
+    tmdb_id: int,
+    tvdb_id: int | None,
+    *,
+    seasons: Iterable[int | None] = (None,),
+) -> bool:
+    """Whether a ready email still waits to be sent to this person for the title: for the
+    whole of it, or for any of *seasons*."""
+    return email is not None and any(
+        has_unsent_notification(
+            conn,
+            email=email,
+            username=username,
+            service="radarr" if kind == "movie" else "sonarr",
+            tmdb_id=tmdb_id,
+            tvdb_id=tvdb_id,
+            season_number=season,
+        )
+        for season in seasons
     )
 
 
@@ -1184,39 +1130,14 @@ def _title_of_fields(
             }
             for s in fields["tmdb_seasons"]
         ]
-        fill_season_status(
+        fill_seasons_request(
             out,
-            conn,
             view,
-            username,
             tmdb_id=tmdb_id,
             tvdb_id=fields["tvdb_id"],
-            tmdb_seasons=fields["tmdb_seasons"],
             download_url=download_url,
         )
-        if library_ref is None:
-            out["show_tracked"] = view.show_tracked(tmdb_id)
-    if library_ref is None or kind == "tv":
-        fill_evicted(
-            out,
-            conn,
-            lib.scanned_library_ids(conn),
-            view,
-            kind=kind,
-            tmdb_id=tmdb_id,
-            tvdb_id=fields["tvdb_id"],
-            username=username,
-            admin=get_user_role(conn, username) == "admin",
-        )
     if library_ref is None and can_download()["movie" if kind == "movie" else "show"]:
-        state, pct = view.state(kind, tmdb_id)
-        if (out["evicted"] or out["evicted_seasons"]) and state in (
-            ACTION_IN_LIBRARY,
-            ACTION_PARTIAL,
-        ):
-            # A file in that the library does not hold yet: the page says "Almost ready" from the
-            # evicted step, not Play, which it cannot yet do.
-            state = None
         request_body: dict[str, Any] = (
             {"url": download_url}
             if download_url
@@ -1225,34 +1146,11 @@ def _title_of_fields(
                 "body": {"media_type": kind, "tmdb_id": tmdb_id, "title": out["title"]},
             }
         )
-        service = "radarr" if kind == "movie" else "sonarr"
-        email = get_user_email(conn, username)
-        choices = user_choices(conn, username)
-        # Whether a ready email will reach this person: with an address and the choice on. None
-        # where the server sends no mail, so the page says nothing of email.
-        mail: str | None = None
-        if load_mailer(conn, secret) is not None:
-            mail = "none" if email is None else "on" if choices and choices["ready"] else "off"
         out["download"] = {
-            "state": state,
-            "pct": pct,
             "answered": view.answers_for(kind),
-            "notify": email is not None
-            and has_unsent_notification(
-                conn,
-                email=email,
-                username=username,
-                service=service,
-                tmdb_id=tmdb_id,
-                tvdb_id=(fields["tvdb_id"] or view.tvdb_id(tmdb_id)) if kind == "tv" else None,
-            ),
-            "mail": mail,
-            "service": service,
+            "mail": mail_of(conn, secret, username, get_user_email(conn, username)),
             "tmdb_id": tmdb_id,
-            # An evicted film comes back by Download again, which anyone may press.
-            "request": out["evicted"]["request"]
-            if out["evicted"] and not download_url
-            else request_body,
+            "request": request_body,
         }
     return out
 
@@ -1275,30 +1173,6 @@ def _held_title(
         return _show_title(request, conn, username, is_admin, libraries, listed)
     except _OutsideLibraries:
         return None
-
-
-def _with_facts_ahead(
-    conn: sqlite3.Connection, libraries: list[str], title: dict[str, Any] | None, admin: str
-) -> dict[str, Any] | None:
-    """*title*, given what of the facts *admin* will be shown takes room, for their
-    placeholder: whether a keep holds it (its Cleanup row then has no line of why), whether
-    they watched it last (Last watched has one), and of an evicted film whether a date it came
-    is kept."""
-    if title is None:
-        return None
-    try:
-        facts = _admin_facts(conn, libraries, title.get("library_ref") or title["ref"], admin)
-    except Exception:  # rationale: a hint for a placeholder must never cost the title itself.
-        logger.warning("watch: the facts could not be read ahead of a title", exc_info=True)
-        return title
-    if facts is not None:
-        keep = facts["keep"]
-        title["facts_ahead"] = {
-            "kept": bool(keep and keep["state"] != "none"),
-            "watched_by_you": bool(facts.get("last_watched_by_you")),
-            "added": facts["added"] is not None,
-        }
-    return title
 
 
 def _look_up_refusal(username: str, ahead: bool) -> str | None:
@@ -1326,11 +1200,20 @@ def api_watch_title(
     is_admin = get_user_role(conn, username) == "admin"
     kind, _, rest = ref.partition("-")
 
-    def admins(title: dict[str, Any] | None) -> dict[str, Any] | None:
-        return _with_facts_ahead(conn, libraries, title, username) if is_admin else title
-
     def held(library_ref: str) -> dict[str, Any] | None:
-        return admins(_held_title(request, conn, username, is_admin, libraries, library_ref))
+        return _held_title(request, conn, username, is_admin, libraries, library_ref)
+
+    def told(title: dict[str, Any] | None) -> JSONResponse:
+        """The answer for *title*, with how it stands now."""
+        # Imported here: that module imports this one.
+        from mediaman.web.routes.watch import title_now
+
+        assert title is not None
+        # At the ref the page reads it again by.
+        at = title.get("library_ref") or title.get("tmdb_ref") or ref
+        secret = request.app.state.config.secret_key
+        title["now"] = title_now.build(conn, secret, username, at) or title_now.NOTHING
+        return respond_ok(title)
 
     def without_tmdb(otherwise: JSONResponse) -> JSONResponse:
         """The library's own copy of the TMDB title asked for; *otherwise* when it has none."""
@@ -1339,18 +1222,16 @@ def api_watch_title(
         media_type, _, tmdb_id = rest.partition("-")
         for copy in seen_titles.library_refs(conn, libraries, (media_type, int(tmdb_id))):
             if (title := held(copy)) is not None:
-                return respond_ok(title)
-        stood_in = admins(
-            _evicted_stand_in(request, conn, username, libraries, media_type, int(tmdb_id))
-        )
-        return otherwise if stood_in is None else respond_ok(stood_in)
+                return told(title)
+        stood_in = _evicted_stand_in(request, conn, username, libraries, media_type, int(tmdb_id))
+        return otherwise if stood_in is None else told(stood_in)
 
     if kind in ("movie", "show"):
         title = held(ref)
         if title is None and kind == "movie" and (evicted := lib.evicted_film(conn, rest)):
             # The page follows library_ref, as it does a TMDB title the library holds.
             return respond_ok({"library_ref": evicted[0]})
-        return not_found() if title is None else respond_ok(title)
+        return not_found() if title is None else told(title)
 
     client = _tmdb_client(request, conn)
     day_used_up = False
@@ -1366,25 +1247,23 @@ def api_watch_title(
             rec = _recommended(conn, username, kind, rest)
             if rec is None:
                 return not_found()
-            return respond_ok(_recommended_title(request, conn, username, client, ref, kind, rec))
+            return told(_recommended_title(request, conn, username, client, ref, kind, rec))
         if client is None:
             return without_tmdb(respond_err("tmdb_not_configured", status=503))
         media_type, _, tmdb_id = rest.partition("-")
         # Any id can be asked for, so only a title TMDB must answer counts against the limits;
         # a cached one is free.
-        return respond_ok(
-            admins(
-                _tmdb_title(
-                    request,
-                    conn,
-                    username,
-                    client,
-                    ref,
-                    media_type,
-                    int(tmdb_id),
-                    None,
-                    may_look_up,
-                )
+        return told(
+            _tmdb_title(
+                request,
+                conn,
+                username,
+                client,
+                ref,
+                media_type,
+                int(tmdb_id),
+                None,
+                may_look_up,
             )
         )
     except disk_cache.Refused:
@@ -1703,10 +1582,22 @@ def api_watch_title_season(
 ) -> JSONResponse:
     """The episodes of one season of a library show, with this person's progress. TMDB is waited
     for only when asked for its *words* too; else ``words_pending`` says that it may have some."""
-    if not REF_RE.fullmatch(ref) or not ref.startswith("show-") or not 0 <= number <= 9999:
+    shows = ("show-", "tmdb-tv-")
+    if not REF_RE.fullmatch(ref) or not ref.startswith(shows) or not 0 <= number <= 9999:
         return not_found()
-    key = ref.removeprefix("show-")
+    # Imported here: that module imports this one.
+    from mediaman.web.routes.watch import title_now
+
     conn = get_db()
+    secret = request.app.state.config.secret_key
+
+    def missing(there: Collection[int]) -> list[dict[str, Any]]:
+        return title_now.missing(conn, secret, username, ref, number, there)
+
+    # A show the library does not hold has no episodes of Plex's to give.
+    if ref.startswith("tmdb-tv-"):
+        return respond_ok({"episodes": [], "missing": missing(())})
+    key = ref.removeprefix("show-")
     libraries = lib.scanned_library_ids(conn)
     listed = lib.find_show(conn, libraries, key)
     if listed is None:
@@ -1716,12 +1607,14 @@ def api_watch_title_season(
         show = plex.get_show(key)
         if not is_in_libraries(show, libraries):
             return not_found()
-        season = next((s for s in show.seasons if s.index == number), None)
+        season = next((s for s in show.every_season if s.index == number), None)
         if season is None:
-            return not_found()
+            # One on its way that Plex lists nothing of yet.
+            coming = missing(())
+            return respond_ok({"episodes": [], "missing": coming}) if coming else not_found()
         episodes = (
             show.last_episodes
-            if season is show.seasons[-1] and show.last_episodes is not None
+            if show.last_episodes is not None and season is show.seasons[-1]
             else plex.get_season_episodes(season.rating_key)
         )
     except PlexItemNotFound:
@@ -1754,214 +1647,10 @@ def api_watch_title_season(
             **_season_about(season, episodes, found),
             "episode_count": len(episodes),
             "episodes": _described_rows(episodes, progress, origin, found),
+            "missing": missing({e.index for e in episodes}),
             "words_pending": pending,
         }
     )
-
-
-def _keep(facts: lib.TitleFacts) -> dict[str, str]:
-    if facts.show_keep is not None:
-        return {"state": "show_kept", "label": protection_label(*facts.show_keep) or "Kept"}
-    keeps = list(facts.item_keeps.values())
-    total = len(facts.item_ids)
-    if keeps and len(keeps) == total:
-        if all(action == "protected_forever" for action, _ in keeps):
-            return {"state": "forever", "label": "Kept forever"}
-        soonest = min((k for k in keeps if k[0] != "protected_forever"), key=lambda k: k[1] or "")
-        return {"state": "kept", "label": protection_label(*soonest) or "Kept"}
-    if keeps:
-        return {"state": "none", "label": f"{len(keeps)} of {total} seasons kept"}
-    return {"state": "none", "label": "Not kept"}
-
-
-# Why the evictor leaves a title alone, by its copy check's reason.
-_NO_COPY: dict[str | None, str] = {
-    None: "no copy to download again",
-    "hand_picked": "its copy was picked by hand",
-    "error": "its copy could not be checked",
-}
-
-
-def _cleanup(
-    conn: sqlite3.Connection, kind: str, key: str, facts: lib.TitleFacts, kept: bool, now: datetime
-) -> dict[str, str | None]:
-    """What eviction does with a library title: never with a keep; not at all while eviction or
-    downloads are off, the library is not brought in or another title uses its files; not
-    while it is new, nor while only what can be downloaded again is evicted and its copy check
-    found none; else only when its disk needs the room."""
-    if kept:
-        return {"label": "Never evicted", "sub": None}
-    if why := _never_evictable(conn, kind, facts):
-        return {"label": "Not evicted", "sub": why}
-    added = parse_iso_utc(facts.added_at)
-    if kind == "movie" and added is not None and now - added < ARRIVED_TODAY_FOR:
-        tmdb_id = lib.film_tmdb_id(conn, key)
-        again = tmdb_id is not None and lib.was_evicted_film(conn, tmdb_id)
-        return {
-            "label": "Stays at least a day",
-            "sub": "downloaded again today" if again else "arrived today",
-        }
-    check = lib.last_copy_check(conn, facts.item_ids)
-    checked = parse_iso_utc(check["checked_at"]) if check else None
-    if (
-        check is not None
-        and not check["found"]
-        and checked is not None
-        and is_fresh(checked, now)
-        and read_eviction_config(conn).evict_only_recoverable
-    ):
-        return {"label": "Not evicted", "sub": _NO_COPY.get(check["reason"], _NO_COPY[None])}
-    return {"label": "Reclaimable", "sub": "only if its disk needs room"}
-
-
-def _never_evictable(conn: sqlite3.Connection, kind: str, facts: lib.TitleFacts) -> str | None:
-    """Why eviction could not take the title whatever room its disk needs; None when it could."""
-    if read_eviction_config(conn).mode == "off":
-        return "eviction is off"
-    if engine_mode() != "on":
-        return "downloads are switched off"
-    if library_still_in_arr(conn):
-        return "the library isn\u2019t brought in yet"
-    # A show's earlier seasons stay while its latest one does.
-    latest = lib.last_evicted_of(conn, facts.item_ids)
-    if latest in fetch_ids_without_own_files(conn):
-        return f"another title uses its file{'' if kind == 'movie' else 's'}"
-    return None
-
-
-def _last_watched_by(
-    conn: sqlite3.Connection,
-    film_key: str,
-    username: str,
-    plex_last: str | None = None,
-    tmdb_id: int | None = None,
-) -> dict[str, Any]:
-    """When the film was last watched, and where, when *username* was the one. *plex_last*
-    is the library's own record, which covers watching in a Plex app. *tmdb_id* is of a film
-    in the library, whose place set aside while it was away counts until the scan gives it back."""
-    last = lib.last_watch_of(conn, film_key)
-    place = kept_place(conn, username, film_key) if last and last[1] == username else None
-    aside = set_aside_last_watch(conn, tmdb_id) if tmdb_id else None
-    if aside is not None and (last is None or later(aside[0], last[0]) == aside[0]):
-        last = (aside[0], aside[1])
-        place = aside[2] if aside[1] == username else None
-    when = last[0] if last else None
-    # Who watched in a Plex app is not known: a date only Plex has is nobody's in particular.
-    ours = bool(last and last[1] == username and later(when, plex_last) == when)
-    return {
-        "last_watched": later(when, plex_last),
-        "last_watched_by_you": ours,
-        "last_watched_place": int(place) if ours and place is not None else None,
-    }
-
-
-def _evicted_facts(conn: sqlite3.Connection, e: lib.Evicted, username: str) -> dict[str, Any]:
-    """An evicted film's facts, from its eviction: no scan holds it now. When it was last
-    watched says whether *username* did, and where they left it."""
-    last_watched = _last_watched_by(conn, e.media_key, username)
-    return {
-        "size": format_bytes(e.size_bytes) if e.size_bytes else None,
-        "size_bytes": e.size_bytes,
-        "added": lib.item_added_at(conn, e.media_key),
-        **last_watched,
-        "deletion": None,
-        "deletions": [],
-        "keep": None,
-        "cleanup": None,
-        "evicted": {"at": e.evicted_at},
-        "actions": {"keep_wrapper": None, "delete": None},
-    }
-
-
-def _evicted_film(
-    conn: sqlite3.Connection, libraries: list[str], tmdb_id: int | None, key: str | None = None
-) -> lib.Evicted | None:
-    """The film *tmdb_id*'s eviction where it is not back; given *key*, only one of that
-    library key."""
-    if tmdb_id is None:
-        return None
-    return next(
-        (
-            e
-            for e in lib.evicted_titles(conn, libraries, tmdb_ids=[tmdb_id])
-            if e.season_number is None
-            and e.tmdb_id == tmdb_id
-            and (key is None or e.media_key == key)
-        ),
-        None,
-    )
-
-
-@router.get("/api/watch/admin/title/{ref}")
-def api_watch_admin_title(ref: str, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """Size, dates, keeps and cleanup of a library title, and what its Keep and Delete
-    controls act on; of a film evicted, its size then and when it was evicted."""
-    if not REF_RE.fullmatch(ref):
-        return not_found()
-    conn = get_db()
-    facts = _admin_facts(conn, lib.scanned_library_ids(conn), ref, admin)
-    return not_found() if facts is None else respond_ok(facts)
-
-
-def _admin_facts(
-    conn: sqlite3.Connection, libraries: list[str], ref: str, admin: str
-) -> dict[str, Any] | None:
-    """The facts of the library or evicted title *ref* as *admin* is shown them; None for
-    a title that has none."""
-    if ref.startswith("tmdb-movie-"):
-        gone = _evicted_film(conn, libraries, int(ref.removeprefix("tmdb-movie-")))
-        return _evicted_facts(conn, gone, admin) if gone else None
-    if not ref.startswith(("movie-", "show-")):
-        return None
-    kind, _, key = ref.partition("-")
-    if kind == "movie" and (
-        gone := _evicted_film(conn, libraries, lib.film_tmdb_id(conn, key), key)
-    ):
-        return _evicted_facts(conn, gone, admin)
-    now = now_utc()
-    # Read before what the page shows, so a keep made between the two is never taken for the one shown.
-    read = fetch_keep(conn, key) if kind == "movie" else None
-    facts = lib.title_facts(conn, libraries, kind, key, now)
-    if facts is None:
-        return None
-    keep = _keep(facts)
-    is_show = kind == "show"
-    delete: dict[str, Any] | None
-    if keep["state"] != "none":
-        delete = None
-    elif is_show:
-        delete = {"kind": "seasons", "show_rk": key, "title": facts.title}
-    else:
-        delete = {"kind": "movie", "id": key, "title": facts.title}
-    return {
-        "size": format_bytes(facts.size_bytes),
-        "size_bytes": facts.size_bytes,
-        "added": facts.added_at,
-        **(
-            _last_watched_by(conn, key, admin, facts.last_watched_at, lib.film_tmdb_id(conn, key))
-            if kind == "movie"
-            else {"last_watched": facts.last_watched_at}
-        ),
-        # Nothing is deleted on a date any more.
-        "deletion": None,
-        "deletions": [],
-        "keep": keep,
-        "cleanup": _cleanup(conn, kind, key, facts, keep["state"] != "none", now),
-        "evicted": None,
-        "actions": {
-            "keep_wrapper": {
-                "id": facts.item_ids[0],
-                "is_tv": is_show,
-                "show_rk": key if is_show else "",
-                "has_rk": is_show,
-                "show_title": facts.title,
-                "keep": asdict(read) if read else None,
-                "seasons": len(facts.item_ids) if is_show else None,
-                "has_keeps": facts.show_keep is not None or bool(facts.item_keeps),
-            },
-            "delete": delete,
-        },
-    }
 
 
 __all__ = ["REF_RE", "router"]

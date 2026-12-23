@@ -21,8 +21,6 @@ from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
-from mediaman.shared.audit import log_audit
-from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_iso, now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import seen_titles
@@ -351,48 +349,6 @@ class TestLibraryShow:
 
         assert (body["year"], body["year_end"]) == (2021, 2024)
 
-    def test_it_says_which_of_its_own_seasons_were_evicted(self, viewer, library, tmdb, plex):
-        for key, tmdb_id, season in (("502", 77, 2), ("602", 88, 1)):
-            audit_id = log_audit(library, key, "evicted", "for:Quiet Engines")
-            record_deleted_media(
-                library,
-                audit_id,
-                media_type="tv_season",
-                tmdb_id=tmdb_id,
-                tvdb_id=None,
-                season_number=season,
-                title="Glass Coast",
-            )
-        library.commit()
-
-        body = _preview(viewer, "show-500").json()
-
-        assert [(s["season"], s["step"]) for s in body["evicted_seasons"]] == [(2, "evicted")]
-        assert "leaving_seasons" not in body
-
-    @pytest.mark.parametrize(
-        ("role", "said"),
-        [("admin", "To keep 20 GB free on /media/tv"), ("viewer", "To make room")],
-    )
-    def test_the_disk_an_eviction_kept_free_is_named_to_an_admin_alone(
-        self, app, library, tmdb, plex, role, said
-    ):
-        audit_id = log_audit(library, "502", "evicted", "keep_free:/media/tv")
-        record_deleted_media(
-            library,
-            audit_id,
-            media_type="tv_season",
-            tmdb_id=77,
-            tvdb_id=None,
-            season_number=2,
-            title="Glass Coast",
-        )
-        library.commit()
-
-        body = _preview(_login(app, library, role), "show-500").json()
-
-        assert body["evicted_seasons"][0]["for"] == said
-
     @pytest.mark.parametrize("through", ["engine", "library index"])
     def test_one_known_by_its_tvdb_id_has_tmdbs_words(
         self, viewer, library, tmdb, plex, arr, through
@@ -441,13 +397,14 @@ class TestLibraryShow:
 
 
 class TestOutside:
-    def test_a_title_to_download_says_how_and_how_far_it_is(self, viewer, tmdb, plex):
+    def test_a_title_to_download_says_how_and_how_it_stands(self, viewer, tmdb, plex):
         new, queued = (_preview(viewer, f"tmdb-movie-{n}").json() for n in (12, 13))
 
         assert (new["title"], new["in_library"], new["play"]) == ("Glass Onion", False, None)
-        assert new["download"]["state"] is None
+        assert new["now"]["item"] is None
+        assert new["download"] == {"request": new["download"]["request"]}
         assert new["download"]["request"]["body"]["tmdb_id"] == 12
-        assert queued["download"]["state"] == "queued"
+        assert queued["now"]["item"] is not None
         assert plex.calls == 0
 
     def test_a_show_lists_the_seasons_to_choose_from(self, viewer, library, tmdb, plex):
@@ -456,7 +413,13 @@ class TestOutside:
 
         body = _preview(viewer, "tmdb-tv-77").json()
 
-        assert body["seasons"] == [{"number": 1, "in_library": False}]
+        # What the button and its line are worded from, as on the title's page.
+        assert body["seasons"] == [{"number": 1, "name": "Season 1", "in_library": False}]
+        assert body["more_seasons"] == []
+        assert body["seasons_request"]["body"]["tmdb_id"] == 77
+        assert body["plex_error"] is None
+        gone = {"show_tracked", "download_again", "evicted", "evicted_seasons"}
+        assert not gone & body.keys()
 
     def test_one_the_library_holds_is_its_library_title(self, viewer, tmdb, plex):
         body = _preview(viewer, "tmdb-movie-11").json()
@@ -480,7 +443,7 @@ class TestOutside:
         body = _preview(viewer, "tmdb-movie-12").json()
 
         assert not {"cast", "episodes", "director", "poster_url"} & body.keys()
-        assert body["download"].keys() == {"state", "pct", "request"}
+        assert body["download"].keys() == {"request"}
 
     @pytest.mark.parametrize(("failure", "status"), [(500, 502), (429, 429), (404, 404)])
     def test_tmdb_failing_is_an_error(self, viewer, tmdb, plex, failure, status):
@@ -648,8 +611,9 @@ def test_the_wait_for_tmdb_and_plex_is_short_and_not_repeated(
 
     _preview(viewer, "movie-100")
 
-    [(_, _, sent)] = fake_http.calls
-    assert sum(sent["timeout"]) <= 6
+    # The list of downloads, which `now` reads, asks once for a poster it lacks.
+    assert [url.rpartition("/")[2] for _, url, _ in fake_http.calls].count("11") == 1
+    assert all(sum(sent["timeout"]) <= 6 for _, _, sent in fake_http.calls)
     assert sum(opened[0]["default_timeout"]) <= 3
 
 
@@ -673,7 +637,8 @@ class TestLimit:
     def test_past_it_only_a_title_not_cached_is_refused(self, viewer, tmdb, plex, monkeypatch):
         monkeypatch.setattr(title_preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
 
-        codes = [_preview(viewer, f"tmdb-movie-{n}").status_code for n in (12, 12, 13)]
+        # Not 13: it is on its way, so the list of downloads has it cached already.
+        codes = [_preview(viewer, f"tmdb-movie-{n}").status_code for n in (12, 12, 11)]
 
         assert codes == [200, 200, 429]
 

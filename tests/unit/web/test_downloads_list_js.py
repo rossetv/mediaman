@@ -281,10 +281,11 @@ def test_an_outage_keeps_what_was_last_drawn_and_offers_no_play_it_cannot_keep()
 
 def test_a_note_stands_over_the_list_for_each_thing_that_stops_all_downloading() -> None:
     out = _run("stops")
-    assert len(out["said"]) == 2
+    assert len(out["said"]) == 2 and out["marked"] == [True, True]
     # What is already on its way goes on: its row is not put on hold.
     assert out["held"] != "On hold"
-    assert out["kept"] and out["bare"] == {"notes": 1, "empty": True}
+    # Over an empty list the note stands alone: no "find something" under it.
+    assert out["kept"] and out["bare"] == {"notes": 1, "empty": False}
     assert out["after"] == []
 
 
@@ -357,3 +358,10 @@ def test_escape_an_outside_press_and_a_followed_link_shut_it() -> None:
         assert ways["played"] is False, size
     # A sheet holds the page under it; a menu does not.
     assert (out["desk"]["body"], out["phone"]["body"]) == ("", "hidden")
+
+
+def test_a_press_here_or_on_a_title_s_page_is_read_by_the_other_at_once() -> None:
+    out = _run("oneMoment")
+    assert (out["shut"], out["open"]) == (0, 1), "shut, it reads as it opens"
+    # Told once it is sent, not while its Undo is up; the answer it came with is not read again.
+    assert (out["early"], out["sent"], out["readAgain"]) == ([], ["panel"], 0)

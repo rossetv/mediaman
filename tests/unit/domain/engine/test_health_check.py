@@ -18,11 +18,11 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetSettings
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.storage import disk_reads
-from tests.helpers.factories import insert_settings
+from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = "2026-01-01T12:00:00+00:00"
 NOON = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -442,3 +442,42 @@ def test_the_days_until_an_indexer_runs_out_are_counted_from_the_day_where_it_is
     assert [problem.days for problem in found.problems if problem.code.startswith("indexer_")] == [
         0
     ]
+
+
+@pytest.mark.parametrize(("tv_there", "level"), [(True, "warn"), (False, "stop")])
+def test_a_library_whose_disk_is_away_holds_its_downloads_and_no_others(
+    conn, secret_key, media, tv_there, level
+):
+    films, tv = media / "movies", media / "elsewhere"
+    for folder, kind in ((films, "movie"), (tv, "tv")):
+        root = store.add_root_folder(conn, kind, str(folder), NOW)
+        config_store.set_library_settings(conn, kind, kind=kind, root_folder_id=root)
+        # Titles are recorded there, so an empty folder is only what its disk left behind.
+        insert_media_item(conn, id=kind, file_path=f"{folder}/A Title/file.mkv")
+    if tv_there:
+        (tv / "A Title").mkdir()
+
+    away = [p for p in _find(conn, secret_key).problems if p.code == "library_away"]
+
+    assert [(p.kinds, p.level) for p in away] == (
+        [(("movie",), level)] if tv_there else [(("movie",), level), (("tv",), level)]
+    )
+    assert away[0].text == presence.AWAY.format(folder=films)
+
+
+@pytest.mark.parametrize("chosen_too", [False, True], ids=["a bare folder", "another's chosen"])
+def test_a_second_folder_of_a_kind_away_leaves_what_is_new_being_filed(
+    conn, secret_key, media, chosen_too
+):
+    main, other = media / "movies", media / "elsewhere"
+    root = store.add_root_folder(conn, "movie", str(main), NOW)
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
+    second = store.add_root_folder(conn, "movie", str(other), NOW)
+    if chosen_too:
+        config_store.set_library_settings(conn, "2", kind="movie", root_folder_id=second)
+    (main / "A Title").mkdir()
+    insert_media_item(conn, id="o", file_path=f"{other}/A Title/file.mkv")
+
+    [away] = [p for p in _find(conn, secret_key).problems if p.code == "library_away"]
+
+    assert (away.level, away.path, away.what) == ("warn", str(other), "other")

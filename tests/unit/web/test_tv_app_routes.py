@@ -579,6 +579,16 @@ def test_a_title_comes_with_none_of_the_sites_own_picture_addresses(tv, home, li
     assert any(s.startswith(f"/api/tv/device/img/{home}/") for s in strings)
 
 
+def test_a_title_says_whether_an_admin_is_at_the_tv(tv, home, library, conn):
+    conn.execute("UPDATE admin_users SET role = 'admin' WHERE username = 'amy'")
+    conn.commit()
+    told = {}
+    for name in ("amy", "bob"):
+        tv.choose(conn, name)
+        told[name] = tv.get("app/title/movie-101").json()["admin"]
+    assert told == {"amy": True, "bob": False}
+
+
 def test_tmdb_pictures_are_given_at_a_size_the_tv_may_load_and_plex_backdrops_as_art(tv, home, app):
     shown = tv_app._pictures(
         _Request(app),

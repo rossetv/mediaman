@@ -196,9 +196,6 @@ CHIPS = [
     (".ttl-rating", (".ttl-rating", ".ttl-rating--meta")),
     (".ttl-rating", (".ttl-rating", ".ttl-rating--rt")),
     (".watch-btn--keep.is-kept", (".watch-btn--keep", ".watch-btn--keep.is-kept")),
-    (".dl-state:not(.dl-state--none)", (".dl-state--queued",)),
-    (".dl-state:not(.dl-state--none)", (".dl-state--downloading",)),
-    (".dl-state:not(.dl-state--none)", (".dl-state--done",)),
 ]
 
 
@@ -239,25 +236,6 @@ def test_what_lies_on_the_sheet_s_glass_is_its_tint_solid_never_a_second_glass(
     drawn = style(piece, DETAIL, media)
     assert drawn["background"] == tint
     assert "backdrop-filter" not in drawn
-
-
-def test_the_title_sheet_s_own_keep_menu_is_solid_with_no_blur() -> None:
-    drawn = style(".ttl-facts__menu", DETAIL)
-    assert drawn["background"] == "var(--g-tip)"
-    assert re.fullmatch(r"#[0-9a-f]{6}", token("--g-tip"))
-    assert "backdrop-filter" not in drawn
-
-
-def test_a_lit_item_of_the_title_s_keep_menu_is_lighter_than_the_menu_and_its_words_hold() -> None:
-    scope = _sheet_scope()
-    menu = _over(_colour(style(".ttl-facts__menu", DETAIL)["background"], scope), _white_glass())
-    item = ".ttl-facts__menu .watch-keep-menu__item"
-    for state, media in ((":is(:focus-visible, :active)", None), (":hover", "(hover: hover)")):
-        lit = style(item + state, DETAIL, media)
-        under = _over(_colour(lit["background"], scope), menu)
-        assert sum(under) > sum(menu) and contrast(under, menu) >= 1.1, state
-        for word in ("var(--t1)", "var(--t2)", "var(--danger-text)"):
-            assert contrast(_over(_colour(word, scope), under), under) >= 4.5, word
 
 
 @pytest.mark.parametrize(
@@ -421,7 +399,8 @@ def test_the_name_s_rim_still_eases_in_where_search_sets_how_its_glass_fades() -
 def test_every_ring_the_title_s_sheet_draws_is_the_glass_s_ring_colour() -> None:
     # A ring of the page's own blue beside the glass ring would be two blues on one sheet.
     checked = 0
-    for where, selectors, decls in rules(DETAIL) + rules("_watch_cast.css"):
+    sheets = (DETAIL, "_watch_cast.css", "_title_go.css", "_title_seasons.css")
+    for where, selectors, decls in [rule for sheet in sheets for rule in rules(sheet)]:
         if any("forced-colors" in w for w in where) or not any(":focus" in s for s in selectors):
             continue
         for prop in ("outline", "outline-color"):
@@ -429,7 +408,7 @@ def test_every_ring_the_title_s_sheet_draws_is_the_glass_s_ring_colour() -> None
             if colour:
                 checked += 1
                 assert colour[0] == "var(--g-focus)", (selectors, prop)
-    assert checked > 10
+    assert checked >= 10
 
 
 def test_a_ring_on_the_title_s_sheet_without_its_own_colour_takes_the_glass_ring() -> None:

@@ -101,7 +101,7 @@
       {% if dl_open %}<noscript><section class="dl-noscript" aria-labelledby="dl-noscript-title">
         <h2 class="watch-row__title" id="dl-noscript-title">Downloading</h2>
         {% set dl_says = {'ready': 'Ready to watch', 'almost_ready': 'Almost ready', 'needs_attention': 'Needs attention',
-          'queued': 'Queued', 'stuck': 'Looking for a copy', 'searching': 'Looking for a copy'} %}
+          'queued': 'Up next', 'stuck': 'Not found yet', 'searching': 'Looking for a copy'} %}
         {% if not downloads_on %}
         <p>Downloads aren’t set up.</p>
         {% elif downloading %}
@@ -109,7 +109,8 @@
         {% if downloading['items'] %}
         <ul>
           {% for item in downloading['items'] %}
-          <li><span>{{ item.title }}</span> · {{ dl_says.get(item.state) or (item.percent ~ '%') }}</li>
+          {% set idle = item.state in ['searching', 'stuck'] and not item.looking %}
+          <li><span>{{ item.title }}</span> · {{ 'Wanted' if idle else dl_says.get(item.state) or (item.percent ~ '%') }}</li>
           {% endfor %}
         </ul>
         {% elif not downloading.outage %}<p>Nothing downloading.</p>{% endif %}

@@ -111,7 +111,7 @@ async function page(first, answer = () => undefined) {
   };
   ctx.MM = {
     reauth: { run: (fn, words) => { seen.asked.push(words && words.title); return fn(); } },
-    you: { go: (to) => seen.opened.push(to), retitle() {}, up() {} },
+    you: { go: (to) => seen.opened.push(to), retitle() {}, up() {}, shown: () => true },
     settings: {},
   };
   vm.createContext(ctx);
@@ -189,6 +189,9 @@ const scenarios = {
       allOff: body([problem('indexers_off', { id: null })], { indexers: two.map((i) => Object.assign({}, i, { enabled: false, state: 'off' })) }),
       oneOff: body([], { indexers: [two[0], Object.assign({}, two[1], { enabled: false, state: 'off' })] }),
       nzbgetOff: body([problem('nzbget_off')], { nzbget: Object.assign({}, CLIENT, { enabled: false, state: 'nzbget_off' }) }),
+      away: body([problem('library_away', { level: 'warn', kinds: ['movie'], path: '/media/movie', id: null,
+        text: 'The library folder /media/movie isn’t connected.' })], { libraries: disks.map((d) =>
+        Object.assign({}, d, { state: d.kind === 'movie' ? 'library_away' : 'ok' })) }),
     };
     const out = {};
     for (const [name, data] of Object.entries(cases)) {
@@ -200,6 +203,7 @@ const scenarios = {
         lead: lead && lead.getAttribute('class').split(' ').pop().replace('is-', ''),
         marks: Array.from(p.all('.dlg-route .dlg-mk')).map((n) => n.getAttribute('data-state')),
         find: tones('find'), get: tones('get'), file: tones('file'),
+        title: p.title(), card: p.card().textContent,
       };
     }
     return out;

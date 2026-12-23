@@ -64,6 +64,8 @@ class DownloadItem(TypedDict):
     ready_note: NotRequired[str]
     # What an admin can do about one that needs attention.
     stopped: NotRequired[str]
+    # Of one searched for: whether a search of it runs, or a person waits for one.
+    looking: NotRequired[bool]
     # Of one that waits for room on its disk, or has room made for it: "waiting" or "making_room".
     # It is told as importing.
     space: NotRequired[str]
