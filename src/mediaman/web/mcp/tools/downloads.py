@@ -161,13 +161,7 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
         if exc.code == "changed":
             return refusal("That download has changed since the preview. Preview it again.")
         return refusal(exc.message)
-    said = f"Cancelled '{title}'."
-    if "removed" in done:
-        said = (
-            f"Removed '{title}'."
-            if done["removed"]
-            else f"'{title}' is off the list, but its folder couldn’t be removed yet."
-        )
+    said = f"{'Removed' if 'removed' in done else 'Cancelled'} '{title}'."
     return ok(said, {"title": title, **done})
 
 

@@ -665,9 +665,10 @@ class Watcher:
             "SELECT id, tracking_id, kind, release_title FROM engine_grabs AS g"
             # Held once, and dropped here: not one whose job was deleted in the client.
             " WHERE tracking_id = ? AND our_fault = 1 AND COALESCE(last_error, '') != ?"
-            # The folder of a name another download has may hold that one's files.
+            # The folder of a name another download has may hold what that one still brings.
             " AND NOT EXISTS (SELECT 1 FROM engine_grabs AS o WHERE o.id != g.id"
-            " AND o.release_title = g.release_title COLLATE NOCASE AND o.state != 'cancelled')",
+            " AND o.release_title = g.release_title COLLATE NOCASE"
+            " AND o.state NOT IN ('imported', 'failed', 'cancelled'))",
             (tracking, failures.DELETED_BY_HAND),
         ).fetchone()
         if grab is None:
@@ -1306,27 +1307,9 @@ class Watcher:
         it still cannot be imported, or "" when all it needs is there; None where that cannot
         be told now. With "" the next round, which comes at once, imports it."""
         job = self._held_jobs.get(tracking)
-        try:
-            if job is None:
-                # As after a restart: the client is asked, and then its category folders.
-                grab = conn.execute(
-                    "SELECT kind, release_title, tracking_id FROM engine_grabs"
-                    " WHERE tracking_id = ?",
-                    (tracking,),
-                ).fetchone()
-                client = self._client_for()
-                if grab is None or client is None:
-                    return None
-                queue = _by_tracking(client.queue())
-                job = _by_tracking(client.history()).get(tracking)
-                if job is None:
-                    if tracking in queue:
-                        return None
-                    job = self._left_on_disk(grab)
-                    if job is None:
-                        return self._lost_reason(conn, grab)
-        except DownloadClientError as exc:
-            logger.warning("a held download was not looked for: %s", exc)
+        if job is None:
+            # As after a restart: the next round, which comes at once, looks for it.
+            self.wake()
             return None
         folder = self._local(job)
         if folder is None:

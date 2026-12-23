@@ -485,13 +485,6 @@ def kept_copy(
     )
 
 
-def is_let_go(conn: sqlite3.Connection, ref: str) -> bool:
-    """Whether the download *ref* is over with nothing of it used."""
-    sql = "SELECT state FROM engine_grabs WHERE tracking_id = ? ORDER BY id DESC LIMIT 1"
-    row = conn.execute(sql, (ref,)).fetchone()
-    return row is not None and row["state"] in ("cancelled", "failed")
-
-
 def _pick_ended(conn: sqlite3.Connection, grab: sqlite3.Row) -> str:
     """The name of the picked copy a yes to the kept *grab* ends, as ``actions.use_kept`` ends what
     is on its way for no more than it holds and only waits, or one that waits to be fetched; "" for

@@ -797,10 +797,9 @@ class Engine(Protocol):
         ``UnknownDownload`` when it is no longer asked."""
         ...
 
-    def remove_kept(self, ref: str) -> bool:
-        """Drop this kept download with its folder, and nothing else: nothing is searched for,
-        blocked or stopped for it. False where a folder of its own is still there, which goes by
-        itself once it can. Raises ``UnknownDownload``."""
+    def remove_kept(self, ref: str) -> None:
+        """Drop this kept download, and nothing else: nothing is searched for, blocked or stopped
+        for it. Its folder goes by itself soon after. Raises ``UnknownDownload``."""
         ...
 
     def past_folders(self) -> PastFolders | None:
@@ -938,7 +937,8 @@ class Engine(Protocol):
         ...
 
     def resume(self, ref: str) -> bool:
-        """Go on with a download paused in the download client; False when it was not paused.
+        """Go on with a download paused in the download client; False when it was not paused. The
+        client is told soon after: one that does not take it has it listed as paused again.
         When the whole client is paused, items keep their own status (not ``PAUSED``),
         ``health`` names the client pause (``CLIENT_PAUSED``) and this raises
         ``EngineUnavailable``, so it never reports success while nothing moves. Raises

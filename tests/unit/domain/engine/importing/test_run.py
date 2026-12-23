@@ -353,8 +353,7 @@ def test_a_pack_held_for_its_names_is_among_the_kept_downloads_and_can_be_remove
     _, grab, _ = _scrambled(conn, lib, show, "a8f3k2.mkv", "b7d1m4.mkv")
     kept = conn.execute(f"SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL}").fetchall()
     assert [r[0] for r in kept] == [grab["id"]]
-    actions.remove_kept(conn, "on", "trk-1", now=datetime(2026, 1, 2, tzinfo=UTC), client=None,
-                        mapper=PathMapper([]))  # fmt: skip
+    actions.remove_kept(conn, "on", "trk-1", now=datetime(2026, 1, 2, tzinfo=UTC))
     assert state.get_grab(conn, grab["id"])["state"] == "cancelled"
 
 

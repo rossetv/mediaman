@@ -155,13 +155,8 @@ def test_what_waits_is_sent_with_its_message_and_a_refused_one_comes_back_with_t
     assert out["clearedSaid"] == "Cleared"
 
 
-def test_a_remove_that_left_its_folder_says_so_once_by_name() -> None:
-    [left] = _run("folderStays")["toasts"]
-    assert "the download is removed, but its folder is still there" in left
-
-
 def test_a_press_that_failed_with_no_reason_promises_nothing_and_reads_the_list_again() -> None:
-    out = _run("folderStays")
+    out = _run("noReason")
     [error] = out["errors"]
     assert "no reason came back" in error and "Nothing was changed" not in error
     assert out["read"] == 1

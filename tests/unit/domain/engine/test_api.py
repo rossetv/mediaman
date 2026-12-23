@@ -1174,11 +1174,13 @@ def test_removing_a_kept_download_drops_it_with_its_folder_and_nothing_else(worl
         with pytest.raises(UnknownDownload):
             call(kept)
 
-    assert engine.remove_kept(kept) is True
+    engine.remove_kept(kept)
 
     assert engine.kept_downloads() == () and engine.queue() == ()
     assert (engine.events(), engine.blocklist(FILM), engine.files_of(FILM)) == before
     if isinstance(driver, LiveWorld):
+        driver.advance(timedelta(minutes=1))
+        driver.watcher.poll()
         assert not list(driver.client.downloads.rglob("*.iso"))
         assert not driver.conn.execute(
             "SELECT 1 FROM engine_search_jobs WHERE finished_at IS NULL"
@@ -1212,7 +1214,9 @@ def test_a_download_left_over_by_a_second_copy_is_removed_from_downloads_alone(w
     beside = driver.client.downloads / "somebody-elses"
     beside.mkdir()
     (beside / "video.mkv").write_bytes(b"video")
-    assert engine.remove_kept(first) is True
+    engine.remove_kept(first)
+    driver.advance(timedelta(minutes=1))
+    driver.watcher.poll()
     assert not list(driver.client.downloads.rglob("*.iso"))
     assert driver.disk() == library != frozenset()
     assert (beside / "video.mkv").exists()

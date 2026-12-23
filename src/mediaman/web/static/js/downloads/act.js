@@ -67,7 +67,6 @@
       delete state.plans[key];
       if (state.open === key && D.holds(item)) state.open = null;
       if (item.kept && ANSWERS.indexOf(act) >= 0) answered(act, item, host, answer);
-      if (answer.folder_stays) window.UIFeedback.toast(item.title + ': the download is removed, but its folder is still there. It goes by itself once it can.');
       took(answer, host, key);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {

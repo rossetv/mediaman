@@ -584,10 +584,9 @@ class FakeEngine:
             raise UnknownDownload("the folders of past downloads are others by now")
         self._past = None
 
-    def remove_kept(self, ref: str) -> bool:
+    def remove_kept(self, ref: str) -> None:
         if self._kept.pop(ref, None) is None:
             raise UnknownDownload(f"no download {ref}")
-        return True
 
     def searched(
         self,

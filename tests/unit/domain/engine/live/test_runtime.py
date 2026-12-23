@@ -375,7 +375,13 @@ def test_resume_never_touches_a_job_of_the_same_number_on_another_nzbget(
     other.jobs = [DownloadJob("77", "not-ours", "x", JobStatus.PAUSED, "mm-tv", 2, 1, False)]
     config_store.update_client(conn, "k" * 64, world.client_id, url=MOVED)
 
-    assert engine.resume(tracking) is False
+    asked = threading.Event()
+    other.queue = lambda: (asked.set(), list(other.jobs))[1]
+    engine.resume(tracking)
+    assert asked.wait(5)
+
+    # It is listed as paused again, as nothing took it up.
+    world.wait_for(lambda: "paused" in [i.status.value for i in engine.queue()])
     assert "resume" not in other.calls
 
 

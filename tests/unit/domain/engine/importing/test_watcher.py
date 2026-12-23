@@ -2474,17 +2474,18 @@ def test_an_old_failed_download_that_left_a_video_is_held_for_a_person_once(
         "the title was evicted",
     ],
 )
-@pytest.mark.parametrize("shared", [False, True], ids=["its own", "of a name another has"])
+@pytest.mark.parametrize("other", [None, "imported", "failed", "held"])
 def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
-    conn, lib, client, make, shared, why
+    conn, lib, client, make, other, why
 ):
+    """But for that of a name another download has which is not over: it may hold what that brings."""
     folder = _movie_job_folder(lib, "trk-kept")
     _ended_grab(
         conn, "trk-kept", 11, "completed", "importing", "held",
         error="kept", our_fault=True,
     )  # fmt: skip
-    if shared:
-        gid = _ended_grab(conn, "trk-same", 12, "completed", "importing", "failed", error="refused")
+    if other:
+        gid = _ended_grab(conn, "trk-same", 12, "completed", "importing", other, error="refused")
         conn.execute("UPDATE engine_grabs SET release_title = 'trk-kept' WHERE id = ?", (gid,))
         conn.commit()
     conn.execute(
@@ -2496,7 +2497,7 @@ def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
     w = make()
     w.clock[0] = LONG_AFTER.timestamp() + watcher.SENDING_GRACE
     w.poll()
-    assert folder.exists() is shared
+    assert folder.exists() is (other == "held")
 
 
 def test_a_folder_put_there_since_a_download_of_its_name_was_dropped_stays(conn, lib, client, make):
@@ -3009,7 +3010,7 @@ def test_a_download_the_client_forgot_is_settled_once_its_disk_is_back(
 
 
 @pytest.mark.parametrize("files", ["there", "gone"])
-def test_try_again_on_a_download_the_client_forgot_is_answered_from_its_disk(
+def test_try_again_on_a_download_the_client_forgot_is_answered_by_the_next_round(
     conn, tmp_path, client, files
 ):
     films = _Films(conn, tmp_path, client)
@@ -3018,9 +3019,17 @@ def test_try_again_on_a_download_the_client_forgot_is_answered_from_its_disk(
     if files == "gone":
         shutil.rmtree(folder)
 
-    missing = films.watcher.disk_missing(conn, "trk-f")
+    # The client may be slow, so whoever asks is not kept waiting for it.
+    films.client.history = None
+    assert films.watcher.disk_missing(conn, "trk-f") is None and films.watcher._wake.is_set()
+    del films.client.history
 
-    assert missing == ("" if files == "there" else watcher.MISSING)
+    films.rounds(1)
+    if files == "gone":
+        assert films.watcher.disk_missing(conn, "trk-f") is None
+        assert films.why() == plain_reason(watcher.MISSING)
+    else:
+        assert _state(conn, films.gid) == "imported"
 
 
 def test_a_send_the_client_never_took_is_searched_again_after_a_restart(conn, client, make):
@@ -4060,9 +4069,11 @@ def test_a_kept_copy_is_removed_though_one_of_nearly_its_name_is_kept_too(conn, 
     w = make()
     w.poll()
     now = datetime.fromtimestamp(START, UTC)
-    mapper = PathMapper([("/downloads", str(lib[0]))])
 
-    assert actions.remove_kept(conn, "on", mine.name, now=now, client=client, mapper=mapper)
+    actions.remove_kept(conn, "on", mine.name, now=now)
+    assert mine.exists()
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
 
     assert not mine.exists() and other.exists() and _state(conn, other_gid) == "held"
 

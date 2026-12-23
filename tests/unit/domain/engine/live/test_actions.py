@@ -1014,25 +1014,6 @@ def test_a_download_dropped_with_nothing_to_follow_leaves_the_film_wanted_with_i
     assert conn.execute("SELECT COUNT(*) FROM engine_search_jobs").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize(("folder_left", "gone"), [(True, False), (False, True)])
-def test_a_kept_download_the_client_lists_no_more_has_gone_only_with_its_folder(
-    conn, film, tmp_path, folder_left, gone
-):
-    gid = _grab(conn, "movie", film, "t1", "held")
-    reason = not_placed_reason(10)
-    conn.execute("UPDATE engine_grabs SET last_error = ? WHERE id = ?", (reason, gid))
-    conn.commit()
-    video = tmp_path / "Rel.1" / "video.mkv"
-    if folder_left:
-        video.parent.mkdir()
-        video.write_bytes(b"x")
-    client = Client(root=str(tmp_path))
-
-    removed = actions.remove_kept(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
-
-    assert removed is gone and video.exists() is folder_left
-
-
 def test_a_dropped_download_that_brings_something_missing_is_not_blocklisted(conn, film):
     _grab(conn, "movie", film, "t1", origin="upgrade")
 

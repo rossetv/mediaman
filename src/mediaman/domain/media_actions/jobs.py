@@ -501,10 +501,10 @@ def _cancel_kept(
         raise JobError("changed", "It has changed since you looked. Look again before cancelling.")
     if before is not None:
         before()
-    removed = remove_kept(str(item["id"]))
+    remove_kept(str(item["id"]))
     forget_built()
     _note_cancel(conn, item, user=user, via=via)
-    return {"kind": kind_of(item), "removed": removed}
+    return {"kind": kind_of(item), "removed": True}
 
 
 def _download_of(engine: Engine, ref: str) -> QueueItem:
@@ -574,11 +574,11 @@ def kept_rows() -> list[dict[str, object]]:
         return []
 
 
-def remove_kept(dl_id: str) -> bool:
-    """Drop the download *dl_id*, kept for a video nobody could place, with its folder; whether
-    the folder has gone. Raises gone when it is no longer kept."""
+def remove_kept(dl_id: str) -> None:
+    """Drop the download *dl_id*, kept for a video nobody could place, with its folder. Raises
+    gone when it is no longer kept."""
     try:
-        return _engine().remove_kept(dl_id.removeprefix(ID_PREFIX))
+        _engine().remove_kept(dl_id.removeprefix(ID_PREFIX))
     except EngineError as exc:
         raise _engine_error(exc) from exc
 
@@ -978,18 +978,9 @@ def _answer_found(download: str, *, use: bool) -> None:
         forget_built()
 
 
-def is_let_go(conn: sqlite3.Connection, key: str, download: str = "") -> bool:
-    """Whether the download that a Remove on the row *key* was about has gone already, as after a
-    second press: *download*, or the one a leftover's own key names."""
-    from mediaman.domain.engine.live import reads
-
-    return reads.is_let_go(conn, download or key.removeprefix("kept:"))
-
-
-def remove_row(row: Row, download: str = "") -> bool:
+def remove_row(row: Row, download: str = "") -> None:
     """Remove the download kept for a video nobody could place, with its folder: of a title's row
-    the one it asks of, which has to be *download*. A release only found is refused. Whether a
-    folder is still there, which goes by itself once it can."""
+    the one it asks of, which has to be *download*. A release only found is refused."""
     if row.item["key"].startswith(PAST):
         _check_offered(row, "remove")
         try:
@@ -1000,27 +991,25 @@ def remove_row(row: Row, download: str = "") -> bool:
             raise _engine_error(exc) from exc
         finally:
             forget_built()
-        return False
+        return
     if row.media is None:
         _check_offered(row, "remove")
         refs = [kept.ref for kept in row.downloads]
     elif _kept_shown(row, "remove", download)["found"]:
         _answer_found(download, use=False)
-        return False
+        return
     else:
         refs = [download]
     try:
-        gone = []
         for ref in refs:
             try:
-                gone.append(remove_kept(ref))
+                remove_kept(ref)
             except JobError as exc:
                 # One of several that went by itself meanwhile keeps none of the others.
                 if exc.code != "gone" or len(refs) == 1:
                     raise
     finally:
         forget_built()
-    return not all(gone)
 
 
 def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:

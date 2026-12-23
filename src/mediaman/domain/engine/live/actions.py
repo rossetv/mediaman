@@ -13,7 +13,6 @@ import contextlib
 import functools
 import json
 import logging
-import os
 import posixpath
 import sqlite3
 from collections.abc import Callable, Collection, Mapping
@@ -40,7 +39,6 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
-from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup, naming
 from mediaman.domain.engine.importing.run import (
@@ -399,50 +397,16 @@ def room_for_kept(
     return room_left(conn, Landing(ref, key, title["title"], into, size), use, now)
 
 
-def remove_kept(
-    conn: sqlite3.Connection,
-    mode: EngineMode,
-    ref: str,
-    *,
-    now: datetime,
-    client: DownloadClient | None,
-    mapper: PathMapper,
-) -> bool:
-    """Drop this kept download with its folder; whether the folder has gone now, or is another
-    download's too, which it goes with. Where the client lists it no more, the folder is left to
-    the watcher and this is False."""
+def remove_kept(conn: sqlite3.Connection, mode: EngineMode, ref: str, *, now: datetime) -> None:
+    """Drop this kept download; the watcher removes its job and its folder."""
     _require_on(mode)
     row = _download(conn, ref, kept=True)
-    removals: list[Removal] = []
-    _stop_grabs(
-        conn,
-        [row["id"]],
-        now.isoformat(),
-        "removed by request",
-        client=client,
-        mapper=mapper,
-        later=removals.append,
-    )
-    gone = [removal(conn) for removal in removals]
-    named = cleanup.letters(row["release_title"])
-    if any(cleanup.letters(other.title) == named for other in folder_owners(conn, but=ref)):
-        return True
-    return gone == [True] and not _left_on_disk(client, row["release_title"], mapper)
-
-
-def _left_on_disk(client: DownloadClient | None, name: str, mapper: PathMapper) -> bool:
-    """Whether a folder of this release is still in one of the client's category folders, or
-    that cannot be told. A job the client lists no more takes no folder with it."""
-    if client is None or any(c in name for c in "/\\\0") or name in ("", ".", ".."):
-        return True
     try:
-        return any(
-            os.path.isdir(mapper.map(f"{category.dest_dir.rstrip('/')}/{name}"))
-            for category in client.categories()
-            if category.dest_dir.strip()
+        state.set_grab_state(
+            conn, row["id"], "cancelled", now.isoformat(), error="removed by request"
         )
-    except (DownloadClientError, ValueError):
-        return True
+    except ValueError as exc:  # it moved on since it was read
+        raise UnknownDownload(f"no download {ref}") from exc
 
 
 def retry(

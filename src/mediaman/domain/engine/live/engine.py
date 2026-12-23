@@ -207,10 +207,11 @@ class LiveEngine:
             seasons,
             now=now,
             press=self._parts.runner.press,
-            client=self._client(),
+            client=None,
             mapper=self._parts.mapper,
             search=search,
         )
+        self._wake()
         if not wanted:
             # Else asking for it again would take up the old search, counted from before.
             unit = unit_for(conn, key)
@@ -267,12 +268,13 @@ class LiveEngine:
             wanted,
             now=self._clock(),
             press=self._parts.runner.press,
-            client=self._client(),
+            client=None,
             mapper=self._parts.mapper,
             search=search,
             copies=copies,
             for_season=for_season,
         )
+        self._wake()
         if not wanted:
 
             def of_these(wish: wishes.Wish) -> bool:
@@ -569,9 +571,10 @@ class LiveEngine:
             self._parts.mode,
             ref,
             now=self._clock(),
-            client=self._client(),
+            client=None,
             mapper=self._parts.mapper,
         )
+        self._wake()
 
     def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> bool:
         short = self.room_for_kept(ref) == "short"
@@ -581,7 +584,7 @@ class LiveEngine:
             ref,
             replace=replace,
             now=self._clock(),
-            client=self._client(),
+            client=None,
             mapper=self._parts.mapper,
             short=short,
         )
@@ -615,15 +618,9 @@ class LiveEngine:
             # A no is one wrong copy more, not a wish to try as many again.
             self._parts.runner.press(wish.unit, anew=False)
 
-    def remove_kept(self, ref: str) -> bool:
-        return actions.remove_kept(
-            self._conn(),
-            self._parts.mode,
-            ref,
-            now=self._clock(),
-            client=self._client(),
-            mapper=self._parts.mapper,
-        )
+    def remove_kept(self, ref: str) -> None:
+        actions.remove_kept(self._conn(), self._parts.mode, ref, now=self._clock())
+        self._wake()
 
     def past_folders(self) -> api.PastFolders | None:
         found = past_folders(self._conn())
@@ -653,7 +650,8 @@ class LiveEngine:
             wishes.end(conn, ref, now, STOPPED)
             return None
         # The download client may be slow, so the old job is removed by the search that fetches
-        # the next one, before it does. Were this process to stop first, the watcher removes it.
+        # the next one, before it does. Were this process to stop first, or nothing to follow, the
+        # watcher removes it.
         removals: list[actions.Removal] = []
         runner = self._parts.runner
 
@@ -668,10 +666,11 @@ class LiveEngine:
             client=self._client(),
             mapper=self._parts.mapper,
             next_release=next_release if fetch_next else None,
-            # With no search to follow, the old job is removed at once.
-            later=removals.append if fetch_next else None,
+            later=removals.append,
             disk_missing=self._disk_missing,
         )
+        if not fetch_next:
+            self._wake()
         # The next one is fetched in the background: it has no ref yet.
         return None
 
@@ -702,18 +701,28 @@ class LiveEngine:
             resumed = self._resumed.get(ref) == at
         if job is None or job.status is not JobStatus.PAUSED or resumed:
             return False
-        try:
-            # The job is read again: the saved client may since be another NZBGet, on which
-            # the last read's job number is someone else's.
-            job = next((j for j in client.queue() if j.tracking_id == ref), None)
-            if job is None:
-                return False
-            client.resume(job)
-        except DownloadClientError as exc:
-            raise EngineUnavailable(f"the download client did not resume it: {exc}") from exc
         with self._resumed_lock:
             self._resumed[ref] = at
-        watcher.wake()
+
+        def resume() -> None:
+            """Apart, as the client may be slow. It is listed as paused again where this fails."""
+            try:
+                # The job is read again: the saved client may since be another NZBGet, on which
+                # the last read's job number is someone else's.
+                job = next((j for j in client.queue() if j.tracking_id == ref), None)
+                if job is not None:
+                    client.resume(job)
+                    watcher.wake()
+                    return
+                why = "it lists no such job"
+            except DownloadClientError as exc:
+                why = str(exc)
+            logger.warning("the download client did not resume %s: %s", ref, why)
+            with self._resumed_lock:
+                if self._resumed.get(ref) == at:
+                    del self._resumed[ref]
+
+        threading.Thread(target=resume, name="engine-resume", daemon=True).start()
         return True
 
     # --- Files ------------------------------------------------------------------------
@@ -724,16 +733,18 @@ class LiveEngine:
     def forget_files(
         self, key: TitleKey, season: int | None = None, gone: Collection[str] | None = None
     ) -> tuple[api.MediaFile, ...]:
-        return actions.forget_files(
+        forgotten = actions.forget_files(
             self._conn(),
             self._parts.mode,
             key,
             season,
             gone,
             now=self._clock(),
-            client=self._client(),
+            client=None,
             mapper=self._parts.mapper,
         )
+        self._wake()
+        return forgotten
 
     def imported_at(self) -> Mapping[str, datetime]:
         return reads.imported_at(self._conn())
@@ -748,6 +759,12 @@ class LiveEngine:
 
     def _conn(self) -> sqlite3.Connection:
         return self._parts.connect()
+
+    def _wake(self) -> None:
+        """Have the watcher remove at once, from the client and its disk, what was just cancelled:
+        whoever asked does not wait for a client that may be slow or away."""
+        if self._parts.watcher is not None:
+            self._parts.watcher.wake()
 
     def _client(self) -> DownloadClient | None:
         return self._parts.client_for()

@@ -140,7 +140,7 @@ def test_a_copy_is_used_once_and_only_while_it_is_kept(world):
     with pytest.raises(UnknownDownload):
         world.use()
     with pytest.raises(UnknownDownload):
-        actions.remove_kept(world.conn, "on", "kept", now=NOW, client=None, mapper=PathMapper([]))
+        actions.remove_kept(world.conn, "on", "kept", now=NOW)
     world.again()
     with pytest.raises(UnknownDownload):
         world.use()
