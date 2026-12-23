@@ -66,7 +66,10 @@ def note_removal(
     at: datetime | None = None,
 ) -> None:
     """Note that the file at *path*, of *size* bytes, is about to go. Commits, so that a crash
-    after it went does not lose it. Raises ``OSError`` where it cannot be noted."""
+    after it went does not lose it. One that frees nothing needs no note. Raises ``OSError`` where
+    it cannot be noted."""
+    if not size:
+        return
     try:
         _note(conn, path, size, at or now_utc())
         conn.commit()
@@ -163,11 +166,20 @@ def follow_stopped(conn: sqlite3.Connection, taken_out: Callable[[str], TakenOut
 
 
 def forget_old(conn: sqlite3.Connection, now: datetime) -> None:
-    """Drop the notes over a day old, and those that cannot be read. Commits."""
+    """Drop the notes over a day old, and those that cannot be read, but keep those of a removal
+    cut off, whose outcome is still to be told. Commits."""
+    cut_off = {
+        path
+        for (watch,) in conn.execute(
+            "SELECT value FROM eviction_meta WHERE substr(key, 1, ?) = ?", (len(_WATCH), _WATCH)
+        ).fetchall()
+        for path in json.loads(watch).get("going", ())
+    }
     old = [
         (key,)
         for key, found in _rows(conn)
-        if found is None or not (found.held_for or abs(now - found.at) <= _KEPT)
+        if found is None
+        or not (found.held_for or abs(now - found.at) <= _KEPT or found.path in cut_off)
     ]
     with conn:
         conn.executemany("DELETE FROM eviction_meta WHERE key = ?", old)
@@ -196,16 +208,24 @@ class Watch(NamedTuple):
     title: str = ""
     #: The files of the title being removed: found again in a later pass, that removal was cut off.
     going: Sequence[str] = ()
+    #: Whether the disk hung as they went, so that when they did is not known.
+    hung: bool = False
+    #: Whether what went of them counts against the day's limit already.
+    counted: bool = False
 
-    def after_a_crash(self, noted: Iterable[Removal]) -> Watch:
-        """The watch with what went of the files being removed, by those *noted*."""
+    def went(self, noted: Iterable[Removal]) -> list[Removal]:
+        """Which of the files being removed are gone, by those *noted*."""
         going = {os.path.normpath(path) for path in self.going}
-        went = [
+        return [
             one
             for one in noted
             if os.path.normpath(one.path) in going and not os.path.lexists(one.path)
         ]
-        return self._replace(gone=self.gone + sum(one.bytes for one in went), going=())
+
+    def after_a_crash(self, noted: Iterable[Removal]) -> Watch:
+        """The watch with what went of the files being removed, by those *noted*."""
+        went = sum(one.bytes for one in self.went(noted))
+        return self._replace(gone=self.gone + went, going=())
 
     def seen(self, free: int, to_come: dict[str, int], written: dict[str, int]) -> Watch:
         """The watch once the disk is looked at again: what downloads wrote there meanwhile is no

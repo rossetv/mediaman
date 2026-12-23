@@ -147,7 +147,7 @@
   function titleOf(data) {
     return {
       kind: data.kind === 'show' || (!data.kind && _service === 'sonarr') ? 'show' : 'film',
-      state: data.state, percent: data.progress, minutes: data.minutes_left, season: data.season,
+      state: data.space ? 'waiting_for_space' : data.state, making: data.space === 'making_room', percent: data.progress, minutes: data.minutes_left, season: data.season,
       episode: data.episode, ready: data.ready, of: data.of, episodes: data.episodes || [],
       day: data.day, arriving: data.arriving, setup: data.setup, stuck: data.stuck, told: data.told, can: [],
       looking: (data.state === 'searching' || data.state === 'stuck') && data.looking !== false
@@ -163,7 +163,7 @@
     var words;
     if (title.state === 'needs_attention') words = D.say(title, null).sub + ' ' + D.facts(title, null);
     else if (title.state === 'paused') words = 'It’s paused for now.';
-    else if ((SEARCHED[title.state] && !title.looking) || title.state === 'coming' || title.state === 'almost_ready') words = D.facts(title, null);
+    else if ((SEARCHED[title.state] && !title.looking) || title.state === 'coming' || title.state === 'almost_ready' || title.state === 'waiting_for_space') words = D.facts(title, null);
     else words = part || D.episodes(title) ? '' : CLOSE;
     if (part) return ['Some episodes can be watched now.', words || 'The rest follow.', _keptOut].filter(Boolean).join(' ');
     return [words, _notifyByEmail ? MAIL : '', _keptOut].filter(Boolean).join(' ');

@@ -108,6 +108,7 @@ from mediaman.domain.engine.importing.run import (
     KEPT_SQL,
     NOT_AT,
     NOT_UNPACKED,
+    USED,
     Folder,
     ImportResult,
     Judge,
@@ -156,6 +157,8 @@ SENDING_GRACE = 120.0
 VANISHED_SECONDS = 60.0
 #: Wait before a failed import is handed over again, doubled by each further failure, up to a cap.
 RETRY_SECONDS = 5.0
+#: Wait before an import that waits for someone to stop watching is handed over again.
+WATCHED_SECONDS = 60.0
 MAX_RETRY_SECONDS = 600.0
 #: The longest a round waits for a download's files to go.
 REMOVE_SECONDS = 2.0
@@ -197,6 +200,7 @@ _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
 # The reasons, as LIKE patterns, of a hold that ends once a disk or its files are there again.
 _DISK_HOLDS = (
+    f"{USED}%",
     f"{DISK_AWAY}%",
     f"{NOT_AT}%",
     "the root folder % is not mounted",
@@ -285,7 +289,8 @@ class Watcher:
         self._stuck: set[str] = set()
         # The imports handed over and not yet cleaned up after, by tracking id.
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
-        # How many imports of a grab have raised in a row, and when it may be handed over next.
+        # How many imports of a grab have raised in a row, none for one that waits for someone to
+        # stop watching, and when it may be handed over next.
         self._failed: dict[str, tuple[int, float]] = {}
         # The free space of a grab's folder when it was last tried again for want of room.
         self._tried_at_free: dict[int, int] = {}
@@ -842,7 +847,7 @@ class Watcher:
                 failures.grab_next(conn, grab["id"], now=_iso(now), next_release=self._next_release)
             return self._state_of(conn, grab)
         if current in ("completed", "importing"):
-            return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+            return self._removed(conn, grab)
         return self._hold(conn, grab, MISSING)
 
     def _finished_apart(
@@ -940,7 +945,7 @@ class Watcher:
             if grab["state"] == "completed" or (
                 grab["state"] == "importing" and grab["tracking_id"] not in self._pending
             ):
-                return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+                return self._removed(conn, grab)
             return self._state_of(conn, grab)
         if job.status is not JobStatus.COMPLETED:
             return str(grab["state"])
@@ -968,7 +973,7 @@ class Watcher:
                 return self._import_from_disk(conn, grab, folder)
             return self._hold(conn, grab, job.message)
         if current not in _NOT_FINISHED:
-            return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+            return self._removed(conn, grab)
         now = _iso(self._clock())
         if failures.set_aside(conn, grab["id"], failures.SKIPPED, now=now):
             failures.grab_next(conn, grab["id"], now=now, next_release=self._next_release)
@@ -1053,6 +1058,23 @@ class Watcher:
     def _hold(self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> str:
         failures.hold(conn, grab["id"], reason, now=_iso(self._clock()))
         return self._state_of(conn, grab)
+
+    def _removed(self, conn: sqlite3.Connection, grab: sqlite3.Row) -> str:
+        """Hold a grab whose finished job went before its import; but one with a file in place
+        already, that only waits for its old file to go, goes on without the job."""
+        tracking = grab["tracking_id"]
+        placed = conn.execute(
+            "SELECT 1 FROM engine_import_steps WHERE grab_id = ? AND step = 'recorded'",
+            (grab["id"],),
+        ).fetchone()
+        if grab["state"] != "importing" or placed is None:
+            return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+        if self._may_import(tracking):
+            self._pending[tracking] = (
+                _stand_in(tracking),
+                self._hand_over(_stand_in(tracking), ""),
+            )
+        return str(grab["state"])
 
     def _hand_over_again(self, job: DownloadJob) -> None:
         """Hand the finished *job* over again: that of an imported grab, so its folder and
@@ -1874,6 +1896,9 @@ class Watcher:
             self._failed.pop(tracking, None)
             result = future.result()
             self._unjudged.pop(tracking, None)
+            if result.result is Result.WATCHED:
+                self._failed[tracking] = (0, self._clock() + WATCHED_SECONDS)
+                continue
             if result.result is Result.HELD and job.output_path is not None:
                 self._held_jobs[tracking] = job
             if not job.client_id and job.output_path is None:

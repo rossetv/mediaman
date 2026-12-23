@@ -86,7 +86,7 @@ _GRAB_COLUMNS = frozenset(
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
         "revision_real", "priority", "requested_by", "asked", "picked", "in_doubt",
-        "unsure",
+        "unsure", "kept_file", "used",
     }
 )  # fmt: skip
 
@@ -402,7 +402,9 @@ def set_grab_state(
         conn.execute(
             "UPDATE engine_grabs SET state = ?, state_since = ?, updated_at = ?,"
             " last_error = COALESCE(?, last_error), our_fault = COALESCE(?, our_fault),"
-            " client_job_id = COALESCE(?, client_job_id) WHERE id = ?",
+            " client_job_id = COALESCE(?, client_job_id),"
+            # What held it may take days: a wait after that is one of its own.
+            " doubted_since = CASE WHEN ? THEN NULL ELSE doubted_since END WHERE id = ?",
             (
                 new_state,
                 now,
@@ -410,6 +412,7 @@ def set_grab_state(
                 error,
                 None if our_fault is None else int(our_fault),
                 client_job_id,
+                new_state == "held",
                 grab_id,
             ),
         )
@@ -461,20 +464,80 @@ def fail_sending_grab(
     return bool(moved)
 
 
+# A person's word that a kept download is the title's no longer holds: they are asked again.
+_UNSAID = "picked = CASE WHEN used THEN 0 ELSE picked END, used = 0"
+
+
+def use_kept(
+    conn: sqlite3.Connection, grab_id: int, now: str, *, why: str, replace: Collection[int]
+) -> bool:
+    """A person said that this download kept in doubt is the title's, told that it takes the place of
+    the files *replace*: it waits with *why* to be imported, and holds again what no other download
+    is for. False when it is no longer kept."""
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    with own_transaction(conn):
+        moved = conn.execute(
+            "UPDATE engine_grabs AS g SET last_error = ?, state_since = ?, updated_at = ?,"
+            # Room is made for it as for any a person picked, and a wait it had before is over.
+            " picked = 1, asked = 1, used = 1, unsure = 0, doubted_since = NULL,"
+            " size_bytes = COALESCE(size_bytes, json_extract(kept_file, '$.bytes')),"
+            " kept_file = json_set(COALESCE(kept_file, '{}'),"
+            "  '$.held_as', last_error, '$.replaces', json(?))"
+            f" WHERE g.id = ? AND g.in_doubt = 1 AND {KEPT_SQL}",
+            (why, now, now, json.dumps(sorted(replace)), grab_id),
+        ).rowcount
+        if moved:
+            conn.execute(
+                "UPDATE engine_grab_items AS i SET active = 1 WHERE grab_id = ?"
+                " AND NOT EXISTS (SELECT 1 FROM engine_grab_items j WHERE j.active = 1"
+                "  AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id))",
+                (grab_id,),
+            )
+    return bool(moved)
+
+
+def ask_again(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
+    """Keep again, as it was kept, a download a person said is the title's: what they said it of has
+    changed."""
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?, our_fault = 1,"
+            f" last_error = json_extract(kept_file, '$.held_as'), {_UNSAID}"
+            " WHERE id = ? AND used AND state = 'importing'",
+            (now, now, grab_id),
+        )
+        conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        # A plan not begun names the file there was then: the next yes plans anew.
+        conn.execute(
+            "UPDATE engine_import_steps SET step = ?, updated_at = ?"
+            " WHERE grab_id = ? AND step = 'planned' AND target_path IS NOT NULL",
+            (IMPORT_FAILED, now, grab_id),
+        )
+
+
 def hold_failed_grab(
-    conn: sqlite3.Connection, grab_id: int, now: str, *, error: str, in_doubt: bool = False
+    conn: sqlite3.Connection,
+    grab_id: int,
+    now: str,
+    *,
+    error: str,
+    in_doubt: bool = False,
+    kept_file: str | None = None,
 ) -> bool:
     """Hold, as a fault of ours, a grab failed for its release that left a video a person should
     see. Its episodes or movie stay free for another release, and it keeps no size, as nothing of
     it is still to arrive: no version of mediaman then makes room for it. *in_doubt* says it is
-    kept as it may be another title's. False when the grab is not a failed release."""
+    kept as it may be another title's, and *kept_file* what of it a person could use. False when
+    the grab is not a failed release."""
     with own_transaction(conn):
         return (
             conn.execute(
                 "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?,"
-                " last_error = ?, our_fault = 1, size_bytes = NULL, in_doubt = ?"
+                " last_error = ?, our_fault = 1, size_bytes = NULL, in_doubt = ?,"
+                f" kept_file = COALESCE(?, kept_file), {_UNSAID}"
                 " WHERE id = ? AND state = 'failed' AND our_fault = 0",
-                (now, now, error, int(in_doubt), grab_id),
+                (now, now, error, int(in_doubt), kept_file, grab_id),
             ).rowcount
             > 0
         )
@@ -744,6 +807,56 @@ def grab_units(conn: sqlite3.Connection, grab_id: int) -> list[tuple[str, int, i
 # === Imports ===
 
 
+#: Whether the import of a row of ``engine_grabs`` named g only waits, with a file still to go
+#: in and none put in place: until then it can be stopped.
+IMPORT_WAITS_SQL = (
+    "(g.state = 'importing' AND EXISTS (SELECT 1 FROM engine_import_steps s"
+    " WHERE s.grab_id = g.id AND s.step = 'planned') AND NOT EXISTS (SELECT 1"
+    " FROM engine_import_steps s WHERE s.grab_id = g.id AND s.step NOT IN ('planned', 'failed')))"
+)
+
+
+def import_waits(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """IMPORT_WAITS_SQL of one grab."""
+    return (
+        _one(conn, f"SELECT 1 FROM engine_grabs g WHERE id = ? AND {IMPORT_WAITS_SQL}", grab_id)
+        is not None
+    )
+
+
+def cancel_waiting_import(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
+    """Cancel a grab whose import only waits, as cancel_grab does; an import that takes one of
+    its steps up meanwhile finds it failed, and stops. False, with nothing written, for another."""
+    with own_transaction(conn):
+        if not import_waits(conn, grab_id):
+            return False
+        conn.execute(
+            "UPDATE engine_import_steps SET step = ?, error = ?, updated_at = ?"
+            " WHERE grab_id = ? AND step = 'planned'",
+            (IMPORT_FAILED, error, now, grab_id),
+        )
+        conn.execute(
+            "UPDATE engine_grabs SET state = 'cancelled', state_since = ?, updated_at = ?,"
+            " last_error = ? WHERE id = ?",
+            (now, now, error, grab_id),
+        )
+        conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        _grab_event(conn, "cancelled", grab_id, now)
+        _await_its_files(conn, grab_id)
+    return True
+
+
+def doubted_since(conn: sqlite3.Connection, grab_id: int) -> str | None:
+    """Since when the grab's import waits for someone who may only be watching."""
+    row = _one(conn, "SELECT doubted_since FROM engine_grabs WHERE id = ?", grab_id)
+    return None if row is None else row["doubted_since"]
+
+
+def doubt_since(conn: sqlite3.Connection, grab_id: int, since: str | None) -> None:
+    with own_transaction(conn):
+        conn.execute("UPDATE engine_grabs SET doubted_since = ? WHERE id = ?", (since, grab_id))
+
+
 def begin_import_step(
     conn: sqlite3.Connection,
     grab_id: int,
@@ -762,6 +875,15 @@ def begin_import_step(
             (grab_id, source_path, temp_path, target_path, old_file_id, now),
         )
     return int(cur.lastrowid or 0)
+
+
+def wait_import_step(conn: sqlite3.Connection, step_id: int) -> None:
+    """Take a step whose file was not put in place back to planned, to wait there."""
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_import_steps SET step = 'planned' WHERE id = ? AND step = 'transferring'",
+            (step_id,),
+        )
 
 
 def advance_import_step(
@@ -929,6 +1051,115 @@ def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: s
             "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ? AND reason = ?",
             (kind, title_id, reason),
         )
+
+
+# === Releases a person chose before they were downloaded ===
+
+#: What the ``engine_meta`` keys of a title's choices start with. One stands until its release goes
+#: to the download client, is refused or is offered no more, so it outlives a restart and the
+#: searches made meanwhile.
+_CHOSEN = "chosen:"
+
+
+def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
+    """The releases a person said are the title's, each as its ``season`` (of the search that found
+    it), the ``episodes`` it holds and ``copies``, the (indexer id, guid) of each post of it."""
+    row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
+    return [
+        {**one, "copies": [(i, g) for i, g in one["copies"]]}
+        for one in json.loads(row["value"] if row else "[]")
+    ]
+
+
+def titles_chosen_for(conn: sqlite3.Connection) -> list[tuple[str, int]]:
+    """The kind and id of each title a person chose a release for."""
+    rows = conn.execute("SELECT key FROM engine_meta WHERE key LIKE ?", (f"{_CHOSEN}%",)).fetchall()
+    return [(kind, int(title_id)) for r in rows for _, kind, title_id in [r["key"].split(":")]]
+
+
+def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome: str) -> None:
+    """A person said that what the search *job_id* found at *rank* is its title's: it is in doubt no
+    longer, and the search ended as *outcome*."""
+    with own_transaction(conn):
+        job = _one(conn, "SELECT * FROM engine_search_jobs WHERE id = ?", job_id)
+        copies = _copies(conn, job_id, rank)
+        if job is None or not copies:
+            return
+        posts = [(c["indexer_id"], c["guid"]) for c in copies]
+        episodes = json.loads(copies[0]["parsed"] or "{}").get("episode_ids") or []
+        others = _without(chosen_releases(conn, job["kind"], job["title_id"]), posts)
+        _set_chosen(
+            conn, job["kind"], job["title_id"],
+            [*others, {"season": job["season_number"], "episodes": episodes, "copies": posts}],
+        )  # fmt: skip
+        conn.execute(
+            "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.unsure', json('false'))"
+            " WHERE search_job_id = ? AND rank = ?",
+            (job_id, rank),
+        )
+        conn.execute("UPDATE engine_search_jobs SET outcome = ? WHERE id = ?", (outcome, job_id))
+
+
+def refuse_release(
+    conn: sqlite3.Connection, job_id: int, rank: int, now: str, *, reason: str
+) -> None:
+    """Blocklist what the search *job_id* found at *rank* for its title, and find it no more."""
+    with own_transaction(conn):
+        conn.execute(
+            "INSERT INTO engine_blocklist (kind, title_id, release_title, guid, indexer_id,"
+            " published_at, size_bytes, reason, created_at)"
+            " SELECT j.kind, j.title_id, c.release_title, c.guid, c.indexer_id, c.published_at,"
+            "  c.size_bytes, ?, ? FROM engine_release_candidates c"
+            " JOIN engine_search_jobs j ON j.id = c.search_job_id"
+            " WHERE c.search_job_id = ? AND c.rank = ?",
+            (reason, now, job_id, rank),
+        )
+        conn.execute(
+            "UPDATE engine_release_candidates SET rank = NULL WHERE search_job_id = ? AND rank = ?",
+            (job_id, rank),
+        )
+
+
+def forget_chosen(
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    posts: Iterable[tuple[int | None, str]],
+) -> None:
+    """The choices any of *posts* is a copy of stand no longer."""
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        left = _without(chosen, posts)
+        if len(left) != len(chosen):
+            _set_chosen(conn, kind, title_id, left)
+
+
+def _copies(conn: sqlite3.Connection, job_id: int, rank: int) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT indexer_id, guid, parsed FROM engine_release_candidates"
+        " WHERE search_job_id = ? AND rank = ?",
+        (job_id, rank),
+    ).fetchall()
+
+
+def _without(
+    chosen: Iterable[dict[str, Any]], posts: Iterable[tuple[int | None, str]]
+) -> list[dict[str, Any]]:
+    gone = set(posts)
+    return [one for one in chosen if gone.isdisjoint(one["copies"])]
+
+
+def _set_chosen(
+    conn: sqlite3.Connection, kind: str, title_id: int, chosen: list[dict[str, Any]]
+) -> None:
+    key = f"{_CHOSEN}{kind}:{title_id}"
+    if chosen:
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+            (key, json.dumps(chosen)),
+        )
+    else:
+        conn.execute("DELETE FROM engine_meta WHERE key = ?", (key,))
 
 
 # === Search failures ===

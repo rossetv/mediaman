@@ -31,10 +31,10 @@ import hashlib
 import logging
 import os
 import re
+import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -47,8 +47,11 @@ from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
+from mediaman.domain.eviction import removing
+from mediaman.domain.eviction.disks import disk_of_path, library_disks
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.removed import note_removal
+from mediaman.domain.eviction.removing import entered, hanging_folders
 from mediaman.domain.library.scanner.removal import (
     RemovalItem,
     RemovalPlan,
@@ -225,6 +228,8 @@ def _work_out(
             "No delete folders are set in Settings, so mediaman cannot remove files; "
             "nothing was deleted"
         )
+    # Read only then: every disk is looked at for it.
+    disks = library_disks(conn) if hanging_folders() else []
     items = []
     for each, snapshot in found:
         movie = snapshot.media_type == "movie"
@@ -237,6 +242,10 @@ def _work_out(
                 f"mediaman does not know this {_what(snapshot)}’s files yet; the next library "
                 "scan records them. Nothing was deleted"
             )
+            raise _about(DeleteRefused(why), found, each)
+        on = disk_of_path(tracked[0], disks) if disks else None
+        if on is not None and not on.trusted:
+            why = f"This {_what(snapshot)} cannot be deleted now: {on.reason}. Nothing was deleted"
             raise _about(DeleteRefused(why), found, each)
         season = None if movie else snapshot.season_number
         items.append(
@@ -329,16 +338,29 @@ def _run_delete(
     removed: list[str] = []
     failed: dict[str, str] = {}
     broke: Exception | None = None
+    folders, began = _disk_folders(conn, files), time.monotonic()
+    noted: dict[str, int] = {}
     try:
-        result = delete_tracked_files(
-            [{"path": path} for path in files],
-            allowed_roots=roots,
-            protected_paths=plan.protected,
-            sweep_sidecars_of=before,
-            note=partial(note_removal, conn),
-            stamps={path: file.stamp for path, file in files.items()},
-        )
-        removed, failed = result.removed, dict(result.failed)
+        with entered(folders) as got_on:
+
+            def note(path: str, size: int) -> None:
+                got_on()
+                note_removal(conn, path, size)
+                noted[path] = size
+
+            result = delete_tracked_files(
+                [{"path": path} for path in files],
+                allowed_roots=roots,
+                protected_paths=plan.protected,
+                sweep_sidecars_of=before,
+                note=note,
+                stamps={path: file.stamp for path, file in files.items()},
+            )
+            removed, failed = result.removed, dict(result.failed)
+            if time.monotonic() - began >= removing.ANSWERS_WITHIN:
+                # Noted before the disk hung, but gone only now, and its space may still be late.
+                for path in result.removed:
+                    note_removal(conn, path, noted[path])
     # rationale: whatever stopped it, what went must be told and recorded.
     except Exception as exc:
         broke = exc
@@ -361,7 +383,7 @@ def _run_delete(
     if done:
         _confirm_delete_intent(conn, intent_id)
         # Only once it is noted: with its folder gone too, nothing tells a file was removed.
-        _remove_bare_folders(sorted(gone), roots)
+        _remove_bare_folders(sorted(gone), roots, folders)
     # The engine writes on this thread's connection, so nothing may be left open here.
     conn.commit()
     came: list[str] = []
@@ -405,7 +427,7 @@ def _run_delete(
             actor=username,
             space_bytes=freed or None,
         )
-        _remove_bare_folders(removed, roots)
+        _remove_bare_folders(removed, roots, folders)
         if broke is not None and not isinstance(broke, (DeletionRefused, OSError)):
             raise broke
         raise _unconfirmed(f"{said}. Press Delete again.")
@@ -605,6 +627,13 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str
         return True
 
 
+def _disk_folders(conn: sqlite3.Connection, paths: Collection[str]) -> set[str]:
+    """The library folders of the disks that hold *paths*."""
+    disks = library_disks(conn)
+    held = [disk_of_path(path, disks) for path in {os.path.dirname(path) for path in paths}]
+    return {folder for disk in held if disk is not None for folder in disk.folders}
+
+
 def _asked_since(conn: sqlite3.Connection, show: MediaDeleteSnapshot, since: str) -> bool:
     """Whether anything of the show has been asked for, or wanted on its page, after *since*."""
     ids = {"tmdb": show.tmdb_id, "tvdb": show.tvdb_id, "title": show.title, "since": since}
@@ -645,14 +674,16 @@ def _drop_unbegun(
         )
 
 
-def _remove_bare_folders(removed: list[str], roots: list[str]) -> None:
-    """Remove the folders *removed* left bare, no higher than each file's own folder."""
+def _remove_bare_folders(removed: list[str], roots: list[str], folders: Collection[str]) -> None:
+    """Remove the folders *removed* left bare, no higher than each file's own folder; *folders*
+    are the library's on their disk."""
     try:
-        remove_empty_folders(
-            removed,
-            allowed_roots=roots,
-            boundaries={path: os.path.dirname(path) for path in removed},
-        )
+        with entered(folders):
+            remove_empty_folders(
+                removed,
+                allowed_roots=roots,
+                boundaries={path: os.path.dirname(path) for path in removed},
+            )
     # rationale: the files are gone; a folder left behind must not undo the delete.
     except Exception:
         logger.warning("media.delete_folders_failed", exc_info=True)

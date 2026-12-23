@@ -1,5 +1,5 @@
 // Runs the real say.js and title/words.js with no page round them, at a fixed time, and
-// prints what each asked call answers. Usage: node title_words_harness.js '[[name, ...args]]'
+// prints what each asked call, of the words or else of say.js, answers. Usage: node title_words_harness.js '[[name, ...args]]'
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -15,5 +15,5 @@ for (const file of ['downloads/say.js', 'title/words.js']) {
   vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), context, { filename: file });
 }
 const words = window.MM.title.words;
-const out = JSON.parse(process.argv[2]).map(([name, ...args]) => words[name](...args));
+const out = JSON.parse(process.argv[2]).map(([name, ...args]) => (words[name] || window.MM.downloads[name])(...args));
 process.stdout.write(JSON.stringify(out));

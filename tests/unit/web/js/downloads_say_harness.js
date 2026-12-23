@@ -52,6 +52,11 @@ const scenarios = {
       engine: notes('engine', [], true),
     };
   },
+  // One whose title plays, so that Play stands where the list says its state.
+  playsAndWaits: () => [false, true].map((making) => D.say({ ...find('admin', 'movie-513'), making, copy: 'another', play: '/play', room: {} }).sub),
+  // What a yes to a copy in doubt ends.
+  yesEnds: () => [[[], false], [[1], false], [[], true], [[1], true]].map(([replaces, stopsPick]) => D.why(
+    { title: 'Example', group: 'needs', stuck: 'doubt', kept: { why: 'x', videos: 1, replaces, stops_pick: stopsPick } })),
   filing: () => {
     const moving = { ...find('admin', 'movie-512'), minutes: null };
     return {
@@ -100,7 +105,7 @@ const scenarios = {
       long: D.say({ ...find('admin', 'movie-512'), minutes: 1285 }).when,
       short: D.say({ ...find('admin', 'movie-512'), minutes: 0 }).when,
       noTime: D.say({ ...find('admin', 'movie-512'), minutes: null, percent: null }),
-      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away'].map((told) => [told, D.facts({ ...searching, told })])),
+      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away', 'unheard'].map((told) => [told, D.facts({ ...searching, told })])),
       turn: (() => {
         const item = { ...searching, looking: false, told: 'turn', group: 'way' };
         return { say: D.say(item), facts: D.facts(item), viewers: D.facts({ ...item, can: [] }) };
@@ -113,7 +118,7 @@ const scenarios = {
       plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
       room: (() => {
         const stuck = (room) => D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, gone: [], ...room } });
-        const making = (room) => { const s = D.say({ ...find('admin', 'movie-513'), room: { need: 10, togo: 10, share: 0, ...room } }); return [s.when, s.sub]; };
+        const making = (room) => { const s = D.say({ ...find('admin', 'movie-513'), making: !room.waits, room: { need: 10, togo: 10, share: 0, ...room } }); return [s.when, s.sub]; };
         const kept = { title: 'Hollow Summer', why: 'was kept meanwhile' };
         return {
           kept: stuck({ said: 'stayed', kept_back: [kept], rest: true }),

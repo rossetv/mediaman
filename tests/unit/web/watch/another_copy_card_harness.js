@@ -50,6 +50,7 @@ function page({ gets, post = 'ok' }) {
     open: (o = {}) => ctx.MM.anotherCopy.open(host, { key: '42', onBack: () => { seen.back++; }, onPlay: () => { seen.play++; }, ...o }),
     follow: (key = '42', o = {}) => { const views = []; const ctl = ctx.MM.anotherCopy.follow(key, (v) => views.push(v), o); return { ctl, views }; },
     host,
+    say: ctx.MM.anotherCopy.say,
     shown: () => host.children.length === 0 ? null : read(host.children[0]),
     button: (label) => host.querySelectorAll('button').find((b) => b.textContent === label).listeners.click[0],
     press: (label) => card.button(label)({}),
@@ -228,6 +229,20 @@ const scenarios = {
     await settle();
     p.press('Back');
     return { shown: p.shown(), posts: p.calls.post, back: p.seen.back, waiting: p.waiting() };
+  },
+  // The copy found waits for room, then downloads: each is said, and asked after as slowly.
+  async waitsForRoom() {
+    const waits = { ...at('downloading'), waits: true };
+    const p = page({ gets: [waits, waits, at('downloading')] });
+    p.open();
+    await settle();
+    const first = p.shown().steps;
+    const waited = p.delay();
+    await p.tick();
+    await p.tick();
+    // The same on a title's own page, where the file plays but poorly.
+    const poor = page({ gets: [waits] }).say(waits, '', { poor: true });
+    return { first, waited, then: p.shown().steps, after: p.delay(), poor };
   },
   async end() {
     const out = {};

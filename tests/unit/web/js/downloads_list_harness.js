@@ -151,7 +151,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
       if (!r) return null;
       return {
         name: words(r, '.dlp-row__name'), sub: words(r, '.dlp-row__sub'), when: words(r, '.dlp-row__when'),
-        why: words(r, '.dlp-row__why'),
+        why: words(r, '.dlp-row__why'), file: words(r, '.dlp-row__file'),
         play: r.querySelector('.dlp-play') ? r.querySelector('.dlp-play').getAttribute('href') : null,
         help: r.querySelectorAll('.dlp-row__help [data-act]').map((b) => b.textContent),
         inside: r.querySelectorAll('.dlp-row__in [data-act]').map((b) => b.textContent),
@@ -480,6 +480,91 @@ const scenarios = {
     return { asked, before, no, posted: p.sent.posted };
   },
 
+  /* A copy that may be another title's: what the row asks, and what each answer sends. */
+  async kept() {
+    const kept = { download: 'ref-1', file: 'A.Winter.Post.mkv', videos: 1, bytes: 3221225472, why: 'its name says A Winter Post (1998)', replaces: [], more: 1, found: false };
+    const asks = (more) => changed(answers.admin, 'movie-502', { title: 'A Winter Post (2021)', stuck: 'doubt', why: '', room: undefined, can: ['look', 'stop', 'use', 'remove'], kept: { ...kept, ...more } });
+    const said = (x) => x.q('.dlp [role="status"].sr-only').textContent;
+    const p = page({ answer: asks({}) });
+    await p.open();
+    await p.act('movie-502', 'fold');
+    const out = { asked: p.told('movie-502') };
+    const button = (act) => p.row('movie-502').querySelector('[data-act="' + act + '"]');
+    out.about = button('use').getAttribute('aria-describedby').split(' ').map((id) => p.q('#' + id).textContent);
+    // While the answer is on its way the other one cannot be given.
+    let answer;
+    p.server.post = () => new Promise((resolve) => { answer = resolve; });
+    await p.act('movie-502', 'use');
+    out.meanwhile = [button('use').disabled, button('remove').disabled];
+    p.server.post = null;
+    answer(p.server.answer);
+    await settle();
+    out.said = said(p);
+    out.used = p.sent.posted.slice();
+    await p.act('movie-502', 'remove');
+    out.remove = p.sent.confirms[0].words.body;
+    p.sent.confirms[0].answer(true);
+    await settle();
+    out.removed = p.sent.posted[p.sent.posted.length - 1];
+    // The one of the next to last has been answered for.
+    p.server.answer = asks({ more: 0 });
+    await p.advance(31000);
+    out.second = p.told('movie-502').file;
+
+    // A refusal is said where the finger is, and one that never came goes once an answer does.
+    p.server.post = () => Promise.reject(Object.assign(new Error('Couldn’t reach mediaman.'), { status: 0 }));
+    await p.advance(400);
+    await p.act('movie-502', 'use');
+    out.lost = [p.told('movie-502').errors, p.sent.errors.slice()];
+    await p.advance(31000);
+    out.back = p.told('movie-502').errors;
+    p.server.post = null;
+    await p.act('movie-502', 'stop');
+    out.stopped = p.sent.later[0].message;
+
+    // The answer to a press asks about the next one, where the finger still is.
+    const n = page({ answer: asks({ more: 1 }) });
+    await n.open();
+    n.server.answer = asks({ download: 'ref-2', file: 'B.mkv', more: 0 });
+    n.row('movie-502').querySelector('[data-act="use"]').focus();
+    await n.act('movie-502', 'use');
+    out.onFold = n.doc.activeElement.getAttribute('data-act');
+    await n.act('movie-502', 'use');
+    out.soon = n.sent.posted.map((x) => x[1].download);
+    await n.advance(400);
+    await n.act('movie-502', 'use');
+    out.later = n.sent.posted.map((x) => x[1].download);
+
+    const q = page({ answer: asks({ replaces: [12], more: 0 }) });
+    await q.open();
+    out.replaces = q.told('movie-502').why;
+    await q.act('movie-502', 'use');
+    out.before = q.sent.posted.length;
+    out.confirm = q.sent.confirms[0].words;
+    q.sent.confirms[0].answer(true);
+    await settle();
+    out.replaced = q.sent.posted[0];
+
+    const r = page({ answer: asks({ videos: 0 }) });
+    r.server.answer.items.find((i) => i.key === 'movie-502').can = ['stop', 'remove'];
+    await r.open();
+    out.unplaced = r.told('movie-502');
+
+    const f = page({ answer: asks({ found: true, more: 0 }) });
+    await f.open();
+    await f.act('movie-502', 'fold');
+    out.found = f.told('movie-502').why;
+    out.facts = f.row('movie-502').querySelector('.dlp-row__in').textContent;
+    await f.act('movie-502', 'remove');
+    out.refused = { posted: f.sent.posted.slice(), asked: f.sent.confirms.length, said: said(f) };
+    await f.act('movie-502', 'use');
+    out.room = f.sent.confirms[0].words;
+    f.sent.confirms[0].answer(true);
+    await settle();
+    out.picked = f.sent.posted[f.sent.posted.length - 1];
+    return out;
+  },
+
   async room() {
     const p = page();
     await p.open();
@@ -511,9 +596,24 @@ const scenarios = {
     await p.act('movie-502', 'make');
     const postedAfterChange = p.sent.posted.length;
     await p.advance(600);
-    p.server.post = () => Promise.resolve(changed(answers.admin, 'movie-502', { group: 'way', state: 'waiting_for_space', stuck: undefined, room: { disk: 'Films', need: 100, togo: 9663676416, share: 0 }, can: ['stop'] }));
+    p.server.post = () => Promise.resolve(changed(answers.admin, 'movie-502', { group: 'way', state: 'waiting_for_space', stuck: undefined, making: true, room: { disk: 'Films', need: 100, togo: 9663676416, share: 0 }, can: ['stop'] }));
     await p.act('movie-502', 'make');
     return { got: p.sent.got.filter((u) => u.endsWith('/room')), shown, help, focus, stands, posted, afterChange, postedAfterChange, sent: p.sent.posted, after: p.told('movie-502') };
+  },
+
+  /* What would go is on the page as the title comes to ask about a copy instead. */
+  async roomThenKept() {
+    const p = page();
+    await p.open();
+    p.server.room = { ok: true, plan: 'aaaa', disk: 'Films', need: 1, frees: 1, titles: [
+      { id: '1', title: 'Marble Parade', season: null, bytes: 1, poster_url: '', watched_at: null, copy: 'found' },
+    ] };
+    await p.act('movie-502', 'room');
+    const before = p.told('movie-502').help;
+    const kept = { download: 'ref-1', file: 'A.mkv', videos: 1, bytes: 1, why: 'x', replaces: [], more: 0, found: false };
+    p.server.answer = changed(answers.admin, 'movie-502', { stuck: 'doubt', why: '', room: undefined, can: ['stop', 'use', 'remove'], kept });
+    await p.advance(31000);
+    return { before, after: p.told('movie-502').help };
   },
 
   async roomWords() {

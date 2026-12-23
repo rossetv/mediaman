@@ -23,7 +23,7 @@ from mediaman.domain.engine.importing import run, select
 from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.domain.engine.importing.run import Importer, is_not_placed, kept_folders
 from mediaman.domain.engine.importing.sample import NotAVideo
-from mediaman.domain.engine.importing.watcher import Watcher
+from mediaman.domain.engine.importing.watcher import KEPT_COPIES, Watcher
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import actions
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
@@ -32,6 +32,8 @@ START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 MINUTES = {"film": 100, "S1E1": 90, "S1E2": 44, "S2E1": 22, "S1E5": 44}
 #: What a name may say, none of which is true or false of the file: that is drawn apart.
 MARKS = [".Part.1", ".Part.II", ".1of2", ".cd1", ".DUAL.PT5.1", ".The.Interview", ""]
+#: Those that may be part of an episode's title.
+TITLED = (".Part.", ".pt.", ".1of2", ".2of2")
 POSTINGS = ["", ".PROPER", ".REPACK", ".RERIP", ".REAL.PROPER"]
 GROUPS = ["-GRP", "-OTHER", "-SCENE", "-XYZ"]
 #: Where each group cuts a film or episode in two: no two groups at the same place, as a half of
@@ -111,6 +113,8 @@ class _World:
         self.now = START
         self.busy = False
         self.runtimes: dict[str, int | None] = {}
+        # What the library began with a file of whose length cannot be read.
+        self.unmeasured: set[str] = set()
         self.wrong: set[str] = set()
         # Whose stored runtime is about that of a half.
         self.low: set[str] = set()
@@ -209,6 +213,9 @@ class _World:
     def old_file(self, relative: str, holds: str, *, movie=None, episode=None) -> None:
         whole = self.rng.random() < 0.8
         length = self.length(holds) * (1 if whole else self.rng.uniform(0.38, 0.6))
+        if self.rng.random() < 0.2:
+            length = None
+            self.unmeasured.add(holds)
         self.write(self.root / relative, 3000, holds, 7200, length=length, whole=whole)
         quality = {"quality_name": "HDTV-720p", "quality_source": "tv", "quality_resolution": 720}
         inside = relative.split("/", 2)[2]
@@ -276,8 +283,8 @@ class _World:
             add(name(rng.choice(MARKS)), 1, bad=True)
         elif style == "short":
             # Alone, under a name that tells nothing.
-            add("x81hd.mkv", CUTS[group] if title in self.wrong else rng.uniform(0.02, 0.6),
-                whole=False)  # fmt: skip
+            shorter = 0 if title in self.wrong else rng.choice([0, 0.2, 0.36])
+            add("x81hd.mkv", CUTS[group] - shorter, whole=False)
         elif style == "whole":
             whole, size = name(rng.choice(MARKS)), rng.randint(1200, 4000)
             add(whole, 1, size)
@@ -317,10 +324,11 @@ class _World:
             unreadable()
         named = all(name.startswith(base) for name, _size, _kw in put)
         told = known or had or (style == "whole" and had is None)
-        if rng.random() < 0.3 and named and told and title not in self.low:
-            # An extra outside any folder of extras, whose name states the better quality; alone
-            # it could not be told from an episode without its adverts, nor beside the film where
-            # the stored runtime, or the half the library has, is as short.
+        told = (told and title not in self.low) or title != "film"
+        if rng.random() < 0.3 and named and told:
+            # An extra outside any folder of extras, whose name states the better quality; an
+            # episode's is told by its name, but a film's could not be, alone or beside the film
+            # where the stored runtime, or the half the library has, is as short.
             length = self.length(holds) * rng.uniform(0.5, 0.85)
             put.append((f"{base}.Making.Of.2160p.BluRay-GRP.mkv", 300,
                         {"length": length, "holds": "something else", "worthless": True}))  # fmt: skip
@@ -361,6 +369,8 @@ class _World:
             for base, holds in wanted.items():
                 library, slot = self.in_library(self.on_disk()), (self.film(kw), holds)
                 had = slot in library[True] or (False if slot in library[False] else None)
+                if holds in self.unmeasured:
+                    had = None  # there is no length to go by
                 ids |= self.cover(folder, base, holds, res * 10, group, had)
             shortest = min(MINUTES[holds.split(" ")[0]] for holds in wanted.values()) * 60
             beside = {
@@ -432,6 +442,8 @@ class _World:
                 self.conn, episode_ids=episodes, movie_id=movie
             ):
                 continue
+            if holds in self.unmeasured:
+                continue  # with no length to go by at all, a person has to say
             had = self.current(kw, holds)
             for size, group in ((3001, "-NEWEST"), (3002, "-NEWER")):
 
@@ -453,6 +465,39 @@ class _World:
                 if (self.film(kw), holds) in self.in_library(before)[True] or group == "-NEWER":
                     raise _Lost(f"{holds} of a wrong runtime never arrives, {self.grabs()}")
 
+    def untold(self, truth: dict) -> bool:
+        """Whether nothing tells a half from the whole: the stored runtime is about a half's, how
+        long the library's file runs cannot be read, and its name says nothing."""
+        return (
+            truth["holds"] in self.unmeasured
+            and truth["holds"].split(" ")[0] in self.low
+            and not any(mark in truth["name"] for mark in MARKS[:4])
+        )
+
+    def made_way(self, uid: int, truth: dict, disk: dict[int, tuple[Path, dict]]) -> bool:
+        """Whether a file went with a download kept for a person as newer ones of the same film or
+        episodes are kept, as many as ever are, one of them with a video of it as good."""
+        grabs = {
+            grab: ((kind, frozenset(str(items).split(","))), is_not_placed(now, error))
+            for grab, kind, now, error, items in self.conn.execute(
+                "SELECT g.id, g.kind, g.state, g.last_error, (SELECT"
+                " GROUP_CONCAT(COALESCE(i.episode_id, i.movie_id)) FROM engine_grab_items i"
+                " WHERE i.grab_id = g.id) FROM engine_grabs g"
+            )
+        }
+        grab = next((g for g in grabs if uid in self.landed.get(g, ())), 0)
+        newer = [
+            self.landed[g]
+            for g, (of, held) in grabs.items()
+            if g > grab > 0 and held and of == grabs[grab][0]
+        ]
+        kept = [disk[i][1] for i in set().union(*newer) & disk.keys()]
+        return len(newer) >= KEPT_COPIES and any(
+            truth["holds"] in ("something else", t["holds"])
+            and (t["whole"], t["quality"]) >= (truth["whole"], truth["quality"])
+            for t in kept
+        )
+
     def better(self, holds: str, than: int) -> bool:
         """Whether what is had of *holds* is as good as a release of quality *than*."""
         return any(
@@ -464,7 +509,8 @@ class _World:
 
     def poll(self) -> None:
         for grab, state_now, _error in self.grabs():
-            if state_now == "queued" and grab in self.landed:
+            # Nothing is expected of one the client itself found damaged.
+            if state_now == "queued" and not self.landed.get(grab, set()) <= self.may_go:
                 self.expected[grab] = self.sure_of(grab)
         for _ in range(3):
             self.watcher.poll()
@@ -514,6 +560,8 @@ class _World:
                 and (len(names) > 1 or any(mark in t["name"] for mark in MARKS[:4]))
             ):
                 continue
+            if t["holds"] in self.unmeasured and any(m in n for m in MARKS[:4] for n in names):
+                continue  # beside one named as a part, none takes such a file's place
             if t["holds"] in self.wanted[grab] and t["whole"] and known and t["size"] > unread:
                 found[t["holds"]] = max(found.get(t["holds"], 0), t["quality"])
         return found
@@ -636,14 +684,22 @@ class _World:
     def check(self, before: dict[int, tuple[Path, dict]]) -> None:
         after = self.on_disk()
         library = [t for p, t in after.values() if not _downloaded(p)]
-        had, now = self.in_library(before), self.in_library(after)
+        had = self.in_library(before)
         # A half comes only where there is no whole, and only a runtime or a library file that is
-        # itself a half's lets it.
-        new = {
-            s
-            for s in now[False] - had[False]
-            if s in had[True] or s[1].split(" ")[0] not in self.low
-        }
+        # itself a half's lets it, or the name of an episode's: "Part 1" may be its title.
+        new = set()
+        for path, t in after.values():
+            slot = (path.parent.name if t["holds"].startswith("film") else "", t["holds"])
+            if _downloaded(path) or t["whole"] or slot in had[False]:
+                continue
+            fits = t["holds"].split(" ")[0] in self.low or (
+                not slot[0]
+                # Where a runtime is stored, as long as an episode without its adverts may be.
+                and (t["length"] or 0) >= select.WHOLE * 60 * (self.runtimes[t["holds"]] or 0)
+                and any(mark in t["name"] for mark in TITLED)
+            )
+            if not (self.untold(t) if slot in had[True] else fits):
+                new.add(slot)
         if wrong := [t for t in library if t["holds"] == "something else"] or new:
             raise _Lost(f"{wrong} in the library after {self.log}")
         there = [t for p, t in after.values() if self.root in p.parents and not _downloaded(p)]
@@ -653,9 +709,14 @@ class _World:
             if not (truth["cut"] and _downloaded(path)) and any(
                 t["holds"] == truth["holds"]
                 # A whole goes only for a whole as good, and a half for any whole.
-                and (t["whole"], t["quality"]) >= (truth["whole"], truth["quality"])
+                and (
+                    (t["whole"], t["quality"]) >= (truth["whole"], truth["quality"])
+                    or (truth["length"] is None and self.untold(t))
+                )
                 for t in there
             ):
+                continue
+            if self.made_way(uid, truth, after):
                 continue
             raise _Lost(
                 f"{path} ({truth}) is gone after {self.log}, with {self.grabs()} and {library}"

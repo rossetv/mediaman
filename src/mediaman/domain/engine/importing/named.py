@@ -224,6 +224,11 @@ def titled_as(
     return None
 
 
+def is_titled(title: str | None) -> bool:
+    """Whether an episode's *title* is one, and not what stands for it until it has one."""
+    return bool(title) and not _UNTITLED.fullmatch(title or "")
+
+
 def _before_tags(text: str) -> str:
     """The words of *text* before its first tag."""
     words = _words(text)

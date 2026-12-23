@@ -809,7 +809,7 @@ def test_an_on_engine_searches_again_what_room_was_made_for_and_notes_whose_upgr
     conn, monkeypatch, tmp_path, stopped
 ):
     done = []
-    monkeypatch.setattr(wishes, "search_again", lambda conn, now: done.append("searched"))
+    monkeypatch.setattr(wishes, "search_again", lambda conn, now, fetch: done.append("searched"))
     monkeypatch.setattr(allowance, "note_waiting", lambda conn: done.append("noted"))
     world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)

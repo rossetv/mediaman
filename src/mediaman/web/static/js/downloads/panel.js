@@ -54,7 +54,9 @@
   var epoch = 0; // a read that started before a press was answered is out of date
   var hurried = {}; // by item key: {until, look} of a press whose work goes on
   var all = {};
-  var state = { open: null, pressed: null, busy: {}, errors: {}, plans: {} };
+  // lost: whose error is only that the server did not answer; answered: how many copies in doubt of a
+  // title were answered for since the panel opened.
+  var state = { open: null, pressed: null, busy: {}, errors: {}, lost: {}, answered: {}, plans: {} };
 
   var phone = window.matchMedia('(max-width: 699.98px)');
 
@@ -110,6 +112,8 @@
     readAt = Date.now();
     failures = 0;
     cut = '';
+    Object.keys(state.lost).forEach(function (key) { if (state.lost[key]) delete state.errors[key]; });
+    state.lost = {};
     looked(items);
     draw();
     return true;
@@ -159,7 +163,7 @@
     if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
     list.draw({
       items: items, admin: admin, outage: outage, stops: data ? data.stops : [], setup: data ? data.setup : '', asOf: readAt,
-      loading: !data && !cut, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, all: all
+      loading: !data && !cut, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, answered: state.answered, all: all
     }, quiet);
   }
 
@@ -182,6 +186,8 @@
       }, MOVED_MS);
     },
     reread: function () { ask(); },
+    shows: function (key) { return isOpen() && inView(key); },
+    say: function (words) { parts.said.textContent = words; },
     hurry: function (key, act) {
       hurried[key] = { until: Date.now() + HURRY_FOR_MS, look: act === 'look' };
       schedule();
@@ -287,7 +293,8 @@
     parts.body = el('div', 'dlp__body', ul);
     parts.grab = el('div', 'dlp__grab profile-handle', null, { 'aria-hidden': 'true' });
     parts.panel = el('section', 'dlp__panel', [parts.grab, head, parts.body]);
-    root = el('div', 'dlp', [parts.veil, parts.panel], { id: 'dlp', role: 'dialog', 'aria-labelledby': 'dlp-title' });
+    parts.said = el('p', 'sr-only', null, { role: 'status' });
+    root = el('div', 'dlp', [parts.veil, parts.panel, parts.said], { id: 'dlp', role: 'dialog', 'aria-labelledby': 'dlp-title' });
     root.inert = true;
     document.body.appendChild(root);
     list = D.list(ul, parts.title);
@@ -374,7 +381,10 @@
     state.open = null;
     state.pressed = null;
     state.errors = {};
+    state.lost = {};
+    state.answered = {};
     state.plans = {};
+    parts.said.textContent = '';
     root.inert = false;
     // Dragged shut, it was left far below: put back unseen, so that every opening rises alike.
     parts.panel.style.transition = 'none';

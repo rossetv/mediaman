@@ -126,7 +126,30 @@ def delete_state(folder: str, roots: list[str]) -> str:
     return "no"
 
 
-def paths_deletable(paths: Iterable[str], allowed_roots: list[str]) -> dict[str, bool]:
+def _resolver() -> Callable[[str], Path]:
+    """``Path.resolve`` for many folders, which looks once at each folder above them."""
+    known: dict[str, str] = {}
+
+    def real(folder: str) -> str:
+        if folder not in known:
+            above, name = os.path.split(folder)
+            if name in ("", ".", ".."):
+                known[folder] = str(Path(folder).resolve())
+            else:
+                at = os.path.join(real(above), name)
+                known[folder] = str(Path(at).resolve()) if os.path.islink(at) else at
+        return known[folder]
+
+    return lambda folder: Path(real(folder))
+
+
+def paths_deletable(
+    paths: Iterable[str],
+    allowed_roots: list[str],
+    *,
+    known: dict[str, bool] | None = None,
+    got_on: Callable[[], object] = lambda: None,
+) -> dict[str, bool]:
     """Whether each of *paths* passes both ``path_within_delete_roots`` and
     ``path_on_delete_root_device``, by path, for a list of many titles.
 
@@ -134,6 +157,9 @@ def paths_deletable(paths: Iterable[str], allowed_roots: list[str]) -> dict[str,
     resolved once, so a library costs one look at each file. A path that cannot be resolved,
     such as a loop of links, may not go; it stops none of the others. For listing and planning only: a
     removal judges each path for itself, at that moment.
+
+    Each answer is put in *known* as it is found, and a path already there is not looked at.
+    *got_on* is called before each look; what it raises ends them.
     """
     wanted = dict.fromkeys(paths)
     try:
@@ -141,6 +167,7 @@ def paths_deletable(paths: Iterable[str], allowed_roots: list[str]) -> dict[str,
     except DeletionRefused:
         return dict.fromkeys(wanted, False)
     mounts = MountTable()
+    resolved = _resolver()
     folders: dict[str, tuple[Path, Path | None]] = {}
     devices: dict[Path, int | None] = {}
 
@@ -151,7 +178,7 @@ def paths_deletable(paths: Iterable[str], allowed_roots: list[str]) -> dict[str,
         if name in ("", ".", ".."):
             return _deletable(path, allowed_roots)
         if above not in folders:
-            folder = Path(above).resolve()
+            folder = resolved(above)
             matching = [root for root in roots if root == folder or root in folder.parents]
             pinned = max(matching, key=lambda root: len(root.parts), default=None)
             folders[above] = folder, pinned
@@ -177,13 +204,16 @@ def paths_deletable(paths: Iterable[str], allowed_roots: list[str]) -> dict[str,
         here, there = mounts.point_of(real), mounts.point_of(str(pinned))
         return here is None or there is None or here == there
 
-    may = {}
+    may = {} if known is None else known
     for path in wanted:
+        if path in may:
+            continue
+        got_on()
         try:
             may[path] = bool(path) and judged(path)
         except (OSError, RuntimeError, ValueError):
             may[path] = False
-    return may
+    return {path: may[path] for path in wanted}
 
 
 def _deletable(path: str, allowed_roots: list[str]) -> bool:
@@ -404,8 +434,9 @@ def delete_tracked_files(
     failed to go, so they are looked for and removed by the same rules. A
     video whose folder cannot be listed when its sidecars are looked for, or
     is missing while ``unavailable_folder`` finds its mount down, is reported
-    in ``failed``. *note* is told each file, and the bytes its going frees, just before it is
-    removed, though that may still fail; one it raises ``OSError`` for stays.
+    in ``failed``. *note* is told each file, and the bytes its going frees (none while another
+    link keeps them), just before it is removed, though that may still fail; one it raises
+    ``OSError`` for stays.
 
     With *stamps* (path -> ``file_stamp`` when the removal was worked out) a tracked
     file that came or changed since is left, with its sidecars, and reported in ``failed``.
@@ -625,12 +656,11 @@ def _require_root_device(real: Path, lst: os.stat_result, pinned: Path) -> None:
 
 
 def _tell_of(path: Path, note: Callable[[str, int], object] | None) -> None:
-    """Tell *note* of the file at *path*, about to be removed, unless another link keeps it."""
+    """Tell *note* of the file at *path*, about to be removed."""
     if note is None or not os.path.lexists(path):
         return
     lst = os.lstat(path)
-    if lst.st_nlink == 1:
-        note(str(path), lst.st_size)
+    note(str(path), lst.st_size if lst.st_nlink == 1 else 0)
 
 
 def _unlink_regular_file(path: Path, roots: list[Path]) -> int | None:

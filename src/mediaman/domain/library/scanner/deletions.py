@@ -31,8 +31,10 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable
+from mediaman.domain.eviction.disks import answering_roots
 from mediaman.domain.eviction.playing import PlayingNow, playing_now
-from mediaman.domain.eviction.removed import note_removal
+from mediaman.domain.eviction.removed import note_removal, removals
+from mediaman.domain.eviction.removing import DiskHangs, Note, hanging_rows, remove
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.scanner import repository
 from mediaman.domain.library.scanner.removal import (
@@ -89,6 +91,7 @@ from mediaman.platform.storage import (
     saw_it_go,
     unavailable_folder,
 )
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.delete_root_state import read_delete_root_state, write_delete_root_state
@@ -103,6 +106,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _RECORD_ATTEMPTS = 3
+_stuck_reads: DiskReads[bool] = DiskReads(16, keeps=False)
+
+# ``remove`` for the rows and the disk of one removal.
+type _Apart = Callable[[Callable[[Note], Any], Note], Any]
 
 
 class DeletionResult(TypedDict):
@@ -171,7 +178,7 @@ def _settle_intent(
     """Return *row* with the files its cut-off removal took recorded as removed.
 
     Those are the files it was about to remove that are gone from their
-    folder. Their bytes are not credited: nobody counted them. While the disk
+    folder. Their bytes are those noted just before they went. While the disk
     cannot say what became of one, nothing is recorded, so the row still has
     its intent and is held until a scan says where its files are.
 
@@ -209,8 +216,13 @@ def _settle_intent(
         removed = row.removed_paths | taken
         left = (row.left_paths or frozenset()).union(row.removal_intent) - removed
         sizes = {**row.removed_sizes, **_tracked_sizes(row)}
-        record_removed_files(conn, row.id, removed, row.removed_bytes, sizes, left)
-        row = replace(row, removed_paths=removed, removed_sizes=sizes, left_paths=left)
+        freed = row.removed_bytes + sum(
+            one.bytes for one in removals(conn) if one.path in taken - row.removed_paths
+        )
+        record_removed_files(conn, row.id, removed, freed, sizes, left)
+        row = replace(
+            row, removed_paths=removed, removed_bytes=freed, removed_sizes=sizes, left_paths=left
+        )
     else:
         clear_removal_intent(conn, row.id)
     row = replace(row, removal_intent={})
@@ -236,11 +248,31 @@ def _settle_intent(
     return None
 
 
-def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> list[DeletionRow]:
+def _can_be_told(row: DeletionRow) -> bool:
+    """Whether what became of *row*'s files can be read now: no removal of them still hangs, and
+    their disk answers in time."""
+    if row.id in hanging_rows():
+        return False
+    paths = {*(tracked_paths(row) or ()), *(row.left_paths or ()), *row.removal_intent}
+    if not paths:
+        return True
+
+    def read(_: str) -> bool:
+        for path in paths:
+            os.path.lexists(path)
+        return True
+
+    return _stuck_reads.read(min(map(os.path.dirname, paths)), read) is not None
+
+
+def recover_stuck_deletions(
+    conn: sqlite3.Connection, *, book: bool = True, silent: list[str] | None = None
+) -> list[DeletionRow]:
     """Reconcile ``scheduled_actions`` rows left in the ``deleting`` state.
 
-    Runs at the start of a live ``DeletionExecutor.execute`` pass (never under
-    dry-run) and at scheduler startup. Per row, by what is on disk:
+    Runs at the start of each eviction pass, of a live ``DeletionExecutor.execute`` (never under
+    dry-run) and at scheduler startup. A row whose disk does not answer is left for
+    a later run, and its title's path added to *silent*. Per row, by what is on disk:
 
     * No tracked files recorded, or any file it had to remove still present: reset
       to ``pending`` so a later pass retries.
@@ -271,12 +303,17 @@ def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> l
     hung mount never holds the write lock. Returns the rows booked as deleted.
     """
     booked: list[DeletionRow] = []
-    # Read the allowlist once so the file-absent branch can confirm the
-    # stored paths were ever deletable before crediting freed bytes.
-    allowed_roots = repository.read_delete_allowed_roots_setting(conn)
-    rows = repository.fetch_stuck_deletions(conn)
+    rows = []
+    for row in repository.fetch_stuck_deletions(conn):
+        if _can_be_told(row):
+            rows.append(row)
+        elif silent is not None and row.file_path:
+            silent.append(row.file_path)
     if not rows:
         return booked
+    # Read the allowlist once so the file-absent branch can confirm the
+    # stored paths were ever deletable before crediting freed bytes.
+    allowed_roots = answering_roots(conn)
 
     for row in rows:
         settled = _settle_intent(conn, row, allowed_roots)
@@ -402,6 +439,7 @@ def _delete_files_on_disk(
     removed_paths: set[str],
     closing: list[DeletionRow],
     stamps: dict[str, Stamp | None],
+    apart: _Apart,
 ) -> TrackedFilesResult | None:
     """Remove *tracked_files*, those of the *closing* rows, with their sidecars; one that is
     not as its *stamps* say is left.
@@ -415,17 +453,29 @@ def _delete_files_on_disk(
     retries it. ``deleting`` means a removal running now, or a leftover whose
     files are already gone (missing at the rm, or a crash) awaiting recovery.  All
     try/except branches are contained here so no except clause is ever
-    stranded in a different scope from its try.
+    stranded in a different scope from its try. A disk that hangs raises
+    ``DiskHangs``: the rows stay ``deleting``, for recovery to tell once it answers.
     """
     try:
-        result = delete_tracked_files(
-            tracked_files,
-            allowed_roots=allowed_roots,
-            protected_paths=protected_paths,
-            sweep_sidecars_of=removed_paths,
-            note=partial(note_removal, conn),
-            stamps=stamps,
+        result: TrackedFilesResult = apart(
+            lambda ask: delete_tracked_files(
+                tracked_files,
+                allowed_roots=allowed_roots,
+                protected_paths=protected_paths,
+                sweep_sidecars_of=removed_paths,
+                note=ask,
+                stamps=stamps,
+            ),
+            partial(note_removal, conn),
         )
+    except DiskHangs:
+        logger.error(
+            "engine.delete.disk_hangs id=%s path=%r — its disk does not answer; what went is "
+            "told once it does",
+            row.id,
+            row.file_path,
+        )
+        raise
     except DeletionRefused as exc:
         # Safety refusal: the path or its mount is wrong, but the
         # action row is still valid — reset to pending so a later
@@ -505,6 +555,7 @@ def _remove_bare_folders(
     removed: list[str],
     allowed_roots: list[str],
     folder_limits: dict[str, str],
+    apart: _Apart,
 ) -> None:
     """Remove the folders *removed* left bare; a failure is logged and audited, never raised."""
     # A sidecar shares its video's folder, so it shares the limit too.
@@ -514,7 +565,12 @@ def _remove_bare_folders(
         if (limit := folder_limits.get(os.path.dirname(path))) is not None
     }
     try:
-        remove_empty_folders(removed, allowed_roots=allowed_roots, boundaries=boundaries)
+        apart(
+            lambda _: remove_empty_folders(
+                removed, allowed_roots=allowed_roots, boundaries=boundaries
+            ),
+            partial(note_removal, conn),
+        )
     # rationale: the files are already gone, so whatever goes wrong here must
     # not stop the pass booking them.
     except Exception as exc:
@@ -816,8 +872,11 @@ class DeletionExecutor:
         inactivity_days: int = 30,
         read_sessions: Callable[[], Sequence[PlexSession]] | None = None,
         roots: list[str] | None = None,
+        folders: Collection[str] = (),
     ) -> None:
         self._conn = conn
+        # The library folders of the disk files go from; a title's own unless given.
+        self._folders = folders
         # The folders files may go from, those of the settings unless given.
         self._roots = roots
         self._read_sessions = read_sessions
@@ -875,6 +934,9 @@ class DeletionExecutor:
            mark 'deleting', delete its tracked files, commit the audit.
         4. Live: record which roots or folders held rows back, for the storage panel.
         5. Clean up expired snoozes unless dry-run.
+
+        Raises ``DiskHangs`` when the disk stops answering while files go: their rows stay
+        ``deleting`` until recovery can tell what went.
 
         A live pass removes each title's files once the engine has forgotten them; while
         downloads are switched off, the engine is not running yet, or Sonarr or Radarr still
@@ -1457,7 +1519,12 @@ class DeletionExecutor:
             # Files sharing a folder walk only as far as the lowest limit allows.
             if folder not in limits or len(Path(limit).parts) > len(Path(limits[folder]).parts):
                 limits[folder] = limit
-        result = self._remove_with_engine(row, closing, allowed_roots, stamps)
+        apart = partial(
+            remove,
+            folders=self._folders or [os.path.dirname(path)],
+            rows=[claimed.id for claimed in (row, *co_located)],
+        )
+        result = self._remove_with_engine(row, closing, allowed_roots, stamps, apart)
         if result is None:
             for other in co_located:
                 repository.mark_delete_status(self._conn, other.id, "pending")
@@ -1467,7 +1534,7 @@ class DeletionExecutor:
         # before anything else can fail or the process can die.
         unrecorded = self._commit_record(row, closing, result)
         if result.removed:
-            _remove_bare_folders(self._conn, row, result.removed, allowed_roots, limits)
+            _remove_bare_folders(self._conn, row, result.removed, allowed_roots, limits, apart)
         closed = self._settle(row, closing, co_located, result, unrecorded)
         self._conn.commit()
         return closed, result.bytes_freed
@@ -1478,6 +1545,7 @@ class DeletionExecutor:
         closing: list[DeletionRow],
         allowed_roots: list[str],
         stamps: dict[str, Stamp | None],
+        apart: _Apart,
     ) -> _Removed | None:
         """Remove *closing*'s files and those the engine holds of them that Plex does not list,
         then have the engine forget what went.
@@ -1516,6 +1584,7 @@ class DeletionExecutor:
             removed_before,
             closing,
             expected,
+            apart,
         )
         if result is None:
             return None
