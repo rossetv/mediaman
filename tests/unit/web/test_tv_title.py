@@ -114,11 +114,11 @@ def test_a_show_marks_next_up_switches_season_on_focus_rest_and_plays_episodes()
         ("0", "line", "not answering"),
     ],
 )
-def test_a_film_request_is_confirmed_sent_and_its_outcome_told(
+def test_a_film_request_is_sent_at_once_and_its_outcome_told(
     status: str, where: str, said: str
 ) -> None:
     out = _run("titleRequest", status)
-    assert out["before"] == ["Get this film"] and "Get Glass" in out["asked"]
+    assert out["before"] == ["Get this film"] and not out["asked"]
     # A recommendation's own address is not the TV's: the TV asks by the TMDB id.
     assert out["bodies"] == [
         {"media_type": "movie", "tmdb_id": 77, "title": "Glass <b>Orchard</b>"}

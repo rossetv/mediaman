@@ -88,19 +88,38 @@ def test_the_button_has_the_icon_the_web_s_has(name: str) -> None:
 
 def test_the_button_is_one_element_from_get_to_play_and_keeps_the_focus() -> None:
     out = _run("getToPlay")
-    assert out["asked"]["buttons"] == ["Get it", "Not now"]
+    assert out.get("asked") is None
     assert out["sent"] == [{"media_type": "movie", "tmdb_id": 501, "title": "Quarry"}]
     assert [s["button"] for s in out["steps"]] == ["Get this film", "34% · 12 min left", "Play"]
     assert all(s["same"] and s["focused"] for s in out["steps"])
     assert out["errors"] == []
 
 
+@pytest.mark.parametrize(
+    ("how", "said"), [("stopped", ""), ("shared", "Still coming. Someone else asked for it too.")]
+)
+def test_one_press_asks_once_and_stop_takes_it_back_without_ever_taking_the_focus(
+    how: str, said: str
+) -> None:
+    out = _run("stop", how)
+    assert out["asked"] == 1
+    assert out["coming"][0][1:] == ["Stop"] and out["coming"][1] == "main"
+    assert out["back"] == "main" and out["on"] == ["btn", "Stop"]
+    assert out["sent"] == [{"key": "movie-501"}]
+    assert out["said"] == said
+    assert len(out["after"][0]) == 1 and out["after"][1] == "main"
+    if how == "stopped":
+        assert out["after"][0] == ["Get this film"]
+        # OK is deaf only for a moment where Stop left Get under the focus.
+        assert (out["atOnce"], out["later"]) == (1, 2)
+    assert out["errors"] == []
+
+
 def test_get_the_whole_show_sends_no_list_of_seasons_so_that_later_ones_come_too() -> None:
     out = _run("ask", "whole")
     assert out["button"] == "Get the whole show"
-    # Everything ticked and the button in focus: OK twice asks.
     assert (out["panel"]["ticked"], out["panel"]["button"]) == (3, "Get the whole show")
-    assert out["at"][0] == "btn"
+    assert out["at"] == ["row", "Season 1"]
     assert out["sent"] == [{"media_type": "tv", "tmdb_id": 601, "title": "Harbour Lights"}]
     assert out["errors"] == []
 
@@ -128,10 +147,10 @@ def test_every_season_of_a_show_already_followed_is_asked_for_by_name() -> None:
     assert "monitored_seasons" not in out["sent"][0]
 
 
-def test_a_show_of_one_season_has_its_tile_and_asks_by_a_question() -> None:
+def test_a_show_of_one_season_has_its_tile_and_is_asked_for_at_once() -> None:
     out = _run("seasons", 1)
-    assert out["tiles"] == 1 and out["panel"] is None
-    assert out["dialog"]["title"] == "Get Season 1?"
+    assert out["tiles"] == 1 and out.get("panel") is None and out.get("dialog") is None
+    assert out["sent"] == 1
     assert out["closed"][0] == "main" and out["end"] == ["tile", "Season 1"]
     assert out["errors"] == []
 
@@ -139,16 +158,15 @@ def test_a_show_of_one_season_has_its_tile_and_asks_by_a_question() -> None:
 @pytest.mark.parametrize(
     ("n", "ticked", "button"), [(5, 5, "Get the whole show"), (60, 1, "Get Season 1")]
 )
-def test_the_panel_of_seasons_walks_every_row_and_back_to_its_button(
+def test_the_panel_of_seasons_opens_on_its_list_and_walks_to_its_button(
     n: int, ticked: int, button: str
 ) -> None:
     out = _run("seasons", n)
     assert out["tiles"] == n and len(out["panel"]["rows"]) == n
     # A long show starts at its first season alone.
     assert (out["panel"]["ticked"], out["panel"]["button"]) == (ticked, button)
-    assert out["at"] == ["btn", button]
+    assert out["at"] == ["row", "Season 1"] and out["button"] == ["btn", button]
     assert out["last"] == ["row", f"Season {n}"] and out["top"] == ["row", "Season 1"]
-    assert out["back"] == ["btn", button]
     assert out["closed"][0] == "main" and out["end"] == ["tile", f"Season {n}"]
     assert out["errors"] == []
 
@@ -188,8 +206,7 @@ def test_the_content_under_the_tiles_follows_the_focus() -> None:
 
 def test_ok_on_a_season_not_here_asks_and_gets_it() -> None:
     out = _run("tileOk")
-    assert out["dialog"]["title"] == "Get Season 1 back?"
-    assert out["dialog"]["buttons"] == ["Get it back", "Not now"]
+    assert out.get("dialog") is None
     assert out["sent"] == [
         {"media_type": "tv", "tmdb_id": 601, "title": "Harbour Lights", "search_seasons": [1]}
     ]
@@ -233,7 +250,7 @@ def test_how_the_title_stands_is_read_only_while_it_may_change_and_is_seen(
     assert out["errors"] == []
 
 
-def test_a_title_nobody_can_look_for_yet_says_why_before_and_after_it_is_asked_for() -> None:
+def test_where_nothing_can_be_asked_for_ok_says_why_and_sends_nothing() -> None:
     out = _run("setup")
     sentence = "Downloading is not set up yet. An admin has to finish it."
     assert out["before"] == {
@@ -241,10 +258,10 @@ def test_a_title_nobody_can_look_for_yet_says_why_before_and_after_it_is_asked_f
         "line": sentence,
         "buttons": ["Get this film"],
     }
-    assert out["dialog"]["text"] == sentence
+    assert (out.get("dialog"), out["sent"]) == (None, 0)
     assert out["toast"] == sentence
-    for seen in (out["after"], out["reload"]):
-        assert (seen["button"], seen["line"]) == ("Not looking yet", sentence)
+    seen = out["reload"]
+    assert (seen["button"], seen["line"]) == ("Not looking yet", sentence)
     assert out["errors"] == []
 
 
@@ -258,7 +275,7 @@ def test_a_press_the_server_turns_down_says_why_under_the_title() -> None:
 def test_an_evicted_film_comes_back_by_re_download() -> None:
     out = _run("back")
     assert out["button"] == "Get it back"
-    assert out["dialog"]["title"] == "Get it back?"
+    assert out.get("dialog") is None
     assert out["sent"]["request"] == 0
     assert out["sent"]["again"] == [{"title": "Quarry", "tmdb_id": 501}]
 
@@ -278,27 +295,27 @@ def test_a_film_watched_to_its_end_elsewhere_keeps_no_place() -> None:
     assert out["errors"] == []
 
 
-def test_a_deleted_season_says_so_to_an_admin_and_offers_to_bring_it_back() -> None:
+def test_a_deleted_season_reads_like_any_other_and_offers_to_bring_it_back() -> None:
     said = _run("removed")
-    assert "Deleted by an admin." in said
+    assert "Deleted" not in said
     assert "Press OK to get it back." in said
 
 
-def test_a_deleted_season_is_unticked_among_the_seasons_to_get_and_says_why() -> None:
+def test_a_deleted_season_is_unticked_among_the_seasons_to_get() -> None:
     out = _run("deletedInPanel")
-    assert out["panel"]["notes"][0] == "Deleted by an admin"
+    assert out["panel"]["notes"][0] == "8 episodes"
     assert (out["panel"]["ticked"], out["panel"]["button"]) == (2, "Get 2 seasons")
     assert out["sent"][0]["search_seasons"] == [2, 3]
     assert out["button"] == "Get Season 1 back"
-    assert out["dialog"]["title"] == "Get Season 1 back?"
-    assert out["dialog"]["text"].startswith("Deleted by an admin.")
+    assert out.get("dialog") is None
+    assert out["one"][0]["search_seasons"] == [1]
     assert out["errors"] == []
 
 
 def test_a_show_an_admin_deleted_is_asked_to_come_back_whole() -> None:
     out = _run("allDeleted")
-    assert (out["button"], out["tile"]) == ("Get it back", "Deleted")
-    assert out["dialog"]["title"] == "Get it back?"
+    assert (out["button"], out["tile"]) == ("Get it back", "Not here")
+    assert out.get("dialog") is None
     assert out["sent"][0]["search_seasons"] == [1, 2, 3]
     assert out["errors"] == []
 

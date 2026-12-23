@@ -22,7 +22,7 @@ from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.responses import Response
 
 from mediaman.domain.auth import tv_viewer
@@ -31,6 +31,7 @@ from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
 from mediaman.domain.downloads import card_words, strip, titles
 from mediaman.domain.downloads.queue import DownloadsResponse
 from mediaman.domain.library import catalog
+from mediaman.domain.media_actions import jobs, withdraw
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
@@ -137,6 +138,12 @@ class _Keep(_KeepBody):
 
 class _Unkeep(_UnkeepBody):
     model_config = ConfigDict(extra="forbid")
+
+
+class _Stop(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(max_length=40)
 
 
 def _read[M: BaseModel](model: type[M]) -> Callable[[Request], Coroutine[Any, Any, M]]:
@@ -906,7 +913,20 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     if kind in ("movie", "show") and not body.get("backdrop_url"):
         # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
         extra["backdrop_url"] = _art(request, viewer.tv, key, _scale(request))
+    if "now" in body:
+        extra["now"] = _with_stop(request, viewer, body["now"])
     return _relay(request, viewer, answer, **extra)
+
+
+def _with_stop(request: Request, viewer: Viewer, now: dict[str, Any]) -> dict[str, Any]:
+    """*now* with ``stop``: the key app/stop takes back, while something this person asked for is
+    on its way; else None."""
+    key: str | None = (now.get("item") or {}).get("key")
+    if key is not None and not withdraw.offered(
+        get_db(), request.app.state.config.secret_key, viewer.username, key
+    ):
+        key = None
+    return {**now, "stop": key}
 
 
 @router.get("/api/tv/device/app/title/{ref}/now")
@@ -915,7 +935,9 @@ def app_title_now(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     if isinstance(viewer, Response):
         return viewer
     answer = api_watch_title_now(ref, request, username=viewer.username)
-    return _relay(request, viewer, answer)
+    body = _body(answer)
+    extra = _with_stop(request, viewer, body) if "seasons" in body else {}
+    return _relay(request, viewer, answer, **extra)
 
 
 @router.get("/api/tv/device/app/title/{ref}/season/{number}")
@@ -1006,6 +1028,23 @@ def app_request(
             media_type=body.media_type,
         )
     return _relay(request, viewer, answer, outcome=outcome)
+
+
+@router.post("/api/tv/device/app/stop")
+def app_stop(
+    request: Request, viewer: _RequestsViewer, body: Annotated[_Stop, Depends(_read(_Stop))]
+) -> Response:
+    """Take back the person's own request of a title; it goes on where somebody else wants it."""
+    if isinstance(viewer, Response):
+        return viewer
+    secret_key = request.app.state.config.secret_key
+    try:
+        outcome = withdraw.withdraw(get_db(), secret_key, viewer.username, body.key)
+    except jobs.JobError as exc:
+        status = {"gone": 404, "unavailable": 503, "failed": 502}.get(exc.code, 409)
+        return respond_err(exc.code, status=status, message=exc.message)
+    tv_viewer.audit(request, viewer, "stop", key=body.key, outcome=outcome)
+    return respond_ok({"outcome": outcome})
 
 
 @router.post("/api/tv/device/app/redownload")

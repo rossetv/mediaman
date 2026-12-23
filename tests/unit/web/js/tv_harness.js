@@ -1169,10 +1169,8 @@ Object.assign(APP, {
     t.answers['app/title/movie-101/now'] = NOW({ library_ref: null });
     const before = t.labels();
     t.hit('Get this film');
-    await t.step(20);
-    const asked = t.dialog();
-    t.hit('Get it', '.tvx-btn');
     await t.step(50);
+    const asked = t.dialog();
     const focused = t.win.TV.focus.current();
     return { before, asked, bodies: t.bodies('app/request'), said: t.toast(), line: t.appDoc.querySelector('.tvt-note').textContent, after: t.labels(), focused: focused && focused.textContent };
   },

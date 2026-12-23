@@ -31,6 +31,7 @@
   var LONG_NAME = 30;         // letters past which a title's name is drawn smaller
   var BUSY_MS = 8000;         // a play asked for holds its buttons this long, while the player comes
   var RETRY_MS = 800;         // a Try again shows it is asking at least this long
+  var DEAF_MS = 500;          // OK does nothing this long where the button under the focus became another
   var SOON_MS = 2000;         // `now` while a search answers a press
   var MOVING_MS = 5000;       // ... while something downloads or waits its turn
   var WAITING_MS = 30000;     // ... while something is only looked for
@@ -44,6 +45,7 @@
   // A TV is everyone's in the room: it says where the title turns up, not whom an email goes to.
   var MAILED = /You’ll get an email when it’s ready\.$/;
   var TURNS_UP = 'You’ll find it under Find when it’s ready.';
+  var SHARED = 'Still coming. Someone else asked for it too.';
   var ONCE_OUT = 'It’s looked for by itself once it’s out.';
   var HELD = /^(movie|show)-[0-9]+$/;   // a library title's ref
 
@@ -306,7 +308,7 @@
   function draw(el, args) {
     var s = {
       el: el, args: args || {}, gone: false, data: null, now: null, parts: null, season: null,
-      seasons: {}, ahead: {}, turn: 0, presses: 0, pressedAt: 0, starts: 0, failing: 0,
+      seasons: {}, ahead: {}, turn: 0, presses: 0, pressedAt: 0, starts: 0, failing: 0, deafTill: 0,
     };
     el.mmTitle = s;
     titles.push(s);
@@ -514,6 +516,8 @@
     p.say = p.main.appendChild(node('span', 'tvt-say'));
     p.main.onclick = TV.safe(function () { press(s); });
     p.extras = {};
+    // Coming back up into the buttons never lands on Stop.
+    p.btns.mmRow.entry = function () { return p.btns.children[p.btns.mmLast] === p.extras.stop ? p.main : null; };
     p.blank = p.head.appendChild(node('span', 'tvt-blank is-none'));
     p.low = s.page.node.appendChild(node('div', 'tvt-low'));
     p.tiles = strip(s.page, p.low, '', 'is-tiles', { still: true, onFocus: function (item, at, how) { onTile(s, item, how); } });
@@ -618,8 +622,10 @@
   }
 
   function paintMain(s, m) {
-    var p = s.parts, b = p.main;
-    if (s.main && s.main.mode !== m.mode) b.classList.remove('is-' + s.main.mode);
+    var p = s.parts, b = p.main, was = s.main && s.main.mode;
+    // A second OK meant for Get, or for the progress, must not land on what took its place.
+    if (was !== m.mode && TV.focus.current() === b && (was === 'get' || (m.mode === 'play' && (was === 'way' || was === 'stuck')))) deafen(s);
+    if (was && was !== m.mode) b.classList.remove('is-' + was);
     s.main = m;
     b.classList.add('is-' + m.mode);
     b.classList[s.trying || (s.asking && m.mode === 'get') ? 'add' : 'remove']('is-busy');
@@ -638,6 +644,8 @@
     void p.say.offsetWidth;
     p.say.className = 'tvt-say is-new';
   }
+
+  function deafen(s) { s.deafTill = Date.now() + DEAF_MS; }
 
   function seasonsAsked(s) {
     var d = s.data;
@@ -661,6 +669,7 @@
       if (made.mmSay.textContent !== label) made.mmSay.textContent = label;
       want.push(made);
     }
+    if (s.now.stop) extra('stop', 'Stop', function () { stop(s); });
     if (s.playGo && s.playGo.resume) extra('over', 'Start over', function () { play(s, s.playGo.key, 0); });
     var can = stand.mode === 'play' ? seasonsAsked(s) : [];
     if (can.length) extra('more', can.length === 1 ? 'Get ' + can[0].name + (deleted(can[0]) ? ' back' : '') : 'Get more seasons', function () { askMore(s); }, 'i-download');
@@ -673,7 +682,10 @@
       if (want.indexOf(old) >= 0) continue;
       var had = TV.focus.current() === old;
       row.removeChild(old);
-      if (had) TV.focus.to(p.main);
+      if (had) {
+        TV.focus.to(p.main);
+        if (old === p.extras.stop) deafen(s);
+      }
     }
     for (i = 1; i < want.length; i++) if (row.children[i] !== want[i]) row.insertBefore(want[i], row.children[i] || null);
   }
@@ -706,6 +718,7 @@
       for (var name in s.now) if (s.now.hasOwnProperty(name)) told[name] = s.now[name];
       told.mail = 'on';
       told.mailed = true;
+      told.seasons = s.now.seasons.map(function (n) { return n.askable ? plain(n) : n; });
       var line = W.line(s.data, told, !!s.data.admin);
       if (line) { text = line.text.replace(MAILED, TURNS_UP); bad = line.bad; }
       if (!text && s.playGo) text = s.playGo.left;
@@ -718,11 +731,14 @@
 
   function press(s) {
     var mode = s.main.mode;
+    if (Date.now() < s.deafTill) return;
     if (mode === 'play') {
       if (s.playGo) play(s, s.playGo.key, s.playGo.at);
     } else if (mode === 'get') {
-      if (s.data.kind === 'movie') askFilm(s);
-      else if (seasonsAsked(s).length > 1 && seasonsAsked(s).every(deleted)) askBack(s);
+      var can = seasonsAsked(s);
+      if (s.data.kind === 'movie') {
+        if (s.now.evicted) again(s); else request(s, null);
+      } else if (can.length > 1 && can.every(deleted)) request(s, can.map(function (season) { return season.number; }));
       else askMore(s);
     } else if (mode === 'off') readNow(s);
     else if (mode === 'retry') retry(s);
@@ -939,13 +955,12 @@
 
   /* The few words a tile has room for. */
   function tileWords(s, season) {
-    var n = season.now;
+    var n = season.now && plain(season.now);
     if (!n) return '';
     var row = W.season(n, !!s.data.admin, s.now);
     // Its number says more than which episode it is of.
     if (row.mark === 'dl') return row.text.replace(/^(Episode \d+ · \d+%).*$/, '$1');
     // The rest of the words has no room.
-    if (row.mark === 'off' && deleted(season)) return 'Deleted';
     if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
     return toldOf(s, n, row, row.text.split(/ · |\. | to make | because /)[0]);
@@ -1033,9 +1048,9 @@
     if (!season) return;
     choose(s, number);
     if (here(season)) TV.focus.into(s.parts.eps.track, 'down');
-    else if (byNumber(seasonsAsked(s), number)) askFor(s, season);
+    else if (byNumber(seasonsAsked(s), number)) request(s, [number]);
     else if (season.now) {
-      TV.toast(season.name + ': ' + W.season(season.now, !!s.data.admin, s.now).text + answered(s, season.now.part));
+      TV.toast(season.name + ': ' + W.season(plain(season.now), !!s.data.admin, s.now).text + answered(s, season.now.part));
     }
   }
 
@@ -1043,7 +1058,7 @@
 
   /* How a season that has no episodes here stands, and what OK on its tile does. */
   function seasonSaid(s, season) {
-    var n = season.now;
+    var n = season.now && plain(season.now);
     if (!n) return 'Not in your library.';
     var row = W.season(n, !!s.data.admin, s.now), said;
     if (n.evicted && row.mark === 'off') said = n.evicted.said;
@@ -1265,45 +1280,25 @@
 
   /* ── asking ── */
 
-  /* Asked first, as the press cannot be taken back here. */
-  function askFilm(s) {
-    var name = s.data.title, evicted = s.now.evicted;
-    TV.dialog({
-      title: evicted ? 'Get it back?' : 'Get ' + (name.length > LONG_NAME ? 'this film' : name) + '?',
-      text: s.now.setup || (s.now.airs ? ONCE_OUT : TURNS_UP),
-      buttons: [{ label: evicted ? 'Get it back' : 'Get it', go: function () { if (evicted) again(s); else request(s, null); } }, { label: 'Not now' }],
-    });
-  }
-
   /* A season an admin deleted, which only a press that says so brings back. */
   function deleted(season) { return season.now.refusal === 'removed'; }
 
-  /* A show an admin deleted, all of which the button has back. */
-  function askBack(s) {
-    var numbers = seasonsAsked(s).map(function (season) { return season.number; });
-    TV.dialog({
-      title: 'Get it back?',
-      text: s.now.setup || 'Deleted by an admin. ' + who(numbers) + '. ' + TURNS_UP,
-      buttons: [{ label: 'Get it back', go: function () { request(s, numbers); } }, { label: 'Not now' }],
-    });
+  /* The season's standing *n* as its words are made of it: one an admin deleted reads as any other. */
+  function plain(n) {
+    if (n.refusal !== 'removed') return n;
+    var out = {};
+    for (var key in n) if (n.hasOwnProperty(key)) out[key] = n[key];
+    out.refusal = null;
+    return out;
   }
 
-  /* One season, asked first. */
-  function askFor(s, season) {
-    var n = season.now, count = countOf(season), back = n.evicted || deleted(season);
-    TV.dialog({
-      title: 'Get ' + season.name + (back ? ' back?' : '?'),
-      text: s.now.setup || (deleted(season) ? 'Deleted by an admin. ' : '') + (n.status === 'not_out' ? ONCE_OUT : (count ? episodesSaid(count) + '. ' : '') + TURNS_UP),
-      buttons: [{ label: back ? 'Get it back' : 'Get it', go: function () { request(s, [season.number]); } }, { label: 'Not now' }],
-    });
-  }
-
-  /* A panel of the seasons that may be asked for, ticked and its button in focus, so that OK
-     twice asks. A long show is ticked at its first season alone, and none that an admin deleted is. */
+  /* A panel of the seasons that may be asked for, ticked, with the focus on the list. A long show is
+     ticked at its first season alone, and none that an admin deleted is. One season is asked for at
+     once. */
   function askMore(s) {
     var can = seasonsAsked(s);
     if (!can.length) return;
-    if (can.length === 1) { askFor(s, can[0]); return; }
+    if (can.length === 1) { request(s, [can[0].number]); return; }
     var kept = can.filter(function (season) { return !deleted(season); });
     var out = kept.filter(function (season) { return season.now.status !== 'not_out'; });
     var chosen = (out.length > 5 ? [out[0]] : kept).map(function (season) { return season.number; });
@@ -1350,7 +1345,7 @@
       row.setAttribute('aria-checked', chosen.indexOf(season.number) >= 0 ? 'true' : 'false');
       row.appendChild(node('i', '', '✓'));
       row.appendChild(node('span', '', season.name));
-      row.appendChild(node('small', '', season.now.status === 'not_out' || deleted(season) ? W.season(season.now, !!s.data.admin, s.now).text
+      row.appendChild(node('small', '', season.now.status === 'not_out' ? W.season(plain(season.now), !!s.data.admin, s.now).text
         : countOf(season) ? episodesSaid(countOf(season)) : ''));
       row.mmNumber = season.number;
       row.onclick = TV.safe(toggle);
@@ -1364,7 +1359,7 @@
       TV.close(function () { request(s, numbers); });
     });
     count();
-    TV.layer(dim, { focus: chosen.length ? can.length : 0 });
+    TV.layer(dim, { focus: 0 });
   }
 
   /* 'Season 3', 'Seasons 2 and 3', 'Seasons 1, 2 and 3'. */
@@ -1413,6 +1408,8 @@
       s.starts = 0;
       var told = said(status, got);
       if (told && told.ok) {
+        // Until how it stands is read, its button still says what was just pressed.
+        deafen(s);
         if (told.words) TV.toast(told.words);
       } else if (told && s.parts) {
         // Said under the title, with its button as it was.
@@ -1426,6 +1423,7 @@
   }
 
   function request(s, numbers) {
+    if (s.now.setup) { TV.toast(s.now.setup); return; }
     var body = requestBody(s, numbers);
     if (!body) { TV.toast('It can’t be asked for just now.'); return; }
     var title = s.data.title + (numbers ? ' · ' + who(numbers) : '');
@@ -1434,6 +1432,7 @@
 
   /* An evicted film comes back by Re-download, which anyone may press. */
   function again(s) {
+    if (s.now.setup) { TV.toast(s.now.setup); return; }
     var asked = s.now.evicted && s.now.evicted.request, body = asked && asked.body;
     if (!body || !body.tmdb_id) { TV.toast('It can’t be asked for just now.'); return; }
     send(s, 'app/redownload', { title: String(body.title || s.data.title || '').slice(0, 256), tmdb_id: body.tmdb_id }, function (status, got) {
@@ -1441,6 +1440,16 @@
       if (status === 409 && NO_VIEWER[got.error]) return null;
       var told = got.setup || (typeof got.message === 'string' && got.message.length < 200 ? got.message : '');
       return { words: status === 0 ? OFFLINE : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t get it. Try again.') };
+    });
+  }
+
+  /* Takes back this person's own request of the title. */
+  function stop(s) {
+    if (Date.now() < s.deafTill) return;
+    send(s, 'app/stop', { key: s.now.stop }, function (status, got) {
+      if (status === 200 && got.ok !== false) return { words: got.outcome === 'shared' ? SHARED : '', ok: true };
+      if (status === 409 && NO_VIEWER[got.error]) return null;
+      return { words: status === 0 ? OFFLINE : got.message || 'Couldn’t stop it. Try again.' };
     });
   }
 
