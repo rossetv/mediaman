@@ -12,7 +12,9 @@ from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey, TitleStatus
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.media_actions import withdraw
 from mediaman.shared.time import now_utc
+from mediaman.web.routes import downloads_act
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     _DUNE,
     amy,
@@ -75,6 +77,22 @@ def test_a_persons_own_request_is_taken_back_once_with_its_mail(tv, home, conn, 
     now = tv.get(_NOW).json()
     assert (now["item"], now["stop"]) == (None, None)
     assert _stop(tv).status_code == 404
+
+
+def test_a_stop_from_the_tv_waits_its_turn_with_the_webs_presses(
+    tv, home, conn, engine, monkeypatch
+):
+    held = []
+    monkeypatch.setattr(
+        withdraw,
+        "withdraw",
+        lambda *args: held.append(downloads_act._PRESS_LOCK.locked()) or "gone",
+    )
+    _ask(tv, conn, "amy")
+
+    _stop(tv)
+
+    assert held == [True]
 
 
 def test_a_title_somebody_else_asked_for_too_goes_on_for_them(tv, home, conn, engine):

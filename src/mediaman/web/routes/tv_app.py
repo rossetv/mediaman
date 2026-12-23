@@ -49,6 +49,7 @@ from mediaman.web.repository import watch_library as lib
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes import downloads_strip
 from mediaman.web.routes._ids import RowId
+from mediaman.web.routes.downloads_act import _PRESS_LOCK
 from mediaman.web.routes.downloads_strip import api_downloads_strip
 from mediaman.web.routes.library_api.redownload import _RedownloadRequest, api_media_redownload
 from mediaman.web.routes.search import assist
@@ -1051,7 +1052,8 @@ def app_stop(
         return viewer
     secret_key = request.app.state.config.secret_key
     try:
-        outcome = withdraw.withdraw(get_db(), secret_key, viewer.username, body.key)
+        with _PRESS_LOCK:
+            outcome = withdraw.withdraw(get_db(), secret_key, viewer.username, body.key)
     except jobs.JobError as exc:
         status = {"gone": 404, "unavailable": 503, "failed": 502}.get(exc.code, 409)
         return respond_err(exc.code, status=status, message=exc.message)
