@@ -127,12 +127,25 @@ async function door() {
   return out;
 }
 
-async function list(hash) {
+/* The real MM.api over a fetch that answers from *server*, for what its memory of reads changes. */
+const realApi = (server) => [
+  (win) => {
+    win.fetch = (url) => {
+      const body = url === '/api/engine/downloading' ? server.downloading : url === '/api/setup/state' ? server.state : {};
+      return Promise.resolve({ ok: true, status: 200, redirected: false, json: () => Promise.resolve(body) });
+    };
+  },
+  'core/api.js',
+];
+
+async function list(hash, real) {
   const server = { state: STATE.nothing_connected };
+  if (real) Object.assign(server, real);
   const asked = [], told = [], went = [], bodies = {}, history = [{ state: null, hash }];
   let sure = false, at = 0;
   const location = { pathname: '/setup', get hash() { return history[at].hash; }, assign: (url) => went.push(url), replace: (url) => went.push(url) };
   const page = load([
+    ...(real ? realApi(server) : []),
     'setup/state.js', 'setup/ui.js',
     (win) => {
       const hashOf = (url) => (url.includes('#') ? url.slice(url.indexOf('#')) : '');
@@ -167,6 +180,18 @@ async function list(hash) {
   const row = (name) => doc.querySelector('[aria-controls="fs-row-' + name + '"]');
   const where = () => ({ open: rows(), hash: location.hash, entries: history.length, at });
   return { page, doc, server, asked, told, went, bodies, row, where, click: (node) => click(doc, node), yes: () => { sure = true; } };
+}
+
+// Back from NZBGet's own tab a moment after the list last asked about it.
+async function back() {
+  const p = await list('', { state: STATE.ready_for_a_title, downloading: downloading([problem('nzbget_down', 'stop', 'nzbget')]) });
+  const line = () => p.row('nzbget').textContent;
+  const before = line();
+  p.server.downloading = downloading([]);
+  p.click(p.row('tmdb'));
+  p.doc.listeners.visibilitychange.forEach((fn) => fn({}));
+  await p.page.settle();
+  return { before, after: line() };
 }
 
 async function page() {
@@ -219,7 +244,7 @@ async function page() {
   return out;
 }
 
-const scenarios = { state, door, page };
+const scenarios = { state, door, page, back };
 (async () => {
   const name = process.argv[2];
   const out = await scenarios[name]();
