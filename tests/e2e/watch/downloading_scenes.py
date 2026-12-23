@@ -8,7 +8,9 @@ made up.
 from __future__ import annotations
 
 import copy
+import html
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -242,6 +244,19 @@ def read(scene: str) -> dict[str, Any]:
     return copy.deepcopy(body)
 
 
+def send_with_pane(page: Any, known: dict[str, Any] | None) -> None:
+    """Have Settings' pane come with *known* as what it holds of downloading, or with nothing, in
+    place of what the app holds."""
+    sent = "" if known is None else f" data-known='{html.escape(json.dumps(known))}'"
+
+    def pane(route: Any) -> None:
+        response = route.fetch()
+        body = re.sub(r" data-known='[^']*'", lambda _: sent, response.text())
+        route.fulfill(response=response, body=body)
+
+    page.route("**/settings?pane=1*", pane)
+
+
 def stand_in(page: Any, scene: str, refuse: dict[str, Any] | None = None) -> list[tuple[str, str]]:
     """Answer the page's reads with *scene*, and every write with success, or with *refuse* as a
     422's detail. Returns the writes made, as (method, path) pairs, filled as they come."""
@@ -265,4 +280,5 @@ def stand_in(page: Any, scene: str, refuse: dict[str, Any] | None = None) -> lis
 
     for pattern in ("downloading", "downloading/**", "indexers**", "clients**", "path-mappings**"):
         page.route(f"**/api/engine/{pattern}", answer)
+    send_with_pane(page, None)
     return writes
