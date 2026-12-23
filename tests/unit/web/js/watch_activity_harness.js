@@ -120,41 +120,45 @@ async function page(opts = {}) {
   }
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const ctx = {
-    document: doc, console, Date: Clocked, URL,
+    document: doc, console, Date: Clocked, URL, AbortController, encodeURIComponent,
     setTimeout: (fn, ms) => { timers.push({ fn, at: clock.now + (ms || 0) }); return timers.length; },
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     CustomEvent: class { constructor(type, init) { Object.assign(this, { type, ...init }); } },
     getComputedStyle: () => ({ getPropertyValue: () => '', transform: 'none' }),
     matchMedia: (q) => ({ matches: /reduce/.test(q) ? !opts.motion : false }),
     innerHeight: 900, innerWidth: 1440,
-    location: { pathname: '/', search: '', assign: (to) => went.push(to) },
+    location: { pathname: '/', search: '', hash: '', get href() { return 'http://mediaman.test/'; }, set href(to) { went.push(to); }, assign: (to) => went.push(to) },
     addEventListener() {},
+    removeEventListener() {},
     UIFeedback: { dismissConfirm() {} },
   };
   ctx.window = ctx;
   const told = [];
   doc.dispatchEvent = (e) => { told.push(e.type); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
-  ctx.MM = {
-    inertPage: { hold() {}, release() {} },
-    downloading: { subscribe: (fn) => strip.push(fn) },
-    api: {
-      poll: (fn) => fn,
-      loginUrl: () => '/login?out=expired',
-      messageOf: (err, fallback) => err.message || fallback,
-      get: (url) => {
-        asked.push(url);
-        const m = /period=(\w+)/.exec(url);
-        if (m) return server.past(m[1]);
-        if (url === '/api/activity' && server.held) return new Promise((resolve) => server.held.push(() => resolve(copy(server.answer))));
-        if (url === '/api/activity') return server.refuse ? Promise.reject(server.refuse) : Promise.resolve(copy(server.answer));
-        return Promise.reject(new Error('not here'));
-      },
-      post: (url, body) => { posted.push([url, body]); return server.post ? server.post() : Promise.resolve({ failed: [] }); },
-    },
+  /* What the server sends back; *given*: an answer, or {status, message} it refuses with (0: out of reach). */
+  const reply = (given) => {
+    if (given && given.status === 0) return Promise.reject(new TypeError('Failed to fetch'));
+    const status = (given && given.status) || 200;
+    return Promise.resolve({ ok: status < 400, status, redirected: false, url: '', json: () => Promise.resolve(copy(status < 400 ? given : { message: given.message })) });
   };
+  ctx.fetch = (url, how) => {
+    // One never answered ends only as it is let go.
+    if (server.hangs && server.hangs.test(url)) {
+      return new Promise((resolve, reject) => how.signal && how.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+    }
+    if (how.method === 'POST') { posted.push(how.body ? [url, JSON.parse(how.body)] : [url]); return server.post ? server.post().then(reply) : reply({ failed: [] }); }
+    asked.push(url);
+    if (server.refuse) return reply(server.refuse);
+    const m = /period=(\w+)/.exec(url);
+    if (m) return server.past(m[1]).then(reply, () => reply({ status: 500 }));
+    if (url !== '/api/activity') return reply({ status: 500 });
+    if (server.held) return new Promise((resolve) => server.held.push(() => resolve(reply(server.answer))));
+    return reply(server.answer);
+  };
+  ctx.MM = { inertPage: { hold() {}, release() {} }, downloading: { subscribe: (fn) => strip.push(fn) } };
   vm.createContext(ctx);
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
-  ['core/dom.js', 'downloads/say.js', 'downloads/list.js', 'watch/core.js'].forEach(run);
+  ['core/api.js', 'core/dom.js', 'downloads/say.js', 'downloads/list.js', 'watch/core.js'].forEach(run);
   // The one script the page loads by itself: what Settings says of a problem.
   const headAppend = doc.head.append.bind(doc.head);
   doc.head.append = (s) => { headAppend(s); if (s.getAttribute('src') === 'words.js') { run('settings/downloading/words.js'); s.onload(); } };
@@ -171,6 +175,7 @@ async function page(opts = {}) {
   const p = {
     doc, ctx, $, one, asked, posted, server, told, went, strip, clock,
     count: (url) => asked.filter((u) => u === url).length,
+    async straight(tab) { layer.open(tab, 'start'); await settle(); },
     async click(node) { click(doc, node); await settle(); },
     async open() { await p.click($('meter')); await p.click($('space-tab-activity')); },
     // Time goes by: every timer due by then runs, in its order.
@@ -346,20 +351,34 @@ const scenarios = {
     p.server.post = () => Promise.resolve({ failed: [{ code: 'nzbget_login', about: 'nzbget', level: 'stop' }] });
     await p.click(p.one('[data-press="retry"]'));
     const other = p.needs()[0];
-    p.server.post = () => Promise.reject({ message: 'Too many checks. Try again in a minute.' });
+    p.server.post = () => Promise.resolve({ status: 429, message: 'Too many checks. Try again in a minute.' });
     await p.click(p.one('[data-press="retry"]'));
-    return { posted: p.posted[0], still, other, refused: p.needs()[0] };
+    const refused = p.needs()[0];
+    await p.pass(40000);
+    return { posted: p.posted[0], still, other, refused, later: p.needs()[0] };
   },
   async ways() {
     const p = await page({ needs: [room], now: [entry('downloading', 'downloading', 'Downloading A', { to: 'downloads' })] });
     const pressed = [];
+    let back = null;
+    p.ctx.MM.downloads.panel = { returnTo(fn) { back = fn; } };
     p.one('.dl-chip').addEventListener('click', () => pressed.push(p.$('space').inert));
     await p.open();
     await p.click(p.one('.act-row .btn'));
     const tab = p.$('space-tab-storage').getAttribute('aria-selected');
     await p.click(p.$('space-tab-activity'));
-    await p.click(p.one('[data-dl-open]'));
-    return { tab, pressed };
+    const row = p.one('[data-dl-open]');
+    // As WebKit: a press gives a link no focus.
+    p.one('.space__panel').focus();
+    await p.click(row);
+    back(false);
+    await settle();
+    const again = { open: !p.$('space').inert, on: p.$('space-tab-activity').getAttribute('aria-selected'), focus: p.doc.activeElement === row };
+    // To the search on the page: the panel does not come back over it.
+    await p.click(row);
+    back(true);
+    await settle();
+    return { tab, pressed, again, search: !p.$('space').inert };
   },
   async unknown() {
     const away = { total: null, dl: 12, plex: null, mm: 1, other: null };
@@ -473,9 +492,60 @@ const scenarios = {
     p.server.refuse = { status: 401 };
     await p.pass(2000);
     const was = p.count(live);
-    await p.pass(20000);
+    // Nothing else the panel asks takes the page away under the person either.
+    await p.pass(60000);
+    const left = p.went.length;
     await p.click(p.one('.act-again'));
-    return { title: p.title(), lines: !p.one('.act-body').hidden, asked: p.count(live) - was, went: p.went };
+    return { title: p.title(), lines: !p.one('.act-body').hidden, asked: p.count(live) - was, left, went: p.went };
+  },
+  // One press refused as signed out says so, too.
+  async pressSignedOut() {
+    const p = await page({ needs: [paused] });
+    await p.open();
+    p.server.post = () => Promise.resolve({ status: 401 });
+    await p.click(p.one('[data-press="resume"]'));
+    return { title: p.title(), went: p.went };
+  },
+  // A server that takes the request and never answers is given up on, and asked again.
+  async hangs() {
+    const p = await page({ needs: [paused] });
+    await p.open();
+    p.server.hangs = /activity$/;
+    await p.pass(30000);
+    const away = { title: p.title(), under: p.under(), off: p.one('.act-body').inert, count: p.$('space-tab-activity').querySelector('.space-tab__count').textContent };
+    p.server.hangs = null;
+    await p.pass(20000);
+    const back = { title: p.title(), off: p.one('.act-body').inert };
+    p.server.hangs = /resume$/;
+    await p.click(p.one('[data-press="resume"]'));
+    const pressed = p.needs()[0].button;
+    await p.pass(60000);
+    return { away, back, pressed, then: p.needs()[0], past: null };
+  },
+  async pastHangs() {
+    const p = await page();
+    p.server.hangs = /history/;
+    await p.open();
+    await p.click(p.one('[data-measure="cpu"]'));
+    await p.pass(60000);
+    const fail = p.one('.act-graph__fail');
+    return { said: fail && fail.textContent };
+  },
+  async onHold() {
+    const p = await page({ now: [entry('on_hold', 'on_hold', '4 titles are on hold', { why: 'A, B and 2 more', to: 'downloads' })] });
+    await p.open();
+    const icon = p.doc.querySelectorAll('.act-list')[1].querySelector('.act-sign');
+    return { line: p.now()[0], sign: icon.querySelector('use').getAttribute('href'), live: icon.classList.contains('is-live') };
+  },
+  // Opened at Activity by its address, the other tabs' lists are asked for once one of them is.
+  async straight() {
+    const p = await page();
+    const lists = () => p.asked.filter((u) => u.startsWith('/api/dashboard/reclaimable')).length;
+    await p.straight('activity');
+    await p.pass(20000);
+    const on = lists();
+    await p.click(p.$('space-tab-storage'));
+    return { on, then: lists() };
   },
   // The meter's dot goes by the header's own asking, and outlives the meter's figures being drawn again.
   async dot() {

@@ -388,8 +388,9 @@
   var refreshSeq = 0;
   var refreshWaiting = false;
 
+  /* On Activity, which says itself that one is signed out, nothing asked here leaves for the sign-in page. */
   function get(url) {
-    return MM.api.get(url).then(function (data) { return { data: data }; }, function () { return { error: true }; });
+    return MM.api.get(url, tab === 'activity' && isOpen ? { stay: true } : undefined).then(function (data) { return { data: data }; }, function () { return { error: true }; });
   }
 
   /* Ask again for everything that is, or will be, on show. Resolves true when the page shows the
@@ -399,7 +400,7 @@
     refreshWaiting = false;
     var seq = ++refreshSeq;
     var gen = keepGen;
-    var lists = isOpen;
+    var lists = isOpen && tab !== 'activity'; // it shows none of them
     return Promise.all([
       get('/api/dashboard/stats'),
       lists ? get('/api/dashboard/reclaimable?limit=' + (SHOW + 1)) : null,
@@ -757,17 +758,29 @@
 
   /* What had the focus may have been drawn again since: the one now in its place has it. */
   function refocus() {
-    var to = left && left.key && !root.contains(left.node) ? root.querySelector(left.key) : null;
-    if (to) to.focus({ preventScroll: true });
+    var to = !left ? null : root.contains(left.node) ? left.node : left.key ? root.querySelector(left.key) : null;
+    if (!to) return;
+    to.focus({ preventScroll: true });
+    if (watch.activity && panes.activity.contains(to) && document.activeElement !== to) watch.activity.refocus(to);
   }
 
-  /* *under*: something opened over it, and has the focus. */
-  function hide(under) {
+  /* As it was left, with the focus where it was. */
+  function comeBack(name) {
+    show(name, false);
+    refocus();
+    setTimeout(function () {
+      if (isOpen && !root.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    }, 0);
+  }
+
+  /* *under*: something opened over it, and has the focus; *from*: what was pressed for it, which
+     WebKit gives no focus. */
+  function hide(under, from) {
     if (!isOpen) return;
     isOpen = false;
     schedule();
     stay();
-    var active = document.activeElement;
+    var active = from || document.activeElement;
     left = root.contains(active) ? { node: active, key: focusKey(active) } : null;
     land();
     // What it asks is of the panel: it must not outlive it, over a page that has the focus.
@@ -800,18 +813,13 @@
       return m && (!m[1] || panes[m[1]]) ? m[1] || 'storage' : null;
     },
     open: function (name, how) {
-      if (isOpen) { setTab(name, true); return; }
+      if (isOpen) { goTab(name, true); return; }
       var from = how === 'pop' && gridNode() && !gridNode().hidden && gridNode().hasAttribute('inert') ? takeOff(gridSpots()) : null;
       // Back to the panel: address.js puts the focus where it was, if that is still there.
       if (how !== 'pop') opener = null;
-      show(name, how !== 'pop');
+      if (how === 'pop') comeBack(name);
+      else show(name, true);
       if (from) fly(from, panelSpots, panel);
-      if (how === 'pop') {
-        refocus();
-        setTimeout(function () {
-          if (isOpen && !root.contains(document.activeElement)) panel.focus({ preventScroll: true });
-        }, 0);
-      }
     },
     close: function (how) {
       // Forward to All titles: it has the focus, and its place once the page is back at its scroll.
@@ -1045,18 +1053,24 @@
   // from the link as it does anywhere.
   root.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href^="/settings"], a[href^="/?you="]');
-    if (a && isOpen) hide(true);
+    if (a && isOpen) hide(true, a);
   }, true);
 
-  // A line's way to another tab, or to Downloads, which takes the panel's place.
+  // A line's way to another tab, or to Downloads, which stands over the panel: once that has gone
+  // the panel is there again, unless it led on to somewhere else.
   root.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('[data-space-go], [data-dl-open]');
     if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (a.hasAttribute('data-space-go')) { chooseTab(a.getAttribute('data-space-go'), true); return; }
     e.stopPropagation();
-    // From the page, once the panel has left its place in the history.
-    watch.address.close('storage', function () { document.querySelector('.dl-chip').click(); });
+    hide(true, a);
+    MM.downloads.panel.returnTo(function (onward) {
+      if (isOpen || watch.address.top() !== 'storage') return;
+      if (onward) { watch.address.close('storage'); return; }
+      comeBack(tab);
+    });
+    document.querySelector('.dl-chip').click();
   });
 
   document.addEventListener('keydown', function (e) {
@@ -1151,8 +1165,15 @@
     tellTab();
   }
 
-  function chooseTab(name, focus) {
+  /* Activity asks for none of what the other tabs show. */
+  function goTab(name, focus) {
+    var behind = tab === 'activity' && name !== tab;
     setTab(name, focus);
+    if (behind) refreshQuietly();
+  }
+
+  function chooseTab(name, focus) {
+    goTab(name, focus);
     watch.address.replace('storage', watch.address.url({}, hashOf(name)));
   }
 

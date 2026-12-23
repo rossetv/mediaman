@@ -90,7 +90,7 @@ def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed()
         "movie-501": "The download is password protected",
         "movie-502": "Films is full. This one needs 24 GB more. "
         "It goes on by itself once there is room.",
-        "tv-602": "Paused in the download program.",
+        "tv-602": "Paused in NZBGet.",
         "tv-603": "Episode 2: The copy is locked with a password",
         "movie-506": "Two went, 13 GB. Hollow Summer was kept meanwhile. 11 GB more is needed.",
     }
@@ -331,6 +331,8 @@ def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -
     causes = {code: note[1] for code, note in notes["causes"].items()}
     # Only a program that does not answer is said not to be answering.
     assert [code for code, line in causes.items() if "isn’t answering" in line] == ["nzbget_down"]
+    assert causes["nzbget_down"] == "NZBGet isn’t answering."
+    assert causes["nzbget_paused"] == "NZBGet is paused."
     assert "login" in causes["nzbget_login"] and "address" in causes["nzbget_address"]
     assert "switched off" in causes["nzbget_off"] and "connected" in causes["no_nzbget"]
     assert all(
@@ -342,6 +344,9 @@ def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -
     # Two indexers out of searches are one thing.
     assert len(notes["spent"]) == 1
     assert len(notes["several"]) == 3
+    # An admin knows the program by its name; nobody else is told of one.
+    assert not [code for code, line in causes.items() if "download program" in line]
+    assert "NZBGet" not in str(notes["viewer"])
     assert [note[2] for note in notes["viewer"]] == [None]
     assert notes["none"] == []
     assert [note[0] for note in notes["lost"]] == ["Can’t reach mediaman"]

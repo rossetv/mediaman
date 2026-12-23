@@ -26,6 +26,10 @@ def test_the_panel_asks_once_for_the_tabs_count_and_every_two_seconds_only_on_th
     assert out["foot"] == [True, False]  # the line about evicting is Storage's
 
 
+def test_activity_asks_for_none_of_what_the_other_tabs_show_until_one_is_opened():
+    assert _run("straight") == {"on": 0, "then": 1}
+
+
 def test_a_hidden_page_asks_nothing_and_goes_on_once_it_is_shown():
     out = _run("hidden")
     assert out["away"] == 0
@@ -77,9 +81,7 @@ def test_the_tick_draws_itself_only_where_the_last_thing_was_mended_while_one_lo
 
 def test_resume_says_it_was_taken_and_its_line_stays_until_the_server_has_seen_it():
     out = _run("resume")
-    assert out["posted"] == [
-        ["/api/engine/downloading/resume", None]
-    ]  # once, however often pressed
+    assert out["posted"] == [["/api/engine/downloading/resume"]]  # once, however often pressed
     for line in (out["pressed"], out["waits"]):
         assert (line["button"], line["busy"]) == ("Resuming…", True)
     assert out["after"] == 1
@@ -101,8 +103,20 @@ def test_try_again_says_on_its_own_line_what_still_stands_in_the_way():
     assert all(out[k]["button"] == "Try again" for k in ("still", "other", "refused"))
 
 
+def test_what_a_press_got_for_an_answer_goes_away_by_itself():
+    assert "The fault is with NZBGet." in _run("retry")["later"]["why"]
+
+
 def test_make_room_goes_to_the_storage_tab_and_downloads_opens_once_the_panel_has_gone():
-    assert _run("ways") == {"tab": "true", "pressed": [True]}
+    out = _run("ways")
+    assert out["tab"] == "true"
+    assert out["pressed"] == [True, True]
+
+
+def test_back_from_downloads_is_activity_again_with_the_focus_on_what_was_pressed():
+    out = _run("ways")
+    assert out["again"] == {"open": True, "on": "true", "focus": True}
+    assert out["search"] is False  # led on to the page's search, it stays shut
 
 
 def test_what_is_not_known_is_a_dash_and_never_nought():
@@ -191,8 +205,41 @@ def test_signed_out_shows_nothing_of_before_and_stops_asking():
         "title": "You’re signed out",
         "lines": False,
         "asked": 0,
+        "left": 0,
         "went": ["/login?out=expired"],
     }
+
+
+def test_a_press_that_is_refused_as_signed_out_says_so_and_stays():
+    assert _run("pressSignedOut") == {"title": "You’re signed out", "went": []}
+
+
+def test_a_server_that_never_answers_is_said_and_nothing_goes_on_looking_live():
+    out = _run("hangs")
+    assert out["away"]["title"] == "Can’t tell just now"
+    assert "ago" in out["away"]["under"]
+    assert out["away"]["off"] is True and out["away"]["count"] == ""
+    assert out["back"] == {"title": "One thing needs you", "off": False}
+
+
+def test_a_press_that_is_never_answered_gives_its_button_back():
+    out = _run("hangs")
+    assert out["pressed"] == "Resuming…"
+    assert out["then"]["button"] == "Resume" and "busy" not in out["then"]
+
+
+def test_a_past_that_never_comes_is_said_to_have_failed():
+    assert _run("pastHangs")["said"].startswith("The past didn’t load.")
+
+
+def test_what_is_on_hold_has_no_live_mark_and_no_speed():
+    out = _run("onHold")
+    assert out["line"] == {
+        "title": "4 titles are on hold",
+        "why": "A, B and 2 more",
+        "to": "/?dl=1",
+    }
+    assert (out["sign"], out["live"]) == ("#i-pause", False)
 
 
 def test_the_meters_dot_shows_only_what_is_known_to_need_somebody_and_is_said_too():

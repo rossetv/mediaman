@@ -13,6 +13,7 @@
 .act-body { display: flex; flex-direction: column; flex: 1; transition: opacity var(--dur) var(--ease-out); }
 /* As it was before mediaman stopped answering. */
 .act-body[inert] { opacity: .45; }
+.act-body[inert] .act-sign.is-live > .ico { animation: none; }
 .act .yo-group__head { margin: 22px 4px 8px; }
 
 /* ── The verdict ── */
@@ -195,6 +196,7 @@ a.act-row__in:focus-visible { outline-offset: -2px; border-radius: 14px; }
   .act-row, .act-seg { border: 1px solid CanvasText; }
   .act-graph svg, .act-keys i { forced-color-adjust: none; }
   .act-graph__x { background: CanvasText; }
-  .act-seg__thumb { background: Highlight; }
-  .act-seg button[aria-checked="true"] { color: HighlightText; }
+  /* A button has a face of its own here, which would cover the pill under it. */
+  .act-seg__thumb { display: none; }
+  .act-seg button[aria-checked="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }

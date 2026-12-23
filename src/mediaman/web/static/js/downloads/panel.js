@@ -11,6 +11,7 @@
  *   close(returnFocus)
  *   isOpen()
  *   prefetch()           read once while shut, so that it opens drawn
+ *   returnTo(fn)         told once as the panel has gone, for what it was opened over
  *
  * Needs core/api.js and dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js,
  * list.js and act.js beside it.
@@ -215,6 +216,7 @@
   /* Watch has its search on the page; elsewhere Watch is where it is. */
   function search() {
     var input = document.querySelector('.watch-search__input');
+    onward = true;
     close(false, !input);
     if (input) input.focus();
     else window.location[onEntry() ? 'replace' : 'assign']('/');
@@ -319,6 +321,8 @@
   var going = false; // on the way back off it
   var late = null;
   var waiting = null; // what was pressed meanwhile
+  var back = null; // what the panel was opened over, to be told once it has gone
+  var onward = false; // it was left for the page's search
   var parsed = document.readyState === 'complete';
   document.addEventListener('DOMContentLoaded', function () { parsed = true; });
 
@@ -338,12 +342,20 @@
     window.history.back();
   }
 
+  /* *fn* runs once, when the panel has gone from the history as well, with whether it led on to
+     the page's search: for what it was opened over. */
+  function returnTo(fn) { back = fn; }
+
   function gone() {
     going = false;
     window.clearTimeout(late);
     var press = waiting;
     waiting = null;
     if (press) press.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    if (isOpen() || onEntry() || !back) return;
+    var fn = back;
+    back = null;
+    fn(onward);
   }
 
   // Ahead of the page's own listeners: under the panel nothing changed, and they hear nothing.
@@ -376,6 +388,7 @@
   function open(fromChip, asAdmin, from) {
     if (!root) build();
     if (isOpen()) return;
+    onward = false;
     chip = fromChip || null;
     opener = from || null;
     before = document.activeElement;
@@ -489,5 +502,5 @@
   // Turned, the sheet becomes a menu.
   phone.addEventListener('change', function () { if (isOpen()) close(root.contains(document.activeElement)); });
 
-  D.panel = { open: open, close: close, isOpen: isOpen, prefetch: prefetch };
+  D.panel = { open: open, close: close, isOpen: isOpen, prefetch: prefetch, returnTo: returnTo };
 })();

@@ -6,6 +6,7 @@
  *
  *   MMWatch.activity.shown(yes)  the tab is on show, or is not
  *   MMWatch.activity.peek()      asks once, for the count on the tab
+ *   MMWatch.activity.refocus(node)  gives it the focus once its line is on show again
  */
 (function () {
   'use strict';
@@ -23,6 +24,9 @@
 
   var EVERY = 2000;
   var TRY_SEEN_MS = 600; // a Try again shows that it asks, however quick the answer
+  var HUNG_MS = 15000; // an answer later than this is none: the server's own reading takes some 2 s
+  var PRESS_HUNG_MS = 40000; // it gives NZBGet 25 s to answer a check
+  var SAID_MS = 30000; // how long a line says what a press got for an answer
   var LOST_AFTER = 2; // asks in a row that fail before mediaman is said to be out of reach
   var KNOWN_MS = 2 * 60 * 1000; // how old an answer may be to be shown while a new one comes
   var REREAD_MS = 10 * 60 * 1000; // the past on show is read anew this often: readings carry it on meanwhile
@@ -60,7 +64,7 @@
   var cameAt = 0;
   var stepMs = EVERY; // the time between the last two answers
   var fails = 0; // in a row
-  var conn = ''; // '', 'lost' or 'out': signed out
+  var conn = ''; // '', 'lost', 'hung': takes requests and answers none, or 'out': signed out
   var live = []; // the last minute's points
   var tail = []; // points kept since the page opened, to carry the past on to now
   var past = {}; // by period: { state: 'wait' | 'ok' | 'failed', points, step, since, at }
@@ -71,7 +75,8 @@
   var wasOk = null;
   var all = false; // every line of what needs an admin
   var busy = {}; // the entries whose button is at work, by id: until when, once it was answered
-  var said = {}; // what an entry's button got for an answer, by id
+  var said = {}; // what an entry's button got for an answer, by id: { text, until }
+  var owed = null; // what had the focus as the panel was left, until its line is on show again
   var open = ''; // the open measure
   var period = PERIODS[1];
   var spot = null; // the point under the finger, in the open measure
@@ -142,7 +147,7 @@
     }
     return {
       stuck: 'i-arrow-down', downloading: 'i-arrow-down', starting: 'i-arrow-down', off: 'i-arrow-down',
-      looking: 'i-magnifying-glass', disk: 'i-hard-drive', plex_away: 'i-eye', scan: 'i-folder-tree', ai: 'i-sparkles'
+      on_hold: 'i-pause', looking: 'i-magnifying-glass', disk: 'i-hard-drive', plex_away: 'i-eye', scan: 'i-folder-tree', ai: 'i-sparkles'
     }[entry.kind] || (needs ? 'i-triangle-exclamation' : 'i-circle-info');
   }
 
@@ -180,7 +185,7 @@
       line.act = b.act;
       line.busy = !!busy[entry.id];
       line.label = line.busy ? PRESSES[b.act].doing : b.label;
-      if (said[entry.id]) line.why = said[entry.id];
+      if (said[entry.id]) line.why = said[entry.id].text;
     }
     if (line.way && (!line.act || line.act === 'go')) {
       line.whole = false;
@@ -616,7 +621,7 @@
     if (!held) past[p.id] = { state: 'wait' };
     else held.at = Date.now(); // asked for now, and shown until the new one comes
     var mine = past[p.id];
-    MM.api.get('/api/activity/history?period=' + p.id).then(function (got) {
+    request('get', '/api/activity/history?period=' + p.id, HUNG_MS).then(function (got) {
       if (past[p.id] !== mine) return;
       past[p.id] = { state: 'ok', points: got.points, step: got.step, since: got.since, at: Date.now() };
     }, function () {
@@ -692,6 +697,10 @@
       return { title: 'Can’t reach mediaman', button: 'Try again',
         line: data ? 'This is how it was ' + agoWords(Date.now() - cameAt) + '.' : 'Check the connection and try again.' };
     }
+    if (conn === 'hung') {
+      return { title: 'Can’t tell just now', button: 'Try again',
+        line: 'mediaman isn’t answering.' + (data ? ' This is how it was ' + agoWords(Date.now() - cameAt) + '.' : '') };
+    }
     return data.verdict;
   }
 
@@ -717,9 +726,9 @@
     wasOk = conn ? null : !!v.ok;
     text(N.line, v.line || '');
     N.again.hidden = !v.button;
-    text(N.again.firstChild, trying && conn === 'lost' ? PRESSES.retry.doing : v.button || '');
+    text(N.again.firstChild, trying && conn !== 'out' ? PRESSES.retry.doing : v.button || '');
     rest(N.again, trying);
-    if (!data) return;
+    if (!data || conn === 'out') return;
     if (first && !quiet && !calm() && N.body.animate) N.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
     paintNeeds(first);
     var now = watchers().concat(data.now.map(function (e) { return lineOf(e, false); }));
@@ -728,6 +737,16 @@
     if (now.length) rows(N.now, now, first);
     MEASURES.forEach(function (m) { if (m.id !== open) read(m); });
     paintOpen(tick);
+    giveBack();
+  }
+
+  function giveBack() {
+    var node = owed;
+    if (!node || conn) return;
+    owed = null;
+    var at = document.activeElement;
+    if (at !== document.body && !at.contains(pane)) return; // the person has gone on
+    (node.isConnected && !node.closest('[inert]') ? node : N.title).focus({ preventScroll: true });
   }
 
   function paintNeeds(quiet) {
@@ -759,6 +778,23 @@
   }
 
   /* ── Asking ── */
+
+  /* A request with an end to it: one never answered is let go after *ms*, and fails as {hung: true}.
+     Signed out, it fails here too, for the page to say so, rather than leave for the sign-in page. */
+  function request(how, url, ms, body) {
+    var stop = new AbortController();
+    var hung = false;
+    var limit = setTimeout(function () { hung = true; stop.abort(); }, ms);
+    var opts = { stay: true, signal: stop.signal };
+    return (how === 'get' ? MM.api.get(url, opts) : MM.api.post(url, body, opts)).then(function (got) {
+      clearTimeout(limit);
+      if (hung) throw { hung: true };
+      return got;
+    }, function (err) {
+      clearTimeout(limit);
+      throw hung ? { hung: true } : err;
+    });
+  }
 
   /* The words Settings has for a problem, loaded the first time there is one to say. */
   function wording(d) {
@@ -800,6 +836,7 @@
     d.needs.forEach(function (e) { stands[e.id] = e.button && e.button.act; });
     Object.keys(said).concat(Object.keys(busy)).forEach(function (id) {
       if (!stands[id]) { delete said[id]; delete busy[id]; return; }
+      if (said[id] && said[id].until < now) delete said[id];
       if (!(busy[id] < now)) return;
       delete busy[id];
       saySo(id, PRESSES[stands[id]].still);
@@ -808,7 +845,7 @@
 
   /* On its own line, and to who cannot see it. */
   function saySo(id, sentence) {
-    said[id] = sentence;
+    said[id] = { text: sentence, until: Date.now() + SAID_MS };
     byId('space-live').textContent = sentence;
   }
 
@@ -818,7 +855,7 @@
     clearTimeout(timer);
     if (!on || document.hidden || conn === 'out') return Promise.resolve();
     var mine = gen;
-    return MM.api.get('/api/activity').then(function (d) {
+    return request('get', '/api/activity', HUNG_MS).then(function (d) {
       return wording(d).then(function () {
         if (mine !== gen) return;
         var fresh = take(d);
@@ -833,6 +870,7 @@
       if (mine !== gen) return;
       fails += 1;
       if (err && err.status === 401) conn = 'out';
+      else if (err && err.hung) conn = 'hung';
       else if (!data || fails >= LOST_AFTER) conn = 'lost';
       if (!conn) return;
       if (data) count();
@@ -847,7 +885,7 @@
   /* Once, while another tab is on show: the count, and something to open Activity with. */
   function peek() {
     if (on) return;
-    MM.api.get('/api/activity').then(function (d) {
+    request('get', '/api/activity', HUNG_MS).then(function (d) {
       return wording(d).then(function () { if (!on) take(d); });
     }).catch(function () {}); // the tab says so itself once it is opened
   }
@@ -896,8 +934,8 @@
     busy[id] = Infinity; // until it is answered
     delete said[id];
     paintNeeds(false);
-    var sent = act === 'resume' ? MM.api.post('/api/engine/downloading/resume')
-      : MM.api.post('/api/engine/downloading/check', { what: 'nzbget' });
+    var sent = act === 'resume' ? request('post', '/api/engine/downloading/resume', PRESS_HUNG_MS)
+      : request('post', '/api/engine/downloading/check', PRESS_HUNG_MS, { what: 'nzbget' });
     sent.then(function (got) {
       var still = act === 'retry' && (got.failed || [])[0];
       if (still) {
@@ -913,7 +951,14 @@
       ask();
     }, function (err) {
       delete busy[id];
-      saySo(id, MM.api.messageOf(err, 'That didn’t work. Try again.'));
+      if (err.status === 401) {
+        gen++;
+        conn = 'out';
+        count();
+        paint(false);
+        return;
+      }
+      saySo(id, err.hung ? 'mediaman isn’t answering. Try again.' : MM.api.messageOf(err, 'That didn’t work. Try again.'));
       paintNeeds(false);
     });
   }
@@ -966,7 +1011,7 @@
     b.parentNode.querySelector('[aria-checked="true"]').focus();
   });
 
-  watch.activity = { shown: function (yes) { if (yes) start(); else stop(); }, peek: peek };
+  watch.activity = { shown: function (yes) { if (yes) start(); else stop(); }, peek: peek, refocus: function (node) { owed = node; } };
 
   // Opened at Activity by its address before this file ran.
   if (byId('space').classList.contains('is-open')) {
