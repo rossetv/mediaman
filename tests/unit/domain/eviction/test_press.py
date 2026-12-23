@@ -286,6 +286,15 @@ def test_nothing_is_shown_where_all_that_may_go_is_not_enough(home):
     )
 
 
+def test_nothing_is_shown_for_a_download_that_may_be_another_titles(home):
+    home.title(9)
+    home.set_free(1)
+    key = held(home)
+    home.conn.execute("UPDATE engine_grabs SET unsure = 1")
+    home.conn.commit()
+    assert refused(home, key, "Amber") == "not_sure"
+
+
 def test_nothing_is_shown_where_there_is_room_or_it_is_on_its_way(home):
     home.title(9)
     home.title(9)

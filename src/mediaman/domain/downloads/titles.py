@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
@@ -569,12 +569,13 @@ def gather(
     room: Mapping[str, tuple[bool, dict[str, object]]] | None = None,
     outage: str = "",
     makes_room: bool = False,
+    doubted: Collection[str] = (),
     server_down: bool = False,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, and how the try stands) and of what *arrived*, in the list's
     order. *room* says, by ref, of each download or search short of room whether room is on its
-    way, and what it needs. *server_down*: NZBGet gets nothing from its news server."""
+    way, and what it needs. *doubted* are the downloads that no title goes for. *server_down*: NZBGet gets nothing from its news server."""
     room = room or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
@@ -622,7 +623,10 @@ def gather(
             parts,
             came.get(media, ()),
             outage=outage,
-            makes_room=makes_room,
+            makes_room=makes_room
+            and any(
+                p.stuck == "room" and not (p.download and p.download.ref in doubted) for p in parts
+            ),
         )
         for media, parts in main.items()
     ]
@@ -915,6 +919,9 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
             room=_room_of(conn, engine, response),
             outage=outage,
             makes_room=not library_still_in_arr(conn),
+            doubted={
+                one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked
+            },
             server_down=bool(news_server.problems(conn)),
         )
         rows = _dress(conn, secret_key, engine, rows, now.date())

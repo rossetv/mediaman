@@ -93,7 +93,7 @@ _STAYS = {
 
 class Refused(Exception):
     """No room can be made at a press. *code* is one of: not_enough, room_now, busy, disk_stopped,
-    disk_unknown, not_moved_in, plex_unread. *need* and *frees* are told of not_enough."""
+    disk_unknown, not_moved_in, not_sure, plex_unread. *need* and *frees* are told of not_enough."""
 
     def __init__(self, code: str, message: str, *, need: int = 0, frees: int = 0) -> None:
         super().__init__(message)
@@ -283,10 +283,16 @@ def work_out(
         )
     key = notice_key(media)
     found = _foresee(conn, engine, disks, keep=False).by_disk
-    wanted = [ref for ref in sorted(refs) if ref]
+    doubted = {one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked}
+    wanted = [ref for ref in sorted(refs) if ref not in doubted]
     if searched:
         wishes = [one for each in found.values() for one in each.landings if one.wish]
         wanted += dict.fromkeys(one.download_id for one in wishes if one.key == key)
+    if not wanted and doubted.intersection(refs):
+        raise Refused(
+            "not_sure",
+            "What was downloaded may be another title’s, so nothing is removed to make room for it.",
+        )
     on = [
         disk
         for disk in disks

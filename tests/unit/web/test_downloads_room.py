@@ -271,6 +271,14 @@ def test_each_refusal_says_why_and_removes_nothing(site, admin, monkeypatch):
     assert error(_room(admin)) == (409, "not_stuck")
 
 
+def test_no_room_is_offered_for_a_download_that_may_be_another_titles(site, admin):
+    site.conn.execute("UPDATE engine_grabs SET unsure = 1")
+    site.conn.commit()
+    row = _row(site)
+    assert row["stuck"] == "room" and "room" not in row["can"]
+    assert _room(admin).status_code == 409
+
+
 def test_nothing_is_offered_until_the_library_is_moved_in(site, monkeypatch):
     monkeypatch.setattr(titles, "library_still_in_arr", lambda conn: True)
     assert "room" not in _row(site)["can"]
