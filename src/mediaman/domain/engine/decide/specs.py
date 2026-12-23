@@ -420,11 +420,11 @@ def only_picked(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     group = candidate.parsed.release_group
     text = ""
     if group and says_not(candidate, ctx) and (other := ctx.group_is_of(group)):
-        text = f"the downloads by {group} so far were of {other}"
+        text = f"the downloads by {group} so far were, or may be, of {other}"
     elif ctx.wary and not _says_whose(candidate, ctx):
         held = {e.season for e in ctx.episodes if e.id in candidate.episode_ids}
         if wary := sorted(held & ctx.wary):
-            text = f"too many downloads for season {wary[0]} were of another show"
+            text = f"too many downloads for season {wary[0]} were, or may be, of another show"
     return [Refusal(RejectionKind.GROUP, text, Reason.BLOCKLISTED)] if text else []
 
 
