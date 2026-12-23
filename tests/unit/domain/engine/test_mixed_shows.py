@@ -1664,8 +1664,8 @@ def test_subtitles_that_cannot_be_moved_hold_up_no_other_file_and_not_their_own_
         return mover_module.transfer(src, dest, **kw)
 
     home.mover(move=unreadable).run()
-    assert (home.shown().moved, _stuck(home)) == (2, [(((1, 1),), "fault")])
-    assert _waiting(home) == "fault"
+    assert (home.shown().moved, _stuck(home)) == (2, [(((1, 1),), "trailing")])
+    assert _waiting(home) == "trailing"
     # It is tried again less and less often.
     mover = home.mover(move=unreadable)
     home.now -= timedelta(minutes=5, seconds=30)

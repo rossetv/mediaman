@@ -547,7 +547,7 @@ def test_files_that_are_stuck_and_what_was_left_beside_one_are_said_and_the_miss
     # Their videos are over there, so they count as moved; only what lies beside them waits.
     assert (move["state"], move["moved"], move["to_go"]) == ("moving", 3, 0)
     assert [s["which"] for s in move["stuck"]] == ["Season 1: 1", "Season 1: 2"]
-    assert {s["reason"] for s in move["stuck"]} == {"fault"}
+    assert {s["reason"] for s in move["stuck"]} == {"trailing"}
     assert move["waiting"] == {k: move["stuck"][0][k] for k in ("reason", "text")}
 
     for _ in range(5):

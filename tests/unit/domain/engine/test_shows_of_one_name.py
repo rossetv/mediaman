@@ -1383,8 +1383,9 @@ def test_an_answer_goes_by_what_is_known_of_a_file_whatever_is_done_about_it(
         assert world.state_of(file) in namesakes.NOT_THERE
         assert _line_of(world, file).against == line.against
     else:
-        assert world.state_of(file) == (None if known == namesakes.TAKEN else namesakes.KEPT)
-        assert _line_of(world, file) is None
+        # Keeping what is being replaced takes that back: it is asked about as before.
+        assert world.state_of(file) == known
+        assert _line_of(world, file).asks
 
 
 def test_an_answer_is_not_taken_for_a_file_of_which_more_is_known_than_was_shown(world):

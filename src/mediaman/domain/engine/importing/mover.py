@@ -686,8 +686,8 @@ class Mover:
         self._mounts(conn, way)  # a first copy that cannot be seen now is still there
         if stays and patient:
             raise _Wait(
-                "fault",
-                f"Moved, but subtitles or pictures can’t follow yet: {stays}. mediaman tries again.",
+                "trailing",
+                f"Subtitles or pictures can’t follow yet: {stays}. mediaman tries again.",
             )
         return bool(stays)
 

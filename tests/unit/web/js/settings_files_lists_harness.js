@@ -854,7 +854,7 @@ const scenarios = {
     const beside = 'Subtitles or pictures can’t follow yet: permission denied. mediaman tries again.';
     const room = 'It can’t be moved now: the other disk has too little room. mediaman tries again.';
     const p = await mixedPage(() => ({ moves: [aMove('moving', {
-      stuck: [{ which: 'Season 7: 1', reason: 'beside', text: beside }, { which: 'Season 2: 7', reason: 'room', text: room }],
+      stuck: [{ which: 'Season 7: 1', reason: 'trailing', text: beside }, { which: 'Season 2: 7', reason: 'room', text: room }],
     })] }), {});
     return p.top().querySelectorAll('.stxl-left').map((n) => [n.querySelector('b').textContent, n.querySelector('small').textContent]);
   },

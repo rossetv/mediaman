@@ -1198,8 +1198,11 @@ def settle(
     replace its files, or they stay, wanted as before a stop of that, and are not asked about
     again; with *sure*, only those that are surely the other show's, or only the rest. Where
     nothing tells the files apart, one that stays is a file like any other. A later file is asked
-    about anew. Raises LookupError when there is no such line, and ``Changed``, with nothing done,
-    when it is not of the files *shown* stands for, or more is known of them now."""
+    about anew. Of a show only the files of wanted episodes are replaced, and the rest stay asked
+    about; keeping those being replaced only takes that back, so that the show's question has them
+    again. Raises LookupError when there is no such line, or nothing of it to do, and ``Changed``,
+    with nothing done, when it is not of the files *shown* stands for, or more is known of them
+    now."""
     table, owner, kind, slots_of = (
         ("engine_movie_files", "movie_id", "movie", "engine_movies")
         if film
@@ -1225,8 +1228,24 @@ def settle(
         marks = ", ".join("?" for _ in ids)
         if not files:
             raise LookupError(f"no file asked about with file {file_id} is such a one")
+    if replace and line is not None and not film:
+        wanted = {row["file_id"] for row in line.rows if row["wanted"]}
+        files = [row for row in files if row["id"] in wanted]
+        ids = [row["id"] for row in files]
+        marks = ", ".join("?" for _ in ids)
+        if not files:
+            raise LookupError(f"nothing of file {file_id}'s question is wanted")
+    # One in no line has its new copy: what is said of it is whether the old one goes.
+    back = not (film or replace or line is None) and all(
+        row["other_show_state"] in NOT_THERE for row in files
+    )
     states = []
     for row in files:
+        if back:
+            # The doubt it was in; one replaced before that was kept is one nothing tells.
+            how = TAKEN if row["why"] in NOT_THERE else row["why"]
+            states.append((how, row["other_show"], None, row["id"]))
+            continue
         taken = row["other_show_state"] in (TAKEN, AGAIN)
         if replace and row["other_show_state"] == TAKEN:
             # Nothing in its name or length spoke against it, so it would only be fetched again.

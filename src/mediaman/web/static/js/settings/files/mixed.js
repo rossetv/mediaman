@@ -287,7 +287,7 @@
     var back = m.state === 'moved_back' || m.state === 'moving_back' || m.state === 'back_stopped';
     var stayed = back ? 'Not moved back' : (m.state === 'moving' ? 'Staying in ' : 'Stayed in ') + m.title;
     // A video that is over there, whose subtitles or pictures are not, is not said to be unmoved.
-    function stuck(behind) { return m.stuck.filter(function (file) { return (file.reason === 'beside') === behind; }); }
+    function stuck(behind) { return m.stuck.filter(function (file) { return (file.reason === 'trailing') === behind; }); }
     return listHtml(stayed, m.left_files) +
       listHtml(back ? 'Moved back, not yet complete' : 'Moved, not yet complete', stuck(true)) +
       listHtml(back ? 'Can’t be moved back yet' : 'Can’t be moved yet', stuck(false)) +
