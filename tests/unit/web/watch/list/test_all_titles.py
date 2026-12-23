@@ -10,6 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import DownloadView, EngineView
 from mediaman.shared.audit import log_audit
@@ -261,6 +264,25 @@ def test_shows_with_no_key_are_each_a_title_of_their_own(conn, read):
 
     assert [(c["key"], c["admin"]["seasons"]) for c in cards] == [("id:40", 2), ("id:51", 1)]
     assert [c["key"] for c in read("only=id:51")["items"]] == ["id:51"]
+
+
+def test_the_delete_of_a_show_of_one_season_names_it_while_more_of_it_is_fetched(
+    conn, read, monkeypatch
+):
+    today = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+    engine = FakeEngine(now=today)
+    to_come = today.date() + timedelta(days=9)
+    engine.know_show(601, "Dunmarrow", tvdb_id=9701, seasons={2: [to_come]})
+    engine.add_title(TitleKey("tv", 601))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    _season(conn, "501", "500", "Dunmarrow", number=2)
+    conn.execute("UPDATE media_items SET tmdb_id = 601")
+    conn.commit()
+
+    (card,) = read("sort=az")["items"]
+
+    assert card["admin"]["delete"]["ends"] == [2]
 
 
 def test_a_title_only_a_scan_knows_is_an_admin_s_with_what_can_be_done_of_it(titled, cards):

@@ -63,7 +63,7 @@ function item(r) {
     key: keyOf(r), title: r.title, subtitle: r.sub || 'Movie', href: r.unheld ? null : '/watch/movie/' + r.id, ref: r.ref, watched: !!r.watched,
     admin: { id: r.id, is_tv: !!r.showRk, show_rk: r.showRk || '', has_rk: !!r.showRk, show_title: r.title, title: r.title,
       kept: !!r.kept, keep: r.keep || null, seasons: r.seasons || null, has_keeps: !!r.kept,
-      delete: r.kept ? null : several ? { show_rk: r.showRk } : { show_rk: '', id: r.id, kind: 'movie', size: '22.1 GB' },
+      delete: r.kept ? null : several ? { show_rk: r.showRk } : { show_rk: '', id: r.id, kind: r.ends ? 'season' : 'movie', size: '22.1 GB', ends: r.ends },
       unkeep: !r.kept ? null : several ? 'dialog' : 'item', facts: '22.1 GB' },
   };
 }
@@ -504,7 +504,7 @@ const scenarios = {
     const p = load();
     p.replies['get /api/show/77/seasons'] = () => Promise.resolve({
       show_title: 'Night Shift', show_kept: false,
-      seasons: [{ id: 's1', season_number: 1, file_size: '9 GB', kept: false }, { id: 's2', season_number: 2, kept: true }],
+      seasons: [{ id: 's1', season_number: 1, file_size: '9 GB', kept: false, fetching: true }, { id: 's2', season_number: 2, kept: true }],
     });
     const fewer = ROWS.map((r) => (r.id === 's1' ? Object.assign({}, r, { title: 'Night Shift (1 season)' }) : r));
     p.serve(fewer);
@@ -522,10 +522,19 @@ const scenarios = {
       deleteWord: buttons[0].textContent,
       closed: !dialog.classList.contains('active'),
       confirm: p.confirms[0].title,
+      body: p.confirms[0].body,
       call: p.calls.find((c) => c[0] === 'post'),
       title: p.row('show:77').querySelector('.watch-card__title').textContent,
       keys: p.rowKeys(),
     };
+  },
+
+  async oneSeasonDeleteAsked() {
+    const p = load({ rows: ROWS.map((r) => (r.id === 'm1' ? { ...r, ends: [2] } : r)) });
+    p.answerConfirm(false);
+    press(p, 'id:m1', 'delete');
+    await settle();
+    return { body: p.confirms[0].body };
   },
 
   async seasonDeleteCancelledAndRetried() {

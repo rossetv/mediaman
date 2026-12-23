@@ -54,6 +54,26 @@ def show_title(conn: sqlite3.Connection, engine: Engine, show_key: str) -> Title
     )
 
 
+def still_fetched(conn: sqlite3.Connection, show_key: str) -> set[int]:
+    """The numbers of the seasons of the show Plex knows as *show_key* that more is still fetched
+    of, which deleting one ends; none where the engine cannot say."""
+    if engine_mode() != "on":
+        return set()
+    try:
+        engine = current_engine.engine()
+        title = show_title(conn, engine, show_key)
+        state = engine.states([title.key]).get(title.key) if title else None
+    except (EngineError, sqlite3.Error) as exc:
+        logger.info("following: not known what is still fetched: %s", type(exc).__name__)
+        return set()
+    # One with no episode listed yet has them all to come; one stopped by hand is not fetched.
+    return {
+        s.number
+        for s in (state.seasons if state else ())
+        if s.wanted and (not s.episodes or s.episodes > s.with_file + s.stopped or s.sought > 0)
+    }
+
+
 def missing_after(
     conn: sqlite3.Connection,
     show_key: str,

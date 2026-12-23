@@ -8,6 +8,9 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -81,6 +84,27 @@ class TestShowSeasonsAPI:
         resp = authed_client.get("/api/show/999/seasons")
         assert resp.status_code == 200
         assert resp.json()["seasons"] == []
+
+
+def test_each_season_says_whether_more_of_it_is_still_fetched(authed_client, app, monkeypatch):
+    today = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+    engine = FakeEngine(now=today)
+    aired, to_come = today.date() - timedelta(days=30), today.date() + timedelta(days=9)
+    engine.know_show(
+        601, "Salt Road", tvdb_id=9701, seasons={1: [aired, to_come], 2: [aired, to_come]}
+    )
+    engine.add_title(TitleKey("tv", 601), seasons=frozenset({2}))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    conn = app.state.db
+    _insert_season(conn, "101", "Salt Road", 1, "100")
+    _insert_season(conn, "102", "Salt Road", 2, "100")
+    conn.execute("UPDATE media_items SET tmdb_id = 601")
+    conn.commit()
+
+    seasons = authed_client.get("/api/show/100/seasons").json()["seasons"]
+
+    assert [s["fetching"] for s in seasons] == [False, True]
 
 
 class TestShowKeepAPI:

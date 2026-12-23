@@ -1167,8 +1167,13 @@
   function goesBody(bytes, many, stays, ends) {
     return (many ? 'They go' : 'It goes') + ' for everyone' + (bytes ? ', and about ' + sizeOf(bytes, true) + ' comes free' : '') + '. ' +
       (stays && stays.length ? seasonNames(stays) + (stays.length > 1 ? ' are still on their way and stay. ' : ' is still on its way and stays. ') : '') +
-      (ends === true ? 'New episodes are no longer fetched. ' : ends && ends.length ? 'New episodes of ' + seasonNames(ends) + ' are no longer fetched. ' : '') +
-      'This can’t be undone.';
+      noMore(ends) + 'This can’t be undone.';
+  }
+
+  /* What a delete says of *ends*: true for every new episode, else the numbers of the seasons. */
+  function noMore(ends) {
+    if (ends === true) return 'New episodes are no longer fetched. ';
+    return ends && ends.length ? 'New episodes of ' + seasonNames(ends) + ' are no longer fetched. ' : '';
   }
 
   /* What deleting *seasons* ends the fetching of: true where the show goes *whole* and anything of
@@ -1300,7 +1305,7 @@
   function deleteBody(opts) {
     var what = opts.kind === 'season' ? 'the season' : (opts.kind === 'movie' ? 'the film' : 'this title');
     var files = opts.size ? ' and its ' + opts.size + ' of files' : ' and its files';
-    return 'This deletes ' + what + files + ". It can’t be undone.";
+    return 'This deletes ' + what + files + '. ' + noMore(opts.ends) + 'It can’t be undone.';
   }
 
   var DELETE_PASSWORD = {
@@ -1349,8 +1354,9 @@
     });
   }
 
-  /* opts: {kind: 'movie'|'season', size, showRk, started, body, number, bytes, say}, started being
-     called once the person has confirmed, body the question's words in place of kind's and size's,
+  /* opts: {kind: 'movie'|'season', size, showRk, started, body, number, bytes, ends, say}, started
+     being called once the person has confirmed, body the question's words in place of kind's, size's
+     and ends', ends what is fetched no more once it is gone, as goesBody takes it,
      and say writing why it was refused in place of a message (false where it cannot). With
      bytes, the size they are shown, and number, a season's, it is deleted only while it still is
      that; else they are asked anew. Resolves true once the item is gone. */
@@ -1389,7 +1395,7 @@
           else notSaved(detail, ['plan_changed', 'kept', 'delete_unconfirmed'].indexOf(code) !== -1);
           if (code === 'plan_changed') {
             return readAgain(items, opts.showRk).then(function (now) {
-              if (now) return ask(now, CHANGED_SINCE + ' ' + goesBody(now[0].bytes));
+              if (now) return ask(now, CHANGED_SINCE + ' ' + goesBody(now[0].bytes, false, null, opts.ends));
               var why = CHANGED_SINCE + ' Look at ' + (title || 'the item') + ' again.';
               if (!opts.say || !opts.say(why)) window.UIFeedback.error(why);
               return false;
@@ -1461,7 +1467,8 @@
         del.addEventListener('click', function () {
           del.focus(); // Safari does not focus a button that is clicked, so a cancel would lose the place
           confirmDelete(String(s.id), title + ' — ' + name.textContent,
-            { kind: 'season', size: s.file_size, number: s.season_number, bytes: s.file_size_bytes, showRk: showRk, started: function () { _seasonDeleteModal.close(); } });
+            { kind: 'season', size: s.file_size, number: s.season_number, bytes: s.file_size_bytes, showRk: showRk, ends: s.fetching ? [s.season_number] : null,
+              started: function () { _seasonDeleteModal.close(); } });
         });
         row.appendChild(del);
       }
