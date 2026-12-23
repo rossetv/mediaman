@@ -82,7 +82,9 @@
       ['theirs', other(q), of.theirs, of.theirs_which],
       ['untold', 'Can’t tell which show', of.untold, of.untold_which],
       ['kept', 'Kept as they are', of.kept, ''],
-      ['replacing', 'Being replaced', of.replacing, '']
+      ['replacing', 'Being replaced', of.replacing, ''],
+      // Asked about, or being replaced, as a third show's.
+      ['elsewhere', 'About another show of this name', of.elsewhere, '']
     ].filter(function (g) { return g[2] > 0; });
   }
 
@@ -106,10 +108,11 @@
       var all = season.files === 1 ? '' : 'all ';
       if (kind === 'ours' || kind === 'theirs') rest = files(season.files) + ', ' + all + inSeason(q, of[0]);
       else if (kind === 'untold') rest = files(season.files) + ', can’t tell which show';
-      else rest = files(season.files) + (kind === 'kept' ? ', kept as ' + one(season.files, 'it is', 'they are') : ', being replaced');
+      else if (kind === 'kept') rest = files(season.files) + ', kept as ' + one(season.files, 'it is', 'they are');
+      else rest = files(season.files) + (kind === 'replacing' ? ', being replaced' : ', about another show');
     } else {
       rest = files(season.files) + ': ' + of.map(function (g) {
-        var words = { ours: say[0], theirs: say[1], untold: 'unknown', kept: 'kept', replacing: 'being replaced' }[g[0]];
+        var words = { ours: say[0], theirs: say[1], untold: 'unknown', kept: 'kept', replacing: 'being replaced', elsewhere: 'about another show' }[g[0]];
         return g[2] + ' ' + words;
       }).join(', ');
     }

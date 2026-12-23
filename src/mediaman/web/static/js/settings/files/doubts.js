@@ -576,18 +576,13 @@
     return at.bottom > box.top && at.top < box.bottom ? at.top : null;
   }
 
-  /* Scrolls *el* to the screen height *top*, but clear of the view's faded top and, where it fits,
-     whole above its foot. */
+  /* Scrolls *el* to the screen height *top*, or as near as the page reaches, but clear of the view's
+     faded top and, where it fits, whole above its foot. */
   function stand(el, top) {
-    var under = view.body.querySelector('[data-others]');
     hold(el, function () {
       var box = view.el.getBoundingClientRect();
       var at = el.getBoundingClientRect();
-      var by = at.top - Math.max(box.top + 24, Math.min(top, box.bottom - at.height - 8));
-      // Under the last card there may be too little to scroll by.
-      var short = by - (view.el.scrollHeight - view.el.clientHeight - view.el.scrollTop);
-      if (by > 0 && short > 0) under.style.paddingBottom = (parseFloat(under.style.paddingBottom) || 0) + short + 'px';
-      view.el.scrollTop += by;
+      view.el.scrollTop += at.top - Math.max(box.top + 24, Math.min(top, box.bottom - at.height - 8));
     });
   }
 
@@ -607,7 +602,7 @@
   }
 
   /* With no file left to go to: the show's question, which is back, else the last card, else the
-     heading. The view moves only where that is out of sight. */
+     heading. It is held in sight: one in sight now may be pushed out as the cards above it grow. */
   function land(series) {
     var all = view.body.querySelectorAll('[data-show], [data-mix]');
     var to = questionOf(series) || all[all.length - 1];
@@ -616,7 +611,7 @@
     if (to.contains(document.activeElement)) return;
     to.setAttribute('tabindex', '-1');
     to.focus({ preventScroll: true });
-    if (spot(to) === null) hold(to, reveal);
+    hold(to, reveal);
   }
 
   /* The focus to the file *key* itself, or to the heading: never to a button that acts, as another

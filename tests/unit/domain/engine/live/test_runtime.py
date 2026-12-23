@@ -1185,3 +1185,23 @@ def test_a_sweep_that_ends_late_leaves_the_copies_begun_since(conn, monkeypatch,
     assert swept.wait(WAIT)
 
     assert (old.exists(), new.exists()) == (False, True)
+
+
+def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
+    conn, monkeypatch, tmp_path
+):
+    looks = []
+    monkeypatch.setattr(namesakes, "look_over", lambda conn, **_k: looks.append(1))
+    monkeypatch.setattr(Ticker, "start", lambda self: None)
+    world = World(conn, monkeypatch, tmp_path, "on")
+    world.runtime.start()
+    job = world.runtime.ticker._due["judge-again"][0]
+
+    job.fn()
+    assert not looks
+
+    namesakes.judge_soon(conn)
+    conn.commit()
+    job.fn()
+    world.runtime._looking_over.join(WAIT)
+    assert looks == [1]

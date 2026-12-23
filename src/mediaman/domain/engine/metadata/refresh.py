@@ -667,6 +667,7 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
     _add_aliases(conn, "series", series_id, (*info.alt_titles, *read.scene_names))
     if read.namesakes is not None:
         namesakes.learn(conn, series_id, read.namesakes, stamp)
+    namesakes.judge_soon(conn, series_id)  # its guide, which its files are judged by, was read anew
     if read.tvdb_reads is not None:
         _remember(conn, f"{_TVDB_IDS}{info.tmdb_id}", json.dumps(read.tvdb_reads))
     _remember(conn, f"{_BY_DATE}{series_id}", "1" if info.by_date else None)

@@ -457,8 +457,8 @@ def test_a_move_s_card_takes_the_place_on_screen_of_the_question_it_answers() ->
     got = _run("mixedMoveSpot")
 
     assert got["inSight"]["card"] == 120
-    # Too little lies under it to scroll that far, so the view is given the rest.
-    assert got["inSight"]["room"] == "180px"
+    # No blank is added under it where too little lies there to scroll that far.
+    assert got["inSight"]["room"] == ""
     # A question that began above the view leaves its move at the view's top.
     assert got["beganAbove"]["card"] == 24
     # A person who has gone on elsewhere is left there.
@@ -532,3 +532,18 @@ def test_a_second_tap_answers_nothing_that_the_first_brought_under_the_finger() 
     assert got["question"] == {"atOnce": 1, "later": 2}
     assert got["more"] == {"atOnce": 0, "later": 1}
     assert got["changed"] == {"atOnce": 1, "later": 2}
+
+
+def test_three_quick_taps_on_keep_settle_one_show_and_a_later_tap_is_heard() -> None:
+    assert _run("threeTaps") == {"atOnce": 1, "later": 2}
+
+
+def test_a_card_has_one_line_for_the_files_of_another_question() -> None:
+    got = _run("mixedElsewhere")
+    assert "About another show of this name4 files" in got["counts"]
+    assert "Season 1 · 5 files: 1 unknown, 4 about another show" in got["card"]
+
+
+def test_the_card_landed_on_after_the_only_row_is_held_in_sight_while_cards_settle() -> None:
+    got = _run("rowLandsHeld")
+    assert got["on"] and got["held"]

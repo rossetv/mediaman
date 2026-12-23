@@ -76,6 +76,10 @@ def test_quick_steady_taps_wait_once_and_not_for_ever():
     assert _out()["steady"] == [False, True, True, True]
 
 
+def test_a_third_quick_tap_is_timed_from_the_one_that_was_heard():
+    assert _out()["triple"] == [False, False, True]
+
+
 def test_what_only_unfolds_makes_nobody_wait_but_a_double_tap():
     out = _out()["unfolded"]
     assert out["mine"] == [False, True, True]
