@@ -29,6 +29,8 @@ from ._engine_view import (
     still_to_air,
     waiting_note,
     whole_status,
+    why_title_unplayed,
+    why_unplayed,
 )
 from ._explore import (
     KNOWN_FOR_LIMIT,
@@ -125,4 +127,6 @@ __all__ = [
     "tmdb_image_url",
     "waiting_note",
     "whole_status",
+    "why_title_unplayed",
+    "why_unplayed",
 ]

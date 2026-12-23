@@ -6,7 +6,10 @@ database, so nothing is held here past the page.
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import stat
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -29,10 +32,12 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.library.seasons import SeasonState as PageSeasonState
 from mediaman.domain.library.seasons import ShowSeasons, Status, is_still_to_air
 from mediaman.platform.db import get_db
+from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.title_states import (
     ACTION_DOWNLOADING,
     ACTION_QUEUED,
     most_telling,
+    unplayed_words,
 )
 
 from ._view import DownloadView
@@ -117,6 +122,80 @@ def _how_many(here: int, aired: int) -> str:
     return f"{here} of {aired} episodes {'is' if here == 1 else 'are'} ready"
 
 
+#: How long a title's own page waits for a disk, and all the looks of a page of cards take.
+_PAGE_SECONDS, _CARD_SECONDS = 2.0, 1.0
+
+
+def _files_there(files: list[str]) -> set[str]:
+    """Those of *files* that are there. Raises OSError where the disk cannot say."""
+    there = set()
+    for path in files:
+        try:
+            if stat.S_ISREG(os.stat(path).st_mode):
+                there.add(path)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+    return there
+
+
+def why_unplayed(
+    conn: sqlite3.Connection,
+    kind: str,
+    tmdb_id: int,
+    files: list[str],
+    *,
+    seconds: float = _PAGE_SECONDS,
+) -> dict[str, str]:
+    """Why Plex plays none of *files*, one or more of the title's (``movie`` or ``tv``), by path:
+    ``unset`` (no Plex), ``away`` (its disk), ``lost`` (the file), ``unlisted`` (not listed yet)
+    or ``unknown``: the disk gave no answer in *seconds*; with none left it is not asked."""
+    if not plex_is_configured(conn):
+        return dict.fromkeys(files, "unset")
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import on_disk, presence
+
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    # rationale: the table name is one of the two constants above; the id is a parameter
+    row = conn.execute(
+        f"SELECT r.path FROM {table} t JOIN engine_root_folders r"  # nosec B608
+        " ON r.id = t.root_folder_id WHERE t.tmdb_id = ?",
+        (tmdb_id,),
+    ).fetchone()
+    root = None if row is None else row["path"]
+
+    def read(_folder: str) -> tuple[set[str], presence.Look | None]:
+        # The library folder is looked at in the same read, so that both take one wait.
+        there = _files_there(files)
+        if root is None or len(there) == len(files):
+            return there, None
+        return there, presence.look(root)
+
+    folder = os.path.dirname(files[0])
+    got = None
+    if seconds > 0:
+        got = on_disk.look_at_all([folder], read, seconds=seconds).get(folder)
+    if got is None:
+        return dict.fromkeys(files, "unknown")
+    seen, library = got
+    unseen = "lost"
+    if root is not None and library is not None and presence.is_away(conn, root, library):
+        unseen = "away"
+    return {path: "unlisted" if path in seen else unseen for path in files}
+
+
+def why_title_unplayed(
+    conn: sqlite3.Connection,
+    kind: str,
+    tmdb_id: int,
+    files: list[str],
+    *,
+    seconds: float = _PAGE_SECONDS,
+) -> str:
+    """``why_unplayed`` of the title as a whole: ``unlisted`` where any file of it is seen."""
+    found = set(why_unplayed(conn, kind, tmdb_id, files, seconds=seconds).values())
+    return "unlisted" if "unlisted" in found else found.pop()
+
+
 def _key(kind: str, tmdb_id: int) -> TitleKey:
     return TitleKey("movie" if kind == "movie" else "tv", tmdb_id)
 
@@ -135,6 +214,8 @@ class EngineView(DownloadView):
     _space: list[Space] = field(default_factory=list)
     _said: list[dict[str, Says]] = field(default_factory=list)
     _wrong: list[set[tuple[str, int]]] = field(default_factory=list)
+    # The time each look at a disk for a card took: a page's cards share ``_CARD_SECONDS``.
+    _looked: list[float] = field(default_factory=list)
 
     def answers_for(self, kind: str) -> bool:
         """Whether the engine answered for titles of *kind*. Before anything was read, it is
@@ -205,7 +286,7 @@ class EngineView(DownloadView):
             return status, None
         return status, found.progress or 0
 
-    def says(self, kind: str, tmdb_id: int) -> Says | None:
+    def says(self, kind: str, tmdb_id: int, *, listed: bool = False) -> Says | None:
         found = self.title_state(kind, tmdb_id)
         if found is None:
             return None
@@ -221,13 +302,31 @@ class EngineView(DownloadView):
         # ``arriving`` keeps both off the card of a title the library lists.
         wrong = self._taken_for_another(key)
         if wrong or said is None:
+            # A card Plex can play says nothing of this, and no disk is looked at for it.
+            if listed:
+                return None
+            why = "misfiled" if wrong else self._why_unplayed(key)
             return {
-                "text": "Can’t play yet",
+                "text": unplayed_words(why, key.kind) if why else "Can’t play yet",
                 "icon": "i-circle-exclamation",
                 "stuck": wrong,
                 "arriving": True,
             }
         return said
+
+    def _why_unplayed(self, key: TitleKey) -> str | None:
+        """``why_title_unplayed`` of the title's files; None where the engine names none."""
+        try:
+            files = [f.path for f in self.engine.files_of(key)]
+        except (EngineError, sqlite3.Error):
+            return None
+        if not files:
+            return None
+        began = time.monotonic()
+        left = _CARD_SECONDS - sum(self._looked)
+        why = why_title_unplayed(get_db(), key.kind, key.tmdb_id, files, seconds=left)
+        self._looked.append(time.monotonic() - began)
+        return why
 
     def _taken_for_another(self, key: TitleKey) -> bool:
         """Whether Plex lists a file of the title as another's."""

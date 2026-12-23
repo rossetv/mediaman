@@ -1538,6 +1538,9 @@
 
   var landing = takeLanding();
   var slot = byId('watch-discover-slot');
-  if (slot) start(slot, pageData());
+  function startSlot() { start(slot, pageData()); }
+  // Behind the pane the page was opened at, its rows wait for the pane's own files (watch/behind.js).
+  if (slot && slot.closest('.is-behind')) document.addEventListener('mm:home-shown', startSlot, { once: true });
+  else if (slot) startSlot();
   startLibrary();
 })();

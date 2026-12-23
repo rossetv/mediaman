@@ -22,6 +22,7 @@ from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.catalog import DownloadView, EngineView, held_details
+from mediaman.domain.library.following import still_fetched
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import plex_is_configured
@@ -566,7 +567,9 @@ def _evicted_cards(
             year = years.get(g["media_key"])
             subtitle = f"{kind} · {year}" if year else kind
         state = _BADGE_OF.get(g["step"])
-        says = view.says("tv" if show else "movie", tmdb_id) if view and state and tmdb_id else None
+        says = None
+        if view and state and tmdb_id:
+            says = view.says("tv" if show else "movie", tmdb_id, listed=held is not None)
         cards.append(
             {
                 "key": f"evicted:{g['media_key']}",
@@ -730,7 +733,9 @@ def _caption(
     return None, None
 
 
-def _admin_fields(title: lib.LibraryTitle, item: dict[str, Any], keep: object) -> dict[str, Any]:
+def _admin_fields(
+    conn: sqlite3.Connection, title: lib.LibraryTitle, item: dict[str, Any], keep: object
+) -> dict[str, Any]:
     """What an admin's Keep and Delete of the title need, as watch/admin.js takes them."""
     tv = bool(item["is_tv"])
     several = tv and item["season_count"] != 1
@@ -744,6 +749,12 @@ def _admin_fields(title: lib.LibraryTitle, item: dict[str, Any], keep: object) -
                 "kind": "season" if tv else "movie",
                 "size": item["file_size"],
             }
+            if tv and (fetched := still_fetched(conn, item["show_rating_key"])):
+                (number,) = conn.execute(
+                    "SELECT season_number FROM media_items WHERE id = ?", (item["id"],)
+                ).fetchone()
+                if number in fetched:
+                    delete["ends"] = [number]
     unkeep = None
     if item["protected"]:
         # A show's keeps can sit on several seasons and on the show itself.
@@ -807,7 +818,7 @@ def _cards(
             card["subtitle"] = said
         keep = keeps.get(cast(str, item["id"]))
         card["tone"] = tone
-        card["admin"] = _admin_fields(title, item, asdict(keep) if keep else None)
+        card["admin"] = _admin_fields(conn, title, item, asdict(keep) if keep else None)
         cards.append(card)
     return cards
 

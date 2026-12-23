@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+from collections.abc import Iterable, Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -205,15 +206,18 @@ def _delete(conn: sqlite3.Connection) -> dict[str, Any]:
     return {"state": "some" if len(lacking) < len(folders) else "none", "line": line}
 
 
-def asks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """The empty library folders a person is to say are connected, as ``{id, path, warning}``."""
+def asks(
+    conn: sqlite3.Connection, listed: Iterable[tuple[Sequence[str], int]] = ()
+) -> list[dict[str, Any]]:
+    """The empty library folders a person is to say are connected, as ``{id, path, warning}``;
+    *listed* as ``presence.warning`` takes it."""
     if engine_mode() != "on":
         return []
     from mediaman.domain.engine.library import presence, store
 
     waiting = set(presence.waiting(conn))
     return [
-        {"id": r["id"], "path": r["path"], "warning": presence.warning(conn, r["path"])}
+        {"id": r["id"], "path": r["path"], "warning": presence.warning(conn, r["path"], listed)}
         for r in store.list_root_folders(conn)
         if r["path"] in waiting
     ]

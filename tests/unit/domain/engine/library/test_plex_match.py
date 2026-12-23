@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import pytest
 
+from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import plex_match, store
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
+from tests.helpers.factories import insert_settings
 
 NOW = "2026-03-01T12:00:00+00:00"
 OLDER, NEWER = (7001, 9001), (7002, 9002)
@@ -112,3 +114,20 @@ def test_a_film_plex_takes_for_another_is_told(conn, secret_key):
 
     (told,) = _told(conn, secret_key)
     assert "Élan (1999)" in told and "Elan (2019)" in told
+
+
+def test_a_show_plex_takes_for_another_is_found_where_plex_names_the_folder_its_own_way(conn, root):
+    files = _show(conn, root, OLDER, 2001, "Harbour Lights")
+    config_store.set_library_settings(conn, "1", kind="tv", root_folder_id=root)
+    insert_settings(conn, setup_plex_locations='{"1": ["/data/shows"]}')
+    _scanned(conn, NEWER, [path.replace("/tv/", "/data/shows/") for path in files])
+
+    [found] = plex_match.mismatches(conn)
+
+    assert sorted(found.files) == files
+    # Plex names the file it plays its own way too.
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("UPDATE engine_episode_files SET imported_from_grab_id = 1")
+    assert plex_match.plays_another_title(
+        conn, "200", "/data/shows/Harbour Lights/Season 1/one.mkv"
+    )

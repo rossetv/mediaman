@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -12,12 +14,15 @@ from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import on_disk, presence, store
 from mediaman.domain.library import catalog
+from mediaman.domain.library.catalog import _engine_view
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import PersonMarks
+from mediaman.web.routes import tv_app
 from mediaman.web.routes.watch import all_titles, explore_api, next_api
+from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -328,11 +333,20 @@ def test_a_card_of_a_file_plex_has_yet_to_list_is_not_left_to_read_ready(fake, c
     said = catalog.download_view().says("movie", FILM.tmdb_id)
 
     assert said == {
-        "text": "Can’t play yet",
+        "text": "Plex isn’t set up",
         "icon": "i-circle-exclamation",
         "stuck": False,
         "arriving": True,
     }
+
+
+def test_no_disk_is_looked_at_for_a_card_plex_can_play(fake, conn, monkeypatch):
+    fake.advance(timedelta(days=-9000))
+    fake.add_title(FILM)
+    fake.finish(_grab(fake, _film()))
+    monkeypatch.setattr(fake, "files_of", _Boom())
+
+    assert catalog.download_view().says("movie", FILM.tmdb_id, listed=True) is None
 
 
 def test_a_card_of_a_film_plex_takes_for_another_wants_an_admin(fake, conn):
@@ -359,7 +373,93 @@ def test_a_card_of_a_film_plex_takes_for_another_wants_an_admin(fake, conn):
     said = catalog.download_view().says("movie", FILM.tmdb_id)
 
     assert said is not None and said["stuck"]
-    assert said["text"] == "Can’t play yet"
+    assert said["text"] == "Filed as another film"
+
+
+def _held_films(fake, conn, *ids):
+    """Films of *ids* that are in place a while and that Plex, set up, has not listed."""
+    insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
+    fake.advance(timedelta(days=-9000))
+    for tmdb_id in ids:
+        if tmdb_id != FILM.tmdb_id:
+            fake.know_movie(tmdb_id, f"Film {tmdb_id}", year=2024)
+        key = TitleKey("movie", tmdb_id)
+        fake.add_title(key)
+        release = _film(f"f{tmdb_id}")
+        fake.finish(_grab(fake, replace(release, key=key)))
+
+
+class _Silent:
+    """A disk that gives no answer: each look takes all the time it is given."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.looks: list[float] = []
+        self.now = 100.0
+        monkeypatch.setattr(on_disk, "look_at_all", self.look)
+        monkeypatch.setattr(_engine_view.time, "monotonic", lambda: self.now)
+
+    def look(self, paths, read, seconds=None):
+        self.looks.append(seconds)
+        self.now += seconds
+        return {}
+
+
+def test_a_page_of_cards_waits_one_short_while_for_a_disk_and_calls_no_file_lost(
+    fake, conn, monkeypatch
+):
+    _held_films(fake, conn, 501, 502, 503)
+    disk = _Silent(monkeypatch)
+    view = catalog.download_view()
+
+    said = [view.says("movie", tmdb_id)["text"] for tmdb_id in (501, 502, 503)]
+
+    assert said == ["Can’t play yet"] * 3
+    assert len(disk.looks) == 1 and disk.looks[0] <= 1
+
+
+def test_no_disk_is_looked_at_for_the_cards_of_titles_the_library_holds(fake, conn, monkeypatch):
+    _held_films(fake, conn, 501)
+    disk = _Silent(monkeypatch)
+    monkeypatch.setattr(catalog, "hold_posters", lambda *_a: None)
+    items = [
+        {"id": 501, "media_type": "movie", "title": "Paper Lanterns", "library_ref": "movie-9"}
+    ]
+
+    [card] = explore_api._held_cards(conn, None, "boss", items)  # type: ignore[arg-type]
+    told = tv_app._says(None)(("tmdb-movie-501", "movie-9"))
+
+    assert ("download_says" in card, told, disk.looks) == (False, None, [])
+
+
+def test_a_file_the_disk_cannot_read_is_not_said_to_be_lost(fake, conn, monkeypatch):
+    _held_films(fake, conn, 501)
+
+    def broken(path, *args, **kwargs):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(_engine_view.os, "stat", broken)
+    files = [f.path for f in fake.files_of(FILM)]
+
+    assert _engine_view.why_title_unplayed(conn, "movie", FILM.tmdb_id, files) == "unknown"
+
+
+def test_a_library_folder_that_does_not_answer_takes_no_time_past_the_cards(
+    fake, conn, monkeypatch
+):
+    _held_films(fake, conn, 501)
+    root = store.add_root_folder(conn, "movie", "/films", NOW.isoformat())
+    store.add_movie(
+        conn, tmdb_id=501, title="Paper Lanterns", now=NOW.isoformat(), root_folder_id=root
+    )
+    awake = threading.Event()
+    monkeypatch.setattr(presence, "look", lambda _folder: awake.wait(5))
+    files = [f.path for f in fake.files_of(FILM)]
+    began = time.monotonic()
+
+    why = _engine_view.why_title_unplayed(conn, "movie", FILM.tmdb_id, files, seconds=0.05)
+
+    awake.set()
+    assert why == "unknown" and time.monotonic() - began < 1
 
 
 @pytest.mark.parametrize(

@@ -20,7 +20,6 @@ from mediaman.platform.storage.deletion import Stamp, file_stamp
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
-from mediaman.shared.evicted import has_titles as has_titles
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_utc, parse_iso_utc
 
