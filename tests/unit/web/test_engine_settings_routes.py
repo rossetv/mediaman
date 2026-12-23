@@ -12,10 +12,10 @@ from mediaman.domain.engine import config_store, health_check
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail import indexer_expiry
 from mediaman.platform.db import get_db
 from mediaman.web.routes.settings import engine_clients, engine_indexers
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.engine.clients.test_checks import StubNzbget
 from tests.unit.web.test_engine_downloading_routes import StandIns
 
@@ -97,7 +97,7 @@ def test_adding_changing_and_removing_an_indexer_each_tell_the_running_engine(cl
 
 
 def test_an_indexer_is_never_sent_back_with_its_key(client, conn, secret_key):
-    resp = _new_indexer(client, categories=[2000, 5040], priority=10)
+    resp = _new_indexer(client, categories=[2000, 5040])
     assert resp.status_code == 201
     created = resp.json()["indexer"]
     assert created["has_key"] is True
@@ -124,9 +124,9 @@ def test_an_empty_or_absent_key_keeps_the_stored_one(client, conn, secret_key):
     indexer_id = _new_indexer(client).json()["indexer"]["id"]
     url = f"/api/engine/indexers/{indexer_id}"
     assert client.put(url, json={"name": "Renamed", "api_key": ""}).status_code == 200
-    assert client.put(url, json={"priority": 7}).status_code == 200
+    assert client.put(url, json={"enabled": False}).status_code == 200
     row = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
-    assert (row["name"], row["priority"], row["api_key"]) == ("Renamed", 7, KEY)
+    assert (row["name"], row["enabled"], row["api_key"]) == ("Renamed", False, KEY)
     assert client.put(url, json={"api_key": "new-key-9"}).json()["indexer"]["has_key"] is True
     row = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
     assert row["api_key"] == "new-key-9"
@@ -142,7 +142,7 @@ def test_an_expiry_date_is_taken_listed_kept_by_an_edit_and_cleared(
     # Typed with 10 days left: the 30 and 14 day notices are behind it.
     assert config_store.get_indexer(conn, secret_key, created["id"])["expiry_notice"] == 14
 
-    edited = client.put(url, json={"priority": 3}).json()["indexer"]
+    edited = client.put(url, json={"enabled": False}).json()["indexer"]
     assert edited["expires_on"] == "2028-01-03"
 
     cleared = client.put(url, json={"expires_on": None}).json()["indexer"]
@@ -175,7 +175,7 @@ def test_a_daily_limit_can_be_cleared_with_null(client):
         {"base_url": "https://user:pw@idx.example"},
         {"base_url": "https://idx.example/?apikey=x"},
         {"categories": ["movies"]},
-        {"priority": 0},
+        {"priority": 10},
         {"daily_grab_limit": -1},
         {"api_path": "api"},
         {"api_key": ""},
@@ -211,7 +211,76 @@ def test_an_indexer_can_be_removed_once(client, conn, secret_key):
     assert client.delete(url).status_code == 200
     assert config_store.list_indexers(conn, secret_key) == []
     assert client.delete(url).status_code == 404
-    assert client.put(url, json={"priority": 3}).status_code == 404
+    assert client.put(url, json={"enabled": False}).status_code == 404
+
+
+# --- the order of the indexers ---
+
+
+def _three(client):
+    return [
+        _new_indexer(client, name=n, base_url=f"https://{n}.example").json()["indexer"]["id"]
+        for n in ("alpha", "beta", "gamma")
+    ]
+
+
+def _priorities(client, conn, secret_key):
+    return {r["id"]: r["priority"] for r in config_store.list_indexers(conn, secret_key)}
+
+
+def _order(client, levels):
+    return client.put("/api/engine/indexers/order", json={"levels": levels})
+
+
+def test_the_order_is_saved_read_back_and_told_to_the_engine(client, conn, secret_key):
+    a, b, c = _three(client)
+    told: list[int] = []
+    client.app.state.engine = SimpleNamespace(indexers_changed=lambda: told.append(1))
+
+    resp = _order(client, [[c], [a, b]])
+
+    assert (resp.status_code, resp.json()) == (200, {"ok": True, "levels": [[c], [a, b]]})
+    assert _priorities(client, conn, secret_key) == {c: 1, a: 2, b: 2}
+    assert told == [1]
+
+
+def test_one_level_stands_level_with_an_indexer_added_later(client, conn, secret_key):
+    a, b, c = _three(client)
+    _order(client, [[c], [a], [b]])
+
+    assert _order(client, [[a, b, c]]).status_code == 200
+
+    later = _new_indexer(client, name="delta", base_url="https://delta.example")
+    assert set(_priorities(client, conn, secret_key).values()) == {
+        later.json()["indexer"]["priority"]
+    }
+
+
+@pytest.mark.parametrize("wrong", ["missing", "unknown"])
+def test_an_order_of_other_indexers_than_the_saved_ones_writes_nothing(
+    client, conn, secret_key, wrong
+):
+    a, b, c = _three(client)
+    before = _priorities(client, conn, secret_key)
+
+    resp = _order(client, [[c], [a]] if wrong == "missing" else [[c], [a], [b], [999]])
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "indexers_changed")
+    assert _priorities(client, conn, secret_key) == before
+
+
+@pytest.mark.parametrize("levels", [[], [[]], [[1], [1]], [[1, 1]], [1], [[n] for n in range(51)]])
+def test_an_order_that_cannot_be_used_is_refused(client, levels):
+    assert _order(client, levels).status_code == 422
+
+
+def test_the_order_is_for_an_admin_only_and_needs_no_password_check(
+    app_factory, conn, client, no_reauth
+):
+    indexer_id = _new_indexer(client).json()["indexer"]["id"]
+    stranger = TestClient(app_factory(engine_indexers.router, conn=conn))
+    assert _order(stranger, [[indexer_id]]).status_code in (401, 403)
+    assert _order(no_reauth, [[indexer_id]]).status_code == 200
 
 
 def test_an_indexer_is_saved_while_the_stand_in_engine_runs(app_factory, authed_client, conn):

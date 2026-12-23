@@ -11,19 +11,22 @@ grab refuses even an upgrade (one grab per episode at a time), and the checks ar
 the blocklist and the free space come in from the caller.
 
 A release that is not this title's, or names no episode of it, gets that one rejection and no
-other; past that every rule that refuses is listed. Only the comparison with a file already
+other; past that every rule that refuses is listed, each rule's first fault only unless *every*
+one is asked for. Only the comparison with a file already
 there is ``EXISTING_FILE``: everything else stops a grab with ``replace_existing`` too.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
+from itertools import islice
 
 from mediaman.domain.engine.api import Kind, RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
-from mediaman.domain.engine.decide.rank import name_key, picture
+from mediaman.domain.engine.decide.rank import left_out, name_key, picture
 from mediaman.domain.engine.decide.reading import season_aside
 from mediaman.domain.engine.decide.types import (
     Candidate,
@@ -41,14 +44,15 @@ from mediaman.domain.engine.decide.whose import (
     names_another,
     same_words,
 )
+from mediaman.domain.engine.release import parsed as names
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
-from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
-from mediaman.domain.engine.release.quality import Modifier
+from mediaman.domain.engine.release.quality import CINEMA_SOURCES, UNKNOWN, Modifier
 from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.tv.cast.tracks import LANGUAGES
+from mediaman.shared.time import parse_iso_utc
 
 _MB = 1024 * 1024
 #: A release named "sample" and smaller than this is a sample, not the episode or film.
@@ -73,6 +77,24 @@ _SEASON = re.compile(
 )
 
 _PROFILE = RejectionKind.PROFILE
+_UNFIT = {
+    names.SUBTITLE_PACK: Reason.SUBTITLE_PACK,
+    names.HARDCODED: Reason.HARDCODED_SUBTITLES,
+    names.THREE_D: Reason.THREE_D,
+    names.UPSCALED: Reason.UPSCALED,
+    names.PASSWORD: Reason.PASSWORD,
+    names.PROGRAM: Reason.PROGRAM,
+    names.EXTRAS: Reason.EXTRAS,
+    names.PART_SEASON: Reason.PART_SEASON,
+}
+_RULES = {
+    "never": Reason.RAW_DISC,
+    "dv": Reason.DOLBY_VISION,
+    "terms": Reason.REFUSED_WORD,
+    "language": Reason.LANGUAGE,
+    "small": Reason.TOO_SMALL,
+    "big": Reason.SIZE,
+}
 
 #: MB a minute under or over which no copy of a picture so many lines high is what it says.
 _SIZE_BOUNDS = {720: (3, 150), 1080: (4, 300), 2160: (10, 500)}
@@ -89,28 +111,36 @@ _FRENCH_SUBTITLES = re.compile(r"(?<![a-z0-9])(?:vostfr|subfrench)(?![a-z0-9])",
 
 
 def evaluate(
-    candidate: Candidate, ctx: TitleContext, *, blocklisted: bool, free_bytes: int | None
+    candidate: Candidate,
+    ctx: TitleContext,
+    *,
+    blocklisted: bool,
+    free_bytes: int | None,
+    every: bool = False,
 ) -> Verdict:
     """The verdict on *candidate* for the title of *ctx*.
 
     *blocklisted* says whether the blocklist holds it, as ``state.is_blocklisted`` answers
     for its name, guid, indexer and ``published_at``. *free_bytes* is what the title's disk
     has free less what downloads already on their way there will take; None skips the check.
+    With *every*, a rule that can refuse for more than one reason says each of them, not only the
+    first, as a person looking at the copy is told them all.
     """
     identity = _identity(candidate, ctx)
     if identity is not None:
         return Verdict(candidate, (identity,))
     found = [
         *_raw_disc(candidate),
-        *_unfit(candidate, ctx),
-        *_profile(candidate, ctx),
+        *_unfit(candidate, ctx, every=every),
+        *_profile(candidate, ctx, every=every),
         *_size(candidate, ctx),
         *_language(candidate, ctx),
         *only_picked(candidate, ctx),
+        *_dead_group(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
         *_wanted(candidate, ctx),
-        *_upgrade(candidate, ctx),
+        *_upgrade(candidate, ctx, every=every),
     ]
     if blocklisted:
         found.append(
@@ -119,7 +149,10 @@ def evaluate(
     if free_bytes is not None and free_bytes - candidate.size_bytes < MIN_FREE_AFTER_BYTES:
         text = "not enough free space to import it"
         found.append(Refusal(RejectionKind.ROOM, text, Reason.NO_SPACE))
-    return Verdict(candidate, tuple(found))
+    once: dict[Reason, Refusal] = {}
+    for refusal in found:
+        once.setdefault(refusal.reason, refusal)
+    return Verdict(candidate, tuple(once.values()))
 
 
 def faults(candidate: Candidate) -> list[Refusal]:
@@ -128,7 +161,7 @@ def faults(candidate: Candidate) -> list[Refusal]:
     unfit = candidate.parsed.unfit
     return [
         *_raw_disc(candidate),
-        *([Refusal(_PROFILE, unfit, Reason.UNFIT)] if unfit else []),
+        *([Refusal(_PROFILE, unfit, _UNFIT[unfit])] if unfit else []),
         *_sample(candidate),
     ]
 
@@ -376,11 +409,13 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
 
 def _mark_unsaid(alias: str, titles: Iterable[str]) -> bool:
     """Whether *alias* ends in the American mark where one of *titles* writes it as the word
-    "Us": capital and small letter, in a name not all in lower case."""
+    "Us", capital and small letter, in a name not all in lower case, and has no "US" besides."""
     if not alias.endswith("(US)"):
         return False
     rests = (re.subn(r"\bUs\b", "", t) for t in titles)
-    return any(said and rest != rest.lower() for rest, said in rests)
+    return any(
+        said and rest != rest.lower() and not re.search(r"\bUS\b", rest) for rest, said in rests
+    )
 
 
 def _names_the_film(parsed: ParsedMovie, ctx: TitleContext) -> bool:
@@ -394,28 +429,45 @@ def _names_the_film(parsed: ParsedMovie, ctx: TitleContext) -> bool:
 # --- The release itself ---------------------------------------------------
 
 
-def _profile(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    why = _profile_rejection(ctx.merged, candidate, ctx)
-    if why is None:
+def _profile(candidate: Candidate, ctx: TitleContext, *, every: bool) -> list[Refusal]:
+    found = _profile_refusals(ctx.merged, candidate, ctx)
+    refused = list(islice(found, None if every else 1))
+    if not refused:
         return []
-    # Only the title's overrides refuse it when the library's profile alone would take it.
-    refused_anyway = _profile_rejection(ctx.profile, candidate, ctx) is not None
-    kind = _PROFILE if refused_anyway else RejectionKind.OVERRIDE
-    return [Refusal(kind, why, Reason.PROFILE)]
+    # Only the title's overrides refuse it for a rule the library's profile alone would pass.
+    anyway = {reason for reason, _ in _profile_refusals(ctx.profile, candidate, ctx)}
+    return [
+        Refusal(
+            _PROFILE if reason in anyway else RejectionKind.OVERRIDE,
+            why,
+            reason,
+            _not_in(ctx) if reason is Reason.LANGUAGE else "",
+        )
+        for reason, why in refused
+    ]
 
 
-def _profile_rejection(
+def _profile_refusals(
     profile: QualityProfile, candidate: Candidate, ctx: TitleContext
-) -> str | None:
-    return profile.rejection(
+) -> Iterator[tuple[Reason, str]]:
+    quality = candidate.quality
+    for rule, why in profile.refusals(
         candidate.parsed.name,
-        candidate.quality,
+        quality,
         languages=list(candidate.languages),
         dolby_vision=candidate.dolby_vision,
         original_language=ctx.original_language,
         size_mb=candidate.size_bytes / _MB if candidate.size_bytes else None,
         runtime_minutes=_runtime(candidate, ctx),
-    )
+    ):
+        if rule not in ("lo", "hi"):
+            yield _RULES[rule], why
+        elif quality == UNKNOWN:
+            yield Reason.UNKNOWN_PICTURE, why
+        elif quality.source in CINEMA_SOURCES:
+            yield Reason.CINEMA_RECORDING, why
+        else:
+            yield Reason.PICTURE, why
 
 
 def _runtime(candidate: Candidate, ctx: TitleContext) -> float | None:
@@ -448,13 +500,13 @@ def _size(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     low, high = bounds
     remux = candidate.quality.modifier is Modifier.REMUX
     if ctx.merged.min_mb_per_minute is None and per_minute < low:
-        text = "it is too small a file for how long it runs"
+        text, reason = "it is too small a file for how long it runs", Reason.TOO_SMALL
     elif ctx.merged.max_mb_per_minute is None and per_minute > high and not remux:
-        text = "it is too large a file for how long it runs"
+        text, reason = "it is too large a file for how long it runs", Reason.SIZE
     else:
         return []
     # The kind a person's pick passes.
-    return [Refusal(RejectionKind.GROUP, text, Reason.PROFILE)]
+    return [Refusal(RejectionKind.GROUP, text, reason)]
 
 
 def awkward(candidate: Candidate, ctx: TitleContext) -> str:
@@ -488,21 +540,36 @@ def _language(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     asked = " nor the one you asked for" if ctx.merged.preferred_language else ""
     text = f"it is in {spoken}, which is not the original language{asked}"
     # The kind a person's pick passes: they may want exactly this language.
-    return [Refusal(RejectionKind.GROUP, text, Reason.PROFILE)]
+    return [Refusal(RejectionKind.GROUP, text, Reason.LANGUAGE, _not_in(ctx))]
+
+
+def _not_in(ctx: TitleContext) -> str:
+    """The language refusals in a few words, naming the language the home asks for."""
+    named = LANGUAGES.get(ctx.merged.preferred_language or "")
+    return f"Not in {named}" if named else ""
 
 
 def only_picked(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     """One that does not say whose it is, where too many others of its release group, or for its
     season, were not the title's: a person may pick it all the same."""
     group = candidate.parsed.release_group
-    text = ""
+    found = []
     if group and says_not(candidate, ctx) and (other := ctx.group_is_of(group)):
         text = f"the downloads by {group} so far were, or may be, of {other}"
-    elif ctx.wary and not _says_whose(candidate, ctx):
+        found.append(Refusal(RejectionKind.GROUP, text, Reason.GROUP_DOUBT))
+    if ctx.wary and not _says_whose(candidate, ctx):
         held = {e.season for e in ctx.episodes if e.id in candidate.episode_ids}
         if wary := sorted(held & ctx.wary):
             text = f"too many downloads for season {wary[0]} were, or may be, of another show"
-    return [Refusal(RejectionKind.GROUP, text, Reason.BLOCKLISTED)] if text else []
+            found.append(Refusal(RejectionKind.GROUP, text, Reason.SEASON_DOUBT))
+    return found
+
+
+def _dead_group(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    if not left_out(candidate, ctx):
+        return []
+    text = "its release group's posts keep failing"
+    return [Refusal(RejectionKind.GROUP, text, Reason.DEAD_GROUP)]
 
 
 def _raw_disc(candidate: Candidate) -> list[Refusal]:
@@ -514,17 +581,23 @@ def _raw_disc(candidate: Candidate) -> list[Refusal]:
     if any(rx.search(candidate.name) for rx in _RAW_DISC) or (
         several and is_show_disc(candidate.name)
     ):
-        return [Refusal(_PROFILE, "it is a raw Blu-ray or DVD disc", Reason.PROFILE)]
+        return [Refusal(_PROFILE, "it is a raw Blu-ray or DVD disc", Reason.RAW_DISC)]
     return []
 
 
-def _unfit(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    why = candidate.parsed.unfit
-    if why is None and not _title_matches(candidate, ctx):
+def _unfit(candidate: Candidate, ctx: TitleContext, *, every: bool) -> list[Refusal]:
+    parsed = candidate.parsed
+    whys = [parsed.unfit] if parsed.unfit else []
+    if whys and every:
+        read = parsed.series or parsed.movie
+        whys += names.unfits_after(parsed, read.title if read else "")
+    elif not whys and not _title_matches(candidate, ctx):
         # An id vouched for a name we do not know: judge what follows the title we do.
-        known = (*ctx.names, *ctx.aliases)
-        why = next(filter(None, (unfit_after(candidate.parsed, t) for t in known)), None)
-    return [Refusal(_PROFILE, why, Reason.UNFIT)] if why else []
+        for title in (*ctx.names, *ctx.aliases):
+            whys = list(islice(names.unfits_after(parsed, title), None if every else 1))
+            if whys:
+                break
+    return [Refusal(_PROFILE, why, _UNFIT[why]) for why in whys]
 
 
 def _sample(candidate: Candidate) -> list[Refusal]:
@@ -537,12 +610,17 @@ def _packs(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     series = candidate.parsed.series
     if series is None:
         return []
+    found = []
     if series.is_multi_season:
-        return [Refusal(_PROFILE, "a pack of several seasons is not taken", Reason.MULTI_SEASON)]
+        why = "a pack of several seasons is not taken"
+        found.append(Refusal(_PROFILE, why, Reason.MULTI_SEASON))
     held = set(candidate.episode_ids)
-    if series.is_full_season and any(not e.aired for e in ctx.episodes if e.id in held):
-        return [Refusal(_PROFILE, "a season pack before the season has aired", Reason.NOT_AIRED)]
-    return []
+    if (series.is_full_season or series.is_multi_season) and any(
+        not e.aired for e in ctx.episodes if e.id in held
+    ):
+        why = "it is a whole season, and not all of it has aired"
+        found.append(Refusal(_PROFILE, why, Reason.NOT_AIRED))
+    return found
 
 
 # --- The title's state ----------------------------------------------------
@@ -553,14 +631,21 @@ def _wanted(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     found = []
     if any(s in ctx.evicted for s in slots):
         found.append(Refusal(_PROFILE, "it was removed on purpose", Reason.EVICTED))
-    elif not all(s in ctx.wanted for s in slots):
-        found.append(Refusal(_PROFILE, "not everything it holds is wanted", Reason.NOT_WANTED))
+    if not all(s in ctx.wanted or s in ctx.evicted for s in slots):
+        why = "not all of it is being looked for"
+        found.append(Refusal(_PROFILE, why, Reason.NOT_WANTED))
     if any(s in ctx.active for s in slots):
-        found.append(Refusal(_PROFILE, "a download already covers it", Reason.QUEUED))
+        why = "a download of it is already on its way"
+        found.append(Refusal(_PROFILE, why, Reason.QUEUED))
     return found
 
 
-def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+def _posted(candidate: Candidate) -> datetime:
+    """When it was posted; one that does not say counts as long on offer."""
+    return parse_iso_utc(candidate.published_at) or datetime.min.replace(tzinfo=UTC)
+
+
+def _upgrade(candidate: Candidate, ctx: TitleContext, *, every: bool) -> list[Refusal]:
     """Every file it would replace must be worth replacing (Sonarr's season pack rule "all"), and
     none is by the release it came from, whatever is stored of it: that would bring it back."""
     offered = Standing(
@@ -572,55 +657,80 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         release_group=candidate.parsed.release_group,
     )
     only_alone = "" if chosen(candidate, ctx) else awkward(candidate, ctx)
+    found = (
+        why
+        for slot in _slots(candidate, ctx)
+        for why in _against_the_file(candidate, ctx, slot, offered, only_alone)
+    )
+    return [
+        Refusal(RejectionKind.EXISTING_FILE, text, reason)
+        for reason, text in islice(found, None if every else 1)
+    ]
+
+
+_STAYS = ", so it does not replace the file there"
+
+
+def bettered(candidate: Candidate, ctx: TitleContext) -> set[int]:
+    """The episodes of the release whose files nothing about the file keeps it from replacing."""
+    return {
+        slot
+        for slot in candidate.episode_ids
+        if not _upgrade(replace(candidate, episode_ids=(slot,)), ctx, every=False)
+    }
+
+
+def _against_the_file(
+    candidate: Candidate, ctx: TitleContext, slot: int, offered: Standing, only_alone: str
+) -> Iterator[tuple[Reason, str]]:
+    """Why the release does not take the place of the file at *slot*, the weightiest first."""
     wrong_colours = ""
     if picture(candidate, ctx) < 0 and not chosen(candidate, ctx):
         wrong_colours = "it has Dolby Vision alone, wrong in colour on a screen without it"
-    for slot in _slots(candidate, ctx):
-        current = ctx.standings.get(slot)
-        if current is None:
-            if _is_of_the_file(candidate, ctx, slot):
-                text = "it is the release of the very file that is to be replaced"
-                return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
-            if slot in ctx.dubbed and wrong_colours:
-                text = f"{wrong_colours}, so it does not replace the file there"
-                return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
-            if slot in ctx.dubbed and _cannot_tell(candidate, ctx):
-                text = "it may be another title, which nothing in it would tell"
-                return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
-            continue
-        if current.left_alone:
-            text = "a person keeps the file there"
-            return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
-        own = name_key(current.release_name or "") == name_key(candidate.name)
-        stopped = slot in ctx.stopped
-        better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
-        sure = not _cannot_tell(candidate, ctx)
-        # A poor copy in a better language is still worth more than the file.
-        barred = wrong_colours or (only_alone if offered.heard >= current.heard else "")
-        if better and not stopped and not own and not barred and sure:
-            continue
-        text = "it is no better than the file already there"
-        if stopped:
-            text = "a person stopped another copy of the file already there"
-        elif own:
-            text = "it is the release the file already there came from"
-        elif better and barred:
-            text = f"{barred}, so it does not replace the file there"
-        elif better:
-            text = "it may be another title, which nothing in it would tell"
-        elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
-            text = "it is not in the preferred language, as the file already there is"
-        elif current.language_open and offered.score < 0:
-            text = "it is not in the preferred language, as the file already there may be"
-        elif (
-            offered.revision.is_repack
-            and offered.quality == current.quality
-            and offered.revision > current.revision
-            and not _same_group(offered, current)
-        ):
-            text = "a repack from another group than the file already there"
-        return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
-    return []
+    untold = "it may be a different film or show, and there would be no way to tell"
+    current = ctx.standings.get(slot)
+    if current is None:
+        if _is_of_the_file(candidate, ctx, slot):
+            why = "it is the release of the very file that is to be replaced"
+            yield Reason.SAME_RELEASE, why
+        if slot in ctx.dubbed:
+            if wrong_colours:
+                yield Reason.LESSER_COPY, f"{wrong_colours}{_STAYS}"
+            if _cannot_tell(candidate, ctx):
+                yield Reason.MAY_BE_ANOTHER, untold
+        return
+    if current.left_alone:
+        yield Reason.FILE_KEPT, "a person keeps the file there"
+    if slot in ctx.stopped:
+        yield Reason.COPY_STOPPED, "a better copy was stopped before, so the file there stays"
+    if name_key(current.release_name or "") == name_key(candidate.name):
+        yield Reason.SAME_RELEASE, "it is the release the file already there came from"
+    if not is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type):
+        yield Reason.NOT_AN_UPGRADE, _no_better(current, offered)
+    # A poor copy in a better language is still worth more than the file.
+    barred = wrong_colours or (only_alone if offered.heard >= current.heard else "")
+    if barred:
+        yield Reason.LESSER_COPY, f"{barred}{_STAYS}"
+    if slot in ctx.chosen_at and _posted(candidate) <= ctx.chosen_at[slot]:
+        why = "a copy chosen by hand is here, and this one was on offer then"
+        yield Reason.PASSED_OVER, why
+    if _cannot_tell(candidate, ctx):
+        yield Reason.MAY_BE_ANOTHER, untold
+
+
+def _no_better(current: Standing, offered: Standing) -> str:
+    if current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
+        return "it is not in the preferred language, as the file already there is"
+    if current.language_open and offered.score < 0:
+        return "it is not in the preferred language, as the file already there may be"
+    if (
+        offered.revision.is_repack
+        and offered.quality == current.quality
+        and offered.revision > current.revision
+        and not _same_group(offered, current)
+    ):
+        return "a repack from another group than the file already there"
+    return "it is no better than the file already there"
 
 
 def _is_of_the_file(candidate: Candidate, ctx: TitleContext, slot: int) -> bool:

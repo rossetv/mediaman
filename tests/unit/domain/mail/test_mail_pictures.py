@@ -13,7 +13,6 @@ import pytest
 from mediaman.domain.downloads import _notification_email
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail.newsletter.summary import load_own_picks
 from mediaman.platform.crypto import validate_tmdb_image_token
 from tests.helpers.factories import (
@@ -23,6 +22,7 @@ from tests.helpers.factories import (
     insert_suggestion,
     insert_user_pick,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 SITE = "https://media.example"
 POSTER = "https://image.tmdb.org/t/p/w300/p.jpg"

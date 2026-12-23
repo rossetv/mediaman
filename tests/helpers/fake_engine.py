@@ -20,16 +20,21 @@ from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     DELETED_BY_HAND,
     EVENTS_KEPT,
+    HOME_RULES,
     INDEXER_DOWN,
     NO_ROOM,
     NO_ROOM_CAME,
+    NOT_FETCHED,
+    NOTHING_NEW,
     STOPPED,
     UNWANTED,
     Added,
     AddOutcome,
+    AlreadyComing,
     AlreadyImporting,
     BlockedRelease,
     CalendarEntry,
+    Choice,
     DiskUse,
     Engine,
     EngineUnavailable,
@@ -42,14 +47,19 @@ from mediaman.domain.engine.api import (
     Health,
     Kind,
     Landing,
+    LastChoice,
     MediaFile,
+    NoRoom,
+    Offers,
     Overrides,
     QueueItem,
     QueueStatus,
+    Reason,
     Rejection,
     RejectionKind,
     Release,
     ReleaseGone,
+    SearchAgain,
     SeasonState,
     TakenOut,
     Title,
@@ -57,6 +67,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
     TitleState,
     TitleStatus,
+    Unheard,
     UnknownDownload,
     UnknownTitle,
     Way,
@@ -167,12 +178,20 @@ class FakeEngine:
         self._row_ids: dict[tuple[str, object], int] = {}
         self._grabs: dict[str, _Grab] = {}
         self._events: list[Event] = []
+        #: What was chosen by hand: of what, the release, when, its ref and the episodes it takes.
+        self._chosen: list[
+            tuple[tuple[TitleKey, int | None], str, datetime, str, tuple[int, ...]]
+        ] = []
         self._next_seq = itertools.count(1)
         self._pending: list[TitleKey] = []
         self._failures: dict[tuple[TitleKey, Unit], int] = {}
         self._trouble: str | None = None
         self._client_paused = False
         self._room: int | None = None
+        #: No room can be made for a copy larger than this; None for any.
+        self._removable: int | None = None
+        #: The indexers ``offers`` says it has no full answer from.
+        self.unheard: tuple[Unheard, ...] = ()
         self._disk: set[str] = set()
         self._next_ref = itertools.count(1)
 
@@ -601,8 +620,128 @@ class FakeEngine:
                     continue
             elif not any(_unit(s) in units for s in slots):
                 continue
-            found.append(replace(release, rejections=self._rejections(release)))
+            judged = replace(release, rejections=self._rejections(release))
+            found.append(self._with_takes(judged, season, episode))
         return tuple(found)
+
+    def _with_takes(self, release: Release, season: int | None, episode: int | None) -> Release:
+        """*release* with the episodes choosing it takes and the files that go for them."""
+        files = self._titles[release.key].files
+        if release.key.kind == "movie":
+            return replace(release, replaces_film=None in files)
+        takes = release.episodes
+        if release.season_pack:
+            of = [e for e in self._slots(release.key) if e is not None]
+            its = [e for e in of if season in (None, e.season) and episode in (None, e.number)]
+            if episode is None and any(e not in files for e in its):
+                its = []  # no copy of the stand-in's betters a file that is there
+            missing = [
+                e
+                for e in self._missing(release.key)
+                if e is not None and season in (None, e.season)
+            ]
+            takes = tuple(e for e in takes if e in its or e in missing)
+        there = tuple(e for e in takes if e in files)
+        return replace(release, takes=takes, replaces=there)
+
+    def offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> Offers:
+        found = []
+        for release in self.search_releases(key, season, episode):
+            said = tuple(r for r in release.rejections if r.reason is not Reason.NO_SPACE)
+            lacks = len(said) < len(release.rejections)
+            covered = self._covered(key) & set(release.episodes)
+            if release.season_pack and episode is None and not release.takes and not covered:
+                said = (*said, Rejection(RejectionKind.PROFILE, NOTHING_NEW, Reason.NOTHING_NEW))
+            if lacks and not self._comes(release):
+                said = (
+                    *said,
+                    Rejection(RejectionKind.ROOM, "no room can be made for it", Reason.NO_ROOM),
+                )
+                lacks = False
+            waits = lacks and all(r.reason in HOME_RULES for r in said)
+            found.append(replace(release, rejections=said, waits_for_room=waits))
+        return Offers(tuple(found), self.unheard)
+
+    def _comes(self, release: Release) -> bool:
+        return self._removable is None or release.size_bytes <= self._removable
+
+    def last_choice(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> LastChoice | None:
+        chosen = [
+            (release, at, ref)
+            for of, release, at, ref, held in reversed(self._chosen)
+            if of == (key, season) and (episode is None or episode in held)
+        ]
+        if not chosen:
+            return None
+        ends = {e.ref: e for e in self._events if e.kind in (EventKind.IMPORTED, EventKind.FAILED)}
+        release, at, ref = chosen[0]
+        end = ends.get(ref)
+        here = any(r in ends and ends[r].kind is EventKind.IMPORTED for _, _, r in chosen)
+        failed = end is not None and end.kind is EventKind.FAILED
+        return LastChoice(release, at, here, end.reason if end and failed else "")
+
+    def choose(
+        self,
+        key: TitleKey,
+        copy_id: str,
+        season: int | None = None,
+        episode: int | None = None,
+        *,
+        by: str | None = None,
+    ) -> Choice:
+        self._answering()
+        tracked = self._tracked(key)
+        offered = next(
+            (r for r in self.offers(key, season, episode).releases if r.id == copy_id), None
+        )
+        if offered is None:
+            raise SearchAgain
+        if key.kind == "tv" and offered.season_pack:
+            offered = replace(offered, episodes=offered.takes)
+        slots = self._slots_of(offered)
+        post = (offered.indexer_id, offered.guid)
+        theirs = [
+            g for g in self._grabs.values() if g.release.key == key and set(g.slots) & set(slots)
+        ]
+        for grab in theirs:
+            if (grab.release.indexer_id, grab.release.guid) == post:
+                return Choice(
+                    offered.name, grab.ref, grab.unfetched, offered.takes, offered.replaces,
+                    offered.replaces_film,
+                )  # fmt: skip
+        if coming := next((g for g in theirs if not g.unfetched), None):
+            raise AlreadyComing(coming.release.name, coming.ref)
+        if any(_unit(s) in tracked.evicted for s in slots):
+            raise Evicted(f"{tracked.title.name} was evicted")
+        if any(r.reason is Reason.NOTHING_NEW for r in offered.rejections):
+            raise GrabRefused(NOTHING_NEW)
+        judged = self._judged(offered)
+        if refused := [
+            r
+            for r in judged.rejections
+            if r.kind is not RejectionKind.ROOM and r.reason not in HOME_RULES
+        ]:
+            raise GrabRefused("; ".join(r.text for r in refused))
+        lacks = any(r.kind is RejectionKind.ROOM for r in judged.rejections)
+        if lacks and not self._comes(offered):
+            raise NoRoom
+        for grab in theirs:
+            del self._grabs[grab.ref]
+        replaces = any(s in tracked.files for s in slots)
+        ref = self._start(offered, replace_existing=replaces, asked=True)
+        if lacks:
+            grab = self._grabs[ref]
+            grab.status, grab.attention = QueueStatus.NEEDS_ATTENTION, NO_ROOM
+            grab.unfetched = True
+        held = tuple(e.number for e in offered.episodes)
+        self._chosen.append(((key, season), offered.name, self._now, ref, held))
+        return Choice(
+            offered.name, ref, lacks, offered.takes, offered.replaces, offered.replaces_film
+        )
 
     def grab(
         self,
@@ -642,23 +781,20 @@ class FakeEngine:
 
     def drop_unfetched(self, reason: str) -> None:
         """What waited for room waits no more, for *reason*."""
-        kind = EventKind.FAILED if reason == NO_ROOM_CAME else EventKind.CANCELLED
+        kind = EventKind.FAILED if reason in (NO_ROOM_CAME, NOT_FETCHED) else EventKind.CANCELLED
         for ref, grab in list(self._grabs.items()):
             if grab.unfetched:
                 del self._grabs[ref]
                 self._emit(kind, grab, reason=reason)
 
-    def make_room(self, bytes_free: int | None) -> None:
+    def make_room(self, bytes_free: int | None, *, removable: int | None = None) -> None:
         """There is room for a release of so many bytes from now on, None for any; each copy that
-        waited for no more is fetched."""
-        self._room = bytes_free
+        waited for no more is fetched. None can be made for one larger than *removable*."""
+        self._room, self._removable = bytes_free, removable
         for grab in self._grabs.values():
             if grab.unfetched and (bytes_free is None or grab.release.size_bytes <= bytes_free):
                 grab.status, grab.attention = QueueStatus.QUEUED, ""
                 grab.unfetched = False
-
-    def carry_over(self) -> None:
-        """The fake keeps no row by another app's id."""
 
     def indexer_answered(
         self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
@@ -1038,22 +1174,38 @@ class FakeEngine:
     def _rejections(self, release: Release) -> tuple[Rejection, ...]:
         found = [*release.rejections]
         if self._blocked(release):
-            found.append(Rejection(RejectionKind.BLOCKLISTED, "a download of it failed before"))
+            found.append(
+                Rejection(
+                    RejectionKind.BLOCKLISTED, "a download of it failed before", Reason.BLOCKLISTED
+                )
+            )
         tracked = self._titles[release.key]
         overrides = tracked.title.overrides
         if release.dolby_vision and overrides.dolby_vision_allowed is False:
-            found.append(Rejection(RejectionKind.OVERRIDE, "Dolby Vision is not allowed"))
+            found.append(
+                Rejection(
+                    RejectionKind.OVERRIDE, "Dolby Vision is not allowed", Reason.DOLBY_VISION
+                )
+            )
         name = _words(release.name)
         found.extend(
-            Rejection(RejectionKind.OVERRIDE, f"contains the refused term {term!r}")
+            Rejection(
+                RejectionKind.OVERRIDE, f"contains the refused term {term!r}", Reason.REFUSED_WORD
+            )
             for term in overrides.refused_terms
             if _words(term) in name
         )
         if self._room is not None and release.size_bytes > self._room:
-            found.append(Rejection(RejectionKind.ROOM, "not enough free space to import it"))
+            found.append(
+                Rejection(RejectionKind.ROOM, "not enough free space to import it", Reason.NO_SPACE)
+            )
         if all(s in tracked.files for s in self._slots_of(release)):
             found.append(
-                Rejection(RejectionKind.EXISTING_FILE, "everything it holds has a file already")
+                Rejection(
+                    RejectionKind.EXISTING_FILE,
+                    "everything it holds has a file already",
+                    Reason.NOT_AN_UPGRADE,
+                )
             )
         return tuple(found)
 

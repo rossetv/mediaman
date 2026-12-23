@@ -370,6 +370,9 @@ def _engine_block(
     kind = "movie" if _is_film(ref) else "tv"
     profiles = {p["id"]: p for p in config_store.list_profiles(conn)}
     library_profile = profiles.get(settings["profile_id"]) if settings else None
+    # Not the sets made for one other title, which are named after it.
+    offered = {s["profile_id"] for s in config_store.list_library_settings(conn)}
+    offered.add(title.overrides.quality_profile_id if title else None)
     state = engine.states([title.key]).get(title.key) if title else None
     tracked = {s.number: s for s in state.seasons} if state else {}
     wanted = {number: s.wanted for number, s in tracked.items()}
@@ -402,7 +405,7 @@ def _engine_block(
         "profiles": [
             {"id": p["id"], "name": p["name"], "upgrades": bool(p["upgrades_allowed"])}
             for p in profiles.values()
-            if p["kind"] == kind and title is not None
+            if p["kind"] == kind and title is not None and p["id"] in offered
         ],
         "files": len(engine.files_of(title.key)) if title else 0,
         "seasons": sorted(seasons, key=lambda s: s["number"]),

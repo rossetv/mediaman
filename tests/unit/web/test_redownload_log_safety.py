@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER
+from tests.helpers.fake_engine import FakeEngine
 
 EVIL = "Dune\r\nFORGED line"
 

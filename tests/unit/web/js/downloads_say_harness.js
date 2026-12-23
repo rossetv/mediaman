@@ -70,7 +70,7 @@ const scenarios = {
     return {
       sub: D.say(film).sub, facts: D.facts(film), viewers: D.say(theirs).sub,
       unwritable: D.say({ ...film, asks: { ...film.asks, unwritable: true } }).sub,
-      notes: D.notes('', ['library_empty'], true, NOW).map((n) => n.line),
+      viewersUnwritable: D.say({ ...theirs, asks: { ...theirs.asks, unwritable: true } }).sub,
     };
   },
   // One whose title plays, so that Play stands where the list says its state.
@@ -176,7 +176,6 @@ const scenarios = {
       })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
-      anothers: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'anothers', next_look: null })),
       unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
       nothing: D.pill(null),
       held: (() => {

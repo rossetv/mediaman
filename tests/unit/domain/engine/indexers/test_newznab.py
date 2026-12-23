@@ -935,3 +935,25 @@ def test_a_bare_name_with_a_public_answer_is_asked_but_not_settled(
     noted: list[bool] = []
     assert _unsettled_client("http://indexer:9117", noted).rss() == []
     assert noted == []
+
+
+@pytest.mark.parametrize(
+    ("said", "grab_max"),
+    [
+        ('apilimits apicurrent="3" grabcurrent="1" grabmax="50"', 50),
+        ('apiLimits apiCurrent="3" grabMax="50"', 50),
+        ('apilimits grabmax="1000000"', 1_000_000),
+        ('apilimits apimax="100"', None),
+        ('apilimits grabmax="0"', None),
+        ('apilimits grabmax="-5"', None),
+        ('apilimits grabmax="lots"', None),
+        ('apilimits grabmax="1000001"', None),
+    ],
+)
+def test_the_daily_download_limit_an_indexer_states_is_read_only_where_it_makes_sense(
+    said: str, grab_max: int | None
+) -> None:
+    tag = f'<n:{said} xmlns:n="http://www.newznab.com/DTD/2010/feeds/attributes/"/>'
+    c, _ = _client(_fix("caps.xml"), f"<rss><channel>{tag}</channel></rss>")
+
+    assert c.search(SearchKind.TV, ids={"tvdbid": 1}).grab_max == grab_max

@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 from mediaman.domain.engine.metadata.refresh import airs_by_date
 from mediaman.domain.engine.release.air_date import holds_a_date
-from mediaman.domain.engine.release.parse_tv import parse_series
+from mediaman.domain.engine.release.parse_tv import holds_a_written_date, parse_series
 
 #: The days that eight on four days of each week span at most.
 _TWO_WEEKS = timedelta(days=11)
@@ -37,7 +37,10 @@ def posted_by_date(conn: sqlite3.Connection, series: sqlite3.Row, *, daily: bool
         " WHERE series_id = ? AND release_title IS NOT NULL",
         (series["id"],),
     )
-    return any(holds_a_date(name) and parse_series(name).air_date for (name,) in files)
+    return any(
+        (holds_a_date(name) or holds_a_written_date(name)) and parse_series(name).air_date
+        for (name,) in files
+    )
 
 
 def aired_day(episode: sqlite3.Row) -> date | None:

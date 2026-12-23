@@ -18,7 +18,6 @@ from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.shared.audit import log_audit
@@ -29,6 +28,7 @@ from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared, library
 from mediaman.web.routes.library_api import _KEEP_LIMITER
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.mcp.conftest import BASE, connect
 from tests.unit.web.mcp.test_server import _app, _rpc
 
@@ -375,6 +375,26 @@ def test_the_preview_says_what_goes_and_deletes_nothing(conn, admin):
     assert data["space_freed_bytes"] == 2003 and data["deletes_left_today"] == 3
     assert data["kept"] is False and data["code"]
     assert _exists(conn, "m1") and _exists(conn, "m2")
+
+
+def test_the_question_says_so_where_a_link_elsewhere_means_nothing_comes_back(
+    conn, admin, tmp_path
+):
+    _films(conn, 1)
+    film = tmp_path / "film.mkv"
+    film.write_bytes(b"x" * 10)
+    os.link(film, tmp_path / "other-link.mkv")
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = 'm1'",
+        (json.dumps([{"path": str(film)}]),),
+    )
+    conn.commit()
+
+    result = library.delete(items=["m1"])
+
+    assert "Hardlinked: removing it frees no space" in _text(result)
+    assert "freeing" not in _text(result)
+    assert result.structured_content["space_freed_bytes"] == 0
 
 
 def test_the_code_deletes_once_and_is_recorded_through_claude(conn, admin):

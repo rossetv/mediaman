@@ -564,23 +564,23 @@ def kept_lengths(
     ]
 
 
-def free_lengths(conn: sqlite3.Connection, grab_ids: Collection[int]) -> None:
-    """Take the releases of these downloads off the blocklist, where nothing but their lengths spoke
-    against them: each once, so one fetched again and refused again stays blocked."""
+def free_length(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Take the release of this download off the blocklist, where nothing but its length spoke
+    against it: once, so one fetched again and refused again stays blocked. False where it stays."""
     # Imported here: it writes through this module.
     from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 
-    marks = ", ".join("?" for _ in grab_ids)
     with own_transaction(conn):
-        conn.execute(
+        freed = conn.execute(
             "DELETE FROM engine_blocklist AS b WHERE b.reason LIKE ? AND EXISTS ("
             "SELECT 1 FROM engine_grabs g WHERE g.kind = b.kind AND g.title_id = b.title_id"
-            f" AND g.release_title = b.release_title AND g.id IN ({marks})"
+            " AND g.release_title = b.release_title AND g.id = ?"
             " AND NOT EXISTS (SELECT 1 FROM engine_grabs o WHERE o.id != g.id AND o.kind = g.kind"
             "  AND o.title_id = g.title_id AND o.release_title = g.release_title"
             "  AND o.ran IS NOT NULL))",
-            (f"{NOTHING_TO_IMPORT}%", *grab_ids),
+            (f"{NOTHING_TO_IMPORT}%", grab_id),
         )
+    return freed.rowcount > 0
 
 
 def fail_kept(conn: sqlite3.Connection, now: str) -> int:
@@ -881,26 +881,6 @@ def doubt_since(conn: sqlite3.Connection, grab_id: int, since: str | None) -> No
         conn.execute("UPDATE engine_grabs SET doubted_since = ? WHERE id = ?", (since, grab_id))
 
 
-def begin_import_step(
-    conn: sqlite3.Connection,
-    grab_id: int,
-    source_path: str,
-    now: str,
-    *,
-    temp_path: str | None = None,
-    target_path: str | None = None,
-    old_file_id: int | None = None,
-) -> int:
-    """Record the plan for one import, before any file is touched."""
-    with own_transaction(conn):
-        cur = conn.execute(
-            "INSERT INTO engine_import_steps (grab_id, source_path, temp_path, target_path,"
-            " old_file_id, step, updated_at) VALUES (?, ?, ?, ?, ?, 'planned', ?)",
-            (grab_id, source_path, temp_path, target_path, old_file_id, now),
-        )
-    return int(cur.lastrowid or 0)
-
-
 def wait_import_step(conn: sqlite3.Connection, step_id: int) -> None:
     """Take a step whose file was not put in place back to planned, to wait there."""
     with own_transaction(conn):
@@ -1115,6 +1095,50 @@ def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: s
             "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ? AND reason = ?",
             (kind, title_id, reason),
         )
+
+
+# === Copies a person chose that wait for room ===
+
+#: What such a copy is kept under in place of the reason of a search.
+CHOSEN_COPY = "chosen"
+
+
+class WaitingChoice(NamedTuple):
+    kind: str
+    title_id: int
+    #: The episodes, or the film.
+    slots: frozenset[int]
+    #: A person chose that very release, and not only that another be fetched.
+    picked: bool
+    #: They chose it from the list of every copy, over the home's own rules.
+    by_hand: bool
+
+
+def waiting_choices(conn: sqlite3.Connection, now: datetime) -> dict[int, WaitingChoice]:
+    """The copies people chose that still wait for room, by the search job each is kept under. One
+    waits until the end kept with it, or until it is a download."""
+    rows = conn.execute(
+        "SELECT j.id, j.kind, j.title_id, c.parsed FROM engine_search_jobs j"
+        " JOIN engine_release_candidates c ON c.id ="
+        " (SELECT MIN(p.id) FROM engine_release_candidates p WHERE p.search_job_id = j.id)"
+        " WHERE j.reason = ?",
+        (CHOSEN_COPY,),
+    ).fetchall()
+    found = {}
+    for row in rows:
+        kept = json.loads(row["parsed"])
+        sent = "SELECT 1 FROM engine_grabs WHERE tracking_id = ?"
+        if kept["until"] <= now.isoformat() or _one(conn, sent, kept["ref"]):
+            continue
+        slots = [row["title_id"]] if row["kind"] == "movie" else kept["episode_ids"]
+        found[row["id"]] = WaitingChoice(
+            row["kind"],
+            row["title_id"],
+            frozenset(slots),
+            kept["picked"],
+            bool(kept.get("by_hand")),
+        )
+    return found
 
 
 # === Releases a person chose before they were downloaded ===

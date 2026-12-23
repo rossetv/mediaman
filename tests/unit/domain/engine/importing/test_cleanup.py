@@ -318,7 +318,7 @@ def test_jobs_removed_together_spare_a_folder_another_job_shares(lib, mapper, de
     assert done["t"].outcome is (Outcome.KEPT if deletes else Outcome.REMOVED)
 
 
-@pytest.mark.parametrize("known_by", ["mediaman", "the queue"])
+@pytest.mark.parametrize("known_by", ["mediaman", "the queue", "the queue, in capitals"])
 def test_a_folder_another_download_may_wait_in_stays_though_the_client_changed_its_name(
     lib, mapper, known_by
 ):
@@ -329,8 +329,9 @@ def test_a_folder_another_download_may_wait_in_stays_though_the_client_changed_i
     moving = replace(
         _failed_job(None), client_id="8", tracking_id=None, name="One: Another", in_history=False,
         status=JobStatus.DOWNLOADING, remaining_bytes=0,
+        category="MM-TV" if "capitals" in known_by else "mm-tv",
     )  # fmt: skip
-    client.queue = lambda: [moving] if known_by == "the queue" else []
+    client.queue = lambda: [] if known_by == "mediaman" else [moving]
     client.history = lambda: [_failed_job(f"{ROOT}/One_ Another", removal_deletes_files=False)]
     client.categories = lambda: [ClientCategory("mm-tv", ROOT)]
 

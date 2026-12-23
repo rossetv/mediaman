@@ -9,12 +9,12 @@ from unittest.mock import patch
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import repository
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.platform.db import init_db
 from mediaman.platform.storage import DeletionRefused, TrackedFilesResult
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture

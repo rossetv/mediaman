@@ -1458,6 +1458,8 @@ def watch_shell(
             "asked_waiting": set_up and asked_waiting,
             "dl_open": dl_open,
             "downloads_on": downloads_on["movie"] or downloads_on["show"],
+            "downloads_off": not (downloads_on["movie"] or downloads_on["show"]),
+            "downloads_unset": is_admin and _downloads_unset(conn),
             "downloading": listed,
             "downloading_as_of": downloading_as_of,
             "grid": grid,
@@ -1512,10 +1514,17 @@ _ENGINE_SETTINGS_SECTIONS = frozenset(
 # The views below those that have a path. One with a number in it stays a query. "doubts" and
 # "turned" are older addresses: the page is served and its script steps up to "files".
 _ENGINE_SETTINGS_SUBS = frozenset(
-    [("files", sub) for sub in ("new", "doubts", "turned", "paths")]
+    [("files", sub) for sub in ("new", "doubts", "turned", "choose", "paths", "not-taken")]
     + [
         ("downloading", sub)
-        for sub in ("nzbget", "indexer-new", "library-movie", "library-tv", "library-anime")
+        for sub in (
+            "nzbget",
+            "order",
+            "indexer-new",
+            "library-movie",
+            "library-tv",
+            "library-anime",
+        )
     ]
 )
 #: The rows of Overview that have an address of their own.
@@ -1607,6 +1616,16 @@ def person_at(request: Request, ref: str) -> Response:
 def row_at(request: Request, row: str) -> Response:
     valid = _ROW_RE.fullmatch(row) is not None
     return _shell_at(request, valid, row_id=row if valid else "")
+
+
+def _downloads_unset(conn: sqlite3.Connection) -> bool:
+    """Whether downloading is on and still has to be set up."""
+    if engine_mode() == "off":
+        return False
+    # Imported where used: with downloads off no engine code is loaded.
+    from mediaman.domain.engine.search.runner import searches_wait
+
+    return searches_wait(conn)
 
 
 def engine_settings_shown() -> bool:

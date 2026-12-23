@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
-from datetime import date
-from enum import StrEnum
+from datetime import date, datetime, timedelta
+from typing import NamedTuple
 
 from mediaman.domain.engine.api import Kind, Rejection
+from mediaman.domain.engine.api import Reason as Reason
 from mediaman.domain.engine.decide.whose import Show, Whose
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parsed import ParsedRelease
@@ -58,6 +59,24 @@ class KnownName:
     #: Set when the name is an alias; ``season`` then ties it to one season, or None for all.
     alias: str | None = None
     season: int | None = None
+
+
+#: A release group left out, and a repost refused, are tried again this long after: else what only
+#: they offer would never be fetched unless a person asked.
+TRY_AGAIN = timedelta(days=7)
+
+
+class GroupRecord(NamedTuple):
+    """How the downloads of one release group have gone for a film, or for a season of a show."""
+
+    #: The slots a download of the group failed for, or was turned down for.
+    failed: frozenset[int]
+    #: Downloads that never arrived, as their articles are gone, and that came, both since a person
+    #: last asked for the film or season.
+    dead: int
+    came: int
+    #: When the last of the dead ended; None once that is long ago.
+    died: str | None
 
 
 @dataclass(frozen=True)
@@ -107,6 +126,8 @@ class TitleContext:
     wanted: frozenset[int] = frozenset()
     #: Slots evicted: never wanted again until a person asks.
     evicted: frozenset[int] = frozenset()
+    #: Episodes with a file whose number the source has no longer: nothing is looked for there.
+    dropped: frozenset[int] = frozenset()
     #: The file each slot has, scored with ``merged.language_score``; a slot with no file, or
     #: with one that is another show's, is absent.
     standings: Mapping[int, Standing] = field(default_factory=dict)
@@ -119,6 +140,11 @@ class TitleContext:
     #: The seasons for which so many downloads were another show's that only a release that says
     #: whose it is is taken.
     wary: frozenset[int] = frozenset()
+    #: The record of a release group's downloads, by its name in small letters and a slot, whose
+    #: season it is of; None for a group that has had none there, and for releases naming none.
+    record_of: Callable[[str, int | None], GroupRecord | None] = lambda _group, _slot: None
+    #: When the context was read; None where nothing lapses with time.
+    read_at: datetime | None = None
     #: Slots whose file counts as none, as it is another title's: the right copy takes its place.
     mistaken: frozenset[int] = frozenset()
     #: Of those the ones whose file is being replaced for its language.
@@ -133,6 +159,8 @@ class TitleContext:
     active: frozenset[int] = frozenset()
     #: Slots whose file a person stopped a copy of: nothing takes its place by itself.
     stopped: frozenset[int] = frozenset()
+    #: Slots whose file a person chose, and when: what was on offer then, they passed over.
+    chosen_at: Mapping[int, datetime] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -189,36 +217,27 @@ class Candidate:
         return self.parsed.series is not None and self.parsed.series.is_full_season
 
 
-class Reason(StrEnum):
-    """Why a release is refused, finer than the contract's kinds."""
-
-    #: The quality profile (``kind`` PROFILE) or the title's overrides (OVERRIDE) refuse it.
-    PROFILE = "profile"
-    UNPARSED = "unparsed"
-    #: Hardcoded subtitles, 3D, extras, a subtitle pack or part of a season.
-    UNFIT = "unfit"
-    WRONG_TITLE = "wrong_title"
-    NO_EPISODE = "no_episode"
-    WRONG_SEASON = "wrong_season"
-    SAMPLE = "sample"
-    MULTI_SEASON = "multi_season"
-    NOT_AIRED = "not_aired"
-    EVICTED = "evicted"
-    NOT_WANTED = "not_wanted"
-    QUEUED = "queued"
-    #: The only one about the file already there (``kind`` EXISTING_FILE).
-    NOT_AN_UPGRADE = "not_an_upgrade"
-    BLOCKLISTED = "blocklisted"
-    NO_SPACE = "no_space"
-    #: There is too little room that no title would go for, and none is to go for it.
-    NO_SPARE_ROOM = "no_spare_room"
+#: The reasons a quality profile refuses for.
+PROFILE_RULES = frozenset(
+    {
+        Reason.PICTURE,
+        Reason.UNKNOWN_PICTURE,
+        Reason.CINEMA_RECORDING,
+        Reason.RAW_DISC,
+        Reason.DOLBY_VISION,
+        Reason.REFUSED_WORD,
+        Reason.LANGUAGE,
+        Reason.SIZE,
+        Reason.TOO_SMALL,
+    }
+)
 
 
 @dataclass(frozen=True)
 class Refusal(Rejection):
-    """A contract ``Rejection`` that also says which rule refused."""
+    """A contract ``Rejection`` that always says which rule refused."""
 
-    reason: Reason
+    reason: Reason = field()
 
 
 @dataclass(frozen=True)

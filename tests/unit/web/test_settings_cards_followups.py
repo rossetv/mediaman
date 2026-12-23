@@ -158,6 +158,13 @@ def test_a_failed_syncs_message_does_not_stay_over_watch() -> None:
     assert not _sync_toasts("reject", "closed")["stays"]
 
 
+def test_a_sync_that_failed_while_profile_was_open_stays_once_back_in_settings() -> None:
+    back = _sync_toasts("reject", "profile")
+    assert (back["said"], back["stays"]) == (2, True)
+    # With the pane shut in between it is old news.
+    assert _sync_toasts("reject", "shut")["said"] == 1
+
+
 @pytest.mark.parametrize(
     ("reply", "said"),
     [

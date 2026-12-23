@@ -15,6 +15,7 @@ from mediaman.domain.engine.decide.whose import (
     Told,
     length_would_tell,
     name_of,
+    places_titled,
     runs_as,
     whose_name,
 )
@@ -218,3 +219,10 @@ def test_a_length_would_tell_only_where_the_others_video_would_be_known(ours, ot
 def test_a_length_tells_nothing_where_one_is_unknown_or_both_shows_run_alike():
     assert runs_as(3600.0, replace(OLD, minutes=None, episodes={}), [(1, 1)], NEW) is Says.NOTHING
     assert runs_as(3600.0, OLD, [(1, 1)], replace(NEW, minutes=26, episodes={})) is Says.NOTHING
+
+
+def test_an_episode_title_in_plain_letters_is_known_as_one_with_nordic_letters():
+    show = Show("Example Show", episodes={(1, 1): Told("Søren Łaskis Straße")})
+    name = parse_series("Example.Show.S01E01.Soren.Laskis.Strasse.1080p.WEB-DL.H264-GRP")
+
+    assert places_titled(name, show) == {(1, 1)}

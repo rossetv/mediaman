@@ -10,11 +10,11 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import browse
 from mediaman.domain.mail.newsletter import _calendar
 from mediaman.domain.mail.newsletter.enrich import _annotate_rec_download_states
 from mediaman.web.routes.search import detail
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.library.test_browse import _movie, config, tmdb  # noqa: F401 - fixtures
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)

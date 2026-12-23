@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import socket
+import time
 
 import pytest
 import requests
@@ -444,7 +445,19 @@ class TestRoom:
         self, client, rpc, text, at, itself
     ):
         rpc.results["log"] = [{"Kind": "WARNING", "Time": at, "Text": text}]
+        rpc.results["status"] = {}
         assert client.paused_for_room(99.5) is itself
+
+    @pytest.mark.parametrize("ago", [60, 600])
+    def test_a_time_is_looked_for_in_nzbgets_log_by_its_own_clock(self, client, rpc, ago):
+        slow = int(time.time()) - 3600
+        rpc.results["status"] = {"ServerTime": slow}
+        rpc.results["log"] = [
+            {"Kind": "ERROR", "Time": slow - ago, "Text": text}
+            for text in ("Could not write to disk. Pausing download", "Connection to x failed")
+        ]
+        since = time.time() - 300
+        assert client.paused_for_room(since) is client.news_server_fails(since) is (ago < 300)
 
 
 class TestIsFree:
@@ -785,6 +798,9 @@ def test_when_nzbget_started_and_ended_a_job_are_told_by_its_own_clock(client, r
     rpc.results["history"] = [hist(HistoryTime=4900)]
     assert client.started_at() == 4940
     assert client.history()[0].ended_at == 4900
+    # Half an answer would make it look started just now.
+    rpc.results["status"] = {"ServerTime": 5000}
+    assert client.started_at() == 0
 
 
 @pytest.mark.parametrize(

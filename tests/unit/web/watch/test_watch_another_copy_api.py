@@ -25,7 +25,6 @@ from tests.unit.domain.media_actions.test_swap import (
     NOW,
     SHOW,
     FakePlex,
-    _Boom,
     coming,
     file_of,
     film_engine,
@@ -80,7 +79,7 @@ def services(monkeypatch, conn, engine):
     monkeypatch.setattr(download, "DOWNLOAD_ADMIN_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(another_copy_api, "_SEARCH_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(another_copy_api, "_STATE_LIMITER", RateLimiter(60, 60, key="actor"))
-    switch_on(monkeypatch, conn, engine)
+    switch_on(monkeypatch, engine)
     plays = FakePlex(
         {
             "401": lambda: file_of(engine, FILM),
@@ -379,18 +378,6 @@ def test_without_an_engine_running_nothing_is_pressed_and_the_refusal_says_why(
     resp = _press(alice)
 
     assert resp.status_code == 503 and resp.json()["message"] == said
-    assert swap.load(conn, "401") is None and started == []
-
-
-def test_until_the_swaps_are_moved_to_the_engines_ids_nothing_is_pressed(
-    alice, conn, monkeypatch, started
-):
-    conn.execute("DELETE FROM engine_meta WHERE key = 'arr_rekeyed_at'")
-    conn.commit()
-    monkeypatch.setattr(current, "_published", [_Boom()])
-
-    assert _state(alice) == ("not_in_arr", swap.NOT_READY, False)
-    assert _press(alice).json()["reason"] == swap.NOT_READY
     assert swap.load(conn, "401") is None and started == []
 
 

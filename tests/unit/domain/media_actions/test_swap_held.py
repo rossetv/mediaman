@@ -10,7 +10,6 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef
-from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.media_actions import swap
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -58,8 +57,6 @@ def _row(conn):
 
 def _run(conn, monkeypatch, *, plex_has_it: bool, imported: dict | None = None):
     """Carry the swap on against an engine that has no file of the film."""
-    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (rekey.REKEYED_KEY,))
-    conn.commit()
     engine = SimpleNamespace(
         files_of=lambda *a: [], cancel=lambda ref: None, imported_at=lambda: imported or {}
     )
@@ -132,8 +129,6 @@ def test_the_daily_look_puts_back_a_link_no_row_holds_of_a_swap_that_was_ended(
         " VALUES (?, ?, ?, '101')",
         (str(link), str(original), PRESSED),
     )
-    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (rekey.REKEYED_KEY,))
-    conn.commit()
     monkeypatch.setattr(current, "_published", [SimpleNamespace()])
 
     swap.look_again(conn, "secret")
@@ -208,20 +203,12 @@ def test_an_old_file_is_not_put_back_beside_a_newer_copy_of_all_it_holds(
     found = {} if imported is None else {str(new): imported}
     monkeypatch.setattr(current, "_published", [SimpleNamespace(imported_at=lambda: found)])
     _holding(conn, (original, link), step="retry")
-    conn.execute("UPDATE title_swaps SET service = ?", (service,))
-    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (rekey.REKEYED_KEY,))
-    conn.commit()
+    conn.execute("UPDATE title_swaps SET service = ?, download_id = 'd1'", (service,))
 
-    swap.give_back_held(conn)
+    swap.stopped_by_a_person(conn, "d1")
 
     assert original.exists() is put_back and link.exists() is not put_back
     assert swap.held_apart(conn) == ([] if put_back else [("Film", str(link), "newer")])
-
-
-def test_an_old_file_no_one_has_tried_to_put_back_is_told_as_waiting(conn, film):
-    _holding(conn, film)
-
-    assert swap.held_apart(conn) == [("Film", str(film[1]), "waiting")]
 
 
 ONE, TWO = EpisodeRef(1, 1), EpisodeRef(1, 2)
@@ -256,8 +243,6 @@ def _double_episode(conn, film, monkeypatch, now: dict, *, step="retry", linked=
     conn.execute(
         "UPDATE title_swaps SET service = 'sonarr', episode_id = 1, episode_ids = ?", (known,)
     )
-    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (rekey.REKEYED_KEY,))
-    conn.commit()
     return original
 
 

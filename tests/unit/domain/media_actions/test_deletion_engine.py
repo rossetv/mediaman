@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 from datetime import UTC, date, datetime
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -20,12 +21,17 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
-from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, delete_confirm
+from mediaman.domain.media_actions.deletion import (
+    DeletePlan,
+    DeleteRefused,
+    delete_confirm,
+    delete_preview,
+)
 from mediaman.platform.storage import deletion as storage_deletion
 from tests.helpers.factories import insert_media_item
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 603)
@@ -254,6 +260,58 @@ def test_a_file_with_another_link_is_deleted_and_counts_as_no_room(
         "SELECT space_reclaimed_bytes FROM audit_log WHERE action = 'deleted'"
     ).fetchone()
     assert not booked[0]
+
+
+def test_two_links_that_both_go_are_room_once_in_the_preview_and_the_record(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    paths = _film(engine)
+    other = str(Path(paths[0]).with_name("other-link.mkv"))
+    os.link(paths[0], other)
+    size = os.path.getsize(paths[0])
+    _switch_on(monkeypatch, engine)
+    _item(conn, "m1", [paths[0], other])
+
+    preview = delete_preview(
+        conn, ["m1"], [], user="admin", role="admin", reauthed=True, secret_key="test-secret"
+    )
+    _delete(conn, "m1")
+
+    # Plex's figure counts the file under both names.
+    assert (preview.bytes_freed, preview.hardlinked) == (200 - size, False)
+    booked = conn.execute(
+        "SELECT space_reclaimed_bytes FROM audit_log WHERE action = 'deleted'"
+    ).fetchone()
+    assert booked[0] == size
+
+
+def test_files_a_disk_gives_one_number_at_one_link_each_are_room_each(conn, root, monkeypatch):
+    engine = _engine(root)
+    paths = _season(engine)
+    size = sum(os.path.getsize(p) for p in paths)
+    look = deletion._look
+
+    def one_number(found):
+        return {
+            path: os.stat_result((one.st_mode, 7, one.st_dev, 1, 0, 0, one.st_size, 0, 0, 0))
+            for path, one in look(found).items()
+        }
+
+    monkeypatch.setattr(deletion, "_look", one_number)
+    _switch_on(monkeypatch, engine)
+    _item(conn, "s1", paths, season=1)
+
+    preview = delete_preview(
+        conn, ["s1"], [], user="admin", role="admin", reauthed=True, secret_key="test-secret"
+    )
+    _delete(conn, "s1")
+
+    assert preview.bytes_freed == 100 * len(paths)
+    booked = conn.execute(
+        "SELECT space_reclaimed_bytes FROM audit_log WHERE action = 'deleted'"
+    ).fetchone()
+    assert booked[0] == size
 
 
 def test_a_seasons_files_the_engine_gives_back_go_even_where_plex_lists_fewer(

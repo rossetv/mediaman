@@ -399,7 +399,7 @@ const scenarios = {
     const thumbs = () => p.box.querySelectorAll('.rec-spot__thumb img').map((i) => i.getAttribute('src'));
     const phone = () => p.box.querySelectorAll('.rec-spot__thumb source').map((s) => [s.getAttribute('media'), s.getAttribute('srcset'), s.getAttribute('sizes')]);
     const sets = () => p.box.querySelectorAll('.rec-spot__thumb img').map((i) => [i.getAttribute('srcset'), i.getAttribute('sizes')]);
-    const posters = () => p.box.querySelectorAll('.rec-spot__poster').map((i) => i.getAttribute('src'));
+    const posters = () => p.box.querySelectorAll('.rec-spot__poster img').map((i) => i.getAttribute('src'));
     const before = { bg: srcs(), thumbs: thumbs(), sets: sets(), phone: phone(), posters: posters() };
     fire(p.doc, p.box.querySelector('.rec-spot__bg'), 'load');
     await settle();

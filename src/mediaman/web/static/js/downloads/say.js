@@ -40,7 +40,6 @@
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
-    anothers: 'The copies found so far were of another show. It goes on looking.',
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
@@ -61,7 +60,6 @@
   // Where a viewer is told other words than an admin.
   var VIEWERS = {
     none_taken: 'No good copy is out there yet.',
-    anothers: 'No good copy is out there yet.',
     unnamed_packs: 'No good copy is out there yet.',
     daily_limit: LATER,
     unavailable: LATER,
@@ -74,14 +72,15 @@
 
   D.toldAs = function (word, admin) { return (!admin && VIEWERS[word]) || TOLD[word] || ''; };
 
-  /* What is said where the library's folder is empty and waits for a yes, not for a disk; ''
-   * where it does not. *item.asks* is {folder, page, unwritable}: the page an admin says it on,
-   * '' to a viewer. */
+  /* What is said where the library's folder waits for an admin, not for a disk: it is empty, or
+   * takes no writing; '' where it does not. *item.asks* is {folder, page, unwritable}: the page an
+   * admin says it on, '' to a viewer, who is not told which of the two it is. */
   function waitsFor(item) {
     var asks = item.asks;
     if (!asks) return '';
-    if (asks.page && asks.unwritable) return 'mediaman can’t write to the ' + asks.folder + ' folder. Check its permissions.';
-    return 'The ' + asks.folder + ' folder is empty. ' + (asks.page ? 'Say whether its disk is connected.' : 'It waits for an admin.');
+    if (!asks.page) return 'An admin has to look at the library first.';
+    if (asks.unwritable) return 'mediaman can’t write to the ' + asks.folder + ' folder. Check its permissions.';
+    return 'The ' + asks.folder + ' folder is empty. Say whether its disk is connected.';
   }
 
   /* Said to a viewer of a title that is here, but that Plex has under another; as on the title's page. */
@@ -230,7 +229,7 @@
         : waitsFor(row) ? waitsFor(row)
         : stopped ? 'On hold'
         : told === 'no_space' || told === 'unsure_no_space' ? NO_ROOM
-        : told === 'news_server' || told === 'library_away' || (told === 'anothers' && admin && !row.looking) ? D.toldAs(told, admin) + (told === 'anothers' && next ? ' ' + next : '')
+        : told === 'news_server' || told === 'library_away' ? D.toldAs(told, admin)
         : next ? word + '. ' + next : word,
       sub: line(row.kind === 'film' ? 'Film' : names.length > 3 ? names.length + ' seasons' : names.join(', ') || 'Show',
         row.since ? 'since ' + since(row.since) : '', askers({ who: row.who }))
@@ -495,7 +494,6 @@
     not_writable: [FILE, 'mediaman can’t write to your library folders.'],
     folder_missing: [FILE, 'A library folder is missing.'],
     library_away: [FILE, 'A library folder can’t be reached.'],
-    library_empty: [FILE, 'A library folder is empty. Say whether its disk is connected.'],
     library_unwritable: [FILE, 'mediaman can’t write to a library folder. Check its permissions.'],
     folder_slow: [FILE, 'The disks of your libraries are slow to answer.'],
     cannot_file: ['Nothing can be put in the library', 'Settings says why.']

@@ -173,3 +173,28 @@ def test_a_search_ending_in_a_year_lists_the_films_of_that_year_first(
     conn.commit()
 
     assert _titles(person, typed) == titles
+
+
+@pytest.mark.parametrize(
+    "held",
+    [[("1", "Harbour Run", 2049)], [("1", "Harbour Run", 2049), ("2", "Harbour Run 2049", 2017)]],
+    ids=["typed year", "year in the title"],
+)
+def test_the_exact_title_in_the_library_stands_above_one_that_cannot_be_opened(
+    app_factory, conn, held
+):
+    insert_settings(conn, plex_libraries='["1"]')
+    insert_admin_user(conn, username="root", role="admin")
+    admin = TestClient(app_factory(browse_api.router, conn=conn))
+    admin.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "root"))
+    for key, title, year in held:
+        insert_media_item(conn, id=key, plex_rating_key=key, title=title, plex_library_id=1)
+        conn.execute("UPDATE media_items SET year = ? WHERE id = ?", (year, key))
+    insert_media_item(
+        conn, id="9", plex_rating_key="9", title="Harbour Run 2049 Diaries", plex_library_id=2
+    )
+    conn.commit()
+
+    found = _titles(admin, "harbour run 2049")
+
+    assert found[-1] == "Harbour Run 2049 Diaries" and len(found) == len(held) + 1

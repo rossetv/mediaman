@@ -15,7 +15,6 @@
 .fs-h2 { font-size: calc(19rem / 17); font-weight: 600; line-height: 1.25; text-wrap: balance; }
 .fs-h2 + .fs-lead { margin-top: 6px; }
 .fs-lead { color: var(--t2); font-size: calc(15rem / 17); line-height: 1.45; text-wrap: pretty; overflow-wrap: anywhere; }
-.fs-sub { margin: 20px 0 8px; font: 600 calc(13rem / 17)/1.35 var(--font-text); letter-spacing: 0; color: var(--t3); }
 .fs-note { margin-top: 16px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); }
 .fs-bad { margin-top: 8px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); }
 .fs-bad:empty { display: none; }
@@ -109,7 +108,6 @@
 .fs-line__t code { font: calc(14rem / 17)/1.35 "SF Mono", Menlo, Consolas, monospace; }
 .fs-line--f { flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 0 14px 14px 48px; }
 .fs-line--f .fs-fld { flex: 1 1 200px; }
-.fs-line--f .btn { min-height: 44px; margin-top: 24px; }
 .fs-x { display: grid; place-items: center; width: 44px; height: 44px; margin: -4px -8px -4px 0; border-radius: 50%; font-size: calc(14rem / 17); color: var(--t3); transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 @media (hover: hover) { .fs-x:hover { color: var(--danger-text); background: var(--s3); } }
 
@@ -135,7 +133,6 @@
 .fs-how > li::before { content: counter(s); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: calc(13rem / 17); font-weight: 600; color: var(--t2); background: var(--s3); }
 .fs-how__f { align-items: flex-start; }
 .fs-how__f > .fs-fld { flex: 1; }
-.fs-how--tight { gap: 8px; }
 
 /* The address and key of each app, side by side where there is room */
 .fs-apps { display: grid; gap: 14px; container-type: inline-size; }
@@ -276,7 +273,6 @@
   .fs-acts .btn, .fs-acts .btn--lg { min-height: 48px; width: 100%; font-size: calc(16rem / 17); }
   .setg-pg .fs-fld .inp, .setg-pg .fs-find .inp { min-height: 46px; font-size: max(16px, calc(16rem / 17)); }
   .fs-line--f { padding-left: 14px; }
-  .fs-line--f .btn { width: 100%; margin-top: 0; }
   .fs-count { grid-template-columns: 1fr 1fr; }
 }
 @media (pointer: coarse) { .setg-pg .fs-fld .inp, .setg-pg .fs-find .inp { font-size: max(16px, calc(16rem / 17)); } }

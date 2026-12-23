@@ -17,7 +17,7 @@ You need NZBGet, a Newznab indexer and a free TMDB token. There are no torrents.
 
 On NZBGet 25.4 or newer, Settings → Downloading offers to do the last three for you.
 
-NZBGet sees another path? Give both under Settings → Quality & Files → Finished downloads.
+NZBGet sees another path? Once connected, Settings → Quality & Files asks where mediaman finds it.
 
 ## 2. Tell mediaman
 
@@ -34,9 +34,9 @@ A download that says it waits for space is explained in [Storage](storage.md#mak
 
 If another app looks after your films or series, mediaman can take over from it. It copies your titles, wanted list, folders, quality profiles and blocked releases. It moves no files and changes nothing in that app.
 
-1. Stop the app searching, and let NZBGet's queue empty.
-2. During first-time setup, open **Coming from another app?** and choose **Bring your library from another app**. Give its address and API key; **Add another app** takes a second one.
-3. Add your indexers and NZBGet, and check the quality rules: custom formats do not come over.
+1. During first-time setup, open **Coming from another app?** and choose **Bring your library from another app**. Give its address and API key; **Add another app** takes a second one. mediaman finds your folders by itself, and asks only where it can't tell.
+2. Add your indexers and NZBGet, and check the quality rules: custom formats do not come over.
+3. Switch the other app off once mediaman says you can: until then, both may download the same title.
 
 From the command line, once TMDB is connected, with one `--url` for each app:
 

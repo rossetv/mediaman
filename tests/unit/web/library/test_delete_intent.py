@@ -11,7 +11,6 @@ import pytest
 from mediaman.bootstrap import scan_jobs
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, QueueStatus, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions import deletion as delete_route
@@ -32,6 +31,7 @@ from mediaman.web.routes.library_api import (
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.scan import router as scan_router
 from tests.helpers.factories import insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.library_index import library_movies
 from tests.unit.web.test_library_mutations import (
     _insert_movie,

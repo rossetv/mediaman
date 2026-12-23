@@ -34,6 +34,7 @@ import shutil
 import sqlite3
 import threading
 import time
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
@@ -125,6 +126,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     tracked_paths,
 )
 from mediaman.domain.setup import plex_server
+from mediaman.platform.db import write_transaction
 from mediaman.platform.storage.deletion import paths_deletable
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import library_still_in_arr
@@ -159,7 +161,9 @@ _IDLE_SKIPS = timedelta(minutes=10)
 _last_in_full: datetime | None = None
 #: The downloads and releases the last full pass could make no room for, and the notices it left:
 #: until either changes they need no full pass, which would search for copies of titles again.
-_turned_down: tuple[frozenset[str], list[tuple[object, ...]], tuple[CannotTell, ...]] | None = None
+_turned_down: (
+    tuple[frozenset[str], list[tuple[object, ...]], tuple[CannotTell, ...], dict[str, int]] | None
+) = None
 #: By disk, what a look at its titles' files that took too long found, for the next pass to go on
 #: from, with the folders they were judged by.
 _looks_begun: dict[str, tuple[list[str], dict[str, bool]]] = {}
@@ -285,6 +289,14 @@ class _Plan:
         return f"for:{self.for_title}" if self.landings else f"keep_free:{self.disk_key}"
 
 
+def _allowed(conn: sqlite3.Connection) -> dict[str, int]:
+    """The bytes allowed beyond the daily limit on each disk, over the days on record."""
+    rows = conn.execute(
+        "SELECT disk_key, SUM(allowed_bytes) FROM eviction_days WHERE allowed_bytes GROUP BY disk_key"
+    )
+    return {row[0]: row[1] for row in rows}
+
+
 def _count_evicted(conn: sqlite3.Connection, disk_key: str, freed: int, now: datetime) -> None:
     conn.execute(
         "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES (?, ?, ?) "
@@ -293,25 +305,61 @@ def _count_evicted(conn: sqlite3.Connection, disk_key: str, freed: int, now: dat
     )
 
 
+class LimitState(NamedTuple):
+    """What more was allowed to go from a disk on a day, and what one more press would allow."""
+
+    day: str
+    allowed_bytes: int
+    allow_gb: int
+
+
+def limit_states(
+    conn: sqlite3.Connection, now: datetime | None = None
+) -> defaultdict[str, LimitState]:
+    """Today's state of every disk, by its key."""
+    day, gb = (
+        eviction_day(now or now_utc(), scan_zone(conn)),
+        read_eviction_config(conn).daily_limit_gb,
+    )
+    states: defaultdict[str, LimitState] = defaultdict(lambda: LimitState(day, 0, gb))
+    for key, allowed in conn.execute(
+        "SELECT disk_key, allowed_bytes FROM eviction_days WHERE day = ?", (day,)
+    ):
+        states[key] = LimitState(day, allowed, gb)
+    return states
+
+
 def allow_more_today(
     conn: sqlite3.Connection,
     disk_key: str,
     now: datetime | None = None,
     *,
+    seen: LimitState | None = None,
     actor: str | None = None,
-) -> int:
+) -> int | None:
     """Let one more daily limit go from the disk today; return the bytes allowed.
 
-    The disk's limit notice goes at once, so the panel stops saying it is held; the
-    next pass makes the room.
+    None, allowing nothing, when the state is no longer the one *seen* by who presses: the same
+    press twice allows once. The disk's limit notice goes at once, so the panel stops saying it
+    is held; the next pass makes the room.
     """
-    allowed = read_eviction_config(conn).daily_limit_gb * GB
+    state = limit_states(conn, now)[disk_key]
+    seen = seen or state
+    if (seen.day, seen.allow_gb) != (state.day, state.allow_gb):
+        return None
+    allowed = state.allow_gb * GB
     with conn:
         conn.execute(
-            "INSERT INTO eviction_days (disk_key, day, allowed_bytes) VALUES (?, ?, ?) "
-            "ON CONFLICT (disk_key, day) DO UPDATE SET allowed_bytes = allowed_bytes + ?",
-            (disk_key, eviction_day(now or now_utc(), scan_zone(conn)), allowed, allowed),
+            "INSERT OR IGNORE INTO eviction_days (disk_key, day) VALUES (?, ?)",
+            (disk_key, state.day),
         )
+        # Compared as it is written, so that of two presses at once one is refused.
+        if not conn.execute(
+            "UPDATE eviction_days SET allowed_bytes = allowed_bytes + ?"
+            " WHERE disk_key = ? AND day = ? AND allowed_bytes = ?",
+            (allowed, disk_key, state.day, seen.allowed_bytes),
+        ).rowcount:
+            return None
         conn.execute(
             "DELETE FROM eviction_notices WHERE disk_key = ? AND kind = 'limit'", (disk_key,)
         )
@@ -520,6 +568,11 @@ class _Pass:
     by: str | None = None
     #: Whether it only works out what would go, and so keeps nothing of what it reads.
     looks_only: bool = False
+    #: What more was allowed on each disk as it began: a press since is for the next pass.
+    allowed: dict[str, int] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.allowed = _allowed(self.conn)
 
     @property
     def keep_free(self) -> int:
@@ -1243,18 +1296,24 @@ def _tell(
         return
     for_title = named.title if named else None
     too_much = kind == "limit" and over_limit > run.cfg.daily_limit_gb * GB
-    _set_notice(
-        conn,
-        key,
-        kind,
-        detail,
-        need=need,
-        for_title=for_title,
-        for_key=named.key if named else None,
-        reclaimable=room.reclaimable(),
-        held=_held_json(plan, look, named),
-        next_bytes=over_limit if too_much else None,
-    )
+    reclaimable, held = room.reclaimable(), _held_json(plan, look, named)
+    # One step, so that more allowed meanwhile is either seen here or takes this notice away.
+    with write_transaction(conn):
+        if kind == "limit" and _allowed(conn).get(key) != run.allowed.get(key):
+            _clear_notice(conn, key)
+            return
+        _set_notice(
+            conn,
+            key,
+            kind,
+            detail,
+            need=need,
+            for_title=for_title,
+            for_key=named.key if named else None,
+            reclaimable=reclaimable,
+            held=held,
+            next_bytes=over_limit if too_much else None,
+        )
     if kind == "waiting":
         _tell_changed(run, room)
     if kind != "making_room":
@@ -1429,7 +1488,8 @@ def _nothing_to_do(
     download cannot be told, no eviction or notice is left over but of what the last full pass
     told of or could make no room for. Plex's sessions and the titles' line are then not worth
     reading, which is what makes a pass costly."""
-    refused, notices, cannot_tell = _turned_down or (frozenset(), [], ())
+    allowed = _allowed(conn)
+    refused, notices, cannot_tell, then = _turned_down or (frozenset(), [], (), allowed)
     there = {one.download_id for found in report.by_disk.values() for one in found.landings}
 
     def short(disk: LibraryDisk) -> int:
@@ -1449,6 +1509,7 @@ def _nothing_to_do(
         and not fetch_eviction_ids(conn)
         and refused <= there
         and _notices(conn) == notices
+        and allowed == then
     )
 
 
@@ -1599,7 +1660,7 @@ def _one_pass(
         )
     if run.left_waiting or not all(disk.trusted for disk in disks):
         refused = frozenset(landing.download_id for landing in run.left_waiting)
-        _turned_down = refused, _notices(conn), report.cannot_tell
+        _turned_down = refused, _notices(conn), report.cannot_tell, run.allowed
 
 
 def run_eviction(

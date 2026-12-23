@@ -29,6 +29,8 @@ _STARTUP_MAX_BACKOFF = timedelta(seconds=BACKOFF_PERIODS[2])
 _MAX_RATE_LIMIT_HOLD = timedelta(seconds=BACKOFF_PERIODS[-1])
 #: The hold for a rate limit that gave no usable time.
 _DEFAULT_RATE_LIMIT_HOLD = timedelta(hours=1)
+#: The downloads a day an indexer with no limit set is taken to give, only to share them out.
+_UNKNOWN_GRAB_LIMIT = 100
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,11 @@ class IndexerStatusService:
         self._clock = clock
         self._started = clock()
         self._lock = threading.Lock()
+        # What indexers say of themselves; asked again after a restart, so not stored.
+        self._stated_grab_limits: dict[int, int] = {}
+
+    def note_stated_grab_limit(self, indexer_id: int, limit: int) -> None:
+        self._stated_grab_limits[indexer_id] = limit
 
     def get(self, indexer_id: int) -> IndexerStatus:
         return self._store.get(indexer_id) or IndexerStatus()
@@ -120,6 +127,17 @@ class IndexerStatusService:
         if st.disabled_until is not None and st.disabled_until > now:
             return True
         return self.used_up(indexer_id, query_limit=query_limit, grab_limit=grab_limit) is not None
+
+    def today(self) -> date:
+        """The day the counts are of."""
+        return self._clock().date()
+
+    def share_taken(self, indexer_id: int, grab_limit: int | None) -> float:
+        """The part of today's downloads that would be taken after one more. Without a
+        *grab_limit* it is of what the indexer states itself, which never blocks."""
+        st = self._today(indexer_id, self._clock())
+        limit = grab_limit or self._stated_grab_limits.get(indexer_id, _UNKNOWN_GRAB_LIMIT)
+        return (st.grab_count + 1) / limit
 
     def used_up(
         self, indexer_id: int, *, query_limit: int | None, grab_limit: int | None

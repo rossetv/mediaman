@@ -6,10 +6,10 @@ from __future__ import annotations
 from mediaman.domain.downloads import strip
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.catalog import DownloadView, LibraryIndex
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.downloads_strip import _with_title, library_title
+from tests.helpers.fake_engine import FakeEngine
 
 
 def _index_with_old_show() -> LibraryIndex:

@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import NamedTuple
 
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository.watch_progress import set_aside_film_watches
@@ -248,26 +249,46 @@ def fetch_notices(conn: sqlite3.Connection) -> list[NoticeRow]:
     ]
 
 
-def storage_mark(conn: sqlite3.Connection) -> tuple[object, ...]:
-    """Stands for what the storage figures are made from, the disks aside: another once a title
-    came, went, was kept or was watched, and once a setting or a notice of them changed."""
+class StorageMark(NamedTuple):
+    """Stands for what the storage figures are made from, the disks and what was watched aside."""
+
+    settings: tuple[object, ...]
+    #: Another once a title came, went or was kept, and once a notice of them changed.
+    moved: tuple[object, ...]
+    last_line: int  #: the newest line of the history
+
+
+def storage_mark(conn: sqlite3.Connection, *settings: object) -> StorageMark:
+    """The mark as it is now, *settings* being those read elsewhere."""
     rows = conn.execute(
         "SELECT key, value FROM settings WHERE key IN ('disk_thresholds', 'plex_libraries',"
         " 'plex_url', 'scan_timezone') ORDER BY key"
     )
-    counts = conn.execute(
+    *counts, last_line = conn.execute(
         "SELECT (SELECT COUNT(*) FROM media_items), (SELECT SUM(file_size_bytes) FROM media_items),"
-        " (SELECT SUM(unlisted) FROM media_items), (SELECT MAX(last_watched_at) FROM media_items),"
+        " (SELECT SUM(unlisted) FROM media_items),"
         " (SELECT COUNT(*) FROM scheduled_actions), (SELECT MAX(id) FROM scheduled_actions),"
         " (SELECT COUNT(*) FROM kept_shows), (SELECT MAX(id) FROM kept_shows),"
-        " (SELECT MAX(id) FROM audit_log), (SELECT MAX(audit_id) FROM eviction_facts)"
+        " (SELECT MAX(audit_id) FROM eviction_facts), (SELECT MAX(id) FROM audit_log)"
     ).fetchone()
-    return (
-        *(tuple(row) for row in rows),
-        *counts,
-        *fetch_notices(conn),
-        read_meta(conn, "upgrade_notice"),
+    return StorageMark(
+        (*settings, *(tuple(row) for row in rows), read_meta(conn, "upgrade_notice")),
+        (*counts, *fetch_notices(conn)),
+        last_line or 0,
     )
+
+
+def last_press(conn: sqlite3.Connection, username: str) -> int:
+    """The newest line of the history that *username* made, 0 for none: a delete, a keep or an
+    eviction asked for, not a sign-in or the like. More allowed today counts whoever allowed it,
+    so nobody is offered it again by figures from before."""
+    row = conn.execute(
+        "SELECT MAX(COALESCE((SELECT id FROM audit_log WHERE actor = ? AND action NOT LIKE 'sec:%'"
+        " ORDER BY id DESC LIMIT 1), 0),"
+        " COALESCE((SELECT MAX(id) FROM audit_log WHERE action = 'eviction_allowed'), 0))",
+        (username,),
+    ).fetchone()
+    return int(row[0])
 
 
 def read_meta(conn: sqlite3.Connection, key: str) -> str | None:
@@ -353,6 +374,7 @@ __all__ = [
     "PrunedPlace",
     "ReclaimedWeek",
     "RedownloadAuditRow",
+    "StorageMark",
     "TitleFacts",
     "fetch_deletions_called_off",
     "fetch_evicted",
@@ -364,6 +386,7 @@ __all__ = [
     "fetch_reclaimed_chart",
     "fetch_redownload_audit_rows",
     "fetch_title_facts",
+    "last_press",
     "mark_upgrade_notice_seen",
     "read_meta",
     "storage_mark",

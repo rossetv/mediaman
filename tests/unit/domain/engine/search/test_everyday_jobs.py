@@ -22,7 +22,6 @@ from mediaman.domain.engine.indexers.newznab import NewznabCredentialsError, New
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
-from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.media_actions import jobs, swap
 
 from .everyday_home import NOW, Home, Post, post
@@ -202,8 +201,7 @@ JOBS = [
     ), [E1, BRAVO], ends=("Unpack failed: wrong password",))),
     _job("missing articles: another group", Job(_show(), ((
         post(E1, gb=2), post(E1, gb=1.9, hours=5), post(BRAVO, hours=8),
-    ),), [E1, BRAVO], ends=("Health check failed",)),
-        _xfail("a repost by the group that just failed goes before another group's copy")),
+    ),), [E1, BRAVO], ends=("Health check failed",))),
     _job("fake post: block it, also under another name", Job(_show(year=2024), ((
         post(E1, gb=2), post("Example.Show.2024.S01E01.1080p.WEB-DL.x264-ALPHA", gb=2, hours=40),
         post(BRAVO),
@@ -302,11 +300,10 @@ JOBS = [
         (post(E1, gb=2), post(BRAVO)),
         *((post(E1, gb=2),),) * 4,
     ), [E1, BRAVO], ends=("Health check failed",))),
-    _job("the same dead post posted again: another group after two", Job(_show(), ((
+    _job("the same dead post posted again: another group goes first", Job(_show(), ((
         post(E1, gb=2), post(E1, gb=1.9, hours=27), post(E1, gb=1.8, hours=51),
         post(BRAVO, hours=80),
-    ),), [E1, E1, BRAVO], ends=("Health check failed",) * 2),
-        _xfail("every repost of the dead group is tried before another group's copy")),
+    ),), [E1, BRAVO], ends=("Health check failed",))),
 ]  # fmt: skip
 
 
@@ -470,8 +467,6 @@ def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
         " ?, ?, '/m', 1)",
         (tmdb_id, NOW.isoformat()),
     )
-    # Swaps wait until the rows kept from before the engine are moved over to it.
-    home.conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (REKEYED_KEY,))
     home.conn.commit()
     ticks = itertools.count()
     monkeypatch.setattr(swap, "now_utc", lambda: NOW + timedelta(seconds=next(ticks)))

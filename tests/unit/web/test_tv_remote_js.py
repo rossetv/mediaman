@@ -1136,7 +1136,7 @@ def test_a_file_plex_cannot_play_is_said_with_no_try_again_unlike_an_outage() ->
 
 def test_a_file_plex_has_under_another_title_is_said_with_no_try_again() -> None:
     card, sheet = _run("failed")["another_title"], _run("sheetRefused")["another_title"]
-    says = "Plex has this file under the wrong title. An admin can put it right in Plex with Fix Match."
+    says = "Plex has this file under the wrong title."
     assert says in card["line"] and says in sheet
     assert "Try again" not in sheet
     # Here it would be refused as it was there.
@@ -1147,10 +1147,10 @@ def test_a_file_plex_has_under_another_title_is_said_with_no_try_again() -> None
     assert "Wrong title in Plex" in sheet and "Nothing changed here" not in sheet
 
 
-def test_an_admin_is_told_what_to_do_about_a_wrong_title_themselves() -> None:
+def test_an_admin_is_asked_nothing_about_a_wrong_title() -> None:
     out = _run("wrongTitleAdmin")
     for said in (out["card"], out["sheet"]):
-        assert "Put it right in Plex with Fix Match" in said and "An admin" not in said
+        assert "Plex has this file under the wrong title." in said and "Fix Match" not in said
     # A TV that could not play a title is not said to be playing it.
     assert out["row"].startswith("Couldn’t play ")
 
