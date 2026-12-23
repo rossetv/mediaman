@@ -10,6 +10,7 @@ import time
 import pytest
 
 from mediaman.domain.library.activity import live_payload
+from mediaman.domain.library.activity import sampler as sampler_module
 from mediaman.domain.library.activity.sampler import DOCKER_EARLY, RETRY_AFTER, SIZE_EVERY, Sampler
 from mediaman.domain.library.activity.sources import (
     DockerProxy,
@@ -264,13 +265,30 @@ def _finished_calls(fake_http, stack, base):
 
 
 def test_a_source_that_hangs_is_down_once_the_budget_is_spent_and_then_left_alone(
-    conn, secret_key, stack, own, fake_http
+    conn, secret_key, stack, own, fake_http, monkeypatch
 ):
     configure(conn, secret_key)
-    sampler = Sampler(read_own=own, cores=lambda: 10, budget=1.0)
+    sampler = Sampler(read_own=own, cores=lambda: 10, budget=60.0)
     stack.hang.add("nzbget")
     nzb_finished = _finished_calls(fake_http, stack, NZB)
-    r = sampler.read(conn, secret_key, now=1000.0)
+    real_wait = sampler_module.wait
+    allowed = []
+
+    def spent_once_the_rest_answered(futures, timeout=None):
+        # The reading's own wait, not Docker's inside it: its budget runs out as soon as only
+        # one source is still out, so a slow machine cannot make another one late.
+        if threading.current_thread() is threading.main_thread():
+            allowed.append(timeout)
+            give_up = time.monotonic() + 30
+            while sum(f.done() for f in futures) < len(futures) - 1 and time.monotonic() < give_up:
+                time.sleep(0.005)
+            timeout = 0
+        return real_wait(futures, timeout)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sampler_module, "wait", spent_once_the_rest_answered)
+        r = sampler.read(conn, secret_key, now=1000.0)
+    assert len(allowed) == 1 and 0 < allowed[0] <= 60.0
     # Back while NZBGet's call is still held: the reading did not wait for it.
     assert not nzb_finished.is_set()
     assert r.sources == {"plex": "ok", "nzbget": "down", "docker": "ok"}
