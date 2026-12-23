@@ -44,15 +44,21 @@ EMPTY = (
     "The library folder {folder} is empty, so nothing is downloaded for it. If its disk is"
     " connected, say so in Settings, Quality & Files, in the folder of its library."
 )
-#: The same once they have said so and the marker could not be written.
+#: What a person is told of one an earlier version found empty and could not mark.
 UNMARKED = (
+    "mediaman can’t write to the library folder {folder}, so nothing can be added to it. Check"
+    " the folder’s permissions. It goes on by itself once mediaman can write there."
+)
+#: The same of one whose disk a person said is connected, where the marker could not be written.
+SAID_UNMARKED = (
     "mediaman can’t write to the library folder {folder}, so nothing can be added to it. Check"
     " the folder’s permissions, then say again in Settings that its disk is connected."
 )
 # The ``engine_meta`` key, before the path, of a folder seen with something in it or its marker
-# (``_WAS_SEEN``), seen empty without one (``_WAS_EMPTY``), or one that could not be marked.
+# (``_WAS_SEEN``) or seen empty without one (``_WAS_EMPTY``). The marker could not be written
+# in one an earlier version found empty (``_NOT_MARKED``), or after a person's yes.
 _SEEN = "library_seen:"
-_WAS_SEEN, _WAS_EMPTY, _NOT_MARKED = "1", "empty", "unmarked"
+_WAS_SEEN, _WAS_EMPTY, _NOT_MARKED, _SAID_NOT_MARKED = "1", "empty", "unmarked", "said_unmarked"
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 
 #: A disk that gives no answer is waking, or slow, until it has given none for this long.
@@ -111,9 +117,8 @@ def _noted(conn: sqlite3.Connection, folder: str) -> str | None:
 
 
 def is_unmarked(conn: sqlite3.Connection, folder: str) -> bool:
-    """Whether a person said the disk of the empty library folder is there, and it could not be
-    marked."""
-    return _noted(conn, folder) == _NOT_MARKED
+    """Whether the library folder is empty and its marker could not be written."""
+    return _noted(conn, folder) in (_NOT_MARKED, _SAID_NOT_MARKED)
 
 
 def unmarked(conn: sqlite3.Connection) -> list[str]:
@@ -177,8 +182,9 @@ def waking(folder: str) -> bool:
 def why_away(conn: sqlite3.Connection, folder: str) -> str:
     """What to tell a person of a library folder that is away."""
     found = _looks.read(folder, look)
-    if found is not None and _asks(conn, folder, found):
-        return (UNMARKED if is_unmarked(conn, folder) else EMPTY).format(folder=folder)
+    if found is not None and _blank(conn, folder, found):
+        told = {_NOT_MARKED: UNMARKED, _SAID_NOT_MARKED: SAID_UNMARKED}
+        return told.get(_noted(conn, folder) or "", EMPTY).format(folder=folder)
     never = found is not None and found.missing and not _was_used(conn, folder)
     if never and not has_titles(conn, folder):
         return NOT_FOUND.format(folder=folder)
@@ -195,15 +201,21 @@ def library_away(conn: sqlite3.Connection, kind: str, title_id: int) -> str | No
     return next(iter(_away(conn, [row["path"]])), None) if row is not None else None
 
 
-def _asks(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
-    """Whether only a person can tell that *folder* is the library: it is there, empty and without
-    the marker, and nothing is recorded in it."""
+def _blank(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
+    """Whether *folder* is there, empty and without the marker, and nothing is recorded in it, by
+    Plex or by the engine."""
     empty = not (seen.holds or seen.marked or seen.missing)
-    return empty and not has_titles(conn, folder, seen.real)
+    return empty and not (has_titles(conn, folder, seen.real) or _has_files(conn, folder))
+
+
+def _asks(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
+    """Whether only a person can tell that *folder* is the library."""
+    return _blank(conn, folder, seen) and _noted(conn, folder) != _NOT_MARKED
 
 
 def waiting(conn: sqlite3.Connection) -> list[str]:
-    """The empty library folders that wait for a person to say their disk is connected."""
+    """The library folders that wait for a person to say their disk is connected. Any other
+    that ``away`` lists waits for its disk, or for mediaman to be able to write to it."""
     looks = _looks.read_all(_folders(conn), look)
     return [f for f, found in looks.items() if found is not None and _asks(conn, f, found)]
 
@@ -217,7 +229,7 @@ def say_connected(
     marked = _marks.read(folder, mark)
     if marked is not None:
         with conn:
-            _note(conn, folder, _WAS_SEEN if marked else _NOT_MARKED)
+            _note(conn, folder, _WAS_SEEN if marked else _SAID_NOT_MARKED)
     return marked
 
 
@@ -231,8 +243,9 @@ def _note(conn: sqlite3.Connection, folder: str, value: str) -> None:
 
 def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     """Have *mark* leave the marker in each library folder that holds something, and note it as
-    seen. An empty one without the marker is only noted, never marked: see ``say_connected``. A
-    folder no longer a library is forgotten."""
+    seen. An empty one without the marker is only noted, never marked: see ``say_connected``.
+    Only one an earlier version could not write to is tried again. A folder no longer a library
+    is forgotten."""
     folders = _folders(conn)
     looks = _looks.read_all(folders, look)
     for folder, found in looks.items():
@@ -244,9 +257,10 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
         if found and (found.holds or (found.marked and not is_away(conn, f, found)))
     }
     empty = [f for f, x in looks.items() if x and not (x.holds or x.marked or x.missing)]
-    _marks.read_all([f for f, found in there.items() if found.holds], mark)
+    again = [f for f in empty if _noted(conn, f) == _NOT_MARKED and _blank(conn, f, looks[f])]
+    marked = _marks.read_all([*again, *(f for f, x in there.items() if x.holds)], mark)
     with conn:
-        for folder in there:
+        for folder in [*there, *(f for f in again if marked[f])]:
             _note(conn, folder, _WAS_SEEN)
         # What was noted of it before stands.
         conn.executemany(

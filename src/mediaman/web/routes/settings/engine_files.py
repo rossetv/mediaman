@@ -144,7 +144,7 @@ def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSON
         if marked is None:
             return respond_err("disk_silent", status=409, message=quality_files.SILENT_DISK)
         if not marked:
-            message = presence.UNMARKED.format(folder=path)
+            message = presence.SAID_UNMARKED.format(folder=path)
             return respond_err("cannot_write", status=409, message=message)
     elif path in presence.away(conn):  # gone, or silent, since the page asked
         message = presence.why_away(conn, path)

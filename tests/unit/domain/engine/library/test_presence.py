@@ -176,15 +176,35 @@ def test_a_library_the_engine_has_files_in_is_not_marked_as_new_when_it_is_found
 
     assert not (library / presence.MARKER).exists()
     assert presence.away(conn) == [str(library)]
+    assert presence.waiting(conn) == []  # it waits for its disk, not for a yes
+    assert presence.why_away(conn, str(library)) == presence.AWAY.format(folder=library)
 
 
-def test_a_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library):
-    assert presence.say_connected(conn, str(library), lambda _: False) is False
-    presence.note_seen(conn, mark_root)  # no yes of its own: the disk may have gone since
+def test_an_empty_folder_with_titles_recorded_in_it_waits_for_its_disk_not_a_yes(conn, library):
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
+
+    assert presence.waiting(conn) == []
+
+
+@pytest.mark.parametrize("noted", ["before", "by a yes"])
+def test_a_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library, noted):
+    if noted == "before":  # what an earlier version noted where its own marking failed
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, 'unmarked')",
+            (f"library_seen:{library}",),
+        )
+        said = presence.UNMARKED
+    else:
+        assert presence.say_connected(conn, str(library), lambda _: False) is False
+        said = presence.SAID_UNMARKED
+    presence.note_seen(conn, lambda _: False)
     assert (presence.unmarked(conn), presence.away(conn)) == ([str(library)], [str(library)])
-    assert not (library / presence.MARKER).exists()
-    assert presence.why_away(conn, str(library)) == presence.UNMARKED.format(folder=library)
+    assert presence.why_away(conn, str(library)) == said.format(folder=library)
 
+    presence.note_seen(conn, mark_root)
+
+    # Only the earlier version's recovers by itself: a disk may have gone since a yes.
+    assert (library / presence.MARKER).exists() is (noted == "before")
     presence.say_connected(conn, str(library), mark_root)
     assert (presence.unmarked(conn), presence.away(conn)) == ([], [])
 

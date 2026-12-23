@@ -542,7 +542,7 @@ def test_health_names_a_new_library_folder_mediaman_cannot_write_to(conn, tmp_pa
 
     problems = _on(conn, _Client()).health().problems
 
-    assert presence.UNMARKED.format(folder=folder) in problems
+    assert presence.SAID_UNMARKED.format(folder=folder) in problems
 
 
 def test_health_asks_the_client_nothing_when_the_watcher_read_it_just_now(conn):
