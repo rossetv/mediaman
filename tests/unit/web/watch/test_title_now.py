@@ -74,12 +74,13 @@ VIEWER = {
         "ok", "library_ref", "tracked", "follows", "setup", "outage", "mail", "mailed", "item",
         "copy", "evicted", "airs", "seasons",
     },
-    "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck"},
+    # "making" only picks between "Making room" and "Waiting for space", as a viewer's cards say.
+    "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck", "making"},
     "season": {
         "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
         "airs", "evicted", "part", "coming",
     },
-    "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck"},
+    "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck", "making"},
 }  # fmt: skip
 
 
@@ -309,10 +310,9 @@ def test_what_is_to_replace_a_marked_film_waits_for_room_as_its_copy(
 
     now = _now(client, "movie-100")
 
-    assert (now["item"], now["copy"]["state"], now["copy"]["stuck"]) == (
-        None, "needs_attention", "room",
-    )  # fmt: skip
-    assert "room" not in now["copy"]["can"]
+    assert (now["item"], now["copy"]["state"]) == (None, "waiting_for_space")
+    # No title can be removed for it, so there is nothing anybody need do.
+    assert "stuck" not in now["copy"] and "room" not in now["copy"]["can"]
 
 
 def test_a_better_copy_nobody_asked_for_is_an_admins_alone(client, fake, conn):

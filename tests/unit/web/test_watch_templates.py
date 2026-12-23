@@ -1183,7 +1183,7 @@ def test_an_evicted_card_writes_no_style_the_page_s_policy_would_refuse() -> Non
 @pytest.mark.parametrize(
     ("state", "pct", "said"),
     [
-        ("waiting_for_space", None, "Making room"),
+        ("waiting_for_space", None, "Waiting for space"),
         ("needs_attention", None, "Needs attention"),
         ("searching", None, "Looking for a copy"),
         ("downloading", 100, "Nearly there"),
