@@ -83,9 +83,6 @@ _FINISHED = frozenset({"imported", "failed", "cancelled"})
 _SENT = frozenset({"queued", "downloading", "completed"})
 
 FAILURE_CAP = 8
-#: Once so many of a season's downloads were another show's, or may be, only a release that says it is
-#: the show's is taken for it, until a person asks for it again.
-WRONG_CAP = 8
 _WRONG_SQL = f"(b.reason LIKE '{OTHER_SHOW}%' OR b.reason LIKE '{MAYBE_OTHER_SHOW}%')"
 #: The downloads behind the title's entries b of the blocklist, with their episodes.
 _BLOCKED_SQL = (
@@ -1537,21 +1534,21 @@ def count_anew(conn: sqlite3.Connection, series_id: int, season: int, now: str) 
     conn.execute(_COUNT_ANEW_SQL, (series_id, season, now))
 
 
-def seasons_with_wrong_copies(
+def wrong_copies(
     conn: sqlite3.Connection, series_id: int | None = None
-) -> frozenset[tuple[int, int]]:
-    """The seasons, each as its show's id and number, for which ``WRONG_CAP`` downloads were another
-    show's, or may be, since a person last asked for it; those of one show, or of all."""
+) -> list[tuple[int, int, int, str]]:
+    """The downloads that were another show's, or may be, since a person last asked for their season,
+    each as the id of its show, the season, its own id and why; those of one show, or of all."""
     rows = conn.execute(
-        f"SELECT g.title_id, e.season_number{_BLOCKED_SQL} LEFT JOIN engine_meta m"
+        f"SELECT DISTINCT g.title_id, e.season_number, g.id, b.reason{_BLOCKED_SQL}"
+        " LEFT JOIN engine_meta m"
         " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
         f" WHERE b.kind = 'tv' AND (? IS NULL OR b.title_id = ?) AND {_WRONG_SQL}"
         # Not one a person said is the show's.
-        " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
-        " GROUP BY g.title_id, e.season_number HAVING COUNT(DISTINCT g.id) >= ?",
-        (series_id, series_id, WRONG_CAP),
+        " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')",
+        (series_id, series_id),
     )
-    return frozenset((row[0], row[1]) for row in rows)
+    return [(row[0], row[1], row[2], row[3]) for row in rows]
 
 
 def reset_attempts(

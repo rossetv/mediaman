@@ -25,7 +25,7 @@ from datetime import UTC, date, datetime
 from functools import partial
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import api, config_store
+from mediaman.domain.engine import api, config_store, failures
 from mediaman.domain.engine.api import (
     ANOTHERS,
     EVENTS_KEPT,
@@ -75,7 +75,6 @@ from mediaman.domain.engine.state import (
     LET_GO_SQL,
     TRIED_ANOTHER,
     own_transaction,
-    seasons_with_wrong_copies,
 )
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -872,7 +871,7 @@ class LiveEngine:
         # One looked for with room for it says how that search ended.
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
-        wary = seasons_with_wrong_copies(conn)
+        wary = failures.seasons_with_wrong_copies(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         waiting = asking.titles(conn) if self._parts.mode == "on" else {}
         items = []
