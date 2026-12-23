@@ -71,14 +71,14 @@ def test_a_copy_there_is_no_room_for_says_so_before_it_is_asked_for() -> None:
 
 def test_a_copy_only_a_person_takes_says_why_on_its_card_and_before_it_is_asked_for() -> None:
     out = _run("takenOnlyByAPerson")
-    why = "the downloads by ELSE so far were of Another Show (2010)"
+    why = "the downloads by ELSE so far were, or may be, of Another Show (2010)"
     assert [why in card for card in out["cards"]] == [False, True]
     assert why in out["facts"]
 
 
 def test_on_a_titles_page_a_copy_only_a_person_takes_says_why_too() -> None:
     out = _run("pageTakenOnlyByAPerson")
-    why = "the downloads by ELSE so far were of Another Show (2010)"
+    why = "the downloads by ELSE so far were, or may be, of Another Show (2010)"
     assert why not in out["first"] and why in out["second"]
     assert sum(why in line for line in out["lines"]) == 1
 

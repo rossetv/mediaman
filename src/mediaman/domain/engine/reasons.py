@@ -44,7 +44,7 @@ _WHOLE = {
         "mediaman restarted before NZBGet got the download"
     ),
     "the title was evicted": "The title was removed from the library",
-    LIKE_ANOTHERS: "Too many copies like it were another show’s",
+    LIKE_ANOTHERS: "Too many copies like it were, or may be, another show’s",
 }
 
 #: By how the reason starts.

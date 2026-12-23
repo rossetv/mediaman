@@ -1368,7 +1368,7 @@ class Importer:
                 # that may go: nothing has weighed the one against the other.
                 stays = upgrades if known is None else known != namesakes.TAKEN
                 reason = Reason.SPARED if stays else Reason.WHOSE
-                return Left(chosen.file, reason, f"the file there stays: {why}")
+                return Left(chosen.file, reason, f"{state.FILE_STAYS}{why}")
         if chosen.file.path in selection.unproved:
             why = _nothing_tells(conn, grab, ids)
         why = why or self._runs_unlike(conn, grab, ids, chosen.seconds)
@@ -1696,7 +1696,7 @@ class Importer:
                 if (grab.namesakes or grab.used) and not _weighed(conn, grab, file_id):
                     raise _Hold("another file of it came in meanwhile", fail=True)
                 if why := _spared(conn, grab, file_id):
-                    raise _Stop(f"the file there stays: {why}")
+                    raise _Stop(f"{state.FILE_STAYS}{why}")
             self._record(conn, grab, title, step, episode_ids)
             current = self._advance(conn, step_id, "recorded")
             self._announce(conn, title, target)

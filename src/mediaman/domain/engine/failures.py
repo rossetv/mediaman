@@ -312,17 +312,10 @@ def seasons_with_wrong_copies(
     conn: sqlite3.Connection, series_id: int | None = None
 ) -> frozenset[tuple[int, int]]:
     """The seasons, each as its show's id and number, ``WRONG_CAP`` of whose downloads were another
-    show's, or may be by a reason that names it; those of one show, or of all."""
-    found: dict[tuple[int, int], dict[int, str]] = {}
-    for title, season, grab, reason in state.wrong_copies(conn, series_id):
-        found.setdefault((title, season), {})[grab] = reason
-    many = {at: why for at, why in found.items() if len(why) >= WRONG_CAP}
-    named = {title: _names_another(conn, title) for title in {title for title, _ in many}}
-    return frozenset(
-        at
-        for at, why in many.items()
-        if sum(map(bool, map(named[at[0]], why.values()))) >= WRONG_CAP
-    )
+    show's, or may be, whether or not the reason names one that is known; those of one show, or of
+    all."""
+    counts = state.wrong_copies(conn, series_id)
+    return frozenset(at for at, count in counts.items() if count >= WRONG_CAP)
 
 
 def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]:

@@ -72,7 +72,7 @@ NO_ROOM = "The library disk is full"
 UNNAMED_PACKS = "Only packs whose videos’ names don’t say their episodes were found"
 #: What the ``attention`` of a season still searched for says when so many copies of it were another
 #: show's that only one that says it is this show's is taken.
-ANOTHERS = "The copies found were another show’s, so only one that says it’s this show is taken"
+ANOTHERS = "The copies found were, or may be, another show’s, so only one that says it’s this show is taken"
 #: What the ``attention`` of what is still searched for says when copies of it wait for an admin.
 MAYBE_ANOTHER = "A copy was found that may be another title. An admin has to say"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of

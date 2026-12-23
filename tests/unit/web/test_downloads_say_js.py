@@ -191,7 +191,7 @@ def test_a_copy_that_may_be_another_titles_waits_for_an_admin_in_every_row_that_
         "A copy was found that may be another title’s. An admin has to look at it first.",
     ]
     assert made["anothers"] == [
-        "Eight copies were another show’s. Only one that says it’s this show is taken now, until"
+        "Eight copies were, or may be, another show’s. Only one that says it’s this show is taken now, until"
         " someone looks for it again.",
         "No good copy is out there yet.",
     ]
