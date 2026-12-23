@@ -436,7 +436,7 @@ def _series(
         mistaken=frozenset(mistaken),
         sources=sources,
         group_is_of=_group_is_of(conn, unit.title_id),
-        wary=frozenset(s for _, s in state.seasons_with_wrong_copies(conn, unit.title_id)),
+        wary=frozenset(s for _, s in failures.seasons_with_wrong_copies(conn, unit.title_id)),
         active=frozenset(active),
         stopped=frozenset(stopped),
     )

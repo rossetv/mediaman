@@ -381,7 +381,7 @@ def test_every_write_of_the_state_store_is_guarded():
         "given_up_items",
         "import_waits",
         "doubted_since",
-        "seasons_with_wrong_copies",
+        "wrong_copies",
     }
     public = {
         name

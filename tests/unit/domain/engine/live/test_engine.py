@@ -29,7 +29,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.importing.watcher import MISSING
-from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -843,6 +843,9 @@ def test_a_season_that_takes_only_what_says_whose_it_is_says_so(conn):
     for season in (1, 2):
         store.add_episode(conn, show, season, 1, air_date_utc=_at(2000))
     episode = store.list_episodes(conn, show)[0]["id"]
+    store.add_series(conn, tmdb_id=802, title="Example Show (2010)", now=_at(9), year=2010)
+    namesakes.link(conn)
+    conn.commit()
     for n in range(8):
         grab = state.begin_grab(
             conn, tracking_id=f"t{n}", kind="tv", title_id=show, release_title=f"Show.S01E01-{n}",
