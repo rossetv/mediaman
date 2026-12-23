@@ -244,9 +244,11 @@ def test_back_from_another_title_finds_a_huge_season_where_it_was_left(
     left = page.evaluate(_PLACE)
     page.evaluate("() => MMWatch.detail.open('movie-1021')")
     page.wait_for_function("() => !document.querySelector('.ttl .watch-eprow')", timeout=10000)
-    page.go_back()
+    with page.expect_response("**/api/watch/title/show-*"):
+        page.go_back()
     page.wait_for_selector(".ttl .watch-eprow", timeout=10000)
-    page.wait_for_timeout(500)
+    # Until its fade ends, a copy of the title just left stands on the page, before the show.
+    capture.settle(page)
     back = page.evaluate(_PLACE)
     page.context.close()
     assert left[0] in ("Episode 392", "Episode 391")
@@ -297,10 +299,12 @@ def test_another_season_opens_on_its_first_rows_and_lets_the_last_one_s_go(
     pill.scroll_into_view_if_needed()
     # The rows let go of above are drawn again as the list's head comes near.
     page.wait_for_selector(_row(1), state="attached", timeout=10000)
+    last = page.locator(".ttl .watch-episodes").element_handle()
     page.evaluate(_COUNT_ROWS_ADDED)
     with page.expect_response("**/api/watch/title/*/season/*"):
         pill.click()
-    page.wait_for_timeout(1000)
+    # Its rows on screen stay until they have faded out, however late the frames come.
+    page.wait_for_function("(list) => !list.isConnected", arg=last, timeout=10000)
     added, stall, rows = page.evaluate(f"() => [window.__added, window.__stall, ({_ROWS})()]")
     page.context.close()
     assert added <= 100
