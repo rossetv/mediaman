@@ -900,7 +900,7 @@ def test_switching_nzbget_needs_a_recent_password_check_and_a_client_that_is_the
     assert _enabled(conn) == [working["client"]]
 
 
-def test_a_library_whose_disk_is_away_is_told_though_its_empty_folder_is_still_there(
+def test_an_emptied_library_is_told_once_though_its_folder_is_still_there(
     api, working, conn, folders, monkeypatch
 ):
     films = folders / "films"
@@ -913,9 +913,9 @@ def test_a_library_whose_disk_is_away_is_told_though_its_empty_folder_is_still_t
     (films / "Harbour Lights (2019)").rmdir()
     monkeypatch.setattr(presence, "SILENT_S", 0)
 
-    (told,) = [p for p in _read(api)["problems"] if p["code"] == "folder_missing"]
+    (told,) = [p for p in _read(api)["problems"] if p.get("path") == str(films)]
 
-    assert (told["what"], told["level"], told["path"]) == ("away", "stop", str(films))
+    assert (told["code"], told["asks"]["folder"]) == ("library_away", "films")
     assert told["kinds"] == ["movie"]
     assert told["text"] == presence.why_away(conn, str(films))
 

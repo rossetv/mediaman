@@ -10,6 +10,16 @@ from tests.helpers.node_batch import run_node
 HARNESS = Path(__file__).parent / "js" / "settings_empty_folder_harness.js"
 
 
+def test_a_folder_mediaman_cannot_write_to_is_said_so_with_a_way_to_try_again():
+    result = run_node(HARNESS, "unwritable")
+    assert result.returncode == 0, result.stderr
+    seen = json.loads(result.stdout)
+
+    assert "can’t write to this folder. Check its permissions" in seen["asked"]
+    assert "Try again" in seen["asked"] and "Is its disk connected?" not in seen["asked"]
+    assert seen["calls"] == [["POST", "/api/engine/roots/4/connected"]]
+
+
 def test_an_empty_folder_is_asked_about_and_the_yes_is_sent():
     result = run_node(HARNESS)
     assert result.returncode == 0, result.stderr

@@ -267,3 +267,30 @@ def test_a_download_clients_hidden_folder_does_not_make_an_empty_one_the_library
 
     assert not (library / presence.MARKER).exists()
     assert presence.away(conn) == [str(library)]
+
+
+def test_a_yes_counts_though_plex_records_titles_under_the_folder(conn, library):
+    presence.note_seen(conn, mark_root)  # the question is opened
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
+
+    presence.say_connected(conn, str(library), mark_root)
+    presence.note_seen(conn, mark_root)  # the engine's next look keeps the yes
+
+    assert presence.away(conn) == []
+    _unplug(library, incoming=False)  # the disk goes: its mount point has no marker
+    assert presence.away(conn) == [str(library)]
+
+
+def test_whether_a_folder_takes_writing_is_asked_beside_the_caller(conn, library, monkeypatch):
+    """So that a disk that hangs holds nobody."""
+
+    def access(*_args):
+        assert threading.current_thread() is not threading.main_thread()
+        return False
+
+    monkeypatch.setattr(presence.os, "access", access)
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, 'unmarked')", (f"library_seen:{library}",)
+    )
+
+    assert presence.unmarked(conn) == [str(library)]

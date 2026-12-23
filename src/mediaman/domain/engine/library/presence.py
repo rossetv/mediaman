@@ -56,10 +56,12 @@ SAID_UNMARKED = (
     " the folder’s permissions, then say again in Settings that its disk is connected."
 )
 # The ``engine_meta`` key, before the path, of a folder seen with something in it or its marker
-# (``_WAS_SEEN``) or seen empty without one (``_WAS_EMPTY``). The marker could not be written
-# in one an earlier version found empty (``_NOT_MARKED``), or after a person's yes.
+# (``_WAS_SEEN``) or seen empty without one (``_WAS_EMPTY``), or marked on a person's yes while
+# empty (``_CONFIRMED``). The marker could not be written in one an earlier version found empty
+# (``_NOT_MARKED``), or after a person's yes.
 _SEEN = "library_seen:"
 _WAS_SEEN, _WAS_EMPTY, _NOT_MARKED, _SAID_NOT_MARKED = "1", "empty", "unmarked", "said_unmarked"
+_CONFIRMED = "confirmed"
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 
 #: A disk that gives no answer is waking, or slow, until it has given none for this long.
@@ -80,6 +82,8 @@ class Look(NamedTuple):
     holds: bool
     marked: bool
     missing: bool = False
+    #: mediaman may write in it; asked only of one that holds nothing.
+    writable: bool = True
 
 
 def look(folder: str) -> Look:
@@ -94,22 +98,27 @@ def look(folder: str) -> Look:
                 marked = marked or entry.name == MARKER
     except (FileNotFoundError, NotADirectoryError):
         return Look(real, False, False, missing=True)
-    return Look(real, False, marked)
+    return Look(real, False, marked, writable=os.access(folder, os.W_OK))
 
 
 def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     """Whether *seen*, what a look at *folder* found, may be only what its disk left behind, or
     nothing at all: the client would make a missing folder on another disk. A marker alone does
-    not tell where titles are recorded: it may have been left on the mount point."""
+    not tell where titles are recorded: it may have been left on the mount point, unless a person
+    said its disk was connected as it was written."""
     if seen.holds:
         return False
-    if seen.missing or has_titles(conn, folder, seen.real):
+    if seen.missing:
+        return True
+    if seen.marked and _noted(conn, folder) == _CONFIRMED:
+        return False
+    if has_titles(conn, folder, seen.real):
         return True
     return not seen.marked and (_noted(conn, folder) is not None or _has_files(conn, folder))
 
 
 def _was_used(conn: sqlite3.Connection, folder: str) -> bool:
-    return _noted(conn, folder) == _WAS_SEEN or _has_files(conn, folder)
+    return _noted(conn, folder) in (_WAS_SEEN, _CONFIRMED) or _has_files(conn, folder)
 
 
 def _noted(conn: sqlite3.Connection, folder: str) -> str | None:
@@ -121,9 +130,10 @@ def is_unmarked(conn: sqlite3.Connection, folder: str) -> bool:
     """Whether mediaman cannot write its marker into the empty library folder: after a person's
     yes, or where an earlier version could not and the folder still takes no writing."""
     noted = _noted(conn, folder)
-    if noted == _NOT_MARKED:
-        return not os.access(folder, os.W_OK)
-    return noted == _SAID_NOT_MARKED
+    if noted != _NOT_MARKED:
+        return noted == _SAID_NOT_MARKED
+    found = _looks.read(folder, look)
+    return found is not None and not found.writable
 
 
 def unmarked(conn: sqlite3.Connection) -> list[str]:
@@ -234,7 +244,7 @@ def say_connected(
     marked = _marks.read(folder, mark)
     if marked is not None:
         with conn:
-            _note(conn, folder, _WAS_SEEN if marked else _SAID_NOT_MARKED)
+            _note(conn, folder, _CONFIRMED if marked else _SAID_NOT_MARKED)
     return marked
 
 
@@ -263,13 +273,15 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     asked = [f for f, found in looks.items() if found and _asks(conn, f, found)]
     _marks.read_all([f for f, found in there.items() if found.holds], mark)
     with conn:
-        for folder in there:
-            _note(conn, folder, _WAS_SEEN)
+        for folder, found in there.items():
+            # Its marker alone does not show a title: a person's yes stands until it holds one.
+            if found.holds or _noted(conn, folder) != _CONFIRMED:
+                _note(conn, folder, _WAS_SEEN)
         # A note that its marker could not be written stands.
         conn.executemany(
             "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
-            " ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value = ?",
-            [(_SEEN + f, _WAS_EMPTY, _WAS_SEEN) for f in asked],
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value IN (?, ?)",
+            [(_SEEN + f, _WAS_EMPTY, _WAS_SEEN, _CONFIRMED) for f in asked],
         )
         conn.executemany(
             "DELETE FROM engine_meta WHERE key = ?",

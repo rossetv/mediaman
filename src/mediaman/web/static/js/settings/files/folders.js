@@ -72,9 +72,13 @@
     return full ? note('warn', '<b>The disk is full.</b> Downloads wait until there is room.') : '';
   }
 
+  /* Either way the button is the same yes: it marks the folder. */
   function question(root) {
-    return '<div class="stxf-note is-warn" role="status"><p><b>This folder is empty. Is its disk connected?</b> Nothing is downloaded for it until you say so.</p>' +
-      '<button type="button" class="btn-test" data-yes="' + root.id + '">Yes, it is</button></div>';
+    var words = root.unmarked
+      ? ['<b>mediaman can’t write to this folder.</b> Check its permissions, then try again.', 'Try again']
+      : ['<b>This folder is empty. Is its disk connected?</b> Nothing is downloaded for it until you say so.', 'Yes, it is'];
+    return '<div class="stxf-note is-warn" role="status"><p>' + words[0] + '</p>' +
+      '<button type="button" class="btn-test" data-yes="' + root.id + '">' + words[1] + '</button></div>';
   }
 
   function space(root) {
