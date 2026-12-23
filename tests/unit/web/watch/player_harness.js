@@ -3164,7 +3164,7 @@ const scenarios = {
     const at = p.video.currentTime;
     const loads = h.loads.length;
     p.held.light = 'answered';
-    await pass(p, 5000);
+    await pass(p, 8000);
     const out = { said: said, tried: h.loads.length > loads, message: messageState(p) };
     h.emit('hlsFragLoaded');
     out.heard = !p.win.MM.reach.gap();

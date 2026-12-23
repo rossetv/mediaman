@@ -145,7 +145,8 @@ const SCENARIOS = {
     return { starting, asks: asks(t), errors: states.filter((s) => s === 'error').length, says: t.says(), buttons: buttonsOf(t) };
   },
   // Stop is not answered, and Back is pressed over the paused film it leaves.
-  async stopUnanswered() {
+  // `crash`: mediaman answers it in bare words of a crash.
+  async stopUnanswered(crash) {
     const t = tv({ kept: 'old' });
     t.answers.poll = () => ready({ play: t.now });
     t.now = film();
@@ -154,7 +155,7 @@ const SCENARIOS = {
     t.video.fire('loadedmetadata');
     t.video.fire('playing');
     await t.step(3000);
-    t.answers.ask = [0, null];
+    t.answers.ask = crash ? [500, 'Internal Server Error'] : [0, null];
     t.key(STOP);
     await t.step(12000);
     const said = t.says();

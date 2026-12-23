@@ -266,6 +266,13 @@ def test_a_silence_is_waited_out_with_no_word_and_what_was_asked_then_comes() ->
     assert "Abc" in out["back"] and out["then"] == ["# On the way", "Kites [12 min left]"]
 
 
+def test_letters_typed_in_a_silence_are_asked_for_once_as_it_ends_and_under_no_film() -> None:
+    out = _run("silentTyping")
+    assert out["searches"] == ["app/search?q=abcdef"] and "Abc" in out["seen"]
+    film = _run("silentTyping", "film")
+    assert film["asked"] == 0 and "Abc" in film["after"]
+
+
 def test_a_failed_search_is_not_nothing_found_and_can_be_tried_again() -> None:
     out = _run("failed", "lost")
     assert out["said"] == ["Can’t search right now [Try again]"]

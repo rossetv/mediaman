@@ -406,6 +406,23 @@ const scenarios = {
     await t.step(500);
     return { ...out, then: t.seen() };
   },
+  // Six letters typed one by one while nothing at all answers: what is asked for as all does again,
+  // and (`film`) with a film a phone started playing by then, until it ends.
+  async silentTyping(film_) {
+    const t = await onFind({});
+    const was = { ...t.answers }, word = 'abcdef';
+    const typed = [...word].map((c, i) => word.slice(0, i + 1));
+    typed.forEach((q) => { was['app/search?q=' + q] = was['app/search?q=' + q + '&only=library'] = { library: [held('Abc')], elsewhere: [] }; });
+    Object.keys(was).forEach((path) => { t.answers[path] = [502, null]; });
+    for (const q of typed) { await t.input(q); await t.step(1500); }
+    if (film_) t.s.play = film({ state: 'playing' });
+    const from = t.sent.length, asked = () => t.sent.slice(from).filter((c) => c.path.indexOf('app/') === 0).map((c) => c.path);
+    Object.assign(t.answers, was);
+    await t.step(8000);
+    const out = { searches: asked().filter((p) => /search/.test(p)), asked: asked().length, seen: t.seen() };
+    if (film_) { t.s.play = null; await t.step(8000); out.after = t.seen(); }
+    return out;
+  },
   // It never came at all.
   async never() {
     const t = await onFind({ 'app/asked': [502, { ok: false }] });

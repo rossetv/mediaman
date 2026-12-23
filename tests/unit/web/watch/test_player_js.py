@@ -2016,6 +2016,8 @@ def test_try_again_and_coming_online_carry_on_with_the_same_stream(markup):
         ("45 full", []),
         ("100 full", []),
         ("45 dry", [NOTICE_LOST]),
+        # About as long as a video that stops coming is waited for: the wait begins anew.
+        ("55 dry", [NOTICE_LOST]),
         ("100 dry", [NOTICE_LOST, LOST["text"]]),
     ],
 )

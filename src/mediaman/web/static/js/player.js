@@ -1368,6 +1368,7 @@
     if (!lost.over) {
       if (Date.now() - MM.reach.began() < LOST_FIRST_MS) return;
       lost.backAt = Date.now();
+      countLost();
       lost.wait = LOST_FIRST_MS;
       // A try under way may be answered yet.
       if (lost.tryTimer === null) return;

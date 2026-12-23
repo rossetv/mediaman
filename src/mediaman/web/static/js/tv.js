@@ -962,7 +962,7 @@
       // The countdown is held here whether or not mediaman heard of it.
       if (same && what !== 'hold' && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
-        if (stopping && !status) stopping = 'mediaman didn’t answer. Press Stop again.';
+        if (stopping && (!status || status >= 500)) stopping = (status ? 'That didn’t work.' : 'mediaman didn’t answer.') + ' Press Stop again.';
       }
       if (waitAsk === id) {
         waitAsk = null;

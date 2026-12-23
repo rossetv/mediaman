@@ -380,7 +380,7 @@
       var wait = (s.hold || 0) - Date.now();
       if (wait > 0) setTimeout(TV.safe(function () { loaded(s, quiet, ref, listed, status, got); }), wait);
       else loaded(s, quiet, ref, listed, status, got);
-    });
+    }, function () { return !s.gone; });
   }
 
   function loaded(s, quiet, ref, listed, status, got) {
@@ -867,7 +867,7 @@
       // The title is gone, or not this person's to ask about.
       if (status >= 400 && status < 500 && status !== 429) return;
       wait(s, status === 429 ? WAITING_MS : MOVING_MS);
-    });
+    }, function () { return mine === s.turn && !s.gone; });
   }
 
   function take(s, got) {

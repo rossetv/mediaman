@@ -585,6 +585,8 @@
         s.status = status;
         if (near) { s.near = 'failed'; s.library = []; }
         else s.far = 'failed';
+        // The library's own search was dropped for this one.
+        if (s.alone === seq && s.near === 'wait') s.near = 'failed';
       } else {
         s.near = 'done';
         s.from = { outage: got.outage || null, setup: got.setup || '' };
@@ -597,6 +599,11 @@
       }
       paint(s);
       if (s.far !== 'wait') TV.screen.ready(s.el);
+    }, function () {
+      if (seq !== s.seq || now !== s) return false;
+      // The whole search asks the library too.
+      if (near && (s.far === 'wait' || s.whole === seq)) s.alone = seq;
+      return !near || s.alone !== seq;
     });
   }
 
@@ -617,7 +624,7 @@
       askedSoon(s);
       paint(s);
       if (!s.q) TV.screen.ready(s.el);
-    });
+    }, function () { return now === s && mine === turn; });
   }
   /* Of an answer that lacks shows that are ready, those it lacks stay as they stood. */
   function keptReady(was, got) {
