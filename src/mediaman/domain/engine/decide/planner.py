@@ -13,6 +13,8 @@ When a missing unit is searched:
 - otherwise after each search that found nothing, waiting twice as long each time, from 15
   minutes up to a day (a movie with no release date is searched this way from when it is
   wanted);
+- weekly, a week after it aired, came out or was asked for (added, or last pressed), on a
+  weekday and hour of the title's own;
 - weekly, once its failed downloads have reached the cap and it gave up;
 - weekly while a movie's release date is still to come, and again on that date.
 
@@ -25,7 +27,7 @@ their feeds: the sweep only finds what was there before.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from itertools import islice
@@ -48,6 +50,9 @@ BACKOFF_FIRST = timedelta(minutes=15)
 BACKOFF_MAX = timedelta(hours=24)
 GAVE_UP_EVERY = timedelta(days=7)
 NOT_OUT_EVERY = timedelta(days=7)
+DAILY_FOR = timedelta(days=7)
+WEEKLY_EVERY = timedelta(days=7)
+_A_MONDAY = datetime(1970, 1, 5, tzinfo=UTC)
 CUTOFF_PER_HOUR = 1
 CUTOFF_AGAIN_AFTER = timedelta(days=7)
 #: How long a finished search is kept; longer than the give-up wait, so no backoff is lost.
@@ -173,12 +178,14 @@ def next_search_at(
     gave_up_at: datetime | None = None,
     not_before: datetime | None = None,
     out_at: datetime | None = None,
+    unit: Unit | None = None,
+    asked_at: datetime | None = None,
 ) -> datetime:
     """When a missing unit is next due; a time at or before ``now`` means it is due now.
 
     ``searches`` and ``last_searched_at`` are its searches since it was last grabbed or
     reset; ``not_before`` is a time its failure record holds it back until, and ``out_at``
-    a movie's release date.
+    a movie's release date. Without ``unit`` it never turns weekly for its age.
     """
     if pressed:
         return now
@@ -197,11 +204,45 @@ def next_search_at(
         )
     if due is None:
         due = now if last_searched_at is None else last_searched_at + backoff(searches)
+    to_come = out_at is not None and out_at > now
+    if unit is not None and last_searched_at is not None and not to_come:
+        started = max((t for t in (last_aired, out_at, asked_at) if t is not None), default=None)
+        # By when it is due, not by now, so that the time shown ahead is the one that comes.
+        if started is not None and due - started >= DAILY_FOR:
+            due = _weekly_slot(unit, last_searched_at + BACKOFF_MAX)
     if out_at is not None and out_at > now and last_searched_at is not None:
         due = max(due, min(last_searched_at + NOT_OUT_EVERY, out_at))
     if not_before is not None and not_before > due:
         return not_before
     return due
+
+
+def _weekly_slot(unit: Unit, earliest: datetime) -> datetime:
+    """The first of the unit's weekly times from *earliest*; they differ between titles, so
+    that a library taken in on one day is not all searched on one weekday."""
+    first = _A_MONDAY + timedelta(hours=(unit.title_id * 31 + (unit.season or 0) * 53) % 168)
+    return first - (first - earliest) // WEEKLY_EVERY * WEEKLY_EVERY
+
+
+def asked_times(conn: sqlite3.Connection) -> Callable[[Unit], datetime | None]:
+    """When each unit was last asked for: its title added, or pressed for since."""
+    times: dict[tuple[str, int, int | None], datetime] = {}
+    for kind, title_id, season, at in conn.execute(
+        "SELECT 'movie', id, NULL, added_at FROM engine_movies"
+        " UNION ALL SELECT 'tv', id, NULL, added_at FROM engine_series"
+        " UNION ALL SELECT kind, title_id, season_number, created_at FROM engine_search_jobs"
+        " WHERE reason = 'press'"
+    ):
+        if (when := parse_iso_utc(at)) is not None:
+            key = (kind, title_id, season)
+            times[key] = max(when, times.get(key, when))
+
+    def asked(unit: Unit) -> datetime | None:
+        # A press for the whole show has no season and counts for each.
+        keys = ((unit.kind, unit.title_id, s) for s in (None, unit.season))
+        return max((times[k] for k in keys if k in times), default=None)
+
+    return asked
 
 
 def attempts(conn: sqlite3.Connection) -> dict[Unit, sqlite3.Row]:
@@ -219,6 +260,7 @@ def _missing_due(
     conn: sqlite3.Connection, items: Iterable[WantedUnit], now: datetime
 ) -> list[DueSearch]:
     records = attempts(conn)
+    asked_at = asked_times(conn)
     due: list[DueSearch] = []
     for item in items:
         progress = search_state.search_progress(conn, item.unit)
@@ -231,6 +273,8 @@ def _missing_due(
             gave_up_at=parse_iso_utc(record["gave_up_at"]) if record else None,
             not_before=parse_iso_utc(record["next_search_at"]) if record else None,
             out_at=item.out_at,
+            unit=item.unit,
+            asked_at=asked_at(item.unit),
         )
         if when <= now:
             gave_up = record is not None and record["gave_up_at"] is not None

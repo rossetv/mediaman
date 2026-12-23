@@ -139,6 +139,74 @@ def test_a_failure_record_holds_the_unit_back_until_its_time():
     assert next_search_at(NOW, not_before=later) == later
 
 
+LONG_AGO = NOW - timedelta(days=400)
+FILM = Unit("movie", 1)
+
+
+def _next(last, **fields):
+    fields.setdefault("asked_at", LONG_AGO)
+    return next_search_at(NOW, last_searched_at=last, searches=20, unit=FILM, **fields)
+
+
+@pytest.mark.parametrize("since", ["asked_at", "last_aired", "out_at"])
+def test_a_week_after_it_is_asked_for_airs_or_comes_out_it_is_searched_weekly(since):
+    last = NOW - timedelta(hours=1)
+
+    assert _next(last, **{since: last - timedelta(days=5)}) == last + timedelta(days=1)
+
+    first = _next(last, **{since: last - timedelta(days=6)})
+    assert timedelta(days=1) <= first - last <= timedelta(days=8)
+    assert _next(first, **{since: last - timedelta(days=6)}) == first + timedelta(days=7)
+    # A run that comes late does not move the weekday it falls on.
+    assert _next(first + timedelta(hours=5)) == first + timedelta(days=7)
+
+
+def test_a_film_still_to_come_is_searched_on_its_release_date():
+    out = NOW + timedelta(days=2)
+    last = NOW - timedelta(days=5, hours=1)
+    assert _next(last, out_at=out) == last + timedelta(days=7)
+    assert _next(NOW - timedelta(hours=1), out_at=out) == out
+
+
+def test_a_new_episode_of_a_show_asked_for_long_ago_keeps_its_early_steps():
+    seen, last = [], None
+    for searches in range(10):
+        due = next_search_at(
+            NOW, last_aired=NOW, last_searched_at=last, searches=searches, unit=FILM,
+            asked_at=LONG_AGO,
+        )  # fmt: skip
+        seen.append((due - NOW) / timedelta(hours=1))
+        last = due
+    assert seen == [0.25, 0.5, 1, 2, 4, 6, 9, 12, 18, 24]
+
+
+def test_titles_adopted_on_one_day_are_spread_over_the_week():
+    last = NOW - timedelta(hours=1)
+    weekdays = {
+        next_search_at(
+            NOW, last_searched_at=last, searches=20, unit=Unit("movie", n), asked_at=LONG_AGO
+        ).weekday()
+        for n in range(1, 13)
+    }
+    assert len(weekdays) >= 4
+
+
+def test_when_a_title_was_asked_for_is_the_later_of_its_adding_and_its_last_press(conn):
+    film = Unit("movie", _movie(conn, 1))
+    show = _episode(conn, 804, timedelta(days=400))
+    other = Unit("tv", show.title_id, 2)
+    assert planner.asked_times(conn)(film) == NOW
+    search_state.enqueue(conn, film, "press", _iso(NOW + MINUTE))
+    search_state.enqueue(conn, show, "press", _iso(NOW + 2 * MINUTE))
+    search_state.enqueue(conn, other, "backlog", _iso(NOW + 3 * MINUTE))
+
+    asked = planner.asked_times(conn)
+
+    assert asked(film) == NOW + MINUTE
+    assert asked(show) == NOW + 2 * MINUTE
+    assert asked(other) == NOW
+
+
 def _episode(conn, tmdb, aired_ago):
     sid = store.add_series(conn, tmdb_id=tmdb, title=f"Example Show {tmdb}", now=_iso(NOW))
     store.refresh_episodes(
