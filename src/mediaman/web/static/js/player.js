@@ -5966,7 +5966,8 @@
       };
       // Original's signs and songs stay off for this play, whatever the new audio's language has.
       if (what === 'audio' && !away && signsOffFor === item.rating_key && asked() === 'original') mine.want.subtitle = null;
-      if (sameTracks(mine.want, mine.before)) {
+      // A Chromecast starting meanwhile has the video: nothing starts here.
+      if (sameTracks(mine.want, mine.before) || opening()) {
         trackSwitch = null;
         chooser.changing(false);
         showTracks();

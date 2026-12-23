@@ -7005,6 +7005,24 @@ const scenarios = {
     out.stopped = p.beacons.map((b) => b.url).filter((url) => /stop$/.test(url)).pop();
     return out;
   },
+  /* A subtitle picked, and saved only once a Chromecast is starting. */
+  async away_track_saved_while_starting(p) {
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = answer('best', TRACKS);
+    p.held.put = 'later';
+    await streamPlays(p, 30);
+    await pickTrack(p, '[data-subtitle="71"]');
+    const starts = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).length;
+    const before = starts();
+    p.elsewhere.castFails.push(() => new Promise(() => {}));
+    const way = castWay(true);
+    p.win.MM.playOn.register(way);
+    await openSheet(p);
+    await pickRow(p, 'cast');
+    p.held.release();
+    await settle();
+    return { again: starts() - before, away: p.root.classList.contains('is-away') };
+  },
   async away_air_ask(p) {
     await streamPlays(p, 30);
     await airPlays(p);

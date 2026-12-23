@@ -4687,3 +4687,7 @@ def test_a_film_cast_from_the_player_changes_a_text_subtitle_on_the_tv_as_it_pla
     assert any("English subtitles" in text for text in out["said"])
     # The stream stopped by the next change is the one that played.
     assert out["stopped"].endswith("/burned/stop")
+
+
+def test_a_track_saved_while_a_chromecast_starts_does_not_start_the_video_here_again(markup):
+    assert run(markup, "away_track_saved_while_starting") == {"again": 0, "away": True}
