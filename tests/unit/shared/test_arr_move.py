@@ -1,4 +1,4 @@
-"""How far an import from another app got, and the hold on deletes while one is applied."""
+"""Whether an app was moved in, and the hold on deletes while an import is applied."""
 
 from __future__ import annotations
 
@@ -6,24 +6,11 @@ import pytest
 
 from mediaman.domain.media_actions.deletion import DeleteRefused, delete_preview
 from mediaman.shared.arr_move import (
-    ARR_SETTING_KEYS,
     _moved_in,
     applying_an_import,
     library_still_in_arr,
-    moves_with_more,
-    saved_apps,
 )
 from mediaman.shared.audit import security_event
-from tests.helpers.factories import insert_settings
-
-
-def _saved(conn):
-    insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
-
-
-def _saved_both(conn):
-    _saved(conn)
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
 
 
 def _rows(conn, *apps):
@@ -56,50 +43,50 @@ def _cut_off(conn):
     _line(conn, event="migrate.arr_started", apps=["sonarr", "radarr"])
 
 
-def _gave_up(conn):
-    security_event(conn, event="settings.write", detail={"removed": list(ARR_SETTING_KEYS)})
+def _both_rows(conn):
+    _rows(conn, "sonarr", "radarr")
+
+
+def _whole(conn):
+    _shows(conn)
+    _films(conn)
+    _both_rows(conn)
+
+
+def _failed(conn):
+    _line(conn, failed=True)
+
+
+_BOTH = ["sonarr", "radarr"]
 
 
 @pytest.mark.parametrize(
-    ("steps", "waiting"),
+    ("steps", "moved"),
     [
-        # An import begun with the addresses typed, not saved: until it finishes or is given up.
-        ([_cut_off], True),
-        ([_cut_off, lambda c: _rows(c, "sonarr", "radarr"), lambda c: _line(c, failed=True)], True),
-        ([_cut_off, lambda c: _line(c, apps=["sonarr"])], True),
-        ([_cut_off, lambda c: _line(c, apps=["sonarr", "radarr"])], False),
-        ([_cut_off, _gave_up], False),
-        ([_gave_up, _cut_off], True),
-        (
-            [_cut_off, lambda c: security_event(c, event="settings.write", detail={"keys": []})],
-            True,
-        ),
-        # Nothing saved, and saved with nothing brought in.
-        ([], False),
-        ([_saved], True),
-        # Each app saved needs its own titles brought in.
-        ([_saved_both, _shows, lambda c: _rows(c, "sonarr")], True),
-        ([_saved_both, _shows, _films, lambda c: _rows(c, "sonarr", "radarr")], False),
-        ([_saved_both, lambda c: _line(c, **_SHOWS, **_FILMS)], False),
+        ([], []),
+        # Each app needs its own titles brought in.
+        ([_shows, lambda c: _rows(c, "sonarr")], ["sonarr"]),
+        ([_whole], _BOTH),
+        ([lambda c: _line(c, **_SHOWS, **_FILMS)], _BOTH),
         # An import that lists the apps it read counts one that held nothing.
-        ([_saved_both, lambda c: _line(c, apps=["sonarr", "radarr"])], False),
+        ([lambda c: _line(c, apps=_BOTH)], _BOTH),
+        ([_cut_off, lambda c: _line(c, apps=["sonarr"])], ["sonarr"]),
         # An older import whose audit line was lost.
-        ([_saved_both, lambda c: _rows(c, "sonarr", "radarr")], False),
-        ([_saved_both, lambda c: _rows(c, "sonarr")], True),
+        ([_both_rows], _BOTH),
         # One cut off, or one that failed part-way, is no move.
-        ([_saved_both, _cut_off, lambda c: _rows(c, "sonarr", "radarr")], True),
-        ([_saved, lambda c: _rows(c, "sonarr"), lambda c: _line(c, failed=True, **_SHOWS)], True),
+        ([_cut_off, _both_rows], []),
+        ([_cut_off, _both_rows, _failed], []),
+        ([lambda c: _rows(c, "sonarr"), lambda c: _line(c, failed=True, **_SHOWS)], []),
         # A later try that stops takes nothing back.
-        ([_saved_both, _shows, _films, _cut_off], False),
-        ([_saved_both, _shows, _films, lambda c: _line(c, failed=True)], False),
+        ([_whole, _cut_off], _BOTH),
+        ([_whole, _failed], _BOTH),
     ],
 )
-def test_an_app_still_saved_or_an_import_cut_off_is_still_to_bring_in(conn, steps, waiting):
+def test_an_app_is_moved_in_only_once_an_import_of_it_has_finished(conn, steps, moved):
     for step in steps:
         step(conn)
 
-    saved_and_not_in = not all(_moved_in(conn, app) for app in saved_apps(conn))
-    assert (saved_and_not_in or bool(moves_with_more(conn))) is waiting
+    assert [app for app in _BOTH if _moved_in(conn, app)] == moved
 
 
 def _delete(conn):

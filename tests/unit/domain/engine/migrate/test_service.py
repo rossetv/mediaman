@@ -24,14 +24,9 @@ from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import get_db, init_db, open_thread_connection
 from mediaman.platform.http.client import _core as http_core
 from mediaman.shared.arr_move import (
-    ARR_SETTING_KEYS,
     _moved_in,
     library_still_in_arr,
-    moves_with_more,
-    saved_apps,
-    unfinished_moves,
 )
-from mediaman.shared.audit import security_event
 from tests.helpers.factories import insert_settings
 
 SECRET_KEY = "6a1f9c3e8b2d7f405e9c1a6b3d8f2e7c0b5a9d4e1f6c3b8a2d7e0f5c9b4a1e63"
@@ -766,11 +761,10 @@ def _database_with_both_apps(tmp_path) -> str:
     return db
 
 
-def _still_to_bring_in(db: str) -> bool:
-    """Whether an app still saved is not moved in, or an import never finished."""
+def _moved(db: str) -> list[str]:
+    """The apps whose library an import brought in."""
     with contextlib.closing(open_thread_connection(db)) as conn:
-        saved_not_in = not all(_moved_in(conn, app) for app in saved_apps(conn))
-        return saved_not_in or bool(unfinished_moves(conn))
+        return [app for app in ("sonarr", "radarr") if _moved_in(conn, app)]
 
 
 def test_a_move_most_of_whose_files_are_missing_is_not_finished_until_they_are_back(
@@ -785,14 +779,14 @@ def test_a_move_most_of_whose_files_are_missing_is_not_finished_until_they_are_b
     tried = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
     with pytest.raises(service.MigrationError, match="9 of the 10 files the films app lists"):
         _apply(db, None, RADARR)
-    waiting = _still_to_bring_in(db)
+    before = _moved(db)
 
     assert service.unseen_roots(tried) == []  # one of them is there: it is the right folder
     assert tried["skipped_total"] == 9 and any("9 of the 10" in note for note in tried["notes"])
     assert _query(db, "SELECT COUNT(*), COUNT(file_id) FROM engine_movies") == [(1, 1)]
     monkeypatch.setitem(globals(), "_on_disk", _put)
     assert _apply(db, None, RADARR)["movies"] == 10
-    assert (waiting, _still_to_bring_in(db)) == (True, False)
+    assert (before, _moved(db)) == (["sonarr"], ["sonarr", "radarr"])
 
 
 def test_a_disk_unmounted_after_the_check_leaves_the_move_undone(tmp_path, monkeypatch):
@@ -809,7 +803,7 @@ def test_a_disk_unmounted_after_the_check_leaves_the_move_undone(tmp_path, monke
         _apply(db, None, RADARR)
 
     assert service.unseen_roots(checked) == []
-    assert _still_to_bring_in(db)
+    assert _moved(db) == ["sonarr"]
 
 
 def test_one_file_gone_for_good_does_not_keep_a_move_from_finishing(tmp_path, monkeypatch):
@@ -821,7 +815,7 @@ def test_one_file_gone_for_good_does_not_keep_a_move_from_finishing(tmp_path, mo
     came = _apply(db, SONARR, RADARR)
     again = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
 
-    assert (came["movies"], came["skipped_total"], _still_to_bring_in(db)) == (2, 1, False)
+    assert (came["movies"], came["skipped_total"], _moved(db)) == (2, 1, ["sonarr", "radarr"])
     assert service.unseen_roots(again) == []
 
 
@@ -852,7 +846,7 @@ def test_an_app_none_of_whose_titles_came_does_not_count_as_moved_in(tmp_path, m
     came = _apply(db, SONARR, RADARR)
 
     assert (came["movies"], came["skipped_total"]) == (0, 3)
-    assert _still_to_bring_in(db)
+    assert _moved(db) == ["sonarr"]
 
 
 def test_a_root_folder_on_a_disk_that_says_nothing_is_not_called_missing(tmp_path, monkeypatch):
@@ -871,9 +865,7 @@ def test_a_root_folder_on_a_disk_that_says_nothing_is_not_called_missing(tmp_pat
     assert "Mount" not in str(ended.value)
 
 
-def test_a_move_with_typed_keys_that_did_not_finish_is_still_to_bring_in_and_can_go_on(
-    tmp_path, monkeypatch
-):
+def test_a_move_with_typed_keys_that_did_not_finish_is_no_move_and_can_go_on(tmp_path, monkeypatch):
     _, movies = _roots(tmp_path, "movies")
     _apps(monkeypatch, radarr=FakeRadarr(movies, 4, with_files=4))
     db = _database(tmp_path)
@@ -882,31 +874,11 @@ def test_a_move_with_typed_keys_that_did_not_finish_is_still_to_bring_in_and_can
     with pytest.raises(service.MigrationError):
         _apply(db, None, RADARR)
 
-    assert _still_to_bring_in(db) and _more_from(db) == ["radarr"]
+    stopped = _moved(db)
+    monkeypatch.setitem(globals(), "_on_disk", _put)
+    _apply(db, None, RADARR)
 
-
-def test_a_move_given_up_and_tried_again_is_still_to_bring_in(tmp_path, monkeypatch):
-    _, movies = _roots(tmp_path, "movies")
-    _apps(monkeypatch, radarr=FakeRadarr(movies, 4, with_files=4))
-    db = _database(tmp_path)
-    _only_there(monkeypatch, "Example Film 1")
-    waiting = []
-
-    for gives_up in (True, False):
-        with pytest.raises(service.MigrationError):
-            _apply(db, None, RADARR)
-        if gives_up:
-            with contextlib.closing(open_thread_connection(db)) as conn:
-                removed = {"removed": list(ARR_SETTING_KEYS)}
-                security_event(conn, event="settings.write", detail=removed)
-        waiting.append(_still_to_bring_in(db))
-
-    assert waiting == [False, True]
-
-
-def _more_from(db: str) -> list[str]:
-    with contextlib.closing(open_thread_connection(db)) as conn:
-        return moves_with_more(conn)
+    assert (stopped, _moved(db)) == ([], ["radarr"])
 
 
 def _episodes_of(db: str) -> list[tuple]:
@@ -936,13 +908,12 @@ def test_a_finished_move_that_left_files_out_brings_them_when_run_again(tmp_path
     _out(monkeypatch, "Example Show 1/Season 01/E02.mkv")
 
     _apply(db, SONARR)
-    after = _episodes_of(db), _more_from(db)
+    after = _episodes_of(db)
     _out(monkeypatch, "none")
     _apply(db, SONARR)
 
-    assert after == ([(1, 1, 0), (2, 0, 0), (3, 0, 0)], [])
+    assert after == [(1, 1, 0), (2, 0, 0), (3, 0, 0)]
     assert _episodes_of(db) == [(1, 1, 0), (2, 1, 0), (3, 0, 0)]
-    assert _more_from(db) == []
 
 
 def test_what_the_move_stopped_wanting_for_a_disk_is_wanted_again_and_nothing_else(
@@ -975,7 +946,7 @@ def test_a_whole_import_wants_again_the_episode_it_did_not_find(tmp_path, monkey
 
     came = _apply(db, SONARR)
 
-    assert (_episodes_of(db)[1], _more_from(db)) == ((2, 0, 1), [])
+    assert _episodes_of(db)[1] == (2, 0, 1)
     assert came["wanted"] == 11  # the third episode of each show, and that one
     with contextlib.closing(open_thread_connection(db)) as conn:
         conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE episode_number = 2")
@@ -1017,10 +988,8 @@ def test_a_file_radarr_gives_no_size_of_waits_for_the_download_and_can_be_brough
         )  # fmt: skip
         _apply(db, None, RADARR)
         waits = store.get_movie(conn, film)["file_id"], state.get_grab(conn, grab)["state"]
-        more = moves_with_more(conn)
         state.set_grab_state(conn, grab, "failed", "2026")
         _apply(db, None, RADARR)
 
-        assert (waits, more) == ((None, "sending"), ["radarr"])
+        assert waits == (None, "sending")
         assert store.get_movie(conn, film)["file_id"] is not None
-        assert moves_with_more(conn) == []

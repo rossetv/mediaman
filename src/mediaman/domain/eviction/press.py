@@ -95,7 +95,7 @@ _STAYS = {
 
 class Refused(Exception):
     """No room can be made at a press. *code* is one of: not_enough, room_now, busy, disk_stopped,
-    disk_unknown, not_moved_in, not_sure, plex_unread. *need* and *frees* are told of not_enough."""
+    disk_unknown, not_sure, plex_unread. *need* and *frees* are told of not_enough."""
 
     def __init__(self, code: str, message: str, *, need: int = 0, frees: int = 0) -> None:
         super().__init__(message)
@@ -271,7 +271,7 @@ def work_out(
         EngineUnavailable: while the download engine is not running.
     """
     if library_still_in_arr(conn):
-        raise Refused("not_moved_in", "Bring in the rest of your library first, under Settings.")
+        raise Refused("busy", "A library is being brought in. Try again when that is done.")
     if plex_server.is_another(conn):
         raise Refused("plex_unread", plex_server.trouble(conn) or "")
     now = now or now_utc()
