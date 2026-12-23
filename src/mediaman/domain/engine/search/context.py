@@ -285,7 +285,11 @@ def _group_records(
         season = seasons.get(row["slot"])
         key = group, season
         slots = failed.setdefault(key, set())
-        its_fault = row["state"] == "failed" and not row["our_fault"]
+        its_fault = (
+            row["state"] == "failed"
+            and not row["our_fault"]
+            and row["last_error"] not in failures.FORGIVEN_ONCE
+        )
         if its_fault or name_key(row["release_title"]) in ctx.refused:
             slots.add(row["slot"])
         if row["state_since"] <= asked.get(season, ""):

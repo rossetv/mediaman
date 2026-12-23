@@ -1131,3 +1131,14 @@ def test_what_a_person_had_replaced_stays_refused_however_and_whenever_posted_ag
     bad = failures.bad_uploads(home.conn, "tv", show)
     assert failures.is_blocked(home.conn, ctx, candidate, bad)
     assert "a person asked" in failures.why_blocked(home.conn, ctx, candidate)
+
+
+def test_a_group_is_not_put_behind_for_what_our_own_full_disk_cut_short(home):
+    home.indexer(_copy(1, 1, "ALPHA", gb=2.0), _copy(1, 1, "BRAVO"))
+    show = home.show()
+    home.press(Unit("tv", show, 1))
+    first = home.client.sent[-1]
+
+    _fail(home, first, failures.CUT_SHORT)
+
+    assert home.client.sent == [first, first]

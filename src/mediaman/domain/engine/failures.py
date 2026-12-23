@@ -62,7 +62,7 @@ CUT_SHORT = "the download's file was cut short as the disk was full"
 #: Why a grab failed whose download NZBGet could have gone on with and did not.
 STOOD_STILL = "NZBGet stopped working on the download"
 #: The reasons that say nothing against a release the first time: it is only blocked for a second.
-_FORGIVEN_ONCE = (CUT_SHORT, STOOD_STILL)
+FORGIVEN_ONCE = (CUT_SHORT, STOOD_STILL)
 #: How soon after the first the second must come to say something: months apart they are chance.
 AGAIN_WITHIN = timedelta(days=7)
 #: Why a grab failed that NZBGet turned away as one it has or had already, with no files of it left.
@@ -157,7 +157,7 @@ def release_failed(
     if grab is None:
         return None
     # Once is the disk's or the client's doing; again, it was posted so.
-    blamed = reason not in _FORGIVEN_ONCE or _ended_so_before(conn, grab, reason, now)
+    blamed = reason not in FORGIVEN_ONCE or _ended_so_before(conn, grab, reason, now)
     gave_up = state.fail_release(
         conn,
         grab_id,
