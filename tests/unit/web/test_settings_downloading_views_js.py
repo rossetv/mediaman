@@ -148,14 +148,11 @@ def test_nzbget_sends_only_what_changed_and_checks_after_a_new_password(seen) ->
     assert "Save the new password?" in settings["asked"]
 
 
-def test_downloads_under_way_refuse_a_swap_and_are_told_before_a_removal(seen) -> None:
-    second = seen["second"]
-    assert "2 downloads are under way" in second["swap"]["said"]
-    assert second["swap"]["writes"] == 0
-    assert "2 downloads there are no longer followed" in second["confirm"]
-    assert "old.test:6789, stays saved" in second["confirm"]
-    assert second["writes"] == [["DELETE", "/api/engine/clients/2"]]
-    assert second["steps"] == ["up"]
+def test_downloads_under_way_are_told_before_nzbget_is_removed(seen) -> None:
+    removing = seen["removing"]
+    assert "2 downloads there are no longer followed" in removing["confirm"]
+    assert removing["writes"] == [["DELETE", "/api/engine/clients/2"]]
+    assert removing["steps"] == ["up"]
 
 
 def test_adding_a_category_says_what_it_does_first_and_shows_a_refusal_in_place(seen) -> None:

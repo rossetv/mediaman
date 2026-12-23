@@ -1,13 +1,12 @@
 /**
  * settings/downloading/words.js — what the Downloading page says for each code the server
- * gives: a problem's, a row's state, a real download's. Text only, no page and no request,
+ * gives: a problem's, a row's state. Text only, no page and no request,
  * so another page can load it alone. A code it does not know shows the server's own words.
  *
  *   W.problem(p, data, {again})  → {title, text, todo, brief, nav, short, tone, lead: [tone, word],
  *                                   form, acts: [[verb:arg, label, look]], to}
  *   W.tone(p)                    → the colour of a problem wherever it shows
  *   W.indexerLine(indexer, data), W.nzbgetLine(data), W.libraryLine(library, data) → [tone, text]
- *   W.run(run, data)             → {tone, lead, title, text, more, choose, open}
  *
  * A form is {field: 'secret'|'url'|'path', label, value, help, submit, confirm, save, again}:
  * `save` names what a send writes, `again` what to say when the check after it still fails.
@@ -49,7 +48,6 @@
 
   function number(n) { return Number(n).toLocaleString('en-GB'); }
   /* A run tries few files, so it says their number in words. */
-  function files(n) { return (['two', 'three'][n - 2] || number(n)) + ' files'; }
   function count(n, word) { return number(n) + ' ' + word + (n === 1 ? '' : 's'); }
 
   /* A day the server names, "2027-01-03", as it stands: no time zone moves it. */
@@ -88,12 +86,6 @@
     if (minutes < 60) return minutes + ' min ago';
     if (minutes < 1440) return Math.floor(minutes / 60) + ' h ago';
     return 'on ' + dayOf(iso);
-  }
-
-  function duration(seconds) {
-    var s = Math.round(seconds);
-    if (s < 60) return s + ' s';
-    return Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + (s % 60) + ' s' : '');
   }
 
   function kindsOf(p) {
@@ -508,7 +500,7 @@
     },
     not_moved_over: function (p) {
       return alone('Not everything came over', p.text,
-        { brief: p.text, to: null, acts: [['put-away', 'Put it away', 'primary']] });
+        { brief: p.text, to: null });
     }
   };
 
@@ -666,90 +658,6 @@
     return [p ? tone(p) : 'care', known || (p && p.text ? p.text : 'Needs a look')];
   }
 
-  /* ── A real download ── */
-
-  /* "The Show, S1 E2" from what was found; before that, what was asked for. */
-  function runName(run) {
-    var found = run.found;
-    if (!found) return run.title || '';
-    var episode = found.season === null || found.season === undefined ? '' :
-      ', S' + found.season + (found.episode === null || found.episode === undefined ? '' : ' E' + found.episode);
-    return found.title + episode;
-  }
-
-  function failed(title, text, more) {
-    return Object.assign({ tone: 'bad', lead: 'It didn’t work', title: title, text: text }, more);
-  }
-
-  var RUNS = {
-    nothing_small: function (run) {
-      return failed('Nothing small turned up',
-        'That is no fault of your settings: your indexers answered, but had no “' + run.title +
-        '” under 200 MB. Try a short episode of a well-known show.',
-        { tone: 'care', lead: 'It didn’t get far', choose: true });
-    },
-    no_indexer_answered: function () {
-      return failed('No indexer answered', 'mediaman couldn’t search, so nothing was fetched.');
-    },
-    not_handed_over: function () {
-      return failed('The file didn’t reach NZBGet', 'mediaman found one but couldn’t hand it over.');
-    },
-    nzbget_unreachable: function () {
-      return failed('NZBGet stopped answering', 'Check that it is running, then try again.', { open: true });
-    },
-    nzbget_refused: function () {
-      return failed('NZBGet wouldn’t take it', 'NZBGet’s own messages say why.', { open: true });
-    },
-    news_server: function (run) {
-      return failed('NZBGet got nothing from its news server',
-        (run.tries > 1 ? 'mediaman tried ' + files(run.tries) + ' and not one part arrived'
-          : 'Not one part of the file arrived') +
-        ', so your indexers and folders are fine. The news server account in NZBGet has probably ended, or its login is wrong.',
-        { more: 'Look in NZBGet under Settings, News-servers, and press Test there.', open: true });
-    },
-    bad_uploads: function (run) {
-      return failed('The uploads were broken',
-        (run.tries > 1 ? 'mediaman tried ' + files(run.tries) + ' and none was whole.' : 'The file was not whole.') +
-        ' That happens with old posts. Try another title.', { choose: true });
-    },
-    disk_full: function () {
-      return failed('The disk is full', 'There isn’t room for the test file. Free some space, then try again.');
-    },
-    not_moved: function () {
-      return failed('NZBGet couldn’t move the finished file', 'NZBGet’s own messages say why.', { open: true });
-    },
-    not_seen: function () {
-      return failed('mediaman couldn’t see the finished file',
-        'NZBGet finished it, in a folder mediaman sees under another name or can’t open.');
-    },
-    not_writable: function () {
-      return failed('mediaman couldn’t file it', 'It can’t write to the folder it has to file into.');
-    },
-    too_long: function () {
-      return failed('It took too long', 'mediaman gives a real download 30 minutes, then stops.', { open: true });
-    },
-    left_behind: function () {
-      return failed('The test files are still there', 'The step below says which. Delete them by hand.',
-        { tone: 'care', lead: 'One thing was left' });
-    },
-    other: function () { return failed('The download didn’t finish', 'The step below says why.'); }
-  };
-
-  /* A run that has ended, or is under way. */
-  function runWords(run) {
-    if (run.running) {
-      return { tone: '', lead: '', title: 'Trying a real download', text: 'You can leave this page. It carries on without you.' };
-    }
-    var broke = (run.steps || []).some(function (s) { return s.state === 'problem'; });
-    var code = run.code || (broke ? 'other' : null);
-    if (!code) {
-      return { tone: '', lead: '', title: 'Your indexers, NZBGet and its news server all work',
-        text: runName(run) + ' was found, downloaded and filed in a test folder.' +
-          (run.seconds ? ' It took ' + duration(run.seconds) + '.' : ''), done: true };
-    }
-    return (Object.prototype.hasOwnProperty.call(RUNS, code) ? RUNS[code] : RUNS.other)(run);
-  }
-
   /* ── Changing NZBGet's settings ── */
 
   // Why they were not changed, or what is left to do: title, text, and what can be pressed next.
@@ -801,14 +709,11 @@
     refusalCodes: Object.keys(REFUSALS),
     KINDS: KINDS,
     codes: Object.keys(PROBLEMS),
-    runCodes: Object.keys(RUNS),
     problem: problem,
     tone: tone,
     indexerLine: indexerLine,
     nzbgetLine: nzbgetLine,
     libraryLine: libraryLine,
-    run: runWords,
-    runName: runName,
     host: host,
     date: date,
     clock: clock,
