@@ -104,6 +104,14 @@ class WatchApp:
         anything already playing; ``play("")`` stops everything."""
         self._call("/_watch/play", title=title, user=user)
 
+    def add_season(self, show: str) -> None:
+        """One more season of *show*, which no page is told of."""
+        self._call("/_watch/season", show=show)
+
+    def slow_reading(self, seconds: float) -> None:
+        """Have the next reading of the disks take *seconds*."""
+        self._call("/_watch/slow_reading", seconds=seconds)
+
     def stop_link(self, email: str, what: str = "weekly") -> str:
         """The address that a mail to *email* ends with, which stops the mails of *what*."""
         params = urlencode({"site": self.url, "email": email, "what": what})

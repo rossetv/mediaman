@@ -1351,6 +1351,52 @@ def test_storage_delete_asks_first_then_the_title_leaves_its_kind(
         capture.close(page)
 
 
+def test_storage_a_season_come_since_the_list_is_in_the_question_before_a_delete(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state)
+    try:
+        _panel(page)
+        page.click(".space-cat[data-k='tv']")
+        rows = ".space-layer[data-layer='tv'] .space-heavy__slot.can-delete"
+        page.wait_for_selector(rows)
+        capture.settle(page)
+        slot = page.locator(rows).first
+        show = slot.locator(".space-heavy__row b").inner_text()
+        listed = int(re.search(r"(\d+) season", slot.inner_text())[1])  # type: ignore[index]
+        watch_state.add_season(show)
+        slot.hover()
+        slot.locator(".space-heavy__del").click()
+        page.wait_for_selector(".ui-confirm-card")
+        assert f"all {listed + 1} seasons" in _text(page, ".ui-confirm-card")
+        assert page.errors == []  # type: ignore[attr-defined]
+    finally:
+        capture.close(page)
+
+
+def test_storage_lists_whose_first_reading_is_slow_load_on_and_then_fill(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    # Past the 5 s an ask waits, and past the quiet the page's load is told by.
+    watch_state.slow_reading(12)
+    page = _open(browser, watch_state, clock=False)
+    try:
+        page.evaluate(
+            """() => new MutationObserver(() => {
+                if (/Couldn.t load/.test(document.querySelector('.space').textContent))
+                    window.saidItCouldNot = true;
+            }).observe(document.querySelector('.space'), {subtree: true, childList: true,
+                characterData: true})"""
+        )
+        page.click(".space-meter")
+        page.click("#space-tab-reclaimable")
+        page.wait_for_selector("#space-reclaimable .space-item", timeout=40_000)
+        assert page.evaluate("() => !!window.saidItCouldNot") is False
+        assert page.errors == []  # type: ignore[attr-defined]
+    finally:
+        capture.close(page)
+
+
 def test_storage_a_list_at_its_end_stays_whole_above_the_toast_of_a_delete(
     browser: Any, watch_state: WatchApp
 ) -> None:

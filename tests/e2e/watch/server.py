@@ -831,6 +831,47 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
         return run(go)
 
+    def season(show: str) -> Response:
+        """One more season of *show* in the library, as a scan would find it."""
+
+        def go(conn: sqlite3.Connection) -> dict[str, Any]:
+            found = conn.execute(
+                "SELECT * FROM media_items WHERE show_title = ? ORDER BY season_number DESC",
+                (show,),
+            ).fetchone()
+            row = dict(found)
+            number = row["season_number"] + 1
+            key = str(_BACK_KEYS + number)
+            row.update(id=key, plex_rating_key=key, season_number=number, title=f"Season {number}")
+            marks = ",".join("?" * len(row))
+            with conn:
+                conn.execute(
+                    f"INSERT INTO media_items ({','.join(row)}) VALUES ({marks})",
+                    list(row.values()),
+                )
+            return {"season": number}
+
+        return run(go)
+
+    def slow_reading(seconds: float) -> Response:
+        """The next reading of the disks takes *seconds*, as the first does on some servers."""
+        from mediaman.web.routes.dashboard import _data as dashboard_data
+
+        def go(conn: sqlite3.Connection) -> dict[str, Any]:
+            real = dashboard_data.available
+
+            def late(*args: Any, **kwargs: Any) -> Any:
+                dashboard_data.available = real
+                time.sleep(seconds)
+                return real(*args, **kwargs)
+
+            dashboard_data.available = late
+            return {}
+
+        return run(go)
+
+    app.add_api_route("/_watch/season", season, methods=["GET"])
+    app.add_api_route("/_watch/slow_reading", slow_reading, methods=["GET"])
     app.add_api_route("/_watch/plex_tv", plex_tv, methods=["GET"])
     app.add_api_route("/_watch/download", download, methods=["GET"])
     app.add_api_route("/_watch/play", play, methods=["GET"])
