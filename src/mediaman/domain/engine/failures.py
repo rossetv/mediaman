@@ -217,8 +217,14 @@ def blameless(
     next_release: NextRelease | None = None,
 ) -> None:
     """Fail the grab for *reason*, which says nothing against its release: nothing is blocklisted
-    or counted, and the next one grabbed may be the same."""
-    if state.fail_release(conn, grab_id, now, error=reason, ours=True) is not None:
+    or counted, and the next one grabbed may be the same. While nothing can be put in the library
+    the next is left to the planner, which tries one title at a time then."""
+    # Imported here: the importer imports this module.
+    from mediaman.domain.engine.importing.run import cannot_file
+
+    if state.fail_release(conn, grab_id, now, error=reason, ours=True) is None:
+        return
+    if not cannot_file(conn):
         grab_next(conn, grab_id, now=now, next_release=next_release)
 
 

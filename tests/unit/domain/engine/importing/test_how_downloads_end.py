@@ -585,12 +585,25 @@ def test_a_lasting_fault_of_ours_is_told_once_three_titles_met_it(home):
     assert stopped is not None and stopped.what == "not_filed"
 
 
+@pytest.mark.parametrize("stands", [True, False])
+def test_no_next_one_is_looked_for_after_a_lost_download_while_nothing_can_be_filed(home, stands):
+    _stop_two_others(home, 3 if stands else 2)
+    for number in range(3 if stands else 2):
+        (gid,) = home.conn.execute(
+            "SELECT id FROM engine_grabs WHERE tracking_id = ?", (f"other-{number}",)
+        ).fetchone()
+        failures.hold(home.conn, gid, "verify_failed: x", now=NOW)
+    failures.blameless(home.conn, home.gid, run.MISSING, now=NOW, next_release=home.searched.append)
+    assert _state(home.conn, home.gid) == "failed"
+    assert len(home.searched) == (0 if stands else 1)
+
+
 # --- a cause that stops them all ------------------------------------------------------------
 
 
-def _stop_two_others(home: _Home) -> None:
-    """Hold a download of each of two more titles for *home*'s fault."""
-    for number in range(2):
+def _stop_two_others(home: _Home, count: int = 2) -> None:
+    """Hold a download of each of two more titles, or *count*, for *home*'s fault."""
+    for number in range(count):
         title = store.add_movie(home.conn, tmdb_id=50 + number, title="Another", now=NOW)
         gid = state.begin_grab(
             home.conn, tracking_id=f"other-{number}", kind="movie", title_id=title,
