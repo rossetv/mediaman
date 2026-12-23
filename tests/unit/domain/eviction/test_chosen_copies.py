@@ -66,12 +66,17 @@ class _Offers(_Episodes):
 
     def __init__(self, units: int) -> None:
         super().__init__({"g": units})
+        #: Those of the releases that are not the usual one, by what they are offered under.
+        self.names: dict[str, str] = {}
 
     def search(self, kind, **how):
         if self.down:
             raise NewznabError("no answer")
-        [item] = super().search(kind, **how)
-        return [replace(item, title="Glass.Harbour.2020.1080p.BluRay.x264-GRP")]
+        usual = "Glass.Harbour.2020.1080p.BluRay.x264-GRP"
+        return [
+            replace(item, title=self.names.get(item.guid, usual))
+            for item in super().search(kind, **how)
+        ]
 
 
 @pytest.fixture
@@ -751,3 +756,88 @@ SILENT = "gone, and the first queries never get an answer"
 
 def _no_answer(*_args, **_kwargs):
     raise NewznabError("no answer")
+
+
+# --- A film with no file: nothing is there to play while the choice waits ---------------------
+
+
+def _without_a_file(chosen, *, units: int = 12) -> None:
+    """The film, not in the library yet, and a release of it of *units*: 11 are free, of which 10
+    stay so."""
+    conn = chosen.world.conn
+    conn.execute("UPDATE engine_movies SET file_id = NULL")
+    conn.execute("DELETE FROM engine_movie_files")
+    conn.execute("DELETE FROM media_items WHERE id = 'own'")
+    conn.commit()
+    chosen.file.unlink()
+    chosen.indexer.offered = {"g": units}
+    chosen.world.set_free(11)
+
+
+def _choose(chosen, guid: str = "g", *, by_hand: bool = False) -> str:
+    """The copy *guid*, chosen while there is no room for it."""
+    engine = chosen.engine()
+    release = next(r for r in engine.search_releases(FILM) if r.guid == guid)
+    if not by_hand:
+        return engine.grab(release, picked=True, waits=True)
+    verdict, ctx = chosen.hunt.runner.verdict_for(release)
+    return wishes.keep(
+        chosen.world.conn, ctx.unit, verdict.candidate, chosen.world.now, picked=True, by_hand=True
+    )
+
+
+@pytest.mark.parametrize("name", ["", "Glass.Harbour.2020.2160p.BluRay.x264-GRP"])
+def test_a_copy_chosen_for_a_film_with_no_file_waits_through_a_restart_and_is_fetched(chosen, name):
+    """The second is one the home's rules refuse: it was chosen over them."""
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    if name:
+        chosen.indexer.names = {"g": name}
+
+    ref = _choose(chosen, by_hand=bool(name))
+    chosen.look()
+    [waits] = [q for q in chosen.engine().queue() if q.unfetched]
+    assert waits.ref == ref
+    assert chosen.indexer.fetched == []
+
+    assert world.evicts() > 0
+    chosen.hunt.restart()
+    world.now += timedelta(hours=7)
+    chosen.look()
+    assert chosen.indexer.fetched == ["g"]
+    assert _states(world) == {ref: "queued"}
+
+
+def test_a_copy_the_rules_refuse_is_not_fetched_unless_it_was_chosen_by_hand(chosen):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    ref = _choose(chosen)
+    chosen.indexer.names = {"g": "Glass.Harbour.2020.2160p.BluRay.x264-GRP"}
+    chosen.hunt.restart()
+    assert world.evicts() > 0
+    world.now += timedelta(hours=7)
+
+    chosen.look()
+
+    assert chosen.indexer.fetched == []
+    assert [e.kind for e in chosen.engine().events() if e.ref == ref] == [EventKind.FAILED]
+
+
+@pytest.mark.parametrize("how", ["it came", "it is coming"])
+def test_a_choice_for_a_film_with_no_file_ends_once_another_copy_is_there_or_coming(chosen, how):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    ref = _choose(chosen)
+    if how == "it came":
+        store.record_movie_file(world.conn, chosen.film, "other.mkv", ISO, size_bytes=UNIT)
+    else:
+        state.begin_grab(
+            world.conn, tracking_id="other", kind="movie", title_id=chosen.film,
+            release_title="Other", origin="backlog", now=ISO, movie_id=chosen.film,
+        )  # fmt: skip
+
+    chosen.look()
+
+    assert not any(q.unfetched for q in chosen.engine().queue())
+    [end] = [e for e in chosen.engine().events() if e.ref == ref]
+    assert (end.kind, end.reason) == (EventKind.CANCELLED, ANOTHER_COPY)

@@ -198,6 +198,8 @@ _PASSES = frozenset(
         Reason.WRONG_SEASON,
     }
 )
+#: Why the home's own rules refuse a release; a choice by hand overrules these.
+_OVERRULED = frozenset({Reason.PROFILE, Reason.NOT_AN_UPGRADE, Reason.NOT_WANTED})
 #: The most queries a search asks again for the releases chosen, but for the further pages of one.
 AGAIN_MOST = 6
 #: The searches that keep to an even spread over the day.
@@ -1168,10 +1170,13 @@ class SearchRunner:
         assert chosen is not None  # only such a one is taken by itself
         try:
             verdict, ctx = self.verdict_for(
-                chosen.release, replace_existing=True, posts=chosen.posts
+                chosen.release, replace_existing=chosen.replaces, posts=chosen.posts
             )
+            if chosen.by_hand:
+                left = tuple(r for r in verdict.rejections if not _overruled(r))
+                verdict = replace(verdict, rejections=left)
             self._grabber.grab(
-                verdict, ctx, origin="press", replace_existing=True, pressed=True,
+                verdict, ctx, origin="press", replace_existing=chosen.replaces, pressed=True,
                 picked=chosen.picked, spared=wish.spared, ref=wish.ref,
             )  # fmt: skip
         except (LacksRoom, HeldBack):
@@ -1862,6 +1867,12 @@ def _queries(slot: IndexerSlot, *, pressed: bool) -> int | None:
 
 def _key(c: Candidate) -> tuple[int, str]:
     return c.indexer_id, c.guid
+
+
+def _overruled(refusal: Refusal) -> bool:
+    """Whether a copy a person chose by hand is taken though *refusal* is said of it: it is one of
+    the home's own rules."""
+    return refusal.kind is RejectionKind.GROUP or refusal.reason in _OVERRULED
 
 
 def _hit_key(hit: SearchHit) -> tuple[int, str]:

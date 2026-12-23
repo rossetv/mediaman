@@ -119,6 +119,10 @@ class Chosen:
     after: str = ""
     #: The posts of it that may still be had, as (indexer id, guid).
     posts: tuple[tuple[int, str], ...] = ()
+    #: They chose it from the list of every copy, over the home's own rules.
+    by_hand: bool = False
+    #: It is to take the place of a file: none was there of a title chosen with nothing to play.
+    replaces: bool = True
 
 
 @dataclass(frozen=True)
@@ -282,7 +286,7 @@ def _chosen(conn: sqlite3.Connection, now: datetime) -> list[tuple[Wish, sqlite3
     found = []
     for row in conn.execute(_CHOSEN).fetchall():
         kept = json.loads(row["parsed"])
-        title = _to_be_replaced(conn, row["kind"], row["title_id"], kept["episode_ids"])
+        title = _chosen_title(conn, row, kept)
         if title is None or _is_fetched(conn, kept["ref"]) or _is_over(conn, row, now):
             continue
         marks = ", ".join("?" for _ in kept["episode_ids"])
@@ -307,6 +311,7 @@ def _chosen(conn: sqlite3.Connection, now: datetime) -> list[tuple[Wish, sqlite3
         about = Chosen(
             release, titles, kept["picked"], row["created_at"], kept["tries"], kept["after"],
             tuple(p for p, why in _posts(conn, row) if p[0] is not None and not why),
+            bool(kept.get("by_hand")), bool(kept["files"]),
         )  # fmt: skip
         marked = _is_marked(conn, row["kind"], kept["episode_ids"] or [row["title_id"]])
         wish = _wish(row, title, kept["ref"], about, spared=marked and not kept["picked"])
@@ -314,25 +319,30 @@ def _chosen(conn: sqlite3.Connection, now: datetime) -> list[tuple[Wish, sqlite3
     return found
 
 
-def _to_be_replaced(
-    conn: sqlite3.Connection, kind: str, title_id: int, episodes: Collection[int]
+def _chosen_title(
+    conn: sqlite3.Connection, row: sqlite3.Row, kept: Mapping[str, Any]
 ) -> sqlite3.Row | None:
-    """The title of a copy a person chose, while a file it would take the place of is there. A
-    film or episode nobody wants any more may still be given another copy."""
+    """The title of a copy a person chose, while it is in the library and, where it was chosen in
+    place of a file, one is there. A film or episode nobody wants any more may still be given
+    another copy."""
+    kind, title_id, episodes = row["kind"], row["title_id"], kept["episode_ids"]
+    replaces = bool(kept["files"])
     marks = ", ".join("?" for _ in episodes)
     found: sqlite3.Row | None = conn.execute(
         "SELECT m.tmdb_id, m.title, m.path, r.path AS root, 'movie' AS library"
         + _MOVIES_FROM
         + " JOIN engine_root_folders r ON r.id = m.root_folder_id"
-        " WHERE m.id = ? AND m.file_id IS NOT NULL AND m.evicted_at IS NULL"
+        " WHERE m.id = ? AND m.evicted_at IS NULL"
+        + (" AND m.file_id IS NOT NULL" if replaces else "")
         if kind == "movie"
         # rationale: only "?" placeholders are interpolated; every value is bound
         else "SELECT s.tmdb_id, s.title, s.path, r.path AS root,"  # nosec B608
         " CASE s.series_type WHEN 'anime' THEN 'anime' ELSE 'tv' END AS library"
         + _EPISODES_FROM
         + " JOIN engine_root_folders r ON r.id = s.root_folder_id"
-        f" WHERE s.id = ? AND e.id IN ({marks}) AND e.file_id IS NOT NULL"
-        " AND n.evicted_at IS NULL LIMIT 1",
+        f" WHERE s.id = ? AND e.id IN ({marks}) AND n.evicted_at IS NULL"
+        + (" AND e.file_id IS NOT NULL" if replaces else "")
+        + " LIMIT 1",
         (title_id, *episodes),
     ).fetchone()
     return found
@@ -367,13 +377,14 @@ def _is_fetched(conn: sqlite3.Connection, ref: str) -> bool:
 
 def _is_over(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> str:
     """Why nothing waits for the chosen copy kept as *row* any more, "" while something does. It
-    takes the place of the very files that were there as it was chosen."""
+    takes the place of the very files that were there as it was chosen; where none was, any file
+    of it is another copy that came."""
     kept = json.loads(row["parsed"])
     kind, title_id, files = row["kind"], row["title_id"], kept["files"]
     there = _files_there(conn, kind, title_id, kept["episode_ids"])
-    if any(there.get(slot, file) != file for slot, file in files.items()) or _is_coming(
-        conn, kind, [int(slot) for slot in files]
-    ):
+    slots = [title_id] if kind == "movie" else kept["episode_ids"]
+    another = any(there.get(slot, file) != file for slot, file in files.items())
+    if another or (there and not files) or _is_coming(conn, kind, slots):
         return ANOTHER_COPY
     if not files.keys() <= there.keys():
         return "the file it was to replace is gone"
@@ -409,11 +420,18 @@ def _is_coming(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> b
 
 
 def keep(
-    conn: sqlite3.Connection, unit: Unit, candidate: Candidate, now: datetime, *, picked: bool
+    conn: sqlite3.Connection,
+    unit: Unit,
+    candidate: Candidate,
+    now: datetime,
+    *,
+    picked: bool,
+    by_hand: bool = False,
 ) -> str:
-    """Keep the copy a person chose in place of a file, which only want of room keeps out, until
-    it can be fetched. Returns its ref, which its download then has. Raises ``GrabRefused`` where
-    another they chose for the same waits, or is on its way, already."""
+    """Keep the copy a person chose, which only want of room keeps out, until it can be fetched;
+    one chosen *by_hand* is fetched whatever the home's rules say of it. Returns its ref, which its
+    download then has. Raises ``GrabRefused`` where another they chose for the same waits, or is on
+    its way, already."""
     slots = set(candidate.episode_ids) or {unit.title_id}
     ref, at = uuid.uuid4().hex, now.isoformat()
     refusal = {"kind": "room", "reason": "no_space", "text": "not enough free space to import it"}
@@ -431,6 +449,7 @@ def keep(
             "files": _files_there(conn, unit.kind, unit.title_id, candidate.episode_ids),
             "ref": ref,
             "picked": picked,
+            "by_hand": by_hand,
             "until": (now + CHOSEN_KEPT).isoformat(),
             "tries": 0,
             "after": "",
@@ -610,7 +629,7 @@ def tidy(conn: sqlite3.Connection, now: datetime) -> None:
         elif why := _is_over(conn, row, now):
             said = _SAID.get(why, "")
             end(conn, ref, now, why, stopped=why != NO_ROOM_CAME, said=said)
-        elif not _to_be_replaced(conn, row["kind"], row["title_id"], kept["episode_ids"]):
+        elif not _chosen_title(conn, row, kept):
             end(conn, ref, now, "what it was to replace is gone")
         elif _is_bad(conn, row):
             why = "a download of it failed before"
