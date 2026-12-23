@@ -581,6 +581,17 @@ def test_a_title_comes_with_none_of_the_sites_own_picture_addresses(tv, home, li
     assert any(s.startswith(f"/api/tv/device/img/{home}/") for s in strings)
 
 
+@pytest.mark.parametrize(("screen", "width"), [("1920", "480"), ("1280", "300")])
+def test_a_films_poster_is_fetched_at_the_width_its_page_draws_it(
+    tv, home, library, monkeypatch, screen, width
+):
+    shown = tv.client.get(
+        "/api/tv/device/app/title/movie-101",
+        headers={"X-TV-Token": tv.token, "X-TV-Width": screen},
+    ).json()
+    assert _plex_widths(tv, monkeypatch, [shown["poster_url"]]) == [width]
+
+
 def test_a_title_says_whether_an_admin_is_at_the_tv(tv, home, library, conn):
     conn.execute("UPDATE admin_users SET role = 'admin' WHERE username = 'amy'")
     conn.commit()
