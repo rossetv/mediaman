@@ -81,6 +81,8 @@ READS_PER_LOOK = 20
 #: How many files are looked at to see how long the show itself runs, and how far two lengths may
 #: be apart.
 _BESIDE, _ALIKE = 12, 0.15
+#: How many titles of another show the files of a season carry before those count among its files.
+_TITLES_ENOUGH = 5
 #: How a file is named when it is filed ("Show - S01E02 - Title"): the title is of the episode it was
 #: filed as, whatever it is.
 _FILED = re.compile(r" - (?:S\d+E\d+[-E\d]*|\d{4}-\d{2}-\d{2}) - ", re.I)
@@ -379,6 +381,10 @@ class File:
     titled: bool = False
     #: The one of *among* whose episode a name has the title of, though this show gives it another.
     leans: Show | None = None
+    #: That title is a sign alone, as a guide it speaks against has none there.
+    sign: bool = False
+    #: The one *named* is so only by the start of a title: how long it runs goes first.
+    loose: bool = False
     #: Its names say as much against the one *named* as for it. With *titled* no length settles it.
     torn: bool = False
 
@@ -437,15 +443,33 @@ def look_over(
 
 def _is_foreign(file: File) -> bool:
     """Whether it is surely another show's."""
+    if file.sign:
+        return False
     if file.row["other_show_state"] in SURE:
         return True
     return file.titled and file.named is not None and not file.torn
 
 
+def _titles_carried(files: Iterable[File]) -> set[str]:
+    """The titles of another show's episodes that the names of *files* are a sign of."""
+    return {
+        (file.named.episodes[place].title or "").casefold()
+        for file in files
+        if file.sign and file.named is not None and not file.torn
+        for place in file.theirs(file.named)
+        if place in file.named.episodes
+    }
+
+
 def _mostly_foreign(files: Iterable[File], season: int) -> bool:
-    """Whether most of the *files* of the season are surely another show's."""
-    each = [_is_foreign(f) for f in files if any(s == season for s, _ in f.places)]
-    return sum(each) * 2 > len(each)
+    """Whether most of the *files* of the season are another show's, surely or, where their names
+    carry enough of its titles, by that sign."""
+    there = [f for f in files if any(s == season for s, _ in f.places)]
+    signs = [f for f in there if f.sign and f.named is not None]
+    foreign = sum(map(_is_foreign, there))
+    if len(_titles_carried(signs)) >= _TITLES_ENOUGH:
+        foreign += len(signs)
+    return foreign * 2 > len(there)
 
 
 def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
@@ -456,7 +480,7 @@ def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
     others = {o.label: o for o in namesakes(conn, series_id)}
     foreign: dict[int, Counter[str]] = defaultdict(Counter)
     for file in files:
-        if _is_foreign(file) and file.row["other_show"]:
+        if file.row["other_show"] and file.row["other_show_state"] in SURE:
             foreign[min(file.places)[0]][file.row["other_show"]] += 1
     whose = {
         season: labels.most_common(1)[0][0]
@@ -467,6 +491,8 @@ def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
         state = file.row["other_show_state"]
         if file.said or state not in (None, BESIDE):
             continue
+        if state is None and file.row["other_show_why"] == BESIDE:
+            continue  # a person said that it is this show's
         label = file.row["other_show"] if state else whose.get(min(file.places)[0])
         if label is None:
             continue
@@ -612,8 +638,9 @@ def runs_so_itself(
             f.titled
             or (
                 not foreign
+                and not f.sign
                 and (fits(seconds, f.ours, f.places) or other.never_has(f.places))
-                and not any(places_titled(name, other) for name in f.names)
+                and not any(places_titled(name, other, loose=True) for name in f.names)
             )
         )
     ]
@@ -657,8 +684,9 @@ def _of_name(
     return replace(said, titled=False) if said.says is Says.OURS else said
 
 
-def files_of(conn: sqlite3.Connection, series_id: int) -> list[File]:
-    """The show's files, each with what its names say; none for a show without a namesake."""
+def files_of(conn: sqlite3.Connection, series_id: int, *, only: int | None = None) -> list[File]:
+    """The show's files, or the one of the id *only*, each with what its names say; none for a show
+    without a namesake."""
     series, ours = store.get_series(conn, series_id), load_show(conn, series_id)
     others = namesakes(conn, series_id)
     folder = store.get_title_path(conn, "series", series_id)
@@ -669,8 +697,9 @@ def files_of(conn: sqlite3.Connection, series_id: int) -> list[File]:
     for row in conn.execute(
         "SELECT f.*, e.season_number, e.episode_number, COALESCE(g.picked, 0) AS picked"
         " FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
-        " LEFT JOIN engine_grabs g ON g.id = f.imported_from_grab_id WHERE e.series_id = ?",
-        (series_id,),
+        " LEFT JOIN engine_grabs g ON g.id = f.imported_from_grab_id WHERE e.series_id = ?"
+        " AND f.id = COALESCE(?, f.id)",
+        (series_id, only),
     ):
         held.setdefault(row["id"], (row, set()))[1].add(
             (row["season_number"], row["episode_number"])
@@ -703,7 +732,21 @@ def files_of(conn: sqlite3.Connection, series_id: int) -> list[File]:
         names = tuple(name for name in (release, own) if name is not None)
         torn = said.torn is not None
         found.append(
-            File(row, path, ours, places, names, named, among, proved, said.titled, leans, torn)
+            File(
+                row,
+                path,
+                ours,
+                places,
+                names,
+                named,
+                among,
+                proved,
+                said.titled,
+                leans,
+                said.sign,
+                said.loose,
+                torn,
+            )
         )
     return found
 
@@ -808,6 +851,16 @@ def read_again(conn: sqlite3.Connection, file_id: int, path: str | Path) -> None
         )
 
 
+def is_anothers(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """Whether the file of *row* is still known as the other show's by what the guides say now."""
+    if row["other_show_state"] not in SURE:
+        return False
+    for file in files_of(conn, row["series_id"], only=row["id"]):
+        other, how = _judge(conn, file, row["length_seconds"] or 0)
+        return how in SURE and other is not None and other.label == row["other_show"]
+    return False
+
+
 def _judge(conn: sqlite3.Connection, file: File, length: float) -> tuple[Show | None, str | None]:
     """The other show a file of that *length* is of, or may be, and what is done about it."""
 
@@ -826,7 +879,9 @@ def _judge(conn: sqlite3.Connection, file: File, length: float) -> tuple[Show | 
         says = by_length(file.named, named=True)
         if file.torn:
             return (None, None) if says is Says.OURS else (file.named, TORN)
-        if says is Says.OTHER:
+        if file.loose and says is Says.OURS:
+            return None, None
+        if says is Says.OTHER or (file.sign and says is Says.NOTHING):
             return known(file.named)
         return file.named, LENGTH if says is Says.OURS else UNSURE
     # Only the show whose title it has, where it has one: no third one for its length alone.
@@ -925,7 +980,8 @@ def _note(conn: sqlite3.Connection, file: sqlite3.Row, show: str | None, how: st
     with own_transaction(conn):
         # It may have been moved to the other show since it was looked at.
         conn.execute(
-            "UPDATE engine_episode_files SET other_show = ?, other_show_state = ?"
+            "UPDATE engine_episode_files SET other_show = ?, other_show_state = ?,"
+            " other_show_why = NULL"
             " WHERE id = ? AND series_id = ?",
             (show, how, file["id"], file["series_id"]),
         )
@@ -1239,7 +1295,7 @@ def settle(
     back = not (film or replace or line is None) and all(
         row["other_show_state"] in NOT_THERE for row in files
     )
-    states = []
+    states: list[tuple[str | None, str | None, str | None, int]] = []
     for row in files:
         if back:
             # The doubt it was in; one replaced before that was kept is one nothing tells.
@@ -1251,7 +1307,11 @@ def settle(
             # Nothing in its name or length spoke against it, so it would only be fetched again.
             _block(conn, row["imported_from_grab_id"])
         how = (AGAIN if taken else ASKED) if replace else (None if taken else KEPT)
-        states.append((how, how and other, how and row["why"], row["id"]))
+        why = how and row["why"]
+        if how == KEPT and why == BESIDE:
+            # Nothing spoke against the file itself: it is as any other of the show's again.
+            how = None
+        states.append((how, how and other, why, row["id"]))
     with own_transaction(conn):
         conn.executemany(
             f"UPDATE {table} SET other_show_state = ?, other_show = ?, other_show_why = ?"

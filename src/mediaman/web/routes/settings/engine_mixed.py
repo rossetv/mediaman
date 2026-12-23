@@ -118,10 +118,14 @@ def _question(asked: Mixed, title: str) -> dict[str, Any]:
             line.other,
             counts[mixed.THEIRS],
             counts[mixed.UNTOLD] if counts[mixed.THEIRS] else len(line.files),
+            asked.signs,
         ),
         "files": sum(counts.values()),
         **counts,
-        "seasons": [_season(season, title, line.other, kinds) for season in asked.seasons],
+        "seasons": [
+            {**_season(season, title, line.other, kinds), "goes_in_as": _goes_in_as(asked, season)}
+            for season in asked.seasons
+        ],
         "move": _plan(asked),
         "replace": {
             "theirs": _downloads(asked, sure),
@@ -133,7 +137,26 @@ def _question(asked: Mixed, title: str) -> dict[str, Any]:
     }
 
 
-def _reason(other: str | None, theirs: int, untold: int) -> str:
+def _goes_in_as(asked: Mixed, season: Season) -> list[dict[str, str]]:
+    """The files of the season that would move under another number than they have here."""
+    here: dict[int, set[tuple[int, int]]] = {}
+    for row in asked.line.rows:
+        here.setdefault(row["file_id"], set()).add((row["season_number"], row["episode_number"]))
+    goes = asked.plan.goes if asked.plan else {}
+    found = []
+    for file_id, at in sorted(here.items(), key=lambda one: sorted(one[1])):
+        there = goes.get(file_id)
+        if there and there != at and min(at)[0] == season.number:
+            to = min(there)[0]
+            which = numbers({n for _, n in there})
+            words = f"{'episode' if len(there) == 1 else 'episodes'} {which}"
+            if to != season.number:
+                words += f" of {season_name(to)}"
+            found.append({"which": numbers({n for s, n in at if s == season.number}), "as": words})
+    return found
+
+
+def _reason(other: str | None, theirs: int, untold: int, signs: int) -> str:
     if not theirs:
         be, tell = ("is", "It") if untold == 1 else ("are", "They")
         may = f"may be {other}" if other else "may be of another show"
@@ -142,7 +165,14 @@ def _reason(other: str | None, theirs: int, untold: int) -> str:
     be = "is" if theirs == 1 else "are"
     are = "is" if untold == 1 else "are"
     also = f", and mediaman can’t tell which show {untold} {are} from" if untold else ""
-    return f"{_files(theirs)} here {be} {other}{also}."
+    if not signs:
+        return f"{_files(theirs)} here {be} {other}{also}."
+    seem = "seems" if theirs == 1 else "seem"
+    if signs == 1:
+        why = f"{'its' if theirs == 1 else 'one'} name carries the title of one of its episodes"
+    else:
+        why = f"{'their' if signs == theirs else signs} names carry titles of its episodes"
+    return f"{_files(theirs)} here {seem} to be {other}: {why}{also}."
 
 
 def _downloads(asked: Mixed, files: Collection[int]) -> dict[str, int]:

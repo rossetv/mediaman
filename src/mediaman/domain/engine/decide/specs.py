@@ -136,7 +136,8 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
         ids = not _names_another(candidate, ctx)
     if not ids:
         return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
-    if (other := candidate.whose.other) and ctx.show:
+    # How long it runs may show that one that only starts with the other's title is this one.
+    if (other := candidate.whose.other) and ctx.show and not candidate.whose.loose:
         return Refusal(_PROFILE, f"it is {other.label}, not {ctx.show.label}", Reason.WRONG_TITLE)
     if ctx.unit.kind == "movie":
         return None
@@ -288,7 +289,7 @@ def _is_anothers(
     if meant == {ours.title_id}:
         return False
     # Its episodes may prove it this one's, where they were weighed against each of the others'.
-    proved = candidate.whose.says is Says.OURS and not candidate.whose.among
+    proved = candidate.whose.says is Says.OURS
     weighed = {show.series_id for show in ctx.namesakes}
     return not (proved and meant - {ours.title_id} <= weighed)
 

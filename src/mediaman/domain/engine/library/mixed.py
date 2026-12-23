@@ -68,6 +68,8 @@ class Mixed:
     other: Show | None
     seasons: tuple[Season, ...]
     plan: Plan | None
+    #: How many of the files that are the other show's are taken for it by a sign alone.
+    signs: int = 0
     #: The size of the files that would move, and how many of them lie on another disk.
     bytes: int = 0
     copies: int = 0
@@ -128,6 +130,7 @@ def look(conn: sqlite3.Connection, line: Line) -> Mixed:
         other=other,
         seasons=tuple(sorted(seasons.values(), key=lambda s: (s.number == 0, s.number))),
         plan=plan,
+        signs=sum(f.sign for f in sure),
         bytes=sum(f.row["size_bytes"] for f in going),
         copies=len(going) if other and _apart(conn, line.title_id, other) else 0,
         downloads={f.row["id"]: about(f) for f in files if f.row["id"] in wanted},
@@ -168,7 +171,9 @@ def _is_sure(file: File, label: str | None) -> bool:
 def _told(file: File, other: Show | None) -> tuple[str, str | None]:
     """Whose the file is as far as anyone can tell, and for one that cannot be told why."""
     state = file.row["other_show_state"]
-    if state == namesakes.KEPT:
+    if state == namesakes.KEPT or (
+        state is None and file.row["other_show_why"] == namesakes.BESIDE
+    ):
         return KEPT, None
     if state in namesakes.NOT_THERE:
         return REPLACING, None
@@ -270,13 +275,16 @@ def _place_in(
     """The episodes of *other* the *file* is, or why that cannot be said: by the title its name
     carries, else by the numbers or the day in it."""
     found = by_title(file, other)
-    if file.titled and (sure := found & frozenset(file.theirs(other))):
+    if (file.titled or file.sign) and (sure := found & frozenset(file.theirs(other))):
         return sure  # whatever its length: the title of that very number is proof
     if not found:
         numbered = _numbered(file, other, read)
         if isinstance(numbered, str):
             return numbered
         found = numbered
+        loose = by_title(file, other, loose=True)
+        if loose and not found <= loose:
+            return UNCLEAR
     elif len(found) > 1:
         return UNCLEAR  # two of its episodes are called that
     if not found <= other.episodes.keys():
@@ -286,13 +294,14 @@ def _place_in(
     return found
 
 
-def by_title(file: File, other: Show) -> frozenset[Place]:
-    """The episodes of *other* whose title a name of the *file* carries. A file that is filed is
+def by_title(file: File, other: Show, *, loose: bool = False) -> frozenset[Place]:
+    """The episodes of *other* whose title a name of the *file* carries, or *loose* a long one with
+    other words after it. A file that is filed is
     named by this show's episode, so a title that is that one's says nothing."""
     for name in file.names:
         if len(name.episodes) > 1:
             continue
-        found = places_titled(name, other)
+        found = places_titled(name, other, loose=loose)
         if found and not places_titled(name, file.ours) & file.places:
             return found
     return frozenset()

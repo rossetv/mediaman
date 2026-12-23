@@ -509,7 +509,7 @@ class Mover:
             or {e["id"] for e in was} != set(here)
         ):
             raise _Leave(GONE)
-        if not way.back and row["other_show_state"] not in namesakes.SURE:
+        if not way.back and not namesakes.is_anothers(conn, row):
             raise _Leave(CLEARED)
         _free(conn, there)
         marks = ", ".join("?" for _ in _OPEN)

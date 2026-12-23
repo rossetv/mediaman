@@ -628,16 +628,22 @@ class Videos:
         if ours is None:
             return None
         said = self.whose(file)
-        if said.says is Says.OURS:
-            return None
         runs = f"it runs {round((self.length(file) or 0) / 60)} minutes"
+        if said.says is Says.OURS:
+            for lacking in said.among:
+                if self._runs_as(file, ours, lacking) is Says.OTHER:
+                    why = f"its name says {ours.label}, but {runs}, as {lacking.label} does"
+                    return Left(file, Reason.WHOSE, why)
+            return None
         if said.says is Says.OTHER and (other := said.other):
             by_length = self._runs_as(file, ours, other, named=True)
-            if said.titled or by_length is Says.OTHER:
+            if said.loose and by_length is Says.OURS:
+                return None
+            if said.titled or (by_length is Says.OTHER and not said.sign):
                 return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
-            told = (
-                f"but {runs}, as this does" if by_length is Says.OURS else "and nothing else tells"
-            )
+            told = "and nothing else tells"
+            if by_length is not Says.NOTHING:
+                told = f"but {runs}, as this does" if by_length is Says.OURS else f"and {runs}"
             return Left(file, Reason.WHOSE, f"its name says {other.label}, {told}")
         if said.torn and (
             said.titled or self._runs_as(file, ours, said.torn, named=True) is not Says.OURS
@@ -680,6 +686,8 @@ class Videos:
         settles what its names contradict: enough to ask no person about one that takes no file's
         place."""
         ours, said = self._grab.show, self.whose(file)
+        if said.says is Says.OURS:
+            return True
         if ours is not None and said.torn is not None:
             return self._runs_as(file, ours, said.torn, named=True) is Says.OURS
         return all(

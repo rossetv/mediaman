@@ -425,6 +425,50 @@ def two_shows(conn, tmp_path):
     return folder
 
 
+def test_a_question_says_what_a_title_is_a_sign_of_and_where_a_file_goes_under_another_number(
+    api, conn, two_shows
+):
+    def titles(older, newer):
+        for show, called in ((1, older), (2, newer)):
+            conn.executemany(
+                "UPDATE engine_episodes SET title = ? WHERE episode_number = ? AND series_id ="
+                " (SELECT id FROM engine_series WHERE tmdb_id = ?)",
+                [(title, n, show) for n, title in enumerate(called, 1)],
+            )
+
+    titles(["Episode 1", "Episode 2", "Lost Oar"], ["Salt Lantern", "Copper Tide", "Grey Anchor"])
+    for n, name in enumerate(
+        ("S01E01.Salt.Lantern", "S01E02.Copper.Tide", "S01E02.Grey.Anchor"), 1
+    ):
+        conn.execute(
+            "UPDATE engine_episode_files SET release_title = ? WHERE relative_path = ?",
+            (f"Harbour.Lights.{name}.1080p.WEB-GRP", f"{n}.mkv"),
+        )
+    conn.commit()
+    namesakes.look_over(conn, read=lambda _path: 3300.0)
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["reason"] == (
+        "3 files here seem to be Harbour Lights (2024): 2 names carry titles of its episodes."
+    )
+    assert asked["seasons"][0]["goes_in_as"] == []
+
+    titles(["Lost Oar"], ["Salt Lantern"])
+    conn.execute(
+        "UPDATE engine_episode_files SET release_title = 'Harbour.Lights.S01E03.Copper.Tide.WEB-GRP'"
+        " WHERE relative_path = '3.mkv'"
+    )
+    conn.execute(
+        "UPDATE engine_episode_files SET release_title = 'Harbour.Lights.S01E02.WEB-GRP'"
+        " WHERE relative_path = '2.mkv'"
+    )
+    conn.execute("UPDATE engine_episodes SET season_number = 2 WHERE title = 'Salt Lantern'")
+    conn.commit()
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["reason"] == "3 files here are Harbour Lights (2024)."
+    [season] = asked["seasons"]
+    assert season["goes_in_as"] == [{"which": "1", "as": "episode 1 of Season 2"}]
+
+
 def _moving(api):
     [move] = api.get(REVIEW).json()["moves"]
     return move
