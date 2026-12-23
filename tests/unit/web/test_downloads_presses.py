@@ -656,14 +656,61 @@ def test_a_cancelled_season_of_a_followed_show_stops_and_the_household_s_goes_on
     assert _seasons_still_to_come(fake) == {1}
 
 
-def test_a_cancel_while_it_unpacks_says_it_is_almost_ready(fake, client, conn):
+def test_a_request_cancelled_while_it_unpacks_ends_it_at_the_first_press(fake, client, conn):
     _add(conn, "sam")
     fake.unpacking(_downloading(fake, _release(FILM, "one")))
+    titles.forget_built()
+    (row,) = titles.glance(conn, "0" * 64, "sam", admin=False)["arriving"]
+    assert row["cancel"] == "forget"
 
-    reply = _press(client("sam"), "movie-501", "forget")
+    first = _press(client("sam"), "movie-501", "forget")
+    second = _press(client("sam"), "movie-501", "forget")
 
-    assert _refused(reply) == (409, "changed")
-    assert "almost ready" in reply.json()["message"]
+    for reply in (first, second):
+        assert "movie-501" not in _keys(reply)
+        assert (reply.json()["arrived"], reply.json()["all"]) == (0, False)
+    assert fake.queue() == () and not _wanted(fake)
+    assert _mails_owed(conn) == []
+
+
+@pytest.mark.parametrize("filed", [False, True], ids=["being put in its place", "in its place"])
+def test_a_request_cancelled_too_late_ends_and_the_film_stays(fake, client, conn, filed):
+    _add(conn, "sam")
+    ref = _downloading(fake, _release(FILM, "one"))
+    (fake.finish if filed else fake.downloaded)(ref)
+
+    for _ in range(2):
+        reply = _press(client("sam"), "movie-501", "forget")
+        _keys(reply)
+        assert (reply.json()["all"], reply.json()["again"]) == (True, [])
+
+    assert asked.requests_of(conn, "sam") == [] and _mails_owed(conn) == []
+    assert _wanted(fake)
+
+
+def test_a_request_cancelled_while_it_unpacks_leaves_it_to_the_other_who_waits(fake, client, conn):
+    _add(conn, "sam")
+    _add(conn, "maya")
+    fake.unpacking(_downloading(fake, _release(FILM, "one")))
+
+    assert "movie-501" not in _keys(_press(client("sam"), "movie-501", "forget"))
+
+    assert [q.key for q in fake.queue()] == [FILM] and _wanted(fake)
+    assert _mails_owed(conn) == ["maya@example.com"]
+
+
+def test_a_season_s_request_cancelled_as_part_is_filed_says_what_arrived(fake, client, conn):
+    _add(conn, "sam", seasons=[1], show=True)
+    fake.finish(_downloading(fake, _release(SHOW, "one", EpisodeRef(1, 1))))
+    fake.unpacking(_downloading(fake, _release(SHOW, "two", EpisodeRef(1, 2))))
+
+    reply = _press(client("sam"), "tv-601", "forget", episodes=[[1, 1], [1, 2]])
+
+    _keys(reply)
+    said = reply.json()
+    assert (said["arrived"], said["all"]) == (1, False)
+    assert said["again"] == [{"search_seasons": [1]}]
+    assert fake.queue() == ()
 
 
 def test_an_admin_s_want_of_one_season_takes_over_that_season_alone(

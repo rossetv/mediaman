@@ -58,10 +58,9 @@
   }
 
   D.cancel = function (row, host) {
-    var show = row.cancel === 'stop' && row.kind === 'show';
     window.MM.downloading.hide(row.key);
     window.MM.api.post('/api/downloads/' + encodeURIComponent(row.key) + '/' + row.cancel,
-      show ? { seasons: seasonsOf(row), episodes: row.episodes } : {}).then(function (answer) {
+      row.kind === 'show' ? { seasons: seasonsOf(row), episodes: row.episodes } : {}).then(function (answer) {
       window.MM.downloading.settle(row.key, true);
       var undo = undoOf(row, answer, host);
       window.UIFeedback.toast(said(row, answer), undo ? { action: { label: 'Undo', onClick: undo } } : {});

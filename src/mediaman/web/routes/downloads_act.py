@@ -36,7 +36,7 @@ _FORGET_LIMITER = RateLimiter(max_attempts=10, window_seconds=60, max_per_day=50
 _PRESS_LOCK = threading.Lock()
 
 # The presses that were done lately, by who pressed, the path and the body, and when.
-_done: dict[tuple[str, str, str], float] = {}
+_done: dict[tuple[str, str, str], tuple[float, dict[str, object]]] = {}
 _DONE_S = 600.0
 
 _STATUS = {
@@ -85,16 +85,14 @@ def _press(
         with _PRESS_LOCK:
             act(conn, jobs.find_row(conn, secret_key, key))
             now = time.monotonic()
-            for old in [p for p, at in _done.items() if now - at > _DONE_S]:
+            for old in [p for p, (at, _) in _done.items() if now - at > _DONE_S]:
                 del _done[old]
-            _done[press] = now
+            _done[press] = (now, more())
     except jobs.JobError as exc:
-        if (
-            exc.code in ("gone", "changed", "not_stuck")
-            and time.monotonic() - _done.get(press, -_DONE_S) < _DONE_S
-        ):
+        at, said = _done.get(press, (-_DONE_S, {}))
+        if exc.code in ("gone", "changed", "not_stuck") and time.monotonic() - at < _DONE_S:
             answer = titles.answer(conn, secret_key, username, admin=admin)
-            return JSONResponse({**answer, **more()})
+            return JSONResponse({**answer, **said})
         message = exc.message
         if exc.code == "failed":
             why = str(exc.__cause__ or message)
@@ -145,14 +143,18 @@ def downloads_look(
 
 @router.post("/api/downloads/{key}/forget")
 def downloads_forget(
-    request: Request, key: str, username: str = Depends(get_current_user)
+    request: Request,
+    key: str,
+    body: StopBody | None = None,
+    username: str = Depends(get_current_user),
 ) -> JSONResponse:
-    """Cancel one's own request. The answer never says whether the title was stopped; its
-    ``again`` is what a new request for the same names besides the title."""
+    """Cancel one's own request. The answer says what is here all the same, as that of a stop,
+    and never whether the title was stopped; its ``again`` is what a new request for the same
+    names besides the title."""
     said: dict[str, object] = {}
 
     def forget(conn: sqlite3.Connection, row: titles.Row) -> None:
-        said["again"] = [jobs.cancel_request(conn, row, username)]
+        said.update(jobs.cancel_request(conn, row, username, body.episodes if body else ()))
 
     return _press(
         request,

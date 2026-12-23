@@ -582,6 +582,15 @@ def stop_row(conn: sqlite3.Connection, row: Row, seasons: Collection[int] = ()) 
     stop_title(conn, row, seasons)
 
 
+def _here(engine: Engine, key: TitleKey) -> set[EpisodeRef | None]:
+    """What of the title has a file or is being put in its place; None stands for a film."""
+    going = [q for q in engine.queue() if q.key == key and not q.stoppable]
+    if key.kind == "movie":
+        return {None} if going or engine.files_of(key) else set()
+    there = [s.episode for s in engine.episodes(key) if s.has_file]
+    return {*there, *(e for q in going for e in q.episodes)}
+
+
 def cancel_row(
     conn: sqlite3.Connection, row: Row, seasons: Collection[int], shown: Collection[tuple[int, int]]
 ) -> dict[str, object]:
@@ -597,14 +606,6 @@ def cancel_row(
         for e in p.episodes
         if not seasons or e.season in seasons
     } | {EpisodeRef(*e) for e in shown}
-
-    def here() -> set[EpisodeRef | None]:
-        """What has a file or is being put in its place; None stands for a film."""
-        going = [q for q in engine.queue() if q.key == key and not q.stoppable]
-        if key.kind == "movie":
-            return {None} if going or engine.files_of(key) else set()
-        there = [s.episode for s in engine.episodes(key) if s.has_file]
-        return {*there, *(e for q in going for e in q.episodes)}
 
     # Of a show with nothing here all is stopped, and with it what is still to come.
     followed = (
@@ -624,10 +625,10 @@ def cancel_row(
             stop_row(conn, row, seasons)
         except JobError as exc:
             # It may have come in while it was pressed.
-            came = exc.code in ("importing", "changed") and here()
+            came = exc.code in ("importing", "changed") and _here(engine, key)
             if not came or not (key.kind == "movie" or (picked and picked <= came)):
                 raise
-        there = here()
+        there = _here(engine, key)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     if key.kind == "movie":
@@ -780,11 +781,15 @@ def another_copy(row: Row) -> None:
         forget_built()
 
 
-def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> dict[str, list[int]]:
+def cancel_request(
+    conn: sqlite3.Connection, row: Row, user: str, shown: Collection[tuple[int, int]] = ()
+) -> dict[str, object]:
     """Take back *user*'s own request of *row*'s title, stopping the title only where that
     request is what started it and nobody else waits for it. A title they did not ask for is
-    answered as one that is not there. Returns the seasons that a new request for the same names,
-    as ``SeasonPicks`` takes them: none of a film, nor of a show asked for whole."""
+    answered as one that is not there. What is already being put in its place, or is in it, stays.
+    Returns ``arrived`` and ``all`` as cancel_row does, and as ``again`` the seasons that a new
+    request for the same names, as ``SeasonPicks`` takes them: none of a film, nor of a show asked
+    for whole."""
     # Imported here: what that module reads imports this one.
     from mediaman.web.repository.asked import list_keys
 
@@ -798,33 +803,46 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> dict[str, l
         )
     ):
         raise JobError("gone", _NOT_LISTED)
-    if row.item["state"] == "ready":
-        raise JobError("changed", "It’s already here.")
-    if row.item["state"] == "almost_ready" or "arriving" in row.item:
-        raise JobError("changed", "It’s almost ready, so it can no longer be cancelled.")
     engine = _engine()
+    listed = {e for p in row.parts for e in p.episodes} | {EpisodeRef(*e) for e in shown}
+    picked = {None} if key.kind == "movie" else listed | row.arrived
     try:
         title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
         found = engine.states([key]).get(key)
+        before = _here(engine, key)
     except EngineError as exc:
         raise _engine_error(exc) from exc
+    going = row.searches or any(d.stoppable for d in row.downloads)
+    too_late = not going and bool(picked) and picked <= before
     tvdb_id = title.tvdb_id if title else None
     # Specials are no part of a show asked for whole.
     every = frozenset(s.number for s in found.seasons if s.number) if found else frozenset()
     again: dict[str, list[int]] = {}
     if key.kind == "tv" and (named := requested.seasons_of(conn, user, key.tmdb_id)) is not None:
         # One held only as a mail notice does not say.
-        listed = named or {e.season for p in row.parts for e in p.episodes}
-        again = {"search_seasons": sorted(listed)}
+        again = {"search_seasons": sorted(named or {e.season for e in listed})}
     started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc(), every)
-    if started != frozenset():
+    if started != frozenset() and not too_late:
         try:
             _stop_started(conn, row, started)
         except JobError as exc:
             # The request is gone, and the answer is the same: only an admin is told.
             logger.warning("downloads.cancelled_request_not_stopped key=%s: %s", key, exc.message)
     forget_built()
-    return again
+    there = before
+    if not too_late:
+        try:
+            there = _here(engine, key)
+        except EngineError:
+            # The request is gone all the same.
+            logger.warning("downloads.cancelled_request_not_read_again key=%s", key, exc_info=True)
+        # It may have come in while it was pressed.
+        too_late = bool(picked - before) and picked <= there
+    return {
+        "arrived": sum(e in there for e in {EpisodeRef(*e) for e in shown}),
+        "all": too_late,
+        "again": [] if too_late else [again],
+    }
 
 
 def _stop_started(conn: sqlite3.Connection, row: Row, seasons: frozenset[int] | None) -> None:
