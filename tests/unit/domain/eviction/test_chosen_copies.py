@@ -156,6 +156,98 @@ def test_a_chosen_copy_too_big_for_the_space_free_is_fetched_once_room_is_made(c
     assert chosen.indexer.fetched == ["g"]
 
 
+def _replaces_the_file(chosen, *, asked: bool) -> int:
+    """A better copy of the film is on its way, which a person *asked* for."""
+    conn = chosen.world.conn
+    conn.execute("UPDATE engine_movie_files SET quality_name = 'Bluray-1080p', quality_known = 1")
+    conn.commit()
+    return state.begin_grab(
+        conn, tracking_id="first", kind="movie", title_id=chosen.film, release_title="First",
+        origin="upgrade", now=ISO, movie_id=chosen.film, asked=int(asked),
+    )  # fmt: skip
+
+
+def _looks(chosen) -> str | None:
+    """The search that waits runs."""
+    ((job,),) = chosen.world.conn.execute(
+        "SELECT id FROM engine_search_jobs WHERE finished_at IS NULL"
+    ).fetchall()
+    return chosen.hunt.runner.run_job(job)
+
+
+def test_another_copy_a_person_asks_for_that_does_not_fit_waits_for_room_and_is_then_fetched(
+    chosen, monkeypatch
+):
+    world = chosen.world  # noqa: F811
+    monkeypatch.setattr(chosen.hunt.runner, "_start_now", lambda _job: None)
+    _replaces_the_file(chosen, asked=False)
+    chosen.engine().retry("first")
+    _looks(chosen)
+
+    [waits] = chosen.engine().queue()
+    assert (waits.unfetched, waits.attention, waits.size_bytes) == (True, NO_ROOM, 14 * UNIT)
+    assert chosen.indexer.fetched == []
+    assert world.evicts() == 10 and chosen.file.exists()
+    chosen.look()
+    assert chosen.indexer.fetched == ["g"]
+    [comes] = chosen.engine().queue()
+    assert (comes.ref, comes.unfetched) == (waits.ref, False)
+
+
+@pytest.mark.parametrize("why", ["nobody asked", "it may be another film"])
+def test_no_title_goes_for_the_next_copy_that_nobody_asked_for_or_that_may_be_another_films(
+    chosen, monkeypatch, why
+):
+    world, runner = chosen.world, chosen.hunt.runner  # noqa: F811
+    monkeypatch.setattr(runner, "_start_now", lambda _job: None)
+    asked = why != "nobody asked"
+    grab = _replaces_the_file(chosen, asked=asked)
+    if asked:
+        store.add_movie(world.conn, tmdb_id=78, title="Glass Harbour", year=2021, now=ISO)
+        world.conn.commit()
+        chosen.engine().retry("first")
+    else:
+        state.fail_release(world.conn, grab, ISO, error="it is broken")
+        runner.retry_next(chosen.hunt.unit, frozenset({chosen.film}), asked=False)
+    assert _looks(chosen) == "none_taken"
+
+    assert not any(item.unfetched for item in chosen.engine().queue())
+    assert world.engine.wishes() == ()
+    assert world.evicts() == 0
+
+
+def test_what_does_not_fit_of_another_copy_of_two_episodes_waits_though_the_other_is_fetched(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    monkeypatch,
+):
+    conn, had = world.conn, _Episodes({"S01": 30, "S01E01": 6, "S01E02": 8})
+    with _Hunt(world, ["", ""], had, _Sent(world)) as hunt:
+        monkeypatch.setattr(hunt.runner, "_start_now", lambda _job: None)
+        episodes = [e["id"] for e in store.list_episodes(conn, hunt.unit.title_id)]
+        for n, episode in enumerate(episodes, 1):
+            store.record_episode_file(
+                conn, (episode,), f"{n}.mkv", ISO, size_bytes=UNIT, quality_name="WEBDL-1080p"
+            )
+            world.listed(world.library / "Quiet Engines" / f"{n}.mkv", 1)
+        state.begin_grab(
+            conn, tracking_id="first", kind="tv", title_id=hunt.unit.title_id, asked=1,
+            release_title="First", origin="upgrade", now=ISO, episode_ids=episodes,
+        )  # fmt: skip
+        world.set_free(11)
+        engine = _live(world, hunt)
+        engine.retry("first")
+        ((job,),) = conn.execute(
+            "SELECT id FROM engine_search_jobs WHERE finished_at IS NULL"
+        ).fetchall()
+        assert hunt.runner.run_job(job) == "grabbed"
+
+        [fetched] = had.fetched
+        assert fetched in ("S01E01", "S01E02")
+        [waits] = [q for q in engine.queue() if q.unfetched]
+        assert waits.size_bytes == (8 if fetched == "S01E01" else 6) * UNIT
+
+
 def test_nothing_goes_for_a_chosen_copy_whose_room_cannot_all_be_made(chosen):
     chosen.indexer.offered = {"g": 40}
     ref = chosen.pick()

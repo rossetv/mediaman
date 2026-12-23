@@ -44,6 +44,7 @@ Who waits is remembered in memory only, so after a restart it waits for its turn
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -613,6 +614,7 @@ class SearchRunner:
             ended = _none_taken(conn, ctx, verdicts, tried)
             if ended == search_state.NO_SPACE:
                 wishes.keep_found(conn, job["id"], now)
+            self._keep_another(conn, tried, ctx, aired, replacing, now)
             return ended
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
@@ -624,9 +626,42 @@ class SearchRunner:
         )
         if ended == search_state.NO_SPACE:
             wishes.keep_found(conn, job["id"], now)
+        if ended in ("grabbed", "grab_failed", search_state.NO_SPACE):
+            self._keep_another(conn, tried, ctx, aired, replacing, now)
         if ended == "grab_failed" and _only_unnamed_packs(conn, ctx, verdicts):
             return search_state.UNNAMED_PACKS
         return ended
+
+    def _keep_another(
+        self,
+        conn: sqlite3.Connection,
+        tried: Iterable[Verdict],
+        ctx: TitleContext,
+        aired: frozenset[int],
+        replacing: frozenset[int],
+        now: datetime,
+    ) -> None:
+        """Where a person asked for another copy of files there, have the best of *tried* that only
+        want of room keeps out wait for that, as a copy they picked does. Never one that may be
+        another title's, nor one that holds more than they asked about."""
+        unit = ctx.unit
+        theirs = replacing & state.asked_items(conn, unit.kind, unit.title_id, unit.season)
+        theirs &= ctx.standings.keys() | ctx.mistaken
+        if not theirs or engine_mode() != "on":
+            return
+        free = free_bytes_for(conn, unit)
+        found = (
+            v.candidate
+            for v in tried
+            if theirs.issuperset(_slots(v.candidate, ctx))
+            and not has_room(free, v.candidate.size_bytes)
+            and not unsure(v.candidate, ctx)
+            and self._may_take(conn, v, ctx, aired, replacing, any_size=True)
+        )
+        for pick in rank(found, ctx, now=now):
+            # Refused while another for the same is on its way or waits.
+            with contextlib.suppress(GrabRefused):
+                wishes.keep(conn, unit, pick, now, picked=False)
 
     def _grab(
         self,
@@ -874,7 +909,10 @@ class SearchRunner:
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
             shadow.record(conn, picks, ranked, ctx, origin="retry", now=now)
             return "shadow"
-        return self._grab(ranked, ctx, "retry", None, asked=asked, chosen=chosen)
+        ended = self._grab(ranked, ctx, "retry", None, asked=asked, chosen=chosen)
+        if ended == "grabbed":  # else a search follows, which may find one that fits
+            self._keep_another(conn, tried, ctx, aired, replacing, now)
+        return ended
 
     def _may_take(
         self,
@@ -883,14 +921,16 @@ class SearchRunner:
         ctx: TitleContext,
         aired: frozenset[int],
         replacing: frozenset[int],
+        *,
+        any_size: bool = False,
     ) -> bool:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
         files of *replacing* count as absent unless the release is a step down from them:
         a lower quality, the same with a lower revision or language score, or one that gives up
         the preferred language. A file whose quality cannot be ranked stays, and so does any a
         release in doubt would replace: a person who wants another copy has not said that this one
-        is the title's."""
-        if verdict.accepted:
+        is the title's. With *any_size* none is refused for want of room."""
+        if all(any_size and r.reason is Reason.NO_SPACE for r in verdict.rejections):
             return True
         candidate = verdict.candidate
         if in_doubt(candidate, ctx):
@@ -918,7 +958,7 @@ class SearchRunner:
         if len(kept) == len(ctx.standings):
             return False
         ctx = replace(ctx, standings=kept)
-        free = free_bytes_for(conn, ctx.unit)
+        free = None if any_size else free_bytes_for(conn, ctx.unit)
         judged = evaluate(candidate, ctx, blocklisted=False, free_bytes=free)
         return judged.accepted and not holds_unaired(ctx.unit, candidate, aired)
 
