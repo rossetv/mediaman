@@ -273,10 +273,12 @@ def hardly_bettered(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether no other release could be much better for the title: it is surely the title's, in
     the language asked for, of the largest picture the home takes and never upgraded for its
     quality."""
-    merged, quality = ctx.merged, candidate.quality
+    merged, quality, series = ctx.merged, candidate.quality, candidate.parsed.series
     rank = merged.rank(quality)
     return (
         rank is not None
+        # One of several seasons goes behind single ones, which a silent indexer may have.
+        and not (series is not None and series.is_multi_season)
         and rank >= merged.cutoff_rank
         and quality.resolution >= merged.max_quality.resolution
         and not (unsure(candidate, ctx) or says_not(candidate, ctx) or behind(candidate, ctx))

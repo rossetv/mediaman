@@ -130,6 +130,17 @@ def test_a_season_waits_while_an_episode_asked_for_has_no_good_copy(home, slow):
     assert quick.searched == 3
 
 
+def test_a_pack_of_several_seasons_waits_for_a_single_season_a_slow_indexer_has(home, slow):
+    several, one = (f"Example.Show.{s}.1080p.WEB-DL.x264-GRP" for s in ("S01-S02", "S01"))
+    show = home.show(episodes=((1, 1), (1, 2), (2, 1), (2, 2)), original_language="en")
+    home.indexer(post(several, gb=16))
+    _slow_indexer(home, slow, post(one, gb=8), answers_after=0.1)
+
+    home.press(Unit("tv", show, 1))
+
+    assert home.client.sent == [one]
+
+
 def test_the_engines_own_search_hears_every_indexer(home, slow):
     home.film()
     home.indexer(post(FILM))
