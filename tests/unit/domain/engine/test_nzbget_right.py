@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from dataclasses import replace
 
@@ -46,6 +47,11 @@ def clock(monkeypatch):
     return fake
 
 
+def _room(monkeypatch, free: int) -> None:
+    usage = shutil.disk_usage("/")._replace(free=free)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _path: usage)
+
+
 @pytest.fixture
 def conn(tmp_path, monkeypatch, clock):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
@@ -55,6 +61,8 @@ def conn(tmp_path, monkeypatch, clock):
         ("_asked", False), ("_stale", False),
     ):  # fmt: skip
         monkeypatch.setattr(nzbget_right, name, value)
+    nzbget_right._seen.clear()
+    _room(monkeypatch, 10**12)
     read_cache.forget_all()
     connection = init_db(str(tmp_path / "mediaman.db"))
     set_connection(connection)
@@ -397,6 +405,84 @@ def test_what_was_held_is_searched_for_once_however_often_the_page_is_read(conn,
         nzbget_right._thread.join(20)
 
     assert waiting_units(conn) == set()
+
+
+NOT_THERE = "No such file or directory"
+
+
+def test_nzbget_is_asked_for_a_folder_once_and_never_in_a_home_that_is_right(
+    conn, nzbget, tmp_path
+):
+    _look()
+    _library(conn, tmp_path, "movie", "films")
+    for _ in range(3):
+        _look()
+        _look(asked=True)
+
+    assert nzbget.tested == [
+        f"{tmp_path}/tv/.mediaman-incoming/mm-tv",
+        f"{tmp_path}/films/.mediaman-incoming/mm-movies",
+    ]
+    assert (tmp_path / "films/.mediaman-incoming/mm-movies").is_dir()
+
+
+def test_an_nzbget_without_our_folder_is_not_given_it_and_a_person_is_asked_its_name(
+    conn, nzbget, tmp_path
+):
+    _library(conn, tmp_path, "movie", "films")
+    _renames(nzbget)
+    nzbget.why_not = lambda folder: "" if folder.startswith("/data/") else NOT_THERE
+
+    for _ in range(3):
+        _look()
+
+    assert len(nzbget.tested) == 1  # one question for both
+    assert b"mm-" not in nzbget.file and b"RenameAfterUnpack=no\n" in nzbget.file
+    [told] = nzbget_right.told([MISSING], "on")
+    assert (told.level, told.what, told.path) == ("stop", "nzbget_blind", f"{tmp_path}/films")
+    assert nzbget_right.holds()
+
+    config_store.add_path_mapping(conn, 1, "/data/films", f"{tmp_path}/films")
+    _look()
+
+    assert nzbget.file.count(b"DestDir=/data/") == 2
+    assert nzbget_right.holds() is None
+
+
+@pytest.mark.parametrize(
+    ("why", "code"), [("Permission denied", "nzbget_shut"), ("Something else", "")]
+)
+def test_only_a_folder_nzbget_surely_cannot_use_is_kept_from_it(conn, nzbget, why, code):
+    nzbget.why_not = lambda _folder: why
+
+    _look()
+
+    assert _stood() == code
+    assert (b"mm-tv" in nzbget.file) is not bool(code)
+
+
+def test_nzbget_tests_no_disk_that_is_nearly_full_nor_while_it_is_busy(conn, nzbget, monkeypatch):
+    _busy(nzbget)
+    _look()
+    assert (nzbget.tested, _stood()) == ([], "nzbget_busy")
+    nzbget.queue.clear()
+    _room(monkeypatch, 10**9)
+
+    _look()
+
+    assert nzbget.tested == []
+    assert b"mm-tv" in nzbget.file
+
+
+def test_a_home_that_downloads_is_not_held_by_a_folder_nzbget_does_not_have(conn, nzbget, tmp_path):
+    _look()
+    _library(conn, tmp_path, "movie", "films")
+    nzbget.why_not = lambda _folder: NOT_THERE
+
+    _look()
+
+    assert _stood() == "nzbget_blind"
+    assert nzbget_right.holds() is None
 
 
 def test_a_download_waits_until_nzbget_is_right_and_then_goes_on_with_no_press(conn, nzbget):

@@ -147,6 +147,17 @@ def test_a_news_server_fault_stands_at_its_own_check_and_a_folder_fault_asks_for
     assert out["folder"] == ["Check its libraries"]
 
 
+def test_the_name_nzbget_has_for_our_folder_is_asked_and_saved_the_right_way_round():
+    out = _out()["blind"]
+    assert "What NZBGet calls /media/films" in out["label"]
+    assert out["post"] == [
+        "/api/engine/path-mappings",
+        {"client_id": 1, "remote_prefix": "/data/films", "local_prefix": "/media/films"},
+    ]
+    assert (out["acts"][0], out["copies"]) == ("Save and check", 0)
+    assert "doesn’t see that one" in out["under"]
+
+
 def test_the_folder_typed_can_be_saved_whatever_else_nzbget_lacks():
     assert _out()["otherNames"]["lacks"] == "Save and check"
 

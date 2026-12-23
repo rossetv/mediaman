@@ -129,6 +129,19 @@ async function saveThatFails() {
   return { ...out, asked };
 }
 
+// NZBGet does not have our folder: a person is asked the name it has for it.
+async function blind() {
+  const asks = { ...CATEGORY, level: 'stop', what: 'nzbget_blind', path: '/media/films' };
+  const t = await open('nzbget', downloading([asks]), {
+    'POST /api/engine/path-mappings': {}, 'POST /api/engine/downloading/check': () => t.world.data,
+  });
+  const label = t.q('[data-field="path"]').textContent;
+  t.field('path').value = '/data/films';
+  await t.submit();
+  await t.run();
+  return { label, acts: t.words(), post: t.sent('POST')[0], under: t.help('path'), copies: t.all('[data-copy]').length };
+}
+
 async function otherNames() {
   const lacking = [UNSEEN, problem('nzbget_paused'), problem('nzbget_renames', { level: 'warn', what: 'nzbget_refused' })];
   const lacks = (await open('nzbget', downloading(lacking))).words()[0];
@@ -325,7 +338,7 @@ async function checking() {
 
 (async () => {
   const out = {};
-  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, silentIndexer, refusedPath, removal, typedAndLeft, typedFolder, noFolders, newsFaults, checking]) {
+  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, blind, pasted, refusedKey, silentIndexer, refusedPath, removal, typedAndLeft, typedFolder, noFolders, newsFaults, checking]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

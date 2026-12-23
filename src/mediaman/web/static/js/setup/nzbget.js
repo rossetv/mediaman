@@ -265,13 +265,19 @@
     var unfiled = f.cats.length && !f.news.length && !f.keep.length &&
       f.cats.every(function (p) { return p.code === 'no_folders' || p.about === 'folder'; }) && f.cats[0];
     var missing = f.cats.some(function (p) { return p.code === 'category_missing'; });
-    var mapping = unseen && words(unseen, data).form;
+    /* The other way round: a folder of ours that NZBGet does not have under our name for it. */
+    var blind = !unseen && f.cats.filter(function (p) { return p.what === 'nzbget_blind' && p.path; })[0];
+    var asks = unseen || blind;
+    var mapping = unseen ? words(unseen, data).form : blind && {
+      label: 'What NZBGet calls ' + blind.path, help: 'NZBGet looks for it before anything is set.',
+      again: 'NZBGet doesn’t see that one either.', confirm: { title: 'Save this folder name?' }
+    };
 
     function under(p, i) {
       var w = words(p, data);
-      var out = '<p>' + (i ? '<b>' + esc(w.title) + '.</b> ' : '') + esc(w.text) + (w.todo ? ' ' + esc(w.todo) : '') + '</p>';
+      var out = '<p>' + (i ? '<b>' + esc(w.title) + '.</b> ' : '') + esc(w.text) + (w.todo && p !== blind ? ' ' + esc(w.todo) : '') + '</p>';
       if (p.code === 'nzbget_no_history') out += '<div class="fs-cat"><span>KeepHistory</span>' + ui.copy('30') + '</div>';
-      if (p === unseen) {
+      if (p === asks) {
         out += '<div class="fs-map">' + ui.field({ name: 'path', label: esc(mapping.label), help: mapping.help, mono: true,
           error: d.again ? mapping.again : '' }) + '</div>';
       }
@@ -289,7 +295,7 @@
     var sign = f.in[0];
     function primary(label) { return '<button type="submit" class="btn btn--primary btn--lg">' + label + '</button>'; }
     var press, acts;
-    if (unseen) {
+    if (asks) {
       /* First of all, as nothing else saves what is typed for it. */
       acts = primary('Save and check') + again;
     } else if (sign && sign.code === 'nzbget_off') {
@@ -310,11 +316,11 @@
     var forget;
     return {
       wire: function (form) {
-        if (unseen) forget = ui.draft(form, 'folder ' + unseen.path);
+        if (asks) forget = ui.draft(form, 'folder ' + asks.path);
         var plex = form.querySelector('[data-plex]');
         if (plex) plex.addEventListener('click', function () { ctx.show('plex'); });
         /* Put right in NZBGet, the part goes on without a press. A folder being typed is left alone. */
-        if (!unseen) {
+        if (!asks) {
           follow(body, function (now) {
             if (gist(now) === gist(data)) return false;
             var held = form.contains(document.activeElement);
@@ -327,7 +333,7 @@
         }
       },
       html: (d.note ? ui.msg(esc(d.note), '', 'warn') : '') + list(lines) +
-        (missing && !unseen ? '<details class="fold-more"><summary>Add them by hand' + ui.icon('i-chevron-down') + '</summary><div class="fs-tell">' + byHand(data) + '</div></details>' : '') +
+        (missing && !asks ? '<details class="fold-more"><summary>Add them by hand' + ui.icon('i-chevron-down') + '</summary><div class="fs-tell">' + byHand(data) + '</div></details>' : '') +
         '<p class="fs-bad" role="alert"></p>',
       acts: acts,
       submit: function (form, btn) {
@@ -335,11 +341,12 @@
         var request = press && press[2], label = press && press[0], confirm = press && { title: press[1] };
         if (!press) {
           var value = ui.val(form, 'path');
-          if (value.charAt(0) !== '/') { ui.refuse(form, 'path', value ? 'Type the whole path, starting with a slash.' : 'Enter the folder.'); return; }
+          if (!/^(\/|[a-z]:)/i.test(value)) { ui.refuse(form, 'path', value ? 'Type the whole path, starting with a slash.' : 'Enter the folder.'); return; }
           label = 'Checking…';
           confirm = mapping.confirm;
           request = function () {
-            return MM.api.post('/api/engine/path-mappings', { client_id: client.id, remote_prefix: unseen.path, local_prefix: value });
+            return MM.api.post('/api/engine/path-mappings', 
+              { client_id: client.id, remote_prefix: blind ? value : unseen.path, local_prefix: blind ? blind.path : value });
           };
         }
         var at = document.activeElement, held = form.contains(at), live = body.live(), undo = ui.busy(btn, label);

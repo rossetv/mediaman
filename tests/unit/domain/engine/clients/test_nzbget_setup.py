@@ -135,6 +135,9 @@ class StandInNzbget:
         self.started = nzbget_setup.time.monotonic() - 3600
         self.queue: list[dict] = []
         self.resumes_in = 0
+        #: The folders tested, and why NZBGet cannot make a file in one.
+        self.tested: list[str] = []
+        self.why_not = lambda _folder: ""
         self.read_only = False
         #: What the disk makes of each file written.
         self.damage = lambda data: data
@@ -194,6 +197,13 @@ class StandInNzbget:
         if method == "resumedownload":
             self.status["DownloadPaused"] = False
             return self._reply(b"true")
+        if method == "testdiskspeed":
+            self.tested.append(json.loads(body)["params"][0])
+            why = self.why_not(self.tested[-1])
+            if not why:
+                return self._reply(b'{"SizeMB": 9, "DurationMS": 1000}')
+            said = f"Failed to create test file: {why}"
+            return self._response(json_data={"error": {"code": 2, "message": said}})
         if method == "pausedownload":
             self.status["DownloadPaused"] = True
             return self._reply(b"true")

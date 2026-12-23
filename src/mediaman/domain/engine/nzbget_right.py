@@ -14,6 +14,7 @@ needed, as what comes could not be filed (``holds``). Each look works that out f
 from __future__ import annotations
 
 import logging
+import shutil
 import sqlite3
 import threading
 import time
@@ -47,6 +48,8 @@ _PASSING = frozenset({"nzbget_busy", "nzbget_paused", "nzbget_restart"})
 _NOT_TRIED = _PASSING | {"nzbget_old", "nzbget_login", "nzbget_unloaded", "nzbget_start_options"}
 #: What a missing category waits for that is a problem of its own.
 _UNSEEN = "folder_unseen"
+#: NZBGet does not have a library's folder under the name it was to be given.
+_BLIND = "nzbget_blind"
 #: A library on a disk whose name in NZBGet does not follow from the folders already told.
 _UNKNOWN = "folder_unknown"
 _SETTING = (
@@ -74,6 +77,8 @@ class _Stand(NamedTuple):
     kinds: tuple[str, ...] = ()
     code: str = ""
     text: str = _SETTING
+    #: The library folder a person is asked NZBGet's name for.
+    path: str | None = None
 
 
 _lock = threading.Lock()
@@ -87,6 +92,10 @@ _stand: _Stand | None = None
 _wait: tuple[float, float] = (0.0, 0.0)
 #: What NZBGet lacked when it was last restarted for it, and how often that has not helped.
 _vain: tuple[object, int] = (None, 0)
+#: What NZBGet said of each folder it was to be given, asked once for each.
+_seen: dict[str, str] = {}
+#: The room a disk needs for NZBGet's test of it, which writes as much as it can in a second.
+_ROOM_FOR_TEST = 5 * 1024**3
 #: What was last done, and when.
 _done: tuple[str, float] = ("", 0.0)
 
@@ -143,7 +152,7 @@ def told(problems: Iterable[Problem], mode: str, *, read: bool = True) -> list[P
     )
     # One that waits while downloads go on is a note beside them, and has nothing to be named by.
     what = (stand.code or "setting") if stand.holds or stand.state == "refused" else None
-    said = Problem(code, "wait", at, about, stand.text, kinds=kinds, what=what)
+    said = Problem(code, "wait", at, about, stand.text, kinds=kinds, what=what, path=stand.path)
     if stand.state != "refused":
         return [*others, said]
     if stand.holds:
@@ -175,6 +184,20 @@ def _tell(conn: sqlite3.Connection, stand: _Stand) -> None:
     if held and not stand.holds:
         for unit, reason in news_server.unsent(conn):
             enqueue(conn, unit, reason, now_iso())
+
+
+def _asks(
+    conn: sqlite3.Connection, client: NzbgetClient, folder: str, category: str, named: str
+) -> str:
+    """What NZBGet says of the folder of *category* in the library *folder*, which it calls
+    *named*. "unknown" where it is not asked: mediaman has to make the folder first, and the disk
+    needs room for the test."""
+    if named not in _seen:
+        here = nzbget_setup.incoming_dest(folder, category, []) or ""
+        made = nzbget_setup.make_incoming(conn, here)[1]
+        room = made and shutil.disk_usage(here).free > _ROOM_FOR_TEST
+        _seen[named] = nzbget_setup.sees(client, named) if room else "unknown"
+    return _seen[named]
 
 
 def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
@@ -216,6 +239,7 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
         return False
     if before is None or asked:
         _wait, _vain = (0.0, 0.0), (None, 0)
+        _seen.clear()
 
     # With no name told NZBGet may have any for a folder that is there: it is left as it is.
     move = bool(names.pairs)
@@ -234,8 +258,9 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
         code: str = "",
         text: str = _SETTING,
         holds: bool = new,
+        path: str | None = None,
     ) -> None:
-        _tell(conn, _Stand(key, state, holds, kinds, code, text.replace("'", "’")))
+        _tell(conn, _Stand(key, state, holds, kinds, code, text.replace("'", "’"), path))
 
     # A folder is written only under the name NZBGet has for it: a guess would have NZBGet make it
     # where nobody finds what comes.
@@ -249,12 +274,30 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
             f"mediaman does not know what NZBGet calls {folders[unknown[0].lower()][1]}. In NZBGet under "
             f"Settings, Categories, add {unknown[0]} with that folder.",
         )
+    blind = None
+    try:
+        for name in [n for n in todo if n in (*runs.missing, *runs.moved)]:
+            folder = folders[name.lower()][1]
+            answer = "no" if blind else _asks(conn, client, folder, name, todo[name])
+            if answer == "no":
+                blind = blind or folder
+                left = (_BLIND, f"NZBGet does not see {blind} under that name.")
+            elif answer == "shut":
+                left = (
+                    "nzbget_shut",
+                    f"NZBGet may not write in {todo[name]}. Give it the right to.",
+                )
+            if answer in ("no", "shut"):
+                del todo[name]
+    except nzbget_setup.SetupNotDone as exc:
+        tell("waits", exc.code, str(exc))
+        return False
     if not todo and not lacks.renaming:
         if left is None:
             read_cache.forget_all()  # what it said before it was put right by hand
             _tell(conn, _Stand(key, "right", False))
         else:
-            tell("refused", *left)
+            tell("refused", *left, path=blind)
         return False
     if before is not None and time.monotonic() < _wait[0]:
         _tell(conn, before._replace(holds=new, kinds=kinds))

@@ -394,6 +394,12 @@
       var several = (p.kinds || []).length > 1;
       var page = BASE + '/library-' + ((p.kinds || [])[0] || 'movie');
       if (p.level === 'wait') return settingUp(p);
+      if (p.what === 'nzbget_blind') {
+        return folder(p, 'NZBGet sees your folders under another name', p.text, {
+          todo: 'Say what NZBGet calls it, under Folders with two names.',
+          acts: [go(BASE + '/nzbget', 'Tell mediaman'), check('nzbget', 'Check again', 'ghost')]
+        });
+      }
       // Why mediaman cannot add them by itself.
       if (p.what) {
         return folder(p, all ? 'mediaman can’t set NZBGet up' : 'NZBGet has no place for ' + kindsOf(p), p.text, {

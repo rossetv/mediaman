@@ -18,10 +18,12 @@ import logging
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import NamedTuple
+from pathlib import Path
+from typing import Literal, NamedTuple
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.importing.cleanup import INCOMING
@@ -194,6 +196,64 @@ def incoming_dest(folder: str, category: str, names: Sequence[tuple[str, str]]) 
     if names and not _covered(local, names):
         return None
     return PathMapper((ours, theirs) for theirs, ours in names).map(local)
+
+
+def make_incoming(conn: sqlite3.Connection, path: str) -> tuple[bool | None, bool]:
+    """Make the folder *path* where only mediaman's own part of it is missing, as NZBGet's category
+    folder is before the first download. Whether it is there or may be made, None when its disk does
+    not answer; and whether it is there now, which mediaman may not have the right to see to."""
+    from mediaman.domain.engine import quality_files
+    from mediaman.domain.engine.library import presence
+
+    here = quality_files.is_folder(conn, path)
+    if here is not False:
+        return here, bool(here)
+    typed = Path(path)
+    above = next((p for p in typed.parents if quality_files.is_folder(conn, str(p))), None)
+    parts = typed.parts
+    if not above or ".." in parts or INCOMING not in parts[: len(above.parts) + 1]:
+        return False, False
+    media = Path(*parts[: parts.index(INCOMING)])
+    missing = [p for p in (typed, *typed.parents) if p.is_relative_to(above)][-2::-1]
+    # A file or a dangling link in the way is not a folder to be made, nothing is made
+    # through a link out of the media folder, nor on what a disk that is away left.
+    try:
+        if (
+            os.path.lexists(missing[0])
+            or not Path(os.path.realpath(above)).is_relative_to(os.path.realpath(media))
+            or presence.is_away(conn, str(media), presence.look(str(media)))
+        ):
+            return False, False
+    except OSError:
+        return False, False
+    try:
+        for folder in missing:
+            folder.mkdir(exist_ok=True)
+            parent = folder.parent.stat()
+            with contextlib.suppress(OSError):
+                os.chown(folder, -1, parent.st_gid)
+            # After the group: a change of group drops the setgid bit. NZBGet often runs as
+            # another user, and mediaman keeps its own access.
+            with contextlib.suppress(OSError):
+                folder.chmod(stat.S_IMODE(parent.st_mode) | stat.S_IRWXU)
+    except OSError:
+        return True, False
+    return True, True
+
+
+def sees(client: NzbgetClient, folder: str) -> Literal["yes", "no", "shut", "unknown"]:
+    """Whether NZBGet has *folder*, by its own name, and may write there: its disk test opens a
+    file in it. It writes for a second, the least it takes, and takes the file away again, so it
+    is asked only while nothing is under way, else SetupNotDone is raised."""
+    _check_idle(client)
+    try:
+        client.call("testdiskspeed", [folder, 0, 1, 1])
+    except DownloadClientError as exc:
+        if "No such file or directory" in str(exc):
+            return "no"
+        shut = ("Permission denied", "Read-only file system")
+        return "shut" if any(why in str(exc) for why in shut) else "unknown"
+    return "yes"
 
 
 class Needs(NamedTuple):
