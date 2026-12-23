@@ -177,17 +177,3 @@ def test_html_entities_in_a_movie_title_are_decoded():
         parse_movie("Made Up Salt &amp;amp; Pepper 2020 1080p BluRay x264-GRP").title
         == "Made Up Salt & Pepper"
     )
-
-
-@pytest.mark.parametrize(
-    ("name", "bare"),
-    [
-        ("Plain.Old.Harbour.Title.1080p.BluRay.x264-GRPA", "Plain Old Harbour Title"),
-        ("[Grp] Niwa no Tetsu Movie - Haiga (1080p) [E8D7C6B5].mkv", "Niwa no Tetsu Movie - Haiga"),
-        ("Plain.Old.Harbour.Title.Recap.720p.WEB-GRP", "Plain Old Harbour Title Recap"),
-        ("Plain.Old.Harbour.Title-GRP", ""),
-    ],
-)
-def test_a_name_without_a_year_gives_only_what_stands_before_its_resolution(name, bare):
-    parsed = parse_movie(name)
-    assert (parsed.unparsed, parsed.title, parsed.bare_title) == (True, "", bare)

@@ -12,14 +12,7 @@ from mediaman.domain.engine.api import RejectionKind, Release, TitleKey
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.profiles import file_standing
 from mediaman.domain.engine.decide.specs import evaluate
-from mediaman.domain.engine.decide.types import (
-    Episode,
-    KnownName,
-    Reason,
-    TitleContext,
-    Unit,
-    Verdict,
-)
+from mediaman.domain.engine.decide.types import Episode, Reason, TitleContext, Unit, Verdict
 from mediaman.domain.engine.decide.whose import Show, Told
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release import quality as q
@@ -722,34 +715,3 @@ def test_a_raw_anime_copy_never_replaces_a_file(group, raw) -> None:
     assert _anime(name).accepted
     there = {"standings": {102: Standing(q.WEBDL_720P)}}
     assert _anime(name, **there).accepted is not raw
-
-
-_LONG = "Niwa no Tetsu Movie: Haiga"
-_BARE = "[Grp] Niwa no Tetsu Movie - Haiga (1080p) [E8D7C6B5].mkv"
-
-
-def _alone(**changes) -> TitleContext:
-    return _movie(**{"aliases": (_LONG, "Iron Garden"), "no_namesakes": True, **changes})
-
-
-def test_a_post_without_a_year_is_taken_by_a_long_other_name_of_a_film_with_no_namesake() -> None:
-    assert _judge(_BARE, _alone()).accepted
-
-
-@pytest.mark.parametrize(
-    ("name", "changes"),
-    [
-        (_BARE, {"no_namesakes": False}),  # a namesake, or none asked about yet
-        (_BARE, {"shared": {_LONG: frozenset({KnownName("movie", 8, 1996)})}}),
-        ("Niwa.no.Tetsu.Movie.Haiga.Recap.1080p.WEB-GRP", {}),
-        ("Niwa.no.Tetsu.Movie.1080p.WEB-GRP", {}),
-        ("Iron.Garden.1080p.WEB-GRP", {}),  # a name of few words may be anybody's
-        ("The.Lord.of.Things.1080p.WEB-GRP", {}),  # as may the title, whatever its year
-    ],
-)
-def test_any_other_post_without_a_year_is_refused(name, changes) -> None:
-    assert not _judge(name, _alone(**changes)).accepted
-
-
-def test_a_post_without_a_year_tagged_with_another_films_id_is_refused() -> None:
-    assert not _judge(_BARE, _alone(), imdbid="tt7654321").accepted

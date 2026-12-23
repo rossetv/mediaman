@@ -306,7 +306,7 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
         "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)
     ).fetchone()
     film, *others = namesakes.films(conn, slot)
-    years = (movie["year"], *(o.year for o in others))
+    years = {movie["year"], *(o.year for o in others)}
     return replace(
         base,
         show=film,
@@ -317,8 +317,7 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
         if movie["file_id"] is None
         else frozenset(),
         # The film's own is among them where another of its year is known.
-        namesake_years=frozenset(o.year for o in others if o.year) if all(years) else None,
-        no_namesakes=not others and namesakes.learned(conn, slot, film=True)[0] is not None,
+        namesake_years=None if None in years else frozenset(o.year for o in others if o.year),
         wanted=frozenset({slot}) if movie["monitored"] and not evicted else frozenset(),
         evicted=frozenset({slot}) if evicted else frozenset(),
         standings=standings,
