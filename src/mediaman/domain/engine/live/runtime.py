@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from mediaman.domain.engine import failures, test_run
+from mediaman.domain.engine import failures
 from mediaman.domain.engine.api import EngineUnavailable, EventKind
 from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -51,7 +51,6 @@ from mediaman.domain.engine.live.config import (
     SavedClient,
     SavedPaths,
     build_slots,
-    media_roots,
 )
 from mediaman.domain.engine.metadata.anime_lists import AnimeLists
 from mediaman.domain.engine.metadata.refresh import (
@@ -81,7 +80,6 @@ SEARCH_EVERY_S = 60.0
 QUEUE_EVERY_S = 300.0
 REFRESH_EVERY_S = 300.0
 SETTINGS_EVERY_S = 300.0
-LEFTOVERS_EVERY_S = 60.0
 LIBRARIES_EVERY_S = 300.0
 PRUNE_EVERY_S = 3600.0
 #: The anime list fetches itself only when a week old, so a daily ask is enough.
@@ -302,28 +300,6 @@ class Runtime:
                 build_slots(self._connect(), self._secret_key, slots, connect=self._connect)
                 runner.set_indexers(list(slots.values()))
 
-        # What an engine test cut short by a restart left. On its own thread, as the download
-        # client may be slow to answer.
-        leftovers = threading.Thread(
-            target=test_run.clear_leftovers,
-            args=(
-                self._data_dir,
-                None if setup is None else setup.client,
-                PathMapper([]) if setup is None else setup.mapper,
-                media_roots(conn),
-            ),
-            name="engine-test-leftovers",
-            daemon=True,
-        )
-        self._launch(leftovers.start, lambda: None)
-
-        def test_leftovers() -> None:
-            # What a test could not remove from NZBGet while it did not answer.
-            if test_run.cleanup_due() and (now := saved.setup()):
-                test_run.retry_cleanup(
-                    self._data_dir, now.client, now.mapper, media_roots(self._connect())
-                )
-
         # Before any search: it says which libraries are there.
         self.ticker.register(
             "libraries",
@@ -331,7 +307,6 @@ class Runtime:
             lambda: presence.note_seen(self._connect(), mark_root),
         )
         self._register_jobs(runner, reload_indexers)
-        self.ticker.register("test-leftovers", LEFTOVERS_EVERY_S, test_leftovers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
         return RuntimeParts(
             mode=mode,

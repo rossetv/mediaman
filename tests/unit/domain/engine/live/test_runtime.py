@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, failures, state, test_run
+from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -506,31 +506,6 @@ def test_a_title_added_while_a_new_tmdb_token_is_taken_up_waits_for_its_client(
     assert raised == [UnknownTitle]
 
 
-def test_the_start_clears_what_an_engine_test_left(conn, monkeypatch, tmp_path, stopped):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-    left = DownloadJob(
-        client_id="5",
-        tracking_id="mm-test-old",
-        name="old",
-        status=JobStatus.FAILED,
-        category="mm-test",
-        total_bytes=1,
-        remaining_bytes=0,
-        in_history=True,
-    )
-    removed: list[DownloadJob] = []
-    world.client.history = lambda: [] if removed else [left]
-    world.client.remove = removed.append
-    folder = tmp_path / "engine-test-old"
-    folder.mkdir()
-
-    world.runtime.start()
-
-    world.wait_for(lambda: not folder.exists())
-    world.wait_for(lambda: removed == [left])
-
-
 def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothing(
     conn, monkeypatch, tmp_path
 ):
@@ -860,23 +835,6 @@ def test_a_download_that_failed_by_itself_waits_for_the_ticker_to_search_again(
 
     assert search_state.waiting_units(conn) == {Unit("movie", 1)}
     assert pool.given == []
-
-
-@pytest.mark.parametrize("owed", [True, False])
-def test_what_a_test_left_in_nzbget_is_tried_again_only_while_it_is_still_there(
-    conn, monkeypatch, tmp_path, stopped, owed
-):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-    assert world.runtime.start() is not None
-    cleared = []
-    monkeypatch.setattr(test_run, "cleanup_due", lambda: owed)
-    monkeypatch.setattr(test_run, "retry_cleanup", lambda *args: cleared.append(args[1]))
-
-    job, _due = world.runtime.ticker._due["test-leftovers"]
-    job.fn()
-
-    assert cleared == ([world.client] if owed else [])
 
 
 @pytest.mark.parametrize(
