@@ -61,6 +61,7 @@
 .setg-pg .ov-storage .bar.skel { background: var(--s4); box-shadow: none; }
 /* The served stand-ins for what is to be read, holding its room. */
 .setg-pg .ov-storage .bar.skel ~ :is(#ov-storage-sum, #ov-storage-note),
+.setg-pg .ov-storage .bar.skel ~ .chips .chip-note,
 .setg-pg .ov-storage .bar.skel ~ .ov-key b { visibility: hidden; }
 .setg-pg .ov-storage .big { min-height: 1lh; }
 .setg-pg .ov-storage :is(.bar, .ov-key)[hidden] { display: none; }

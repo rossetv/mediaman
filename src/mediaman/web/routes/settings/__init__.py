@@ -41,6 +41,7 @@ from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
 from mediaman.web.repository.settings import fetch_encrypted_key_set, load_settings
+from mediaman.web.routes.dashboard._data import storage_shape
 from mediaman.web.routes.settings.ai_budget import router as ai_budget_router
 from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
@@ -208,6 +209,7 @@ def settings_page(request: Request) -> Response:
             "engine_settings": engine_settings_shown(),
             "engine_on": engine_mode() == "on",
             "files_to_check": _to_check(conn),
+            "storage_shape": storage_shape(conn),
             # Neither waits on a disk or on NZBGet: the page reads the rest.
             "setup_state": _sent_with_pane(
                 "setup", partial(state.admin_state, conn, username, look=False)

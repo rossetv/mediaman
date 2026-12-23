@@ -12,8 +12,10 @@ from fastapi.testclient import TestClient
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.engine.library import store
 from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.web.routes.dashboard import _data as dashboard_data
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
+from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
@@ -117,6 +119,36 @@ def test_the_pane_waits_on_no_disk(admin, monkeypatch, conn, tmp_path):
 
     assert _state(html) is not None and _known(html) is not None
     assert looked == []
+
+
+def _storage_card(html: str) -> str:
+    return html[html.index('class="ov-card ov-storage"') : html.index('class="ov-card ov-scan"')]
+
+
+def test_with_no_storage_set_up_the_pane_comes_with_the_small_card(admin, monkeypatch):
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
+
+    card = _storage_card(admin.get("/settings?pane=1").text)
+
+    assert re.search(r'id="ov-storage-bar"[^>]* hidden', card)
+    assert re.search(r'id="ov-storage-key"[^>]* hidden', card)
+    assert "chip-dot--loading" not in card
+
+
+def test_library_folders_or_a_media_folder_once_read_get_the_whole_card(admin, monkeypatch, conn):
+    read = {dashboard_data._get_media_path(): (0.0, {"total_bytes": 1})}
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", read)
+    media = _storage_card(admin.get("/settings?pane=1").text)
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
+    folders = json.dumps({"1": {"path": "/media/films"}})
+    insert_settings(conn, plex_libraries=json.dumps(["1"]), disk_thresholds=folders)
+    libraries = _storage_card(admin.get("/settings?pane=1").text)
+
+    for card in (media, libraries):
+        assert "chip-dot--loading" in card
+        assert not re.search(r'id="ov-storage-bar"[^>]* hidden', card)
+    assert "Whole media folder" in media
+    assert "Whole media folder" not in libraries
 
 
 @pytest.mark.parametrize("mode", ["shadow", "on"])
