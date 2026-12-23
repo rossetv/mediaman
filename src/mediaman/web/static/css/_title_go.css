@@ -10,7 +10,7 @@
   /* The round buttons stand beside it, and with a trailer under it, beside that. */
   .ttl__actions:has(> .ttl-go) > .btn.ttl-go { flex: 1 1 0; min-width: max-content; }
   .ttl__actions:has(> .ttl__trailer) > .btn.ttl-go { flex: 1 1 100%; }
-  .ttl__actions:has(> .ttl-go) > .btn.ttl__trailer { flex: 1 1 0; min-width: 0; }
+  .ttl__actions:has(> .ttl-go) > .btn.ttl__trailer { flex: 1 1 0; min-width: max-content; }
 }
 
 .ttl__actions > .btn.ttl-go.is-off { opacity: 1; background: var(--s3); color: var(--t2); cursor: progress; }
