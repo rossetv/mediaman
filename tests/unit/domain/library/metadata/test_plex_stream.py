@@ -38,6 +38,7 @@ from mediaman.domain.library.metadata.plex_stream import (
     StreamGone,
     StreamManager,
     StreamReplaced,
+    StreamStopped,
     TooManyReads,
     TooManyStarts,
     TooManyStreams,
@@ -2987,6 +2988,40 @@ class FakeProcess:
 
     def kill(self) -> None:
         self.killed = True
+
+
+@pytest.mark.parametrize(
+    ("drop", "told"),
+    [
+        (_stop, StreamStopped),
+        (_reap, StreamGone),
+        (_replace, StreamReplaced),
+        (_stop_all, StreamGone),
+    ],
+)
+def test_a_stream_that_ends_cancels_its_own_reads_and_no_other(
+    levelling, leveller, clock, drop, told
+):
+    stream_id = _start(levelling, level=True)
+    others = _start(levelling, "bob", level=True)
+    read, bystander = SegmentRead(stream_id, "alice"), SegmentRead(others, "bob")
+    levelling.claim_read(bystander)
+    levelling.claim_read(read)
+    process = FakeProcess()
+
+    def ended_while_levelling(segment, hold):
+        hold(process)
+        # Only the first viewer's stream is to be idle when the reaper comes.
+        levelling._streams[others].last_access += plex_stream.IDLE_TIMEOUT_SECONDS + 1
+        drop(levelling, stream_id, clock)
+        assert process.killed
+        raise LevelError("exit", -9)
+
+    leveller.on_level = ended_while_levelling
+    with pytest.raises(told):
+        _whole(levelling, read, "00000.ts")
+
+    assert bystander.unwanted is (drop is _stop_all)
 
 
 @pytest.mark.parametrize("cancel_first", [False, True])

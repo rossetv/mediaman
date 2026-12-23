@@ -1090,6 +1090,7 @@ class StreamManager:
         ids = [sid for sid, s in self._streams.items() if s.item == (user, rating_key)]
         self._replaced.update((sid, (now, (user, rating_key), order)) for sid in ids)
         dropped = [self._streams.pop(sid) for sid in ids]
+        self._cancel_reads(ids)
         self._drop_levelling(dropped)
         return {sid: s.session_id for sid, s in zip(ids, dropped, strict=True)}
 
@@ -1315,6 +1316,8 @@ class StreamManager:
         # Whatever the leveller raises, the segment plays unlevelled rather than breaking the stream.
         except Exception as exc:
             if read.unwanted:
+                # Says how the stream ended, where it did.
+                self.peek(read.stream_id, read.user)
                 raise StreamGone("the segment is no longer wanted") from None
             kind = getattr(exc, "kind", type(exc).__name__)
             # The next segment warms up from this one as it plays, so its join does not click.
@@ -1556,6 +1559,13 @@ class StreamManager:
                 raise StreamGone("stream is gone")
             return self._info(stream, stream.last_access)
 
+    def _cancel_reads(self, ids: Iterable[str]) -> None:
+        """Cancel the reads of the streams *ids*, which ended; the lock must be held."""
+        ended = set(ids)
+        for read in self._reads:
+            if read.stream_id in ended:
+                read.cancel()
+
     def stop(self, stream_id: str, user: str) -> None:
         """Stop the stream, and mark it stopped on purpose; one the reaper stopped is marked too."""
         with self._lock:
@@ -1572,6 +1582,7 @@ class StreamManager:
             if stream is None or stream.user != user:
                 raise StreamGone("stream is gone")
             del self._streams[stream_id]
+            self._cancel_reads([stream_id])
             self._drop_levelling([stream])
             viewing = self._viewings.get(stream.item)
             if viewing is not None:
@@ -1595,6 +1606,7 @@ class StreamManager:
         start of one plays.
         """
         ended = {sid: self._streams.pop(sid) for sid in ids}
+        self._cancel_reads(ended)
         self._drop_levelling(ended.values())
         self._note_unsaved(ended.values())
         for stream in ended.values():
@@ -1722,6 +1734,7 @@ class StreamManager:
         """Stop every live stream on Plex, waiting at most *budget* seconds in all."""
         with self._lock:
             sessions = [s.session_id for s in self._streams.values()]
+            self._cancel_reads(self._streams)
             self._drop_levelling(self._streams.values())
             # A Cast goes on after the restart, and its page may be asleep: its place so far.
             self._note_unsaved(self._streams.values())
