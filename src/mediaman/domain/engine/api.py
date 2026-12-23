@@ -307,6 +307,8 @@ class QueueItem:
     attention: str = ""
     #: Held only while a disk is away: it goes on by itself once that is back.
     disk_away: bool = False
+    #: Its library's folder is empty and waits for a person's yes: the page of Settings that asks.
+    asks: str | None = None
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
     searches: int = 0

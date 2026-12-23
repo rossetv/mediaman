@@ -918,3 +918,22 @@ def test_a_library_whose_disk_is_away_is_told_though_its_empty_folder_is_still_t
     assert (told["what"], told["level"], told["path"]) == ("away", "stop", str(films))
     assert told["kinds"] == ["movie"]
     assert told["text"] == presence.why_away(conn, str(films))
+
+
+def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
+    api, working, conn, folders
+):
+    presence.note_seen(conn, lambda _: True)
+    shows = str(folders / "tv")
+    _grab(conn, working["client"], held=f"the root folder {shows} is not mounted")
+    root = conn.execute("SELECT id FROM engine_root_folders WHERE path = ?", (shows,)).fetchone()
+    conn.execute("UPDATE engine_series SET root_folder_id = ?", (root["id"],))
+    conn.commit()
+
+    body = _read(api)
+
+    asks = [p["asks"] for p in body["problems"] if p.get("path") == shows]
+    assert asks and set(asks) == {"settings/files/library-tv"}
+    assert [h["reason"] for h in body["held"]] == [
+        "The TV folder is empty. Say whether its disk is connected."
+    ]

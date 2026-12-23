@@ -65,6 +65,14 @@
 
   D.toldAs = function (word, admin) { return (!admin && VIEWERS[word]) || TOLD[word] || ''; };
 
+  /* What is said where the library's folder is empty and waits for a yes, not for a disk; ''
+   * where it does not. *item.asks* is the page an admin says it on, '' to a viewer. */
+  function waitsFor(item) {
+    if (typeof item.asks !== 'string') return '';
+    return 'The ' + (item.kind === 'show' ? 'TV' : 'films') + ' folder is empty. ' +
+      (item.asks ? 'Say whether its disk is connected.' : 'It waits for an admin.');
+  }
+
   function known(n) { return typeof n === 'number' && isFinite(n); }
   function line() { return Array.prototype.filter.call(arguments, Boolean).join(' · '); }
 
@@ -202,7 +210,7 @@
     var got = some(item) || percent;
     if (isStuck(item)) {
       if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
-      return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? DISK_AWAY : 'An admin has to sort this one out.', { pct: share(item) });
+      return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? waitsFor(item) || DISK_AWAY : 'An admin has to sort this one out.', { pct: share(item) });
     }
     switch (state) {
       case 'downloading': {
@@ -239,6 +247,7 @@
       case 'stuck':
       case 'given_up':
         if (setup) return said('Not looking yet', setup);
+        if (waitsFor(item)) return said('On hold', waitsFor(item));
         looking = item.looking || item.told === 'another' || (state === 'searching' && !item.told && item.group === 'way');
         if (looking) {
           return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
@@ -337,6 +346,7 @@
         return [sizeOf(item)];
       case 'searching':
       case 'stuck':
+        if (waitsFor(item)) return [waitsFor(item)];
         if (item.looking || (!item.told && item.group === 'way')) {
           if (item.told === 'another' || item.copy) return [TOLD.another];
           return [!item.told && item.group === 'way' ? 'Looking for a copy. Most are found within a few minutes.' : 'Looking for a copy.'];
@@ -346,6 +356,7 @@
           item.next_look ? nextLook(item.next_look) : ''
         ];
       case 'given_up':
+        if (waitsFor(item)) return [waitsFor(item)];
         return ['Every copy so far failed. mediaman still looks once a week.', item.next_look ? nextLook(item.next_look) : ''];
       case 'coming': {
         var day = dayOf(item.day);
@@ -438,6 +449,7 @@
     not_writable: [FILE, 'mediaman can’t write to your library folders.'],
     folder_missing: [FILE, 'A library folder is missing.'],
     library_away: [FILE, 'A library folder can’t be reached.'],
+    library_empty: [FILE, 'A library folder is empty. Say whether its disk is connected.'],
     folder_slow: [FILE, 'The disks of your libraries are slow to answer.']
   };
   // Not set up yet: nothing is wrong.

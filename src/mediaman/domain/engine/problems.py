@@ -139,6 +139,8 @@ class Problem:
     days: int | None = None
     #: Each library's own folder, where the problem has several and ``path`` names only one.
     folders: tuple[tuple[str, str], ...] = ()
+    #: The folder is empty and waits for a person's yes: the page of Settings that asks.
+    asks: str | None = None
 
 
 @dataclass(frozen=True)

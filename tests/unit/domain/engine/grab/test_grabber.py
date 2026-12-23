@@ -39,7 +39,7 @@ from mediaman.domain.engine.decide.types import (
     Verdict,
 )
 from mediaman.domain.engine.grab import grabber as grabber_module
-from mediaman.domain.engine.grab.grabber import Grabber, LibraryAway, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, LibraryAsks, LibraryAway, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import (
     NewznabIndexerError,
@@ -1205,3 +1205,17 @@ def test_a_release_a_person_picked_is_asked_for_however_many_of_the_title_are_go
     engine = LiveEngine(SimpleNamespace(mode="on", grabber=g, runner=runner))  # type: ignore[arg-type]
     engine.grab(object(), picked=True)  # type: ignore[arg-type]
     assert len(source.links) == 6 and len(world.client.adds) == 1
+
+
+def test_nothing_is_taken_for_an_empty_folder_and_the_refusal_says_it_waits_for_a_yes(
+    world, library
+):
+    world.conn.execute("DELETE FROM media_items")
+    world.conn.commit()
+    presence.note_seen(world.conn, lambda _: True)
+    ctx = world.tv()
+
+    with pytest.raises(LibraryAsks) as refused:
+        world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="press")
+
+    assert refused.value.kind == "tv"

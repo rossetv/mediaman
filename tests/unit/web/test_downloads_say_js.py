@@ -380,3 +380,11 @@ def test_a_failed_copy_waiting_its_turn_says_it_failed_and_that_another_is_looke
         ]
     )
     assert "Not found yet" not in said and "failed" in said and "turn comes" in said
+
+
+def test_a_title_of_an_empty_folder_waits_for_a_yes_and_not_for_an_absent_disk() -> None:
+    told = _run("emptyFolder")
+    words = "The films folder is empty. Say whether its disk is connected."
+    assert (told["sub"], told["facts"]) == (words, words)
+    assert told["viewers"] == "The films folder is empty. It waits for an admin."
+    assert told["notes"] == ["A library folder is empty. Say whether its disk is connected."]

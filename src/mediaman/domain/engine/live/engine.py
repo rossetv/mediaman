@@ -42,7 +42,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.run import KEPT_SQL, disk_is_away
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
-from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.library import asking, presence, store
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
@@ -52,7 +52,6 @@ from mediaman.domain.engine.library.wanted import (
 )
 from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
-from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import GRAB_STATES, LET_GO_SQL, TRIED_ANOTHER, own_transaction
@@ -639,6 +638,9 @@ class LiveEngine:
                 ref = EpisodeRef(r["season_number"], r["episode_number"])
                 episodes[r["grab_id"]].append((ref, r["title"] or ""))
         titles = _titles(conn, {(g["kind"], g["title_id"]) for g in grabs})
+        # Only what is held tells of its folder, and telling reads the disks.
+        held_any = any(g["state"] == "held" for g in grabs)
+        waiting = asking.titles(conn) if held_any and self._parts.mode == "on" else {}
         items = []
         for g in grabs:
             found = titles.get((g["kind"], g["title_id"]))
@@ -649,6 +651,11 @@ class LiveEngine:
             job = jobs.get(g["tracking_id"])
             held = episodes[g["id"]]
             status = self._status(g, job)
+            unit = (g["kind"], g["title_id"])
+            away = disk_is_away(g["state"], g["last_error"])
+            attention = ""
+            if g["state"] == "held":
+                attention = asking.held_reason(waiting, *unit, g["last_error"] or "")
             items.append(
                 QueueItem(
                     ref=g["tracking_id"],
@@ -666,8 +673,9 @@ class LiveEngine:
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
                     asked=bool(g["asked"]),
-                    attention=plain_reason(g["last_error"] or "") if g["state"] == "held" else "",
-                    disk_away=disk_is_away(g["state"], g["last_error"]),
+                    attention=attention,
+                    disk_away=away,
+                    asks=waiting.get(unit) if away else None,
                 )
             )
         return items
@@ -698,6 +706,7 @@ class LiveEngine:
         doubted = _in_doubt(conn)
         records = planner.attempts(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
+        waiting = asking.titles(conn) if self._parts.mode == "on" else {}
         items = []
         for unit, held in missing.items():
             found = titles.get((unit.kind, unit.title_id))
@@ -709,6 +718,7 @@ class LiveEngine:
             record = records.get(unit)
             gave_up_at = parse_iso_utc(record["gave_up_at"]) if record else None
             failed = record is not None and bool(record["failures"] or gave_up_at)
+            asks = waiting.get((unit.kind, unit.title_id))
             items.append(
                 QueueItem(
                     ref=_search_ref(key, unit),
@@ -729,7 +739,8 @@ class LiveEngine:
                     if progress.unnamed_packs
                     else "",
                     # That a person waits for another copy outlasts a restart in the grab.
-                    looking=progress.looking or unit in another,
+                    looking=(progress.looking or unit in another) and asks is None,
+                    asks=asks,
                     outcome="another"
                     if unit in another
                     else progress.outcome or ("failed" if failed else ""),

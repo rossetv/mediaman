@@ -147,7 +147,7 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
             outage = " ".join(p.text for p in holding)
             unfiled = bool(holding) and all(p.code in _FILING for p in holding)
             # A missing TMDB key stops only asking for new titles.
-            stops = [p.code for p in stopping if p.code != "no_tmdb"]
+            stops = ["library_empty" if p.asks else p.code for p in stopping if p.code != "no_tmdb"]
         except EngineError:
             logger.warning("Failed to read the download engine's queue", exc_info=True)
             return _engine_response(None, ENGINE_DOWN)

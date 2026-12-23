@@ -52,6 +52,14 @@ const scenarios = {
       engine: notes('engine', [], true),
     };
   },
+  emptyFolder: () => {
+    const film = { ...find('admin', 'movie-503'), asks: 'settings/files/library-1' };
+    const theirs = { ...find('viewer', 'movie-502'), stuck: 'disk', asks: '' };
+    return {
+      sub: D.say(film).sub, facts: D.facts(film), viewers: D.say(theirs).sub,
+      notes: D.notes('', ['library_empty'], true, NOW).map((n) => n.line),
+    };
+  },
   filing: () => {
     const moving = { ...find('admin', 'movie-512'), minutes: null };
     return {

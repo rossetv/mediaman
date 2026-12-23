@@ -151,6 +151,13 @@
     return el('div', 'dlp-plan', [el('p', 'dlp-fact', words, { role: 'alert' }), el('ul', '', rows)]);
   }
 
+  /* The way to where an admin says whether the empty folder's disk is connected. */
+  function answerOf(item) {
+    if (!item.asks) return null;
+    var link = el('a', 'btn btn--sm btn--primary', 'Open the library', { href: '/?you=' + item.asks, 'data-act': 'open' });
+    return el('div', 'dlp-acts', [link]);
+  }
+
   /* What stands under a stuck row without opening it. */
   function helpOf(item, view) {
     var plan = view.plans[item.key];
@@ -254,14 +261,14 @@
     });
     // Why a press failed is told under the row, open or shut.
     var help = part('help');
-    help.hidden = !needs && !error;
+    help.hidden = !needs && !error && !item.asks;
     var asked = needs && view.plans[item.key] ? view.plans[item.key].plan : '';
     // From when a question stands there, or another list in it (panel.js).
     if (asked && asked !== help._asked) help._askedAt = Date.now();
     help._ask = !!asked && asked !== help._asked;
     help._asked = asked;
-    var holds = [needs && item.can, needs && view.plans[item.key], needs && view.busy[item.key], error];
-    put(help, holds, function () { return needs ? helpOf(item, view) : [alertLine(error)]; });
+    var holds = [needs && item.can, needs && view.plans[item.key], needs && view.busy[item.key], error, item.asks];
+    put(help, holds, function () { return (needs ? helpOf(item, view) : [alertLine(error)]).concat(answerOf(item)); });
     // A row that shuts keeps what it held, to fold it away.
     if (open) {
       var held = [item, view.outage, view.busy[item.key], D.facts(item, view.outage, view.setup)];

@@ -570,6 +570,19 @@ def test_an_admin_is_told_why_a_season_is_stuck(client, fake):
     assert (part["stuck"], part["why"]) == ("other", "It would not unpack")
 
 
+@pytest.mark.parametrize(("who", "page"), [("alex", "settings/files/library-7"), ("mia", "")])
+def test_a_season_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
+    client, fake, monkeypatch, who, page
+):
+    fake.add_title(SHOW, frozenset({2}))
+    fake.searched(SHOW, 2, outcome="", times=0)
+    queue = fake.queue
+    asks = "settings/files/library-7"
+    monkeypatch.setattr(fake, "queue", lambda: tuple(replace(q, asks=asks) for q in queue()))
+
+    assert _seasons(client, who)[2]["part"]["asks"] == page
+
+
 def _engine_rows(conn, *, follows: str = "all") -> None:
     conn.execute(
         "INSERT INTO engine_series (id, tmdb_id, tvdb_id, title, year, monitored, monitor_new,"

@@ -42,11 +42,12 @@ from mediaman.domain.engine.importing.run import (
     CANNOT_MARK,
     DISK_AWAY,
     FINISH_AWAY,
+    disk_is_away,
     folder_owners,
     is_not_placed,
     waits_for_disk,
 )
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import asking, store, wanted
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
@@ -328,7 +329,10 @@ def retry(
             return ref
         if waits_for_disk("held", missing):
             words = plain_reason(missing)
-            if missing.endswith(CANNOT_MARK):
+            unit = (row["kind"], row["title_id"])
+            if disk_is_away("held", missing) and unit in asking.titles(conn):
+                words = asking.words(row["kind"])
+            elif missing.endswith(CANNOT_MARK):
                 words += ". It’s added by itself once it can"
             elif missing not in (DISK_AWAY, FINISH_AWAY):
                 words += ". It’s added by itself once the disk is back"

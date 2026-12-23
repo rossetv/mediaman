@@ -284,6 +284,13 @@ const scenarios = {
     return out;
   },
 
+  /* What is said of a library whose empty folder waits for a yes, and in the list of sections. */
+  async emptyFolder() {
+    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, asks: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
+    const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }], roots: [root] });
+    return { row: p.F.libs.trouble('1'), nav: p.nav() };
+  },
+
   /* The rows of the first view that lead to what waits, and where each opens. */
   async homeRows() {
     const film = { file_id: 1, title_id: 1, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true };

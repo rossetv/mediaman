@@ -197,6 +197,8 @@ class Item(TypedDict):
     can: list[Press]
     stuck: NotRequired[Stuck]
     why: NotRequired[str]
+    #: The page of Settings that asks about its library's empty folder; "" for a viewer.
+    asks: NotRequired[str]
     part: NotRequired[str]
     room: NotRequired[dict[str, object]]
     told: NotRequired[str]
@@ -227,6 +229,8 @@ class Part:
     stuck: Stuck | None = None
     why: str = ""
     told: str = ""
+    #: The page that asks about its library's empty folder, where that waits for a yes.
+    asks: str | None = None
     another: bool = False
     room: dict[str, object] | None = None
     looking: bool = False
@@ -320,6 +324,7 @@ def _download_part(
         added=_epoch(q.added_at),
         stuck=stuck,
         why=why,
+        asks=q.asks,
         told=_HELD_UP if server_down and state == "downloading" else "",
         another=q.replaces_existing and q.asked,
         room=needed if waiting or stuck == "room" else None,
@@ -342,6 +347,7 @@ def _search_part(
         episodes=q.episodes,
         added=_epoch(q.searching_since),
         told=told,
+        asks=q.asks,
         looking=q.looking,
         searched=q.searches > 0 or told not in ("", "another"),
         since=q.searching_since,
@@ -469,6 +475,10 @@ def _item(
             item["part"] = _part_name(worst)
     elif state == "waiting_for_space" and first.room:
         item["room"] = first.room
+    # Where something is stuck, the row speaks for that.
+    spoken = stuck[:1] or lead
+    if asks := next((p.asks for p in spoken if p.asks), None):
+        item["asks"] = asks
     if state in _SEARCHED:
         item["looking"] = any(p.looking for p in parts)
         # Never searched for yet, and no search of it runs: it waits for its turn.
@@ -1108,6 +1118,8 @@ def _tell(
     seen: dict[str, object] = {k: item[k] for k in _ALWAYS}  # type: ignore[literal-required]
     seen.update({k: item[k] for k in _VIEWER_MAY if k in item})  # type: ignore[literal-required]
     seen.update(mine=mine, play=play)
+    if "asks" in item:
+        seen["asks"] = ""
     # What only an admin can put right stands among what is on its way.
     if item["group"] == "needs":
         seen["group"] = "way"
@@ -1351,29 +1363,33 @@ def parts(
         mine = [p for p in _of_season(row, number) if not p.another]
         item = _item(key, "show", row.item["title"], mine, outage=found.outage)
         whole = out.get(number, 0)
-        said[number] = {
-            k: item.get(k)
-            for k in (
-                "state",
-                "percent",
-                "minutes",
-                "looking",
-                "told",
-                "day",
-                "stuck",
-                "why",
-                "room",
-                "last_look",
-                "next_look",
-            )
-        } | {
-            "coming": [
-                {"n": e.number, "percent": p.percent}
-                for p in mine
-                if p.download is not None and not (whole and len(p.episodes) >= max(whole, 2))
-                for e in p.episodes
-            ]
-        }
+        said[number] = (
+            {
+                k: item.get(k)
+                for k in (
+                    "state",
+                    "percent",
+                    "minutes",
+                    "looking",
+                    "told",
+                    "day",
+                    "stuck",
+                    "why",
+                    "room",
+                    "last_look",
+                    "next_look",
+                )
+            }
+            | ({"asks": item["asks"]} if "asks" in item else {})
+            | {
+                "coming": [
+                    {"n": e.number, "percent": p.percent}
+                    for p in mine
+                    if p.download is not None and not (whole and len(p.episodes) >= max(whole, 2))
+                    for e in p.episodes
+                ]
+            }
+        )
     return said
 
 

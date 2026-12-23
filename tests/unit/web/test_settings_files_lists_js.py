@@ -259,3 +259,9 @@ def test_checking_again_says_when_a_folder_is_still_missing() -> None:
 
 def test_with_no_download_client_there_is_a_way_to_add_one_and_no_form() -> None:
     assert _run("pathsNoClient") == {"forms": 0, "to": "settings/downloading"}
+
+
+def test_an_empty_folder_that_waits_for_a_yes_is_said_in_the_list_and_not_as_undeletable() -> None:
+    got = _run("emptyFolder")
+    assert got["row"] == {"warn": "The films folder is empty. Say whether its disk is connected."}
+    assert got["nav"] == "/media/films is empty. Is its disk connected?"

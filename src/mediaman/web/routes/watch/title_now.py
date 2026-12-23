@@ -382,6 +382,8 @@ def _part(part: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
         said.update({k: part[k] for k in _ADMIN_PART if part[k]})
     elif said["stuck"]:
         said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk") else "admin"
+    if "asks" in part:
+        said["asks"] = part["asks"] if admin else ""
     return said
 
 

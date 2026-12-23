@@ -38,7 +38,6 @@ from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.release.parsed import parse_release
 
 logger = logging.getLogger(__name__)
@@ -232,13 +231,19 @@ def deleted_by_hand(conn: sqlite3.Connection, kind: str, title_id: int, release:
 def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
     """Each grab held for a fault of ours, in plain words for the admin, as health reports."""
     rows = conn.execute(
-        "SELECT release_title, last_error FROM engine_grabs"
+        "SELECT release_title, last_error, kind, title_id FROM engine_grabs"
         " WHERE state = 'held' AND our_fault = 1 ORDER BY state_since, id"
     ).fetchall()
-    return tuple(
-        f"{r['release_title']} is held: {plain_reason(r['last_error'] or 'no reason given')}"
-        for r in rows
-    )
+    # Imported where used: it reads the importer, which imports this module.
+    from mediaman.domain.engine.library import asking
+
+    waiting = asking.titles(conn) if rows else {}
+    lines = []
+    for r in rows:
+        error = r["last_error"] or "no reason given"
+        why = asking.held_reason(waiting, r["kind"], r["title_id"], error)
+        lines.append(f"{r['release_title']} is held: {why}")
+    return tuple(lines)
 
 
 def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUploads:

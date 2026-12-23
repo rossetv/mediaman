@@ -479,13 +479,14 @@ def _iso(value: datetime | None) -> str | None:
 def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list[Problem]:
     """*found*, with each library folder whose disk is away told as that: more than that it is
     missing, and said even where the empty mount point is still there."""
-    from mediaman.domain.engine.library import presence, store
+    from mediaman.domain.engine.library import asking, presence, store
     from mediaman.domain.engine.problems import Problem
 
     away = presence.disconnected(conn)
     if not away:
         return list(found)
     roots = store.list_root_folders(conn)
+    pages = asking.pages(conn)
     return [p for p in found if not (p.code == "folder_missing" and p.path in away)] + [
         Problem(
             "folder_missing",
@@ -496,6 +497,7 @@ def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list
             kinds=tuple(r["kind"] for r in roots if r["path"] == folder),
             what="away",
             path=folder,
+            asks=pages.get(folder),
         )
         for folder in away
     ]
@@ -659,7 +661,7 @@ def _can_mail(conn: sqlite3.Connection, secret_key: str) -> bool:
 
 def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
     """The downloads held for a fault of ours, by title and reason, the longest held first."""
-    from mediaman.domain.engine.reasons import plain_reason
+    from mediaman.domain.engine.library import asking
 
     rows = conn.execute(
         "SELECT g.kind, g.title_id, COALESCE(s.title, m.title) AS title, g.last_error,"
@@ -670,10 +672,12 @@ def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.state = 'held' AND g.our_fault = 1 ORDER BY g.state_since, g.id"
     ).fetchall()
+    waiting = asking.titles(conn) if rows else {}
     held: dict[tuple[str, int, str], tuple[str, set[tuple[int, int]]]] = {}
     for row in rows:
         # Grouped by the words read, so two faults that read alike are said once.
-        reason = plain_reason(row["last_error"] or "") or "no reason given"
+        unit = (row["kind"], row["title_id"])
+        reason = asking.held_reason(waiting, *unit, row["last_error"] or "") or "no reason given"
         _, episodes = held.setdefault(
             (row["kind"], row["title_id"], reason), (row["title"] or "A title", set())
         )

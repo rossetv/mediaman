@@ -16,6 +16,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Hashable, Iterable
+from dataclasses import replace
 from datetime import date, datetime
 from functools import partial
 from typing import Any, NamedTuple, cast
@@ -36,7 +37,7 @@ from mediaman.domain.engine.clients.checks import CheckResult, Level
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.indexers.newznab import failure_code, plain_failure
 from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusService
-from mediaman.domain.engine.library import presence
+from mediaman.domain.engine.library import asking, presence
 from mediaman.domain.engine.library.store import list_root_folders
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.domain.engine.migrate import rekey
@@ -309,10 +310,15 @@ def find(
         may_not_delete=tuple(may_not_delete),
         not_moved_over=notice,
     )
+    pages = asking.pages(conn) if away else {}
+    judged = [
+        replace(p, asks=pages.get(p.path or "")) if p.code == "library_away" else p
+        for p in problems.judge(facts)
+    ]
     return Found(
         today,
         facts,
-        problems.judge(facts),
+        judged,
         client,
         second,
         asked,

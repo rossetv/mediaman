@@ -197,14 +197,16 @@
     var sub = document.querySelector('.setg-pg .stx-link[data-sec="files"] .stx-link__sub');
     if (!sub || !F.data) return;
     var lost = F.data.roots.filter(function (r) { return r.exists === false && r.libraries.length; })[0];
+    var empty = F.data.roots.filter(function (r) { return r.asks && r.libraries.length; })[0];
     var doubts = F.data.doubts.episodes;
     var files = F.data.doubts.files_to_check;
     var unset = !F.saved.libraries.length && F.plex && F.plex.libraries.length;
     sub.textContent = lost ? lost.path + ' can’t be found'
+      : empty ? empty.path + ' is empty. Is its disk connected?'
       : doubts || files ? [doubts && plural(doubts, 'episode'), files && plural(files, 'title')].filter(Boolean).join(' and ') + ' to check'
         : unset ? 'Not set up yet' : 'How good, and where it goes';
     sub.classList.toggle('is-bad', !!lost);
-    sub.classList.toggle('is-warn', !lost && !!(doubts || files));
+    sub.classList.toggle('is-warn', !lost && !!(empty || doubts || files));
   }
 
   /* ── The save bar ── */

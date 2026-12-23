@@ -209,6 +209,14 @@ const scenarios = {
     return out;
   },
 
+  async emptyFolder() {
+    const away = problem('library_away', { kinds: ['movie'], path: '/media/films', id: null, asks: 'settings/files/library-1',
+      text: 'The library folder /media/films is empty.' });
+    const p = await page(body([away], { libraries: [{ kind: 'movie', folder: '/media/films', more: 0, state: 'library_away' }] }));
+    return { card: p.card().textContent, file: Array.from(p.all('[data-group="file"] .yo-row__sub')).map((n) => n.textContent),
+      to: Array.from(p.card().querySelectorAll('[data-you-go]')).map((n) => n.getAttribute('data-you-go')) };
+  },
+
   async key() {
     const refused = body([problem('indexer_key')]);
     let accept = false;

@@ -131,6 +131,15 @@ class LibraryWaking(LibraryAway):
     """That disk has not answered yet, and may only be waking."""
 
 
+class LibraryAsks(LibraryAway):
+    """That folder is empty and waits for a person to say its disk is connected."""
+
+    def __init__(self, message: str, kind: str) -> None:
+        super().__init__(message)
+        #: ``movie`` or ``tv``.
+        self.kind = kind
+
+
 class HeldBack(GrabRefused):
     """The allowance does not let this upgrade, or right copy of another show's file, be sent now;
     *for_room* where only room is wanting."""
@@ -333,6 +342,8 @@ class Grabber:
         if folder := presence.library_away(conn, unit.kind, unit.title_id):
             if presence.waking(folder):
                 raise LibraryWaking(presence.WAKING.format(folder=folder))
+            if folder in presence.waiting(conn):
+                raise LibraryAsks(presence.why_away(conn, folder), unit.kind)
             raise LibraryAway(presence.why_away(conn, folder))
 
         if namesakes.waits_for_another(conn, unit.kind, unit.title_id, ctx.mistaken & set(slots)):
