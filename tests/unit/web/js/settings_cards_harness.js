@@ -29,7 +29,10 @@ function load(files, extra) {
     matchMedia: () => ({ matches: false }),
     addEventListener: () => {},
     innerHeight: 800, scrollY: 0,
-    UIFeedback: { toast: say('toast'), success: say('success'), error: say('error') },
+    UIFeedback: {
+      toast: (m, o) => say(o && o.variant === 'error' ? 'error' : 'toast')(m),
+      success: say('success'), error: say('error'),
+    },
     MM: {
       api: { poll: (fn) => fn, post: (u) => (p.post ? p.post(u) : Promise.resolve({})), get: () => Promise.resolve({}), messageOf: (e, w) => w },
       dom: { placed() {}, moving: () => () => {}, focusStillIn: () => false },
