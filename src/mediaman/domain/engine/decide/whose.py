@@ -75,8 +75,9 @@ _COMMON_TITLE = re.compile(
 )
 #: What an episode is called.
 _EPISODE = frozenset(
-    {"episode", "episodio", "episodi", "epizoda", "epizod", "episod", "ep", "folge", "aflevering"}
-    | {"capitulo", "chapitre", "avsnitt", "afsnit", "bolum", "odcinek", "jakso", "epizoda", "dil"}
+    {"part", "pt", "серия", "эпизод", "επεισοδιο", "第", "話", "话", "集", "回", "화", "회"}
+    | {"episode", "episodio", "episodi", "epizoda", "epizod", "episod", "ep", "folge", "aflevering"}
+    | {"capitulo", "chapitre", "avsnitt", "afsnit", "bolum", "odcinek", "jakso", "dil"}
 )
 #: What dates and other numbers are written with.
 _DATED = _EPISODE | frozenset(
@@ -183,12 +184,17 @@ class Show:
         return {
             place: _title_keys(told.title)
             for place, told in self.episodes.items()
-            if not _common(told.title) and not _is_stand_in(told.title, place[1])
+            if not _common(told.title) and not _is_stand_in(told.title)
         }
+
+    def _is_whole(self, said: str, places: Iterable[Place]) -> bool:
+        """Whether *said*, as ``_titled`` compares titles, is all of the title of one at *places*."""
+        titles = (self.episodes[p].title or "" for p in places if p in self.episodes)
+        return any(said == "".join(folded for _, folded in _words(t)) for t in titles)
 
     def _lacks_title(self, places: Iterable[Place]) -> bool:
         """Whether it is not known what it calls one of its episodes at *places*."""
-        return any(_is_stand_in(self.episodes[p].title, p[1]) for p in places if p in self.episodes)
+        return any(_is_stand_in(self.episodes[p].title) for p in places if p in self.episodes)
 
     @cached_property
     def _keys_of_each(self) -> dict[Place, tuple[frozenset[str], frozenset[str]]]:
@@ -258,6 +264,8 @@ class Whose:
     #: The same title, though a guide it speaks against may only lack its own: a person says before
     #: anything is done for it. Where it is this show's, *among* are those whose guides lack theirs.
     sign: bool = False
+    #: A sign by a title that many shows use: it counts beside others alone.
+    common: bool = False
     #: It starts with a title of the *other*, and other words follow: how long it runs goes first.
     loose: bool = False
     #: The other show that some of what is said is for, where the rest is against it. With *titled*
@@ -379,10 +387,13 @@ def whose_name(
     found = _by_title(words, keys, long)
     by_title, end = found.who, found.end
     exact = not found.loose
-    key = "".join(folded for _, folded in words[found.begin : end])
-    tells = _is_telling(found.title(words), shows) and all(
-        any(key in shows[i]._real_titles.get(place, ()) for place in at[i]) for i in by_title
-    )
+    tells = _is_telling(found.title(words), shows)
+    common = None
+    if exact and not tells and len(found.alike) == 1 and not _is_stand_in(found.title(words)):
+        [who] = found.alike
+        whole = "".join(folded for _, folded in words[found.begin : end])
+        if who != _OURS and ours._lacks_title(places) and shows[who]._is_whole(whole, at[who]):
+            common = who
     if single and (not end or found.loose) and _mostly(words, ours, places):
         # The words of both say nothing; of ours alone they do.
         by_title, exact, tells = {*by_title, _OURS}, False, True
@@ -413,6 +424,10 @@ def whose_name(
         if single and who not in by_title and show._lacks_title(at[who])
     )
     known = by_year - {_NO_ONE}
+    if common is not None and not _share_titles(ours, shows[common]):
+        if known and common not in known:
+            return Whose(Says.NOTHING, among=here, torn=shows[common])
+        return Whose(Says.OTHER, shows[common], sign=True, common=True)
     if by_title and known and not by_title & known:
         if tells:
             other = shows[min(by_title - {_OURS} or known - {_OURS})]
@@ -453,10 +468,10 @@ def together(release: Whose, own: Whose) -> Whose:
         return release if release.torn else own
     said = [name for name in (own, release) if name.says in (Says.OURS, Says.OTHER)]
     if len(said) == 2 and own.other != release.other:
-        exact = [name for name in said if name.titled or name.sign]
-        if len(exact) == 1 and any(name.loose for name in said):
+        exact = [name for name in said if name.titled or (name.sign and not name.common)]
+        if len(exact) == 1 and any(name.loose or name.common for name in said):
             return exact[0]
-        if exact or own.loose or release.loose:
+        if exact or any(name.loose or name.common for name in said):
             other = own.other or release.other
             among = release.among or own.among or ((other,) if other else ())
             titled = own.titled or release.titled
@@ -579,6 +594,8 @@ class _Found(NamedTuple):
 
     #: Which shows have it; none for a title many shows give one.
     who: set[int] = set()
+    #: Which have it, whatever it is.
+    alike: set[int] = set()
     begin: int = 0
     end: int = 0
     #: Where the tags before it end.
@@ -605,9 +622,8 @@ def _by_title(
         for start in range(tags + 1) if theirs else ():
             ends = [_titled(words, start, them, loose=loose) for them in theirs]
             if end := max(ends):
-                found = _Found(
-                    {i for i, at in enumerate(ends) if at == end}, start, end, tags, loose
-                )
+                who = {i for i, at in enumerate(ends) if at == end}
+                found = _Found(who, who, start, end, tags, loose)
                 return found._replace(who=set()) if _common(found.title(words)) else found
     return _Found(tags=tags)
 
@@ -619,19 +635,12 @@ def _share_titles(one: Show, other: Show) -> bool:
     return same > 1 and same * 4 >= len(both)  # one may be by chance
 
 
-def _is_stand_in(title: str | None, number: int) -> bool:
-    """Whether *title* is only what a guide writes for the episode of that *number* while it has no
-    title for it, in any language: nothing, a word for an episode or two with the number."""
+def _is_stand_in(title: str | None) -> bool:
+    """Whether the whole of *title* is only what a guide writes while it has none for an episode, in
+    any language: nothing, a number, or what an episode is called, with its number or without."""
     parts = re.findall(r"\d+|[^\W\d_]+", _folded(title or ""))
-    words = [part for part in parts if not part.isdigit()]
-    numbers = [int(part) for part in parts if part.isdigit()]
-    if not numbers and len(words) == 2 and words[1] in _NUMBERS:
-        words, numbers = words[:1], [int(_NUMBERS[words[1]])]
-    if not numbers:
-        return not words or words in (["tba"], ["tbd"]) or set(words) <= _EPISODE
-    return len(numbers) == 1 and (
-        (len(words) < 3 and numbers[0] == number) or (len(words) == 1 and words[0] in _EPISODE)
-    )
+    words = {part for part in parts if not part.isdigit() and part not in _NUMBERS}
+    return len(parts) - len(words) < 2 and (words <= _EPISODE or words in ({"tba"}, {"tbd"}))
 
 
 def _is_telling(title: str, shows: Iterable[Show]) -> bool:

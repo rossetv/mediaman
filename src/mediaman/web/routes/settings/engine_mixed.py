@@ -130,7 +130,6 @@ def _question(asked: Mixed, title: str) -> dict[str, Any]:
         "replace": {
             "theirs": _downloads(asked, sure),
             "untold": _downloads(asked, rest),
-            "all": _downloads(asked, sure | rest),
             "may_remove": told and not taken,
         },
         "keep": {"files": len(line.files)},

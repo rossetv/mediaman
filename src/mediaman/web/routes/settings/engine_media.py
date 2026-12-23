@@ -564,8 +564,10 @@ def answer_mixed_show(
                 return _refusal("changed")
             moves.begin(conn, asked, now_iso())
         else:
-            sure = None if body.of == "all" else body.of == "theirs"
             replace = body.answer == "replace"
+            if replace and body.of == "all":
+                return _refusal("not_found")  # what cannot be told is answered by itself
+            sure = None if body.of == "all" else body.of == "theirs"
             namesakes.settle(conn, line.file_id, replace=replace, shown=shown, sure=sure)
     except EngineUnavailable as exc:
         return respond_err("engine_off", status=503, message=str(exc))

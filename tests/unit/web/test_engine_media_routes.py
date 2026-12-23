@@ -334,7 +334,7 @@ def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(
     assert [w["reason"] for s in asked["seasons"] for w in s["why"]] == ["unsure", "taken"]
     assert asked["move"] is None and asked["keep"] == {"files": 6}
     assert {k: v["files"] for k, v in asked["replace"].items() if k != "may_remove"} == {
-        "theirs": 4, "untold": 2, "all": 6,
+        "theirs": 4, "untold": 2,
     }  # fmt: skip
     # Not even a file the other show has itself is replaced before a person says so.
     assert got["others"] == []
@@ -373,6 +373,8 @@ def test_a_part_of_a_show_is_replaced_and_the_rest_kept(api, conn):
     old = api.post(f"/api/engine/other-shows/{sure}", json={"replace": True, "shown": ""})
     assert old.status_code == 404
 
+    # No one press replaces what cannot be told with the rest.
+    assert _say(api, "replace").status_code == 404
     got = _say(api, "replace", of="theirs").json()
     assert [r["file_id"] for r in got["others"]] == [sure]
     assert [s["file_id"] for s in got["shows"]] == [unsure]
@@ -520,7 +522,7 @@ def test_the_files_of_the_other_show_are_moved_there_and_the_missing_ones_fetche
     assert asked["move"] == {
         "files": 3, "bytes": 16500, "adds_show": False, "copies": 0, "stays": [],
     }  # fmt: skip
-    assert asked["replace"]["all"] == {"files": 3, "downloads": 3, "bytes": 6900}
+    assert asked["replace"]["theirs"] == {"files": 3, "downloads": 3, "bytes": 6900}
     got = _say(api, "move").json()
     assert got["shows"] == []
     body = {"answer": "move", "shown": asked["shown"]}

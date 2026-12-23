@@ -274,6 +274,8 @@ def _place_in(
 ) -> frozenset[Place] | str:
     """The episodes of *other* the *file* is, or why that cannot be said: by the title its name
     carries, else by the numbers or the day in it."""
+    if file.common:
+        return frozenset(file.theirs(other))  # it is a sign at that very number alone
     found = by_title(file, other)
     if (file.titled or file.sign) and (sure := found & frozenset(file.theirs(other))):
         return sure  # whatever its length: the title of that very number is proof

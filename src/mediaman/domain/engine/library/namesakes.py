@@ -81,7 +81,8 @@ READS_PER_LOOK = 20
 #: How many files are looked at to see how long the show itself runs, and how far two lengths may
 #: be apart.
 _BESIDE, _ALIKE = 12, 0.15
-#: How many titles of another show the files of a season carry before those count among its files.
+#: How many titles of another show the files of a season carry before those count among its files,
+#: and how many files of a release group, before it is known by them.
 _TITLES_ENOUGH = 5
 #: How a file is named when it is filed ("Show - S01E02 - Title"): the title is of the episode it was
 #: filed as, whatever it is.
@@ -383,6 +384,8 @@ class File:
     leans: Show | None = None
     #: That title is a sign alone, as a guide it speaks against has none there.
     sign: bool = False
+    #: That title is one many shows use: it counts beside others alone.
+    common: bool = False
     #: The one *named* is so only by the start of a title: how long it runs goes first.
     loose: bool = False
     #: Its names say as much against the one *named* as for it. With *titled* no length settles it.
@@ -455,10 +458,17 @@ def _titles_carried(files: Iterable[File]) -> set[str]:
     return {
         (file.named.episodes[place].title or "").casefold()
         for file in files
-        if file.sign and file.named is not None and not file.torn
+        if file.sign and not file.common and file.named is not None and not file.torn
         for place in file.theirs(file.named)
         if place in file.named.episodes
     }
+
+
+def _has_support(files: Iterable[File], season: int) -> bool:
+    """Whether so many files of the season carry titles of another show that how long one runs, by
+    guides that are rough about it, speaks against none of them."""
+    there = (f for f in files if any(s == season for s, _ in f.places))
+    return len(_titles_carried(there)) >= _TITLES_ENOUGH
 
 
 def _mostly_foreign(files: Iterable[File], season: int) -> bool:
@@ -470,6 +480,28 @@ def _mostly_foreign(files: Iterable[File], season: int) -> bool:
     if len(_titles_carried(signs)) >= _TITLES_ENOUGH:
         foreign += len(signs)
     return foreign * 2 > len(there)
+
+
+def _group(file: File) -> str:
+    return (file.row["release_group"] or "").casefold()
+
+
+def _groups(files: Iterable[File]) -> tuple[dict[str, str], set[str]]:
+    """The release groups whose files here are another show's as far as their titles tell, enough of
+    them and none of this show's, with that show; and those known from this show's alone."""
+    foreign: dict[str, Counter[str]] = defaultdict(Counter)
+    ours = set()
+    for file in files:
+        if not (group := _group(file)):
+            continue
+        kept = file.row["other_show_state"] == KEPT or file.row["other_show_why"] == BESIDE
+        if kept or file.proved:
+            ours.add(group)
+        elif file.named is not None and (file.titled or file.sign) and not file.torn:
+            foreign[group][file.named.label] += 1
+    most = {group: labels.most_common(1)[0] for group, labels in foreign.items()}
+    theirs = {g: label for g, (label, n) in most.items() if n >= _TITLES_ENOUGH and g not in ours}
+    return theirs, ours - foreign.keys()
 
 
 def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
@@ -487,22 +519,28 @@ def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
         for season, labels in foreign.items()
         if _mostly_foreign(files, season)
     }
+    by_group, own_groups = _groups(files)
+    supported = {s for s in {min(f.places)[0] for f in files} if _has_support(files, s)}
     for file in files:
-        state = file.row["other_show_state"]
+        state, season = file.row["other_show_state"], min(file.places)[0]
         if file.said or state not in (None, BESIDE):
             continue
         if state is None and file.row["other_show_why"] == BESIDE:
             continue  # a person said that it is this show's
-        label = file.row["other_show"] if state else whose.get(min(file.places)[0])
-        if label is None:
+        group = _group(file)
+        label = file.row["other_show"] if state else by_group.get(group) or whose.get(season)
+        if label is None or (state is None and group in own_groups):
             continue
         other, length = others.get(label), file.row["length_seconds"]
         ours = other is None or file.proved
-        if other is not None and not ours and file.length_tells:
-            if length is None:
-                continue
-            theirs = file.theirs(other)
-            ours = runs_as(length, file.ours, file.places, other, theirs) is Says.OURS
+        if other is not None and not ours:
+            # What it has no episode for cannot be its.
+            ours = not any(place in other.episodes for place in file.places)
+            if not ours and not state and file.length_tells and season not in supported:
+                if length is None:
+                    continue
+                there = file.theirs(other)
+                ours = runs_as(length, file.ours, file.places, other, there) is Says.OURS
         if ours and state:
             _note(conn, file.row, None, None)
         elif not ours and not state:
@@ -580,10 +618,16 @@ def _judge_all(
         if length is None and not file.titled:
             continue
         other, now = _judge(conn, file, length or 0)
+        series_id = file.row["series_id"]
+        if whole[0] != series_id and (file.sign or file.named is None) and other is not None:
+            whole = series_id, files_of(conn, series_id)
+        if file.sign and other is not None and now in (LENGTH, UNSURE):
+            # Once it was the other's by its season it stays so, as the rest are moved away.
+            if was in SURE and other.label == file.row["other_show"]:
+                continue
+            if _has_support(whole[1], min(file.places)[0]):
+                now = _what_of(conn, file, other)
         if other is not None and length and file.named is None and file.leans is None:
-            series_id = file.row["series_id"]
-            if whole[0] != series_id:
-                whole = series_id, files_of(conn, series_id)
             show = (f for f in whole[1] if f.row["id"] != file.row["id"])
             if runs_so_itself(
                 conn, show, file.places, other, length, read=read, should_stop=should_stop
@@ -639,6 +683,7 @@ def runs_so_itself(
             or (
                 not foreign
                 and not f.sign
+                and f.row["other_show_state"] != BESIDE
                 and (fits(seconds, f.ours, f.places) or other.never_has(f.places))
                 and not any(places_titled(name, other, loose=True) for name in f.names)
             )
@@ -744,6 +789,7 @@ def files_of(conn: sqlite3.Connection, series_id: int, *, only: int | None = Non
                 said.titled,
                 leans,
                 said.sign,
+                said.common,
                 said.loose,
                 torn,
             )
@@ -857,19 +903,26 @@ def is_anothers(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
         return False
     for file in files_of(conn, row["series_id"], only=row["id"]):
         other, how = _weigh(file, row["length_seconds"] or 0)
-        return how in SURE and other is not None and other.label == row["other_show"]
+        # What its season told beside its title was so when it was marked.
+        still = how in SURE or (file.sign and how in (LENGTH, UNSURE))
+        return still and other is not None and other.label == row["other_show"]
     return False
 
 
 def _judge(conn: sqlite3.Connection, file: File, length: float) -> tuple[Show | None, str | None]:
     """The other show a file of that *length* is of, or may be, and what is done about it."""
     other, how = _weigh(file, length)
-    if other is None or how not in SURE:
-        return other, how
+    return (
+        (other, how) if other is None or how not in SURE else (other, _what_of(conn, file, other))
+    )
+
+
+def _what_of(conn: sqlite3.Connection, file: File, other: Show) -> str:
+    """The one of ``SURE`` that a file which is the *other* show's is."""
     if other.series_id is None:
-        return other, OUTSIDE
+        return OUTSIDE
     own = _has_that_itself(conn, other, file.names, file.places, file.path)
-    return other, HAS_OWN if own else LACKS
+    return HAS_OWN if own else LACKS
 
 
 def _weigh(file: File, length: float) -> tuple[Show | None, str | None]:
@@ -887,7 +940,7 @@ def _weigh(file: File, length: float) -> tuple[Show | None, str | None]:
             return (None, None) if says is Says.OURS else (file.named, TORN)
         if file.loose and says is Says.OURS:
             return None, None
-        if says is Says.OTHER or (file.sign and says is Says.NOTHING):
+        if says is Says.OTHER or (file.sign and not file.common and says is Says.NOTHING):
             return file.named, LACKS
         return file.named, LENGTH if says is Says.OURS else UNSURE
     # Only the show whose title it has, where it has one: no third one for its length alone.
