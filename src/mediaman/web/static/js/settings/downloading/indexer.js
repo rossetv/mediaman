@@ -609,7 +609,11 @@
 
   function useRow(f, label, used, limit) {
     var full = limit && used >= limit;
-    return S.row(label, '<span>' + number(used) + (limit ? ' of ' + number(limit) : '') + ' today</span>' +
+    // Past a limit that was lowered today, "23 of 1" would read as nonsense.
+    var said = !full ? number(used) + (limit ? ' of ' + number(limit) : '') + ' today'
+      : 'Today’s ' + (limit === 1 ? '1 ' + (f === 'lq' ? 'search' : 'download') + ' is'
+        : number(limit) + ' ' + label.toLowerCase() + ' are') + ' used up';
+    return S.row(label, '<span>' + said + '</span>' +
       (limit ? '<progress class="watch-bar dlgf-meter' + (full ? ' is-full' : '') + '" max="100" value="' +
         Math.min(100, used / limit * 100) + '" aria-hidden="true"></progress>' : ''),
     '<div class="thresh-field"><input class="inp inp--num dlgf-limit" data-f="' + f + '" inputmode="numeric" value="' +

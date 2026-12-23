@@ -119,7 +119,7 @@ _BY_DATE = "posted_by_date:"  # series id: news or a talk show
 _XEM_UNMAPPED = "xem_unmapped:"  # series id: XEM last had no mapping for it
 _XEM_AWAITED = "xem_awaited:"  # series id: its numbers wait for XEM to answer
 _ANIME_LOOKED = "anime_looked:"  # series id: "1", or "waits" while something only holds it up
-_UNPLACED = "unplaced:"  # frozen series id: the new episodes already put up for review
+_UNPLACED = "unplaced:"  # frozen series id: the new episodes already logged
 #: TMDB's code for an absolute-order episode group.
 _ABSOLUTE_GROUP = 2
 #: Episodes older than this are not read for the schedule, which looks 30 days back at most.
@@ -478,7 +478,7 @@ def _read_series(
     )
     # Releases of one that stays as it is are read by the source's own seasons, not by XEM's.
     plan = numbered(series_type=row["series_type"], xem=xem if tracked_so else ())
-    # Those it can only not place are put up for review one by one.
+    # Those it can only not place are added one by one.
     left_out = [e for e in plan.unmatched if e not in plan.new_unplaced]
     if source == "frozen" and left_out:
         first = left_out[0]
@@ -783,7 +783,7 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
 def _show_unplaced(
     conn: sqlite3.Connection, row: sqlite3.Row, episodes: tuple[EpisodeInfo, ...], stamp: str
 ) -> None:
-    """Log each new episode the series cannot place and put it up for review, once."""
+    """Log each new episode the series cannot place and add it, once."""
     if not episodes:
         return
     key = f"{_UNPLACED}{row['id']}"

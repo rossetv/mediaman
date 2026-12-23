@@ -132,6 +132,16 @@ def test_a_season_that_came_an_episode_at_a_time_is_one_line_a_day(people):
     ]
 
 
+@pytest.mark.parametrize("name", ["root", "ana"])
+def test_a_whole_season_replaced_is_said_to_be_though_it_came_in_long_ago(people, name):
+    season = [[1, n] for n in range(1, 9)]
+    _event(people, "imported", "Night Ferry", hours=24 * 40, tmdb_id=9, episodes=season)
+    _ask(people, "ana", hours=24)
+    _event(people, "imported", "Night Ferry", hours=2, tmdb_id=9, episodes=season, replaced=True)
+
+    assert _came(people, name) == [("replaced the old one", "Season 1, episodes 1 to 8")]
+
+
 def test_the_days_are_those_of_the_home_s_time_zone(people):
     _event(people, "imported", "Glass Harbour", hours=14)  # 01:00 UTC
 
@@ -168,10 +178,10 @@ def test_anyone_else_is_told_only_what_they_did_and_what_came_of_it(people):
     ]
 
 
-def _ask(conn, name, seasons=None, *, hours, kind="tv", tmdb_id=9):
+def _ask(conn, name, seasons=None, *, hours, kind="tv", tmdb_id=9, copy_of=()):
     asked_for = None if seasons is None else frozenset(seasons)
     at = NOW - timedelta(hours=hours)
-    requested.record(conn, name, kind, tmdb_id, at, asked_for=asked_for)
+    requested.record(conn, name, kind, tmdb_id, at, asked_for=asked_for, copy_of=frozenset(copy_of))
 
 
 def _came(conn, name):
@@ -204,9 +214,17 @@ def test_a_season_somebody_else_asked_for_is_not_told(people):
     _ask(people, "bob", [4], hours=40)
     _night_ferry(people, [1, 1], hours=30)
     _night_ferry(people, [4, 1], [4, 2], hours=20)
+    # One pack for both.
+    _night_ferry(people, [1, 2], [4, 3], hours=10)
 
-    assert _came(people, "ana") == [("came in", "Season 1, episode 1")]
-    assert _came(people, "bob") == [("came in", "Season 4, episodes 1 and 2")]
+    assert _came(people, "ana") == [
+        ("came in", "Season 1, episode 1"),
+        ("came in", "Season 1, episode 2"),
+    ]
+    assert _came(people, "bob") == [
+        ("came in", "Season 4, episodes 1 and 2"),
+        ("came in", "Season 4, episode 3"),
+    ]
 
 
 def test_two_who_asked_for_the_same_season_are_both_told(people):
@@ -218,23 +236,57 @@ def test_two_who_asked_for_the_same_season_are_both_told(people):
     assert _came(people, "ana") == _came(people, "bob") == [("came in", "Season 1, episode 1")]
 
 
-@pytest.mark.parametrize("settled", [True, False])
-@pytest.mark.parametrize("outcome", ["imported", "gave_up"])
-def test_an_ask_ends_with_its_outcome_and_what_comes_later_is_of_a_later_ask(
-    people, outcome, settled
-):
-    _ask(people, "ana", kind="movie", hours=24 * 60, tmdb_id=7)
-    _event(people, outcome, "Glass Harbour", hours=24 * 59)
-    if settled:
-        requested.settle(people, (), NOW - timedelta(days=58))
-    # An admin has it fetched again.
-    _event(people, "gave_up", "Glass Harbour", hours=30)
-    assert _came(people, "ana") == []
+def test_a_weekly_show_goes_on_being_told_to_who_asked_for_it(people):
+    _ask(people, "ana", hours=24 * 20)
+    for week, days in ((1, 15), (2, 8), (3, 1)):
+        _night_ferry(people, [1, week], hours=24 * days)
+        requested.settle(people, (), NOW - timedelta(days=days, hours=-2))
 
-    _ask(people, "ana", kind="movie", hours=20, tmdb_id=7)
-    _event(people, "imported", "Glass Harbour", hours=10)
-    _event(people, "imported", "Glass Harbour", hours=5, replaced=True)
-    assert _came(people, "ana") == [("came in", "")]
+    assert _came(people, "ana") == [("came in", f"Season 1, episode {n}") for n in (1, 2, 3)]
+
+
+def test_a_film_given_up_and_found_later_is_told_both_times(people):
+    _ask(people, "ana", kind="movie", hours=200, tmdb_id=7)
+    _event(people, "gave_up", "Glass Harbour", hours=100)
+    _event(people, "imported", "Glass Harbour", hours=5)
+
+    assert _came(people, "ana") == [("was found", ""), ("came in", "")]
+
+
+def test_a_better_copy_fetched_by_itself_is_no_news_but_a_pack_that_brings_more_is(people):
+    _ask(people, "ana", [1], hours=100)
+    _night_ferry(people, [1, 1], hours=90)
+    _night_ferry(people, [1, 1], hours=60, replaced=True)
+    _night_ferry(people, [1, 1], [1, 2], [1, 3], hours=30, replaced=True)
+
+    assert _came(people, "ana") == [
+        ("came in", "Season 1, episode 1"),
+        ("came in", "Season 1, episodes 1 to 3"),
+    ]
+
+
+def test_one_s_own_ask_for_another_copy_is_told_once_it_replaced_the_old(people):
+    _ask(people, "ana", [1], hours=100)
+    _night_ferry(people, [1, 1], hours=90)
+    _ask(people, "ana", [], hours=50, copy_of=[1])
+    _night_ferry(people, [1, 1], hours=40, replaced=True)
+    # Then one that mediaman fetched by itself.
+    _night_ferry(people, [1, 1], hours=20, replaced=True)
+
+    assert _came(people, "ana") == [
+        ("came in", "Season 1, episode 1"),
+        ("replaced the old one", "Season 1, episode 1"),
+    ]
+
+
+def test_what_was_taken_back_is_told_again_from_a_new_ask_on(people):
+    _ask(people, "ana", [1], hours=100)
+    requested.forget(people, "ana", "tv", 9, None, NOW - timedelta(hours=80))
+    _night_ferry(people, [1, 1], hours=70)
+    _ask(people, "ana", [1], hours=50)
+    _night_ferry(people, [1, 2], hours=30)
+
+    assert _came(people, "ana") == [("came in", "Season 1, episode 2")]
 
 
 def test_taking_back_a_later_ask_leaves_what_came_of_the_one_before(people):
@@ -250,15 +302,6 @@ def test_taking_back_a_later_ask_leaves_what_came_of_the_one_before(people):
         ("came in", "Season 1, episode 1"),
         ("came in", "Season 2, episode 1"),
     ]
-
-
-def test_an_episode_that_came_for_an_ask_is_not_told_again_when_it_is_fetched_anew(people):
-    _ask(people, "ana", hours=50)
-    _night_ferry(people, [1, 1], [2, 1], hours=30)
-    _night_ferry(people, [1, 1], hours=6)
-    _night_ferry(people, [1, 2], hours=5, replaced=True)
-
-    assert _came(people, "ana") == [("came in", "Seasons 1 and 2")]
 
 
 def test_a_season_that_was_only_searched_for_is_told_to_who_asked_for_it(people):

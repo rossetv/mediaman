@@ -51,17 +51,15 @@ It is always Saturday 12 December 2026.
 | `setup_libraries` | Plex connected, no library chosen |
 | `setup_tmdb` | Libraries chosen, no TMDB |
 | `setup_library` | Asks about Sonarr and Radarr |
-| `setup_saved_apps` | The same, with their addresses saved by an earlier version |
 | `setup_partial` | Setup left half done, so Overview lists what is missing |
 | **Mail** | |
 | `mail` | Mail set up; what is sent goes to `mail.jsonl` |
 | `no_mail` | The same, but bob has no address and is asked for one |
 | **Settings, Quality & Files** | |
-| `files` | Three libraries set up, with numbers in doubt and refused copies |
+| `files` | Three libraries set up, with rules and a download folder |
 | `files_first` | Nothing set up yet |
 | `files_wrong` | Folders full, missing or not allowed |
 | `files_many`, `files_long` | Very many rules; very long names |
-| `files_trial` | As `files`, with the engine in shadow |
 
 The `fresh` states work only at start: `python -m tests.e2e.watch fresh`. The others switch in any order.
 

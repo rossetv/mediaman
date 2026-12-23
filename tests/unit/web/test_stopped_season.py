@@ -25,6 +25,7 @@ from mediaman.web.routes.download.confirm import read_download_state
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.watch.asked_api import _still_wanted
 from mediaman.web.routes.watch.title_seasons import season_standings
+from tests.helpers.factories import insert_download_notification
 from tests.unit.domain.engine.live.test_engine import NOW, _on_engine
 
 SHOW = TitleKey("tv", 700)
@@ -94,10 +95,10 @@ def _stopped(
     return engine
 
 
-def _mail_says(conn, engine, row) -> str | bool:
-    """What the ready mail would say of how much is here, False when none is to go."""
+def _mail_says(conn, engine, row) -> tuple[int, int] | bool | None:
+    """How much the ready mail would say is here, None for all; False when none is to go."""
     news = notifications._ready_news(row, engine, conn, NOW)
-    return False if news is None else news.note
+    return False if news is None else news.part
 
 
 @pytest.mark.parametrize("airing", [False, True])
@@ -110,7 +111,7 @@ def test_every_reader_tells_a_stopped_season_as_not_on_its_way(conn, monkeypatch
     coming = airing and not filed
 
     # The mail and the emailed link's status page, for the season and for the whole show.
-    told = "1 of 2 episodes is ready" if filed else False
+    told = (1, 2) if filed else False
     page_says = "ready" if filed else "searching" if airing else "stopped"
     for number in (1, None):
         assert _mail_says(conn, engine, _row(number)) == told
@@ -194,31 +195,6 @@ def test_downloads_has_a_row_for_an_unlisted_episode_only_while_it_comes(conn, m
     )] == [(1, "ready"), (2, "moving")]  # fmt: skip
 
 
-def test_episodes_in_doubt_that_nobody_wants_are_told_as_missing_and_asked_about_once_asked_for(
-    conn, monkeypatch
-):
-    engine = _stopped(conn, monkeypatch, filed=1, airing=False, out=3)
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number > 1")
-    conn.commit()
-    season = engine.states([SHOW])[SHOW].seasons[0]
-    assert (season.with_file, season.aired, season.stopped, season.held) == (1, 3, 2, 0)
-    assert store.episodes_for_review(conn) == []
-
-    answer = _seasons.add_to_engine_show(
-        conn,
-        engine,
-        tracked=engine.title_for("tv", tmdb_id=700),
-        title="Example Show",
-        numbers=[1],
-        actor="boss",
-        email=None,
-    )
-
-    assert answer.extra["seasons"] == [{"number": 1, "result": "asked"}]
-    assert [r["episode_number"] for r in store.episodes_for_review(conn)] == [2, 3]
-    assert engine.states([SHOW])[SHOW].seasons[0].held == 2
-
-
 @pytest.mark.parametrize("filed", [0, 1])
 def test_a_season_with_episodes_still_searched_for_is_not_called_stopped(conn, monkeypatch, filed):
     engine = _stopped(conn, monkeypatch, filed=filed, airing=False, out=3, stop=(3,))
@@ -256,8 +232,8 @@ def test_the_mail_and_the_page_say_how_many_episodes_of_a_partly_stopped_one_are
 @pytest.mark.parametrize(
     ("filed", "out", "airing", "told", "page_says"),
     [
-        (1, 3, False, "1 of 3 episodes is ready", "ready"),
-        (1, 1, True, "", "ready"),
+        (1, 3, False, (1, 3), "ready"),
+        (1, 1, True, None, "ready"),
         (0, 3, False, False, "stopped"),
     ],
 )
@@ -278,5 +254,42 @@ def test_a_show_with_nothing_left_to_come_is_ready_though_what_arrived_is_of_a_s
     engine.set_wanted(SHOW, False, frozenset({1}))
     engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(2, 1)}), False)
 
-    assert _mail_says(conn, engine, _row(None)) == "1 of 2 episodes is ready"
+    assert _mail_says(conn, engine, _row(None)) == (1, 2)
     assert engine_status(conn, engine, SHOW, None)["state"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("season", "told"),
+    [
+        (1, "1 of 2 episodes ready: Example Show, season 1"),
+        (None, "1 of 3 episodes ready: Example Show"),
+    ],
+    ids=["season", "show with season 2 stopped"],
+)
+def test_the_mail_counts_an_episode_whose_number_is_in_doubt_as_one_that_is_not_here(
+    conn, monkeypatch, season, told
+):
+    monkeypatch.setattr(
+        "mediaman.domain.downloads._notification_email._tmdb_meta", lambda *a, **k: None
+    )
+    engine = _stopped(conn, monkeypatch, filed=1, airing=False, out=2, stop=(), season_2=1)
+    engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(1, 2)}), True, search=False)
+    conn.execute(
+        "UPDATE engine_episodes SET numbering_review = 1"
+        " WHERE season_number = 1 AND episode_number = 2"
+    )
+    conn.commit()
+    insert_download_notification(
+        conn, email="amy@example.com", title="Example Show", media_type="tv", service="sonarr",
+        tmdb_id=700, season_number=season,
+    )  # fmt: skip
+    engine.set_wanted(SHOW, False, frozenset({2}))
+    notifications.close_stopped(conn, engine, SHOW, "boss", [2])
+    mailer = MagicMock()
+    monkeypatch.setattr("mediaman.domain.mail.provider.load_mailer", lambda *a, **k: mailer)
+
+    notifications.check_download_notifications(conn, "k" * 64)
+
+    said = mailer.send.call_args.kwargs
+    assert said["subject"] == told
+    assert "check" not in said["html"]

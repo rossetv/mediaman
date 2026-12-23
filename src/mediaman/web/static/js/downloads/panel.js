@@ -12,8 +12,8 @@
  *   isOpen()
  *   returnTo(fn)         told once as the panel has gone, for what it was opened over
  *
- * Needs core/dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js, list.js and
- * act.js beside it.
+ * Needs core/reach.js and dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js,
+ * list.js and act.js beside it.
  */
 (function () {
   'use strict';
@@ -33,8 +33,8 @@
   var admin = false;
   var state = null; // what downloading.js last told
   var asOf = 0; // when mediaman last answered
-  var order = []; // every key seen since the panel opened: no row changes places, and one that comes back takes its own
-  var errors = {}; // by key, why a cancel failed
+  var order = []; // every row's id seen since the panel opened: none changes places, and one that comes back takes its own
+  var errors = {}; // by id, why a press failed
 
   var phone = window.matchMedia('(max-width: 699.98px)');
 
@@ -54,26 +54,27 @@
     draw();
   }
 
-  /* The rows in their places: those that were there first, then the new ones. */
-  function rows() {
-    var all = (state && state.arriving) || [];
-    all.forEach(function (row) { if (order.indexOf(row.key) < 0) order.push(row.key); });
-    return order.map(function (key) { return all.filter(function (row) { return row.key === key; })[0]; }).filter(Boolean);
+  /* The rows of *all* in their places: those that were there first, then the new ones. */
+  function rows(all) {
+    all.forEach(function (row) { if (order.indexOf(row.id) < 0) order.push(row.id); });
+    return order.map(function (id) { return all.filter(function (row) { return row.id === id; })[0]; }).filter(Boolean);
   }
 
   function draw(quiet) {
     if (!isOpen()) return;
     var chipSays = (state && state.chip) || {};
-    var outage = !state ? '' : state.signedOut ? 'signedout' : state.lost ? 'unreached' : chipSays.outage || '';
-    var shown = rows();
+    var lost = window.MM.reach.lost();
+    // Lost while mediaman answers: it answers, but not this.
+    var outage = state && state.signedOut ? 'signedout' : lost ? 'unreached' : state && state.lost ? 'unavailable' : chipSays.outage || '';
+    var shown = rows((state && state.arriving) || []);
     var rate = admin && !outage && state && state.rate > 0 && shown.length ? window.MM.dom.rate(state.rate) : '';
     if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
-    list.draw({ rows: shown, admin: admin, outage: outage, stops: chipSays.stops || [], asOf: asOf, loading: !state, errors: errors }, quiet);
+    list.draw({ rows: shown, looked: rows((state && state.looked) || []), setup: (state && state.setup) || '', admin: admin, outage: outage, stops: chipSays.stops || [], asOf: asOf, loading: !state && !outage, errors: errors }, quiet);
   }
 
   var host = {
-    failed: function (key, why) {
-      errors[key] = why;
+    failed: function (id, why) {
+      errors[id] = why;
       // With the panel shut the row cannot say it.
       if (!isOpen()) window.UIFeedback.error(why);
     },
@@ -117,13 +118,18 @@
     if (!button) return;
     var act = button.getAttribute('data-act');
     if (act === 'search') search();
-    else if (act === 'reach') window.MM.downloading.now();
-    else if (row && act === 'cancel') {
-      var key = row.getAttribute('data-k');
-      var item = state.arriving.filter(function (one) { return one.key === key; })[0];
+    else if (act === 'reach') {
+      // The read that waits for mediaman is made as soon as this finds it.
+      if (window.MM.reach.lost()) window.MM.reach.ask(draw);
+      else window.MM.downloading.now();
+    }
+    else if (row && (act === 'cancel' || act === 'look')) {
+      var id = row.getAttribute('data-k');
+      var item = state.arriving.concat(state.looked).filter(function (one) { return one.id === id; })[0];
       if (item) {
-        delete errors[key];
-        D.cancel(item, host);
+        delete errors[id];
+        if (act === 'look') D.look(item, host, (state.chip || {}).stops);
+        else D.cancel(item, host);
       }
     }
   }
@@ -321,4 +327,5 @@
 
   D.panel = { open: open, close: close, isOpen: isOpen, returnTo: returnTo };
   if (window.MM.downloading) window.MM.downloading.subscribe(heard);
+  window.MM.reach.watch(function () { draw(); });
 })();

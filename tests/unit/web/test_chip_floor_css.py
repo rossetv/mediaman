@@ -53,8 +53,6 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
             (f".setg-pg .gy-{brand}", "_settings_pg_panels.css")
             for brand in (
                 "plex",
-                "sonarr",
-                "radarr",
                 "nzbget",
                 "docker",
                 "mailgun",
@@ -135,8 +133,6 @@ FLOORS = {
         f"gy-{brand}"
         for brand in (
             "plex",
-            "sonarr",
-            "radarr",
             "nzbget",
             "docker",
             "mailgun",

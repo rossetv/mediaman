@@ -1,5 +1,5 @@
-"""The engine's media settings routes: gate, auth, deleting rules, libraries, roots, mappings
-and the numbering review."""
+"""The engine's media settings routes: gate, auth, deleting rules, libraries, roots
+and mappings."""
 
 from __future__ import annotations
 
@@ -48,7 +48,6 @@ def test_every_route_is_absent_while_the_engine_is_off(
     client = authed_client(app_factory(router, conn=conn), conn)
     assert client.delete("/api/engine/profiles/1").status_code == 404
     assert client.get("/api/engine/libraries").status_code == 404
-    assert client.get("/api/engine/numbering-review").status_code == 404
 
 
 def test_a_visitor_without_a_session_is_refused(app_factory, conn, monkeypatch):
@@ -227,57 +226,6 @@ def test_deleting_rules_is_rate_limited(api, conn):
         api.post("/api/engine/roots", json={"kind": "tv", "path": "nope"})
     assert api.delete(f"/api/engine/profiles/{pid}").status_code == 429
     assert cs.get_profile(conn, pid) is not None
-
-
-# --- numbering review ---
-
-
-@pytest.fixture
-def flagged(conn):
-    series = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
-    first = store.add_episode(conn, series, 1, 1)
-    second = store.add_episode(conn, series, 1, 2)
-    conn.execute(
-        "UPDATE engine_episodes SET numbering_review = 1, review_reason = 'The source lists it"
-        " as S02E01' WHERE id = ?",
-        (first,),
-    )
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (second,))
-    store.add_episode(conn, series, 1, 2, title="Slack Tide")
-    conn.commit()
-    return first, second
-
-
-def test_the_review_lists_flagged_episodes_with_their_series_and_reason(api, flagged):
-    first, second = flagged
-    rows = api.get("/api/engine/numbering-review").json()["episodes"]
-    assert [r["episode_id"] for r in rows] == [first, second]
-    assert rows[0]["series_title"] == "Example Show"
-    assert (rows[0]["season_number"], rows[0]["episode_number"]) == (1, 1)
-    assert rows[0]["reason"] == "The source lists it as S02E01"
-    assert rows[1]["reason"]
-    assert [r["taken_by"] for r in rows] == [None, "Slack Tide"]
-
-
-def test_an_episode_noted_for_review_is_listed_and_can_be_settled(api, conn):
-    series = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
-    noted = store.add_episode(conn, series, 1, 1)
-    conn.execute("UPDATE engine_episodes SET review_reason = ?", (store.CLAIMED,))
-    conn.commit()
-    listed = api.get("/api/engine/numbering-review").json()["episodes"]
-    assert [r["episode_id"] for r in listed] == [noted]
-    kept = {"shows": [{"series_id": series, "answers": [{"episode_id": noted}]}]}
-    assert api.post("/api/engine/numbering-review/settle", json=kept).json()["settled"] == 1
-    assert api.get("/api/engine/numbering-review").json()["episodes"] == []
-
-
-REVIEW = "/api/engine/numbering-review"
-
-
-def test_a_viewer_is_not_told_of_the_review(app_factory, viewer_client, conn, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    client = viewer_client(app_factory(router, conn=conn), conn)
-    assert client.get(REVIEW).status_code == 403
 
 
 def test_adding_an_empty_root_folder_does_not_mark_it(api, tmp_path):

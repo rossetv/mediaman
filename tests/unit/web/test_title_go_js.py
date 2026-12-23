@@ -69,8 +69,8 @@ def test_a_page_shown_again_is_read_though_nothing_of_it_was_on_its_way() -> Non
     assert _run("shownAgain") == {"idle": [None, 1], "off": [30000, 1]}
 
 
-def test_the_page_is_told_it_is_out_of_date_only_after_a_minute_unreached() -> None:
-    assert _run("unreached") == {"first": False, "after": True, "told": 2, "back": False}
+def test_the_page_is_told_it_is_out_of_date_only_while_mediaman_is_lost() -> None:
+    assert _run("unreached") == {"failed": [], "lost": [True, 5000], "back": False}
 
 
 def test_a_title_that_is_gone_is_not_asked_about_again() -> None:
@@ -208,3 +208,7 @@ def test_a_viewer_s_undo_asks_for_the_seasons_their_request_named() -> None:
 
 def test_a_refused_cancel_says_why_and_can_be_pressed_again() -> None:
     assert _run("cancelRefused") == [["The download engine is starting."], "Cancel"]
+
+
+def test_looking_again_in_an_outage_does_not_pile_up_reads() -> None:
+    assert _run("shownInAnOutage") == {"held": 1, "afterStop": 0}

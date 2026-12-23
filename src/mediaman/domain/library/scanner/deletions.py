@@ -929,15 +929,14 @@ class DeletionExecutor:
         ``deleting`` until recovery can tell what went.
 
         A live pass removes each title's files once the engine has forgotten them; while
-        downloads are switched off, the engine is not running yet, or Sonarr or Radarr still
-        holds the library, it deletes nothing.
+        downloads are switched off, the engine is not running yet, or a library is being
+        brought in, it deletes nothing.
         """
         now = now_utc()
         if not self._dry_run:
             if library_still_in_arr(self._conn):
                 logger.warning(
-                    "engine.delete.library_not_moved_in — Sonarr or Radarr is set up and its "
-                    "library was never brought in; deleting nothing"
+                    "engine.delete.import_running — a library is being brought in; deleting nothing"
                 )
                 return {"deleted": 0, "reclaimed_bytes": 0}
             try:

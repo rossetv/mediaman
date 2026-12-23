@@ -29,7 +29,7 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
@@ -402,10 +402,10 @@ class ScanEngine:
             return False
         return self._all_gone(_files_of(f.item), f.library_id)
 
-    def removed_keys(self, library_id: str, listed: Mapping[str, str]) -> set[str]:
-        """Which of the keys *listed* by Plex, each with that of the film or show to read it by, are
-        of what mediaman removed and no file is back of. Plex is asked for the files it has for each
-        now: one fetched again keeps its key and may have another file name."""
+    def removed_keys(self, library_id: str, listed: Collection[str]) -> set[str]:
+        """Which of the keys *listed* by Plex are of what mediaman removed, and are not stored with
+        a file that is there. One fetched again keeps its key and may have another file name: what
+        Plex gives for the key now tells, by `has_file`."""
         # rationale: fixed fragments; every value is bound
         rows = self._conn.execute(
             "SELECT a.media_item_id AS key, MAX(a.created_at) AS removed_at, mi.*"  # nosec B608
@@ -414,24 +414,16 @@ class ScanEngine:
             " GROUP BY a.media_item_id",
             (json.dumps(sorted(listed)),),
         ).fetchall()
-        gone = {
+        return {
             row["key"]
             for row in rows
             if _is_older(row["added_at"], row["removed_at"])
             and (row["id"] is None or self._all_gone(title_files(row), library_id))
         }
-        if not gone:
-            return gone
-        read = (
-            self._plex.read_shows
-            if self._library_types[library_id] == "show"
-            else self._plex.read_movies
-        )
-        for item in read(library_id, sorted({listed[key] for key in gone})):
-            files = _files_of(self.placed(library_id, item))
-            if not self._all_gone(files, library_id):
-                gone.discard(item["plex_rating_key"])
-        return gone
+
+    def has_file(self, library_id: str, item: PlexMovieItem | PlexSeasonItem) -> bool:
+        """Whether a file of *item*, as Plex gives it, is there, or its disk does not tell."""
+        return not self._all_gone(_files_of(self.placed(library_id, item)), library_id)
 
     def _all_gone(self, files: Collection[str], library_id: str) -> bool:
         """Whether none of *files*, of a title of the library, is on its disk, which answers."""

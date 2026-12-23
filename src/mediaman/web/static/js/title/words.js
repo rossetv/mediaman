@@ -446,7 +446,10 @@
   }
 
   W.line = function (d, now, admin, size) {
-    if (now.lost) return say('Can’t reach mediaman. As it was a moment ago.');
+    if (now.lost) {
+      var away = window.MM.reach.words(now.readAt);
+      return say(away.title + '. ' + away.line);
+    }
     var playing = W.stand(d, now, admin).mode === 'play';
     var outage = now.outage;
     if (!playing) {

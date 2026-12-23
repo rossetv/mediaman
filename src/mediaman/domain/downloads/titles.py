@@ -267,6 +267,31 @@ class Arrival(TypedDict):
     cancel: Literal["", "stop", "forget"]
 
 
+class Sought(TypedDict):
+    """A title as Downloads lists it while a copy of it is looked for; of a show, what of it is not
+    arriving already."""
+
+    #: Its own among all the rows, as a show may be arriving too.
+    id: str
+    key: str
+    kind: Kind
+    title: str
+    href: str
+    poster_url: str
+    seasons: list[int]
+    since: str | None
+    who: list[str]
+    #: As the rows of the list say them: see ``Item``.
+    looking: bool
+    sought: bool
+    told: str
+    asks: dict[str, str] | None
+    next_look: str | None
+    #: Whether a press looks for it now, and which one ends it: see ``Arrival``.
+    look: bool
+    cancel: Literal["", "stop", "forget"]
+
+
 @dataclass(frozen=True)
 class Part:
     """One download of a title, or what is searched for or awaited of its film or a season."""
@@ -654,6 +679,9 @@ def _tell_all(
     at nothing once it is found. By the first to land alone it would start over at each one."""
     downloads = [p for p in parts if p.download is not None]
     sought = [p for p in parts if p.search is not None]
+    # Copies of what is here are a go of their own, whatever else landed or is looked for.
+    if downloads and all(p.replaces for p in downloads):
+        events, sought = (), []
     # One found long after the rest landed was looked for all the while: it is of the same go. What
     # else is still looked for says so of itself alone, so only where nothing downloads.
     start = min(
@@ -1699,6 +1727,63 @@ def arriving(found: Built, told: Sequence[Item]) -> list[Arrival]:
     return sorted(listed, key=place)
 
 
+def _looked_for(row: Row, item: Item, *, admin: bool) -> Sought | None:
+    """What of *row*, told to somebody as *item*, a copy is looked for and none arrives; None where
+    there is none of that."""
+    if item["group"] == "back":
+        return None
+    coming = [p for p in row.parts if _comes_in(p)]
+    if coming and item["kind"] == "film":
+        return None
+    seasons = {e.season for p in coming for e in p.episodes}
+    parts = [
+        p
+        for p in row.parts
+        if p.download is None
+        and (p.state in _SEARCHED or p.state == "waiting_for_space" or p.stuck == "room")
+        # Of what is here a copy is looked for only while a person waits for another.
+        and (not p.replaces or p.looking or p.told == "another")
+        and not (seasons and seasons.issuperset(e.season for e in p.episodes))
+    ]
+    if not parts:
+        return None
+    its = _item(item["key"], item["kind"], item["title"], parts)
+    told = its.get("told", "") if any(p.state in _SEARCHED for p in parts) else "no_space"
+    asks = its.get("asks")
+    can = item["can"]
+    # A viewer takes back their whole request, which is what brings the rest.
+    cancel: Literal["", "stop", "forget"] = (
+        "stop" if "stop" in can else "forget" if "forget" in can and not coming else ""
+    )
+    return {
+        "id": f"{item['key']}:looked",
+        "key": item["key"],
+        "kind": item["kind"],
+        "title": item["title"],
+        "href": item["href"],
+        "poster_url": item["poster_url"],
+        "seasons": sorted({e.season for p in parts for e in p.episodes} - seasons),
+        "since": its.get("since"),
+        "who": item.get("who", []),
+        "looking": any(p.looking for p in parts),
+        "sought": all(p.sought for p in parts),
+        "told": told,
+        "asks": asks and (asks if admin else {**asks, "page": ""}),
+        "next_look": its.get("next_look"),
+        "look": "look" in can,
+        "cancel": cancel,
+    }
+
+
+def looked_for(found: Built, told: Sequence[Item], *, admin: bool) -> list[Sought]:
+    """Of *told*, the rows of *found* as a person is told them, each title a copy of which is
+    looked for, the one asked for last first."""
+    rows = {row.item["key"]: row for row in found.rows}
+    listed = [s for i in told if (s := _looked_for(rows[i["key"]], i, admin=admin)) is not None]
+    listed.sort(key=lambda s: s["title"].casefold())
+    return sorted(listed, key=lambda s: s["since"] or "9999", reverse=True)
+
+
 def glance(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -1723,6 +1808,8 @@ def glance(
     return {
         "listed": _listed_rows(conn, found, listed, of, admin=admin),
         "arriving": arriving(found, listed),
+        "looked": looked_for(found, listed, admin=admin),
+        "setup": setup_note(conn, "admin" if admin else "viewer") or "",
         "rate": found.response.get("rate", 0) if admin else 0,
         "chip": {
             # The header's badge takes its colour from these, as the notes over the list do.

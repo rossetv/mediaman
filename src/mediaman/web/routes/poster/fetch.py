@@ -274,7 +274,12 @@ def _fetch_plex_image(
     for url in (f"{plex_base}/photo/:/transcode?{query}", f"{plex_base}{image_path}"):
         try:
             response = client.get(url, headers={"X-Plex-Token": plex_token})
-            return response.content, safe_mime(response.headers.get("Content-Type"))
+            declared = response.headers.get("Content-Type")
+            if declared and not declared.strip().lower().startswith("image/"):
+                logger.warning("Plex %s for rating_key=%s is no picture", image, rating_key)
+                unreachable = False
+                continue
+            return response.content, safe_mime(declared)
         except SafeHTTPError as exc:
             unreachable = exc.status_code >= 500 or (
                 exc.status_code == 0 and exc.body_snippet.startswith("transport error")
@@ -466,12 +471,12 @@ def resolve_poster_content(
     width: int = POSTER_WIDTH,
     *,
     fallback_when_unreachable: bool = True,
-) -> tuple[bytes | None, str, Response | None, bool, bool]:
+) -> tuple[bytes | None, str, Response | None, bool, bool, bool]:
     """Fetch poster bytes from Plex at *width*, with TMDB as the fallback.
 
-    Returns (content, content_type, None, sized, outage), *sized* False for a poster that came
-    at its uploaded size rather than *width*, *outage* True for one from the fallback while
-    Plex could not be reached; (None, '', 404_response, False, False) when no source has a
+    Returns (content, content_type, None, sized, outage, from_plex), *sized* False for a poster
+    that came at its uploaded size rather than *width*, *outage* True for one from the fallback
+    while Plex could not be reached; (None, '', 404_response, False, False, False) when no source has a
     poster, or a 503 one when Plex cannot be reached and the fallback has none, or is not
     asked as *fallback_when_unreachable* is False.
 
@@ -481,7 +486,7 @@ def resolve_poster_content(
     """
     now = monotonic()
     if _MISSING_POSTERS.get(rating_key, 0.0) > now:
-        return None, "", Response(status_code=404), False, False
+        return None, "", Response(status_code=404), False, False, False
     poster_client = _make_poster_client(conn)
     unreachable = False
     try:
@@ -491,18 +496,18 @@ def resolve_poster_content(
     except PlexUnreachable:
         content, content_type, unreachable = None, "image/jpeg", True
     if content is not None:
-        return content, content_type, None, True, False
+        return content, content_type, None, True, False, True
     if unreachable and not fallback_when_unreachable:
-        return None, "", unreachable_response(), False, False
+        return None, "", unreachable_response(), False, False, False
     content, fallback_type, sized = fetch_tmdb_poster(
         conn, rating_key, config, width=width, http_client=poster_client
     )
     if content is not None:
-        return content, fallback_type or "image/jpeg", None, sized, unreachable
+        return content, fallback_type or "image/jpeg", None, sized, unreachable, False
     if unreachable:
-        return None, "", unreachable_response(), False, False
+        return None, "", unreachable_response(), False, False, False
     logger.info("Poster unavailable for rating_key=%s — returning 404", rating_key)
     if len(_MISSING_POSTERS) >= _MISSING_POSTERS_MAX:
         _MISSING_POSTERS.clear()
     _MISSING_POSTERS[rating_key] = now + _MISSING_POSTER_PAUSE_SECONDS
-    return None, "", Response(status_code=404), False, False
+    return None, "", Response(status_code=404), False, False, False

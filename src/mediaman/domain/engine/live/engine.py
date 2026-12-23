@@ -2,9 +2,8 @@
 the runtime built from saved settings.
 
 Reads go to ``reads`` and ``events``, writes to ``actions``, searches to the search runner.
-Short of ``on`` nothing a person asks for is changed: every write raises ``EngineUnavailable``,
-and in shadow there is no grabber, watcher or import worker to reach. A download's ref is its
-tracking id; what is still searched for has a ref of its own, which no download call takes.
+Short of ``on`` nothing a person asks for is changed: every write raises ``EngineUnavailable``.
+A download's ref is its tracking id; what is still searched for has a ref of its own, which no download call takes.
 
 Live progress comes from the watcher's last read of the download client, never from a call of
 its own, so a page view costs the client nothing; a download's speed is how far it got

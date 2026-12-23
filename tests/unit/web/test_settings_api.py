@@ -16,7 +16,7 @@ import pytest
 import requests
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.engine import config_store, current
+from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import plex_folders, plex_paths, store
 from mediaman.platform.crypto import encrypt_value
 from mediaman.platform.http import SafeHTTPError
@@ -25,7 +25,7 @@ from mediaman.platform.rate_limit.instances import (
     SETTINGS_WRITE_LIMITER,
 )
 from mediaman.web.routes.settings import router
-from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
+from mediaman.web.routes.settings.testers import TESTERS
 from tests.helpers.factories import insert_settings
 from tests.helpers.mountinfo import container_mounts
 from tests.helpers.plexapi_errors import raised_by_plexapi
@@ -50,16 +50,12 @@ def _on_other_device(monkeypatch, folder):
 @pytest.fixture(autouse=True)
 def _reset_limiters():
     """Reset shared admin limiters between tests so suite ordering does
-    not cause spurious 429s. Each test starts with a clean budget. The
-    service-test result cache is reset for the same reason — a stale
-    cached payload would mask a tester result the next test asserts on."""
+    not cause spurious 429s. Each test starts with a clean budget."""
     SETTINGS_WRITE_LIMITER.reset()
     SETTINGS_TEST_LIMITER.reset()
-    TEST_CACHE.clear()
     yield
     SETTINGS_WRITE_LIMITER.reset()
     SETTINGS_TEST_LIMITER.reset()
-    TEST_CACHE.clear()
 
 
 def _app(app_factory, conn):
@@ -1243,18 +1239,17 @@ class TestApiTestServiceOpenAiTmdbOmdb:
         assert resp.json()["ok"] is True
         assert not omdb.is_key_refused("omdbkey1234")
 
-    def test_omdb_error_sentence_is_sent_as_message_too(self, app_factory, authed_client, conn):
-        resp = self._omdb_answer(
-            app_factory,
-            authed_client,
-            conn,
-            {"Response": "False", "Error": "Invalid API key!"},
-        )
-        assert resp.json() == {
-            "ok": False,
-            "error": "Invalid API key!",
-            "message": "Invalid API key!",
-        }
+    @pytest.mark.parametrize(
+        ("said", "code"),
+        [("Invalid API key: omdbkey1234", "auth_failed"), ("Request limit reached!", "spent")],
+    )
+    def test_what_omdb_says_is_told_in_words_of_our_own(
+        self, app_factory, authed_client, conn, said, code
+    ):
+        answer = {"Response": "False", "Error": said}
+        resp = self._omdb_answer(app_factory, authed_client, conn, answer)
+        assert resp.json()["error"] == code
+        assert said not in resp.text
 
     def test_omdb_without_error_sentence_sends_code_only(self, app_factory, authed_client, conn):
         resp = self._omdb_answer(app_factory, authed_client, conn, {"Response": "False"})
@@ -1546,15 +1541,9 @@ class TestSettingsTestServiceRateLimit:
     def test_eleventh_call_in_window_is_429(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
         # Limiter is 10/min — eleventh call must be throttled.
-        # Clear the result cache between calls so each one hits the
-        # tester (and therefore the limiter) rather than returning the
-        # cached 200 — the cache short-circuits limiter accounting by
-        # design.
         for _ in range(10):
-            TEST_CACHE.clear()
             resp = client.post("/api/settings/test/openai")
             assert resp.status_code == 200
-        TEST_CACHE.clear()
         resp = client.post("/api/settings/test/openai")
         assert resp.status_code == 429
 
@@ -1592,33 +1581,6 @@ class TestSettingsTestServiceTimeout:
         data = resp.json()
         assert data["ok"] is False
         assert data["error"] == "timeout"
-
-    def test_timed_out_test_is_not_cached(self, app_factory, authed_client, conn, monkeypatch):
-        import threading
-
-        from fastapi.responses import JSONResponse
-
-        from mediaman.web.routes.settings import api as settings_api
-
-        calls = []
-
-        def tester(_settings):
-            calls.append(1)
-            if len(calls) == 1:
-                threading.Event().wait(timeout=0.3)
-            return JSONResponse({"ok": True})
-
-        monkeypatch.setattr(settings_api, "_TESTER_TIMEOUT_SECONDS", 0.1)
-        monkeypatch.setitem(TESTERS, "plex", tester)
-        client = _client(app_factory, authed_client, conn)
-
-        first = client.post("/api/settings/test/plex")
-        second = client.post("/api/settings/test/plex")
-
-        assert first.json()["ok"] is False
-        assert first.json()["error"] == "timeout"
-        assert second.json() == {"ok": True}
-        assert len(calls) == 2
 
     def test_hung_tester_does_not_hold_the_response_past_the_cap(self, monkeypatch):
         import threading
@@ -1960,43 +1922,6 @@ class TestCleanupSettings:
             assert self._put(client, **body).status_code == 422, body
 
 
-class TestSettingsTestResultCache:
-    """Only a passing test is cached; a failure is re-run on the next press."""
-
-    def test_failure_is_not_cached_so_a_recovered_service_passes(
-        self, app_factory, authed_client, conn, monkeypatch
-    ):
-        from fastapi.responses import JSONResponse
-
-        results = [JSONResponse({"ok": False, "error": "down"}), JSONResponse({"ok": True})]
-        monkeypatch.setitem(TESTERS, "plex", lambda _s: results.pop(0))
-        client = _client(app_factory, authed_client, conn)
-
-        assert client.post("/api/settings/test/plex").json()["ok"] is False
-        assert client.post("/api/settings/test/plex").json()["ok"] is True
-
-    def test_cached_success_replays_its_status_and_body(
-        self, app_factory, authed_client, conn, monkeypatch
-    ):
-        from fastapi.responses import JSONResponse
-
-        calls = []
-
-        def tester(_s):
-            calls.append(1)
-            return JSONResponse({"ok": True, "note": "x"}, status_code=202)
-
-        monkeypatch.setitem(TESTERS, "plex", tester)
-        client = _client(app_factory, authed_client, conn)
-
-        first = client.post("/api/settings/test/plex")
-        second = client.post("/api/settings/test/plex")
-
-        assert len(calls) == 1
-        assert (second.status_code, second.json()) == (first.status_code, first.json())
-        assert second.status_code == 202
-
-
 _TESTER_SETTINGS = {
     "mailgun": (
         "GET",
@@ -2119,7 +2044,6 @@ class TestConnectionTestsSayWhy:
             (requests.Timeout("x"), "timeout"),
             (requests.RequestException("x"), "connection_refused"),
         ):
-            TEST_CACHE.clear()
             with patch(f"{client_cls}.check_reachable", side_effect=exc):
                 resp = client.post(f"/api/settings/test/{_TESTER_PATH.get(service, service)}")
             assert resp.json()["error"] == code
@@ -2149,64 +2073,3 @@ class TestAiBudget:
         client = _client(app_factory, authed_client, conn)
         assert client.put("/api/settings", json={"ai_monthly_budget": value}).status_code == 200
         assert client.get("/api/settings").json()["ai_monthly_budget"] == int(value)
-
-
-@pytest.mark.parametrize(("reauthed", "status", "left"), [(False, 403, 2), (True, 200, 0)])
-def test_the_saved_apps_are_removed_only_with_a_recent_password(
-    app_factory, authed_client, conn, monkeypatch, reauthed, status, left
-):
-    carried = []
-    monkeypatch.setattr(current, "carry_over", lambda: carried.append(True))
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
-    client = _client(app_factory, authed_client, conn, with_reauth=reauthed)
-
-    resp = client.delete("/api/settings/arr")
-
-    assert resp.status_code == status
-    rows = conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'radarr%'").fetchone()
-    assert rows[0] == left
-    assert bool(carried) is reauthed
-
-
-def test_giving_up_a_move_wants_its_left_out_episodes_again_and_lets_its_keys_go(
-    app_factory, authed_client, conn, monkeypatch
-):
-    from mediaman.domain.engine.library import store
-    from mediaman.web.routes import setup_import
-
-    monkeypatch.setattr(current, "carry_over", lambda: None)
-    show = store.add_series(conn, tmdb_id=1, title="Dockside", now="2026")
-    store.add_season(conn, show, 1, True)
-    episode = store.add_episode(conn, show, 1, 1)
-    store.set_episodes_monitored(conn, [episode], False)
-    conn.execute(
-        "INSERT INTO engine_meta (key, value) VALUES (?, ?)",
-        (f"move_left_out:{show}", json.dumps({str(episode): True})),
-    )
-    conn.commit()
-    job = setup_import._Job(username="bea", kind="arr", state="failed", held=True)
-    monkeypatch.setattr(setup_import, "_jobs", {"s": job})
-    client = _client(app_factory, authed_client, conn, with_reauth=True)
-
-    assert client.delete("/api/settings/arr").status_code == 200
-
-    assert store.list_episodes(conn, show)[0]["monitored"] == 1
-    assert job.stop
-
-
-def test_a_move_is_not_given_up_while_it_is_being_applied(
-    app_factory, authed_client, conn, monkeypatch
-):
-    from mediaman.web.routes import setup_import
-
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
-    job = setup_import._Job(username="bea", kind="arr", state="applying")
-    monkeypatch.setattr(setup_import, "_jobs", {"s": job})
-    client = _client(app_factory, authed_client, conn, with_reauth=True)
-
-    refused = client.delete("/api/settings/arr")
-
-    assert (refused.status_code, refused.json()["error"]) == (409, "busy")
-    assert "still running" in refused.json()["message"]
-    saved = conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'radarr%'").fetchone()
-    assert saved[0] == 2 and not job.stop

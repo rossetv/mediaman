@@ -86,6 +86,7 @@ function page() {
   p.refuse = (status, data) => { p.answer = () => Promise.reject(new APIError(status, data)); };
   p.error = (status) => new APIError(status);
   vm.createContext(ctx);
+  p.lose = require('./fake_reach')(ctx);
   ['core/dom.js', 'downloads/say.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   p.start = () => vm.runInContext(fs.readFileSync(path.join(JS, 'download.js'), 'utf8'), ctx);
   p.trailer = () => vm.runInContext(fs.readFileSync(path.join(JS, 'share.js'), 'utf8'), ctx);
@@ -277,6 +278,7 @@ const SCENARIOS = {
       serverDown: { state: 'searching', progress: 0, looking: false, told: 'news_server' },
       unnamed: { state: 'searching', progress: 0, looking: false, told: 'unnamed_packs', sought: true },
       turn: { state: 'searching', progress: 0, looking: false, told: 'turn' },
+      busy: { state: 'searching', progress: 0, looking: false, told: 'client_busy' },
       coming: { state: 'coming', progress: 0, day: '2027-01-12' },
       setup: { state: 'searching', progress: 0, setup: 'An admin has to finish setting up downloads.' },
       partly: { ...READY, ready_note: '9 of 10 episodes are ready' },
@@ -381,28 +383,17 @@ const SCENARIOS = {
     p.start();
     await settle();
     p.get = () => Promise.reject(p.error(500));
-    for (let i = 0; i < 2; i++) { p.tick(); await settle(); }
-    out.twice = seen(p);
-    p.tick();
-    await settle();
-    out.thrice = { ...seen(p), polling: !!p.tick };
-    p.get = () => Promise.resolve(RUNNING);
+    for (let i = 0; i < 4; i++) { p.tick(); await settle(); }
+    out.failed = seen(p);
+    p.lose(true);
+    out.lost = { ...seen(p), polling: !!p.tick };
+    // Back, but the service it asks says nothing yet.
+    p.get = () => Promise.resolve({ state: 'unknown' });
+    p.lose(false);
     p.tick();
     await settle();
     out.back = seen(p);
     return out;
-  },
-  async reconnectingThenUnknown() {
-    const p = page();
-    p.payload = RUNNING;
-    p.start();
-    await settle();
-    p.get = () => Promise.reject(p.error(500));
-    for (let i = 0; i < 3; i++) { p.tick(); await settle(); }
-    p.get = () => Promise.resolve({ state: 'unknown' });
-    p.tick();
-    await settle();
-    return seen(p);
   },
   async trailer() {
     const p = page();

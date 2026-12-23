@@ -13,9 +13,7 @@
 /* rows */
 .stxf-row { min-height: 60px; }
 .stxf-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.stxf-ico--ask { background: none; color: var(--g-warning-text); font-size: calc(20rem / 17); }
 .stxf-free { display: none; flex: none; font-size: calc(13rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
-.stxf-top { margin-bottom: 4px; }
 .stxf-link { color: var(--accent-text); }
 .stxf-link:not(.stxf-link--ico) { padding-left: 56px; }
 .stxf-plus { flex: none; display: grid; place-items: center; width: 30px; height: 30px; font-size: calc(15rem / 17); }

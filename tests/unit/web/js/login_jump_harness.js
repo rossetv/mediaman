@@ -26,6 +26,7 @@ const ctx = {
 };
 ctx.window = ctx;
 vm.createContext(ctx);
+require('./fake_reach')(ctx);
 // The real api.js, for the sign-in address it builds; its calls are refused.
 vm.runInContext(fs.readFileSync(path.join(JS, 'core/api.js'), 'utf8'), ctx);
 Object.assign(ctx.MM.api, { get: refuse, post: refuse, messageOf: (_e, m) => m, hasUnsavedChanges: () => process.argv[3] === 'unsaved' });

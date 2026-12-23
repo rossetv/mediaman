@@ -7,7 +7,7 @@ from mediaman.domain.engine.gate import engine_mode
 
 #: What a person is told while the engine is on but not running yet.
 STARTING = "The download engine is starting. Try again in a minute."
-#: What a person is told while ``MEDIAMAN_ENGINE`` is off or shadow.
+#: What a person is told while ``MEDIAMAN_ENGINE`` is off.
 DOWNLOADS_OFF = "Downloads are switched off on this server."
 
 # The facade bootstrap.engine published, or None. Set only by publish().
@@ -22,8 +22,8 @@ def publish(facade: Engine | None) -> None:
 def engine() -> Engine:
     """The running engine.
 
-    Raises ``EngineUnavailable``: with ``DOWNLOADS_OFF`` unless the engine is on (shadow only
-    records what it would do), and with ``STARTING`` while it is on and not running yet.
+    Raises ``EngineUnavailable``: with ``DOWNLOADS_OFF`` unless the engine is on, and with
+    ``STARTING`` while it is on and not running yet.
     """
     if engine_mode() != "on":
         raise EngineUnavailable(DOWNLOADS_OFF)

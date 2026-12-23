@@ -348,6 +348,18 @@ class _StderrHandler(logging.StreamHandler[TextIO]):
         return sys.stderr
 
 
+def _stderr_handler(level: int) -> _StderrHandler:
+    handler = _StderrHandler()
+    handler.setLevel(level)
+    handler.setFormatter(logging.Formatter(_LOG_FORMAT))
+    return handler
+
+
+def _not_handled_below_root(record: logging.LogRecord) -> bool:
+    """Whether no handler of ours on the record's own logger writes it."""
+    return record.name.partition(".")[0] not in ("mediaman", "apscheduler")
+
+
 #: Single shared ScrubFilter instance attached to every handler on
 #: the ``"mediaman"`` root logger.  Use register_secret to add runtime
 #: secrets (e.g. a Plex token resolved from the DB after startup) without
@@ -361,6 +373,7 @@ _root_filter_lock = threading.Lock()
 def install_root_filter(secrets: Iterable[str] = ()) -> ScrubFilter:
     """Give the ``"mediaman"`` logger a scrubbing stderr handler at INFO.
 
+    The root logger gets a scrubbing handler for what other libraries warn of.
     It also scrubs uvicorn's error log and APScheduler's error output, and
     masks emailed tokens and searches in request targets in uvicorn's access log,
     where it also drops the lines of routine requests that succeeded.
@@ -369,8 +382,8 @@ def install_root_filter(secrets: Iterable[str] = ()) -> ScrubFilter:
     unless a level was already set on it, the INFO level; nothing else in
     the process configures it, so without this its records would reach only
     logging's last-resort handler, unscrubbed and WARNING and above.  The
-    logger still propagates; the root logger has no handler of its own, so
-    no line prints twice.
+    logger still propagates, and the root logger's handler passes over its
+    records, so no line prints twice.
 
     Filters attached to a *handler* (not a logger) apply to every log record
     routed through that handler regardless of which child logger emitted it.
@@ -401,14 +414,19 @@ def install_root_filter(secrets: Iterable[str] = ()) -> ScrubFilter:
         local_ref = _root_filter
 
         if not any(isinstance(h, _StderrHandler) for h in mediaman_logger.handlers):
-            handler = _StderrHandler()
-            handler.setLevel(logging.INFO)
-            handler.setFormatter(logging.Formatter(_LOG_FORMAT))
-            mediaman_logger.addHandler(handler)
+            mediaman_logger.addHandler(_stderr_handler(logging.INFO))
         # Under uvicorn the effective level is root's WARNING, which would
         # drop every INFO line; an explicitly set level is left alone.
         if mediaman_logger.level == logging.NOTSET:
             mediaman_logger.setLevel(logging.INFO)
+        # A library calling basicConfig (the MCP server does) adds a second, unscrubbed
+        # writer of every line, unless the root logger already has a handler.
+        root_logger = logging.getLogger()
+        if not any(isinstance(h, _StderrHandler) for h in root_logger.handlers):
+            handler = _stderr_handler(logging.WARNING)
+            handler.addFilter(_not_handled_below_root)
+            handler.addFilter(local_ref)
+            root_logger.addHandler(handler)
 
     for h in mediaman_logger.handlers:
         if local_ref not in h.filters:
@@ -444,9 +462,7 @@ def _install_server_filters(scrub: ScrubFilter) -> None:
     scheduler_logger = logging.getLogger("apscheduler")
     with _root_filter_lock:
         if not any(isinstance(h, _StderrHandler) for h in scheduler_logger.handlers):
-            handler = _StderrHandler()
-            handler.setLevel(logging.WARNING)
-            handler.setFormatter(logging.Formatter(_LOG_FORMAT))
+            handler = _stderr_handler(logging.WARNING)
             handler.addFilter(scrub)
             scheduler_logger.addHandler(handler)
 

@@ -280,14 +280,13 @@ const scenarios = {
       moving: ['tmdb_connected', job('arr', 'applying')],
       moved: ['library_moved', job('arr', 'done')],
       adopting: ['library_reading', job('plex', 'running')],
-      cancelledHalfway: ['library_partly', job('arr', 'failed', { code: 'cancelled', message: 'Stopped.' })],
-      aDayLaterPartly: ['library_partly'],
+      cancelledHalfway: ['tmdb_connected', job('arr', 'failed', { code: 'cancelled', message: 'Stopped.' })],
       aDayLaterMoved: ['library_moved'],
       readStillOwed: ['overview_read_still_owed'],
       empty: ['library_empty'],
       onlyAScan: ['tmdb_connected', job('scan', 'running')],
       elsewhere: ['tmdb_connected', { job: null, elsewhere: { kind: 'arr', state: 'applying' } }],
-      moveClosed: ['overview_two_left', undefined, { library: { state: 'ask', open: false, apps: [], came: 0, read: true } }],
+      moveClosed: ['overview_two_left', undefined, { library: { state: 'ask', open: false, apps: [], read: true } }],
     };
     const seen = {};
     for (const [name, [state, answer, over]] of Object.entries(table)) {
@@ -305,20 +304,20 @@ const scenarios = {
       open: { stage: 'form' },
       answers: {
         'POST /api/setup/import/arr/dry-run': () => {
-          job.job = { id: 'j1', kind: 'arr', state: 'running', phase: 'Reading Sonarr', done: 0, total: 0, summary: null, error: null };
+          job.job = { id: 'j1', kind: 'arr', state: 'running', phase: 'Reading your series', done: 0, total: 0, summary: null, error: null };
           return { id: 'j1' };
         },
       },
     });
-    await t.type('sonarrA', '192.168.1.20:8989');
-    await t.type('sonarrK', 'key-one');
-    const field = t.q('[name="sonarrK"]');
+    await t.type('url0', '192.168.1.20:8989');
+    await t.type('key0', 'key-one');
+    const field = t.q('[name="key0"]');
     await t.submit();
     const taken = { sent: t.sent('POST', '/api/setup/import/arr/dry-run'), keyLeft: field.value, stage: t.stage() };
-    Object.assign(job.job, { state: 'failed', error: { code: 'unreachable', message: 'Sonarr refused the API key (HTTP 401). Nothing was changed.' } });
+    Object.assign(job.job, { state: 'failed', error: { code: 'not_identified', message: 'That key was refused. Copy it again.', at: 0, field: 'key' } });
     await t.tick();
     await t.tick();
-    return { taken, stage: t.stage(), address: t.value('sonarrA'), key: t.value('sonarrK'), why: t.help('sonarrK'), invalid: t.invalid('sonarrK') };
+    return { taken, stage: t.stage(), address: t.value('url0'), key: t.value('key0'), why: t.help('key0'), invalid: t.invalid('key0') };
   },
 
   async lostRoot() {
@@ -382,7 +381,6 @@ const scenarios = {
     await t.tick();
     const waiting = t.stage();
     Object.assign(job.job, { state: 'failed', error: { code: 'cancelled', message: 'Stopped.' } });
-    Object.assign(t.state.library, { state: 'partly', came: 412 });
     await t.tick();
     await t.tick();
     return { at, cancels: t.sent('POST', '/api/setup/import/j1/cancel').length, waiting, stage: t.stage(), words: t.words() };
@@ -401,9 +399,9 @@ const scenarios = {
   },
 
   async brokeOff() {
-    const message = 'Sonarr could not be reached (ConnectionError) after 3 tries. What was adopted before this is kept, each title whole; run it again to adopt the rest.';
+    const message = 'The series app could not be reached (ConnectionError) after 3 tries. What was adopted before this is kept, each title whole; run it again to adopt the rest.';
     const t = await open('library', {
-      state: 'library_partly',
+      state: 'tmdb_connected',
       job: { job: { id: 'j1', kind: 'arr', state: 'failed', phase: '', done: 0, total: 0, summary: null, error: { code: 'unreachable', message } }, elsewhere: null },
     });
     return { head: t.q('.fs-msg b').textContent, said: t.q('.fs-msg span').textContent };
@@ -413,7 +411,7 @@ const scenarios = {
     const message = 'The move is not finished: a file is missing.';
     const job = { job: { id: 'j1', kind: 'arr', state: 'failed', phase: '', done: 0, total: 0, summary: null, held: true, error: { code: 'failed', message } }, elsewhere: null };
     const t = await open('library', {
-      state: 'library_partly',
+      state: 'tmdb_connected',
       job,
       answers: {
         'POST /api/setup/import/j1/map': () => {
@@ -433,7 +431,6 @@ const scenarios = {
       return t.all('button').map((b) => b.textContent.trim()).filter(Boolean);
     };
     return {
-      moved: await buttons('overview_two_left', { more: ['radarr'] }),
       unfound: await buttons('library_from_plex', { unfound: 3 }),
       unfoundAfterAMove: await buttons('overview_two_left', { unfound: 3 }),
     };
@@ -445,29 +442,16 @@ const scenarios = {
     return t.words();
   },
 
-  async savedKeys() {
-    const job = { job: null, elsewhere: null };
-    const t = await open('library', {
-      state: 'library_old_apps_saved',
-      job,
-      answers: {
-        'POST /api/setup/import/arr/dry-run': () => {
-          job.job = { id: 'j1', kind: 'arr', state: 'running', phase: 'Reading Sonarr', done: 0, total: 0, summary: null, error: null };
-          return { id: 'j1' };
-        },
-      },
-    });
-    await t.press('[data-bring]');
-    return { sent: t.sent('POST', '/api/setup/import/arr/dry-run'), stage: t.stage(), keyFields: t.all('input').length };
-  },
-
   /* What the password box is told at a press that only looks, or only signs in. */
   async askedFor() {
     const asked = {};
     const record = (t, name) => { t.page.MM.reauth.run = (request, words) => { asked[name] = words || null; return request(); }; };
-    const move = await open('library', { state: 'library_old_apps_saved', answers: { 'POST /api/setup/import/arr/dry-run': { id: 'j1' } } });
-    record(move, 'check');
+    const move = await open('library', { state: 'tmdb_connected', answers: { 'POST /api/setup/import/arr/dry-run': { id: 'j1' } } });
     await move.press('[data-bring]');
+    await move.type('url0', '192.168.1.20:8989');
+    await move.type('key0', 'made-up');
+    record(move, 'check');
+    await move.submit();
     const plex = await open('plex', { state: 'nothing_connected', answers: { 'POST /api/setup/plex/pin': { id: 's1', url: 'https://app.plex.tv/auth#x' } } });
     record(plex, 'signIn');
     plex.page.win.open = () => fakeTab();
@@ -507,23 +491,16 @@ const scenarios = {
     return { words: t.words(), later: later.words() };
   },
 
-  async longList() {
-    const t = await cameTo('plex', 'overview_read_still_owed', { owed: named(50, 'TMDB could not be read for it'), owed_total: 55 });
-    const rest = () => t.q('[data-rest]');
-    const cut = { hidden: rest().hidden, behind: rest().querySelectorAll('.fs-left').length, all: t.all('.fs-left').length };
-    await t.press('[data-all]');
-    return { cut, shown: !rest().hidden, buttons: t.all('[data-all]').length, last: t.all('.fs-left')[50].textContent };
-  },
-
-  async movedPartly() {
-    const partial = [{ title: 'The Lantern Keepers', reason: '1 file was left out and will not be fetched again' }];
-    const sum = { series: 86, movies: 1240, partial, partial_total: 3 };
-    const seen = {};
-    for (const [name, jobState, state] of [['ready', 'ready', 'tmdb_connected'], ['moved', 'done', 'library_moved']]) {
-      const t = await cameTo('arr', state, sum, {}, jobState);
-      seen[name] = { heads: t.all('.fs-h2').map((h) => h.textContent), folds: t.all('summary').map((x) => x.textContent), words: t.words() };
+  /* A move of series of which all, some or none came: as checked before it, and as it ended. */
+  async whatStayed() {
+    const lost = (n) => ({ skipped: named(n, 'no TMDB id and no TVDB id to find one by'), skipped_total: n });
+    const out = {};
+    for (const [name, more] of [['nothing', { series: 0, ...lost(5) }], ['some', { series: 3, ...lost(2) }], ['all', { series: 5 }]]) {
+      const ahead = await cameTo('arr', 'tmdb_connected', more, {}, 'ready');
+      const after = await cameTo('arr', 'library_one_app', more);
+      out[name] = { ahead: ahead.words(), title: after.q('.fs-h2').textContent, after: after.words() };
     }
-    return seen;
+    return out;
   },
 
   async focusOfALongResult() {
@@ -548,19 +525,19 @@ const scenarios = {
 
     const l = await open('library', { state: 'tmdb_connected' });
     await l.press('[data-bring]');
-    await l.type('sonarrA', '192.168.1.20:8989');
-    await l.type('sonarrK', 'made-up');
+    await l.type('url0', '192.168.1.20:8989');
+    await l.type('key0', 'made-up');
     await reopen(l);
     await l.press('[data-bring]');
     return {
       plex: [p.value('addr'), p.value('tok')],
       tmdb: m.value('tok'),
-      library: [l.value('sonarrA'), l.value('sonarrK')],
+      library: [l.value('url0'), l.value('key0')],
     };
   },
 
   async filesNotFound() {
-    const over = { library: { state: 'reading', open: true, apps: [], came: 0, unfound: 3, read: true, more: [] } };
+    const over = { library: { state: 'reading', open: true, apps: [], unfound: 3, read: true, more: [] } };
     const later = await open('library', { state: 'library_reading', over });
     const owed = [{ title: 'Films', reason: 'none of its 3 files is in /media/films as Plex says' }];
     const now = await open('library', {
@@ -574,7 +551,7 @@ const scenarios = {
   async moveEnded() {
     const out = {};
     const summary = (more) => ({ series: 86, movies: 1240, wanted: 0, profiles: [], roots: [], notes: [], notes_total: 0, skipped: [], skipped_total: 0, partial: [], partial_total: 0, ...more });
-    for (const [name, more, apps] of [['clean', { wanted: 2 }], ['leftBehind', { skipped: [{ title: 'Shed Stories', reason: 'it has no folder' }], skipped_total: 1 }], ['oneApp', {}, ['radarr']]]) {
+    for (const [name, more, apps] of [['clean', { wanted: 2 }], ['leftBehind', { skipped: [{ title: 'Shed Stories', reason: 'it has no folder' }], skipped_total: 1 }], ['partly', { partial_total: 1 }], ['oneApp', {}, ['radarr']], ['filmsAfterSeries', { series: 0 }, ['radarr', 'sonarr']], ['nothingThere', { series: 0, movies: 0 }]]) {
       const job = { job: { id: 'j1', kind: 'arr', state: 'applying', phase: '', done: 0, total: 0, summary: null, error: null }, elsewhere: null };
       const library = { ...fixtures.state.library_moved.library, more: [], unfound: 0, unread: 0, open: true };
       if (apps) library.apps = apps;
@@ -584,7 +561,7 @@ const scenarios = {
       await t.tick();
       await t.tick();
       const focused = t.page.doc.activeElement.textContent;
-      out[name] = { done: t.done.slice(), stage: t.stage(), focused: t.done.length ? null : focused };
+      out[name] = { done: t.done.slice(), stage: t.stage(), words: t.words(), focused: t.done.length ? null : focused };
       if (!t.done.length) {
         await t.press('[data-continue]');
         out[name].then = t.done;
@@ -607,7 +584,7 @@ const scenarios = {
   },
 
   async readNothing() {
-    const over = { library: { state: 'plex', open: true, apps: [], came: 0, unfound: 0, held: false, read: true, more: [] } };
+    const over = { library: { state: 'plex', open: true, apps: [], unfound: 0, held: false, read: true, more: [] } };
     const t = await open('library', { state: 'library_from_plex', over });
     return { words: t.words(), button: t.q('[type="submit"]').textContent };
   },

@@ -210,13 +210,11 @@ async function scanLost() {
 }
 
 async function notYet() {
-  const trial = await open({ mode: 'shadow' });
   const unread = await open({ library: { read: false } });
   const before = unread.stage();
   unread.world.state.library = { read: true };
   await unread.reload();
   return {
-    trial: trial.stage(), trialCards: trial.cards(), trialCalls: trial.calls,
     unread: before, read: unread.stage(),
   };
 }

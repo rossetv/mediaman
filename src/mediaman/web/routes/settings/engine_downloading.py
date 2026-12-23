@@ -34,19 +34,17 @@ from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
-from mediaman.platform.db import get_db, write_transaction
+from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso, now_utc
-from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import (
     KEY_UNREADABLE,
     keyed_ids,
-    reauth_refusal,
     require_engine,
     throttled,
 )
@@ -105,12 +103,6 @@ class _Categories(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kinds: Annotated[list[Literal["movie", "tv", "anime"]], Field(min_length=1, max_length=3)]
-
-
-class _PutAway(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    code: Literal["not_moved_over"]
 
 
 @router.get("/downloading")
@@ -206,21 +198,6 @@ def reread(admin: str = Depends(get_current_admin)) -> Response:
 
     read_cache.forget_all()  # it holds NZBGet's answers alone
     return respond_ok()
-
-
-@router.post("/downloading/put-away")
-def put_away(request: Request, body: _PutAway, admin: str = Depends(get_current_admin)) -> Response:
-    """Stop showing a notice until it says something else."""
-    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
-    if refused is not None:
-        return refused
-    from mediaman.domain.engine import health_check
-
-    conn = get_db()
-    text = health_check.not_moved_over(conn)
-    if text:
-        health_check.keep(conn, f"put_away:{body.code}", health_check.fingerprint(text))
-    return respond_ok(_body(request))
 
 
 @router.post("/downloading/resume")
@@ -384,42 +361,6 @@ def _to_add(
     return _nzbget_client(client), wanted
 
 
-@router.post("/clients/{client_id}/use")
-def use_client(
-    client_id: int,
-    request: Request,
-    admin: str = Depends(get_current_admin),
-    session_token: str | None = Depends(read_session_token),
-) -> Response:
-    """Use this download client and switch the others off; refused with 409 while downloads
-    are under way in the one in use, which would no longer be followed."""
-    conn = get_db()
-    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
-    refused = refused or reauth_refusal(conn, session_token, admin)
-    if refused is not None:
-        return refused
-    with write_transaction(conn):
-        ids = [
-            r["id"]
-            for r in conn.execute(
-                "SELECT id FROM engine_download_clients ORDER BY enabled DESC, id"
-            )
-        ]
-        if client_id not in ids:
-            return not_found()
-        count = 0 if ids[0] == client_id else _under_way(conn, ids[0])
-        if count:
-            return respond_err(
-                "under_way",
-                status=409,
-                count=count,
-                message="Downloads are under way in the NZBGet in use. Switch when they are done.",
-            )
-        conn.execute("UPDATE engine_download_clients SET enabled = (id = ?)", (client_id,))
-    logger.info("engine.client_used id=%d", client_id)
-    return respond_ok(_body(request))
-
-
 # === The read ===
 
 
@@ -430,7 +371,7 @@ def _body(request: Request) -> dict[str, Any]:
 
 def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Found]:
     """The whole answer, and what it was made from."""
-    from mediaman.domain.engine import health_check, problems, test_run
+    from mediaman.domain.engine import health_check, problems
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -448,7 +389,6 @@ def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Foun
         probe=probe,
     )
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
-    run = test_run.current()
     told = _with_disks_away(conn, found.problems) if mode == "on" and probe else found.problems
     answer = {
         "mode": mode,
@@ -462,15 +402,8 @@ def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Foun
             for row, status, fact in found.indexers
         ],
         "nzbget": _nzbget_json(conn, found),
-        "second": None
-        if found.second is None
-        else {"id": found.second["id"], "url": found.second["url"]},
         "libraries": [_library_json(library, found) for library in found.libraries],
-        "held": _held(conn),
-        "run": None if run is None else run.status(),
-        "last_run": _last_run(conn),
         "proven_at": _proven_at(conn, found.client),
-        "suggest": None if run is not None else _suggestion(conn),
     }
     return answer, found
 
@@ -690,53 +623,6 @@ def _can_mail(conn: sqlite3.Connection, secret_key: str) -> bool:
     return mailer is not None and bool(admin_addresses(conn))
 
 
-def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
-    """The downloads that wait for a fix, by title and reason, the longest held first."""
-    from mediaman.domain.engine.importing.run import WAITS_FOR_A_FIX_SQL
-    from mediaman.domain.engine.library import asking
-
-    rows = conn.execute(
-        "SELECT g.kind, g.title_id, COALESCE(s.title, m.title) AS title, g.last_error,"
-        " e.season_number, e.episode_number FROM engine_grabs g"
-        " LEFT JOIN engine_series s ON g.kind = 'tv' AND s.id = g.title_id"
-        " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
-        " LEFT JOIN engine_grab_items i ON i.grab_id = g.id"
-        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        f" WHERE {WAITS_FOR_A_FIX_SQL} ORDER BY g.state_since, g.id"
-    ).fetchall()
-    waiting = asking.titles(conn) if rows else {}
-    held: dict[tuple[str, int, str], tuple[str, set[tuple[int, int]]]] = {}
-    for row in rows:
-        # Grouped by the words read, so two faults that read alike are said once.
-        unit = (row["kind"], row["title_id"])
-        reason = asking.held_reason(waiting, *unit, row["last_error"] or "") or "no reason given"
-        _, episodes = held.setdefault(
-            (row["kind"], row["title_id"], reason), (row["title"] or "A title", set())
-        )
-        if row["season_number"] is not None:
-            episodes.add((row["season_number"], row["episode_number"]))
-    return [
-        {
-            "kind": kind,
-            "title": title,
-            "episodes": [f"S{season:02d}E{number:02d}" for season, number in sorted(episodes)],
-            "reason": reason,
-        }
-        for (kind, _, reason), (title, episodes) in held.items()
-    ]
-
-
-def _last_run(conn: sqlite3.Connection) -> dict[str, Any] | None:
-    row = conn.execute("SELECT value FROM engine_meta WHERE key = 'last_test_run'").fetchone()
-    if row is None:
-        return None
-    try:
-        run = json.loads(row[0])
-    except ValueError:
-        return None
-    return {key: run.get(key) for key in ("at", "ok", "seconds", "title", "code")}
-
-
 def _proven_at(conn: sqlite3.Connection, client: dict[str, Any] | None) -> str | None:
     """When a download last went from NZBGet into a library, of NZBGet as it is now set."""
     if client is None:
@@ -749,19 +635,6 @@ def _proven_at(conn: sqlite3.Connection, client: dict[str, Any] | None) -> str |
         (client["id"], config_store.changed_at(conn, "client", client["id"])),
     ).fetchone()
     return None if row[0] is None else str(row[0])
-
-
-def _suggestion(conn: sqlite3.Connection) -> dict[str, str] | None:
-    """A show whose episodes are small enough for a test download: the one with the smallest."""
-    from mediaman.domain.engine.test_run import SIZE_CAP
-
-    row = conn.execute(
-        "SELECT s.title FROM engine_series s JOIN engine_episode_files f ON f.series_id = s.id"
-        " WHERE f.size_bytes > 0 AND f.size_bytes < ? GROUP BY s.id HAVING COUNT(*) >= 3"
-        " ORDER BY AVG(f.size_bytes), s.id LIMIT 1",
-        (SIZE_CAP,),
-    ).fetchone()
-    return None if row is None else {"title": row[0], "kind": "tv"}
 
 
 # === The check ===

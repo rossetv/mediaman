@@ -94,7 +94,9 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     """``items`` are cards as of a discover row, each with its ``state`` (ready, arriving: there
     but not yet in Plex, downloading, queued or coming), ``started`` and ``arrived_at`` of a
     ready one, where its poster's ``play`` goes (None when nothing can be played), its
-    ``ready_note`` where only some episodes are coming ("1 of 3 episodes is ready"), and ``release_date`` of one that is coming, None when unknown. ``held_ref`` is the
+    ``ready_note`` where only some episodes are coming ("1 of 3 episodes is ready"), and
+    ``release_date`` of one that is coming, None when unknown. ``says`` is how one on its way stands,
+    in the words of every page, None where nothing tells. ``held_ref`` is the
     library's own title of it, for a season on its way too, or None. ``complete`` is False when
     the download engine is off, starting or did not answer, so that some on their way may be
     missing. ``setup`` says why nothing is searched for while setup is not done, else ""."""
@@ -654,6 +656,7 @@ class _Row:
             self._percent(kind, tmdb_id, request.season) if brought == ACTION_DOWNLOADING else None
         )
         ref = f"tmdb-{kind}-{tmdb_id}"
+        says = self.view.says(kind, tmdb_id)
         return {
             **catalog.discover_card(
                 ref=ref,
@@ -674,6 +677,7 @@ class _Row:
             "started": False,
             "arrived_at": None,
             "release_date": release_date.date().isoformat() if release_date else None,
+            "says": says["text"] if says else None,
         }
 
 

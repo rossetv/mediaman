@@ -11,7 +11,7 @@ def test_the_engine_is_on_when_the_variable_is_unset(monkeypatch):
     assert engine_mode() == "on"
 
 
-@pytest.mark.parametrize("value", ["off", "shadow", "on"])
+@pytest.mark.parametrize("value", ["off", "on"])
 def test_each_known_value_is_returned_as_is(monkeypatch, value):
     monkeypatch.setenv("MEDIAMAN_ENGINE", value)
     assert engine_mode() == value
@@ -24,7 +24,7 @@ def _fresh_warnings(monkeypatch):
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [("ON", "on"), (" shadow ", "shadow"), ("Off", "off"), ("\tOn\n", "on")],
+    [("ON", "on"), ("Off", "off"), ("\tOn\n", "on")],
 )
 def test_the_value_is_trimmed_and_read_in_any_case(monkeypatch, caplog, value, expected):
     monkeypatch.setenv("MEDIAMAN_ENGINE", value)

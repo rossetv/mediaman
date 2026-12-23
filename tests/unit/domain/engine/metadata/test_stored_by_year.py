@@ -105,10 +105,10 @@ class _Show:
         )  # fmt: skip
 
     def rows(self) -> dict[tuple[date, str], tuple[int, int, bool]]:
-        """Each regular row's place and whether it is up for review, by its night and title."""
+        """Each regular row's place and whether its number is a guess, by its night and title."""
         return {
             (date.fromisoformat((r["aired_on"] or r["air_date_utc"])[:10]), r["title"]): (
-                r["season_number"], r["episode_number"], bool(r["numbering_review"]),
+                r["season_number"], r["episode_number"], bool(r["source_disputed"]),
             )
             for r in store.list_episodes(self.conn, self.id)
             if r["season_number"]
@@ -241,7 +241,7 @@ def test_a_night_with_a_file_or_that_a_person_settled_keeps_its_number(show):
     filed, settled = (r for r in store.list_episodes(show.conn, show.id)[8:10])
     store.add_episode_file(show.conn, filed["id"], "night.mkv", NOW)
     show.conn.execute(
-        "UPDATE engine_episodes SET numbering_review = 0, numbering_settled = 1 WHERE id = ?",
+        "UPDATE engine_episodes SET numbering_settled = 1 WHERE id = ?",
         (settled["id"],),
     )
     show.conn.commit()
@@ -253,7 +253,7 @@ def test_a_night_with_a_file_or_that_a_person_settled_keeps_its_number(show):
 
 
 def _show_only(show, numbers) -> dict[int, int]:
-    """Put nights up for review as a refresh does that cannot place them: under TMDB's number, in
+    """Add nights as a refresh does that cannot place them: under TMDB's number, in
     a season the show does not have. Returns the row of each."""
     for number in numbers:
         night, title = show.ours[number - 1]
@@ -265,32 +265,23 @@ def _show_only(show, numbers) -> dict[int, int]:
     return {r["episode_number"]: r["id"] for r in rows if r["season_number"] == 12}
 
 
+def _settle(conn, episode: int) -> None:
+    conn.execute("UPDATE engine_episodes SET numbering_settled = 1 WHERE id = ?", (episode,))
+    conn.commit()
+
+
 def _seasons(show) -> list[int]:
     rows = show.conn.execute("SELECT season_number FROM engine_seasons ORDER BY 1").fetchall()
     return [n for (n,) in rows]
 
 
-def test_nights_a_refresh_before_could_only_show_get_their_place(show):
+def test_nights_a_refresh_before_could_not_place_get_their_place(show):
     show.adopt(8)
     _show_only(show, range(9, 15))
     show.refresh()
     assert show.rows() == show.expected()
     assert _seasons(show) == [2026, 2027]
     assert all(r["monitored"] for r in store.list_episodes(show.conn, show.id))
-
-
-def test_nights_only_shown_that_a_show_of_new_ones_alone_did_not_ask_for_stay_in_review(conn):
-    show = _Show(conn, monitor_new="future")
-    show.adopt(8)
-    _show_only(show, range(9, 20))
-    for _ in range(2):
-        show.refresh()
-        listed = {r["aired_on"] for r in store.episodes_for_review(conn, show.id)}
-        # The nights before the day of the refresh.
-        assert listed == {str(night) for night in NIGHTS[8:19] if night < date(2026, 12, 23)}
-        assert {of: row[:2] for of, row in show.rows().items()} == {
-            of: row[:2] for of, row in show.expected().items()
-        }
 
 
 @pytest.mark.parametrize("whole", [False, True], ids=["one night", "the season"])
@@ -316,7 +307,7 @@ def test_what_a_person_stopped_wanting_stays_so_when_it_gets_its_place(show, who
 def test_a_night_a_person_keeps_where_it_was_shown_holds_no_other_back(show, kept):
     show.adopt(8)
     ids = _show_only(show, range(9, 13))
-    store.accept_source_numbering(show.conn, ids[kept])
+    _settle(show.conn, ids[kept])
     for _ in range(2):
         show.refresh()
         rows = show.rows()
@@ -330,7 +321,7 @@ def test_a_number_a_person_settles_while_a_refresh_reads_is_not_moved(show):
     show.adopt(8)
     ids = _show_only(show, range(9, 13))
     plan = show.plan()
-    store.accept_source_numbering(show.conn, ids[9])
+    _settle(show.conn, ids[9])
     store.refresh_episodes(show.conn, show.id, plan.episodes, NOW)
     row = store.get_episode(show.conn, ids[9])
     assert (row["season_number"], row["episode_number"], row["numbering_settled"]) == (12, 9, 1)
@@ -375,9 +366,9 @@ FRIDAY, MONDAY = date(2026, 12, 11), date(2026, 12, 14)
 
 
 def _on_mondays_number(show) -> list[tuple[str, bool]]:
-    """The nights at the number Monday's was downloaded under, and whether they are in review."""
+    """The nights at the number Monday's was downloaded under, and whether that is a guess."""
     return [
-        (r["aired_on"], bool(r["numbering_review"]))
+        (r["aired_on"], bool(r["source_disputed"]))
         for r in store.list_episodes(show.conn, show.id)
         if (r["season_number"], r["episode_number"]) == (2026, 9)
     ]

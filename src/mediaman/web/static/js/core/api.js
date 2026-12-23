@@ -36,10 +36,21 @@
  * ``AbortError`` (``err.name === 'AbortError'``) so callers can detect
  * cancellation without inspecting status.
  *
- * A network failure (the request never reached the server) rejects with an
- * APIError whose ``.error`` is ``'network_error'``, ``.status`` is 0 and
- * ``.message`` is one plain sentence every page can show as is. Aborts are
- * not mapped.
+ * While mediaman does not answer (core/reach.js), a read waits in silence and is
+ * asked again once it does; one that takes longer than ``options.limit`` ms is let
+ * go and asked once more the same way. Only once mediaman is lost does it reject, with
+ * an APIError whose ``.error`` is ``'network_error'``, ``.status`` is 0 and
+ * ``.message`` is one plain sentence every page can show as is; with
+ * ``options.hold``, for a poll, it waits on even then. Aborts are not mapped.
+ *
+ * A write is never sent twice. One asked for while mediaman is known not to answer
+ * is sent once it does, or rejects as above, unsent; those so held go in the order
+ * they were asked for, each once the one before is answered, has failed or has been
+ * out for 25 s. One whose
+ * answer was lost rejects as above, and says that it may have gone through.
+ * ``options.keepalive`` sends it at once, to outlive the page. ``options.onSend`` is
+ * called as a request goes out: until then an abort leaves it unsent. A write has no
+ * time limit but the caller's.
  *
  * A 401 from an admin page sends the browser to /login (and back to the page
  * after signing in) and never settles,
@@ -79,7 +90,7 @@
  * that draws what another part has just asked for. A plain read joins one asked so while it
  * is under way. A write drops them all, a connection check apart.
  *
- * No external dependencies. Load this before any page-specific script
+ * Needs core/reach.js. Load this before any page-specific script
  * that calls MM.api.*.
  */
 (function (global) {
@@ -185,7 +196,140 @@
     };
   }
 
-  var NETWORK_MESSAGE = 'Couldn’t reach mediaman. Check your connection and try again.';
+  /* ── Waiting for mediaman ── */
+
+  var READ_MS = 25000; // a proxy may hold a read 20 s while mediaman restarts
+  var SLOW_MS = 60000;
+  // These ask plex.tv or Plex, search for releases, or look up many titles, before they answer.
+  var SLOW = /^\/api\/(setup\/plex\/pin\/|account\/plex(\/|$)|search\/assist\/tonight|(plex|setup)\/libraries|watch\/languages\/[^\/]+\/audio)/;
+  var TRIES = 4; // of one read that gets no answer while mediaman gives others theirs
+  var LATE_TRIES = 2; // of one that ran out of time: the server works on each again
+  var RENEW_AFTER_MS = 5000; // a read younger than this as a silence began is not held on a dead server
+  // Of this very moment, and wrong later: where a play is, a press on a remote. Never waits: the
+  // player and the remote have an outage of their own.
+  var MOMENT = /^\/api\/(watch\/(stream|progress)|cast|tvs)(\/|\?|$)/;
+
+  function unanswered(message) { return new APIError('network_error', message, 0); }
+
+  function aborted() { return Object.assign(new Error('Aborted'), { name: 'AbortError' }); }
+
+  /* Resolves true once mediaman answers, or false once it is lost. */
+  function back(options) {
+    var signal = options.signal;
+    return new Promise(function (resolve, reject) {
+      function gaveUp() {
+        cancel();
+        reject(aborted());
+      }
+      var cancel = MM.reach.when(function (ok) {
+        if (signal) signal.removeEventListener('abort', gaveUp);
+        resolve(ok);
+      }, options.hold);
+      if (!signal) return;
+      if (signal.aborted) gaveUp();
+      else signal.addEventListener('abort', gaveUp);
+    });
+  }
+
+  /* One request: {resp, data}, *data* null where the body is no JSON, or null for no answer. It is
+   * let go after *limit* ms, if any, and resolves LATE. With *renew*, one that had waited a while
+   * as a silence began is let go as it ends: a proxy may hold it on a mediaman that is gone. It
+   * resolves RENEW. */
+  var RENEW = {};
+  var LATE = {};
+  function exchange(endpoint, fetchOpts, signal, limit, renew) {
+    var stop = limit ? new AbortController() : null;
+    var late = false;
+    var stale = false;
+    var sentAt = Date.now();
+    var unwait = renew ? MM.reach.when(function () {
+      if (MM.reach.began() - sentAt < RENEW_AFTER_MS) return;
+      stale = true;
+      letGo();
+    }, true) : null;
+    function letGo() { stop.abort(); }
+    var timer = limit ? setTimeout(function () { late = true; letGo(); }, limit) : null;
+    if (stop && signal) {
+      if (signal.aborted) letGo();
+      else signal.addEventListener('abort', letGo);
+    }
+    if (stop || signal) fetchOpts.signal = stop ? stop.signal : signal;
+    function over() {
+      clearTimeout(timer);
+      if (unwait) unwait();
+      if (stop && signal) signal.removeEventListener('abort', letGo);
+    }
+    /* fetch, and a body cut off half way, reject with a TypeError; an abort keeps its AbortError. */
+    function cut(err) {
+      if (signal && signal.aborted) throw err;
+      if (stale) return RENEW;
+      if (late) return LATE;
+      if (err && err.name === 'TypeError') return null;
+      throw err;
+    }
+    return fetch(endpoint, fetchOpts).then(function (resp) {
+      return resp.json().then(null, function (err) {
+        if (late || stale || (err && (err.name === 'TypeError' || err.name === 'AbortError'))) throw err;
+        return null; // no JSON, e.g. a 204 No Content
+      }).then(function (data) {
+        return MM.reach.none(resp.status, data) ? null : { resp: resp, data: data };
+      });
+    }).then(function (got) { over(); return got; }, function (err) { over(); return cut(err); });
+  }
+
+  var turn = null; // settles once the next held write may go
+  var TURN_MS = 25000; // a write out this long holds back no other
+
+  /* *endpoint*'s answer, waited for as the head of this file says. */
+  function answerOf(endpoint, fetchOpts, options, isWrite) {
+    var limit = options.limit || (isWrite ? 0 : SLOW.test(endpoint) ? SLOW_MS : READ_MS);
+    var atOnce = options.keepalive || MOMENT.test(endpoint);
+    var tries = 0;
+    var lates = 0;
+    var renewed = false;
+    var out = null; // called as a held write goes out
+    function send() {
+      if (options.signal && options.signal.aborted) return Promise.reject(aborted());
+      if (options.onSend) options.onSend();
+      if (out) out();
+      return exchange(endpoint, Object.assign({}, fetchOpts), options.signal, limit, !isWrite && !atOnce && !renewed).then(function (got) {
+        if (got === RENEW) {
+          renewed = true;
+          return ask();
+        }
+        if (got && got !== LATE) {
+          MM.reach.answered();
+          return got;
+        }
+        MM.reach.failed();
+        if (isWrite) throw unanswered(MM.reach.DOUBT);
+        tries += 1;
+        if (got === LATE) lates += 1;
+        if (atOnce || tries >= TRIES || lates >= LATE_TRIES) throw unanswered(MM.reach.SILENT);
+        return ask();
+      });
+    }
+    function ask() {
+      if (!MM.reach.gap() || atOnce) return send();
+      return back(options).then(function (ok) {
+        if (ok) return ask();
+        throw unanswered(MM.reach.words().title + (isWrite ? '. Nothing was sent.' : '. Try again in a moment.'));
+      });
+    }
+    if (!isWrite || atOnce || !(turn || MM.reach.gap())) return ask();
+    var free;
+    var timer = null;
+    var before = turn || Promise.resolve();
+    var done = turn = new Promise(function (resolve) { free = resolve; });
+    done.then(function () {
+      clearTimeout(timer);
+      if (turn === done) turn = null;
+    });
+    out = function () { timer = setTimeout(free, TURN_MS); };
+    var mine = before.then(ask);
+    mine.then(free, free);
+    return mine;
+  }
 
   /* ── One read for two who ask ── */
 
@@ -200,7 +344,8 @@
       return request('GET', endpoint, undefined, options);
     }
     var read = reads[endpoint];
-    if (read && (read.landed === null ? recent || read.shared : recent && Date.now() - read.landed < RECENT_MS)) {
+    // While mediaman does not answer, a poll that comes due again joins the read that waits.
+    if (read && (read.landed === null ? recent || read.shared || MM.reach.gap() : recent && Date.now() - read.landed < RECENT_MS)) {
       return read.promise;
     }
     delete reads[endpoint]; // the newest goes last
@@ -248,19 +393,12 @@
       headers: headers,
     };
     if (body !== undefined && body !== null && isWrite) {
-      fetchOpts.body = typeof body === 'string' ? body : JSON.stringify(body);
+      fetchOpts.body = typeof body === 'string' || body instanceof Blob ? body : JSON.stringify(body);
     }
-    /* Allow callers to pass through any remaining fetch options (e.g. signal). */
-    if (options.signal) fetchOpts.signal = options.signal;
+    if (options.keepalive) fetchOpts.keepalive = true;
 
-    return fetch(endpoint, fetchOpts).catch(function (err) {
-      /* fetch rejects with a TypeError only when the request never reached
-       * the server; an abort keeps its native AbortError. */
-      if (err && err.name === 'TypeError') {
-        throw new APIError('network_error', NETWORK_MESSAGE, 0);
-      }
-      throw err;
-    }).then(function (resp) {
+    return answerOf(endpoint, fetchOpts, options, isWrite).then(function (got) {
+      var resp = got.resp;
       var status = resp.status;
       var to = isWrite ? '' : redirectedTo(resp);
       var away = to || (status === 401 ? '/login' : '');
@@ -272,14 +410,14 @@
         /* Leaving would throw away the very edits a write was sending. */
         if (isWrite) {
           if (window.UIFeedback) window.UIFeedback.error(SENT_TO[away].held);
-          return settle(resp, to);
+          return settle(got, to);
         }
         return askToLeave(away).then(function (left) {
           if (left) return new Promise(function () {});
-          return settle(resp, to);
+          return settle(got, to);
         });
       }
-      return settle(resp, to);
+      return settle(got, to);
     });
   }
 
@@ -335,34 +473,31 @@
     });
   }
 
-  function settle(resp, to) {
+  function settle(got, to) {
+    var resp = got.resp;
     var status = resp.status;
     if (to) {
       var sent = SENT_TO[to];
       throw new APIError(sent.error, sent.message, sent.status, null, { redirect: to });
     }
-    return resp.json().catch(function () {
-      /* Non-JSON body (e.g. a 204 No Content). */
-      return {};
-    }).then(function (data) {
-      /* Prefer the server's human-readable .message over the machine code
-       * when surfacing an error message to the user; fall back through
-       * .error → resp.statusText → "HTTP <status>". The .issues array (if
-       * present) is forwarded so the UI can render per-rule failures. */
-      if (!resp.ok) {
-        var errCode = (data && data.error) || ('http_' + status);
-        var errMsg = (data && data.message) || (data && data.error) ||
-                      resp.statusText || ('HTTP ' + status);
-        throw new APIError(errCode, errMsg, status, data && data.issues, data);
-      }
-      /* Honour the `{"ok": false}` envelope this codebase uses. */
-      if (data && data.ok === false) {
-        var envCode = data.error || 'request_failed';
-        var envMsg = data.message || data.error || 'Request failed';
-        throw new APIError(envCode, envMsg, status, data.issues, data);
-      }
-      return data;
-    });
+    var data = got.data === null ? {} : got.data;
+    /* Prefer the server's human-readable .message over the machine code
+     * when surfacing an error message to the user; fall back through
+     * .error → resp.statusText → "HTTP <status>". The .issues array (if
+     * present) is forwarded so the UI can render per-rule failures. */
+    if (!resp.ok) {
+      var errCode = (data && data.error) || ('http_' + status);
+      var errMsg = (data && data.message) || (data && data.error) ||
+                    resp.statusText || ('HTTP ' + status);
+      throw new APIError(errCode, errMsg, status, data && data.issues, data);
+    }
+    /* Honour the `{"ok": false}` envelope this codebase uses. */
+    if (data && data.ok === false) {
+      var envCode = data.error || 'request_failed';
+      var envMsg = data.message || data.error || 'Request failed';
+      throw new APIError(envCode, envMsg, status, data.issues, data);
+    }
+    return data;
   }
 
   global.MM.api = {

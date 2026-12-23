@@ -44,7 +44,7 @@
     'settings/integrations/plex', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb', 'settings/integrations/docker'];
   // Quality & Files' views below its own: the ids in them are the server's, or a draft's.
-  var FILES_VIEW = /^settings\/files(\/turned)?\/(library-[\w-]{1,64}|rules-\d+)$|^settings\/files\/(new|doubts|turned|paths)$/;
+  var FILES_VIEW = /^settings\/files\/(library-[\w-]{1,64}|rules-\d+|new|paths)$/;
   var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|nzbget|library-(movie|tv|anime))$/;
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
   var TITLES = { profile: 'Profile', history: 'Activity', settings: 'Settings' };
@@ -98,7 +98,7 @@
   // Old addresses of sections that moved: each AI provider had a card of its own and both are
   // the AI card now; the weekly email's section is a card in Users; Email lives with the Notification
   // settings; quality profiles and media management are one section, and indexers, download
-  // clients and the engine's checks another.
+  // clients and the engine's checks another. Quality & Files' lists for a person to check are gone.
   var MOVED = {
     'settings/integrations/openai': 'settings/integrations/ai',
     'settings/integrations/anthropic': 'settings/integrations/ai',
@@ -112,7 +112,7 @@
   };
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
-    p = MOVED[p] || p;
+    p = (MOVED[p] || p).replace(/^settings\/files\/(doubts|turned)(\/.*)?$/, 'settings/files');
     return PATHS.indexOf(p) === -1 && !FILES_VIEW.test(p) && !DOWNLOADING_VIEW.test(p) ? 'profile' : p;
   }
   function allowed(p) { return admin || group(p) !== 'settings'; }

@@ -337,10 +337,10 @@ def test_on_the_page_a_read_is_sent_to_the_remote_never_reloads_it_and_stops_ask
     assert out["/login"] == {"went": "", "reads": 1}
 
 
-def test_opening_a_tv_while_the_phone_is_offline_blames_the_connection_not_the_tv() -> None:
+def test_opening_a_tv_while_mediaman_does_not_answer_blames_that_not_the_tv() -> None:
     (toast,) = _run("phoneOffline")["toasts"]
     assert "TV" not in toast
-    assert "connection" in toast
+    assert "mediaman didn’t answer" in toast
 
 
 def test_nothing_is_asked_for_after_signing_out() -> None:

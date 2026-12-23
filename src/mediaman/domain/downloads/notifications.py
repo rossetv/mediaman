@@ -389,6 +389,33 @@ def _fetch_suggestions_batch(
     return found
 
 
+def _part_of(
+    conn: sqlite3.Connection, row: ClaimedNotificationRow, state: TitleState
+) -> tuple[int, int] | None:
+    """How many of the episodes *row* asked for are here, and of how many that are out; None where
+    all are, and of a film. Of a whole show a season never wanted is no part of the ask, one
+    stopped since is."""
+    season = row.season_number
+    if season is not None:
+        asked = [s for s in state.seasons if s.number == season]
+    else:
+        (said,) = conn.execute(
+            "SELECT gave_up_seasons FROM download_notifications WHERE id = ?", (row.id,)
+        ).fetchone() or (None,)
+        stopped = json.loads(said or "[]")
+        asked = [
+            s
+            for s in state.seasons
+            if s.number and (s.wanted or s.with_file or s.number in stopped)
+        ]
+    # One whose number is in doubt is out and not here, and is counted apart.
+    out = sum(s.aired + s.held for s in asked)
+    here = sum(
+        s.aired - s.stopped - s.missing if s.wanted else min(s.with_file, s.aired) for s in asked
+    )
+    return (here, out) if 0 < here < out else None
+
+
 def _ready_news(
     row: ClaimedNotificationRow, engine: Engine, conn: sqlite3.Connection, now_dt: datetime
 ) -> News | None:
@@ -405,31 +432,16 @@ def _ready_news(
         _release_claim(conn, row)
         return None
     season = row.season_number if kind == "tv" else None
-    note = ready_note(state, season) if state is not None else None
-    if state is None or note is None:
+    if state is None or ready_note(state, season) is None:
         # The short poll throttle, not the failure backoff: a download that takes hours is
         # no failure.
         _record_poll_attempt(row.id, now_dt)
         _release_claim(conn, row)
         return None
-    if kind == "tv" and season is None and ";" not in note:
-        # What was stopped of the show since it was asked for is part of it, switched off or not.
-        (said,) = conn.execute(
-            "SELECT gave_up_seasons FROM download_notifications WHERE id = ?", (row.id,)
-        ).fetchone() or (None,)
-        stopped = json.loads(said or "[]")
-        here = [
-            s
-            for s in state.seasons
-            if s.number and (s.wanted or s.with_file or s.number in stopped)
-        ]
-        there, out = sum(s.with_file for s in here), sum(s.aired for s in here)
-        if 0 < there < out:
-            note = f"{there} of {out} episodes {'is' if there == 1 else 'are'} ready"
     return News(
         row,
         seasons=() if season is None else (season,),
-        note=note,
+        part=_part_of(conn, row, state),
         episodes=sum(s.with_file for s in state.seasons if s.number == season),
     )
 

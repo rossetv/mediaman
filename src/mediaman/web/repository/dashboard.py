@@ -248,6 +248,28 @@ def fetch_notices(conn: sqlite3.Connection) -> list[NoticeRow]:
     ]
 
 
+def storage_mark(conn: sqlite3.Connection) -> tuple[object, ...]:
+    """Stands for what the storage figures are made from, the disks aside: another once a title
+    came, went, was kept or was watched, and once a setting or a notice of them changed."""
+    rows = conn.execute(
+        "SELECT key, value FROM settings WHERE key IN ('disk_thresholds', 'plex_libraries',"
+        " 'plex_url', 'scan_timezone') ORDER BY key"
+    )
+    counts = conn.execute(
+        "SELECT (SELECT COUNT(*) FROM media_items), (SELECT SUM(file_size_bytes) FROM media_items),"
+        " (SELECT SUM(unlisted) FROM media_items), (SELECT MAX(last_watched_at) FROM media_items),"
+        " (SELECT COUNT(*) FROM scheduled_actions), (SELECT MAX(id) FROM scheduled_actions),"
+        " (SELECT COUNT(*) FROM kept_shows), (SELECT MAX(id) FROM kept_shows),"
+        " (SELECT MAX(id) FROM audit_log), (SELECT MAX(audit_id) FROM eviction_facts)"
+    ).fetchone()
+    return (
+        *(tuple(row) for row in rows),
+        *counts,
+        *fetch_notices(conn),
+        read_meta(conn, "upgrade_notice"),
+    )
+
+
 def read_meta(conn: sqlite3.Connection, key: str) -> str | None:
     row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (key,)).fetchone()
     return None if row is None else row["value"]
@@ -344,5 +366,6 @@ __all__ = [
     "fetch_title_facts",
     "mark_upgrade_notice_seen",
     "read_meta",
+    "storage_mark",
     "sum_reclaimed_bytes",
 ]

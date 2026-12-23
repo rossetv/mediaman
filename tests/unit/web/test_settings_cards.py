@@ -198,8 +198,6 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
         "logo-ses",
         "logo-smtp",
         # Setup's import and the download client draw these.
-        "logo-sonarr",
-        "logo-radarr",
         "logo-nzbget",
     } == _logos()
 
@@ -323,12 +321,11 @@ def _overview_saved(settings: dict[str, str]):
     return _plain(_cards("overview", json.dumps({"settings": settings})))
 
 
-def test_a_connected_service_s_tile_says_no_word_of_it() -> None:
-    out = _overview(dict.fromkeys(SERVICES, "ok"))
-    assert all(
-        t["word"] is None and t["name"] == "Connected" and not t["bad"]
-        for t in out["tiles"].values()
-    )
+def test_every_tile_says_how_its_service_stands() -> None:
+    out = _overview({**dict.fromkeys(SERVICES, "ok"), "plex": "untested"})
+    words = {service: t["word"] for service, t in out["tiles"].items()}
+    assert words.pop("plex") == "Something went wrong"
+    assert set(words.values()) == {"Connected"}
 
 
 def test_an_unset_optional_service_is_shown_as_not_set_up_and_not_as_a_problem() -> None:
@@ -336,8 +333,6 @@ def test_an_unset_optional_service_is_shown_as_not_set_up_and_not_as_a_problem()
     assert out["tiles"]["ai"] == {
         "href": "#intg-ai",
         "word": "Not set up",
-        "name": None,
-        "bad": False,
         "tone": "off",
         "dot": "off",
     }
@@ -348,8 +343,6 @@ def test_one_service_down_is_named_in_the_line_above_the_tiles() -> None:
     assert out["tiles"]["tmdb"] == {
         "href": "#intg-tmdb",
         "word": "Not answering",
-        "name": None,
-        "bad": True,
         "tone": "err",
         "dot": "err",
     }
@@ -358,7 +351,7 @@ def test_one_service_down_is_named_in_the_line_above_the_tiles() -> None:
 
 def test_a_needed_service_left_unset_is_a_problem_and_named() -> None:
     out = _overview({**dict.fromkeys(SERVICES, "ok"), "email": "off"})
-    assert out["tiles"]["email"]["word"] == "Not set up" and out["tiles"]["email"]["bad"]
+    assert out["tiles"]["email"]["word"] == "Not set up"
     assert out["summary"] == "Email not set up · 5 of 6 connected"
 
 

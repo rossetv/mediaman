@@ -932,9 +932,8 @@ CREATE TABLE IF NOT EXISTS user_download_requests (
 CREATE INDEX IF NOT EXISTS idx_user_download_requests_title
     ON user_download_requests(media_type, tmdb_id);
 
--- Each ask of a person's, kept when the request above is forgotten, to tell what came of it.
--- seasons: of a show those asked for, as a JSON list, -1 for the whole of it; empty for an ask of
--- another copy. ended_at: when the request was done or taken back; what comes after is not its.
+-- Each ask of a person's, kept when the request above is forgotten, to tell what came of it until
+-- they took it back. seasons: those of a show, as a JSON list, -1 for the whole of it.
 CREATE TABLE IF NOT EXISTS asks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
@@ -1196,9 +1195,8 @@ CREATE TABLE IF NOT EXISTS mcp_confirmations (
     expires_at TEXT NOT NULL,
     used INTEGER NOT NULL DEFAULT 0
 );
--- A release the quality rules refused, one row a title, episode and quality. season and
--- episode are -1 for a film, episode alone for a whole season. Not named engine_: the engine's
--- schema drops such a table from a database it has not stamped yet.
+-- Nothing reads or writes this table; it is kept for the release before. Not named engine_: the
+-- engine's schema drops such a table from a database it has not stamped yet.
 CREATE TABLE IF NOT EXISTS turned_down (
     kind TEXT NOT NULL,
     title_id INTEGER NOT NULL,
