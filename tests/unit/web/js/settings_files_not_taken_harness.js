@@ -94,6 +94,8 @@ async function open(items, answers) {
     libraryName: () => 'Films',
   });
   F.register('home', { title: () => '', draw() {} });
+  let refreshed = 0;
+  F.reload = () => { refreshed += 1; return Promise.resolve(); };
   F.register('library', { title: () => '', draw() {} });
   run('settings/files/not_taken.js');
   frame.page.data = {};
@@ -103,7 +105,7 @@ async function open(items, answers) {
   const top = () => doc.querySelectorAll('[data-files]').pop();
   const all = (selector) => top().querySelectorAll(selector);
   return {
-    F, calls, toasts, errors, all,
+    F, calls, toasts, errors, all, refreshed: () => refreshed,
     text: (selector) => all(selector).map((n) => n.textContent),
     press: async (el) => { click(doc, el); await settle(); },
     type: async (words) => { const el = all('input')[0]; el.value = words; fire(doc, el, 'input'); await settle(); },
@@ -143,7 +145,7 @@ const scenarios = {
     const allowed = { said: p.toasts[0].message, button: button().textContent, line: shown(p).line, posts: posted(p) };
     p.toasts[0].action.onClick();
     await settle();
-    return { spoken, allowed, back: { button: button().textContent, line: shown(p).line, posts: posted(p).slice(1) } };
+    return { spoken, allowed, back: { button: button().textContent, line: shown(p).line, posts: posted(p).slice(1), counted: p.refreshed() } };
   },
 
   async refused() {

@@ -1,5 +1,5 @@
-"""The Quality & Files routes: one read, one save that stores all or nothing, and deleting
-rules that are in use."""
+"""The Quality & Files routes: one read, one save that stores all or nothing, and the titles
+with a quality of their own."""
 
 from __future__ import annotations
 
@@ -61,6 +61,13 @@ def _default(conn, kind):
 
 def _rules(conn):
     return {p["id"]: p for p in cs.list_profiles(conn)}
+
+
+def _rules_named(conn, name):
+    return cs.add_profile(
+        conn, name=name, kind="movie", min_quality="SDTV", cutoff_quality="SDTV",
+        max_quality="SDTV", rank=lambda _: 0,
+    )  # fmt: skip
 
 
 def _stored(conn):
@@ -290,11 +297,6 @@ def _own_rules(api, conn, **fields):
     return _give(api, conn, "3", "new-1", {"key": "new-1", "for_library": "3", **fields})
 
 
-def _let_go(api, conn, shared):
-    assert api.delete(f"/api/engine/profiles/{shared['both']}?let_go=1").status_code == 200
-    return cs.get_library_settings(conn, "3")["profile_id"]
-
-
 def _first_of_its_own(api, conn, shared):
     conn.execute("UPDATE engine_library_settings SET profile_id = NULL WHERE plex_library_id = '3'")
     conn.commit()
@@ -311,9 +313,8 @@ def _first_of_its_own(api, conn, shared):
             api, conn, upgrades_allowed=False, refused_terms=["hardsub"]
         ),
         _first_of_its_own,
-        _let_go,
     ],
-    ids=["a copy nobody touched", "a library that had none", "after a delete"],
+    ids=["a copy nobody touched", "a library that had none"],
 )
 def test_rules_the_page_made_for_a_library_are_deleted_when_it_leaves_them(api, conn, shared, make):
     left = make(api, conn, shared)
@@ -428,33 +429,6 @@ def test_one_save_counts_as_one_change_and_the_limit_says_how_long_to_wait(api, 
     assert len(answers) == 20
     assert resp.status_code == 429
     assert resp.json()["retry_after"] == int(resp.headers["Retry-After"]) > 0
-
-
-def test_deleting_rules_in_use_hands_titles_back_and_gives_libraries_their_own(api, conn, shared):
-    both = shared["both"]
-    assert api.delete(f"/api/engine/profiles/{both}").status_code == 409
-
-    assert api.delete(f"/api/engine/profiles/{shared['own']}?let_go=1").json() == {"ok": True}
-    assert api.delete(f"/api/engine/profiles/{both}?let_go=1").json() == {"ok": True}
-
-    rules = _rules(conn)
-    assert both not in rules and shared["own"] not in rules
-    got = [rules[cs.get_library_settings(conn, i)["profile_id"]] for i in ("2", "3")]
-    assert [p["name"] for p in got] == ["TV Shows", "Cartoons"]
-    assert {(p["min_quality"], p["max_quality"]) for p in got} == {("HDTV-720p", "Bluray-1080p")}
-    assert [r[0] for r in conn.execute("SELECT profile_id FROM engine_series")] == [None] * 3
-
-
-def test_rules_a_title_has_nothing_to_fall_back_from_are_not_deleted(api, conn, shared):
-    store.add_movie(conn, tmdb_id=50, title="Salt Road", now=NOW, profile_id=shared["own"])
-    before = _stored(conn)
-
-    resp = api.delete(f"/api/engine/profiles/{shared['own']}?let_go=1")
-
-    assert (resp.status_code, resp.json()["error"]) == (409, "no_library")
-    assert resp.json()["titles"] == ["Salt Road"]
-    assert _stored(conn) == before
-    assert api.delete("/api/engine/profiles/999?let_go=1").status_code == 404
 
 
 def _empty_library(api, tmp_path):
@@ -673,3 +647,40 @@ def test_a_mended_folder_with_files_gone_is_told_as_away_and_one_choice_takes_it
     assert not (films / presence.MARKER).exists()
     [chosen] = api.post(URL, json=again).json()["roots"]
     assert (chosen["unmarked"], chosen["away"]) == (False, False)
+
+
+def test_only_a_title_whose_rules_are_not_its_library_s_is_told_as_having_its_own(api, conn):
+    films, small = _default(conn, "movie"), _rules_named(conn, "Small")
+    cs.set_library_settings(conn, "1", kind="movie", profile_id=films)
+    for tmdb_id, title, profile in (
+        (1, "Salt Road", small),
+        (2, "Pinned", films),
+        (3, "Plain", None),
+    ):
+        store.add_movie(
+            conn, tmdb_id=tmdb_id, title=title, now=NOW, profile_id=profile, plex_library_id="1"
+        )
+    before = _stored(conn)
+
+    own = api.get(URL).json()["own"]
+
+    assert [(t["ref"], t["name"], t["profile_id"], t["library"]) for t in own] == [
+        ("tmdb-movie-1", "Salt Road", small, "1")
+    ]
+    assert own[0]["poster"] == ""
+    assert _stored(conn) == before
+
+
+def test_a_search_finds_any_tracked_title_and_says_which_has_its_own_rules(api, conn):
+    small = _rules_named(conn, "Small")
+    store.add_movie(conn, tmdb_id=1, title="The Salt Road", now=NOW)
+    store.add_series(conn, tmdb_id=2, title="Salt Flats", now=NOW, profile_id=small)
+    store.add_series(conn, tmdb_id=3, title="Harbour", now=NOW)
+
+    found = api.get(f"{URL}/titles", params={"q": "SALT"}).json()["titles"]
+
+    assert [(t["ref"], t["profile_id"]) for t in found] == [
+        ("tmdb-tv-2", small),
+        ("tmdb-movie-1", None),
+    ]
+    assert api.get(f"{URL}/titles", params={"q": ""}).status_code == 422

@@ -236,6 +236,8 @@
       delete busy[ref];
       delete allowed[ref];
       refresh(ref);
+      // The message's Undo may be pressed on the first view, which has counted without this title.
+      F.reload();
     }, function (err) { failed(ref, err); });
   }
 

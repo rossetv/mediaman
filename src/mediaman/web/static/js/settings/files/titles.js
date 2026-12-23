@@ -1,0 +1,219 @@
+/**
+ * settings/files/titles.js — the titles with a quality of their own: their rows on the first view,
+ * the search that chooses a title, and a title's ladder.
+ *
+ * A title's own quality is rules of its own (`profile_id`), given to it as its own page does. Rules
+ * that others follow too are never changed from here: the title gets a copy.
+ *
+ *   F.titles.group(all) → the first view's group, as markup; F.titles.dress(node) draws its posters
+ */
+(function () {
+  'use strict';
+
+  var F = window.MM.settings.files;
+  var LISTED = 8;
+  var TYPED_MS = 200; // the pause after typing that asks
+  var NO_ANSWER = 'mediaman didn’t answer. Try again.';
+
+  var chosen = {}; // what a search or a press told of a title the read does not list, by its arg
+
+  function arg(t) { return t.ref.replace(/^tmdb-/, ''); }
+
+  /* The title an address names: {ref, kind, name, year, library, profile_id}, or null. */
+  function info(at) {
+    return F.data.own.filter(function (t) { return arg(t) === at; })[0] || chosen[at] || null;
+  }
+
+  function saved(list, key, id) {
+    return F.saved[list].filter(function (x) { return String(x[key]) === String(id); })[0] || null;
+  }
+
+  function libraryOf(t) { return t.library ? saved('libraries', 'plex_library_id', t.library) : null; }
+
+  function poster(t) {
+    return '<span class="space-mini" data-poster="' + F.esc(t.ref) + '" data-title="' + F.esc(t.name) + '">' +
+      (t.poster ? '<img src="' + F.esc(t.poster) + '" alt="" loading="lazy" data-broken-on-error>' : '') + '</span>';
+  }
+
+  /* A title with no picture, or one that fails, is stood in for as everywhere else. */
+  function dress(node) {
+    var core = window.MM.watch && window.MM.watch.core;
+    if (!core || !core.standIn) return;
+    Array.prototype.forEach.call(node.querySelectorAll('[data-poster]'), function (box) {
+      core.standIn(box, { title: box.getAttribute('data-title'), ref: box.getAttribute('data-poster') },
+        box.querySelector('img') ? 'art' : '');
+    });
+  }
+
+  function titleRow(t, attrs, sub, end) {
+    return '<button type="button" class="yo-row space-item stxf-title" ' + attrs + '>' + poster(t) +
+      '<span class="space-item__text"><span class="space-item__title"><span>' + F.esc(t.name) + '</span></span>' +
+      '<small>' + sub + '</small></span><span class="stxf-end-cell">' + end + F.ico('i-chevron-right', 'yo-row__chev') + '</span></button>';
+  }
+
+  function ownRow(t) {
+    var rules = F.profile(t.profile_id);
+    if (!rules) return '';
+    var list = F.data.qualities[t.kind];
+    return titleRow(t, 'data-you-go="settings/files/title-' + F.esc(arg(t)) + '"', F.esc(F.bars.word(rules, list)), F.bars.mini(rules, list));
+  }
+
+  function group(all) {
+    var own = F.data.own;
+    var show = all || own.length <= LISTED ? own : own.slice(0, LISTED);
+    return '<h3 class="yo-group__head">Titles with their own quality</h3><div class="yo-group">' + show.map(ownRow).join('') +
+      (show.length < own.length ? '<button type="button" class="yo-row stxf-link" data-all><span class="yo-row__label">Show all ' + own.length + '</span></button>' : '') +
+      '<button type="button" class="yo-row stxf-link stxf-link--ico" data-you-go="settings/files/choose"><span class="stxf-plus">' + F.ico('i-plus') +
+      '</span><span class="yo-row__label">Choose a title</span></button></div>';
+  }
+
+  /* ── Choosing a title ── */
+
+  F.register('choose', {
+    title: function () { return 'Choose a title'; },
+    draw: function (v) {
+      var found = [];
+      var asked = 0;
+      var timer = null;
+      v.body.innerHTML = F.head(v) + '<input class="inp inp--fluid stxf-search" type="search" maxlength="100" aria-label="Search your titles"' +
+        ' placeholder="Search your titles" autocomplete="off" spellcheck="false"><div data-found role="status"></div>';
+      var input = v.body.querySelector('input');
+      var out = v.body.querySelector('[data-found]');
+
+      function say(words) { out.innerHTML = '<p class="stxf-foot">' + words + '</p>'; }
+
+      function show() {
+        out.innerHTML = '<div class="yo-group">' + found.map(function (t, i) {
+          var what = (t.year ? t.year + ' · ' : '') + (t.kind === 'movie' ? 'Film' : 'Show');
+          return titleRow(t, 'data-found-at="' + i + '"', what, '');
+        }).join('') + '</div>';
+        dress(out);
+      }
+
+      function ask() {
+        var term = input.value.trim();
+        var turn = ++asked;
+        if (!term) { out.innerHTML = ''; return; }
+        MM.api.get('/api/engine/quality-files/titles?q=' + encodeURIComponent(term)).then(function (got) {
+          if (turn !== asked) return; // typed on since
+          found = got.titles;
+          if (found.length) show();
+          else say('Nothing in your library or asked for goes by that.');
+        }, function () {
+          if (turn === asked) say(NO_ANSWER);
+        });
+      }
+
+      input.addEventListener('input', function () {
+        clearTimeout(timer);
+        timer = setTimeout(ask, TYPED_MS);
+      });
+      out.addEventListener('click', function (e) {
+        var row = e.target.closest('[data-found-at]');
+        if (!row) return;
+        var t = found[Number(row.getAttribute('data-found-at'))];
+        chosen[arg(t)] = t;
+        F.open('settings/files/title-' + arg(t));
+      });
+    },
+    redraw: function () {},
+    shown: function (v) {
+      if (!window.matchMedia('(pointer: coarse)').matches) v.body.querySelector('input').focus({ preventScroll: true });
+    }
+  });
+
+  /* ── A title's ladder ── */
+
+  /* Rules only this title follows, so that a change to them is a change to it alone. */
+  function alone(rules) {
+    function uses(l) { return String(l.profile_id) === String(rules.id); }
+    return rules.titles.length === 1 && !F.rules.isDefault(rules) && !F.saved.libraries.some(uses) && !F.draft.libraries.some(uses);
+  }
+
+  /* The rules the view changes: the title's own where no other follows them, else new ones that
+     start at what it gets today and are not stored unless changed. */
+  function rulesFor(t) {
+    var own = t.profile_id && F.profile(t.profile_id);
+    if (own && alone(own)) return own.id;
+    var draft = F.draft.profiles.filter(function (p) { return p._title && p._title.ref === t.ref; })[0];
+    if (draft) return draft.id;
+    var library = libraryOf(t);
+    var today = saved('profiles', 'id', t.profile_id || (library && library.profile_id));
+    var fields = today ? F.rules.fieldsOf(today) : F.rules.starting(t.kind);
+    return F.addProfile(Object.assign(fields, { kind: t.kind, name: F.freeName(t.name), _title: { ref: t.ref, name: t.name } }));
+  }
+
+  function without(pid) {
+    F.draft.profiles = F.draft.profiles.filter(function (p) { return p.id !== pid; });
+  }
+
+  function give(ref, id) {
+    return MM.api.post(F.manage(ref), { profile_id: id }).then(F.reload);
+  }
+
+  function failed(err) { window.UIFeedback.error(MM.api.messageOf(err, NO_ANSWER)); }
+
+  /* Back to what the library gets, with Undo. What was changed here and not saved goes too. */
+  function takeBack(v, button) {
+    var t = info(v.arg);
+    var was = t.profile_id;
+    var library = F.libraryName(t.library);
+    button.disabled = true;
+    var rules = F.profile(v.pid);
+    if (rules._title) without(v.pid);
+    else Object.assign(rules, F.rules.fieldsOf(saved('profiles', 'id', v.pid)));
+    F.changed();
+    chosen[v.arg] = Object.assign({}, t, { profile_id: null });
+    MM.api.post(F.manage(t.ref), { profile_id: null }).then(function () {
+      F.up();
+      F.reload();
+      window.UIFeedback.toast(t.name + ' gets the same as ' + library + ' now', {
+        variant: 'success',
+        action: { label: 'Undo', onClick: function () { give(t.ref, was).catch(failed); } }
+      });
+    }, function (err) {
+      button.disabled = false;
+      failed(err);
+    });
+  }
+
+  function back(v) {
+    var t = info(v.arg);
+    var library = libraryOf(t);
+    v.body.querySelector('[data-back]').innerHTML = t.profile_id && library && library.profile_id
+      ? '<button type="button" class="btn yo-wide-btn" data-same-as>Same as ' + F.esc(F.libraryName(t.library)) + '</button>' : '';
+  }
+
+  F.register('title', {
+    title: function (v) { var t = F.data && info(v.arg); return t ? t.name : 'Title'; },
+    exists: function (v) { return !!info(v.arg); },
+    draw: function (v) {
+      v.pid = rulesFor(info(v.arg));
+      v.body.innerHTML = F.head(v) + '<div data-rules></div><div data-back></div>';
+      v.card = F.rulesCard({ pid: function () { return v.pid; } });
+      v.body.querySelector('[data-rules]').replaceWith(v.card.el);
+      v.body.querySelector('[data-back]').addEventListener('click', function (e) {
+        var button = e.target.closest('[data-same-as]');
+        if (button) takeBack(v, button);
+      });
+      back(v);
+    },
+    redraw: function (v, why, ids) {
+      if (ids && ids[v.pid] !== undefined) v.pid = ids[v.pid];
+      // Discarded, or given other rules elsewhere since.
+      var t = info(v.arg);
+      var rules = F.profile(v.pid);
+      if (!rules || (!rules._title && String(t.profile_id) !== String(v.pid))) v.pid = rulesFor(t);
+      v.card.sync();
+      back(v);
+    },
+    gone: function (v) {
+      var rules = F.draft && F.profile(v.pid);
+      if (!rules || !rules._title || !F.untouched(rules)) return;
+      without(v.pid);
+      F.changed();
+    }
+  });
+
+  F.titles = { group: group, dress: dress };
+})();

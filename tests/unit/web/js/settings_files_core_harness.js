@@ -19,7 +19,7 @@ const answer = (more) => ({ ok: true, trial: false, profiles: [rules(7)], librar
 
 const READ = 'GET /api/engine/quality-files';
 const SAVE = 'POST /api/engine/quality-files';
-const DELETE = 'DELETE /api/engine/profiles/7?let_go=1';
+const DELETE = 'DELETE /api/engine/roots/7';
 
 async function page(answers = {}) {
   const doc = makeDocument();
@@ -112,8 +112,8 @@ const scenarios = {
     p.F.profile(7).max_quality = 'Bluray-1080p';
     const own = p.F.addProfile({ kind: 'tv', for_library: '2', max_quality: 'WEBDL-720p' });
     p.F.draft.libraries.push(entry('2', own));
-    // Opened and left as it was: not rules to make.
-    p.F.addProfile({ kind: 'movie', name: '' });
+    // A title's view opened and left as it was: not rules to make.
+    p.F.addProfile({ kind: 'movie', name: 'Comet', _title: { ref: 'tmdb-movie-1', name: 'Comet' } });
     p.F.changed();
     const before = p.said();
     await p.press();
@@ -167,6 +167,57 @@ const scenarios = {
     p.F.profile(7).max_quality = 'Bluray-1080p';
     await p.F.save();
     return p.toasts.map((t) => t.message);
+  },
+
+  // A folder that takes no writing is said on the first view, and can be tried again from there.
+  async saidOfShutFolder() {
+    const p = await page({ [SAVE]: answer({ roots: [{ id: 4, path: '/media/films', unmarked: true }],
+      said: ['mediaman can’t write to the library folder /media/films, so nothing can be added to it.'] }),
+    'POST /api/engine/roots/4/connected': { ok: true } });
+    p.F.profile(7).max_quality = 'Bluray-1080p';
+    await p.F.save();
+    const said = p.toasts.splice(0);
+    said[0].undo();
+    await settle();
+    return { said: said.length, sent: p.sent.filter((c) => c.method === 'POST').pop().url, then: p.toasts.map((t) => t.message) };
+  },
+
+  async cancelled() {
+    const p = await page();
+    p.ctx.MM.reauth.run = () => Promise.reject(Object.assign(new Error('Cancelled'), { error: 'reauth_cancelled', status: 0 }));
+    p.F.profile(7).max_quality = 'Bluray-1080p';
+    const result = await p.F.save();
+    return { result, bar: p.said(), toasts: p.toasts.length };
+  },
+
+  async hangs() {
+    const p = await page({ [SAVE]: () => new Promise(() => {}) });
+    p.F.profile(7).max_quality = 'Bluray-1080p';
+    p.F.save();
+    await settle();
+    const at = p.said();
+    await p.tick();
+    return { at, later: p.said() };
+  },
+
+  // A title's new rules are stored and the title does not get them: the next try takes another name.
+  async titleNotGiven() {
+    const MANAGE = 'POST /api/watch/manage/tmdb-movie-1/profile';
+    let saves = 0;
+    let tries = 0;
+    const made = (names) => answer({ profiles: [rules(7)].concat(names.map((name, i) => rules(20 + i, { kind: 'movie', name }))) });
+    const p = await page({
+      [READ]: () => made(['Comet', 'Comet 2'].slice(0, saves)),
+      [SAVE]: () => { saves += 1; return made(['Comet', 'Comet 2'].slice(0, saves)); },
+      [MANAGE]: () => (tries++ ? { ok: true } : { ok: false, error: 'engine_unavailable', status: 503, message: 'Still starting.' }),
+    });
+    const id = p.F.addProfile({ kind: 'movie', name: 'Comet', max_quality: 'WEBDL-1080p', _title: { ref: 'tmdb-movie-1', name: 'Comet' } });
+    p.F.profile(id).max_quality = 'Bluray-1080p';
+    const first = await p.F.save();
+    const bar = p.said();
+    const second = await p.F.save();
+    return { first, bar, second, names: p.saves().filter((b) => b.profiles).map((b) => b.profiles[0].name),
+      given: p.saves().filter((b) => !b.profiles).map((b) => b.profile_id), dirty: p.F.isDirty() };
   },
 
   async refused() {
@@ -231,7 +282,7 @@ const scenarios = {
 
   async late() {
     const p = await page({ [DELETE]: { ok: true } });
-    const request = { method: 'DELETE', url: '/api/engine/profiles/7?let_go=1' };
+    const request = { method: 'DELETE', url: '/api/engine/roots/7' };
     const deletes = () => p.sent.filter((c) => c.method === 'DELETE').map((c) => c.keepalive);
     const out = {};
     let undone = 0;
@@ -255,7 +306,7 @@ const scenarios = {
   async tabHidden() {
     const p = await page({ [DELETE]: { ok: true } });
     const sent = () => p.sent.filter((c) => c.method === 'DELETE').map((c) => c.keepalive);
-    p.F.later('Deleted', { method: 'DELETE', url: '/api/engine/profiles/7?let_go=1' }, () => {});
+    p.F.later('Deleted', { method: 'DELETE', url: '/api/engine/roots/7' }, () => {});
     await p.tab('visible');
     const shown = sent();
     await p.tab('hidden');

@@ -106,7 +106,7 @@ def test_an_old_page_loaded_directly_opens_the_pane_and_the_address_becomes_the_
 def test_quality_and_files_takes_the_old_pages_links_and_its_views_go_back_one_at_a_time() -> None:
     out = _run("filesPlaces")
 
-    assert out["old"] == ["/settings/files"] * 7
+    assert out["old"] == ["/settings/files"] * 9
     assert out["kept"] == ["/?you=settings%2Ffiles%2Flibrary-2", "/settings/files/paths"]
     assert out["unknown"] == "/profile"
     # A narrow pane names the view on show, and each way back leads one view up.

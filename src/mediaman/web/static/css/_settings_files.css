@@ -1,4 +1,4 @@
-/* Quality & Files: the home view, a library's page and the rules for single titles. */
+/* Quality & Files: the home view, a library's page and the titles with their own quality. */
 
 .setg-pg [data-files] .yo-group__head { line-height: 1.3; }
 .setg-pg [data-files] .yo-group__head.stxf-h1 { margin-top: 4px; }
@@ -18,8 +18,6 @@
 .stxf-link:not(.stxf-link--ico) { padding-left: 56px; }
 .stxf-plus { flex: none; display: grid; place-items: center; width: 30px; height: 30px; font-size: calc(15rem / 17); }
 .stxf-empty-act { margin-top: 14px; }
-.stxf-row[aria-expanded] > .yo-row__chev { transition: transform var(--dur) var(--ease-out); }
-.stxf-row[aria-expanded="true"] > .yo-row__chev { transform: rotate(180deg); }
 @media (min-width: 700px) { .stxf-free { display: block; } }
 
 /* first use */
@@ -136,21 +134,13 @@
 .stxf-note.is-bad { background: var(--rgba-danger-bg); }
 .stxf-note.is-warn { background: color-mix(in srgb, var(--g-warning-text) 13%, transparent); }
 
-/* named rules */
-.setg-pg [data-files] .setg-card + [data-rules] { margin-top: 14px; }
-.stxf-used { margin: 0; padding: 0; list-style: none; }
-.stxf-used li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 8px 0; font-size: calc(15rem / 17); line-height: 1.35; overflow-wrap: anywhere; }
-.stxf-used li + li { border-top: 1px solid var(--hair); }
-.stxf-used small { font-size: calc(13rem / 17); color: var(--t3); }
+/* a title's row: the Storage panel's, inside a card here */
+.setg-pg [data-files] .stxf-title { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; min-height: 84px; padding: 9px 16px; background: none; text-align: left; }
+.stxf-end-cell { display: flex; align-items: center; gap: 12px; }
+.stxf-mend { margin-top: 12px; }
+.setg-pg [data-files] .stxf-search { width: 100%; min-height: 44px; margin-bottom: 14px; font-size: max(16px, calc(16rem / 17)); }
+.setg-pg [data-files] .setg-card + [data-rules], .setg-pg [data-files] [data-rules] + [data-back] { margin-top: 14px; }
 .setg-pg [data-files] .yo-wide-btn { margin-top: 14px; }
-
-/* how files are named */
-.stxf-names { display: grid; gap: 14px; padding: 4px 14px 16px 56px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); }
-.stxf-tree { display: grid; gap: 4px; color: var(--t2); overflow-wrap: anywhere; }
-.stxf-tree span:nth-child(2) { padding-left: 18px; }
-.stxf-tree span:nth-child(3) { padding-left: 36px; }
-.stxf-tree span:first-child { color: var(--t1); }
-.stxf-tree span:first-child > .ico { margin-right: 6px; font-size: 13px; color: var(--t3); }
 
 @media (hover: hover) {
   .stxf-more:hover > .ico, .stxf-pick:hover > .ico, .stxf-end:hover .ico { color: var(--t1); }
@@ -169,7 +159,6 @@
 }
 @media (max-width: 699.98px) {
   .setg-pg .stxf-chips form .inp { max-width: none; }
-  .stxf-names { padding-left: 16px; }
 }
 @media (max-width: 379.98px) {
   .setg-pg [data-files] .setg-row select.inp, .setg-pg [data-files] .setg-row .stx-seg { width: calc(152rem / 17); }

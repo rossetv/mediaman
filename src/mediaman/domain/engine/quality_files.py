@@ -364,6 +364,39 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def titles(conn: sqlite3.Connection, term: str | None = None) -> list[dict[str, Any]]:
+    """The titles with rules that are not their library's; with *term*, instead, up to twenty of
+    all the titles whose name holds it, those that start with it first. ``profile_id`` is None for
+    a title that follows its library."""
+    libraries = {
+        s["plex_library_id"]: s["profile_id"] for s in config_store.list_library_settings(conn)
+    }
+    wanted_name = (term or "").casefold()
+    out = []
+    for row in conn.execute(
+        "SELECT 'tv' AS kind, tmdb_id, title, year, plex_library_id, profile_id FROM engine_series"
+        " UNION ALL SELECT 'movie', tmdb_id, title, year, plex_library_id, profile_id"
+        " FROM engine_movies"
+    ):
+        own = row["profile_id"]
+        if own == libraries.get(row["plex_library_id"]):
+            own = None
+        if (own is None) if term is None else (wanted_name not in row["title"].casefold()):
+            continue
+        out.append(
+            {
+                "ref": f"tmdb-{row['kind']}-{row['tmdb_id']}",
+                "kind": row["kind"],
+                "name": row["title"],
+                "year": row["year"],
+                "library": row["plex_library_id"],
+                "profile_id": own,
+            }
+        )
+    out.sort(key=lambda t: (not t["name"].casefold().startswith(wanted_name), t["name"].casefold()))
+    return out if term is None else out[:20]
+
+
 # === The save ===
 
 
@@ -669,57 +702,3 @@ def save(
             run.library(entry, root_id)
         run.delete_left_rules()
     return added
-
-
-def let_go(conn: sqlite3.Connection, profile_id: int, names: Mapping[str, str]) -> None:
-    """Delete rules that are in use: their titles go back to their library's rules, and each
-    library using them gets Full HD rules of its own.
-
-    Raises KeyError if there are none, Refused when a title has no library with rules to fall
-    back on, as it would never be searched for again.
-    """
-    with write_transaction(conn):
-        if config_store.get_profile(conn, profile_id) is None:
-            raise KeyError(profile_id)
-        settings = config_store.list_library_settings(conn)
-        ruled = {s["plex_library_id"] for s in settings if s["profile_id"] is not None}
-        stranded = [
-            row["title"]
-            for row in conn.execute(
-                "SELECT title, plex_library_id FROM engine_series WHERE profile_id = ?"
-                " UNION ALL SELECT title, plex_library_id FROM engine_movies"
-                " WHERE profile_id = ? ORDER BY title",
-                (profile_id, profile_id),
-            )
-            if row["plex_library_id"] not in ruled
-        ]
-        if stranded:
-            raise Refused(
-                "no_library",
-                "These titles have no library with rules of its own to fall back on.",
-                status=409,
-                titles=stranded,
-            )
-        conn.execute(
-            "UPDATE engine_series SET profile_id = NULL WHERE profile_id = ?", (profile_id,)
-        )
-        conn.execute(
-            "UPDATE engine_movies SET profile_id = NULL WHERE profile_id = ?", (profile_id,)
-        )
-        for s in settings:
-            if s["profile_id"] != profile_id:
-                continue
-            kind = _titles_kind(s["kind"])
-            own = config_store.add_profile(
-                conn,
-                name=_free_name(conn, names.get(s["plex_library_id"]) or _UNNAMED[s["kind"]]),
-                kind=kind,
-                rank=_ranks(kind),
-                page_made=True,
-                **_NEW_RULES,
-            )
-            conn.execute(
-                "UPDATE engine_library_settings SET profile_id = ? WHERE plex_library_id = ?",
-                (own, s["plex_library_id"]),
-            )
-        config_store.delete_profile(conn, profile_id)

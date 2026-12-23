@@ -59,6 +59,8 @@ def test_a_press_sends_once_names_the_title_and_is_taken_back_by_undo() -> None:
     assert (allowed["button"], allowed["line"][:8]) == ("Undo", "1 title ")
     assert got["back"]["posts"] == [["undo", {"ref": "tmdb-movie-1", "made": 9}]]
     assert (got["back"]["button"], got["back"]["line"][:8]) == ("Allow 4K", "2 titles")
+    # The first view counts again, wherever the Undo was pressed.
+    assert got["back"]["counted"] == 1
 
 
 def test_a_refused_press_says_why_and_reads_the_list_again() -> None:
