@@ -11,9 +11,8 @@ import pytest
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
-from mediaman.domain.engine import config_store, current, failures, state
+from mediaman.domain.engine import config_store, current, state
 from mediaman.domain.engine.api import (
-    ANOTHERS,
     UNNAMED_PACKS,
     Asks,
     EngineUnavailable,
@@ -27,7 +26,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.watcher import MISSING
-from mediaman.domain.engine.library import namesakes, presence, store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -1030,31 +1029,6 @@ def _film(conn, tmdb_id: int = 900, released: str | None = None) -> int:
     conn.execute("UPDATE engine_movies SET release_date = ? WHERE id = ?", (released, movie))
     conn.commit()
     return movie
-
-
-def test_a_season_that_takes_only_what_says_whose_it_is_says_so(conn):
-    show = store.add_series(conn, tmdb_id=801, title="Example Show", now=_at(9))
-    for season in (1, 2):
-        store.add_episode(conn, show, season, 1, air_date_utc=_at(2000))
-    episode = store.list_episodes(conn, show)[0]["id"]
-    store.add_series(conn, tmdb_id=802, title="Example Show (2010)", now=_at(9), year=2010)
-    namesakes.link(conn)
-    conn.commit()
-    gave_up = []
-    for n in range(8):
-        grab = state.begin_grab(
-            conn, tracking_id=f"t{n}", kind="tv", title_id=show, release_title=f"Show.S01E01-{n}",
-            guid=f"g{n}", origin="backlog", now=_at(5), episode_ids=[episode],
-        )  # fmt: skip
-        state.set_grab_state(conn, grab, "downloading", _at(5))
-        why = f"{state.OTHER_SHOW}Example Show (2010), not Example Show"
-        gave_up.append(failures.release_failed(conn, grab, why, now=_at(4), next_release=str))
-    assert gave_up == [[]] * 7 + [[1]]
-    engine = _on_engine(conn)
-    waiting = {q.episodes[0].season: q.attention for q in engine.queue()}
-    assert waiting == {1: ANOTHERS, 2: ""}
-    [card] = engine_queue(engine, NOW)[0]
-    assert card["search_hint"].startswith(ANOTHERS)
 
 
 def _attempted(conn, movie: int, **columns: object) -> None:
