@@ -263,8 +263,9 @@ class _Titles:
                     if value:
                         self._ids.setdefault((kind, field, value), set()).add(row["id"])
                 self._add(KnownName(kind, row["id"], row["year"]), {*name_keys(kind, row["title"])})
+        own = set(self._names)
         for row in conn.execute(
-            "SELECT kind, title_id, alias, alias_normalised, season_number"
+            "SELECT kind, title_id, alias, alias_normalised, season_number, source"
             " FROM engine_title_aliases"
         ):
             kind = "tv" if row["kind"] == "series" else "movie"
@@ -273,7 +274,11 @@ class _Titles:
                     kind, row["title_id"], years[kind, row["title_id"]], row["alias"],
                     row["season_number"],
                 )  # fmt: skip
-                self._add(name, {row["alias_normalised"], *name_keys(kind, row["alias"])})
+                keys = {row["alias_normalised"], *name_keys(kind, row["alias"])}
+                if row["source"] == "country":
+                    # "Example UK" is the show of that name before it is the British "Example".
+                    keys = {k for k in keys if (kind, k) not in own}
+                self._add(name, keys)
 
     def _add(self, name: KnownName, keys: set[str]) -> None:
         for key in keys:
