@@ -240,6 +240,20 @@ const scenarios = {
     return { held: sent.defaultPrevented, back, landed: look(same.p), writes: same.p.writes(), elsewhere, returned: other.p.$('.dlg-fix .inp').value };
   },
 
+  // An address typed into the early card, and saved on the full one with no blur between.
+  async typedAddress() {
+    const data = body([problem('indexer_address', { level: 'warn' })]);
+    let land;
+    const later = new Promise((resolve) => { land = resolve; });
+    const p = await page(data, (method, url) => (url === '/api/engine/downloading' ? later
+      : url.endsWith('?known=true') ? Object.assign({}, data, { checking: true }) : undefined));
+    await p.type('other.example');
+    land(data);
+    await settle();
+    await p.submit();
+    return p.writes().slice(0, 1).map((write) => write[2]);
+  },
+
   // What each place of the first view draws in which colour: the card's lead, the marks and the rows.
   async colours() {
     const row = (more) => Object.assign({}, INDEXER, more);

@@ -122,6 +122,10 @@ def test_what_was_typed_goes_only_to_the_field_that_asks_for_the_same(seen) -> N
     assert got["returned"] == "half-a-ke"
 
 
+def test_an_address_typed_early_is_saved_with_the_usual_scheme(seen) -> None:
+    assert seen["typedAddress"] == [{"base_url": "https://other.example"}]
+
+
 def test_what_passes_by_itself_leaves_the_card_ready_with_its_line(seen) -> None:
     waiting = seen["verdicts"]["waiting"]
     assert waiting["title"] == "Ready to download"
