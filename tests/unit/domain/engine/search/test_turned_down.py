@@ -90,6 +90,16 @@ def test_a_release_the_rules_refuse_is_listed_with_the_rule_and_where_to_change_
     ]  # fmt: skip
 
 
+def test_a_title_kept_out_by_its_own_override_is_not_counted_under_the_library(conn, show):
+    conn.execute('UPDATE engine_series SET profile_overrides = \'{"refused_terms": ["x264"]}\'')
+    conn.commit()
+    _note(conn, show, HD)
+
+    [item] = turned_down.kept_out(conn, NOW)["items"]
+
+    assert (item["rule"], item["words"], item["library"]) == ("terms", ["x264"], None)
+
+
 def test_a_film_with_rules_of_its_own_names_them_and_the_word_that_refused(conn, film):
     name = "Example.Film.2014.1080p.BluRay.X265-GRP"
     _note(conn, film, name)
@@ -154,20 +164,43 @@ def test_another_release_of_one_quality_replaces_the_one_kept(conn, show):
     assert _listed(conn, later) == [(1, 1, "SDTV", "Example.Show.S01E01.HDTV.x264-OTHER")]
 
 
-def test_old_rows_and_those_past_the_most_kept_go_with_the_next_write(conn, show, monkeypatch):
-    monkeypatch.setattr(turned_down, "KEPT_AT_MOST", 2)
+def test_old_rows_go_with_the_next_write(conn, show):
     _note(conn, show, SD, now=NOW - timedelta(days=20))
     assert _listed(conn) == [], "a row two weeks old is not of late"
 
     _note(conn, show, "Example.Show.S01E02.HDTV.x264-GRP")
-    assert conn.execute("SELECT COUNT(*) FROM turned_down").fetchone()[0] == 1
-    _note(conn, show, "Example.Show.S01.HDTV.x264-GRP", now=NOW + timedelta(hours=1))
-    _note(conn, show, SD, now=NOW + timedelta(hours=2))
 
-    assert [(e, q) for _, e, q, _ in _listed(conn, NOW + timedelta(hours=2))] == [
-        (1, "SDTV"),
-        (None, "SDTV"),
-    ]
+    assert conn.execute("SELECT COUNT(*) FROM turned_down").fetchone()[0] == 1
+
+
+def test_copies_of_what_is_here_push_out_none_of_what_is_missing(conn, show):
+    _note(conn, show, SD)
+    conn.executemany(
+        "INSERT INTO turned_down VALUES ('tv', ?, 2, ?, 'SDTV', 'r', 1, 45, 0, '[]', ?)",
+        [(show.title_id, number, ISO) for number in range(40)],
+    )
+    later = NOW + timedelta(hours=1)
+
+    _note(conn, show, "Example.Show.S01E02.HDTV.x264-GRP", now=later)
+
+    assert (1, 1, "SDTV", SD) in _listed(conn, later)
+
+
+def test_no_title_leaves_the_count_for_the_copies_of_others(conn, show):
+    profile = _profile(conn, "Example film", "movie")
+    for number in range(1, 301):
+        film = store.add_movie(
+            conn, tmdb_id=number, title=f"Film {number}", now=ISO, profile_id=profile
+        )
+        conn.executemany(
+            "INSERT INTO turned_down VALUES ('movie', ?, -1, -1, ?, 'r', 1, 100, 0, '[]', ?)",
+            [(film, quality, ISO) for quality in ("SDTV", "DVD")],
+        )
+    conn.commit()
+
+    _note(conn, show, SD, "Example.Show.S01E02.HDTV.x264-GRP", now=NOW + timedelta(hours=1))
+
+    assert len(turned_down.kept_out(conn, NOW + timedelta(hours=1))["items"]) == 301
 
 
 def test_one_look_keeps_only_so_many(conn, show, monkeypatch):

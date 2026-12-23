@@ -1514,7 +1514,7 @@ _ENGINE_SETTINGS_SECTIONS = frozenset(
 # The views below those that have a path. One with a number in it stays a query. "doubts" and
 # "turned" are older addresses: the page is served and its script steps up to "files".
 _ENGINE_SETTINGS_SUBS = frozenset(
-    [("files", sub) for sub in ("new", "doubts", "turned", "paths")]
+    [("files", sub) for sub in ("new", "doubts", "turned", "choose", "paths", "not-taken")]
     + [
         ("downloading", sub)
         for sub in (

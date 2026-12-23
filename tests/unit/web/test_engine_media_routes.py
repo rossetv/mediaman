@@ -47,7 +47,7 @@ def test_every_route_is_absent_while_the_engine_is_off(
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     client = authed_client(app_factory(router, conn=conn), conn)
-    assert client.delete("/api/engine/profiles/1").status_code == 404
+    assert client.get("/api/engine/roots").status_code == 404
     assert client.get("/api/engine/libraries").status_code == 404
 
 
@@ -57,26 +57,6 @@ def test_a_visitor_without_a_session_is_refused(app_factory, conn, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     client = TestClient(app_factory(router, conn=conn))
     assert client.get("/api/engine/libraries").status_code == 401
-
-
-# --- deleting rules ---
-
-
-def test_a_profile_a_library_or_a_title_uses_is_not_deleted(api, conn):
-    for_library, for_title = _profile(conn), _profile(conn, name="Other")
-    cs.set_library_settings(conn, "1", kind="tv", profile_id=for_library)
-    store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW, profile_id=for_title)
-    for pid in (for_library, for_title):
-        resp = api.delete(f"/api/engine/profiles/{pid}")
-        assert (resp.status_code, resp.json()["error"]) == (409, "in_use")
-        assert cs.get_profile(conn, pid) is not None
-
-
-def test_an_unused_profile_is_deleted(api, conn):
-    pid = _profile(conn)
-    assert api.delete(f"/api/engine/profiles/{pid}").status_code == 200
-    assert cs.get_profile(conn, pid) is None
-    assert api.delete(f"/api/engine/profiles/{pid}").status_code == 404
 
 
 # --- roots ---
@@ -287,14 +267,6 @@ def test_root_folder_writes_are_rate_limited(api, tmp_path):
     ]
     assert codes[0] == 400 and codes[-1] == 429
     assert api.delete("/api/engine/roots/1").status_code == 429
-
-
-def test_deleting_rules_is_rate_limited(api, conn):
-    pid = _profile(conn)
-    for _ in range(25):
-        api.post("/api/engine/roots", json={"kind": "tv", "path": "nope"})
-    assert api.delete(f"/api/engine/profiles/{pid}").status_code == 429
-    assert cs.get_profile(conn, pid) is not None
 
 
 def test_adding_an_empty_root_folder_marks_it(api, tmp_path):

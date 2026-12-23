@@ -7,7 +7,7 @@ Every route is absent (404) while the engine gate is off.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -74,7 +74,27 @@ class _Save(BaseModel):
     libraries: Annotated[list[_Library], Field(max_length=100)] = []
 
 
-def _page(said: Sequence[str] = ()) -> JSONResponse:
+def _with_posters(request: Request, titles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*titles* each with the address of its poster, "" for none."""
+    if not titles:
+        return titles
+    from mediaman.domain.library import catalog
+    from mediaman.web.routes.downloads_strip import held_poster, held_ref, library_of, sized_poster
+    from mediaman.web.routes.poster.title_art import title_art
+
+    index = library_of(get_db(), request.app.state.config.secret_key)
+    view = catalog.download_view()
+    view.prime((t["kind"], int(t["ref"].rpartition("-")[2])) for t in titles)
+    for title in titles:
+        kind, tmdb_id = title["kind"], int(title["ref"].rpartition("-")[2])
+        own = (held_ref(index, view, kind, tmdb_id, title["name"]) or "").partition("-")[2]
+        poster = title_art(own)["poster_url"] if own else held_poster(kind, tmdb_id)
+        # As wide as a row draws it.
+        title["poster"] = sized_poster(poster, 44)
+    return titles
+
+
+def _page(request: Request, said: Sequence[str] = ()) -> JSONResponse:
     from mediaman.domain.engine import quality_files
     from mediaman.domain.engine.library import presence
 
@@ -88,12 +108,23 @@ def _page(said: Sequence[str] = ()) -> JSONResponse:
         root["unmarked"] = root["path"] in unwritable
         # There or not, it is not the library: its disk is away.
         root["away"] = root["path"] in away and not root["unmarked"]
-    return respond_ok({"said": said, **page})
+    own = _with_posters(request, quality_files.titles(conn))
+    return respond_ok({"said": said, "own": own, **page})
 
 
 @router.get("/quality-files")
-def read_quality_files() -> JSONResponse:
-    return _page()
+def read_quality_files(request: Request) -> JSONResponse:
+    return _page(request)
+
+
+@router.get("/quality-files/titles")
+def find_titles(
+    request: Request, q: Annotated[str, Query(min_length=1, max_length=100)]
+) -> JSONResponse:
+    """The tracked titles, in the library or asked for, whose name holds *q*."""
+    from mediaman.domain.engine import quality_files
+
+    return respond_ok({"titles": _with_posters(request, quality_files.titles(get_db(), q))})
 
 
 @router.get("/folder")
@@ -136,12 +167,12 @@ def save_quality_files(
     now = setup_import.library_folders(conn)
     chosen = {lib: path for lib, path in now.items() if lib in named}
     if not chosen:
-        return _page()
+        return _page(request)
     # Only the library's own folder, named once more, is a person's word that it is right as it
     # is: the page fills in the folder of a first save by itself.
     again = [p for lib, p in chosen.items() if before.get(lib) == p]
     setup_import.mark_roots(conn, chosen.values(), again)
-    return _page(setup_import.said_of_folders(conn, chosen.values()))
+    return _page(request, setup_import.said_of_folders(conn, chosen.values()))
 
 
 @router.post("/roots/{root_id}/connected")

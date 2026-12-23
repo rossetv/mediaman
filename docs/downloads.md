@@ -17,7 +17,7 @@ You need NZBGet, a Newznab indexer and a free TMDB token. There are no torrents.
 
 On NZBGet 25.4 or newer, Settings → Downloading offers to do the last three for you.
 
-NZBGet sees another path? Give both under Settings → Quality & Files → Finished downloads.
+NZBGet sees another path? Once connected, Settings → Quality & Files asks where mediaman finds it.
 
 ## 2. Tell mediaman
 
