@@ -565,7 +565,7 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
     assert _run("libraryCount") == {
         "unreachable": "3 selected",
         "none": "3 selected",
-        "oneGone": "2 of 3 selected",
+        "oneGone": "3 of 4 selected",
     }
 
 
@@ -1606,7 +1606,8 @@ def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_t
     assert out["plexSaved"] == {"asked": 2, "pills": ["1", "2"], "rows": True}
     assert out["failed"]["asked"] == 3 and out["failed"]["retry"] is True
     assert "reload" not in out["failed"]["note"]
-    assert out["retried"] == {"asked": 4, "pills": ["3"]}
+    # the library still ticked and not on this server stays, to be unticked
+    assert out["retried"] == {"asked": 4, "pills": ["3", "1"]}
     # only the read made as the page opens takes one already on its way
     assert out["tookARecentRead"] == [True, False, False, False]
 
@@ -1801,3 +1802,13 @@ def test_a_user_row_shows_the_address_and_which_emails_they_get() -> None:
         ["d@x.example", ["Emails off"], "Change email"],
         ["No email", [], "Add email"],
     ]
+
+
+def test_a_ticked_library_plex_no_longer_lists_can_be_unticked() -> None:
+    assert _run("goneLibrary") == {
+        "down": [],
+        "kept": ["1", "9"],
+        "up": [["Films", "true"], ["No longer in Plex", "true"]],
+        "unticked": [["Films", "true"], ["No longer in Plex", "false"]],
+        "sent": ["1"],
+    }
