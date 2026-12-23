@@ -1423,11 +1423,7 @@ def watch_shell(
     # The search words its rows from these as the page comes, not only once the strip has answered.
     if downloading:
         listed_rows = downloads_titles.last_listed(
-            conn,
-            request.app.state.config.secret_key,
-            username,
-            list_keys_of(downloading),
-            admin=is_admin,
+            conn, username, list_keys_of(downloading), admin=is_admin
         )
         if listed_rows is not None:
             add_listed(downloading, listed_rows)

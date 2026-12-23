@@ -319,38 +319,42 @@ def test_a_row_says_when_not_all_of_it_comes_in_the_time_it_gives(
     assert row.get("not_all", False) == not_all
 
 
-def test_a_viewer_is_told_of_the_seasons_they_asked_for_and_of_no_other(conn, people, fake):
-    for name, season in (("mia", 1), ("jo", 2)):
-        requested.record(conn, name, "tv", SHOW.tmdb_id, NOW, asked_for=frozenset({season}))
-    fake.add_title(SHOW, frozenset({1, 2}))
-    for season, episodes, left in ((1, 4, 3600), (2, 1, 400)):
-        held = [EpisodeRef(season, n + 1) for n in range(episodes)]
-        release = _release(SHOW, f"Season.{season}", episodes=held)
-        fake.offer(release)
-        fake.progress(fake.grab(release), left, bytes_per_second=1)
-
-    told = _answer(conn, "mia", admin=False)
-    mine = titles.seen_by(conn, KEY, titles.built(conn, KEY), "mia")
-
-    (row,), (own,) = told["rows"], told["own"]
-    assert (row["seasons"], {e["season"] for e in row["eps"]}) == ([1], {1})
-    assert (row["percent"], own["percent"]) == (10, 10)
-    assert row["left"] == 3600
-    assert set(titles.parts(mine, "tv-701")) == {1}
-    assert _answer(conn)["rows"][0]["seasons"] == [1, 2]
-
-
-def test_an_open_panel_gets_the_numbers_of_a_season_that_has_landed(conn, people, fake):
+def _two_ask_a_season_each(conn, fake) -> list[str]:
+    """Mia asks for season 1 and jo for season 2, and a download of each is taken."""
     for name, season in (("mia", 1), ("jo", 2)):
         requested.record(
-            conn, name, "tv", SHOW.tmdb_id, NOW - timedelta(hours=1), asked_for=frozenset({season})
+            conn,
+            name,
+            "tv",
+            SHOW.tmdb_id,
+            NOW - timedelta(hours=1),
+            asked_for=frozenset({season}),
         )
     fake.add_title(SHOW, frozenset({1, 2}))
+    refs = []
     for season, episodes in ((1, 4), (2, 1)):
         held = [EpisodeRef(season, n + 1) for n in range(episodes)]
         release = _release(SHOW, f"Season.{season}", episodes=held)
         fake.offer(release)
-        fake.finish(fake.grab(release))
+        refs.append(fake.grab(release))
+    return refs
+
+
+def test_a_viewer_is_told_a_title_they_asked_for_as_it_stands_and_nobody_s_name(conn, people, fake):
+    for ref in _two_ask_a_season_each(conn, fake):
+        fake.progress(ref, 400, bytes_per_second=1)
+
+    (row,) = _answer(conn, "mia", admin=False)["rows"]
+    page = titles.one(conn, titles.built(conn, KEY), "tv-701", "mia", admin=False)
+
+    assert (row["seasons"], row["who"], row["size"]) == ([1, 2], [], None)
+    assert page["percent"] == row["percent"]
+    assert page["state"] == row["state"]
+
+
+def test_an_open_panel_gets_the_numbers_of_a_season_that_has_landed(conn, people, fake):
+    for ref in _two_ask_a_season_each(conn, fake):
+        fake.finish(ref)
 
     def listed(panel: bool) -> dict:
         titles.forget_built()
@@ -358,7 +362,7 @@ def test_an_open_panel_gets_the_numbers_of_a_season_that_has_landed(conn, people
         return told["listed"]["tv-701"]
 
     drawn = listed(panel=True)["episodes"]
-    assert [(e["season"], e["n"]) for e in drawn] == [(1, n) for n in (1, 2, 3, 4)]
+    assert [(e["season"], e["n"]) for e in drawn] == [(1, 1), (1, 2), (1, 3), (1, 4), (2, 1)]
     assert set(drawn[0]) == {"season", "n", "name", "state", "play"}
     assert "episodes" not in listed(panel=False)
 
