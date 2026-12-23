@@ -11,7 +11,7 @@ import pytest
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.search import context
 from mediaman.domain.engine.search.context import (
@@ -331,6 +331,28 @@ def test_a_movie_knows_its_release_years_and_the_years_of_its_namesakes(conn):
     assert known() == ({2014, 2015}, {2015})
     film(4, "Example Film", None)
     assert known() == ({2014, 2015}, None)
+
+
+def test_a_film_has_no_namesake_only_once_the_source_was_asked_and_named_none(conn):
+    ours = store.add_movie(
+        conn,
+        tmdb_id=1,
+        title="Example Film",
+        now=ISO,
+        year=2014,
+        profile_id=_profile(conn, "movie"),
+    )
+
+    def known():
+        ctx = load_context(conn, Unit("movie", ours), NOW)
+        return ctx.no_namesakes, ctx.namesake_years
+
+    assert known() == (False, set())  # not asked yet
+    namesakes.learn_films(conn, ours, [], ISO)
+    assert known() == (True, set())
+    undated = namesakes.Show(title="Example Film", year=0, minutes=90, tmdb_id=5, film=True)
+    namesakes.learn_films(conn, ours, [namesakes.as_kept(undated, ended=True)], ISO)
+    assert known() == (False, None)
 
 
 def test_a_film_with_a_file_is_not_judged_a_year_off(conn):

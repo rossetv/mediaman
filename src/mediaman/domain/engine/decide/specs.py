@@ -137,8 +137,10 @@ def _slots(candidate: Candidate, ctx: TitleContext) -> tuple[int, ...]:
 
 def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     parsed = candidate.parsed
-    if parsed.unparsed:
+    if parsed.unparsed and not _goes_by_its_long_name(candidate, ctx):
         return Refusal(_PROFILE, "its name could not be read", Reason.UNPARSED)
+    if parsed.unparsed:
+        return None
     if parsed.movie is not None and _is_an_episode(candidate, ctx):
         return Refusal(_PROFILE, "it is of a show, not the film", Reason.WRONG_TITLE)
     # An id the indexer tags the post with stands in for a name we do not know, unless that is
@@ -164,6 +166,21 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     if season is not None and season not in seasons:
         return Refusal(_PROFILE, f"it is not of season {season}", Reason.WRONG_SEASON)
     return None
+
+
+def _goes_by_its_long_name(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether a film's post that gives no year is named, all of it, by an other name of the film
+    long enough to be nobody else's. Not by its title: the source is asked only for the films of
+    the name from about its year, so a remake of another may be unknown."""
+    movie = candidate.parsed.movie
+    if movie is None or not ctx.no_namesakes or _tagged(candidate, ctx) is False:
+        return False
+    return any(
+        len(re.findall(r"[^\W_]+", alias)) >= 4
+        and alias not in ctx.shared
+        and normalise_title(alias) == normalise_title(movie.bare_title)
+        for alias in ctx.aliases
+    )
 
 
 def _tagged(candidate: Candidate, ctx: TitleContext) -> bool | None:

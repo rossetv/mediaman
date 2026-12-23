@@ -86,6 +86,8 @@ class TitleContext:
     #: For a film, the years of the other films known by one of its names, so that a release
     #: a year off is taken only when none of them can be meant; None while not known.
     namesake_years: frozenset[int] | None = None
+    #: The source was asked for the films of its name and none is known.
+    no_namesakes: bool = False
     tmdb_id: int | None = None
     tvdb_id: int | None = None
     imdb_id: str | None = None

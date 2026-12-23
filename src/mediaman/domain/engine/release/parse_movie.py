@@ -129,6 +129,10 @@ _WEBSITE_POSTFIX_RE = re.compile(
 )
 _TORRENT_SUFFIX_RE = re.compile(r"\[(?:ettv|rartv|rarbg|cttv|publichd)\]$", _I)
 
+_RESOLUTION_RE = re.compile(
+    r"[-_. ]*[\[(]?(?<![a-z\d])(?:480|576|720|1080|2160)[ip](?![a-z\d])", _I
+)
+
 _REVERSED_RE = re.compile(r"(?:^|[-._ ])(p027|p0801)[-._ ]")
 _ALT_SPLIT_RE = re.compile(r"[ ]+(?:AKA|/)[ ]+", _I)
 _BRACKETED_ALT_RE = re.compile(r"(.*) \([ ]*AKA[ ]+(.*)\)", _I)
@@ -182,6 +186,9 @@ class ParsedMovie:
     tmdb_id: int = 0
     alternative_titles: tuple[str, ...] = ()
     unparsed: bool = True
+    #: All that stands before the resolution of a name that gives no year, which is otherwise
+    #: unparsed: it may be a film's whole name.
+    bare_title: str = ""
 
 
 #: Latin letters that carry no separable accent, as post names spell them.
@@ -350,4 +357,11 @@ def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
             alternative_titles=_alternatives(movie_name),
             unparsed=False,
         )
-    return unparsed
+    return _without_year(release)
+
+
+def _without_year(release: str) -> ParsedMovie:
+    group = re.match(_SUBGROUP, release)
+    start = group.end() if group else 0
+    cut = _RESOLUTION_RE.search(release, start)
+    return ParsedMovie(bare_title=_clean_name(release[start : cut.start()]) if cut else "")
