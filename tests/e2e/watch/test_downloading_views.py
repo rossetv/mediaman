@@ -333,3 +333,21 @@ def test_nothing_under_the_card_moves_as_nzbget_answers(
         assert page.evaluate(under) == pytest.approx(before, abs=1)
     finally:
         capture.close(page)
+
+
+def test_overview_asks_how_downloading_stands_once(browser: Any, watch_state: WatchApp) -> None:
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    try:
+        page = context.new_page()
+        asked: list[str] = []
+        page.on("request", lambda r: asked.append(r.url))
+        page.goto(f"{watch_state.url}/?you=settings/overview")
+        capture.settle(page)
+        assert [u.split("/api/")[1] for u in asked if "/api/engine/downloading" in u] == [
+            "engine/downloading"
+        ]
+    finally:
+        capture.close(page)
