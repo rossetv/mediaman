@@ -190,6 +190,7 @@
   /* ── One read for two who ask ── */
 
   var RECENT_MS = 10000;
+  var KEPT = 16; // answers held at most: a long-open page reads ever new addresses
   var reads = {}; // by endpoint: {promise, shared, landed: when it was answered, or null}
 
   function get(endpoint, options) {
@@ -202,7 +203,10 @@
     if (read && (read.landed === null ? recent || read.shared : recent && Date.now() - read.landed < RECENT_MS)) {
       return read.promise;
     }
+    delete reads[endpoint]; // the newest goes last
     var mine = reads[endpoint] = { promise: request('GET', endpoint), shared: recent, landed: null };
+    var kept = Object.keys(reads);
+    if (kept.length > KEPT) delete reads[kept[0]];
     mine.promise.then(function () { mine.landed = Date.now(); }, function () {
       if (reads[endpoint] === mine) delete reads[endpoint];
     });

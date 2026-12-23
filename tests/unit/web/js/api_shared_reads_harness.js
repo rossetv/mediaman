@@ -71,6 +71,17 @@ const scenarios = {
     p.api.get(URL);
     return p.sent.length;
   },
+  async keepsOnlySoMany() {
+    const p = load();
+    p.api.get(URL);
+    for (let i = 0; i < 16; i += 1) p.api.get('/api/item/' + i);
+    await p.answer();
+    const read = p.sent.length;
+    p.api.get('/api/item/15', recent); // still held
+    const held = p.sent.length - read;
+    p.api.get(URL, recent); // let go
+    return [held, p.sent.length - read];
+  },
   async asksAgainAfterAWrite() {
     const p = load();
     p.api.get(URL);

@@ -31,6 +31,11 @@ def test_an_answer_of_moments_ago_serves_only_who_asked_for_a_recent_one(seen) -
     assert seen["plainReadsStayApart"] == 2
 
 
+def test_a_page_long_open_holds_only_so_many_answers(seen) -> None:
+    # the newest is still there for the asking; the oldest of seventeen has gone
+    assert seen["keepsOnlySoMany"] == [0, 1]
+
+
 def test_after_a_write_or_a_failure_the_server_is_asked_again(seen) -> None:
     assert seen["asksAgainAfterAWrite"] == 3
     assert seen["asksAgainAfterAFailure"] == 2
