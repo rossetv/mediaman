@@ -6,7 +6,17 @@ Header, home row and panel say the very same of a title, so all three are told f
 
 from __future__ import annotations
 
-from typing import Literal, NotRequired, TypedDict
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Literal, NotRequired, TypedDict, get_args
+
+from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.titles import Built, Item, Part, Row
+from mediaman.domain.engine.api import EpisodeRef, QueueStatus
+from mediaman.shared.time import now_utc
+from mediaman.shared.title_states import most_telling
 
 #: Where a title stands, in the order the list shows them.
 WaitState = Literal[
@@ -89,3 +99,317 @@ class QuietCopy(TypedDict):
     parts: list[QuietPart]
     percent: int
     left: int | None
+
+
+@dataclass(frozen=True)
+class Waited:
+    rows: list[WaitRow]
+    #: An admin's alone to be told.
+    quiet: list[QuietCopy]
+    #: The titles of which mediaman only fetches by itself: nobody waits for them.
+    hushed: frozenset[str]
+
+
+_ORDER: tuple[WaitState, ...] = get_args(WaitState)
+# How a search ends with copies on offer, none of which is taken.
+_NONE_FITS = frozenset({"none_taken", "unnamed_packs", "anothers"})
+# Found, and not yet sent to be downloaded.
+_BEING_SENT = frozenset({"client_busy", "news_server"})
+# What these say of their bytes counts for the time left.
+_MOVES: frozenset[WaitState] = frozenset({"downloading", "waiting"})
+
+
+def _in_line(part: Part) -> bool:
+    """Whether what *part* searches for is found and waits behind the title's other downloads.
+    The engine does not tell this yet."""
+    return False
+
+
+def _asked_again(part: Part) -> bool:
+    """Whether a person asked for this copy of what is there."""
+    if part.download is not None:
+        return part.download.asked
+    return (
+        part.another
+        or part.told == "another"
+        or (part.search is not None and part.search.outcome == "another")
+    )
+
+
+def _split(row: Row) -> tuple[list[Part], list[Part]]:
+    """The parts of *row* somebody waits for, and the downloads mediaman makes by itself."""
+    waited: list[Part] = []
+    quiet: list[Part] = []
+    for part in row.parts:
+        if row.item["group"] == "back":
+            quiet.append(part)
+        elif not part.replaces:
+            if _in_line(part):
+                part = replace(
+                    part, state="queued", told="", looking=False, sought=False, next_look=None
+                )
+            waited.append(part)
+        elif part.download is not None:
+            # One that waits for whoever watches the old file plays meanwhile.
+            (waited if _asked_again(part) and not part.download.waits else quiet).append(part)
+        elif _asked_again(part):
+            waited.append(part)
+    return waited, quiet
+
+
+def _state(part: Part, outage: str) -> WaitState:
+    """Where *part* stands."""
+    if part.state == "coming":
+        return "later"
+    if part.state == "waiting_for_space" or part.stuck == "room":
+        return "room"
+    if part.stuck == "disk" or part.asks or part.told == "library_away":
+        return "hold"
+    if (download := part.download) is not None:
+        paused = download.status is QueueStatus.PAUSED and outage != "paused"
+        if part.stuck or paused:
+            return "getting"
+        if part.state == "almost_ready":
+            return "placing"
+        return "downloading" if part.state == "downloading" else "waiting"
+    if part.state == "queued":
+        return "waiting"
+    if part.told in _BEING_SENT:
+        return "finding"
+    # A copy asked for that has no search of its own yet is being looked for.
+    if not part.sought and (part.looking or part.search is None):
+        return "finding"
+    return "looking"
+
+
+def _of_row(states: set[WaitState]) -> WaitState:
+    # One is put in its place while others wait for theirs: more of it is to come.
+    if "placing" in states and states & {"downloading", "waiting"}:
+        return "downloading"
+    return min(states, key=_ORDER.index)
+
+
+def _percent(row: Row, parts: Sequence[Part], outage: str) -> int:
+    """How far all of *parts* is, as every page gives it."""
+    # A held one counts for what of it is here, as one that waits its turn does.
+    shown = [replace(p, state="queued", stuck=None) if p.stuck else p for p in parts]
+    item = titles._item(row.item["key"], row.item["kind"], row.item["title"], shown)
+    if row.item["kind"] == "show":
+        titles._tell_all(item, shown, row.landed, outage)
+    return item["percent"] or 0
+
+
+def _left(parts: Sequence[Part], outage: str) -> int | None:
+    """Seconds until all that comes now of *parts* is here; None where nothing tells."""
+    if outage or any(_in_line(p) for p in parts):
+        return None
+    going = [p.download for p in parts if p.download and _state(p, outage) in _MOVES]
+    speed = sum(q.bytes_per_second for q in going)
+    left = sum(max(q.remaining_bytes, 0) for q in going)
+    return left // speed if speed > 0 else None
+
+
+def _episodes(
+    row: Row, parts: Sequence[Part], seasons: Sequence[int], outage: str
+) -> list[WaitEpisode]:
+    """The episodes of *seasons* that are there, come, or should be there by now."""
+    of: dict[EpisodeRef, Part] = {}
+    # A download says more of an episode than a search for it does.
+    for part in sorted(parts, key=lambda p: p.download is None):
+        for episode in part.episodes:
+            of.setdefault(episode, part)
+    today = now_utc().date()
+    found: list[WaitEpisode] = []
+    for season in seasons:
+        keys = row.keys.get(season, {})
+        for listed in titles._episodes(row.listed, row, keys, season, today):
+            n = listed["n"]
+            its = of.get(EpisodeRef(season, n))
+            state: Literal["there", "arriving", "waiting", "missing"]
+            if listed["state"] == "ready":
+                state = "there"
+            elif its is None:
+                state = "arriving" if listed["state"] == "moving" else "waiting"
+            elif its.download is not None:
+                moving = _state(its, outage) in ("downloading", "placing")
+                state = "arriving" if moving else "waiting"
+            else:
+                missing = its.sought and _state(its, outage) == "looking"
+                state = "missing" if missing else "waiting"
+            found.append(
+                {
+                    "season": season,
+                    "n": n,
+                    "name": listed["name"],
+                    "state": state,
+                    "play": listed["play"],
+                }
+            )
+    return found
+
+
+def _why(
+    row: Row, parts: Sequence[Part], since: datetime | None
+) -> Literal["asked", "new_ep", "person_copy"]:
+    """Why the title of *parts* is waited for; *since* is when it was first asked for."""
+    if any(p.replaces or p.another for p in parts):
+        return "person_copy"
+    coming = {e for p in parts for e in p.episodes}
+    aired = {e.episode: e.air_date for e in row.listed}
+    if since and coming and all((day := aired.get(e)) and day > since.date() for e in coming):
+        return "new_ep"
+    return "asked"
+
+
+def _row(
+    row: Row,
+    item: Item,
+    parts: Sequence[Part],
+    outage: str,
+    *,
+    watched: set[str],
+    since_asked: datetime | None,
+    admin: bool,
+    panel: bool,
+) -> WaitRow:
+    """The row of the title of *row*, told to somebody as *item*, of which *parts* are waited
+    for; with no *parts*, it is here and Plex is yet to list it."""
+    states = [_state(p, outage) for p in parts]
+    state = _of_row(set(states)) if states else "placing"
+    # What is out later is not what the row's season and counts are of, beside what comes now.
+    now_parts = [p for p in parts if p.state != "coming"] or parts
+    episodes = {e for p in now_parts for e in p.episodes} if parts else set(row.arrived)
+    show = item["kind"] == "show"
+    seasons = sorted({e.season for e in episodes}) if show else []
+    listed = _episodes(row, parts, seasons, outage)
+    there = [e for e in listed if e["state"] == "there"]
+    if show:
+        unseen = (e for e in there if row.keys[e["season"]][e["n"]] not in watched)
+        play = next((e["play"] for e in unseen), None)
+    else:
+        play = item["play"]
+    looked = [p for p, its in zip(parts, states, strict=True) if its == "looking"]
+    told = {p.told for p in looked if p.sought}
+    downloads = [p.download for p in parts if p.download and p.download.size_bytes > 0]
+    total = sum(q.size_bytes for q in downloads)
+    remaining = sum(min(max(q.remaining_bytes, 0), q.size_bytes) for q in downloads)
+    rooms = [p.room for p, its in zip(parts, states, strict=True) if its == "room" and p.room]
+    short = (r.get("need") if r.get("togo") is None else r.get("togo") for r in rooms)
+    needs = [n for n in short if isinstance(n, int)]
+    can = titles._can(most_telling(p.state for p in parts), parts) if parts else []
+    press: Literal["", "stop", "forget"] = ""
+    if admin and "stop" in can:
+        press = "stop"
+    elif not admin and "forget" in item["can"]:
+        press = "forget"
+    made: WaitRow = {
+        "key": item["key"],
+        "kind": item["kind"],
+        "title": item["title"],
+        "year": row.year,
+        "href": item["href"],
+        "poster_url": item["poster_url"],
+        "mine": item["mine"],
+        "who": item.get("who", []),
+        "state": state,
+        "percent": _percent(row, parts, outage) if parts else 100,
+        "left": _left(parts, outage) if state == "downloading" else None,
+        "size": {"done": total - remaining, "total": total} if admin and total else None,
+        "room_bytes": max(needs, default=None) if admin else None,
+        "why": _why(row, parts, since_asked),
+        "hand": False,
+        "hand_broken": False,
+        "none": ("rules" if told & _NONE_FITS else "nothing" if "none_found" in told else "")
+        if state == "looking"
+        else "",
+        "since": min((p.since.isoformat() for p in looked if p.since), default=None),
+        "next_look": min((p.next_look.isoformat() for p in looked if p.next_look), default=None),
+        "out": min((p.day.isoformat() for p in parts if p.day), default=None),
+        "season": seasons[0] if len(seasons) == 1 else None,
+        "ready": len(there),
+        "of": len(listed),
+        "seasons": seasons,
+        "play": play,
+        "press": press,
+        "look": admin and "look" in can,
+        "copies": admin and state not in ("placing", "later"),
+    }
+    if panel and show:
+        made["eps"] = listed
+    return made
+
+
+def _quiet(row: Row, item: Item, parts: Sequence[Part], outage: str) -> QuietCopy:
+    names = {e.episode: e.title for e in row.listed}
+    episodes = sorted({e for p in parts for e in p.episodes}, key=lambda e: (e.season, e.number))
+    return {
+        "key": item["key"],
+        "title": item["title"],
+        "kind": item["kind"],
+        "parts": [{"season": e.season, "n": e.number, "name": names.get(e, "")} for e in episodes],
+        "percent": _percent(row, parts, outage),
+        "left": _left(parts, outage),
+    }
+
+
+def waiting(
+    conn: sqlite3.Connection,
+    found: Built,
+    told: Sequence[Item],
+    username: str,
+    *,
+    admin: bool,
+    panel: bool,
+) -> Waited:
+    """Of *told*, the rows of *found* as *username* is told them, what is waited for, in the
+    order the list shows it, and what is fetched by itself."""
+    rows = {row.item["key"]: row for row in found.rows}
+    keys = [k for i in told for numbers in rows[i["key"]].keys.values() for k in numbers.values()]
+    watched = titles._watched(conn, username, keys)[1]
+    asked = titles._asked(conn)
+    now = now_utc()
+    waited: list[WaitRow] = []
+    quiet: list[QuietCopy] = []
+    hushed: set[str] = set()
+    for item in told:
+        row = rows[item["key"]]
+        parts, by_itself = _split(row)
+        # Nobody waits for a day to come of what nobody asked for.
+        if not (item["mine"] or item.get("who")):
+            parts = [p for p in parts if p.state != "coming"]
+        if by_itself:
+            quiet.append(_quiet(row, item, by_itself, found.outage))
+        just_in = (
+            "arriving" in item
+            and item.get("told") != titles.MISFILED
+            and row.arrived_at is not None
+            and now - row.arrived_at <= titles._LISTED_WITHIN
+        )
+        if not (parts or just_in):
+            if row.parts:
+                hushed.add(item["key"])
+            continue
+        spans = asked.get((row.media.kind, row.media.tmdb_id), ())
+        since = min((at for _, at, done in spans if done is None), default=None)
+        waited.append(
+            _row(
+                row,
+                item,
+                parts,
+                found.outage,
+                watched=watched,
+                since_asked=since,
+                admin=admin,
+                panel=panel,
+            )
+        )
+    waited.sort(
+        key=lambda r: (
+            _ORDER.index(r["state"]),
+            float("inf") if r["left"] is None else r["left"],
+            not r["mine"],
+            r["title"].casefold(),
+        )
+    )
+    quiet.sort(key=lambda q: q["title"].casefold())
+    return Waited(waited, quiet, frozenset(hushed))

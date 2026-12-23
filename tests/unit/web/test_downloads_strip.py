@@ -620,3 +620,16 @@ def test_only_an_admin_is_told_what_mediaman_cannot_get_over_alone(
         assert fire["text"].startswith("NZBGet refuses") and fire["href"].startswith("/settings/")
     else:
         assert fire == "absent"
+
+
+def test_the_strip_lists_a_shows_episodes_only_while_the_panel_is_open(engine, viewer, conn):
+    show = TitleKey("tv", 5)
+    engine.know_show(show.tmdb_id, "Small Hours", tvdb_id=55, seasons={1: [date(2024, 1, 1)]})
+    engine.add_title(show)
+
+    def rows(address):
+        titles.reset()
+        return {r["title"]: r for r in viewer.get(address).json()["rows"]}
+
+    assert "eps" not in rows("/api/downloads/strip")["Small Hours"]
+    assert [e["n"] for e in rows("/api/downloads/strip?panel=1")["Small Hours"]["eps"]] == [1]

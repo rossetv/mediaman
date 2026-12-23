@@ -14,7 +14,7 @@ import time
 from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
 
@@ -35,6 +35,7 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EpisodeRef,
+    EpisodeState,
     Event,
     EventKind,
     QueueItem,
@@ -348,6 +349,10 @@ class Row:
     plays: tuple[tuple[int, str], ...] = ()
     #: Of a show, what has landed that its progress counts.
     landed: tuple[Event, ...] = ()
+    year: int | None = None
+    #: Of a show, each episode the engine knows, and by season the rating key of each that plays.
+    listed: tuple[EpisodeState, ...] = ()
+    keys: Mapping[int, Mapping[int, str]] = field(default_factory=dict)
 
     @property
     def is_arrival(self) -> bool:
@@ -939,15 +944,11 @@ def _season_of(row: Row) -> int | None:
 
 
 def _episodes(
-    engine: Engine, row: Row, media: TitleKey, keys: Mapping[int, str], season: int, today: date
+    states: Sequence[EpisodeState], row: Row, keys: Mapping[int, str], season: int, today: date
 ) -> list[Episode]:
     """The episodes of *season* that are there, coming, or should be there by now."""
     from mediaman.web.routes.watch.pages import play_href
 
-    try:
-        listed = engine.episodes(media, season)
-    except (EngineError, ValueError):
-        return []
     coming = {
         e.number
         for p in row.parts
@@ -957,7 +958,9 @@ def _episodes(
         if e.season == season
     }
     found: list[Episode] = []
-    for episode in listed:
+    for episode in states:
+        if episode.episode.season != season:
+            continue
         n = episode.episode.number
         due = episode.wanted and episode.air_date is not None and episode.air_date <= today
         if not (episode.has_file or due or n in coming):
@@ -1052,12 +1055,17 @@ def _dress(
         poster = title_art(own)["poster_url"] if own else held_poster(media.kind, media.tmdb_id)
         item["poster_url"] = sized_poster(poster, SMALL_DRAWN_WIDTH)
         plays: list[tuple[int, str]] = []
-        season = None
+        states: tuple[EpisodeState, ...] = ()
+        if media.kind == "tv":
+            try:
+                states = engine.episodes(media)
+            except (EngineError, ValueError):
+                states = ()
         if media.kind == "movie":
             plays = [(0, own)] if own else []
         elif (season := _season_of(row)) is not None:
             numbers = keys.get((own, season), {})
-            listed = _episodes(engine, row, media, numbers, season, today)
+            listed = _episodes(states, row, numbers, season, today)
             ready = [e for e in listed if e["state"] == "ready"]
             # Of what only arrived, only what just came is offered to play.
             fresh = {e.number for e in row.arrived if e.season == season}
@@ -1071,7 +1079,14 @@ def _dress(
             if wrong := misfiled.get((media.kind, media.tmdb_id)):
                 item["state"], item["group"], item["stuck"] = "needs_attention", "needs", "other"
                 item["told"], item["why"], item["percent"] = MISFILED, wrong, None
-        return replace(row, item=item, plays=tuple(plays))
+        return replace(
+            row,
+            item=item,
+            plays=tuple(plays),
+            year=year if isinstance(year, int) and year > 0 else None,
+            listed=states,
+            keys={season: found for (show, season), found in keys.items() if show == own},
+        )
 
     return [dressed(row) for row in rows]
 
@@ -1792,20 +1807,66 @@ def glance(
     admin: bool,
     row: Sequence[str] = (),
     of: Collection[str] = (),
+    panel: bool = False,
 ) -> dict[str, object]:
-    """What the header's chip, Downloads, the home page's row and the search are told: what is
-    arriving now, *username*'s own titles, at most twenty, and as "listed" the rows of the list
-    with the keys *of*, without their episodes. *row* is the keys of the cards of their home
-    page's row, in its order: those come first."""
+    """What the header's chip, Downloads, the home page's row and the search are told: the
+    titles *username* waits for as "rows", with their episodes where the *panel* is open, for an
+    admin what is fetched by itself as "quiet", their own titles, at most twenty, and as "listed"
+    the rows of the list with the keys *of*, without their episodes. *row* is the keys of the cards
+    of their home page's row, in its order: those come first."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.domain.downloads.waiting import waiting
+
     place = {key: n for n, key in enumerate(row)}
     found = built(conn, secret_key)
     listed = items(conn, found, username, admin=admin)
+    waited = waiting(conn, found, listed, username, admin=admin, panel=panel)
+    stands = {r["key"]: r for r in waited.rows}
     own = sorted(
-        (i for i in listed if i["mine"] and i["group"] != "back"),
+        (i for i in listed if i["mine"] and i["group"] != "back" and i["key"] not in waited.hushed),
         key=lambda i: place.get(i["key"], len(place)),
     )
     outage, stops = stopped(found, admin=admin)
+    told_own: list[dict[str, object]] = []
+    for i in own[:20]:
+        entry: dict[str, object] = {
+            "key": i["key"],
+            # By these the card's words for a search are the list's.
+            "group": i["group"],
+            "told": i.get("told", ""),
+            "stuck": i.get("stuck"),
+            "sought": i.get("sought"),
+            "state": i["state"],
+            "percent": i["percent"],
+            "minutes": _all_in(i),
+            "fill": _fill(i),
+            "ready": i["ready"],
+            "of": i["of"],
+            # Of a show with no one season to name, ready and of count the first to land alone.
+            "several": i["kind"] == "show" and i["season"] is None,
+            "day": i.get("day"),
+            "looking": i.get("looking", False),
+            "play": i["play"],
+            "left": None,
+            "next_look": None,
+            "out": None,
+        }
+        # What is waited for reads as its row says it, so that home and panel agree.
+        if its := stands.get(i["key"]):
+            entry.update(
+                state=its["state"],
+                percent=its["percent"],
+                fill=its["percent"],
+                left=its["left"],
+                ready=its["ready"],
+                of=its["of"],
+                next_look=its["next_look"],
+                out=its["out"],
+            )
+        told_own.append(entry)
     return {
+        "rows": waited.rows,
+        **({"quiet": waited.quiet} if admin else {}),
         "listed": _listed_rows(conn, found, listed, of, admin=admin),
         "arriving": arriving(found, listed),
         "looked": looked_for(found, listed, admin=admin),
@@ -1816,28 +1877,7 @@ def glance(
             "outage": outage or None,
             "stops": stops,
         },
-        "own": [
-            {
-                "key": i["key"],
-                # By these the card's words for a search are the list's.
-                "group": i["group"],
-                "told": i.get("told", ""),
-                "stuck": i.get("stuck"),
-                "sought": i.get("sought"),
-                "state": i["state"],
-                "percent": i["percent"],
-                "minutes": _all_in(i),
-                "fill": _fill(i),
-                "ready": i["ready"],
-                "of": i["of"],
-                # Of a show with no one season to name, ready and of count the first to land alone.
-                "several": i["kind"] == "show" and i["season"] is None,
-                "day": i.get("day"),
-                "looking": i.get("looking", False),
-                "play": i["play"],
-            }
-            for i in own[:20]
-        ],
+        "own": told_own,
     }
 
 

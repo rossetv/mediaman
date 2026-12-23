@@ -196,7 +196,7 @@ def test_the_home_row_is_told_where_a_title_not_yet_searched_for_stands(conn, pe
     (own,) = titles.glance(conn, KEY, "mia", admin=False)["own"]
 
     # by these the card says it is being looked for, not that nothing was found
-    assert (own["state"], own["group"], own["told"]) == ("searching", "way", "")
+    assert (own["state"], own["group"], own["told"]) == ("finding", "way", "")
 
 
 def _arriving(conn, user: str = "alex", *, admin: bool = True) -> list[dict]:
