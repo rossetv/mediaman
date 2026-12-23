@@ -216,7 +216,8 @@ def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admi
         named = None if body.season is None else frozenset({body.season})
         requested.disclaim(conn, title.key.kind, title.key.tmdb_id, named)
     else:
-        jobs.stopped_by_a_person(conn, engine, title.key, pressed_at)
+        stopped = None if body.season is None else [body.season]
+        jobs.stopped_by_a_person(conn, engine, title.key, pressed_at, admin, stopped)
     forget_built()
     return _answer(conn, ref, admin)
 

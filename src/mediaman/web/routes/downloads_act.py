@@ -120,7 +120,7 @@ def downloads_stop(
     said: dict[str, object] = {}
 
     def stop(conn: sqlite3.Connection, row: titles.Row) -> None:
-        said.update(jobs.cancel_row(conn, row, frozenset(body.seasons), body.episodes))
+        said.update(jobs.cancel_row(conn, row, frozenset(body.seasons), body.episodes, admin))
 
     return _press(request, admin, key, stop, more=lambda: said, body=body)
 

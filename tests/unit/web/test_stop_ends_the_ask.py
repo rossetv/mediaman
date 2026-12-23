@@ -1,5 +1,6 @@
-"""A stop ends the asks it leaves nothing more to come for: no ready mail follows for what was in
-before. Whoever still waits, or asks again, is mailed once. By the presses of the pages."""
+"""A stop ends the ask of whoever pressed it: no ready mail follows for what was in before.
+Anybody else who waited is told once what is there, if anything is, and whoever asks again is
+mailed as ever. By the presses of the pages."""
 
 # ruff: noqa: F811 - the fixtures shared from test_downloads_presses are taken as arguments
 
@@ -80,14 +81,51 @@ def _by_the_title_page(admin):
 
 @pytest.mark.parametrize("stop", [_by_downloads, _by_the_title_page])
 @pytest.mark.parametrize("season", [1, None], ids=["season", "show"])
-def test_a_season_stopped_with_some_of_it_in_mails_nobody(fake, page, conn, mails, stop, season):
+def test_a_stop_with_some_of_it_in_mails_what_is_there_to_the_others_and_not_to_who_pressed(
+    fake, page, conn, mails, stop, season
+):
     _one_in_one_coming(fake)
     _ask(conn, "alex", season)
     _ask(conn, "sam", season)
 
     assert stop(page("alex")).status_code == 200
 
+    of = "Salt Road" if season is None else "Salt Road, season 1"
+    assert mails() == [("sam", f"1 of 2 episodes ready: {of}")]
     assert mails() == []
+
+
+@pytest.mark.parametrize("stop", [_by_downloads, _by_the_title_page])
+def test_a_stop_with_nothing_in_mails_nobody_whatever_comes_later(fake, page, conn, mails, stop):
+    fake.add_title(SHOW, frozenset({1}))
+    _downloading(fake, _release(SHOW, "one", EpisodeRef(1, 1), EpisodeRef(1, 2)))
+    _ask(conn, "alex")
+    _ask(conn, "sam")
+
+    assert stop(page("alex")).status_code == 200
+    assert mails() == []
+
+    # As somebody else's own ask brings it, long after.
+    fake.set_wanted(SHOW, True, frozenset({1}))
+    fake.finish(_downloading(fake, _release(SHOW, "two", EpisodeRef(1, 1), EpisodeRef(1, 2))))
+    assert mails() == []
+
+
+@pytest.mark.parametrize("name", ["alex", "sam"])
+def test_a_better_copy_cancelled_ends_no_ask_of_a_show_that_is_all_here(
+    fake, page, conn, mails, name
+):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.finish(_downloading(fake, _release(SHOW, "all", EpisodeRef(1, 1), EpisodeRef(1, 2))))
+    # Season 2 nobody asked for.
+    _ask(conn, name, None)
+    copy = _release(SHOW, "better", EpisodeRef(1, 2))
+    fake.offer(copy)
+    fake.grab(copy, replace_existing=True)
+
+    _keys(_press(page("alex"), "tv-601", "stop", seasons=[1]))
+
+    assert mails() == [(name, "Ready: Salt Road")]
 
 
 def test_a_season_stopped_beside_one_that_is_all_in_mails_nobody(fake, page, conn, mails):
@@ -154,7 +192,6 @@ def test_a_stop_undone_mails_each_who_waited_once(fake, page, conn, mails, film)
     admin = page("alex")
 
     said = _press(admin, key, "stop", **({} if film else {"seasons": [1]})).json()
-    assert mails() == []
     for again in said["again"]:
         body = {"wanted": True, **again}
         assert admin.post(f"/api/watch/manage/tmdb-{key}/wanted", json=body).status_code == 200
@@ -167,9 +204,27 @@ def test_a_stop_undone_mails_each_who_waited_once(fake, page, conn, mails, film)
     assert mails() == []
 
 
+def test_who_was_told_of_a_part_hears_nothing_twice_when_the_stop_is_undone(
+    fake, page, conn, mails
+):
+    _one_in_one_coming(fake)
+    _ask(conn, "alex")
+    _ask(conn, "sam")
+    admin = page("alex")
+    _keys(_by_downloads(admin))
+    assert [name for name, _ in mails()] == ["sam"]
+
+    again = {"wanted": True, "season": 1, "episodes": [2]}
+    assert admin.post("/api/watch/manage/tmdb-tv-601/wanted", json=again).status_code == 200
+    fake.finish(_downloading(fake, _release(SHOW, "again", EpisodeRef(1, 2))))
+
+    assert mails() == [("alex", "Ready: Salt Road, season 1")]
+    assert mails() == []
+
+
 def test_an_undo_opens_neither_an_older_ask_nor_one_made_again(fake, page, conn, mails):
     admin = page("alex")
-    _one_in_one_coming(fake)
+    fake.add_title(SHOW, frozenset({1}))
     _ask(conn, "maya")
     _keys(_by_downloads(admin))
     again = {"wanted": True, "season": 1}
