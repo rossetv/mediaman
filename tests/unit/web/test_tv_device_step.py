@@ -260,3 +260,21 @@ def test_a_hand_picked_hevc_play_can_fall_back_to_h264_without_the_tracks_set_by
 
     assert _now(tv).choice.h264_only is True
     assert repo.hevc_allowed(conn, home, "SomeTV/1.0") is False
+
+
+def test_a_step_down_right_after_mediaman_was_slow_to_answer_the_tv_waits_and_changes_nothing(
+    tv, home, conn, monkeypatch, clock
+):
+    play = _adapting(tv)
+    with monkeypatch.context() as slow:
+        slow.setattr(tv_routes, "_SLOW_POLL_S", 0.0)
+        tv.poll("playing", 71)
+
+    # A 5xx has the TV ask again later, should its picture still stall by then.
+    assert _step(tv, play, "down", "medium").status_code == 503
+    assert _now(tv).id == play.id
+    assert repo.adapt_quality(conn, home) is None
+
+    clock.now += 61
+    tv.poll("playing", 132)
+    assert _step(tv, play, "down", "medium").status_code == 200

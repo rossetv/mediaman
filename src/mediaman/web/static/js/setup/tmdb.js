@@ -10,7 +10,7 @@
   var API_PAGE = 'https://www.themoviedb.org/settings/api';
   /* TMDB's other key, which is not the one mediaman uses. */
   var SHORT_KEY = /^[0-9a-f]{32}$/i;
-  /* This much arriving at once was pasted, not typed. */
+  /* This much arriving in one keystroke was pasted: a keyboard's clipboard key says it typed it. */
   var PASTED = 20;
 
   function why(err) {
@@ -28,36 +28,63 @@
       var box = form.querySelector('[data-field="tok"]');
       var help = box.querySelector('.fs-help');
       var forget = ui.draft(form, 'tmdb');
-      /* What was typed before is back in the field, and is no new paste. */
-      var length = input.value.length, tried = '', busy = false;
+      var length = input.value.length, tried = '', busy = false, again = false, unasked = help.textContent;
 
       check = function (asked) {
         var token = input.value.trim();
-        if (busy) return;
+        if (busy) { if (asked) again = true; return; }
         if (!token) {
           if (asked) ui.refuse(form, 'tok', 'Paste the token first.');
           return;
         }
         if (!asked && token === tried) return;
         tried = token;
-        if (SHORT_KEY.test(token)) { ui.refuse(form, 'tok', 'That’s the short API key. The one you need is called API Read Access Token.'); return; }
+        if (SHORT_KEY.test(token)) { select(); ui.refuse(form, 'tok', 'That’s the short API key. The one you need is called API Read Access Token.'); return; }
         if (token.length < 40) { ui.refuse(form, 'tok', 'That’s too short. The token is long and starts with eyJ.'); return; }
         send(token);
       };
 
+      /* So that the next paste takes this one's place. Not from elsewhere: that would take the focus. */
+      function select() { if (document.activeElement === input) input.select(); }
+
       function send(token) {
         var live = body.live(), typed = { tmdb_read_token: token };
         busy = true;
+        again = false;
+        select();
         box.classList.add('is-busy');
-        input.readOnly = true;
         input.removeAttribute('aria-invalid');
         help.classList.remove('is-bad');
         help.textContent = 'Checking with TMDB…';
+        var saving = false;
+        /* A key that slipped replaces the selected token too: only a paste or Enter counts as another. */
+        function replaced() { return again && input.value.trim() !== token; }
+        function over() {
+          busy = false;
+          box.classList.remove('is-busy');
+        }
+        /* The field holds another token by now: this answer is not shown. */
+        function drop() {
+          over();
+          help.textContent = unasked;
+          check(true);
+        }
         MM.reauth.run(function () { return MM.api.post('/api/settings/test/tmdb', typed); })
-          .then(function () { return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); }); })
           .then(function () {
+            if (replaced()) return;
+            saving = true;
+            return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); });
+          })
+          .then(function () {
+            if (replaced()) {
+              /* This one is saved all the same: the page reads what is. */
+              if (saving) body.ctx.reload().catch(function () {});
+              drop();
+              return;
+            }
             forget();
             input.value = '';
+            input.readOnly = true;
             input.setAttribute('placeholder', 'Saved');
             box.classList.remove('is-busy');
             box.classList.add('is-ok');
@@ -66,18 +93,23 @@
             if (live()) body.after(450, function () { body.done('Titles and posters are ready'); });
             else body.ctx.reload().catch(function () {});
           }, function (err) {
-            busy = false;
-            box.classList.remove('is-busy');
-            input.readOnly = false;
+            if (replaced()) { drop(); return; }
+            over();
             if (live()) ui.refuse(form, 'tok', why(err));
           });
       }
 
-      input.addEventListener('input', function () {
+      input.addEventListener('input', function (e) {
         var grew = input.value.length - length;
         length = input.value.length;
+        /* Where the browser does not say what was done, one character more or less was typed. */
+        var pasted = e.inputType ? /^insert(From|Replacement)/.test(e.inputType) || String(e.data || '').length >= PASTED
+          : Math.abs(grew) !== 1;
+        if (!pasted) return;
+        if (busy) again = true;
+        tried = '';
         /* After the page has cleared the field's last refusal, which this same event does. */
-        if (grew >= PASTED) body.after(0, check);
+        body.after(0, check);
       });
       input.addEventListener('change', function () { check(); });
     }

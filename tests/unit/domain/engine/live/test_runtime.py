@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, failures, given_up_mail, state, test_run
+from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -40,8 +40,6 @@ from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import get_db
 from mediaman.platform.storage import disk_reads
-from mediaman.shared.arr_move import applying_an_import
-from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -174,7 +172,6 @@ class World:
         self.saved = dict(self.slots)
         self.reloads = 0
         self.client = _Client()
-        self.mailed: list[int] = []
         self.plex_asked: list[object] = []
         monkeypatch.setattr(runtime, "build_slots", self._build_slots)
         #: The download client that answers at each address.
@@ -182,11 +179,6 @@ class World:
         monkeypatch.setattr(config, "NzbgetClient", lambda made: self.clients[made.url])
         monkeypatch.setattr(
             runtime, "build_plex_from_db", lambda conn, key: self.plex_asked.append(conn)
-        )
-        monkeypatch.setattr(
-            given_up_mail,
-            "_mail_given_up",
-            lambda conn, kind, title_id, seasons: self.mailed.append(title_id),
         )
         self.runtime = runtime.Runtime("k" * 64, str(tmp_path), clock=lambda: NOW)
 
@@ -223,9 +215,7 @@ def stopped():
         world.runtime.stop(WAIT)
 
 
-def test_an_on_engine_sends_marks_its_roots_and_closes_the_given_up_requests(
-    conn, monkeypatch, tmp_path, stopped
-):
+def test_an_on_engine_sends_and_marks_its_roots(conn, monkeypatch, tmp_path, stopped):
     world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
 
@@ -234,9 +224,6 @@ def test_an_on_engine_sends_marks_its_roots_and_closes_the_given_up_requests(
 
     assert parts is not None and parts.grabber is not None and parts.watcher is not None
     assert any(p.name.startswith(".mediaman-") for p in world.root.iterdir())
-    assert world.mailed == [
-        conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 903").fetchone()[0]
-    ]
 
 
 def _grabs(conn) -> list[tuple[str, int, str]]:
@@ -517,31 +504,6 @@ def test_a_title_added_while_a_new_tmdb_token_is_taken_up_waits_for_its_client(
     assert raised == [UnknownTitle]
 
 
-def test_the_start_clears_what_an_engine_test_left(conn, monkeypatch, tmp_path, stopped):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-    left = DownloadJob(
-        client_id="5",
-        tracking_id="mm-test-old",
-        name="old",
-        status=JobStatus.FAILED,
-        category="mm-test",
-        total_bytes=1,
-        remaining_bytes=0,
-        in_history=True,
-    )
-    removed: list[DownloadJob] = []
-    world.client.history = lambda: [] if removed else [left]
-    world.client.remove = removed.append
-    folder = tmp_path / "engine-test-old"
-    folder.mkdir()
-
-    world.runtime.start()
-
-    world.wait_for(lambda: not folder.exists())
-    world.wait_for(lambda: removed == [left])
-
-
 def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothing(
     conn, monkeypatch, tmp_path
 ):
@@ -608,7 +570,7 @@ def test_a_part_that_reports_it_did_not_stop_in_time_is_warned_about(
     assert real_stop(world.runtime.ticker, WAIT)
 
 
-def test_a_migration_from_the_arrs_leaves_no_given_up_season_for_the_first_start_to_mail(conn):
+def test_a_migration_from_the_arrs_gives_up_on_nothing(conn):
     from mediaman.domain.engine.migrate.adopt_titles import adopt_titles
 
     class _Report:
@@ -784,66 +746,6 @@ def test_an_on_engine_searches_again_what_room_was_made_for_and_notes_whose_upgr
     world.wait_for(lambda: set(done) == {"searched", "noted"})
 
 
-def _rekeyed(conn) -> bool:
-    row = conn.execute("SELECT 1 FROM engine_meta WHERE key = 'arr_rekeyed_at'").fetchone()
-    return row is not None
-
-
-def test_an_on_engine_moves_the_rows_kept_by_arr_ids_at_its_start(
-    conn, monkeypatch, tmp_path, stopped
-):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-
-    world.runtime.start()
-
-    assert _rekeyed(conn)
-
-
-def _asked_copy(conn) -> None:
-    """A copy in another language still followed through the arr: the rows cannot move yet."""
-    conn.execute(
-        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
-        (ISO,),
-    )
-    conn.execute(
-        "INSERT INTO language_copies (username, rating_key, scope, language, service, arr_id,"
-        " episode_id, release_languages, quality, asked_at, state)"
-        " VALUES ('admin', 'rk-1', 'movie', 'fr', 'radarr', 4, NULL, '[]', 'WEBDL-1080p', ?,"
-        " 'asked')",
-        (ISO,),
-    )
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
-
-
-def test_an_on_engine_that_cannot_move_the_arr_rows_yet_still_starts(
-    conn, monkeypatch, tmp_path, stopped
-):
-    _asked_copy(conn)
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-
-    with applying_an_import():
-        parts = world.runtime.start()
-
-    assert parts is not None and not _rekeyed(conn)
-
-
-def test_an_on_engine_whose_move_of_the_arr_rows_fails_still_starts(
-    conn, monkeypatch, tmp_path, stopped
-):
-    from mediaman.domain.engine.migrate import rekey
-
-    def broken(conn, *, now):
-        raise RuntimeError("disk I/O error")
-
-    monkeypatch.setattr(rekey, "rekey", broken)
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-
-    assert world.runtime.start() is not None
-
-
 class _IdlePool:
     """A search pool that notes what it is given and runs none of it."""
 
@@ -871,23 +773,6 @@ def test_a_download_that_failed_by_itself_waits_for_the_ticker_to_search_again(
 
     assert search_state.waiting_units(conn) == {Unit("movie", 1)}
     assert pool.given == []
-
-
-@pytest.mark.parametrize("owed", [True, False])
-def test_what_a_test_left_in_nzbget_is_tried_again_only_while_it_is_still_there(
-    conn, monkeypatch, tmp_path, stopped, owed
-):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-    assert world.runtime.start() is not None
-    cleared = []
-    monkeypatch.setattr(test_run, "cleanup_due", lambda: owed)
-    monkeypatch.setattr(test_run, "retry_cleanup", lambda *args: cleared.append(args[1]))
-
-    job, _due = world.runtime.ticker._due["test-leftovers"]
-    job.fn()
-
-    assert cleared == ([world.client] if owed else [])
 
 
 @pytest.mark.parametrize(
@@ -1144,13 +1029,14 @@ def test_a_sweep_that_ends_late_leaves_the_copies_begun_since(conn, monkeypatch,
 
 
 def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
-    conn, monkeypatch, tmp_path
+    conn, monkeypatch, tmp_path, stopped
 ):
     looks = []
     monkeypatch.setattr(namesakes, "look_over", lambda conn, **_k: looks.append("whose"))
     monkeypatch.setattr(dubbed, "look_over", lambda conn: looks.append("language"))
     monkeypatch.setattr(Ticker, "start", lambda self: None)
     world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
     world.runtime.start()
     job = world.runtime.ticker._due["judge-again"][0]
 
@@ -1164,12 +1050,13 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     assert looks == ["whose", "language"]
 
 
-def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path):
+def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path, stopped):
     did = []
     monkeypatch.setattr(failures, "lift_refusals", lambda *_a: did.append("lifted"))
     monkeypatch.setattr(ticker, "queue_due", lambda *_a, **_k: did.append("queued"))
     monkeypatch.setattr(Ticker, "start", lambda self: None)
     world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
     world.runtime.start()
     for name in world.runtime.ticker._due:
         if name in ("lift-refusals", "queue-searches"):

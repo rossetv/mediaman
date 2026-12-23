@@ -119,3 +119,28 @@ def test_the_permission_to_delete_is_not_said_again_on_overview_s_line() -> None
     seen = _run("permission")
     assert seen["alone"] is None
     assert seen["beside"] is not None and "more" not in seen["beside"]
+
+
+def test_a_home_with_no_tmdb_key_is_not_told_it_has_wanted_something() -> None:
+    said = _run("noTmdb")
+    assert "TMDB" in said
+    assert "you already wanted" not in said
+    assert "Anything already asked for" in said
+
+
+def test_a_full_disk_is_called_full_in_the_list() -> None:
+    assert _run("fullDisk") == {
+        "alone": ["The disk is full", True, None],
+        "warned": ["The disk is full", True, "1 to look at"],
+        "stopped": ["NZBGet isn’t answering", True, "1 to look at"],
+    }
+
+
+def test_the_list_does_not_call_the_disk_of_a_library_that_is_away_full() -> None:
+    assert _run("awayOnAFullDisk")[0] != "The disk is full"
+
+
+def test_overviews_line_says_of_a_full_disk_what_the_list_says() -> None:
+    got = _run("fullDiskLine")
+    assert got["warned"] == "The disk is full"
+    assert "The disk is full" not in got["stopped"]

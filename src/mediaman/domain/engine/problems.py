@@ -25,7 +25,7 @@ from mediaman.domain.engine.news_server import NOT_PROVEN as NEWS_NOT_PROVEN
 from mediaman.domain.engine.news_server import PROBLEM as NEWS_SERVER_PROBLEM
 
 Level = Literal["setup", "stop", "warn", "wait"]
-State = Literal["ready", "setup", "stop", "care", "trial"]
+State = Literal["ready", "setup", "stop", "care"]
 Kind = Literal["movie", "tv", "anime"]
 #: How NZBGet took being asked. ``silent`` is no usable answer.
 NzbgetAnswer = Literal[
@@ -82,7 +82,6 @@ _CODES: dict[str, tuple[str, str]] = {
     "folder_checking": ("file", "folder"),
     "library_away": ("file", "folder"),
     "may_not_delete": ("file", "folder"),
-    "not_moved_over": ("file", "engine"),
     "cannot_file": ("file", "folder"),
 }
 CODES = tuple(_CODES)
@@ -267,8 +266,6 @@ class Facts:
     plex: bool = True
     #: Library folders mediaman may not delete from, each with its kind.
     may_not_delete: tuple[tuple[Kind, str], ...] = ()
-    #: Why rows of Sonarr and Radarr were not moved over.
-    not_moved_over: str | None = None
 
 
 def judge(facts: Facts) -> list[Problem]:
@@ -280,7 +277,7 @@ def judge(facts: Facts) -> list[Problem]:
             _problem(
                 "not_started",
                 "stop",
-                "Downloading didn’t start. Restart mediaman; its log says why.",
+                "Downloading didn’t start. Restart mediaman where it’s installed.",
             )
         )
     found += [_gap(code) for code in gaps if code == "nzbget_off"]
@@ -316,8 +313,6 @@ def judge(facts: Facts) -> list[Problem]:
                 folders=facts.may_not_delete,
             )
         )
-    if facts.not_moved_over:
-        found.append(_problem("not_moved_over", "wait", facts.not_moved_over))
     if facts.second_client:
         found.append(
             _problem(
@@ -343,8 +338,6 @@ def judge(facts: Facts) -> list[Problem]:
 
 def state(facts: Facts, problems: Iterable[Problem]) -> State:
     """The verdict: from the first problem that does not pass by itself."""
-    if facts.mode == "shadow":
-        return "trial"
     for problem in problems:
         if problem.level == "warn":
             return "care"

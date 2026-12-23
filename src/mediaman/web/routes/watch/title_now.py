@@ -151,7 +151,7 @@ def _title(conn: sqlite3.Connection, username: str, ref: str) -> _Title | str | 
 NOTHING: dict[str, Any] = {
     "ok": True, "library_ref": None, "tracked": False, "follows": False, "setup": "",
     "outage": None, "mail": None, "mailed": False, "item": None, "copy": None, "evicted": None,
-    "airs": None, "seasons": [], "plex": None,
+    "airs": None, "at_home": False, "seasons": [], "plex": None,
 }  # fmt: skip
 
 
@@ -198,9 +198,10 @@ def build(
         item = None  # ``plex`` says it
     outage = titles.told_outage(found.outage, admin=admin)
     evicted = airs = None
+    at_home = False
     if title.kind == "movie" and library_ref is None:
         evicted = _evicted_film(conn, username, title.tmdb_id, admin=admin)
-        airs = _airs(title.tracked, held)
+        airs, at_home = _airs(conn, title.tracked, held)
     plex = _plex(conn, title, library_ref, arriving=item is not None, admin=admin)
     if (
         plex
@@ -231,6 +232,7 @@ def build(
         "copy": copy,
         "evicted": evicted,
         "airs": airs,
+        "at_home": at_home,
         "seasons": seasons,
         "plex": plex,
     }
@@ -444,12 +446,21 @@ def _sayer(conn: sqlite3.Connection, *, admin: bool) -> Callable[[lib.Evicted], 
     )
 
 
-def _airs(tracked: Title | None, held: Mapping[str, Any]) -> str | None:
-    """The day a film that is not out yet comes out; None for one that is out, or when
-    nothing says."""
-    day = tracked.release_date if tracked else None
-    said = day.isoformat() if day else held.get("release_date")
-    return said if is_still_to_air(said) else None
+def _airs(
+    conn: sqlite3.Connection, tracked: Title | None, held: Mapping[str, Any]
+) -> tuple[str | None, bool]:
+    """The day a film that is not out yet comes out, and whether that is the day it can be had
+    at home rather than its cinema date; (None, False) for one that is out, or when nothing
+    says."""
+    if tracked and tracked.release_date:
+        from mediaman.domain.engine.metadata.refresh import home_dated_films
+
+        said: str | None = tracked.release_date.isoformat()
+        at_home = tracked.key.tmdb_id in home_dated_films(conn)
+    else:
+        said = held.get("home_date") or held.get("release_date")
+        at_home = bool(held.get("home_date"))
+    return (said, at_home) if is_still_to_air(said) else (None, False)
 
 
 def _seasons(
@@ -534,8 +545,6 @@ def _seasons(
                 "out": of.aired if of else None,
                 "all": of.episodes if of else None,
                 "stopped": of.stopped if of else 0,
-                # Beside those counted: they wait for a person's check, and nothing looks for them.
-                "checks": of.held if of else 0,
                 # Beside those counted too: no longer listed by the guide, and looked for or not.
                 "unlisted": of.unlisted if of else 0,
                 "sought": of.sought if of else 0,
@@ -634,7 +643,7 @@ def missing(
     """The episodes of season *number* that the engine lists and are not among *there*, by
     number: ``moving`` (a download of it is on its way), ``landed`` (its file is here, for Plex to
     list), ``later`` (not aired),
-    ``stopped`` (not wanted), ``check`` (its number waits for a person's check), ``looking``,
+    ``stopped`` (not wanted), ``looking``,
     or, of one that is here and did not just come, why it does not play (``_unplayed``), with
     ``again`` where its lost file can be got again. An admin is told of each whether it is
     wanted. Of a season the engine does not list, TMDB's episodes, ``stopped`` or ``later``."""
@@ -677,8 +686,6 @@ def missing(
             state = "moving"
         elif episode.air_date is None or episode.air_date > today:
             state = "later"
-        elif episode.held:
-            state = "check"
         else:
             state = "looking" if episode.wanted else "stopped"
         entry = {

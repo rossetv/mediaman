@@ -20,15 +20,14 @@ from mediaman.domain.engine.api import (
     NO_ROOM,
     Asks,
     EpisodeRef,
-    EpisodeState,
     QueueItem,
     QueueStatus,
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.plex_watch import PlexError
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.domain.media_actions import requests as media_requests
@@ -44,6 +43,7 @@ from tests.helpers.factories import (
     insert_media_item,
     insert_settings,
 )
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.node_batch import run_node
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -79,7 +79,7 @@ ITEM = {
 VIEWER = {
     "now": {
         "ok", "library_ref", "tracked", "follows", "setup", "outage", "mail", "mailed", "item",
-        "copy", "evicted", "airs", "seasons", "plex",
+        "copy", "evicted", "airs", "at_home", "seasons", "plex",
     },
     # "making" only picks between "Making room" and "Waiting for space", as a viewer's cards say.
     "item": ITEM
@@ -88,7 +88,7 @@ VIEWER = {
         "sought", "next_look",
     },
     "season": {
-        "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
+        "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped",
         "unlisted", "sought", "airs", "evicted", "part", "coming",
     },
     "part": {
@@ -259,6 +259,26 @@ def test_a_film_that_is_not_out_says_when_it_is_whether_asked_for_or_not(client,
     _not_out(fake)
 
     assert _film(client)["airs"] == SOON.isoformat()
+
+
+def test_the_day_is_the_one_it_can_be_had_at_home_where_that_is_known(
+    client, fake, conn, monkeypatch
+):
+    held = {"title": "Quarry", "release_date": SOON.isoformat()}
+    monkeypatch.setitem(HELD, ("movie", 501), held)
+    assert (_film(client)["airs"], _film(client)["at_home"]) == (SOON.isoformat(), False)
+
+    home = SOON + timedelta(days=60)
+    held["home_date"] = home.isoformat()
+    assert (_film(client)["airs"], _film(client)["at_home"]) == (home.isoformat(), True)
+
+    # Asked for, the engine holds that day, and says which of the two it is.
+    fake.know_movie(FILM.tmdb_id, "Quarry", year=SOON.year, release_date=home)
+    fake.add_title(FILM)
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Quarry", now=NOW.isoformat())
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, '1')", (f"home_release:{movie}",))
+    conn.commit()
+    assert (_film(client)["airs"], _film(client)["at_home"]) == (home.isoformat(), True)
 
 
 def test_a_film_already_out_has_no_day_to_wait_for(client, fake):
@@ -598,6 +618,48 @@ def test_a_library_show_known_by_its_tvdb_id_alone_is_told_the_engines_way(clien
 
     assert (now["tracked"], now["item"]["key"]) == (True, "tv-601")
     assert {s["number"]: s["status"] for s in now["seasons"]}[1] == "held"
+
+
+def _show_with_no_id(conn, monkeypatch) -> None:
+    insert_media_item(
+        conn, id="501", plex_rating_key="501", title="Season 1", show_title="Harbour Lights",
+        media_type="tv_season", season_number=1, show_rating_key="500",
+        file_path="/tv/Harbour Lights/Season 1",
+    )  # fmt: skip
+    conn.commit()
+
+    def away(*_a, **_k):
+        raise PlexError("away")
+
+    monkeypatch.setattr(pages, "PlexWatch", away)
+
+
+def test_a_show_plex_has_no_id_for_is_asked_for_by_the_engines(client, fake, conn, monkeypatch):
+    _show_with_no_id(conn, monkeypatch)
+    fake._roots["tv"] = "/tv"
+    fake.add_title(SHOW, frozenset({1}))
+
+    said = client("alex").get("/api/watch/title/show-500").json()
+
+    assert any(s["askable"] for s in said["now"]["seasons"])
+    assert said["seasons_request"] == {
+        "url": "/api/search/download",
+        "body": {"media_type": "tv", "tmdb_id": 601, "title": "Harbour Lights"},
+    }
+
+
+def test_a_show_nothing_has_an_id_for_offers_no_season_to_ask_for(client, fake, conn, monkeypatch):
+    _show_with_no_id(conn, monkeypatch)
+    record_deleted_media(
+        conn, log_audit(conn, "501", "deleted", "by hand", actor="alex"), media_type="tv_season",
+        tmdb_id=None, tvdb_id=None, season_number=1, title="Harbour Lights",
+    )  # fmt: skip
+    conn.commit()
+
+    said = client("alex").get("/api/watch/title/show-500").json()
+
+    assert said["seasons_request"] is None
+    assert [s["number"] for s in said["now"]["seasons"] if s["askable"]] == []
 
 
 def test_a_season_plex_lists_but_none_of_which_the_engine_has_is_told_by_its_search(
@@ -985,27 +1047,6 @@ def test_a_held_episode_plex_files_under_another_show_says_so(client, fake, conn
     files[slot] = replace(files[slot], path=EPISODE_FILE)
 
     assert _episode_states(client) == ["misfiled", "unset", "unset", "unset"]
-
-
-def test_an_episode_that_waits_for_a_check_is_not_said_to_be_looked_for(client, fake, monkeypatch):
-    _mixed(fake)
-    states, episodes = fake.states, fake.episodes
-
-    def held(keys):
-        found = states(keys)
-        seasons = tuple(replace(s, held=int(s.number == 1)) for s in found[SHOW].seasons)
-        return {SHOW: replace(found[SHOW], seasons=seasons)}
-
-    def listed(key, season=None):
-        extra = EpisodeState(EpisodeRef(1, 5), "", PAST, True, False, False, held=True)
-        return (*episodes(key, season), extra)
-
-    monkeypatch.setattr(fake, "states", held)
-    monkeypatch.setattr(fake, "episodes", listed)
-
-    assert _seasons(client)[1]["checks"] == 1
-    season = client("alex").get("/api/watch/title/tmdb-tv-601/season/1").json()
-    assert [(m["number"], m["state"]) for m in season["missing"]][-1] == (5, "check")
 
 
 def test_an_episode_is_found_by_three_letters_of_its_name(client, fake):

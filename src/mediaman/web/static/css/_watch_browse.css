@@ -396,12 +396,13 @@
   flex: none;
   width: clamp(132px, 11vw, 200px);
   aspect-ratio: 2 / 3;
-  object-fit: cover;
-  object-position: 50% 0;
+  overflow: hidden;
   border-radius: var(--r-md);
   background: var(--s2);
   box-shadow: var(--shadow-card), 0 0 0 1px var(--hair);
 }
+/* No display here: it would show a poster that failed. */
+.rec-spot__poster > img { width: 100%; height: 100%; vertical-align: top; object-fit: cover; object-position: 50% 0; }
 .rec-spot__body { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; max-width: clamp(520px, 46vw, 720px); }
 .rec-spot__head { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
 .rec-spot__kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0; }
@@ -456,6 +457,7 @@
 .rec-spot__thumb { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: var(--s2); box-shadow: 0 0 0 1px var(--hair); transition: box-shadow var(--dur) var(--ease-out); }
 .rec-spot__thumb picture { display: contents; }
 .rec-spot__thumb img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: .6; transition: opacity var(--dur) var(--ease-out); }
+.rec-spot__thumb img[data-broken=""] { display: none; }
 .rec-spot__tab.is-on .rec-spot__thumb { box-shadow: 0 0 0 2px var(--t1); }
 .rec-spot__tab.is-on .rec-spot__thumb img { opacity: 1; }
 @media (hover: hover) { .rec-spot__tab:hover .rec-spot__thumb img { opacity: .9; } }

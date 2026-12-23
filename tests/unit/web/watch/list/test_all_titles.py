@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import DownloadView, EngineView
 from mediaman.shared.audit import log_audit
@@ -27,6 +26,7 @@ from tests.helpers.factories import (
     insert_scheduled_action,
     insert_settings,
 )
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.watch.list.conftest import ROW, tick_library
 from tests.unit.web.watch.test_watch_catalog_api import Downloads
 
@@ -40,6 +40,7 @@ def _movie(conn, key, title, *, days=1, size=1_000, watched=None, library=1):
         id=key,
         plex_rating_key=key,
         title=title,
+        file_path=f"/media/{key}/Test Movie (2024)",
         added_at=NOW - timedelta(days=days),
         file_size_bytes=size,
         plex_library_id=library,
@@ -58,6 +59,7 @@ def _season(conn, key, show, title, kind="tv_season", number=1):
         plex_rating_key=key,
         title=title,
         show_title=title,
+        file_path=f"/media/{key}",
         media_type=kind,
         season_number=number,
         show_rating_key=show,

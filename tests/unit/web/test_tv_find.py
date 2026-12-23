@@ -34,21 +34,27 @@ def test_the_list_holds_what_was_asked_for_and_is_one_press_from_either_side_of_
         "Kites [12 min left]",
         "Post [Not available yet]",
         "# Not out yet",
-        "Orbit [Coming 14 March 2026]",
+        "Orbit [In cinemas from 14 March]",
         "# Not found",
         "Moon [Not available yet]",
     ]
     assert (out["focused"], out["left"], out["back"], out["right"]) == (
         "A",
         "Lanterns",
-        "A",
+        "F",
         "Lanterns",
     )
+    # Right on a title, at the screen's edge, does nothing.
+    assert out["edge"] == "Lanterns"
     # Up from the top stays; the row left is the one come back to.
     assert out["stays"] == "Lanterns" and out["again"] == ["Kites", "F", "Kites"]
     # The tabs do not show on Find, and are not in the way; Back is on the one it was opened from.
     assert out["tabs"] == [None, None]
     assert (out["home"], out["tab"], out["reach"]) == ("home", "tva-search", ["", ""])
+
+
+def test_a_show_with_an_episode_to_watch_says_so_while_the_rest_comes():
+    assert _run("partly")["seen"][-1] == "Orchard [1 of 8 ready]"
 
 
 def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_it_has_not_come():
@@ -58,7 +64,8 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024", "", 0],
         ["Film · 2024", "Get", 0],
         ["Film · 2024", "Get it back", 0],
-        ["Film · 2024 · Out 14 March 2026", "Get it when it’s out", 0],
+        ["Film · 2024 · In cinemas from 14 March 2026", "Get it when it’s out", 0],
+        ["Film · 2024 · At home from 14 March 2026", "Get it when it’s out", 0],
         ["Film · 2024", "On its way", 100],
         # Here already, and there is nothing to get: the reason it cannot play.
         ["Film · 2024", "Disk isn’t connected", 0],
@@ -71,20 +78,21 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024", "!Getting it", 100],
         ["Film · 2024", "Looking for a copy", 100],
         ["Film · 2024", "Not available yet", 100],
-        ["Film · 2024", "Coming 14 March 2026", 100],
-        ["Film · 2024", "Coming, no date yet", 100],
+        ["Film · 2024", "At home from 14 March", 100],
+        ["Film · 2024", "Not out yet", 100],
     ]
     # With downloads off nothing can be got, and all that comes is on hold, as far as it got.
     assert out["off"] == [
         ["Film · 2024", "", 0],
         ["Film · 2024", "", 0],
-        ["Film · 2024 · Out 14 March 2026", "", 0],
+        ["Film · 2024 · In cinemas from 14 March 2026", "", 0],
+        ["Film · 2024 · At home from 14 March 2026", "", 0],
         ["Film · 2024", "On hold", 100],
         ["Film · 2024", "Disk isn’t connected", 0],
         ["Film · 2024 · 34%", "On hold", 66],
         ["Film · 2024", "On hold", 100],
         ["Film · 2024", "On hold", 100],
-        ["Film · 2024", "Coming 14 March 2026", 100],
+        ["Film · 2024", "At home from 14 March", 100],
     ]
     assert out["heads"] == ["# Not here"]
 
@@ -238,6 +246,19 @@ def test_the_library_alone_searched_says_so_and_trying_again_keeps_the_focus() -
     assert out["focused"] == "Abcde"
 
 
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (0, "Check that this TV is online, then try again."),
+        (500, "Something went wrong. Try again in a moment."),
+        (502, "Something went wrong. Try again in a moment."),
+    ],
+)
+def test_the_tv_is_called_offline_only_where_nothing_answered(status, said) -> None:
+    out = _run("sorry", str(status))
+    assert said in out["list"] and said in out["search"]
+
+
 def test_a_server_out_of_reach_is_not_nothing_found_and_can_be_tried_again() -> None:
     out = _run("failed", "lost")
     assert out["said"] == ["Can’t search right now [Try again]"]
@@ -370,6 +391,12 @@ def test_ideas_come_under_what_was_found_one_press_from_the_button_that_asked() 
         "<b>Solaris</b> [Get]",
     ]
     assert out["focused"] == out["label"] == "Something like it" and out["first"] == "Moon"
+
+
+@pytest.mark.parametrize("error", ["unplayable", "another_title"])
+def test_a_film_that_cannot_play_is_left_to_the_dialog_that_says_so(error) -> None:
+    out = _run("refusedPlay", error)
+    assert out["plays"] == 1 and not out["toast"]
 
 
 @pytest.mark.parametrize(

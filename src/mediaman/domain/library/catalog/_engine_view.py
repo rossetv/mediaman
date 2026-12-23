@@ -54,24 +54,12 @@ def season_held(season: SeasonState) -> bool:
     return season.missing == 0 if season.wanted else season.with_file >= season.episodes
 
 
-def waiting_note(held: int) -> str:
-    """What is said of *held* episodes, which are out and not looked for as their numbers are in
-    doubt; "" where there is none."""
-    if not held:
-        return ""
-    return "1 episode is still missing" if held == 1 else f"{held} episodes are still missing"
-
-
 def ready_note(found: TitleState, season_number: int | None) -> str | None:
     """Whether the title, or its season *season_number*, is ready for whoever asked for it: None
     when not; else what to say with it: how many episodes are ready, and how many are still
     missing; "" where there is nothing to add. What the ready mail and the emailed link's status
     page go by."""
-    note = _there(found, season_number)
-    if note is None:
-        return None
-    held = sum(s.held for s in _asked_of(found, season_number))
-    return "; ".join(filter(None, (note, waiting_note(held))))
+    return _there(found, season_number)
 
 
 def _asked_of(found: TitleState, season_number: int | None) -> list[SeasonState]:

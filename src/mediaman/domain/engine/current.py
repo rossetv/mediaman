@@ -31,12 +31,3 @@ def engine() -> Engine:
     if facade is None:
         raise EngineUnavailable(STARTING)
     return facade
-
-
-def carry_over() -> None:
-    """Have the running engine move over the rows kept by Sonarr and Radarr ids
-    (``Engine.carry_over``); where it is off or not running yet, its next start does."""
-    try:
-        engine().carry_over()
-    except EngineUnavailable:
-        return

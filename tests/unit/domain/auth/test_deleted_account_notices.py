@@ -14,8 +14,8 @@ from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.downloads.request_updates import Sought
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from tests.helpers.factories import insert_download_notification, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 _GONE = "gone@example.com"
 

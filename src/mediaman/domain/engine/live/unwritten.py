@@ -38,6 +38,8 @@ from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadJob,
     JobStatus,
+    category_folder,
+    same_category,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.cleanup import INCOMING
@@ -178,9 +180,12 @@ def _way(
     libraries: Mapping[str, str],
 ) -> tuple[Way, ...]:
     try:
-        dest = next(mapper.map(c.dest_dir) for c in client.categories if c.name == category)
-    except (StopIteration, ValueError):
-        raise OSError("the download client's folder is not known") from None
+        remote = category_folder(client.categories, category)
+        dest = "" if remote is None else mapper.map(remote)
+    except ValueError:
+        dest = ""
+    if not dest:
+        raise OSError("the download client's folder is not known")
     if not _in_sight(dest):
         raise FileNotFoundError("the download client's folder is not in sight")
     home, at = libraries.get(root, root), _library_on(_nearest(dest), libraries)
@@ -573,7 +578,8 @@ def _finished_folder(
             mapper.map(c.dest_dir)
             for c in client.categories
             # Nothing here keeps the category of one the client no longer has in its queue.
-            if c.dest_dir.strip() and (job is None or job.in_history or c.name == job.category)
+            if c.dest_dir.strip()
+            and (job is None or job.in_history or same_category(c.name, job.category))
         }
     except ValueError as exc:
         raise OSError(f"the download client's folder is unusable: {exc}") from None

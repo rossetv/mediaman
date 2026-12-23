@@ -362,3 +362,112 @@ def test_a_phone_held_sideways_shows_every_quality_at_once(browser, mediaman):
         assert rows == 4 and hidden <= 1, (rows, hidden)
     finally:
         context.close()
+
+
+def _open_player_from_home(browser, mediaman, width):
+    viewport = {"width": width, "height": 844 if width < 700 else 800}
+    context = browser.new_context(viewport=viewport)
+    amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
+    context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
+    page = context.new_page()
+    # The film lasts three seconds, and its end leaves the player: here it never starts.
+    page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+    page.goto(f"{mediaman.url}/")
+    page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
+    page.locator("[data-av-btn]:visible").first.wait_for()
+    return context, page
+
+
+# What opens each thing over the film, what shows it is open, and what is left once it has closed.
+_OVER_THE_FILM = {
+    "audio and subtitles": (
+        "[data-av-btn]:visible",
+        ".player-av:not(.is-leaving)",
+        ".player-av:not(.is-leaving)",
+    ),
+    "quality": (
+        "[data-quality-btn]:visible",
+        "[data-quality-btn][aria-expanded=true]",
+        "[data-quality-btn][aria-expanded=true]",
+    ),
+    "keys": (None, "[data-keys]:not([hidden])", "[data-keys]:not([hidden]):not(.is-leaving)"),
+}
+
+
+def _open_over(page, what):
+    button, shown, _ = _OVER_THE_FILM[what]
+    if button:
+        page.locator(button).first.click()
+    else:
+        page.keyboard.press("?")
+    page.wait_for_selector(shown)
+
+
+def _closed(page, what):
+    """Gone from the page, and its entry gone from the history."""
+    page.wait_for_function("() => !(history.state && history.state.mmBack)")
+    page.wait_for_function(
+        "s => !document.querySelector(s)", arg=_OVER_THE_FILM[what][2].replace(":visible", "")
+    )
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+@pytest.mark.parametrize("what", _OVER_THE_FILM)
+def test_back_closes_what_lies_over_the_film_and_only_that(browser, mediaman, what, width):
+    context, page = _open_player_from_home(browser, mediaman, width)
+    try:
+        player = page.url
+        # A toast on screen is held hidden and shown again as things open over the film.
+        page.evaluate("window.UIFeedback.toast('Saved', { duration: 60000 })")
+
+        _open_over(page, what)
+        page.evaluate("history.back()")
+        _closed(page, what)
+        assert page.url == player
+
+        # Closed another way, it leaves no entry behind: one Back leaves the player.
+        _open_over(page, what)
+        page.keyboard.press("Escape")
+        _closed(page, what)
+        page.go_back()
+        page.wait_for_url(f"{mediaman.url}/")
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_back_pressed_twice_closes_what_is_over_the_film_and_then_leaves_it(
+    browser, mediaman, width
+):
+    context, page = _open_player_from_home(browser, mediaman, width)
+    try:
+        _open_over(page, "audio and subtitles")
+        page.evaluate("history.back()")
+        _closed(page, "audio and subtitles")
+        page.evaluate("history.back()")
+        page.wait_for_url(f"{mediaman.url}/")
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_the_back_arrow_leaves_the_player_at_one_press_with_a_menu_open(browser, mediaman, width):
+    context, page = _open_player_from_home(browser, mediaman, width)
+    try:
+        player = page.url
+        films_page = page.locator("a.player-back").evaluate("a => a.href")
+        page.goto(films_page)
+        # Led there by the film's page, the arrow steps back through the history.
+        page.evaluate("url => window.location.assign(url)", player)
+        page.locator("[data-av-btn]:visible").first.wait_for()
+
+        _open_over(page, "quality")
+        page.locator("a.player-back").click()
+        page.wait_for_url(films_page)
+        # One player's entry was left behind, not two: Back from here is the player before it.
+        page.go_back()
+        page.wait_for_url(player)
+        page.go_back()
+        page.wait_for_url(f"{mediaman.url}/")
+    finally:
+        context.close()

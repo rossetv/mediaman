@@ -72,16 +72,28 @@ def test_two_areas_run_both_and_nothing_else():
 @pytest.mark.parametrize(
     ("changed", "tests"),
     [
-        (f"{W}static/js/watch/search.js", [f"{E2E}watch/test_search.py"]),
-        (f"{W}routes/search/detail.py", [f"{E2E}watch/test_search.py"]),
+        (f"{W}static/js/watch/search.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_search.py"]),
+        (f"{W}routes/search/detail.py", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_search.py"]),
         (f"{W}static/css/_watch_asked.css", [f"{E2E}watch/test_asked_cards.py", f"{E2E}watch/test_asked_row.py"]),
-        (f"{W}static/js/watch/you.js", [f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
-        (f"{W}static/js/account.js", [f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
-        (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_episode_rows.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_fold.py", f"{E2E}watch/test_title_presses.py"]),
+        (f"{W}static/js/watch/you.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
+        (f"{W}static/js/account.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
+        (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_episode_rows.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_fold.py", f"{E2E}watch/test_title_presses.py"]),
     ],
 )  # fmt: skip
 def test_a_watch_feature_runs_its_own_tests(changed, tests):
     assert select_e2e.select([changed]) == tests
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        f"{W}static/css/_watch_search.css",
+        f"{W}static/js/watch/languages.js",
+        f"{W}static/js/profile-taste-checkin.js",
+    ],
+)
+def test_a_part_the_failed_pictures_are_seen_in_runs_their_test(changed):
+    assert f"{E2E}watch/test_broken_pictures.py" in select_e2e.select([changed])
 
 
 def test_the_player_runs_every_watch_test_and_its_own():

@@ -10,7 +10,8 @@ const spyMoves = (track, moves) => {
   let now = track.style.transform;
   Object.defineProperty(track.style, 'transform', { get: () => now, set(v) { now = v; moves.push([v, track.style.transition || '']); } });
 };
-const card = (ref, more) => ({ ref, rating_key: ref.replace(/\D/g, ''), title: 'Title ' + ref, year: 2024, kind: 'movie', poster: '/img/' + ref, backdrop: '/art/' + ref, progress: null, state: null, ...more });
+const card = (ref, more) => ({ ref, rating_key: ref.replace(/\D/g, ''), title: 'Title ' + ref, year: 2024, kind: 'movie', poster: '/img/' + ref, backdrop: '/art/' + ref, progress: null, state: null, ...more,
+  ...(more && more.state && { download: { group: 'way', kind: 'film', state: more.state === 'importing' ? 'almost_ready' : more.state } }) });
 const cards = (prefix, n) => Array.from({ length: n }, (_, i) => card(prefix + (i + 1)));
 const HOME = () => ({
   hero: card('c1'),

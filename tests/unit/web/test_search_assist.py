@@ -1590,7 +1590,7 @@ class TestTonight:
         from datetime import UTC, datetime
 
         from mediaman.domain.engine import current
-        from mediaman.domain.engine.fake import FakeEngine
+        from tests.helpers.fake_engine import FakeEngine
 
         engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
         asked: list[int] = []

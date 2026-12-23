@@ -8,7 +8,7 @@
  * {wide: true} for 16:9 cards, chip (words beside the heading), open(card) as a card is pressed,
  * onFocus(card, button, how) as one takes the focus. A row with `after` fetches more from
  * app/row/{id} as the focus nears its end. TV.rows.coming(card) is what a card on its way is doing,
- * in words.
+ * in words, and TV.rows.doing(item, outage, setup) the same of a row of Downloads, for Find.
  *
  * Only the cards within LIVE of the row's focus, or of what a pointer paged to, hold their picture,
  * so a long row costs a weak TV little; TV.rows.wake(section, false) empties a whole row far from
@@ -18,8 +18,8 @@
  * its element, and so the focus, drawn anew only where what it shows has changed.
  * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it;
  * TV.rows.shown(section) the place of its first card that shows whole.
- * TV.rows.told(text, outage) is js/downloads/say.js's word for something asked for as the app says
- * it, in Find's list and on the title's page alike; TV.rows.day(iso) is a day, "14 March".
+ * TV.rows.told(text, outage) is *text* of something asked for, or "On hold" where downloads are
+ * stopped, in Find's list and on the title's page alike; TV.rows.day(iso) is a day, "14 March".
  * TV.rows.veil(box, percent) darkens what has not come of the picture in `box`: its colour comes up
  * from the foot.
  * TV.rows.pager(holder, track, measure, paged) gives the title and person screens' rows the same
@@ -36,22 +36,44 @@
   // As tv-rows.css draws them: a card's width, and the space to the next.
   var CARD = { poster: 240, wide: 420 }, SPACE = 28;
   var HEIGHT = { poster: 540, wide: 420 };
-  // What a card on its way says it is doing where the server gives no words of its page, by its state.
-  var COMING = { downloading: 'Downloading', importing: 'Nearly there', queued: 'Up next', needs_attention: 'Delayed', waiting_for_space: 'Waiting for space', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
 
   var MONTHS = { Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Oct: 'October', Nov: 'November', Dec: 'December' };
-  var TOLD = { Coming: 'Coming, no date yet', 'Not out yet': 'Coming, no date yet' };
 
   function spelt(day) { return day.replace(/\u00a0([A-Z][a-z]{2})/, function (all, month) { return '\u00a0' + (MONTHS[month] || month); }); }
   // With downloads off or out of reach nothing moves, nor is anything looked for.
   var STOPPED = { off: 1, engine: 1, unavailable: 1 };
-  function told(text, outage) {
-    if (TOLD[text]) return TOLD[text];
-    if (/^Out \d/.test(text)) return 'Coming ' + spelt(text.slice(4));
-    return STOPPED[outage] && !/^(Couldn’t find it|Delayed)$|On hold$/.test(text) ? 'On hold' : text;
+  // What stands whatever downloads do: a day to come, and what is no longer being got.
+  var KEPT = /^(Couldn’t find it|Delayed|Not out yet)$|^(Out|In cinemas from|At home from)\s|On hold$/;
+  function told(text, outage) { return STOPPED[outage] && !KEPT.test(text) ? 'On hold' : text; }
+
+
+  /* {text, pct}: what stands of the row `item` of Downloads, in the words of the web's, and how far
+     its download has got, null where none runs. */
+  function doing(item, outage, setup) {
+    var it = {};
+    for (var name in item) if (item.hasOwnProperty(name)) it[name] = item[name];
+    it.play = null;
+    it.episodes = [];
+    it.setup = setup || '';
+    var out = { text: it.says || told(window.MM.downloads.pill(it, outage).text, outage), pct: null };
+    if (it.state === 'downloading' && typeof it.percent === 'number') {
+      out.pct = Math.min(100, Math.max(0, it.percent));
+      if (out.text === 'Downloading') out.text = Math.floor(out.pct) + '%';
+    }
+    // Some can be watched while the rest comes: as the web's list says it.
+    if (item.play && item.kind === 'show') {
+      out.text = typeof item.season !== 'number' ? 'Some ready' : item.ready > 0 && item.ready < item.of ? item.ready + ' of ' + item.of + ' ready' : 'Ready to watch';
+    }
+    return out;
   }
 
-  function coming(card) { return COMING[card.state] ? card.says || COMING[card.state] : ''; }
+  /* What a card on its way says it is doing, with how far it has got; '' of one that is not. */
+  function coming(card) {
+    if (!card.state) return '';
+    if (!card.download) return card.outage && card.outage !== 'filing' ? 'On hold' : 'On its way';
+    var now = doing(card.download, card.outage, card.setup);
+    return now.pct === null || now.text.indexOf('%') >= 0 ? now.text : Math.floor(now.pct) + '% · ' + now.text;
+  }
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -144,11 +166,11 @@
     return button;
   }
   /* What a card draws of its data: one that still draws the same is not drawn again. */
-  function looks(data) { return [data.title, data.poster, data.state, data.progress, data.together && data.together.label].join('|'); }
+  function looks(data) { return [data.title, data.poster, data.state, coming(data), data.progress, data.together && data.together.label].join('|'); }
   function dress(button, data) {
     button.mmCard = data;
     button.setAttribute('aria-label', String(data.title || '') + (data.together && data.together.label ? ', ' + String(data.together.label).replace(/^W/, 'w') : ''));
-    if (COMING[data.state]) button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
+    if (data.state) button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
   }
 
   /* The card's picture, words and marks, as it comes near the focus. */
@@ -170,7 +192,7 @@
       img.src = String(data.poster);
       pic.appendChild(img);
     }
-    if (COMING[data.state]) pic.appendChild(element('span', 'tvc-st', coming(data)));
+    if (data.state) pic.appendChild(element('span', 'tvc-st', coming(data)));
     if (typeof data.progress === 'number' && data.progress > 0) {
       var bar = pic.appendChild(element('span', 'tvc-bar'));
       bar.appendChild(element('i')).style.width = Math.round(Math.min(1, data.progress) * 100) + '%';
@@ -301,6 +323,7 @@
     veil: veil,
     withMark: withMark,
     coming: coming,
+    doing: doing,
     make: function (row, opts) {
       opts = opts || {};
       var section = element('section', 'tvr' + (opts.wide ? ' tvr-w' : ''));

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mediaman.domain.library.metadata.tmdb import TmdbClient, dicts, dicts_in, year_of
+from mediaman.shared.time import iso_date
 
 from ._genres import genre_refs
 from ._shape import tmdb_id_of, tmdb_image_url, tmdb_rating
@@ -64,6 +65,25 @@ def _number(value: object) -> float:
     return float(value) if valid else 0.0  # type: ignore[arg-type]
 
 
+def _home_date(details: Mapping[str, Any]) -> str | None:
+    """The day a film can be had at home, by the download engine's rule: its first digital
+    release in any country, else its first one on disc."""
+    releases = [
+        release
+        for country in dicts_in(details.get("release_dates"), "results")
+        for release in dicts(country.get("release_dates"))
+    ]
+    for wanted in (4, 5):  # TMDB's digital and physical
+        days = [
+            day
+            for r in releases
+            if r.get("type") == wanted and (day := iso_date(str(r.get("release_date"))[:10]))
+        ]
+        if days:
+            return min(days)
+    return None
+
+
 def tmdb_fields(details: Mapping[str, Any], kind: str) -> dict[str, Any]:
     """Title, dates, people, pictures and seasons of a TMDB details payload ("movie" or
     "tv"). ``trailer_key`` is unchecked, ``tmdb_seasons`` is TMDB's season list,
@@ -94,6 +114,7 @@ def tmdb_fields(details: Mapping[str, Any], kind: str) -> dict[str, Any]:
         "title": str(details.get("title") or details.get("name") or ""),
         "year": year,
         "release_date": released if year else None,
+        "home_date": _home_date(details) if kind == "movie" else None,
         "year_end": year_end if year_end != year else None,
         "runtime_min": _runtime(details, kind),
         # TMDB's own count may leave out some of those it lists.

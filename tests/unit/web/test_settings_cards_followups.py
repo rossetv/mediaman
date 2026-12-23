@@ -115,10 +115,10 @@ def test_a_save_without_the_tmdb_api_key_keeps_the_one_stored(
 # Sync now's toasts
 
 
-def _sync_toasts(reply: dict | str) -> list[dict]:
+def _sync_toasts(reply: dict | str, *how: str) -> list[dict]:
     harness = Path(__file__).parent / "js/settings_sync_toast_harness.js"
     out = subprocess.run(
-        ["node", str(harness), json.dumps(reply)],
+        ["node", str(harness), json.dumps(reply), *how],
         capture_output=True,
         text=True,
         timeout=30,
@@ -141,6 +141,28 @@ def test_the_toasts_of_a_failed_sync_stay_until_closed() -> None:
     assert none["kind"] == "error" and none["stays"]
     (lost,) = _sync_toasts("reject")
     assert lost["kind"] == "error" and lost["stays"]
+
+
+def test_a_sync_refused_for_too_many_goes_by_itself() -> None:
+    (refused,) = _sync_toasts("reject429")
+    assert refused["kind"] == "error" and not refused["stays"]
+
+
+def test_a_failed_syncs_message_does_not_lie_over_its_button() -> None:
+    assert _sync_toasts("reject", "covered")["scrolled"] == 1
+    assert _sync_toasts("reject", "shown")["scrolled"] == 0
+
+
+def test_a_failed_syncs_message_does_not_stay_over_watch() -> None:
+    assert _sync_toasts("reject", "left")["dismissed"] == 1
+    assert not _sync_toasts("reject", "closed")["stays"]
+
+
+def test_a_sync_that_failed_while_profile_was_open_stays_once_back_in_settings() -> None:
+    back = _sync_toasts("reject", "profile")
+    assert (back["said"], back["stays"]) == (2, True)
+    # With the pane shut in between it is old news.
+    assert _sync_toasts("reject", "shut")["said"] == 1
 
 
 @pytest.mark.parametrize(

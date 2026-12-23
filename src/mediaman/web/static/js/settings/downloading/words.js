@@ -7,6 +7,7 @@
  *                                   form, acts: [[verb:arg, label, look]], to}
  *   W.tone(p)                    → the colour of a problem wherever it shows
  *   W.indexerLine(indexer, data), W.nzbgetLine(data), W.libraryLine(library, data) → [tone, text]
+ *   W.diskFull(library)          → whether to say that its disk is full
  *
  * A form is {field: 'secret'|'url'|'path', label, value, help, submit, confirm, save, again}:
  * `save` names what a send writes, `again` what to say when the check after it still fails.
@@ -182,9 +183,12 @@
 
   function alone(title, text, more) { return Object.assign({ title: title, text: text }, more); }
 
+  // Its site answered, with an error of its own.
+  function ownTrouble(p) { return /trouble of its own|\(HTTP 5\d\d\)/.test(p.text || ''); }
+
   var PROBLEMS = {
     not_started: function () {
-      return alone('Downloading didn’t start', 'Restart mediaman; its log says why.', { to: null });
+      return alone('Downloading didn’t start', 'Restart mediaman where it’s installed. It tries to start downloading again as it comes up.', { to: null });
     },
 
     no_nzbget: function () {
@@ -210,7 +214,7 @@
     },
     no_tmdb: function () {
       return alone('New titles can’t be asked for yet',
-        'mediaman needs a TMDB key to look titles up. What you already wanted still downloads.',
+        'mediaman needs a TMDB key to look titles up. Anything already asked for still downloads.',
         { acts: [go('settings/integrations', 'Open Integrations')], to: 'settings/integrations' });
     },
 
@@ -256,8 +260,8 @@
           'mediaman must also read the queue and history. Use NZBGet’s main login, the ControlUsername under Settings, Security.',
           { acts: [go(BASE + '/nzbget', 'NZBGet settings')] });
       }
-      return alone('NZBGet refuses the login', 'NZBGet itself is running. ' +
-        (p.worked ? 'Its password was probably changed.' : 'The user name or password isn’t right.'),
+      return alone('NZBGet refuses the login', p.worked ? 'NZBGet itself is running. Its password was probably changed.'
+        : 'The address, the user name or the password is wrong.',
         { form: password(data, 'It’s in NZBGet under Settings, Security, as ControlPassword.',
           'Refused again. It’s the main login’s password, not the add-only one.') });
     },
@@ -322,8 +326,9 @@
 
     indexer_key: function (p, data) {
       var it = idx(p, data);
-      return alone(it.name + ' refuses your key', 'The site answers, so the address is right. ' +
-        (p.worked ? 'The key was probably changed there.' : 'That key isn’t right. Copy the whole key.'),
+      // A bare 401 or 403 comes from a wrong address as well as from a wrong key.
+      return alone(it.name + ' refuses your key', p.worked ? 'It took this key before. The key was probably changed there.'
+        : 'Check the address, and copy the whole key.',
         { short: 'Refuses your key', form: keyForm(p, data, 'New API key') });
     },
     indexer_key_unreadable: function (p, data) {
@@ -348,6 +353,11 @@
         { form: addressForm(p, data, NO_SITE) });
     },
     indexer_never: function (p, data) {
+      if (ownTrouble(p)) {
+        return alone(idx(p, data).site + ' has trouble of its own',
+          'It answers, but with an error. Try again later. If it goes on, check the address.',
+          { form: addressForm(p, data, 'Still an error there.') });
+      }
       return alone('Nothing answers at ' + idx(p, data).site,
         'It has never answered, so the address may be wrong, or the site is down.',
         { form: addressForm(p, data, SILENT) });
@@ -498,10 +508,6 @@
           todo: 'Add ' + paths + ' to MEDIAMAN_DELETE_ROOTS where mediaman is set up on your server, then restart it.',
           acts: [check('all', 'Check again')]
         });
-    },
-    not_moved_over: function (p) {
-      return alone('Not everything came over', p.text,
-        { brief: p.text, to: null });
     }
   };
 
@@ -593,7 +599,7 @@
       return p.what === 'refused' ? [its, 'mediaman may not connect to it', 'Blocked address']
         : [its, p.what === 'path' ? 'Nothing at this address' : 'No site at this address', 'Wrong address'];
     }
-    if (state === 'indexer_never') return [its, 'Has never answered'];
+    if (state === 'indexer_never') return [its, ownTrouble(p) ? 'Has trouble of its own' : 'Has never answered'];
     if (state === 'indexer_down') return [its, 'Not answering' + (until ? '. Next try at ' + clock(until) : '')];
     if (state === 'indexer_fault') return [its, 'Isn’t working'];
     // What keeps it from being asked is said before how long it is paid for.
@@ -633,11 +639,15 @@
     return ['bad', words || saidBy(data, state, 'nzbget'), brief];
   }
 
+  // A library that is away may show the disk under its empty mount point as full.
+  function diskFull(library) { return !!library.full && ['ok', 'slow', 'unknown'].indexOf(library.state) !== -1; }
+
   function libraryLine(library, data) {
     var state = library.state;
     var where = (library.folder || '') + (library.more ? ' and ' + library.more + ' more' : '');
     if (state === 'no_folder') return ['off', 'No folder chosen yet'];
     if (state === 'with_tv') return ['off', 'Goes with TV'];
+    if (diskFull(library)) return ['bad', 'The disk is full'];
     if (state === 'unknown') return ['', where];
     if (state === 'ok') return ['ok', where];
     if (state === 'slow') return ['care', 'Copied from another disk, which is slower'];
@@ -715,6 +725,7 @@
     indexerLine: indexerLine,
     nzbgetLine: nzbgetLine,
     libraryLine: libraryLine,
+    diskFull: diskFull,
     host: host,
     date: date,
     clock: clock,

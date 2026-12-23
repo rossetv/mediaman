@@ -60,11 +60,21 @@ def test_a_title_is_found_through_a_plural_a_typo_or_an_accent(client, conn, typ
     assert _titles(client, typed) == [title]
 
 
-def test_a_word_as_typed_ranks_before_one_with_two_letters_swapped(client, conn):
+# A year typed last is looked for with and without it, and neither may bring the swapped word.
+@pytest.mark.parametrize("typed", ["form", "form 2022"])
+def test_two_letters_are_not_swapped_while_a_title_holds_the_words_as_typed(client, conn, typed):
     _show(conn, "1", "A Form of Hope")
-    _show(conn, "2", "Letters From Home")
+    _show(conn, "2", "From Here On")
+    conn.execute("UPDATE media_items SET year = 2022 WHERE id = '2'")
+    conn.commit()
 
-    assert _titles(client, "from") == ["Letters From Home", "A Form of Hope"]
+    assert _titles(client, typed) == ["A Form of Hope"]
+
+
+def test_two_letters_swapped_are_forgiven_where_no_title_holds_the_words(client, conn):
+    _show(conn, "1", "Letters From Home")
+
+    assert _titles(client, "form") == ["Letters From Home"]
 
 
 def test_the_spin_offs_are_found_too(client, conn):

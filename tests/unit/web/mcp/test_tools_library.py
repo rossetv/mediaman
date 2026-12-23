@@ -18,7 +18,6 @@ from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.shared.audit import log_audit
@@ -28,7 +27,8 @@ from mediaman.web.mcp import confirm, registry
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared, library
 from mediaman.web.routes.library_api import _KEEP_LIMITER
-from tests.helpers.factories import insert_media_item
+from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.mcp.conftest import BASE, connect
 from tests.unit.web.mcp.test_server import _app, _rpc
 
@@ -242,6 +242,27 @@ def test_an_admin_lists_the_library_with_filters_and_season_ids(conn, admin):
     assert [s["item"] for s in shows[0]["seasons"]] == ["s1"]
 
 
+def test_the_list_says_a_title_kept_under_another_key_is_kept(conn, admin):
+    for key, show in (("s1", "show1"), ("s2", "show2")):
+        insert_media_item(
+            conn,
+            id=key,
+            title="The Show",
+            show_title="The Show",
+            media_type="tv_season",
+            season_number=1,
+            show_rating_key=show,
+            plex_rating_key=f"rk-{key}",
+        )
+        conn.execute("UPDATE media_items SET tvdb_id = 7 WHERE id = ?", (key,))
+    insert_scheduled_action(conn, media_item_id="s2", action="protected_forever", token="t-s2")
+    conn.commit()
+
+    shows = library.library_list(kind="tv").structured_content["items"]
+
+    assert [(s["kept"], [n["kept"] for n in s["seasons"]]) for s in shows] == [(True, [True])] * 2
+
+
 def test_a_bad_filter_is_explained(conn, admin):
     assert library.library_list(sort="nope").is_error
     assert "date" in _text(library.library_list(added_after="last week"))
@@ -354,6 +375,26 @@ def test_the_preview_says_what_goes_and_deletes_nothing(conn, admin):
     assert data["space_freed_bytes"] == 2003 and data["deletes_left_today"] == 3
     assert data["kept"] is False and data["code"]
     assert _exists(conn, "m1") and _exists(conn, "m2")
+
+
+def test_the_question_says_so_where_a_link_elsewhere_means_nothing_comes_back(
+    conn, admin, tmp_path
+):
+    _films(conn, 1)
+    film = tmp_path / "film.mkv"
+    film.write_bytes(b"x" * 10)
+    os.link(film, tmp_path / "other-link.mkv")
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = 'm1'",
+        (json.dumps([{"path": str(film)}]),),
+    )
+    conn.commit()
+
+    result = library.delete(items=["m1"])
+
+    assert "Hardlinked: removing it frees no space" in _text(result)
+    assert "freeing" not in _text(result)
+    assert result.structured_content["space_freed_bytes"] == 0
 
 
 def test_the_code_deletes_once_and_is_recorded_through_claude(conn, admin):

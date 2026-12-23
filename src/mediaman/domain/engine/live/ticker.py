@@ -151,8 +151,10 @@ def _next_may_try(conn: sqlite3.Connection, since: str, now: datetime) -> bool:
         return False
     searches, last = conn.execute(
         "SELECT COUNT(*), MAX(created_at) FROM engine_search_jobs"
-        " WHERE reason IN ('new_episode', 'backlog', 'cutoff') AND created_at >= ?",
-        (since,),
+        " WHERE reason IN ('new_episode', 'backlog', 'cutoff') AND created_at >= ?"
+        # One for what waits its turn asked nobody.
+        " AND COALESCE(outcome, '') != ?",
+        (since, search_state.IN_LINE),
     ).fetchone()
     return last is None or datetime.fromisoformat(last) + planner.backoff(searches) <= now
 

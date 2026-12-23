@@ -23,7 +23,6 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
@@ -57,6 +56,7 @@ from tests.helpers.factories import (
     insert_scheduled_action,
     insert_settings,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
 _WEB = Path(mediaman.__file__).parent / "web"
@@ -2278,3 +2278,12 @@ def test_only_an_admin_s_home_has_the_storage_meter_and_keep(
 
     assert ('data-space-open="storage"' in html) is as_admin
     assert ("watch-admin.js" in html) is as_admin
+
+
+def test_an_empty_home_asks_for_libraries_only_while_none_is_ticked(
+    app_factory, conn, plex, monkeypatch, admin
+):
+    insert_settings(conn, plex_url="http://plex.invalid:32400", plex_token="tok")
+    assert "Pick the libraries" in _page(app_factory, conn, monkeypatch, "/", admin).text
+    insert_settings(conn, plex_libraries='["1"]')
+    assert "Pick the libraries" not in _page(app_factory, conn, monkeypatch, "/", admin).text

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture(autouse=True)

@@ -339,7 +339,12 @@ def _cutoff_due(
             ready.append((last, item.unit))
     ready.sort(key=_oldest_first)
     passes_over = allowance.sweep_passes_over(conn, now)
-    due = (DueSearch(unit, "cutoff") for _, unit in ready if not passes_over(unit))
+    full = search_state.full_titles(conn)
+    due = (
+        DueSearch(unit, "cutoff")
+        for _, unit in ready
+        if (unit.kind, unit.title_id) not in full and not passes_over(unit)
+    )
     return list(islice(due, room))
 
 

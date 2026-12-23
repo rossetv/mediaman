@@ -299,8 +299,6 @@ def test_a_season_got_back_from_its_tile_shows_its_episodes_with_the_place_left_
     tv.page.wait_for_selector(".tvt-none p:has-text('Press OK to get it back.')")
     assert said.inner_text().startswith("Evicted on ")
     tv.press("Enter")
-    tv.page.wait_for_selector(".tvx-dlg h2:text-is('Get Season 2 back?')")
-    tv.press("Enter")
     # Asked for, its tile says how it stands, the focus still on it and the button where it was.
     tv.page.wait_for_function("() => !TV.focus.current().textContent.includes('Evicted')")
     assert tv.focused().startswith("Season 2")

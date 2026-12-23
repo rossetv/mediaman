@@ -234,6 +234,22 @@ class TestScrubFilterThreadSafety:
         assert not errors
         assert f._secrets.count("shared-secret") == 1
 
+    def test_a_line_logged_while_the_same_thread_holds_the_lock_comes_through(self) -> None:
+        # As from a destructor the garbage collector runs in the middle of another line.
+        scrub = ScrubFilter(secrets=["made-up-secret"])
+        record = _make_record("made-up-secret")
+
+        def log_inside() -> None:
+            with scrub._lock:
+                scrub.filter(record)
+
+        thread = threading.Thread(target=log_inside, daemon=True)
+        thread.start()
+        thread.join(timeout=5)
+
+        assert not thread.is_alive()
+        assert record.msg == "***REDACTED***"
+
     def test_concurrent_filter_and_register_no_crash(self) -> None:
         """Concurrent filter() and register_secret() must not raise or corrupt state."""
         f = ScrubFilter(secrets=["initial"])
@@ -573,6 +589,17 @@ class TestServerLogs:
             '%s - "%s %s HTTP/%s" %d', "10.0.0.1:5000", method, target, "1.1", status
         )
         assert (f'" {status}' in server_logs[0].getvalue()) is kept
+
+    def test_set_up_after_the_servers_own_writes_a_line_once_and_scrubbed(
+        self, server_logs, capsys
+    ) -> None:
+        _, err = server_logs
+        install_root_filter()
+        install_root_filter()
+        logging.getLogger("uvicorn.error").error("refused %s", self.SECRET)
+        written = err.getvalue() + capsys.readouterr().err
+        assert written.count("refused") == 1
+        assert self.SECRET not in written
 
     def test_access_log_keeps_tokenless_target(self, server_logs) -> None:
         logging.getLogger("uvicorn.access").info(

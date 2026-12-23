@@ -92,6 +92,14 @@ def test_inside_the_library_what_the_client_wrote_is_taken_off_even_while_it_unp
     assert film.left("completed", listed=False) == 0
 
 
+def test_the_way_into_a_category_the_client_writes_in_capitals_is_known(film):
+    """Without it better copies are never taken."""
+    film.inside.mkdir(parents=True)
+    there = ClientFolders([ClientCategory("MM-Movies", str(film.inside))], "", {})
+    root = str(film.library)
+    assert unwritten.way_in(film.conn, there, PathMapper([]), root, "mm-movies")
+
+
 def test_a_file_the_client_has_only_set_aside_room_for_is_not_taken_for_written(film):
     (film.inside / NAME).mkdir(parents=True)
     with open(film.inside / NAME / "film.mkv", "wb") as out:

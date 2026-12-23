@@ -386,11 +386,11 @@
     var tall = safePath(item.poster_url);
     var poster = null;
     if (tall) {
-      poster = el('img', 'rec-spot__poster');
+      var box = inner.appendChild(core.standIn(el('span', 'rec-spot__poster'), item, tall));
+      poster = box.appendChild(el('img'));
       poster.setAttribute('alt', '');
       poster.setAttribute('decoding', 'async');
       poster.setAttribute('data-broken-on-error', '');
-      inner.appendChild(poster);
     }
 
     // On a phone the poster stands beside the head alone, and the rest under both.
@@ -436,6 +436,7 @@
     var thumb = t.appendChild(el('span', 'rec-spot__thumb'));
     var wide = safePath(item.backdrop_url);
     var tall = safePath(item.poster_url);
+    core.standIn(thumb, item, wide || tall);
     if (wide || tall) {
       var frame = thumb.appendChild(el('picture'));
       var phone = null;

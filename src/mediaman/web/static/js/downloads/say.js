@@ -15,7 +15,7 @@
  *   outage(code, admin, asOf) {title, line, retry, link, tone} of the note over the list
  *   notes(outage, stops, admin, asOf)  those notes: what stops all downloading (*stops*, problem
  *                             codes), a note for each heading, else the outage's own
- *   gb(bytes)                 "4.4 GB"
+ *   gb(bytes)                 "4.4 GB", "300 MB" below one
  *   time(minutes)             "<1 min", "12 min", "1 h 5 min", "21 h"
  *
  * *outage* is the answer's, or "unreached" where mediaman itself does not answer and
@@ -40,7 +40,6 @@
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
-    anothers: 'The copies found so far were of another show. It goes on looking.',
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
@@ -61,7 +60,6 @@
   // Where a viewer is told other words than an admin.
   var VIEWERS = {
     none_taken: 'No good copy is out there yet.',
-    anothers: 'No good copy is out there yet.',
     unnamed_packs: 'No good copy is out there yet.',
     daily_limit: LATER,
     unavailable: LATER,
@@ -74,14 +72,15 @@
 
   D.toldAs = function (word, admin) { return (!admin && VIEWERS[word]) || TOLD[word] || ''; };
 
-  /* What is said where the library's folder is empty and waits for a yes, not for a disk; ''
-   * where it does not. *item.asks* is {folder, page, unwritable}: the page an admin says it on,
-   * '' to a viewer. */
+  /* What is said where the library's folder waits for an admin, not for a disk: it is empty, or
+   * takes no writing; '' where it does not. *item.asks* is {folder, page, unwritable}: the page an
+   * admin says it on, '' to a viewer, who is not told which of the two it is. */
   function waitsFor(item) {
     var asks = item.asks;
     if (!asks) return '';
-    if (asks.page && asks.unwritable) return 'mediaman can’t write to the ' + asks.folder + ' folder. Check its permissions.';
-    return 'The ' + asks.folder + ' folder is empty. ' + (asks.page ? 'Say whether its disk is connected.' : 'It waits for an admin.');
+    if (!asks.page) return 'An admin has to look at the library first.';
+    if (asks.unwritable) return 'mediaman can’t write to the ' + asks.folder + ' folder. Check its permissions.';
+    return 'The ' + asks.folder + ' folder is empty. Say whether its disk is connected.';
   }
 
   /* Said to a viewer of a title that is here, but that Plex has under another; as on the title's page. */
@@ -94,7 +93,8 @@
     var n = bytes / 1073741824;
     return n >= 10 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, '');
   }
-  D.gb = function (bytes) { return gbs(bytes) + ' GB'; };
+  /* In MB below a GB, where GB would round to nothing. */
+  D.gb = function (bytes) { var mb = Math.round(bytes / 1048576); return mb < 1024 ? mb + ' MB' : gbs(bytes) + ' GB'; };
   function duration(minutes) {
     if (minutes < 1) return '<1 min';
     if (minutes >= 600) return Math.round(minutes / 60) + ' h';
@@ -184,7 +184,7 @@
 
   function sizeOf(item) {
     var size = item.size || {};
-    return known(size.done) && known(size.total) ? gbs(size.done) + ' of ' + D.gb(size.total) + '.' : '';
+    return known(size.done) && known(size.total) ? D.gb(size.done).replace(' GB', '') + ' of ' + D.gb(size.total) + '.' : '';
   }
 
   function said(when, sub, more) {
@@ -229,7 +229,7 @@
         : waitsFor(row) ? waitsFor(row)
         : stopped ? 'On hold'
         : told === 'no_space' || told === 'unsure_no_space' ? NO_ROOM
-        : told === 'news_server' || told === 'library_away' || (told === 'anothers' && admin && !row.looking) ? D.toldAs(told, admin) + (told === 'anothers' && next ? ' ' + next : '')
+        : told === 'news_server' || told === 'library_away' ? D.toldAs(told, admin)
         : next ? word + '. ' + next : word,
       sub: line(row.kind === 'film' ? 'Film' : names.length > 3 ? names.length + ' seasons' : names.join(', ') || 'Show',
         row.since ? 'since ' + since(row.since) : '', askers({ who: row.who }))
@@ -312,7 +312,7 @@
         if (looking) {
           return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
-        if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
+        if (item.told === 'news_server' || item.told === 'library_away') return said('On hold', line(copy || kind, who));
         if (item.told === 'no_space' || item.told === 'unsure_no_space') return said(D.space(item), line(copy || kind, who));
         // Of a title that is here nothing is lacking.
         if (copy) return said('No other copy yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
@@ -494,7 +494,6 @@
     not_writable: [FILE, 'mediaman can’t write to your library folders.'],
     folder_missing: [FILE, 'A library folder is missing.'],
     library_away: [FILE, 'A library folder can’t be reached.'],
-    library_empty: [FILE, 'A library folder is empty. Say whether its disk is connected.'],
     library_unwritable: [FILE, 'mediaman can’t write to a library folder. Check its permissions.'],
     folder_slow: [FILE, 'The disks of your libraries are slow to answer.'],
     cannot_file: ['Nothing can be put in the library', 'Settings says why.']

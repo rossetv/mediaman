@@ -180,3 +180,7 @@ def test_the_srcset_is_given_the_new_address_so_the_old_one_is_never_drawn_from_
     tries = _run()["tries"]
     assert tries["nextOverSrcset"]["bare"] == []
     assert tries["retryOverSrcset"]["bare"] == []
+
+
+def test_a_box_around_a_picture_element_shows_its_stand_in_too() -> None:
+    assert _run()["inPicture"] is True

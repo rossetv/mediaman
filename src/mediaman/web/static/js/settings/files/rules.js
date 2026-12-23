@@ -445,7 +445,8 @@
       }
       select.value = lang;
       q('langnote').textContent = profile.preferred_language
-        ? 'Wins between equal copies, and is never traded for another language.' : 'Settles a tie between copies.';
+        ? 'Comes before picture quality, and a copy in it is never swapped for another language.'
+        : 'Takes copies in the original language, or naming none.';
       if (lang) {
         var name = (LANGUAGES.filter(function (l) { return l[0] === lang; })[0] || [lang, lang])[1];
         q('onlylbl').textContent = lang === 'orig' ? 'Only the original language' : 'Only ' + name;

@@ -261,18 +261,6 @@ def test_a_season_whose_copy_waits_for_the_news_server_is_on_hold_as_in_the_list
     ]
 
 
-def test_a_season_with_episodes_that_are_not_to_be_had_is_not_said_to_be_all_here() -> None:
-    _, now = _title("ttl_mixed")
-    held = {**next(s for s in now["seasons"] if s["number"] == 2), "checks": 2}
-
-    row, episode = _ask(
-        ["season", held, True, now], ["episode", {"number": 9, "state": "check"}, held, now]
-    )
-
-    assert (row["mark"], row["text"]) == ("part", "8 of 10 here")
-    assert episode == "Not available yet"
-
-
 def test_episodes_the_guide_lists_no_longer_are_told_apart_and_leave_the_season_whole() -> None:
     _, now = _title("ttl_mixed")
     whole = next(s for s in now["seasons"] if s["status"] == "held")
@@ -693,9 +681,14 @@ def test_the_words_keep_to_what_an_old_tv_browser_runs() -> None:
 
 def test_a_film_that_is_not_out_waits_for_its_day_and_is_never_said_to_be_searched_for() -> None:
     assert _stand("ttl_none", airs="2027-03-14")["text"] == "Get it when it’s out"
-    assert _line("ttl_none", airs="2027-03-14", mail=None) == "Out 14 March 2027."
+    assert _line("ttl_none", airs="2027-03-14", mail=None) == "In cinemas from 14 March 2027."
+    home = {"airs": "2027-03-14", "at_home": True, "mail": None}
+    assert _line("ttl_none", **home) == "At home from 14 March 2027."
     # Asked for, the list still says it is being searched for where the day is over a year off.
-    assert _stand("ttl_lost", airs="2028-05-01")["text"] == "Out 1 May 2028"
+    # The button says the day as the line under it did before the press.
+    assert _stand("ttl_lost", airs="2028-05-01")["text"] == "In cinemas from 1 May 2028"
+    at_home = _stand("ttl_lost", airs="2028-05-01", at_home=True)
+    assert at_home["text"] == "At home from 1 May 2028"
     assert _line("ttl_lost", airs="2028-05-01", mailed=False) == (
         "It’s looked for by itself once it’s out."
     )

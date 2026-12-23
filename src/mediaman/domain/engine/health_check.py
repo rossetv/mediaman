@@ -9,10 +9,10 @@ answered, for a read that asks nothing; a database that cannot take it costs the
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -33,16 +33,17 @@ from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadLoginError,
     DownloadSlowError,
+    category_folder,
 )
 from mediaman.domain.engine.clients.checks import CheckResult, Level
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.importing import run, watcher
 from mediaman.domain.engine.indexers.newznab import failure_code, plain_failure
 from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusService
 from mediaman.domain.engine.library import asking, presence
 from mediaman.domain.engine.library.store import list_root_folders
 from mediaman.domain.engine.live.config import DbStatusStore
-from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.crypto import CryptoInputError
 from mediaman.platform.db import note_in_passing, write_transaction
@@ -65,7 +66,7 @@ _KIND_WORDS = {"movie": "movies", "tv": "TV shows", "anime": "anime"}
 SECOND_LOOK_S = 5.0
 # Whether each folder is there, may be written in and may be deleted from. A look that hangs
 # keeps its thread, so there are enough that a dead disk never takes a healthy disk's turn.
-_folder_reads: DiskReads[tuple[bool, bool, bool]] = DiskReads(64)
+_folder_reads: DiskReads[tuple[bool, bool, bool, bool]] = DiskReads(64)
 #: How long a look at a folder may go unanswered before its disk is called slow; until then
 #: the folder is still being checked, as a hard disk can take a while to wake.
 SLOW_AFTER_S = 30.0
@@ -214,6 +215,8 @@ class Library(NamedTuple):
     category: str
     own: bool
     fact: problems.LibraryFacts
+    #: Whether what new titles go to is on a full disk.
+    full: bool
 
 
 class Found(NamedTuple):
@@ -334,9 +337,6 @@ def find(
     libraries, may_not_delete = _libraries(
         conn, client, asked, mappings, delete_roots, away, probe=probe
     )
-    notice = not_moved_over(conn) if mode == "on" else None
-    if notice and _kept(conn, "put_away:not_moved_over") == fingerprint(notice):
-        notice = None
     facts = problems.Facts(
         mode=mode,
         now=now,
@@ -364,7 +364,6 @@ def find(
         cannot_file=run.cannot_file(conn) if mode == "on" else None,
         plex=plex_is_configured(conn),
         may_not_delete=tuple(may_not_delete),
-        not_moved_over=notice,
     )
     pages = asking.pages(conn) if away else {}
     judged = [
@@ -460,18 +459,26 @@ def _answered_since(
 # === Libraries ===
 
 
-def _look(delete_roots: list[str], path: str) -> tuple[bool, bool, bool]:
+def _look(delete_roots: list[str], path: str) -> tuple[bool, bool, bool, bool]:
+    there = os.path.isdir(path)
+    full = False
+    if there:
+        with contextlib.suppress(OSError):
+            full = shutil.disk_usage(path).free < MIN_FREE_AFTER_BYTES
     return (
-        os.path.isdir(path),
+        there,
         os.access(path, os.W_OK | os.X_OK),
         delete_state(path, delete_roots) == "yes",
+        full,
     )
 
 
-def _looks(paths: list[str], delete_roots: list[str]) -> dict[str, tuple[bool, bool, bool] | None]:
+def _looks(
+    paths: list[str], delete_roots: list[str]
+) -> dict[str, tuple[bool, bool, bool, bool] | None]:
     """A look at each of *paths*; None for one whose disk has not answered a second look."""
 
-    def reader(path: str) -> tuple[bool, bool, bool]:
+    def reader(path: str) -> tuple[bool, bool, bool, bool]:
         try:
             return _look(delete_roots, path)
         finally:
@@ -531,11 +538,12 @@ def _libraries(
         for kind in KINDS
     }
     answered = asked is not None and asked.answer == "ok" and client is not None
-    theirs = {c.name: c.dest_dir for c in asked.categories} if answered and asked else {}
+    categories = asked.categories if answered and asked else ()
+    theirs = {kind: category_folder(categories, names[kind]) for kind in KINDS}
     mapper = PathMapper(mappings)
     ours: dict[str, str] = {}
     for kind in KINDS:
-        remote = theirs.get(names[kind], "")
+        remote = theirs[kind] or ""
         if remote.strip():
             # One that cannot be mapped is no folder of ours, and is told as unseen.
             with contextlib.suppress(ValueError):
@@ -543,7 +551,9 @@ def _libraries(
 
     every = [r["path"] for r in roots]
     paths = [*every, *ours.values()]
-    looks = _looks(paths, delete_roots) if probe else dict.fromkeys(paths, (True, True, True))
+    looks = (
+        _looks(paths, delete_roots) if probe else dict.fromkeys(paths, (True, True, True, False))
+    )
 
     # A disk that does not answer in time leaves a folder unknown: neither there nor missing.
     def gone(path: str) -> bool:
@@ -574,7 +584,7 @@ def _libraries(
                 trouble, path = "library_away", own[0]
             elif missing := [p for p in near if gone(p)]:
                 trouble, path = "folder_missing", missing[0]
-            elif answered and names[kind] not in theirs:
+            elif answered and theirs[kind] is None:
                 trouble = "category_missing"
             # NZBGet makes a category's folder only when a download lands, so one that is not
             # there yet is fine inside a library folder.
@@ -582,7 +592,7 @@ def _libraries(
                 dest is None
                 or (gone(dest) and not _within(dest, [p for p in every if not gone(p)]))
             ):
-                trouble, path = "folder_unseen", theirs[names[kind]]
+                trouble, path = "folder_unseen", theirs[kind]
             elif shut := [p for p in near if shut_to_us(p)]:
                 trouble, path = "not_writable", shut[0]
             elif dest is not None and there(dest) and shut_to_us(dest):
@@ -599,7 +609,9 @@ def _libraries(
                 why = presence.why_away(conn, path)
         fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path, why, other)
         typed = bool(client and client[f"category_{kind}"])
-        libraries.append(Library(own, names[kind], typed, fact))
+        first = looks[own[0]] if own else None
+        full = first is not None and first[3]
+        libraries.append(Library(own, names[kind], typed, fact, full))
     may_not_delete = [
         (r["kind"], r["path"])
         for r in roots
@@ -712,20 +724,3 @@ def kept_json(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
-
-
-def fingerprint(text: str) -> str:
-    """What a notice put away is remembered by, so that other words show again."""
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def not_moved_over(conn: sqlite3.Connection) -> str | None:
-    """Why the rows kept by Sonarr and Radarr ids are not yet moved to the engine, when a
-    start could not move them; None once they are."""
-    if _kept(conn, rekey.REKEYED_KEY) is not None:
-        return None
-    said = " ".join(
-        f"Another-copy and language choices made earlier can’t be used yet: {why}."
-        for why in rekey.problems(conn)
-    )
-    return said or None

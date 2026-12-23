@@ -57,6 +57,9 @@ class _World:
     def spare_room(self):
         return None
 
+    def paused_for_room(self, since):
+        return False
+
     def inter_dir(self):
         return "/dl/inter"
 

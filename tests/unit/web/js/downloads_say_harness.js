@@ -29,11 +29,18 @@ const all = (who, outage, setup) => Object.fromEntries(answers[who].items.map((i
 
 const scenarios = {
   // node's own copy of acorn reads it as ES5.
+  // Sizes under a gigabyte, of a film coming in and of room wanted.
+  small: () => {
+    const film = (done, total) => D.facts({ ...find('admin', 'movie-512'), size: { done, total } });
+    const mb = 1048576;
+    return [film(100 * mb, 400 * mb), film(500 * mb, 4096 * mb), film(1536 * mb, 4096 * mb), D.gb(1023.9 * mb)];
+  },
   es5: () => {
     const acorn = require('internal/deps/acorn/acorn/dist/acorn');
     try { acorn.parse(SOURCE, { ecmaVersion: 5 }); return 'ES5'; } catch (e) { return e.message; }
   },
   admin: () => all('admin'),
+  diskAway: () => D.say({ ...find('admin', 'movie-505'), looking: false, sought: true, told: 'library_away' }).when,
   viewer: () => all('viewer'),
   client: () => all('admin', 'client'),
   unreached: () => all('admin', 'unreached'),
@@ -63,7 +70,7 @@ const scenarios = {
     return {
       sub: D.say(film).sub, facts: D.facts(film), viewers: D.say(theirs).sub,
       unwritable: D.say({ ...film, asks: { ...film.asks, unwritable: true } }).sub,
-      notes: D.notes('', ['library_empty'], true, NOW).map((n) => n.line),
+      viewersUnwritable: D.say({ ...theirs, asks: { ...theirs.asks, unwritable: true } }).sub,
     };
   },
   // One whose title plays, so that Play stands where the list says its state.
@@ -169,7 +176,6 @@ const scenarios = {
       })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
-      anothers: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'anothers', next_look: null })),
       unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
       nothing: D.pill(null),
       held: (() => {

@@ -32,6 +32,8 @@ from mediaman.domain.engine.clients.base import (
     DownloadJob,
     DownloadNoMatchError,
     JobStatus,
+    category_folder,
+    same_category,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.transfer import TEMP_PREFIX
@@ -134,7 +136,7 @@ def sharer_of(
             if other.output_path is not None and _folder_key(other.output_path) == folder:
                 return Sharer.FINISHED
         elif (
-            other.category == job.category
+            same_category(other.category, job.category)
             and letters(other.name) == named
             and _has_files(other, direct)
         ):
@@ -267,7 +269,7 @@ def remove_jobs(
     try:
         # The queue first: a job that finishes between the two reads is then in the history.
         jobs = client.queue() + client.history()
-        roots = {c.name: c.dest_dir for c in client.categories()}
+        categories = client.categories()
     except DownloadClientError as exc:
         return dict.fromkeys(wanted, Cleaned(Outcome.FAILED, str(exc)))
     found = {j.tracking_id: j for j in jobs if j.tracking_id in wanted}
@@ -280,7 +282,7 @@ def remove_jobs(
             done[tracking] = remove_job(
                 client,
                 job,
-                category_root=roots.get(job.category),
+                category_root=category_folder(categories, job.category),
                 mapper=mapper,
                 sharer=functools.partial(
                     sharer_of,

@@ -272,6 +272,8 @@ class _Tv:
     last_before: tuple[dict[str, Any] | None, str | None] = (None, None)
     #: When a phone last asked about the TV.
     phone_at: float | None = None
+    #: When mediaman was last slow to answer its poll.
+    slow_at: float | None = None
     #: Since when "type on your phone" is asked for, and what was typed.
     search_at: float | None = None
     search_text: str = ""
@@ -684,6 +686,17 @@ class Players:
                 decodes = replace(decodes, failed=_without(decodes.failed, tv.forget_failed))
             tv.decodes = decodes
             tv.agent = agent or tv.agent
+
+    def note_slow(self, token_hash: str) -> None:
+        """mediaman took long to answer the TV's poll."""
+        with self._lock:
+            self._tv(token_hash).slow_at = self._clock()
+
+    def slow_within(self, token_hash: str, seconds: float) -> bool:
+        """Whether that was in the last *seconds*."""
+        with self._lock:
+            at = self._tv(token_hash).slow_at
+            return at is not None and self._clock() - at < seconds
 
     def agent(self, token_hash: str) -> str:
         with self._lock:

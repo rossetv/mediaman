@@ -175,3 +175,9 @@ def test_a_look_that_finds_nothing_new_writes_nothing(show):
     before = show.conn.total_changes
     assert dubbed.look_over(show.conn) == 0
     assert show.conn.total_changes == before
+
+
+def test_a_file_of_a_bare_dub_is_not_marked(show):
+    show.tagged(1, "Harbour.Lights.S01E{:02d}.DUBBED.1080p.WEB.H264-GRP", '["en"]')
+    show.show_is(original_language="ja", profile_overrides='{"preferred_language": "de"}')
+    assert _marked(show) == []

@@ -11,6 +11,7 @@
  *     - Send (#btn-confirm-newsletter, a dialog naming how many people get it,
  *       then POST /api/newsletter/send, which sends in the background; the send is
  *       followed through GET /api/newsletter/send/status and its outcome toasted)
+ *     - When the last one went and to how many (GET /api/newsletter/last), beside Send
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
@@ -78,6 +79,7 @@
         paintToggle(true);
         noteBaseUrl();
         openRecipients();
+        loadLast(0);
       }
       function closeNewsletter() {
         if (!newsletterPanel) return;
@@ -294,16 +296,36 @@
         });
       });
 
+      var lastLine = document.getElementById('newsletter-last');
+      var lastToken = 0;
+      // *retries*: how many more times to ask while mediaman does not answer.
+      function loadLast(retries) {
+        if (!lastLine) return;
+        var token = ++lastToken;
+        MM.api.get('/api/newsletter/last').then(function (data) {
+          if (token !== lastToken) return;
+          var last = data.last;
+          lastLine.textContent = !last ? '' : 'Last sent ' + MM.dom.lately(last.at).replace(', ', ' at ') +
+            ' to ' + (last.to === 1 ? '1 person' : last.to + ' people') + '.';
+        }, function () {
+          // An older send left on show would read as if this one had not gone.
+          if (token !== lastToken) return;
+          lastLine.textContent = '';
+          if (retries > 0) setTimeout(MM.api.poll(function () { if (token === lastToken) loadLast(retries - 1); }), 5000);
+        });
+      }
+      // Long enough for a restart.
+      var LAST_RETRIES = 12;
+
       // The server sends in the background: its answer says a send is under way, and the
       // status read says how it went once it is over.
       var POLL_MS = 1500;
       var MAX_FAILURES = 4;
       var STATUS_URL = '/api/newsletter/send/status';
 
-      // The server puts the send in History as it starts, so the time it began finds it there.
       function lostSince(at) {
-        var when = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        return 'A send started at ' + when + '. Check History before sending again.';
+        var when = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        return 'This started at ' + when + ' and may already have gone out.';
       }
 
       // Resolves with the send's outcome; once the send is accepted, losing track of it is never
@@ -319,10 +341,10 @@
               failures = 0;
               if (st.status === 'running') { setTimeout(MM.api.poll(tick), POLL_MS); return; }
               resolve(st.status === 'done' && st.result ? st.result : { ok: false, message: LOST });
-            }, function (err) {
+            }, function () {
               failures += 1;
               if (failures < MAX_FAILURES) { setTimeout(MM.api.poll(tick), POLL_MS * failures); return; }
-              resolve({ ok: false, message: MM.api.messageOf(err, LOST) });
+              resolve({ ok: false, message: LOST });
             });
           }
           setTimeout(MM.api.poll(tick), POLL_MS);
@@ -340,6 +362,7 @@
 
       function told(data) {
         enableConfirm();
+        loadLast(LAST_RETRIES);
         var sentTo = data.sent_to;
         if (data.ok === false || typeof sentTo !== 'number') {
           failed(data.message || 'Couldn’t send. Try again.');
@@ -362,11 +385,14 @@
         btnConfirmNL.textContent = 'Sending…';
         newsletterStatus.textContent = '';
         rows.reveal(newsletterStatus);
+        var lost = lostSince(new Date());
         MM.api.post('/api/newsletter/send', { recipients: recipients })
           .then(function (data) {
             return data.status === 'started' ? followSend(data.send_id) : data;
           })
           .then(told, function (err) {
+            // The request went and its answer did not come back: it may be sending.
+            if (MM.reach && err && err.message === MM.reach.DOUBT) return told({ ok: false, message: lost });
             enableConfirm();
             failed(MM.api.messageOf(err, 'Couldn’t send. Try again.'));
           });

@@ -314,7 +314,6 @@ def test_cleanup_offers_the_stored_choices_and_the_defaults_for_the_rest() -> No
     assert 'aria-checked="false"' in _tag(html, "span", **{"data-target": "eviction_mode"})
     assert 'value="30"' in _tag(html, "input", id="keep_free_gb")
     assert 'value="250"' in _tag(html, "input", id="daily_limit_gb")
-    assert "disabled" not in _tag(html, "input", id="daily_limit_gb")
     assert 'value="true"' in _tag(html, "input", id="daily_limit_on")
 
 
@@ -335,21 +334,41 @@ def test_a_mode_saved_as_a_trial_run_is_shown_as_off() -> None:
     assert "trial run" not in html.lower()
 
 
-def test_cleanup_shuts_the_daily_limit_field_while_its_switch_is_off() -> None:
-    html = _cleanup(daily_limit_on=False, daily_limit_gb=400)
-    assert "disabled" in _tag(html, "input", id="daily_limit_gb")
-    assert 'value="false"' in _tag(html, "input", id="daily_limit_on")
-    assert "tog on" not in _tag(html, "span", **{"data-target": "daily_limit_on"})
+_CLEANUP_ROWS = ["keep_free_gb", "evict_only_recoverable", "daily_limit_on", "daily_limit_gb"]
+
+
+@pytest.mark.parametrize(
+    ("saved", "hidden"),
+    [
+        ({"eviction_mode": "on"}, []),
+        ({"eviction_mode": "off"}, _CLEANUP_ROWS),
+        ({"eviction_mode": "on", "daily_limit_on": False}, ["daily_limit_gb"]),
+    ],
+)
+def test_cleanup_is_served_with_only_the_rows_its_switches_call_for(saved, hidden) -> None:
+    html = _cleanup(**saved)
+    assert re.findall(r'data-row="(\w+)"', html) == _CLEANUP_ROWS
+    assert re.findall(r'data-row="(\w+)" hidden', html) == hidden
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_cleanup_is_served_with_the_words_of_each_switchs_position(on: bool) -> None:
+    html = _cleanup(
+        eviction_mode="on" if on else "off", daily_limit_on=on, evict_only_recoverable=on
+    )
+    for switch in ("eviction_mode", "daily_limit_on", "evict_only_recoverable"):
+        assert (f'data-while="{switch}" hidden' in html) is not on
+        assert (f'data-unless="{switch}" hidden' in html) is on
 
 
 @pytest.mark.parametrize("engine_on", [True, False])
-def test_cleanup_says_nothing_is_evicted_only_while_downloads_are_switched_off(
+def test_cleanup_tells_its_strip_only_while_downloads_are_switched_off(
     engine_on: bool,
 ) -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template("settings/_sec_cleanup.html").render(settings={}, engine_on=engine_on)
 
-    assert ("Downloads are switched off" in html) is not engine_on
+    assert ('data-downloads="off"' in html) is not engine_on
     # The saved choices stay as they are, to apply once downloads are on.
     switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})
     assert "tog on" in switch and "aria-disabled" not in switch
@@ -412,7 +431,7 @@ def test_a_page_left_open_that_still_sends_the_docker_address_saves_the_rest(cli
 
 @pytest.mark.parametrize(
     ("key", "label"),
-    [("keep_free_gb", "Keep free on each disk"), ("daily_limit_gb", "Most to evict in a day")],
+    [("keep_free_gb", "Keep free on each disk"), ("daily_limit_gb", "Most per disk each day")],
 )
 def test_a_cleanup_number_is_named_as_its_row_is(key: str, label: str) -> None:
     assert f'aria-label="{label}, in GB"' in _tag(_cleanup(), "input", id=key)

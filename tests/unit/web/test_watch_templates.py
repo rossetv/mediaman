@@ -15,6 +15,7 @@ import pytest
 
 from mediaman.web.bundles import BUNDLES
 from mediaman.web.routes.watch.all_titles import TYPES
+from mediaman.web.routes.watch.pages import settings_section_valid
 from tests.helpers.assets import loaded_files
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
@@ -761,27 +762,76 @@ def test_the_watch_scripts_load_in_the_order_they_need_each_other() -> None:
 
 
 @pytest.mark.parametrize(
-    ("admin", "tmdb", "says", "never"),
+    ("picked", "tmdb", "leads", "never"),
     [
-        (True, True, "search for something to download", "Connect TMDB"),
-        (True, False, "Connect TMDB", "search for something"),
-        (False, True, "ask whoever runs mediaman", "Settings"),
-        (False, False, "ask whoever runs mediaman", "TMDB"),
+        (True, True, ["/settings#setg-general"], ["Pick the libraries", "Connect TMDB"]),
+        (True, False, ["/settings/integrations/tmdb"], ["Pick the libraries", "Sync now"]),
+        (False, True, ["/settings/libraries"], ["Connect TMDB"]),
+        (False, False, ["/settings/libraries", "/settings/integrations/tmdb"], ["Sync now"]),
     ],
 )
-def test_an_empty_library_says_so_and_what_to_do_next(
-    admin: bool, tmdb: bool, says: str, never: str
+def test_an_admin_s_empty_home_asks_only_for_what_is_missing_and_leads_there(
+    picked: bool, tmdb: bool, leads: list[str], never: list[str]
 ) -> None:
-    html = _watch(is_admin=admin, tmdb_configured=tmdb)
+    html = _watch(is_admin=True, libraries_picked=picked, tmdb_configured=tmdb)
     empty = re.search(r'<section class="watch-empty">(.*?)</section>', html, re.S)
 
     assert empty
     text = empty.group(1)
     assert "Nothing to watch yet" in text
-    assert says.lower() in text.lower()
-    assert never.lower() not in text.lower()
-    assert ('href="/settings#setg-general"' in text) is admin
-    assert ("Sync now" in text) is admin
+    assert re.findall(r'<a [^>]*href="([^"]*)"', text) == leads
+    for words in never:
+        assert words not in text
+    assert ("Connect TMDB" in text) is not tmdb
+    assert ("Pick the libraries" in text) is not picked
+    # No scan may have run yet, so nothing is said of what the libraries hold.
+    assert "library is empty" not in text
+    for href in leads:
+        section, _, sub = href.removeprefix("/settings").split("#")[0].strip("/").partition("/")
+        assert not section or settings_section_valid(section, sub or None)
+
+
+@pytest.mark.parametrize(
+    ("picked", "tmdb", "leads"),
+    [
+        (True, True, ["/settings/downloading", "/settings#setg-general"]),
+        (True, False, ["/settings/integrations/tmdb", "/settings/downloading"]),
+        (False, True, ["/settings/libraries", "/settings/downloading"]),
+    ],
+)
+def test_an_admin_s_empty_home_with_no_downloading_set_up_leads_there(
+    picked: bool, tmdb: bool, leads: list[str]
+) -> None:
+    html = _watch(
+        is_admin=True, libraries_picked=picked, tmdb_configured=tmdb, downloads_unset=True
+    )
+    empty = re.search(r'<section class="watch-empty">(.*?)</section>', html, re.S)
+
+    assert empty
+    assert "set up downloading" in empty.group(1)
+    assert "something to download" not in empty.group(1)
+    assert "to download." not in empty.group(1)
+    assert re.findall(r'<a [^>]*href="([^"]*)"', empty.group(1)) == leads
+
+
+@pytest.mark.parametrize("tmdb", [True, False])
+def test_an_empty_home_promises_no_download_while_downloads_are_switched_off(tmdb: bool) -> None:
+    html = _watch(is_admin=True, libraries_picked=True, tmdb_configured=tmdb, downloads_off=True)
+    empty = re.search(r'<section class="watch-empty">(.*?)</section>', html, re.S)
+
+    assert empty
+    assert "download" not in empty.group(1)
+    # Its words name Settings, so a button opens it.
+    assert 'href="/settings#setg-general"' in empty.group(1)
+
+
+def test_a_viewer_s_empty_home_sends_them_to_whoever_runs_it() -> None:
+    html = _watch(is_admin=False)
+    empty = re.search(r'<section class="watch-empty">(.*?)</section>', html, re.S)
+
+    assert empty
+    assert "ask whoever runs mediaman" in empty.group(1)
+    assert "<a " not in empty.group(1)
 
 
 def test_an_admin_whose_scans_found_titles_watch_cannot_open_is_sent_to_all_titles() -> None:

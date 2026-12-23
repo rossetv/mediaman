@@ -9,7 +9,6 @@ from datetime import timedelta
 
 import pytest
 
-from mediaman.domain.downloads.notifications import record_download_notification
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
@@ -166,19 +165,12 @@ def test_with_no_next_release_or_one_that_raises_a_retry_search_is_queued(conn, 
     assert _retry_searches(conn) == [(series, 1)]
 
 
-def test_the_eighth_failure_gives_up_once_mails_and_grabs_nothing_in_its_place(conn, show):
+def test_the_eighth_failure_gives_up_once_and_grabs_nothing_in_its_place(conn, show):
     series, eps = show
-    record_download_notification(
-        conn, email="viewer@example.invalid", title="Example Show", media_type="tv",
-        service="sonarr", tvdb_id=4242, season_number=1,
-    )  # fmt: skip
-    conn.commit()
     asked = []
     for n in range(state.FAILURE_CAP - 1):
         gid = _grab(conn, series, [eps[(1, 1)]], n=n)
         failures.release_failed(conn, gid, "par failure", now=NOW, next_release=asked.append)
-    owed = "SELECT gave_up_at FROM download_notifications"
-    assert conn.execute(owed).fetchone()[0] is None
 
     last = _grab(conn, series, [eps[(1, 1)]], n=99)
     gave_up = failures.release_failed(conn, last, "par failure", now=NOW, next_release=asked.append)
@@ -187,16 +179,10 @@ def test_the_eighth_failure_gives_up_once_mails_and_grabs_nothing_in_its_place(c
     assert _failures(conn) == (state.FAILURE_CAP, NOW)
     assert len(asked) == state.FAILURE_CAP - 1
     assert _retry_searches(conn) == []
-    assert conn.execute(owed).fetchone()[0] is not None
 
 
-def test_only_downloads_that_arrived_count_towards_giving_up_and_its_one_mail(conn, show):
+def test_only_downloads_that_arrived_count_towards_giving_up(conn, show):
     series, eps = show
-    record_download_notification(
-        conn, email="viewer@example.invalid", title="Example Show", media_type="tv",
-        service="sonarr", tvdb_id=4242, season_number=1,
-    )  # fmt: skip
-    conn.commit()
     gave_up = []
     for n in range(2 * state.FAILURE_CAP):
         gid = _grab(conn, series, [eps[(1, 1)]], n=n)
@@ -204,8 +190,6 @@ def test_only_downloads_that_arrived_count_towards_giving_up_and_its_one_mail(co
 
     assert gave_up == [[]] * (2 * state.FAILURE_CAP - 1) + [[1]]
     assert _failures(conn) == (state.FAILURE_CAP, NOW)
-    owed = "SELECT COUNT(*) FROM download_notifications WHERE gave_up_at IS NOT NULL"
-    assert conn.execute(owed).fetchone()[0] == 1
 
 
 def test_a_fault_of_ours_holds_without_blocklist_or_count_and_tells_once(conn, show, caplog):
@@ -223,7 +207,6 @@ def test_a_fault_of_ours_holds_without_blocklist_or_count_and_tells_once(conn, s
     assert _blocklisted_guids(conn) == set()
     assert _failures(conn) == (0, None)
     assert len([r for r in caplog.records if "held" in r.getMessage()]) == 1
-    assert failures.held_problems(conn) == (f"{RELEASE} is held: the disk is full",)
 
 
 def _import_another_copy(conn, series, episodes):
@@ -245,7 +228,7 @@ def test_a_queued_grab_can_be_held(conn, show):
 
     assert failures.hold(conn, gid, "the script failed", now=NOW)
 
-    assert failures.held_problems(conn) == (f"{RELEASE} is held: the script failed",)
+    assert state.get_grab(conn, gid)["last_error"] == "the script failed"
 
 
 def test_a_job_deleted_by_hand_is_cancelled_with_no_blocklist_or_count(conn, show):

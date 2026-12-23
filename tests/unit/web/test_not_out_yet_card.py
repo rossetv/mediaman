@@ -12,6 +12,7 @@ import pytest
 
 from mediaman.domain.downloads import card_words
 from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.library import store
 from mediaman.domain.library import catalog
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.watch import title_now
@@ -37,9 +38,13 @@ FILM, SHOW = TitleKey("movie", 511), TitleKey("tv", 611)
 PAGE = Path(__file__).parent / "js" / "title_words_harness.js"
 
 
-@pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
-def test_the_card_of_a_title_not_out_yet_says_when_as_its_page_does(
-    conn, fake, tmdb, pages, monkeypatch, key
+@pytest.mark.parametrize(
+    ("key", "home", "named"),
+    [(FILM, False, "Cinema "), (FILM, True, "Home "), (SHOW, False, "Out ")],
+    ids=["film", "film-at-home", "show"],
+)
+def test_the_card_of_a_title_not_out_yet_says_when_in_the_short_words_of_its_page(
+    conn, fake, tmdb, pages, monkeypatch, key, home, named
 ):
     # Until setup is finished every page says that nothing is looked for yet.
     for module in (card_words, title_now):
@@ -51,6 +56,9 @@ def test_the_card_of_a_title_not_out_yet_says_when_as_its_page_does(
         fake.know_show(key.tmdb_id, "Far Lantern", tvdb_id=9711, seasons={1: [day]})
     tmdb.detail[key.tmdb_id] = {"id": key.tmdb_id, "title": "Far Lantern", "name": "Far Lantern"}
     fake.add_title(key)
+    if home:
+        movie = store.add_movie(conn, tmdb_id=key.tmdb_id, title="Far Lantern", now="2026-01-01")
+        conn.execute("INSERT INTO engine_meta VALUES (?, '1')", (f"home_release:{movie}",))
     conn.commit()
     ref = f"tmdb-{key.kind}-{key.tmdb_id}"
     d = pages("amy").get(f"/api/watch/title/{ref}").json()
@@ -59,5 +67,7 @@ def test_the_card_of_a_title_not_out_yet_says_when_as_its_page_does(
 
     says = catalog.download_view().says(key.kind, key.tmdb_id)
 
-    assert says is not None and says["text"] == json.loads(ran.stdout)[0]["text"]
-    assert says["text"].startswith(f"Out {day.day}\xa0")
+    stand = json.loads(ran.stdout)[0]
+    assert says is not None and says["text"] == stand.get("badge", stand["text"])
+    assert says["text"].startswith(named)
+    assert says["text"].startswith(named + str(day.day))

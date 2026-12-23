@@ -12,13 +12,13 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.engine.api import Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.catalog import _discover, _library
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from tests.helpers.factories import insert_media_item
+from tests.helpers.fake_engine import FakeEngine
 
 
 class DictCache:
@@ -984,3 +984,16 @@ class TestShapes:
 
         assert fields["trailer_key"] == "trailer0001"
         assert len(fields["cast"]) == 12
+
+
+def test_the_home_date_is_the_first_digital_release_or_else_the_first_disc_one() -> None:
+    def of(*releases):
+        results = [{"release_dates": [{"type": t, "release_date": d} for t, d in releases]}]
+        raw = {"release_date": "2028-01-01", "release_dates": {"results": results}}
+        return catalog.tmdb_fields(raw, "movie")["home_date"]
+
+    cinema, disc = (3, "2028-01-01T00:00:00.000Z"), (5, "2028-05-01T00:00:00.000Z")
+    late, early = (4, "2028-07-01T00:00:00.000Z"), (4, "2028-06-01T00:00:00.000Z")
+    assert (of(cinema, disc, late, early), of(cinema, disc), of(cinema)) == (
+        "2028-06-01", "2028-05-01", None,
+    )  # fmt: skip

@@ -115,7 +115,10 @@ def season_standings(
             "status": status,
             "asked": asked,
             # An admin may bring back what one deleted, and is told that it was.
-            "askable": wanted and (refusal is None or (refusal == "removed" and is_admin)),
+            # With no id at all, there is nothing a press could send.
+            "askable": wanted
+            and bool(tmdb_id or tvdb_id)
+            and (refusal is None or (refusal == "removed" and is_admin)),
             "refusal": refusal,
         }
     return said

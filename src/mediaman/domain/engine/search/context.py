@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 import sqlite3
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -258,10 +259,10 @@ def _base(
     )
 
 
-def _standing(file: sqlite3.Row, base: TitleContext) -> Standing:
+def _standing(file: sqlite3.Row, base: TitleContext, *, titled: bool = False) -> Standing:
     mark = file["other_show_state"]
     return replace(
-        file_standing(file, base.merged, base.original_language),
+        file_standing(file, base.merged, base.original_language, titled=titled),
         left_alone=mark == namesakes.KEPT,
         length=file["length_seconds"] if base.unit.kind == "tv" else None,
     )
@@ -360,6 +361,10 @@ def _series(
     ).fetchall()
     daily = airs_daily(conn, series, rows)
     by_date = posted_by_date(conn, series, daily=daily)
+    show = namesakes.show_of(series, rows, base.aliases)
+    places: defaultdict[int, list[tuple[int, int]]] = defaultdict(list)
+    for r in rows:
+        places[r["file_id"]].append((r["season_number"], r["episode_number"]))
     episodes: list[Episode] = []
     wanted: set[int] = set()
     evicted: set[int] = set()
@@ -380,6 +385,12 @@ def _series(
             and season["monitored"]
             and row["monitored"]
             and not row["numbering_review"]
+            and (
+                row["gone_from_source_at"] is None
+                or row["numbering_settled"]
+                or series["numbering_source"] == "frozen"
+                or all(number != row["season_number"] for number, _ in listed)
+            )
         )
         if row["gone_from_source_at"] is not None and (
             # A listed episode has the number, so releases under it are that one's.
@@ -418,13 +429,14 @@ def _series(
             if file["other_show_why"] == namesakes.DUBBED:
                 dubbed.add(row["id"])
         elif file is not None:
-            standings[row["id"]] = _standing(file, base)
+            titled = show.names_a_language(places[row["file_id"]])
+            standings[row["id"]] = _standing(file, base, titled=titled)
             if file["upgrades_stopped"]:
                 stopped.add(row["id"])
     return replace(
         base,
         tvdb_id=series["tvdb_id"],
-        show=namesakes.show_of(series, rows, base.aliases),
+        show=show,
         daily=daily,
         namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),

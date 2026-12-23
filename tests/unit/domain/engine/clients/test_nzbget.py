@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import socket
+import time
 
 import pytest
 import requests
@@ -444,7 +445,19 @@ class TestRoom:
         self, client, rpc, text, at, itself
     ):
         rpc.results["log"] = [{"Kind": "WARNING", "Time": at, "Text": text}]
+        rpc.results["status"] = {}
         assert client.paused_for_room(99.5) is itself
+
+    @pytest.mark.parametrize("ago", [60, 600])
+    def test_a_time_is_looked_for_in_nzbgets_log_by_its_own_clock(self, client, rpc, ago):
+        slow = int(time.time()) - 3600
+        rpc.results["status"] = {"ServerTime": slow}
+        rpc.results["log"] = [
+            {"Kind": "ERROR", "Time": slow - ago, "Text": text}
+            for text in ("Could not write to disk. Pausing download", "Connection to x failed")
+        ]
+        since = time.time() - 300
+        assert client.paused_for_room(since) is client.news_server_fails(since) is (ago < 300)
 
 
 class TestIsFree:

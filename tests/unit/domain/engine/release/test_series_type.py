@@ -4,22 +4,7 @@ import pytest
 
 from mediaman.domain.engine.metadata.types import SeriesInfo
 from mediaman.domain.engine.release.parsed import parse_release
-from mediaman.domain.engine.release.series_type import resolve_series_type, series_type_of
-
-
-@pytest.mark.parametrize(
-    ("override", "default", "expected"),
-    [
-        (None, "standard", "standard"),
-        (None, "anime", "anime"),
-        ("anime", "standard", "anime"),
-        ("standard", "anime", "standard"),
-        ("bogus", "anime", "anime"),
-        (None, "bogus", "standard"),
-    ],
-)
-def test_resolve(override: str | None, default: str, expected: str) -> None:
-    assert resolve_series_type(override, default) == expected
+from mediaman.domain.engine.release.series_type import series_type_of
 
 
 @pytest.mark.parametrize(

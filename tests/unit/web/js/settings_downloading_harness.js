@@ -156,6 +156,23 @@ const scenarios = {
       codes: p.W.codes,
       cannotFile: ['no_folder', 'not_unpacked', 'not_writable', 'not_filed', 'brand_new'].map((what) => said('cannot_file', { what, path: what === 'not_writable' ? '/shows' : null })),
       noSpace: said('nzbget_paused', { what: 'space' }),
+      notStarted: said('not_started'),
+    };
+  },
+
+  // What is said of a cause mediaman cannot be sure of.
+  async unsure() {
+    const p = await page(body([]));
+    const said = (code, more) => { const w = p.W.problem(problem(code, more), body([])); return [w.title, w.text]; };
+    const erring = ['Example Indexer can’t be used for now: its site is down or not answering (HTTP 503).',
+      'Example Indexer can’t be used for now: its site answers, but has trouble of its own (HTTP 500).'];
+    return {
+      login: [false, true].map((worked) => said('nzbget_login', { worked })),
+      key: [false, true].map((worked) => said('indexer_key', { worked })),
+      never: said('indexer_never', { worked: false }),
+      erring: erring.map((text) => said('indexer_never', { worked: false, text })),
+      row: p.W.indexerLine(Object.assign({}, INDEXER, { state: 'indexer_never' }),
+        body([problem('indexer_never', { worked: false, text: erring[0] })])),
     };
   },
 
