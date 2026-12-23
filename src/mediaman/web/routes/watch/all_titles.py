@@ -225,6 +225,9 @@ def _show_tmdb_id(e: lib.Evicted, view: DownloadView | None) -> int | None:
 def _step_of(e: lib.Evicted, view: DownloadView | None) -> tuple[AgainStep, int | None]:
     if view is None:
         return again_step(e.asked, None, None)
+    if view.off:
+        # Asked for or not, as its title's page says.
+        return "evicted", None
     if e.season_number is None:
         state, pct = view.state("movie", e.tmdb_id) if e.tmdb_id else (None, None)
         asked = e.asked and not _tracked(view, "movie", e.tmdb_id)
