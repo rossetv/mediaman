@@ -25,11 +25,14 @@ html, body {
   background: var(--bg);
   color: var(--t1);
   font-family: var(--font-text);
-  font-size: 17px;
+  font-size: 1rem;
   line-height: 1.47;
   letter-spacing: -.01em;
   -webkit-font-smoothing: antialiased;
 }
+/* The root follows the browser's own text size and is 17px at its default, so that a size
+   written calc(13rem / 17) is 13px there and grows with it. */
+html { font-size: 106.25%; }
 
 /* Pressed controls give their own :active feedback; the browser's tap box would
    only cover it. */
@@ -101,7 +104,7 @@ h1, h2, h3, h4 {
   padding: 10px 16px;
   background: var(--accent-cta);
   color: var(--t1);
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   font-weight: 500;
   border-radius: var(--r-sm);
   text-decoration: none;
@@ -133,7 +136,7 @@ main:focus { outline: none; }
 .fold-more > summary {
   display: inline-flex; align-items: center; gap: 6px;
   min-height: 44px;
-  font-size: 14px; color: var(--t1);
+  font-size: calc(14rem / 17); color: var(--t1);
   border-radius: var(--r-sm);
   cursor: pointer;
   list-style: none;
@@ -197,7 +200,7 @@ main:focus { outline: none; }
 .ph { padding: 48px 0 28px; }
 
 .ph h1 {
-  font-size: clamp(36px, 5.6vw, 56px);
+  font-size: clamp(calc(36rem / 17), 5.6vw, calc(56rem / 17));
   font-weight: 600;
   letter-spacing: -.035em;
   line-height: 1.04;
@@ -205,12 +208,12 @@ main:focus { outline: none; }
 .ph p {
   color: var(--t2);
   margin-top: 10px;
-  font-size: 17px;
+  font-size: 1rem;
   letter-spacing: -.02em;
 }
 
 .eyebrow {
-  font-size: 11px;
+  font-size: calc(11rem / 17);
   font-weight: 600;
   color: var(--t3);
   text-transform: uppercase;
@@ -232,7 +235,7 @@ main:focus { outline: none; }
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   color: var(--t2);
 }
 .conn-dot {
@@ -263,16 +266,16 @@ main:focus { outline: none; }
   color: var(--t3);
   display: grid;
   place-items: center;
-  font-size: 28px;
+  font-size: calc(28rem / 17);
 }
 .empty h3 {
-  font-size: 18px;
+  font-size: calc(18rem / 17);
   font-weight: 500;
   margin-bottom: 6px;
 }
 .empty p {
   color: var(--t3);
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   line-height: 1.5;
 }
 .empty p a { color: var(--accent); }

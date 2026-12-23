@@ -1,7 +1,7 @@
 /* Watch page: the keep and season dialogs admin.js opens. */
 
 /* ── Dialogs admin.js opens (TV keep, season delete) ── */
-.keep-dialog-note { margin: 14px 0 0; font-size: 12px; color: var(--t3); }
+.keep-dialog-note { margin: 14px 0 0; font-size: calc(12rem / 17); color: var(--t3); }
 .keep-dialog-note:empty { display: none; }
 .wl-dialog.active { animation: wl-dialog-scrim var(--dur) var(--ease-out); }
 .wl-dialog.active > .keep-dialog { animation: wl-dialog-in var(--dur) var(--ease-out); }

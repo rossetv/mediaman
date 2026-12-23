@@ -2,7 +2,7 @@
 
 /* The row wraps, so the button keeps its own width whatever stands beside it. */
 .ttl__actions:has(> .ttl-go) { display: flex; max-width: none; padding-right: 0; }
-.ttl__actions:has(> .ttl-go) > .btn.ttl-go { position: relative; isolation: isolate; overflow: hidden; flex: 0 0 236px; min-width: 0; margin: 0; padding-inline: 16px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ttl__actions:has(> .ttl-go) > .btn.ttl-go { position: relative; isolation: isolate; overflow: hidden; flex: 0 0 236px; min-width: 0; margin: 0; padding-inline: 16px; font-size: calc(16rem / 17); font-weight: 600; font-variant-numeric: tabular-nums; }
 .ttl__actions:has(> .ttl-go) > .mk-title { position: relative; inset: auto; }
 .ttl__actions > .btn.ttl-round { flex: 0 0 44px; width: 44px; min-width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .ttl__actions > .btn.ttl-round > .ico { font-size: 16px; }

@@ -15,10 +15,10 @@
 .watch-lead > .watch-banner__body { max-width: min(600px, 100%); padding: 0 var(--pad); transition: opacity var(--dur) var(--ease-out); }
 .watch-lead > .watch-banner__body.is-out { opacity: 0; }
 .watch-lead > .watch-banner__body::before { content: none; }
-.watch-lead .watch-banner__title { font-size: clamp(34px, 4.6vw, 64px); text-shadow: var(--g-hero-text-shadow); }
-.watch-lead .watch-banner__title--long { font-size: clamp(28px, 3.4vw, 46px); }
-.watch-lead .watch-banner__title--longest { font-size: clamp(24px, 2.6vw, 34px); }
-.watch-lead .watch-banner__line { font-size: 16px; line-height: 1.45; text-shadow: var(--g-hero-text-shadow); }
+.watch-lead .watch-banner__title { font-size: clamp(calc(34rem / 17), 4.6vw, calc(64rem / 17)); text-shadow: var(--g-hero-text-shadow); }
+.watch-lead .watch-banner__title--long { font-size: clamp(calc(28rem / 17), 3.4vw, calc(46rem / 17)); }
+.watch-lead .watch-banner__title--longest { font-size: clamp(calc(24rem / 17), 2.6vw, calc(34rem / 17)); }
+.watch-lead .watch-banner__line { font-size: calc(16rem / 17); line-height: 1.45; text-shadow: var(--g-hero-text-shadow); }
 /* The poster that stands in for no backdrop keeps above the foot. */
 .watch-lead .watch-banner__poster { top: calc(var(--banner-lift, 0px) + 24px); transform: none; max-height: calc(100% - var(--banner-lift, 0px) - 300px); }
 .watch-lead .watch-banner__blank::before { top: calc(var(--banner-lift, 0px) + 24px); transform: none; }
@@ -37,7 +37,7 @@
   -webkit-backdrop-filter: var(--g-filter);
   backdrop-filter: var(--g-filter);
   box-shadow: inset 0 0 0 1px var(--g-edge), var(--g-inset);
-  font-size: 12.5px;
+  font-size: calc(12.5rem / 17);
   font-weight: 600;
   color: var(--g-t2);
 }
@@ -52,8 +52,8 @@
 /* The dock. */
 .watch-lead__dock { position: relative; z-index: 1; margin-top: 26px; }
 .watch-lead__head { display: flex; align-items: baseline; gap: 12px; padding: 0 var(--pad); margin-bottom: 10px; }
-.watch-lead__name { margin: 0; font-size: 15px; font-weight: 600; color: var(--t1); }
-.watch-lead__count { margin: 0; font-size: 12.5px; color: var(--t3); }
+.watch-lead__name { margin: 0; font-size: calc(15rem / 17); font-weight: 600; color: var(--t1); }
+.watch-lead__count { margin: 0; font-size: calc(12.5rem / 17); color: var(--t3); }
 .watch-lead__row { --th-w: clamp(200px, 17vw, 280px); }
 .watch-lead__row .watch-row__scroll > .watch-card { flex: 0 0 var(--th-w); width: var(--th-w); }
 .watch-lead__row .watch-row__arrow { top: calc(var(--th-w) * .5625 / 2 - 22px); }
@@ -72,8 +72,8 @@
 .watch-lead__pic > img[data-broken] { display: none; }
 .watch-lead__pic > .watch-bar { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 3px; border-radius: 0; }
 .watch-lead__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 0 2px; }
-.watch-lead__text > b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.watch-lead__text > span { font-size: 12px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-lead__text > b { font-size: calc(13.5rem / 17); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-lead__text > span { font-size: calc(12rem / 17); color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .watch-lead__go[aria-current="true"] .watch-lead__pic { box-shadow: 0 0 0 2px var(--t1); }
 .watch-lead__go[aria-current="true"] .watch-lead__text > b::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 2px 0; border-radius: 50%; background: var(--t1); vertical-align: middle; }
 @media (hover: hover) and (pointer: fine) {
@@ -94,10 +94,10 @@
   .watch-banner.watch-lead { min-height: min(86vh, 760px); padding: calc(var(--banner-lift, 0px) + 24px) 0 4px; }
   .watch-lead::after { background: linear-gradient(0deg, var(--bg) 0%, color-mix(in srgb, var(--scrim) 88%, transparent) 30%, color-mix(in srgb, var(--scrim) 40%, transparent) 52%, transparent 72%), var(--banner-top); }
   .watch-lead > .watch-banner__body { gap: 10px; }
-  .watch-lead .watch-banner__title { font-size: 30px; }
-  .watch-lead .watch-banner__title--long { font-size: 26px; }
-  .watch-lead .watch-banner__title--longest { font-size: 21px; }
-  .watch-lead .watch-banner__line { font-size: 14px; }
+  .watch-lead .watch-banner__title { font-size: calc(30rem / 17); }
+  .watch-lead .watch-banner__title--long { font-size: calc(26rem / 17); }
+  .watch-lead .watch-banner__title--longest { font-size: calc(21rem / 17); }
+  .watch-lead .watch-banner__line { font-size: calc(14rem / 17); }
   .watch-lead .watch-banner__poster { left: auto; right: var(--pad); }
   .watch-lead__dock { margin-top: 20px; }
   .watch-lead__row { --th-w: 64vw; }
@@ -139,8 +139,8 @@
 .watch-door__pics img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .watch-door__pics img[data-broken] { visibility: hidden; }
 .watch-door__name { position: relative; display: flex; flex-direction: column; gap: 2px; }
-.watch-door__name > b { font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
-.watch-door__name > span { font-size: 13px; color: var(--t3); }
+.watch-door__name > b { font-size: calc(19rem / 17); font-weight: 600; letter-spacing: -.01em; }
+.watch-door__name > span { font-size: calc(13rem / 17); color: var(--t3); }
 @media (max-width: 759.98px) {
   .watch-doors__set { grid-template-columns: minmax(0, 1fr); }
   .watch-door { min-height: 92px; padding: 14px 16px; }

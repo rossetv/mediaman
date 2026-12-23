@@ -89,12 +89,12 @@
   to { stroke-dasharray: 1 2; stroke-dashoffset: 0; }
 }
 @keyframes wm-dot { from, 60% { opacity: 0; } }
-.login-sub { color: var(--t3); font-size: 14px; margin-bottom: 28px; }
+.login-sub { color: var(--t3); font-size: calc(14rem / 17); margin-bottom: 28px; }
 
 .login-field { margin-bottom: 16px; }
 .login-field label {
   display: block;
-  font-size: 12px;
+  font-size: calc(12rem / 17);
   color: var(--t3);
   margin-bottom: 6px;
   letter-spacing: .04em;
@@ -109,7 +109,7 @@
   padding: 12px 14px;
   color: var(--t1);
   font: inherit;
-  font-size: 15px;
+  font-size: calc(15rem / 17);
 }
 .login-field :is(input, textarea):focus {
   border-color: var(--accent);
@@ -130,7 +130,7 @@
   max-width: 100%;
   min-height: 32px;
   margin: -4px 0 8px;
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   color: var(--t2);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -184,7 +184,7 @@
   line-height: 1.25;
   text-align: center;
   margin-top: 8px;
-  font-size: 15px;
+  font-size: calc(15rem / 17);
   font-weight: 500;
   border: 1px solid transparent;
   border-radius: var(--r-pill);
@@ -202,11 +202,11 @@ form[data-busy] button[type="submit"] { opacity: .6; cursor: progress; }
 
 @media (max-width: 640px), (pointer: coarse) {
   /* 16px stops iOS zooming the page when a field is focused */
-  .login-field :is(input, textarea) { font-size: 16px; }
+  .login-field :is(input, textarea) { font-size: max(16px, calc(16rem / 17)); }
   .login-keep { min-height: 44px; margin-top: -10px; margin-bottom: 2px; }
 }
 
-.security-note { color: var(--t3); font-size: 12px; margin-top: 18px; text-align: center; line-height: 1.5; }
+.security-note { color: var(--t3); font-size: calc(12rem / 17); margin-top: 18px; text-align: center; line-height: 1.5; }
 .security-note a { position: relative; color: var(--accent-text); }
 /* One 15px line of text: the press reaches 45px without moving the lines around it. */
 .security-note a::after { content: ""; position: absolute; inset: -15px -8px; }
@@ -222,7 +222,7 @@ form[data-busy] button[type="submit"] { opacity: .6; cursor: progress; }
   background: color-mix(in srgb, var(--orange) 8%, transparent);
   color: var(--orange);
   border-radius: var(--r-pill);
-  font-size: 11px;
+  font-size: calc(11rem / 17);
   font-weight: 600;
   letter-spacing: .04em;
   text-transform: uppercase;
@@ -232,12 +232,12 @@ form[data-busy] button[type="submit"] { opacity: .6; cursor: progress; }
 .fpc-eyebrow-icon { font-size: 12px; }
 .fpc-title {
   font-family: var(--font-display);
-  font-size: 24px;
+  font-size: calc(24rem / 17);
   font-weight: 600;
   letter-spacing: -.025em;
   margin-bottom: 6px;
 }
-.fpc-subtitle { color: var(--t3); font-size: 14px; line-height: 1.5; margin-bottom: 24px; overflow-wrap: anywhere; }
+.fpc-subtitle { color: var(--t3); font-size: calc(14rem / 17); line-height: 1.5; margin-bottom: 24px; overflow-wrap: anywhere; }
 .fpc-subtitle strong { color: var(--t1); font-weight: 500; }
 
 /* ── The sign-in page ── */
@@ -314,7 +314,7 @@ form[data-busy][data-hold] .login-btn .btn-hold { opacity: 1; }
   border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
   border-radius: var(--r-sm);
   color: var(--danger-text);
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }

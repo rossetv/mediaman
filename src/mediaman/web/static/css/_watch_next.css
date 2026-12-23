@@ -12,13 +12,13 @@
 .wn__label > h2 { margin: 0; font: inherit; letter-spacing: inherit; color: inherit; }
 .wn__filter { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; text-transform: none; letter-spacing: 0; }
 .wn__filter .fpill {
-  position: relative; min-height: 0; padding: 4px 11px; font-size: 12px; font-weight: 500;
+  position: relative; min-height: 0; padding: 4px 11px; font-size: calc(12rem / 17); font-weight: 500;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 /* A finger's target is taller than the pill. */
 .wn__filter .fpill::before { content: ""; position: absolute; inset: -10px -1px; }
 .wn__filter .fpill:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-.wn__note { margin: 10px var(--pad) 0; font-size: 13px; color: var(--t3); text-wrap: pretty; }
+.wn__note { margin: 10px var(--pad) 0; font-size: calc(13rem / 17); color: var(--t3); text-wrap: pretty; }
 .wn__body { padding: 18px var(--pad) 0; }
 /* What a switch of the filter replaces dims, once the wait is long enough to notice. */
 .wn.is-switching .watch-grid { opacity: .4; transition-delay: .1s; }
@@ -30,14 +30,14 @@
 .wn .watch-card__link { gap: 4px; }
 .wn-why {
   display: flex; align-items: flex-start; gap: 5px; min-width: 0; min-height: 32px;
-  font-size: 12px; line-height: 16px; color: var(--t3);
+  font-size: calc(12rem / 17); line-height: calc(16rem / 17); color: var(--t3);
 }
 .wn-why > .ico { flex: none; width: 11px; height: 11px; margin-top: 2.5px; font-size: 11px; color: var(--t3); }
 .wn-why--ai > .ico { color: color-mix(in srgb, var(--purple) 55%, var(--t1)); }
 .wn-why__t { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .wn-why__short { display: none; }
 @media (max-width: 599.98px) {
-  .wn-why { gap: 4px; min-height: 15px; font-size: 11px; line-height: 15px; }
+  .wn-why { gap: 4px; min-height: 15px; font-size: calc(11rem / 17); line-height: calc(15rem / 17); }
   .wn-why > .ico { width: 10px; height: 10px; }
   /* Read out whole, drawn short. */
   .wn-why__long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -46,7 +46,7 @@
 
 /* Placeholders: a poster over the caption and the line of why, as high as the card. */
 .wn .watch-card--skel { gap: 4px; }
-.wn .watch-card--skel .skel--line { width: 62%; height: 10px; font-size: 12px; margin-block: calc((1lh - 10px) / 2); border-radius: var(--r-xxs); }
+.wn .watch-card--skel .skel--line { width: 62%; height: 10px; font-size: calc(12rem / 17); margin-block: calc((1lh - 10px) / 2); border-radius: var(--r-xxs); }
 .wn .watch-card--skel .wn-skel-why { display: block; min-height: 32px; padding-top: 3px; }
 .wn .watch-card--skel .wn-skel-why > .skel--line { width: 84%; margin-block: 0; }
 @media (max-width: 599.98px) {
@@ -90,7 +90,7 @@
   background: color-mix(in srgb, var(--s3) 78%, transparent);
   -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
   box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card);
-  color: var(--t1); font: 600 13px/1 var(--font-text); letter-spacing: -.01em; cursor: pointer;
+  color: var(--t1); font: 600 calc(13rem / 17)/1 var(--font-text); letter-spacing: -.01em; cursor: pointer;
   opacity: 0; transform: translate(-50%, 10px) scale(.96); pointer-events: none;
   transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
@@ -110,6 +110,6 @@
 .pv__label {
   display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px 0 8px;
   border-radius: var(--r-pill); background: var(--s4); color: var(--t2);
-  font-size: 12px; font-weight: 600;
+  font-size: calc(12rem / 17); font-weight: 600;
 }
 .pv__label > .ico { width: 11px; height: 11px; font-size: 11px; }

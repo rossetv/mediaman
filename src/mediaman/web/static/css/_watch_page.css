@@ -16,5 +16,5 @@
   .watch-detail .watch-hero__info { display: contents; }
   .watch-detail .watch-hero__info > * { grid-column: 1; }
   .watch-detail .watch-banner .watch-actions { grid-column: 2; }
-  .watch-detail .watch-banner .watch-actions .btn { flex: 1 0 100%; font-size: 15px; }
+  .watch-detail .watch-banner .watch-actions .btn { flex: 1 0 100%; font-size: calc(15rem / 17); }
 }

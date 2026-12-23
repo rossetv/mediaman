@@ -193,7 +193,7 @@
   background: var(--g-tip);
   box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card);
   color: var(--t1);
-  font-size: 12px;
+  font-size: calc(12rem / 17);
   font-weight: 500;
   line-height: 1.5;
   white-space: nowrap;
@@ -207,7 +207,7 @@
 }
 .rate__b:focus-visible .rate__tip { opacity: 1; transform: none; }
 
-.rate__line { min-height: 20px; margin: 0; padding-left: 4px; font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--t1) 74%, transparent); }
+.rate__line { min-height: 20px; margin: 0; padding-left: 4px; font-size: calc(13rem / 17); line-height: calc(20rem / 17); color: color-mix(in srgb, var(--t1) 74%, transparent); }
 .rate__line > span { display: inline-block; }
 .rate__line > .is-new { animation: rate-rise var(--dur) var(--ease-out); }
 .rate__line b { color: var(--t1); font-weight: 600; }
@@ -217,7 +217,7 @@
 .rate--grid { --rate-bg: var(--s3); width: 100%; }
 .rate--grid .rate__set { --gap: 4px; display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; padding: 4px; border-radius: 16px; }
 .rate--grid .rate__b { width: auto; height: 72px; gap: 5px; align-content: center; border-radius: 13px; }
-.rate__lab { transition: opacity var(--dur-fast) var(--ease-out); font-size: 12px; font-weight: 500; line-height: 1.2; white-space: nowrap; }
+.rate__lab { transition: opacity var(--dur-fast) var(--ease-out); font-size: calc(12rem / 17); font-weight: 500; line-height: 1.2; white-space: nowrap; }
 
 @media (max-width: 599.98px) {
   .rate__b { width: 56px; }

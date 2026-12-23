@@ -9,7 +9,7 @@
   min-height: 40px;
   padding: 0 16px;
   border: 1px solid transparent;
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   font-weight: 500;
   border-radius: var(--r-pill);
   letter-spacing: -.01em;
@@ -35,8 +35,8 @@
   :is(.ui-confirm-card, .modal-sheet, .keep-dialog, .play-on, .you__panel) .btn:is(:disabled, [aria-disabled="true"]) { color: GrayText; }
 }
 
-.btn--sm { min-height: 32px; padding: 0 12px; font-size: 12px; }
-.btn--lg { min-height: 44px; padding: 0 22px; font-size: 15px; }
+.btn--sm { min-height: 32px; padding: 0 12px; font-size: calc(12rem / 17); }
+.btn--lg { min-height: 44px; padding: 0 22px; font-size: calc(15rem / 17); }
 
 .btn--primary { background: var(--accent-cta); color: var(--t1); }
 @media (hover: hover) {
@@ -77,7 +77,7 @@
 
 .pill {
   padding: 3px 10px;
-  font-size: 11px;
+  font-size: calc(11rem / 17);
   font-weight: 600;
   border-radius: var(--r-pill);
   letter-spacing: -.01em;
@@ -104,7 +104,7 @@
   display: inline-flex;
   align-items: center;
   padding: 8px 14px;
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   font-weight: 500;
   color: var(--t2);
   border-radius: var(--r-pill);

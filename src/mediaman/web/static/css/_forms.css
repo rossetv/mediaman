@@ -28,7 +28,7 @@
   padding: 9px 12px;
   color: var(--t1);
   font: inherit;
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   min-width: 0;
   transition: border-color var(--dur-fast) var(--ease-out),
               background var(--dur-fast) var(--ease-out);
@@ -39,7 +39,7 @@
 }
 @media (max-width: 639.98px), (pointer: coarse) {
   /* 16px stops iOS zooming the page when a field is focused */
-  .inp { font-size: 16px; }
+  .inp { font-size: max(16px, calc(16rem / 17)); }
 }
 .inp:disabled {
   color: var(--t3);

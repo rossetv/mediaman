@@ -11,7 +11,7 @@
 .share-flow:empty { display: none; }
 
 /* One pill: a button to ask, the progress while it comes, a link to play. */
-.share-pill { position: relative; isolation: isolate; display: grid; place-items: center; width: 100%; min-height: 52px; padding: 6px 24px; overflow: hidden; border: 0; border-radius: var(--r-pill); font: inherit; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; text-decoration: none; color: var(--t1); background: color-mix(in srgb, var(--t1) 16%, transparent); }
+.share-pill { position: relative; isolation: isolate; display: grid; place-items: center; width: 100%; min-height: 52px; padding: 6px 24px; overflow: hidden; border: 0; border-radius: var(--r-pill); font: inherit; font-size: calc(16rem / 17); font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; text-decoration: none; color: var(--t1); background: color-mix(in srgb, var(--t1) 16%, transparent); }
 .share-pill__in { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .share-pill__in > .ico { flex: none; font-size: 14px; }
 .share-pill__in > .btn-spinner { flex: none; width: 15px; height: 15px; margin: 0; }
@@ -41,7 +41,7 @@ a.share-pill, button.share-pill { cursor: pointer; transition: background-color 
 .share-eps { display: flex; flex-direction: column; gap: 10px; width: min(480px, 100%); }
 .share-eps:empty { display: none; }
 .share-eps__list { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 6px; animation: share-word var(--dur-slow) var(--ease-out) backwards; }
-.share-ep { display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--r-sm); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.share-ep { display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--r-sm); font-size: calc(14rem / 17); font-weight: 600; font-variant-numeric: tabular-nums; }
 /* A mark of what is here: no square, as nothing is pressed. */
 .share-ep.is-ready { border-radius: 0; background: linear-gradient(var(--success), var(--success)) bottom / 100% 3px no-repeat; color: var(--t1); }
 .share-ep.is-waits { background: color-mix(in srgb, var(--scrim) 45%, transparent); box-shadow: inset 0 0 0 1px var(--hair-strong); color: var(--t2); }
@@ -55,7 +55,7 @@ a.share-pill, button.share-pill { cursor: pointer; transition: background-color 
   .share-body > .share-cast { grid-column: 1 / -1; }
 }
 .share-body > .ttl__main { gap: 14px; }
-.share-body .ttl__overview { font-size: 17px; color: var(--t1); }
+.share-body .ttl__overview { font-size: 1rem; color: var(--t1); }
 .share-body .ttl__reason { align-self: start; }
 .share-cast .ttl-cast { max-width: 980px; padding: 0; }
 
@@ -79,7 +79,7 @@ a.share-pill, button.share-pill { cursor: pointer; transition: background-color 
   .share-flow { flex-basis: 100%; }
   .share-row > .btn { flex: 1 1 100%; min-height: 46px; }
   .share-body { padding-top: 8px; gap: 28px; }
-  .share-body .ttl__overview { font-size: 16px; }
+  .share-body .ttl__overview { font-size: calc(16rem / 17); }
   .share-player { inset: 0 0 auto; height: max(56.25vw + 64px, var(--clear, 0px)); max-height: 100%; }
   /* The words go with the picture; the buttons stay under the video. */
   .share-info > :not(.share-act, .sr-only) { transition: opacity var(--dur) var(--ease-out), visibility 0s; }

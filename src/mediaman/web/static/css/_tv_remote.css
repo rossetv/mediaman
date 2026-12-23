@@ -101,7 +101,7 @@ html.has-tv-remote { overflow: hidden; }
   backdrop-filter: none;
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.tv-rem__round { width: 44px; height: 44px; border-radius: 50%; font-size: 18px; color: var(--t2); }
+.tv-rem__round { width: 44px; height: 44px; border-radius: 50%; font-size: calc(18rem / 17); color: var(--t2); }
 @media (hover: hover) {
   .tv-rem__round:hover, .tv-rem__chip:hover { background: var(--g-s4); }
 }
@@ -115,7 +115,7 @@ html.has-tv-remote { overflow: hidden; }
   margin: 0 4px;
   padding: 0 14px;
   border-radius: var(--r-pill);
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   font-weight: 500;
 }
 .tv-rem__chip:active { transform: scale(.97); }
@@ -164,8 +164,8 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__titles { position: absolute; left: 16px; right: 16px; bottom: 12px; text-shadow: var(--g-hero-text-shadow); pointer-events: none; }
 /* A long title takes a second line before it is cut, at the end of that line; its whole text is its
    tooltip (tv-remote.js). */
-.tv-rem__title { font-size: 21px; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-wrap: balance; overflow-wrap: anywhere; overflow: hidden; }
-.tv-rem__sub { margin-top: 2px; font-size: 14px; color: var(--t2); }
+.tv-rem__title { font-size: calc(21rem / 17); font-weight: 700; letter-spacing: -.015em; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-wrap: balance; overflow-wrap: anywhere; overflow: hidden; }
+.tv-rem__sub { margin-top: 2px; font-size: calc(14rem / 17); color: var(--t2); }
 /* Whose it is, after what it is: one line, on which what it is gives way first. */
 .tv-rem__sub.has-tail { display: flex; white-space: pre; }
 .tv-rem__sub.has-tail > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -173,7 +173,7 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__sub.has-tail > :last-child { flex: none; max-width: calc(100% - 4ch); }
 
 /* One line of what is going on: a chapter, or why it waits; it never changes the card's height. */
-.tv-rem__say { transition: opacity var(--dur-fast) var(--ease-out); display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.35; color: var(--t2); text-align: center; text-wrap: balance; }
+.tv-rem__say { transition: opacity var(--dur-fast) var(--ease-out); display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 6px 4px 0; font-size: calc(13.5rem / 17); line-height: 1.35; color: var(--t2); text-align: center; text-wrap: balance; }
 .tv-rem__say b { font-weight: 600; color: var(--t1); }
 /* The bubble over the bar rises into the line: the line gives way while it shows. */
 .tv-rem:has(.player-bubble:not([hidden])) .tv-rem__say { opacity: 0; }
@@ -182,7 +182,7 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__say-ico { display: none; flex: none; }
 .tv-rem__say-ico.is-spin { display: block; width: 14px; height: 14px; border: 2px solid rgb(255 255 255 / .25); border-top-color: currentColor; border-radius: 50%; animation: player-spin .9s linear infinite; }
 .tv-rem__say-ico.is-dot { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 3px var(--rgba-danger-bg-hover); }
-.tv-rem__act { position: relative; flex: none; min-height: 32px; margin-left: 4px; padding: 0 12px; border-radius: var(--r-pill); background: var(--g-s4); color: var(--t1); font-size: 13px; font-weight: 600; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.tv-rem__act { position: relative; flex: none; min-height: 32px; margin-left: 4px; padding: 0 12px; border-radius: var(--r-pill); background: var(--g-s4); color: var(--t1); font-size: calc(13rem / 17); font-weight: 600; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 .tv-rem__act::after { content: ""; position: absolute; inset: -6px -4px; }
 @media (hover: hover) {
   .tv-rem__act:hover { background: var(--g-s5); }
@@ -200,7 +200,7 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__mid.has-with > .tv-rem__say { opacity: 0; }
 /* Its buttons' reach goes over the seek row's, which is drawn after it: a finger a little low is theirs. */
 .tv-rem__mid.has-with { z-index: 1; }
-.tv-rem__with { display: flex; align-items: center; justify-content: center; gap: 6px 10px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.25; color: var(--t2); text-align: center; transition: opacity var(--dur-fast) var(--ease-out); }
+.tv-rem__with { display: flex; align-items: center; justify-content: center; gap: 6px 10px; min-height: 40px; padding: 6px 4px 0; font-size: calc(13.5rem / 17); line-height: 1.25; color: var(--t2); text-align: center; transition: opacity var(--dur-fast) var(--ease-out); }
 .tv-rem__with[hidden] { display: none; }
 /* It comes as the card's own things do, its words and then each of its buttons a step behind. */
 .tv-rem__with > * { animation: tv-rise var(--dur-slow) var(--rem-spring) backwards; }
@@ -212,7 +212,7 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__with.is-leaving { animation: tv-sink var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
 .tv-rem:has(.player-bubble:not([hidden])) .tv-rem__with { opacity: 0; pointer-events: none; }
 /* The words it said, for the moment its new ones take their place (tv-remote.js lays them over it and moves them). */
-.tv-rem__was { position: absolute; font-size: 13.5px; line-height: 1.25; color: var(--t2); white-space: nowrap; pointer-events: none; }
+.tv-rem__was { position: absolute; font-size: calc(13.5rem / 17); line-height: 1.25; color: var(--t2); white-space: nowrap; pointer-events: none; }
 /* Its words keep to two lines, which is the height it is given: names too long for that are cut. */
 .tv-rem__with > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; text-wrap: balance; }
 /* Beside one button the words give way first, but never past a whole word: then the name in the button is cut. */
@@ -230,7 +230,7 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__with.is-many > :last-child { margin-right: auto; }
 /* One of the TV's people: their face, their name, and a ring their tick is drawn in. A veil on the
    card's glass, as its other buttons are, and the tick of an episode's row (.mk-ep__ring, in _watch_detail.css). */
-.tv-rem__who { position: relative; display: inline-flex; align-items: center; flex: none; gap: 7px; max-width: 100%; height: 34px; padding: 0 7px 0 4px; border-radius: var(--r-pill); background: var(--g-s3); color: var(--t1); font-size: 13px; font-weight: 500; transition: transform var(--dur-fast) var(--ease-out), background var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
+.tv-rem__who { position: relative; display: inline-flex; align-items: center; flex: none; gap: 7px; max-width: 100%; height: 34px; padding: 0 7px 0 4px; border-radius: var(--r-pill); background: var(--g-s3); color: var(--t1); font-size: calc(13rem / 17); font-weight: 500; transition: transform var(--dur-fast) var(--ease-out), background var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
 .tv-rem__who::after { content: ""; position: absolute; inset: -6px -3px; }
 .tv-rem__who > .avatar { width: 26px; height: 26px; font-size: 11px; }
 /* A face that takes another's place in its button comes in as the round button's does. */
@@ -294,13 +294,13 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem .player-seek-thumb.is-pending::after { content: ""; position: absolute; inset: -7px; border: 2px solid var(--accent-hi); border-right-color: transparent; border-radius: 50%; animation: player-spin .8s linear infinite; }
 .tv-rem .player-bubble { bottom: 34px; animation: none; }
 .tv-rem .player-bubble-text { padding: 6px 10px; border-radius: 10px; }
-.tv-rem .player-bubble-time { font-size: 15px; font-weight: 600; }
-.tv-rem .player-bubble-title { font-size: 11.5px; font-weight: 400; color: var(--t2); }
+.tv-rem .player-bubble-time { font-size: calc(15rem / 17); font-weight: 600; }
+.tv-rem .player-bubble-title { font-size: calc(11.5rem / 17); font-weight: 400; color: var(--t2); }
 .tv-rem .player-bubble-title em { margin-left: 6px; font-style: normal; color: var(--accent-hi); }
 .tv-rem .player-bubble-title em:empty { display: none; }
-.tv-rem__times { display: flex; justify-content: space-between; margin-top: -6px; pointer-events: none; font-size: 12.5px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.tv-rem__times { display: flex; justify-content: space-between; margin-top: -6px; pointer-events: none; font-size: calc(12.5rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
 /* A skip's sum floats over the bar. */
-.tv-rem__sum { position: absolute; z-index: 4; top: -22px; left: 0; translate: -50% 0; padding: 3px 9px; border-radius: var(--r-pill); background: var(--accent-cta); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: 0; pointer-events: none; }
+.tv-rem__sum { position: absolute; z-index: 4; top: -22px; left: 0; translate: -50% 0; padding: 3px 9px; border-radius: var(--r-pill); background: var(--accent-cta); font-size: calc(12rem / 17); font-weight: 600; font-variant-numeric: tabular-nums; opacity: 0; pointer-events: none; }
 .tv-rem__sum.is-on { animation: tv-sum calc(var(--dur-draw) * 2) var(--ease-out); }
 @keyframes tv-sum { 0% { opacity: 0; transform: translateY(6px); } 15%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-6px); } }
 
@@ -313,7 +313,7 @@ html.has-tv-remote { overflow: hidden; }
 
 /* The place where Skip intro comes, kept so that nothing moves. */
 .tv-rem__skip-slot { display: flex; align-items: center; justify-content: center; height: 50px; padding-bottom: 8px; }
-.tv-rem__skip { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: var(--r-pill); background: var(--t1); color: var(--bg); font-size: 14.5px; font-weight: 600; animation: tv-rise var(--dur-slow) var(--rem-spring); }
+.tv-rem__skip { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: var(--r-pill); background: var(--t1); color: var(--bg); font-size: calc(14.5rem / 17); font-weight: 600; animation: tv-rise var(--dur-slow) var(--rem-spring); }
 .tv-rem__skip .ico { font-size: 13px; }
 .tv-rem__skip.is-leaving { animation: tv-sink var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
 .tv-rem__skip.is-counting { font-variant-numeric: tabular-nums; }
@@ -321,11 +321,11 @@ html.has-tv-remote { overflow: hidden; }
 
 /* The transport: one row, Play in the middle, the episodes at its ends. */
 .tv-rem__tp { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
-.tv-rem__btn { position: relative; display: grid; place-items: center; flex: none; width: 58px; height: 58px; border-radius: 50%; font-size: 30px; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.tv-rem__btn { position: relative; display: grid; place-items: center; flex: none; width: 58px; height: 58px; border-radius: 50%; font-size: calc(30rem / 17); transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
 @media (hover: hover) {
   .tv-rem__btn:hover { background: var(--hair); }
 }
-.tv-rem__btn--ep { width: 52px; height: 52px; font-size: 22px; color: var(--t2); }
+.tv-rem__btn--ep { width: 52px; height: 52px; font-size: calc(22rem / 17); color: var(--t2); }
 .tv-rem__flip { transform: scaleX(-1); }
 .tv-rem__btn.is-away { visibility: hidden; }
 /* Every round control answers a press at once: it gives, and a soft ring spreads from under it. */
@@ -348,7 +348,7 @@ html.has-tv-remote { overflow: hidden; }
 /* Settings: Audio & subtitles, Quality and Chapters, as pills. */
 .tv-rem__tools { display: flex; gap: 10px; margin-top: 14px; }
 .tv-rem .player-av-wrap { display: contents; }
-.tv-rem .player-pill { gap: 8px; height: 46px; font-size: 14px; }
+.tv-rem .player-pill { gap: 8px; height: 46px; font-size: calc(14rem / 17); }
 .tv-rem .player-av-btn.player-pill { flex: 1; min-width: 0; padding: 0 14px; justify-content: center; }
 .tv-rem .player-av-btn .player-av-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The pill names the audio alone, with the player's CC mark while subtitles are on: the card is
@@ -372,12 +372,12 @@ html.has-tv-remote { overflow: hidden; }
 }
 /* The volume, a slim row, only where the TV can set it. */
 .tv-rem__vol { display: flex; align-items: center; gap: 8px; height: 44px; margin-top: 10px; padding: 0 2px; }
-.tv-rem__vol .tv-rem__btn { width: 44px; height: 44px; font-size: 17px; color: var(--t2); }
+.tv-rem__vol .tv-rem__btn { width: 44px; height: 44px; font-size: 1rem; color: var(--t2); }
 .tv-rem__vol .player-volume-slider { display: block; flex: 1; min-width: 0; }
 
 /* Where it plays from here on: quiet, below a line. */
 .tv-rem__sess { display: flex; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--hair-strong); }
-.tv-rem__quiet { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 8px; border-radius: 12px; font-size: 14px; color: var(--t2); transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.tv-rem__quiet { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 8px; border-radius: 12px; font-size: calc(14rem / 17); color: var(--t2); transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 @media (hover: hover) {
   .tv-rem__quiet:hover { background: var(--g-s2); }
 }
@@ -387,8 +387,8 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__danger { color: var(--danger-text); }
 .tv-rem__quiet:disabled { opacity: .4; pointer-events: none; }
 /* The keys, under the card where there is a keyboard. */
-.tv-rem__keys { display: none; margin-top: 8px; text-align: center; font-size: 11.5px; color: var(--t3); }
-.tv-rem__keys kbd, .tv-po__keys kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border-radius: 5px; background: var(--g-s3); color: var(--t2); font: 600 11px var(--font-text); text-align: center; }
+.tv-rem__keys { display: none; margin-top: 8px; text-align: center; font-size: calc(11.5rem / 17); color: var(--t3); }
+.tv-rem__keys kbd, .tv-po__keys kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border-radius: 5px; background: var(--g-s3); color: var(--t2); font: 600 calc(11rem / 17) var(--font-text); text-align: center; }
 @media (hover: hover) and (pointer: fine) and (min-width: 700px) {
   .tv-rem__keys { display: block; }
 }
@@ -396,24 +396,24 @@ html.has-tv-remote { overflow: hidden; }
 /* What the play waits for, in the place of the controls. */
 .tv-rem__panel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 0 8px; text-align: center; animation: tv-rise var(--dur-slow) var(--rem-spring); }
 .tv-rem__panel.is-leaving { animation: tv-sink var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
-.tv-rem__panel-title { font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
-.tv-rem__panel-line { max-width: 340px; font-size: 14px; line-height: 1.45; color: var(--t2); text-wrap: balance; }
+.tv-rem__panel-title { font-size: calc(18rem / 17); font-weight: 700; letter-spacing: -.01em; }
+.tv-rem__panel-line { max-width: 340px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); text-wrap: balance; }
 /* What a card's button does, under what it says. */
 /* The card holds the focus while its button waits: no ring of its own. */
 .tv-rem__panel:focus { outline: none; }
-.tv-rem__panel-note { max-width: 340px; margin-top: -4px; font-size: 13px; line-height: 1.4; color: var(--t3); text-wrap: balance; }
+.tv-rem__panel-note { max-width: 340px; margin-top: -4px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); text-wrap: balance; }
 /* Up next says it with the episode it leads to: its own words are for a screen reader. */
 .tv-rem__panel.is-upnext :is(.tv-rem__panel-title, .tv-rem__panel-line) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tv-rem__next { display: flex; align-items: center; gap: 12px; text-align: left; }
 .tv-rem__next-pic { position: relative; flex: none; width: 96px; height: 54px; border-radius: 9px; overflow: hidden; background: var(--s3); }
 .tv-rem__next-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .tv-rem__next-t { min-width: 0; }
-.tv-rem__next-t small { display: block; font-size: 12px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--accent-hi); }
-.tv-rem__next-t b { display: block; font-size: 16px; }
-.tv-rem__next-t > span { display: block; font-size: 13px; color: var(--t2); }
+.tv-rem__next-t small { display: block; font-size: calc(12rem / 17); font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--accent-hi); }
+.tv-rem__next-t b { display: block; font-size: calc(16rem / 17); }
+.tv-rem__next-t > span { display: block; font-size: calc(13rem / 17); color: var(--t2); }
 .tv-rem__acts { display: flex; gap: 10px; width: 100%; max-width: 360px; }
 .tv-rem__acts:empty { display: none; }
-.tv-rem__pp { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 6px 12px; border-radius: var(--r-pill); background: var(--g-s4); font-size: 15px; font-weight: 600; line-height: 1.25; text-wrap: balance; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.tv-rem__pp { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 6px 12px; border-radius: var(--r-pill); background: var(--g-s4); font-size: calc(15rem / 17); font-weight: 600; line-height: 1.25; text-wrap: balance; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 /* Up next has three to a row: each as wide as its words need, and a share of what is left. */
 .tv-rem__panel.is-upnext .tv-rem__acts { gap: 8px; }
 .tv-rem__panel.is-upnext .tv-rem__pp { flex-basis: auto; padding-inline: 8px; }
@@ -429,8 +429,8 @@ html.has-tv-remote { overflow: hidden; }
 /* The count to the next episode, as a ring that runs down round its number. */
 .tv-rem__count { --left: 1; position: relative; flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(currentColor calc(var(--left) * 360deg), rgb(0 0 0 / .15) 0); }
 .tv-rem__count::before { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--t1); }
-.tv-rem__count::after { content: attr(data-n); position: relative; font-size: 11px; font-weight: 700; }
-.tv-rem__link { min-height: 44px; padding: 0 14px; border-radius: var(--r-pill); font-size: 14px; color: var(--t2); }
+.tv-rem__count::after { content: attr(data-n); position: relative; font-size: calc(11rem / 17); font-weight: 700; }
+.tv-rem__link { min-height: 44px; padding: 0 14px; border-radius: var(--r-pill); font-size: calc(14rem / 17); color: var(--t2); }
 @media (hover: hover) {
   .tv-rem__link:hover { background: var(--g-s2); }
 }
@@ -446,9 +446,9 @@ html.has-tv-remote { overflow: hidden; }
    where WebKit draws no blur for it. */
 .tv-rem .player-av { right: auto; max-width: none; padding: 6px; border-bottom: 1px solid var(--g-edge); border-radius: 20px; background: var(--tv-fill); }
 .tv-rem .player-av::before, .tv-rem .player-av-veil { display: none; }
-.tv-rem .player-av-head { display: flex; align-items: center; min-height: 44px; padding: 0 0 0 10px; font-size: 16px; font-weight: 600; }
+.tv-rem .player-av-head { display: flex; align-items: center; min-height: 44px; padding: 0 0 0 10px; font-size: calc(16rem / 17); font-weight: 600; }
 .tv-rem .player-av-head > span { flex: 1; min-width: 0; }
-.tv-rem .player-av-close { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; }
+.tv-rem .player-av-close { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: calc(15rem / 17); }
 @media (hover: hover) {
   .tv-rem .player-av-close:hover { color: var(--t1); background: var(--g-s4); }
 }
@@ -502,8 +502,8 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   .tv-rem__hero { grid-area: hero; aspect-ratio: auto; margin: 6px 0 0; }
   .tv-rem__titles { position: static; left: auto; right: auto; bottom: auto; min-width: 0; padding: 0 4px; text-shadow: none; }
   /* One line, so that the whole card stays on the screen. */
-  .tv-rem__title { display: block; font-size: 17px; white-space: nowrap; text-overflow: ellipsis; }
-  .tv-rem__sub { margin-top: 0; font-size: 13px; }
+  .tv-rem__title { display: block; font-size: 1rem; white-space: nowrap; text-overflow: ellipsis; }
+  .tv-rem__sub { margin-top: 0; font-size: calc(13rem / 17); }
   .tv-rem__mid { grid-area: mid; }
   .tv-rem__say, .tv-rem__with { justify-content: flex-start; text-align: left; }
   .tv-rem__seek { grid-area: seek; align-self: end; }
@@ -512,8 +512,8 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   .tv-rem__tools { margin-top: 8px; }
   .tv-rem__vol { margin-top: 4px; }
   .tv-rem__sess { grid-area: sess; margin-top: 8px; padding-top: 6px; }
-  .tv-rem__btn { width: 52px; height: 52px; font-size: 26px; }
-  .tv-rem__btn--ep { width: 48px; height: 48px; font-size: 20px; }
+  .tv-rem__btn { width: 52px; height: 52px; font-size: calc(26rem / 17); }
+  .tv-rem__btn--ep { width: 48px; height: 48px; font-size: calc(20rem / 17); }
   .tv-rem [data-play] { width: 64px; height: 64px; }
 }
 @media (max-height: 520px) and (max-width: 699.98px) {
@@ -552,14 +552,14 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   box-shadow: var(--g-inset), var(--g-shadow);
 }
 .tv-po > :not(.tv-po__body) { flex: none; }
-.tv-po__head { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 0 0 12px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.tv-po__head { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 0 0 12px; font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }
 .tv-po__head > span { flex: 1; min-width: 0; }
-.tv-po__head button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.tv-po__head button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: calc(15rem / 17); transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 @media (hover: hover) {
   .tv-po__head button:hover { color: var(--t1); background: var(--g-s4); }
 }
 .tv-po__head button:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
-.tv-po__group { padding: 12px 12px 6px; font-size: 13px; font-weight: 600; color: var(--t2); overflow-wrap: anywhere; }
+.tv-po__group { padding: 12px 12px 6px; font-size: calc(13rem / 17); font-weight: 600; color: var(--t2); overflow-wrap: anywhere; }
 .tv-po .player-menu-item { width: 100%; }
 /* A row of two lines, as the player's quality menu: the choice with its tick beside it, and under
    them what it means. What plays is tinted. */
@@ -572,12 +572,12 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   align-content: center;
   min-height: 52px;
   padding: 7px 12px;
-  font-size: 15px;
+  font-size: calc(15rem / 17);
   text-align: left;
   white-space: normal;
 }
 .tv-po .player-menu-item--stack .player-menu-main { grid-area: main; font-weight: 500; }
-.tv-po .player-menu-item--stack .player-menu-side { grid-area: side; font-size: 13px; line-height: 1.35; color: var(--t2); white-space: normal; overflow-wrap: anywhere; }
+.tv-po .player-menu-item--stack .player-menu-side { grid-area: side; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t2); white-space: normal; overflow-wrap: anywhere; }
 .tv-po .player-menu-item--stack .player-menu-tick { grid-area: tick; }
 /* A chapter on one line: its name with the tick right after it, its time at the far end. */
 .tv-po .player-menu-item--split {
@@ -585,7 +585,7 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   grid-template-columns: minmax(0, max-content) 16px minmax(0, 1fr) auto;
   column-gap: 6px;
   min-height: 52px;
-  font-size: 15px;
+  font-size: calc(15rem / 17);
 }
 .tv-po .player-menu-item--split > * { grid-row: 1; }
 .tv-po .player-menu-item--split .player-menu-main { grid-column: 1; }
@@ -606,14 +606,14 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 .tv-po .player-menu-item[aria-disabled="true"] .player-menu-main { color: var(--t3); }
 .tv-po .player-menu-item[aria-checked="true"] .player-menu-tick { animation: tv-tick var(--dur-slow) var(--rem-spring); }
 @keyframes tv-tick { from { transform: scale(.2); } }
-.tv-po__note { display: flex; align-items: flex-start; gap: 10px; margin: 8px 4px 0; padding: 12px 8px 4px; border-top: 1px solid var(--hair-strong); font-size: 13px; line-height: 1.45; color: var(--t2); }
+.tv-po__note { display: flex; align-items: flex-start; gap: 10px; margin: 8px 4px 0; padding: 12px 8px 4px; border-top: 1px solid var(--hair-strong); font-size: calc(13rem / 17); line-height: 1.45; color: var(--t2); }
 .tv-po__note[hidden] { display: none; }
 .tv-po__note .ico { flex: none; width: 16px; height: 16px; margin-top: 1px; }
 /* The keys, apart: the keys in one column of one width, what each does beside it. */
 .tv-po__keys { margin: 8px 4px 0; border-top: 1px solid var(--hair-strong); }
 .tv-po__keys .tv-po__group { padding-inline: 8px; }
-.tv-po__keys dl { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 8px 14px; padding: 2px 8px 4px; font-size: 14px; color: var(--t2); }
-.tv-po__keys kbd { display: block; min-width: 0; padding: 3px 0; border-radius: 6px; font-size: 12px; color: var(--t1); background: var(--g-s4); }
+.tv-po__keys dl { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 8px 14px; padding: 2px 8px 4px; font-size: calc(14rem / 17); color: var(--t2); }
+.tv-po__keys kbd { display: block; min-width: 0; padding: 3px 0; border-radius: 6px; font-size: calc(12rem / 17); color: var(--t1); background: var(--g-s4); }
 @media (max-width: 699.98px) {
   .tv-po :is(.player-menu-item--stack, .player-menu-item--split) { min-height: 56px; }
 }
@@ -694,25 +694,25 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 .tv-mini__open:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .tv-mini__pic { position: relative; flex: none; width: 72px; height: 42px; border-radius: 7px; overflow: hidden; background: var(--s3); }
 .tv-mini__pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.tv-mini__t { flex: 1; min-width: 0; font-size: 14px; line-height: 1.35; }
+.tv-mini__t { flex: 1; min-width: 0; font-size: calc(14rem / 17); line-height: 1.35; }
 .tv-mini__t b { display: flex; font-weight: 600; white-space: nowrap; }
 /* The title gives way first; the episode code beside it stays whole. */
 .tv-mini__t b > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tv-mini__t b > :last-child { flex: none; white-space: pre; }
-.tv-mini__t > span { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--accent-hi); white-space: nowrap; }
+.tv-mini__t > span { display: flex; align-items: center; gap: 7px; font-size: calc(13rem / 17); color: var(--accent-hi); white-space: nowrap; }
 .tv-mini__t em { min-width: 0; font-style: normal; overflow: hidden; text-overflow: ellipsis; }
 .tv-mini.is-bad .tv-mini__t > span { color: var(--danger-text); }
 .tv-mini__t .ico { flex: none; width: 15px; height: 15px; }
-.tv-mini .player-btn { position: relative; font-size: 20px; border-radius: 50%; transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.tv-mini .player-btn { position: relative; font-size: calc(20rem / 17); border-radius: 50%; transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
 @media (hover: hover) {
   .tv-mini .player-btn:hover { background: var(--hair); }
 }
 .tv-mini .player-btn:active { transform: scale(.9); }
-.tv-mini .player-btn--skip { font-size: 24px; }
-.tv-mini .tv-mini__up { font-size: 15px; color: var(--t2); }
+.tv-mini .player-btn--skip { font-size: calc(24rem / 17); }
+.tv-mini .tv-mini__up { font-size: calc(15rem / 17); color: var(--t2); }
 .tv-mini__up .ico { transform: rotate(180deg); }
 .tv-mini.is-warn .tv-mini__t > span { color: var(--g-warning-text); }
-.tv-mini .tv-mini__other { font-size: 13px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.tv-mini .tv-mini__other { font-size: calc(13rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
 .tv-mini__bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--hair-strong); pointer-events: none; }
 .tv-mini__bar i { display: block; height: 100%; background: var(--g-accent); transform: scaleX(0); transform-origin: left; }
 
@@ -851,12 +851,12 @@ html.has-tv-mini .tv-ask.is-kbd { bottom: calc(16px + var(--kbd)); }
 .tv-ask__head { display: flex; align-items: center; gap: 10px; }
 .tv-ask__ico { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--g-s3); color: var(--g-accent-text); }
 .tv-ask__ico .ico { width: 18px; height: 18px; }
-.tv-ask__t { flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 1.35; }
+.tv-ask__t { flex: 1; min-width: 0; margin: 0; font-size: calc(14rem / 17); line-height: 1.35; }
 .tv-ask__t b, .tv-ask__t span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tv-ask__t b { font-weight: 600; }
-.tv-ask__t span { font-size: 13px; color: var(--g-t3); }
+.tv-ask__t span { font-size: calc(13rem / 17); color: var(--g-t3); }
 .tv-ask__t span:empty { display: none; }
-.tv-ask__close { flex: none; font-size: 18px; border-radius: 50%; }
+.tv-ask__close { flex: none; font-size: calc(18rem / 17); border-radius: 50%; }
 @media (hover: hover) {
   .tv-ask__close:hover { background: var(--hair); }
 }
@@ -872,7 +872,7 @@ html.has-tv-mini .tv-ask.is-kbd { bottom: calc(16px + var(--kbd)); }
   box-shadow: inset 0 0 0 1px var(--g-edge);
   color: #fff;
   font: inherit;
-  font-size: 16px; /* under 16px, iOS zooms the page into the field */
+  font-size: calc(16rem / 17); /* under 16px, iOS zooms the page into the field */
 }
 .tv-ask__in::placeholder { color: var(--g-t3); }
 @media (prefers-reduced-motion: reduce) {

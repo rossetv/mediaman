@@ -1,11 +1,11 @@
 /* Plex account card of the Profile page. */
 .plex-link p,
-.plex-link li { font-size: 14px; line-height: 1.5; color: var(--t2); max-width: 64ch; }
+.plex-link li { font-size: calc(14rem / 17); line-height: 1.5; color: var(--t2); max-width: 64ch; }
 .plex-link-terms { margin: 10px 0 4px; padding-left: 18px; list-style: disc; }
 .plex-link .plex-link-terms li { max-width: none; }
 .fold-more > .plex-link-terms { margin-bottom: 0; padding-bottom: 4px; }
 .plex-link-terms li + li { margin-top: 4px; }
-.plex-link .plex-link-fine { font-size: 13px; color: var(--t3); margin-top: 10px; }
+.plex-link .plex-link-fine { font-size: calc(13rem / 17); color: var(--t3); margin-top: 10px; }
 .fold-more + .plex-link-fine { margin-top: 0; }
 .plex-link-name { color: var(--t1); font-weight: 600; overflow-wrap: anywhere; }
 .plex-link-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
@@ -23,14 +23,14 @@
 }
 .plex-link .plex-link-lead { display: flex; align-items: flex-start; gap: 10px; color: var(--t1); }
 .plex-link-lead .btn-spinner { flex: none; width: 14px; height: 14px; margin: 4px 0 0; }
-.plex-link .plex-link-wait { margin-top: 4px; padding-left: 24px; font-size: 13px; color: var(--t3); }
+.plex-link .plex-link-wait { margin-top: 4px; padding-left: 24px; font-size: calc(13rem / 17); color: var(--t3); }
 .plex-link #plex-note:empty { display: none; }
 @media (max-width: 359px) {
   /* Room for Cancel beside it. */
   .plex-link #plex-start, .plex-link #plex-retry { min-width: 143px; padding-inline: 10px; }
   .plex-link #plex-start-stop, .plex-link #plex-retry-stop { padding-inline: 10px; }
 }
-.plex-link .plex-link-msg { margin-top: 12px; font-size: 13px; color: var(--danger-text); }
+.plex-link .plex-link-msg { margin-top: 12px; font-size: calc(13rem / 17); color: var(--danger-text); }
 .plex-link .plex-link-msg:empty { margin-top: 0; }
 .plex-link [data-plex-panel] { animation: plex-panel-in var(--dur-slow) var(--ease-out); }
 @keyframes plex-panel-in { from { opacity: 0; transform: translateY(4px); } }

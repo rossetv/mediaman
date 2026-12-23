@@ -24,7 +24,7 @@
   gap: 9px;
   min-height: 1.1em;
   font-family: var(--font-display);
-  font-size: 34px;
+  font-size: calc(34rem / 17);
   font-weight: 600;
   letter-spacing: -.03em;
   line-height: 1.1;
@@ -32,9 +32,9 @@
   text-wrap: balance;
 }
 .act-head h2:focus { outline: none; } /* it holds the focus of a line that was mended */
-.act-head p { margin-top: 5px; min-height: 1.35em; font-size: 13px; line-height: 1.35; color: var(--t3); text-wrap: pretty; }
+.act-head p { margin-top: 5px; min-height: 1.35em; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); text-wrap: pretty; }
 .act-head p:empty { display: none; }
-.act-again { position: relative; min-width: 94px; min-height: 36px; margin-top: 14px; font-size: 13px; }
+.act-again { position: relative; min-width: 94px; min-height: 36px; margin-top: 14px; font-size: calc(13rem / 17); }
 .act-tick { flex: none; display: none; place-items: center; align-self: center; width: 26px; height: 26px; border-radius: 50%; background: var(--success); color: var(--color-on-success); }
 .is-ok > .act-tick { display: grid; }
 .act-tick svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -78,7 +78,7 @@ a.act-row__in:active { background: var(--s3); }
 @media (hover: hover) { a.act-row__in:hover { background: var(--s2); } }
 a.act-row__in:focus-visible { outline-offset: -2px; border-radius: 14px; }
 .act-row__lead { flex: none; display: grid; place-items: center; width: 38px; }
-.act-sign { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--s3); font-size: 14px; color: var(--t2); }
+.act-sign { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--s3); font-size: calc(14rem / 17); color: var(--t2); }
 .act-sign.is-need { color: var(--warning); }
 .act-sign.is-live { color: var(--accent-text); }
 .act-sign.is-live > .ico { animation: act-breathe 2.4s ease-in-out infinite; }
@@ -88,19 +88,19 @@ a.act-row__in:focus-visible { outline-offset: -2px; border-radius: 14px; }
 .act-poster > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .act-text { flex: 1; min-width: 0; }
 .act-text > * { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-wrap: pretty; }
-.act-text > b { font-size: 15px; font-weight: 500; line-height: 1.3; letter-spacing: -.01em; }
-.act-text > small { margin-top: 1px; font-size: 13px; line-height: 1.35; color: var(--t3); font-variant-numeric: tabular-nums; }
+.act-text > b { font-size: calc(15rem / 17); font-weight: 500; line-height: 1.3; letter-spacing: -.01em; }
+.act-text > small { margin-top: 1px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); font-variant-numeric: tabular-nums; }
 /* What is wrong is never cut for a long title before it. */
 .act-row:has(> .act-row__b) .act-text > b { -webkit-line-clamp: 4; line-clamp: 4; }
 .act-row.is-whole .act-text > * { display: block; overflow: visible; }
-.act-row__v { flex: none; font-size: 14px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.act-row__v { flex: none; font-size: calc(14rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
 .act-row__in > .ico { flex: none; width: 10px; margin-left: -4px; font-size: 11px; color: var(--t3); }
 .act-row:has(> .act-row__b) > .act-row__in { padding-right: 12px; }
 .act-row__b { flex: none; padding-right: 12px; }
 .act-row__b .btn { position: relative; min-width: 94px; }
 .act-text a { position: relative; color: var(--accent-text); }
 .act-text a::after { content: ""; position: absolute; inset: -13px -6px; }
-.act-more { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px 0 62px; font-size: 14px; color: var(--accent-text); }
+.act-more { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px 0 62px; font-size: calc(14rem / 17); color: var(--accent-text); }
 .act-more .ico { font-size: 9px; transition: transform var(--dur) var(--ease-out); }
 .act-more[aria-expanded="true"] .ico { transform: rotate(180deg); }
 .act-more:focus-visible { outline-offset: -2px; border-radius: 14px; }
@@ -117,7 +117,7 @@ a.act-row__in:focus-visible { outline-offset: -2px; border-radius: 14px; }
 .act-m.is-open .act-m__spark { opacity: 0; }
 .act-spark__area { fill: var(--t1); opacity: .1; }
 .act-spark__line { fill: none; stroke: var(--t2); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
-.act-m__v { flex: none; min-width: 78px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.act-m__v { flex: none; min-width: 78px; font-size: 1rem; font-weight: 600; letter-spacing: -.01em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .act-m__top > .ico { flex: none; width: 12px; margin-left: -4px; font-size: 10px; color: var(--t3); transition: transform var(--dur) var(--ease-out); }
 .act-m.is-open .act-m__top > .ico { transform: rotate(180deg); }
 .act-m__in { padding: 2px 14px 14px; }
@@ -125,7 +125,7 @@ a.act-row__in:focus-visible { outline-offset: -2px; border-radius: 14px; }
 /* How far back. */
 .act-seg { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); height: 34px; padding: 1px; border-radius: var(--r-pill); background: var(--s2); }
 .act-seg__thumb { position: absolute; top: 1px; bottom: 1px; left: 1px; width: calc((100% - 2px) / 5); border-radius: var(--r-pill); background: var(--s4); transform: translateX(calc(var(--i, 0) * 100%)); transition: transform var(--dur-slow) var(--ease-out); }
-.act-seg button { position: relative; min-width: 0; border-radius: var(--r-pill); font-size: 13px; font-weight: 500; color: var(--t3); transition: color var(--dur-fast) var(--ease-out); }
+.act-seg button { position: relative; min-width: 0; border-radius: var(--r-pill); font-size: calc(13rem / 17); font-weight: 500; color: var(--t3); transition: color var(--dur-fast) var(--ease-out); }
 .act-seg button::after { content: ""; position: absolute; inset: -5px 0; }
 .act-seg button[aria-checked="true"] { color: var(--t1); font-weight: 600; }
 .act-seg button:focus-visible { outline-offset: -2px; border-radius: var(--r-pill); }
@@ -143,21 +143,21 @@ a.act-row__in:focus-visible { outline-offset: -2px; border-radius: 14px; }
 .act-graph__top, .act-graph__half { position: absolute; left: 0; right: 0; border-top: 1px solid var(--hair); }
 .act-graph__top { top: 16px; }
 .act-graph__half { top: calc(50% + 8px); }
-.act-graph__max { position: absolute; top: 0; right: 0; font-size: 12px; line-height: 1.2; color: var(--t3); font-variant-numeric: tabular-nums; pointer-events: none; }
+.act-graph__max { position: absolute; top: 0; right: 0; font-size: calc(12rem / 17); line-height: 1.2; color: var(--t3); font-variant-numeric: tabular-nums; pointer-events: none; }
 .act-graph__x { position: absolute; top: 16px; bottom: 0; left: 0; width: 1px; background: var(--t1); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); pointer-events: none; }
 .act-graph__x.is-on { opacity: 1; }
-.act-graph__msg { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--t3); pointer-events: none; }
+.act-graph__msg { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(13rem / 17); color: var(--t3); pointer-events: none; }
 .act-graph.is-none :is(.act-graph__top, .act-graph__half, .act-graph__max) { visibility: hidden; }
 .act-graph.is-wait svg { animation: act-breathe 1.4s ease-in-out infinite; opacity: .5; }
-.act-graph__fail { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 13px; color: var(--t2); cursor: default; }
-.act-axis { display: grid; grid-template-columns: 1fr auto 1fr; margin-top: 6px; font-size: 12px; line-height: 1.3; color: var(--t3); font-variant-numeric: tabular-nums; }
+.act-graph__fail { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: calc(13rem / 17); color: var(--t2); cursor: default; }
+.act-axis { display: grid; grid-template-columns: 1fr auto 1fr; margin-top: 6px; font-size: calc(12rem / 17); line-height: 1.3; color: var(--t3); font-variant-numeric: tabular-nums; }
 .act-axis > :last-child { text-align: right; }
-.act-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.act-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin: 10px 0 0; padding: 0; list-style: none; font-size: calc(13rem / 17); }
 .act-keys li { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--t2); }
 .act-keys i { flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--c); }
 .act-keys span { flex: 1; min-width: 0; }
 .act-keys b { font-weight: 500; color: var(--t1); font-variant-numeric: tabular-nums; }
-.act-note { font-size: 13px; line-height: 1.45; color: var(--t3); text-wrap: pretty; }
+.act-note { font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); text-wrap: pretty; }
 .act-note:not(:empty) { margin-top: 8px; }
 .act-note a { position: relative; color: var(--accent-text); }
 .act-note a::after { content: ""; position: absolute; inset: -13px -6px; }
@@ -174,10 +174,10 @@ a.act-row__in:focus-visible { outline-offset: -2px; border-radius: 14px; }
 @media (max-width: 699.98px), (pointer: coarse) {
   .act-seg { height: 40px; }
   .act-seg button::after { inset: -3px 0; }
-  .act-row__b .btn { min-width: 100px; min-height: 36px; padding: 0 10px; font-size: 13px; }
+  .act-row__b .btn { min-width: 100px; min-height: 36px; padding: 0 10px; font-size: calc(13rem / 17); }
 }
 @media (max-width: 699.98px) {
-  .act-head h2 { font-size: 30px; }
+  .act-head h2 { font-size: calc(30rem / 17); }
   .act-m__top { gap: 10px; }
   .act-m__spark { width: 60px; }
   /* Room for a moment's words, which may take two lines: the graph never moves under the finger. */

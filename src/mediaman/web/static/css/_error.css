@@ -10,7 +10,7 @@
 
 .err-code {
   font-family: var(--font-display);
-  font-size: 64px;
+  font-size: calc(64rem / 17);
   font-weight: 600;
   letter-spacing: -.04em;
   line-height: 1;
@@ -19,14 +19,14 @@
 }
 
 .err-title {
-  font-size: 22px;
+  font-size: calc(22rem / 17);
   font-weight: 600;
   letter-spacing: -.02em;
   margin: 0 0 8px;
 }
 
 .err-msg {
-  font-size: 15px;
+  font-size: calc(15rem / 17);
   color: var(--t3);
   line-height: 1.5;
   margin: 0 0 28px;
@@ -51,7 +51,7 @@
 /* A phone held sideways: the card and its buttons on one screen. */
 @media (max-height: 500px) {
   .login-card.err-card { padding: 24px; }
-  .err-code { font-size: 44px; margin-bottom: 10px; }
+  .err-code { font-size: calc(44rem / 17); margin-bottom: 10px; }
   .err-msg { margin-bottom: 18px; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
