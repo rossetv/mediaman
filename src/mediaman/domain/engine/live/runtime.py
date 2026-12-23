@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from mediaman.domain.engine import failures, nzbget_right
+from mediaman.domain.engine import config_store, failures, nzbget_right
 from mediaman.domain.engine.api import EngineUnavailable, EventKind
 from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -215,6 +215,7 @@ class Runtime:
             return None
         conn = self._connect()
         reconcile(conn, now=self._clock().isoformat())
+        config_store.drop_unused_clients(conn)
         self._read_tmdb(conn)
         slots = build_slots(conn, self._secret_key, connect=self._connect)
         status = IndexerStatusService(DbStatusStore(self._connect), clock=self._clock)

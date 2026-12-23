@@ -151,23 +151,20 @@ class Asked(NamedTuple):
     news: bool = True
 
 
-def client_rows(
-    conn: sqlite3.Connection, secret_key: str
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """The download client in use, or the first saved one when none is on, and another one.
-    The one in use holds its ``password``, or ``unreadable`` when that cannot be opened."""
+def client_row(conn: sqlite3.Connection, secret_key: str) -> dict[str, Any] | None:
+    """The download client in use, or the first saved one when none is on. The one in use
+    holds its ``password``, or ``unreadable`` when that cannot be opened."""
     rows = config_store.list_clients(conn, secret_key)
     if not rows:
-        return None, None
+        return None
     client = next((r for r in rows if r["enabled"]), rows[0])
-    second = next((r for r in rows if r["id"] != client["id"]), None)
     if client["enabled"]:
         try:
             opened = config_store.get_client(conn, secret_key, client["id"], with_secret=True)
             client["password"] = (opened or {}).get("password")
         except (InvalidTag, CryptoInputError, ValueError):
             client["unreadable"] = True
-    return client, second
+    return client
 
 
 def ask(client: dict[str, Any] | None, paused: Callable[[], bool] | None = None) -> Asked:
@@ -235,7 +232,6 @@ class Found(NamedTuple):
     problems: list[problems.Problem]
     #: The client in use, or the first saved; None when none is saved.
     client: dict[str, Any] | None
-    second: dict[str, Any] | None
     #: What the client in use said; None when none is switched on.
     asked: Asked | None
     #: What the last check of the client kept: ``ok_at`` and ``kinds``.
@@ -302,7 +298,7 @@ def find(
     from mediaman.domain.mail.indexer_expiry import local_today
 
     today = local_today(conn, now)
-    client, second = client_rows(conn, secret_key)
+    client = client_row(conn, secret_key)
     in_use = client if client is not None and client["enabled"] else None
     asked = heard = None
     if probe and (paused is not None or in_use is not None):
@@ -359,7 +355,6 @@ def find(
             news_server_down=bool(news_server.problems(conn)),
             news_unproven=news_server.unproven(conn),
         ),
-        second_client=second is not None,
         libraries=tuple(library.fact for library in libraries),
         cannot_file=run.cannot_file(conn) if mode == "on" else None,
         plex=plex_is_configured(conn),
@@ -375,7 +370,6 @@ def find(
         facts,
         judged,
         client,
-        second,
         asked,
         seen,
         worked,

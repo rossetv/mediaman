@@ -223,7 +223,8 @@ def add_client(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Add a client once NZBGet answers; ``{"ok": true, "client": {...}}`` with status 201.
-    One already saved at the same address is changed instead, with status 200. One that does
+    One already saved at the same address is changed instead, with status 200; while one is
+    saved, another address is refused with 409 ``already_connected``. One that does
     not work is refused with 422 ``not_working`` and its ``field``."""
     from mediaman.domain.engine import config_store
 
@@ -240,6 +241,12 @@ def add_client(
         wanted = place(body.url)
         rows = config_store.list_clients(conn, request.app.state.config.secret_key)
         there = next((r for r in rows if place(r["url"]) == wanted), None)
+        if rows and there is None:
+            return respond_err(
+                "already_connected",
+                status=409,
+                message="NZBGet is already connected. Change its address instead",
+            )
         if there is not None:
             del fields["name"]
             fields.setdefault("enabled", True)

@@ -125,7 +125,7 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     client = None
     nzbget_wanted = body.what != "indexer"
     if nzbget_wanted:
-        client, _ = health_check.client_rows(conn, secret_key)
+        client = health_check.client_row(conn, secret_key)
         if client is not None and (not client["enabled"] or client.get("unreadable")):
             client = None
     check_client = None if client is None else health_check.client_check(conn, client, client["id"])
@@ -230,7 +230,7 @@ def _client_in_use(request: Request) -> dict[str, Any] | Response:
     """The download client in use, or why there is none to ask."""
     from mediaman.domain.engine import health_check
 
-    client, _ = health_check.client_rows(get_db(), request.app.state.config.secret_key)
+    client = health_check.client_row(get_db(), request.app.state.config.secret_key)
     if client is None or not client["enabled"] or client.get("unreadable"):
         return respond_err("no_nzbget", status=409, message="NZBGet is not connected.")
     return client
@@ -294,7 +294,7 @@ def _failed(
     facts = found.facts
     failed = []
     if nzbget_wanted and asked is None:
-        failed += [p for p in found.problems if p.about == "nzbget" and p.code != "nzbget_second"]
+        failed += [p for p in found.problems if p.about == "nzbget"]
     elif asked is not None:
         client = problems.NzbgetFacts(
             asked.answer,

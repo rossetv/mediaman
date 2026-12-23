@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, date, datetime
@@ -19,6 +20,8 @@ from typing import Any
 from mediaman.platform.crypto import decrypt_value, encrypt_value
 from mediaman.platform.db import write_transaction
 from mediaman.shared.time import now_iso, parse_iso_utc
+
+logger = logging.getLogger(__name__)
 
 PROFILE_KINDS = frozenset({"movie", "tv"})
 LIBRARY_KINDS = frozenset({"movie", "tv", "anime"})
@@ -632,6 +635,24 @@ def delete_client(conn: sqlite3.Connection, client_id: int) -> None:
     with write_transaction(conn):
         conn.execute("DELETE FROM engine_download_clients WHERE id = ?", (client_id,))
         _forget(conn, "client", client_id)
+
+
+def drop_unused_clients(conn: sqlite3.Connection) -> None:
+    """Delete each client but the one used (the first switched on, else the first), though not
+    one a download is still under way on."""
+    unused = conn.execute(
+        "SELECT id FROM engine_download_clients ORDER BY enabled DESC, id LIMIT -1 OFFSET 1"
+    ).fetchall()
+    for (client_id,) in unused:
+        busy = _row(
+            conn,
+            "SELECT 1 FROM engine_grabs WHERE client_id = ?"
+            " AND state NOT IN ('imported', 'failed', 'cancelled')",
+            client_id,
+        )
+        if busy is None:
+            delete_client(conn, client_id)
+            logger.info("engine.unused_client_removed id=%d", client_id)
 
 
 # === Remote path mappings ===
