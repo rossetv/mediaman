@@ -7190,6 +7190,89 @@ Object.assign(ADAPTING, {
     return { held: Math.round(end - (loadedAt || 0)), loadedAt, waited: seen.length / 10, reported, controls: seen.some((c) => c === 'ov'), picture: t.node('fr').classes, errors: t.errors };
   },
 });
+Object.assign(ADAPTING, {
+  // mediaman restarts with 20 s of the film still held by the TV, and its first answers have no play. `how`:
+  // 'later', the film is started again 5 s on; 'late', only once what is held has run out; 'never'; 'paused', it
+  // stood paused, and is started again 5 s on; 'refused', mediaman says it is not to go on; 'other', another title is
+  // started from a phone; 'stop', the TV's own Stop; 'unpaired', the TV is no longer paired; 'stopped', mediaman did
+  // not restart: the film was stopped.
+  async restartUnsure(how) {
+    let boot = 'a';
+    const t = tv({ kept: 'old' });
+    const poll = () => ready({ play: t.now, boot, resume: t.now ? 'ticket-' + t.now.play_id : null });
+    t.answers.poll = poll;
+    t.answers.ask = (call) => (call.body.what === 'stop' || how === 'refused' ? [409, { ok: false, error: 'not_playing' }] : [503, { ok: false }]);
+    t.now = film({ rating_key: '101' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(10000);
+    if (how === 'paused') { t.video.pause(); t.video.fire('pause'); await t.step(1500); }
+    const own = t.now.url, lostAt = t.video.time, end = lostAt + 20;
+    // The picture stops where what is held ends.
+    t.video.buffered = { length: 1, start: () => 0, end: () => end };
+    const from = t.sent.length;
+    if (how !== 'stopped') boot = 'b';
+    t.now = null;
+    const seen = [];
+    let next = null, ended = null, took = null;
+    const again = { later: 50, paused: 50, late: 300 }[how];
+    for (let i = 0; i < 600 && took === null && ended === null; i += 1) {
+      if (i === 30 && how === 'other') t.now = next = film({ play_id: 'p9', rating_key: '202', url: '/api/cast/t9/index.m3u8', start_s: 0 });
+      if (i === 30 && how === 'stop') t.win.MMTv && t.key(413);
+      if (i === 30 && how === 'unpaired') t.answers.poll = GONE;
+      if (i === again) t.now = next = film({ play_id: 'p2', rating_key: '101', url: '/api/cast/t2/index.m3u8', start_s: 105, paused: how === 'paused' });
+      await t.step(100);
+      if (t.video.attrs.src === own && t.video.time >= end) { t.video.time = end; t.video.stuck = true; }
+      if (!t.video.attrs.src) ended = i / 10;
+      else if (next && t.video.attrs.src === next.url) took = i / 10;
+      else seen.push(t.ov() || t.says());
+    }
+    const asks = t.sent.slice(from).filter((c) => c.path === 'ask' && c.body.what === 'resume').map((c) => c.body);
+    return {
+      took, ended, end, lostAt, at: took === null ? t.video.time : t.video.sets[t.video.sets.length - 1], paused: t.video.paused,
+      asks: asks.map((a) => [a.play_id, a.position_s, a.paused]), says: t.says(), pill: t.node('nw').className, errors: t.errors,
+    };
+  },
+  // hls.js plays, and mediaman restarts with 20 s held: what the page has it do as the film is started again, whether
+  // an old segment's refusal then ends anything, and how long a segment is waited for.
+  async restartHls() {
+    const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
+    let boot = 'a';
+    const made = [];
+    class Hls {
+      constructor(config) { this.config = config; this.on_ = {}; this.did = []; made.push(this); }
+      on(e, fn) { this.on_[e] = fn; }
+      loadSource(url) { this.url = url; }
+      attachMedia(v) { v.attrs.src = 'blob:' + this.url; t.win.setTimeout(() => this.on_.parsed('parsed', {}), 10); }
+      stopLoad() { this.did.push('stopLoad'); }
+      destroy() { this.did.push('destroy'); }
+    }
+    Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+    Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+    t.win.Hls = Hls;
+    t.win.MediaSource = { isTypeSupported: () => true };
+    t.answers.poll = () => ready({ play: t.now, boot });
+    t.now = film({ rating_key: '101' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(10000);
+    const end = t.video.time + 20;
+    t.video.buffered = { length: 1, start: () => 0, end: () => end };
+    boot = 'b';
+    t.now = film({ play_id: 'p2', rating_key: '101', url: '/api/cast/t2/index.m3u8', start_s: 105 });
+    await t.step(3000);
+    const early = [...made[0].did];
+    made[0].on_.error('error', { fatal: true, type: 'network', response: { code: 404 } });
+    await t.step(3000);
+    const kept = made.length === 1;
+    await t.step(14000);
+    return { early, kept, then: made[0].did, streams: made.length, place: made[made.length - 1].config.startPosition, end, wait: made[0].config.fragLoadPolicy, errors: t.errors };
+  },
+});
 scenarios.adapting = (name, arg) => ADAPTING[name](arg);
 
 Object.assign(PLAYER, {
