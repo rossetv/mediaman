@@ -632,12 +632,16 @@ class Videos:
         runs = f"it runs {round((self.length(file) or 0) / 60)} minutes"
         if said.says is Says.OTHER and (other := said.other):
             by_length = self._runs_as(file, ours, other, named=True)
-            if by_length is Says.OTHER:
+            if said.titled or by_length is Says.OTHER:
                 return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
             told = (
                 f"but {runs}, as this does" if by_length is Says.OURS else "and nothing else tells"
             )
             return Left(file, Reason.WHOSE, f"its name says {other.label}, {told}")
+        length, (mine, _) = self.length(file), self._places(file, said.other or ours)
+        if said.other and length and mine and not fits(length, ours, mine):
+            # The name has a title of that show, though this one gives it an episode as well.
+            return Left(file, Reason.WHOSE, f"its name may say {said.other.label}, and {runs}")
         beside = [f for f in self.files if f != file and self.episodes(f)]
         for other in said.among:
             if any(self._runs_as(f, ours, other) is Says.OURS for f in beside):
@@ -706,7 +710,10 @@ class Videos:
         named = self._series(file.path.name)
         if not named.unparsed:
             own = whose_name(named, ours, places, others)
-            if own.says in (Says.OURS, Says.OTHER):
+            if own.titled and said.titled and own.other != said.other:
+                # Two names with two shows' titles: how long it runs says, or a person.
+                return Whose(Says.OTHER, own.other or said.other)
+            if own.says in (Says.OURS, Says.OTHER) and (own.titled or not said.titled):
                 return own
         return said
 

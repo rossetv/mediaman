@@ -154,13 +154,15 @@ def press(conn: sqlite3.Connection, move_id: int, what: str, now: str) -> None:
             raise Refused("not_now")
         if (to, back) != (state, row["back"]):
             conn.execute(
-                "UPDATE show_moves SET state = ?, back = ?, waiting = NULL, updated_at = ?"
+                "UPDATE show_moves SET state = ?, back = ?, waiting = NULL,"
+                " doubted_since = NULL, updated_at = ?"
                 " WHERE id = ?",
                 (to, back, now, move_id),
             )
             # What was stuck is tried again at once.
             conn.execute(
-                "UPDATE show_move_files SET waiting = NULL, tries = 0, retry_at = NULL"
+                "UPDATE show_move_files SET waiting = NULL, tries = 0, retry_at = NULL,"
+                " doubted_since = NULL"
                 " WHERE move_id = ?",
                 (move_id,),
             )

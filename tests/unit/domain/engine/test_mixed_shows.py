@@ -52,8 +52,11 @@ class Home(World):
         self.can_add = True
         monkeypatch.setattr(namesakes, "_REST_S", 0)
 
-    def video(self, whose: str, n: int, *, release="", season=1, name=None) -> int:
-        """A file under the older show's episode *n* of what is the *whose* show's."""
+    def video(self, whose: str, n: int, *, release=None, season=1, name=None) -> int:
+        """A file under the older show's episode *n* of what is the *whose* show's. By default it was
+        renamed for that episode, from a release that says no more than its number."""
+        if release is None:
+            release = f"Harbour.Lights.S{season:02d}E{n:02d}.1080p.WEB-GRP"
         [episode] = [
             e["id"]
             for e in store.list_episodes(self.conn, self.old)
@@ -228,6 +231,298 @@ def test_shows_that_run_alike_are_told_apart_by_name_alone_and_the_rest_is_said(
     assert season.files == {mixed.OURS: 1, mixed.UNTOLD: 2}
     assert season.why == {namesakes.UNSURE: 1, mixed.ALIKE: 1}
     assert asked.plan is None
+
+
+# --- The episode's title in the name -----------------------------------------
+
+
+TIDES = ("Slack Water", "The Long Ebb", "Moonrise (1)", "Moonrise (2)", "Tide 5")
+WAVES = ("Café Rouge", "Mr. O'Neil's Boat", "Two Storms (1)", "Two Storms (2)", "Episode 5")
+
+
+@pytest.fixture
+def alike(home):
+    """Both shows run about as long as every file, 42 minutes, whatever their guides say (30 and
+    43), and only the episodes' titles tell them apart. The second season has five of each."""
+    home.add_newer()
+    home.lengths(30, 43)
+    for show, titles in ((home.old, TIDES), (home.new, WAVES)):
+        for n, title in enumerate(titles, 1):
+            store.add_episode(home.conn, show, 2, n, title=title, air_date_utc="2025-03-01")
+    return home
+
+
+def _look(home, minutes=42):
+    namesakes.look_over(home.conn, read=lambda _path: minutes * 60.0)
+
+
+def _named(home, n, title, **kw):
+    """A file of the second season nobody knows the release of, named with that title."""
+    return home.video(
+        "x",
+        n,
+        season=2,
+        release="",
+        name=f"Harbour Lights - S02E{n:02d} - {title} WEBDL-1080p",
+        **kw,
+    )
+
+
+def test_a_mix_whose_names_carry_the_titles_is_one_question_and_nearly_all_can_be_moved(alike):
+    theirs = [
+        _named(alike, 1, "Cafe Rouge"),
+        alike.video("x", 2, season=2, release="Harbour.Lights.S02E02.Mr.ONeils.Boat.1080p.WEB-GRP"),
+        _named(alike, 3, "Two Storms Part 1"),
+        alike.video(
+            "x", 4, season=2, release="Harbour_Lights_(2005)_S02E04_Two_Storms_Pt_2_1080p_WEB-GRP"
+        ),
+    ]
+    unsure = _named(alike, 5, "Episode 5")
+    ours = [
+        alike.video("x", 1),
+        alike.video("x", 2, release="Harbour.Lights.S01E02.The.Lamp.Returns.1080p.WEB-GRP"),
+    ]
+    _look(alike)
+    asked = alike.question()
+    assert set(asked.plan.goes) == set(theirs) and asked.plan.stays == {}
+    assert asked.count(mixed.THEIRS) == 4
+    assert alike.state_of(unsure) is None and alike.state_of(ours[1]) is None
+
+    alike.start()
+    alike.mover().run()
+    assert set(alike.on_record(alike.new)) == {(2, 1), (2, 2), (2, 3), (2, 4)}
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ("Slack Water", "Episode 5", "Episode 5"),
+        ("Slack Water", "Part Two", "Part 2"),
+        ("Slack Water", "Week 3", "Week 3"),
+        ("Slack Water", "17", "17"),
+        ("Slack Water", "12 March 2019", "12 March 2019"),
+        ("Slack Water", "The Harbour", "The Harbour"),  # a word of the shows' name
+        ("Slack Water", "Up", "Up"),
+        ("The Storm", "Storm", "Storm"),  # both have it there
+        (None, "The Storm", "The Storm"),  # nobody knows what this show's is called
+    ],
+)
+def test_a_title_that_tells_nothing_is_no_proof(alike, old, new, said):
+    for show, title in ((alike.old, old), (alike.new, new)):
+        alike.conn.execute(
+            "UPDATE engine_episodes SET title = ? WHERE series_id = ? AND season_number = 2"
+            " AND episode_number = 1",
+            (title, show),
+        )
+    alike.conn.commit()
+    file = _named(alike, 1, said)
+    _look(alike)
+    assert alike.state_of(file) not in namesakes.SURE
+
+
+@pytest.mark.parametrize("minutes", [23, 43, 90, None])
+def test_a_title_is_proof_whatever_the_file_runs(alike, minutes):
+    alike.lengths(23, 55)
+    theirs = _named(alike, 1, "Café Rouge")
+    ours = alike.video(
+        "x", 2, season=2, release="", name="harbour.lights.s02e02.the.long.ebb.1080p.web-grp"
+    )
+    namesakes.look_over(alike.conn, read=lambda _path: minutes and minutes * 60.0)
+    assert _marks(alike) == {theirs: namesakes.LACKS}
+    assert set(alike.question().plan.goes) == {theirs}
+    assert ours not in _marks(alike)
+
+
+@pytest.mark.parametrize("ours_too", [False, True])
+def test_a_file_with_the_other_shows_title_is_not_cleared_by_what_runs_alike_beside_it(
+    alike, ours_too
+):
+    """The guide says 90 minutes, and the rest of the season runs 42 as the file does. This show may
+    have an episode of that title too, of another number."""
+    if ours_too:
+        alike.conn.execute(
+            "UPDATE engine_episodes SET title = 'Café Rouge' WHERE id = ?", (alike.eps[0],)
+        )
+    alike.lengths(90, 45)
+    alike.conn.execute("UPDATE engine_series SET status = 'Ended' WHERE id = ?", (alike.new,))
+    alike.conn.execute(
+        "DELETE FROM engine_episodes WHERE series_id = ? AND season_number = 2"
+        " AND episode_number > 1",
+        (alike.new,),
+    )
+    alike.conn.commit()
+    file = _named(alike, 1, "Café Rouge")
+    for n in (2, 3, 4):
+        alike.video("x", n, season=2)
+    _look(alike)
+    assert _marks(alike) == {file: namesakes.LACKS}
+
+
+@pytest.mark.parametrize("proof", [True, False])
+def test_a_file_named_as_one_show_is_never_filed_against_a_third(alike, proof):
+    """Its 42 minutes miss the guide of the show its name has the title of, and fit another's."""
+    alike.lengths(90, 60)
+    third, _ = alike.show("Harbour Lights (2015)", 903, 2015, 45, (), "2015-02-22")
+    store.add_episode(alike.conn, third, 2, 1, title="Low Pressure", air_date_utc="2016-02-01")
+    if not proof:
+        # This show has an episode of that title too, and may be numbered otherwise.
+        alike.conn.execute(
+            "UPDATE engine_episodes SET title = 'Café Rouge' WHERE id = ?", (alike.eps[0],)
+        )
+    namesakes.link(alike.conn)
+    alike.conn.commit()
+    file = _named(alike, 1, "Café Rouge")
+    _look(alike)
+    row = store.get_episode_file(alike.conn, file)
+    assert row["other_show"] == NEWER
+    assert row["other_show_state"] == (namesakes.LACKS if proof else namesakes.UNSURE)
+
+    # The same file, on its way in, is refused as that show's or kept for a person.
+    alike.conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE file_id = ?", (file,))
+    alike.conn.execute("DELETE FROM engine_episode_files WHERE id = ?", (file,))
+    alike.conn.commit()
+    [episode] = [
+        e["id"]
+        for e in store.list_episodes(alike.conn, alike.old)
+        if (e["season_number"], e["episode_number"]) == (2, 1)
+    ]
+    done, _ = alike.download(
+        "Harbour.Lights.S02E01.Cafe.Rouge.1080p.WEB-GRP", "a.mkv", episodes=[episode], minutes=42
+    )
+    assert done.result is Result.FAILED
+    assert "(2024)" in done.detail and "(2015)" not in done.detail
+    assert (done.folder is Folder.MAY_GO) is proof
+
+
+def test_the_title_a_file_was_filed_with_leaves_a_doubt_where_its_length_is_the_other_shows(alike):
+    """Every file filed as that episode has it, so a person is asked, and nothing is moved."""
+    alike.lengths(90, 45)
+    file = _named(alike, 1, "Slack Water")
+    _look(alike)
+    assert _marks(alike) == {file: namesakes.RUNS}
+    asked = alike.question()
+    assert asked.count(mixed.THEIRS) == 0 and not (asked.plan and asked.plan.goes)
+
+
+@pytest.mark.parametrize(
+    ("release", "name", "how"),
+    [
+        ("Slack.Water", "cafe.rouge", namesakes.UNSURE),
+        ("Cafe.Rouge", "slack.water", namesakes.UNSURE),
+        ("Cafe.Rouge", "cafe.rouge", namesakes.LACKS),
+        ("Slack.Water", "slack.water", None),
+    ],
+)
+def test_two_names_with_the_titles_of_two_shows_leave_a_file_open(alike, release, name, how):
+    file = alike.video(
+        "x",
+        1,
+        season=2,
+        release=f"Harbour.Lights.S02E01.{release}.1080p.WEB-GRP",
+        name=f"harbour.lights.s02e01.{name}.1080p.web-grp",
+    )
+    _look(alike)
+    assert alike.state_of(file) == how
+
+
+@pytest.mark.parametrize("name", ["old", "Harbour.Lights.2024.S01E01.1080p.WEB-GRP"])
+def test_a_release_with_this_shows_title_is_its_own_whatever_its_length_or_a_year_says(alike, name):
+    alike.lengths(23, 55)
+    release = "Harbour.Lights.S01E01.The.Boy.on.the.Pier.1080p.WEB-GRP"
+    file = alike.video("x", 1, release=release, name=name)
+    _look(alike, 55)
+    assert alike.state_of(file) is None
+
+
+def test_files_with_this_shows_titles_vouch_for_one_beside_them(alike):
+    alike.lengths(90, 45)
+    file = alike.video("x", 1, season=2)
+    _look(alike)
+    assert alike.state_of(file) == namesakes.LACKS
+    for n, title in ((2, "The.Long.Ebb"), (3, "Moonrise.Part.1")):
+        release = f"Harbour.Lights.S02E{n:02d}.{title}.1080p.WEB-GRP"
+        alike.video("x", n, season=2, release=release)
+    _look(alike)
+    assert _marks(alike) == {}
+
+
+def test_files_with_titles_of_the_other_show_do_not_vouch_for_one_beside_them(alike):
+    """The other show has no such numbers, and the names have its titles of others."""
+    alike.lengths(90, 45)
+    alike.conn.execute("UPDATE engine_series SET status = 'Ended' WHERE id = ?", (alike.new,))
+    for n in (6, 7, 8):
+        store.add_episode(
+            alike.conn, alike.old, 2, n, title=f"Ebb {n} Again", air_date_utc="2025-04-01"
+        )
+    alike.conn.commit()
+    file = alike.video("x", 1, season=2)
+    for n, title in ((6, "Two Storms (1)"), (7, "Two Storms (2)"), (8, "Café Rouge")):
+        _named(alike, n, title)
+    _look(alike)
+    assert alike.state_of(file) == namesakes.LACKS
+
+
+def test_the_name_mediaman_gave_a_file_is_no_proof_that_it_is_this_shows(home):
+    """It has the title of the episode it was filed as, whatever it is."""
+    home.add_newer()
+    file = home.video("new", 1)
+    home.look_over()
+    assert home.state_of(file) == namesakes.LACKS
+
+
+@pytest.mark.parametrize("minutes", [23, 42, 55])
+def test_a_download_goes_by_the_title_in_its_name_before_its_length(alike, minutes):
+    alike.lengths(23, 55)
+    season = {
+        e["episode_number"]: e["id"]
+        for e in store.list_episodes(alike.conn, alike.old)
+        if e["season_number"] == 2
+    }
+    done, _ = alike.download(
+        "Harbour.Lights.S02E01.Cafe.Rouge.1080p.WEB-GRP",
+        "a.mkv",
+        episodes=[season[1]],
+        minutes=minutes,
+        tracking="theirs",
+    )
+    assert done.result is Result.FAILED and "Harbour Lights (2024)" in done.detail
+    assert done.folder is Folder.MAY_GO
+    assert store.get_episode(alike.conn, season[1])["file_id"] is None
+    (alike.job / "a.mkv").unlink(missing_ok=True)
+    done, _ = alike.download(
+        "Harbour.Lights.S02E02.The.Long.Ebb.1080p.WEB-GRP",
+        "b.mkv",
+        episodes=[season[2]],
+        minutes=minutes,
+        tracking="ours",
+    )
+    assert done.result is Result.IMPORTED and _marks(alike) == {}
+
+
+@pytest.mark.parametrize(
+    ("release", "name", "result"),
+    [
+        # Two shows' titles: a person says, as the length fits both.
+        ("S02E01.Cafe.Rouge", "S02E01.Slack.Water", Result.FAILED),
+        ("S02E01.Slack.Water", "S02E01.Cafe.Rouge", Result.FAILED),
+        # A year of the other show in the file's name is less than the title in its release's.
+        ("S01E01.The.Boy.on.the.Pier", "S01E01.2024", Result.IMPORTED),
+    ],
+)
+def test_a_download_is_judged_by_the_titles_in_both_its_names(alike, release, name, result):
+    [episode] = [
+        e["id"]
+        for e in store.list_episodes(alike.conn, alike.old)
+        if f"S{e['season_number']:02d}E{e['episode_number']:02d}" in release
+    ]
+    done, _ = alike.download(
+        f"Harbour.Lights.{release}.1080p.WEB-GRP",
+        f"Harbour.Lights.{name}.1080p.WEB-GRP.mkv",
+        episodes=[episode],
+        minutes=42,
+    )
+    assert done.result is result
+    assert result is Result.IMPORTED or done.folder is Folder.KEPT
 
 
 # --- A guide that is wrong about the lengths ---------------------------------
@@ -776,14 +1071,21 @@ def test_a_file_that_does_not_run_as_the_episode_of_its_title_stays(home):
     assert home.question().plan.stays == {file: mixed.LENGTH}
 
 
-def test_a_title_two_episodes_have_places_no_file(home):
+@pytest.mark.parametrize("number", [4, 9])
+def test_a_title_two_episodes_have_places_a_file_only_by_its_number_too(home, number):
     home.add_newer()
     home.conn.execute(
         "UPDATE engine_episodes SET title = ? WHERE id = ?", (NEW_S1[3], home.new_eps[1])
     )
-    file = home.video("new", 1, release="Harbour.Lights.S01E04.Into.the.Dark.1080p.WEB-GRP")
+    file = home.video(
+        "new", 1, release=f"Harbour.Lights.S01E{number:02d}.Into.the.Dark.1080p.WEB-GRP"
+    )
     _theirs(home, file)
-    assert home.question().plan.stays == {file: mixed.UNCLEAR}
+    plan = home.question().plan
+    if number == 4:
+        assert plan.goes == {file: frozenset({(1, 4)})}
+    else:
+        assert plan.stays == {file: mixed.UNCLEAR}
 
 
 @pytest.mark.parametrize(
@@ -1025,6 +1327,41 @@ def test_the_hours_plex_may_be_silent_are_waited_once_for_the_whole_move(home):
     home.now += timedelta(minutes=6)
     mover.run()
     assert home.shown().moved == 3
+
+
+SILENT = PlayingNow(frozenset(), frozenset(), readable=False)
+
+
+@pytest.mark.parametrize("silent", [True, False])
+@pytest.mark.parametrize("press", [moves.MOVE_BACK, moves.GO_ON])
+def test_a_press_days_later_waits_its_own_hours_for_who_may_be_watching(home, silent, press):
+    """Plex says nothing, or has the file paused."""
+
+    def doubted(path):
+        return SILENT if silent else _plays(path, paused=True)
+
+    _one_to_move(home)
+    move = home.shown().row["id"]
+    home.playing = doubted(_file_of(home, 1))
+    mover = home.mover()
+    mover.run()
+    if press == moves.GO_ON:
+        moves.press(home.conn, move, moves.STOP, ISO)
+    else:
+        home.now += IN_DOUBT + timedelta(minutes=1)
+        mover.run()
+        row = home.shown().row
+        assert (row["state"], row["doubted_since"]) == (moves.DONE, None)
+        home.playing = doubted(next(home.folder(home.new).rglob("*.mkv")))
+    there = home.on_record(home.new)
+    home.now += timedelta(days=3)
+    moves.press(home.conn, move, press, ISO)
+    mover.run()
+    assert _waiting(home) == ("plex" if silent else "watched")
+    assert home.on_record(home.new) == there
+    home.now += IN_DOUBT + timedelta(minutes=1)
+    mover.run()
+    assert home.shown().row["state"] == moves.DONE
 
 
 def test_hours_plex_was_silent_before_it_spoke_again_are_not_counted(home):

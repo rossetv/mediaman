@@ -6,6 +6,11 @@ sends, a year in the name, the episode's title in the name, and, once there is a
 it runs. A name that proves nothing is still taken for the show it was looked for: old shows are
 mostly posted with no year and no title.
 
+The title of the very episode in the name is the surest: where one show of the name alone calls it
+so, it goes before a year and before a length (``Whose.titled``). Many titles say too little for
+that (``_is_telling``), and one this show gives another of its episodes may be that one, numbered
+otherwise.
+
 A year after the episode's number is often the year it aired, or the year a disc of it came out, so
 only one that fits another show of the name speaks for that show; one that fits none makes the name
 doubtful, no more. A name that says two things at once says nothing. A name alone refuses a release,
@@ -62,6 +67,16 @@ _COMMON_TITLE = re.compile(
     r"(?:pilot|(?:season |series |grand |semi )?(?:finale?|premiere)|reunion|tb[ad]"
     r"|(?:(?:episode|chapter|part|week|day) )?"
     r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|[ivx]+))"
+)
+#: What dates are written with, and what an episode is called in other languages.
+_DATED = frozenset(
+    {"january", "february", "march", "april", "may", "june", "july", "august", "september"}
+    | {"october", "november", "december", "season", "series", "episode", "folge", "episodio"}
+    | {"aflevering", "capitulo", "chapitre", "avsnitt", "afsnit", "week", "day", "part", "chapter"}
+)
+#: The number of a part, however it is written: "Part 2", "Pt. II" and "(2)" are one.
+_PART_NUMBER = re.compile(
+    r"(?:\b(?:part|pt)\b[\s.:-]*(\d{1,2}|[ivx]+|one|two|three|four)\b|\((\d{1,2}|[ivx]+)\))", re.I
 )
 
 
@@ -207,6 +222,8 @@ class Whose:
     other: Show | None = None
     #: The other shows it may be of, where nothing is proved.
     among: tuple[Show, ...] = ()
+    #: The name has the title of that very episode of this one show, or of the *other*, alone.
+    titled: bool = False
 
 
 def plain_name(title: str) -> str:
@@ -319,15 +336,21 @@ def whose_name(
     shows = [ours, *here]
     keys = [ours._keys(places), *(n._keys(there(n)) for n in here)] if single else []
     by_title, end, start = _by_title(words, keys)
+    proof = min(by_title) if len(by_title) == 1 else None
     if single and not by_title and not end and _mostly(words, ours, places):
         by_title = {_OURS}
     leans = None
     elsewhere = _at_any(words, start, ours._all_keys) if single and _OURS not in by_title else 0
     if elsewhere and by_title and elsewhere >= end:
         # This show gives that title to another episode, and may have been numbered otherwise.
-        leans, by_title = shows[min(by_title)], set()
+        leans, by_title, proof = shows[min(by_title)], set(), None
     elif elsewhere and not end:
         by_title, end = {_OURS}, elsewhere
+    at = [places, *(there(n) for n in here)]
+    if proof is not None and _is_proof(words, start, end, shows, at, proof):
+        if proof == _OURS:
+            return Whose(titled=True)
+        return Whose(Says.OTHER, shows[proof], titled=True)
     year, sure = _year(words, end, start, frozenset().union(*keys), day)
     if parsed.year:
         # The number a show's own name ends on is no year ("Example Show 2099").
@@ -474,6 +497,41 @@ def _by_title(
     return set(), 0, tags
 
 
+def _is_proof(
+    words: Sequence[tuple[str, str]],
+    tags: int,
+    end: int,
+    shows: Sequence[Show],
+    at: Sequence[Collection[Place]],
+    who: int,
+) -> bool:
+    """Whether the title that ends at *end* of the *words*, which of *shows* the one *who* alone has
+    *at* its places, proves the name that show's: it is a telling one, and it is known what each of
+    the others calls its episode there."""
+    for show, places in zip(shows, at, strict=True):
+        titles = [told.title for place in places if (told := show.episodes.get(place))]
+        if any(not t or _folded(t) in ("tba", "tbd") for t in titles):
+            return False
+    there = [shows[who].episodes[p].title or "" for p in at[who] if p in shows[who].episodes]
+    return any(
+        _is_telling(title, shows)
+        for title in there
+        if any(_titled(words, start, _title_keys(title)) == end for start in range(tags + 1))
+    )
+
+
+def _is_telling(title: str, shows: Iterable[Show]) -> bool:
+    """Whether an episode's *title* tells whose it is: no number, date or word that many shows give
+    one, none very short, and none that is only a part of the shows' name."""
+    said = {folded for _, folded in _words(title)}
+    if _common(title) or sum(map(len, said)) < 4:
+        return False
+    if all(word.isdigit() or word in _DATED or word in _NUMBERS for word in said):
+        return False
+    names = (name for show in shows for name in (show.title, *show.names))
+    return not any(said <= {folded for _, folded in _words(name)} for name in names)
+
+
 def _at_any(words: Sequence[tuple[str, str]], tags: int, keys: Collection[str]) -> int:
     """Where a title of *keys* ends in the name, as ``_by_title`` looks for one; 0 for none, or for
     one many shows give an episode."""
@@ -607,8 +665,14 @@ def _folded(text: str) -> str:
 
 def _words(text: str) -> list[tuple[str, str]]:
     """The words of *text* that count, each as it stands and folded."""
-    text = re.sub(r"['’`]", "", text)
+    text = re.sub(r"['’`]", "", text.replace("_", " "))
+    text = _PART_NUMBER.sub(_as_figure, text)
     return [(w, f) for w in _WORD.findall(text) if (f := _folded(w)) not in _LEFT_OUT]
+
+
+def _as_figure(part: re.Match[str]) -> str:
+    number = (part[1] or part[2]).lower()
+    return f" {_NUMBERS.get(number, '1' if number == 'i' else number)} "
 
 
 def _tag(word: tuple[str, str]) -> bool:

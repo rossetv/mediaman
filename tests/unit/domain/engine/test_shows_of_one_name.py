@@ -723,12 +723,13 @@ def test_a_file_put_in_the_place_of_one_a_person_had_replaced_is_not_deleted(wor
     ("release", "name", "how"),
     [
         (SILENT, "old.mkv", namesakes.HAS_OWN),
-        (None, f"{FILED}.mkv", namesakes.HAS_OWN),
+        # The title it was filed with is this show's, whatever it is: that leaves a doubt.
+        (None, f"{FILED}.mkv", namesakes.RUNS),
         (None, f"{YEAR_AFTER}.mkv", namesakes.HAS_OWN),
         # Read in from its files, which are named by the show they were filed under.
         (FILED, f"{FILED}.mkv", namesakes.RUNS),
-        # Its release and its length disagree.
-        (RIGHT, "old.mkv", namesakes.RUNS),
+        # Its release has the year of this show, and its length disagrees.
+        ("Harbour.Lights.2005.S01E01.1080p.WEB-DL.x264-GRP", "old.mkv", namesakes.RUNS),
     ],
 )
 def test_a_file_whose_name_does_not_give_it_away_is_found_by_its_length(world, release, name, how):

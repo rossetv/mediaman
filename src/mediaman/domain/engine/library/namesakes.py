@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import posixpath
+import re
 import sqlite3
 import time
 from collections import defaultdict
@@ -44,6 +45,7 @@ from mediaman.domain.engine.decide.whose import (
     forms_of,
     going_by,
     places_in,
+    places_titled,
     runs_as,
     twice,
     whose_name,
@@ -77,6 +79,9 @@ READS_PER_LOOK = 20
 #: How many files are looked at to see how long the show itself runs, and how far two lengths may
 #: be apart.
 _BESIDE, _ALIKE = 12, 0.15
+#: How a file is named when it is filed ("Show - S01E02 - Title"): the title is of the episode it was
+#: filed as, whatever it is.
+_FILED = re.compile(r" - (?:S\d+E\d+[-E\d]*|\d{4}-\d{2}-\d{2}) - ", re.I)
 #: How long a disk rests after so many files of such a show.
 _REST_S = 15
 
@@ -361,8 +366,13 @@ class File:
     named: Show | None
     #: The shows it may be of where no name says so.
     among: tuple[Show, ...]
-    #: Whether its release name proves it this show's.
+    #: Whether its release name proves it this show's, or the title it was filed with speaks for that.
     proved: bool
+    #: Whether a name has the title of that very episode of this show, or of the one *named*, alone:
+    #: whose it is is sure, however long it runs.
+    titled: bool = False
+    #: The one of *among* whose episode a name has the title of, though this show gives it another.
+    leans: Show | None = None
 
     @property
     def said(self) -> bool:
@@ -372,6 +382,8 @@ class File:
     @property
     def length_tells(self) -> bool:
         """Whether how long it runs may show it to be another's, or must clear it of that."""
+        if self.titled:
+            return False
         return self.named is not None or any(_differ(self, other) for other in self.among)
 
     def theirs(self, other: Show) -> Collection[Place]:
@@ -478,10 +490,12 @@ def _judge_all(
         was = file.row["other_show_state"]
         length = file.row["length_seconds"] or lengths.get(file.row["id"])
         rivals = (*file.among, *([file.named] if file.named else []))
-        if length is None or any(other.series_id in away for other in rivals):
+        if any(other.series_id in away for other in rivals):
             continue
-        other, now = _judge(conn, file, length)
-        if other is not None and file.named is None:
+        if length is None and not file.titled:
+            continue
+        other, now = _judge(conn, file, length or 0)
+        if other is not None and length and file.named is None and file.leans is None:
             series_id = file.row["series_id"]
             if whole[0] != series_id:
                 whole = series_id, files_of(conn, series_id)
@@ -527,11 +541,19 @@ def runs_so_itself(
     unread = [f for f in near if f.row["length_seconds"] is None and f.path.is_file()]
     found = _read_lengths(conn, unread, read, should_stop)
     runs = [(f, f.row["length_seconds"] or found.get(f.row["id"])) for f in near]
-    # The guide is right about it, or the other show has no such episode, and will have none.
+    # Its name says so, the guide is right about it, or the other show has no such episode and will
+    # have none; one with a title of the other's says nothing, whatever its number.
     sure = [
         seconds
         for f, seconds in runs
-        if seconds and (fits(seconds, f.ours, f.places) or other.never_has(f.places))
+        if seconds
+        and (
+            f.titled
+            or (
+                (fits(seconds, f.ours, f.places) or other.never_has(f.places))
+                and not any(places_titled(name, other) for name in f.names)
+            )
+        )
     ]
     so = sum(abs(seconds - length) <= _ALIKE * length for seconds in sure)
     return so > 1 and so * 2 > len(sure)
@@ -553,7 +575,7 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[File]:
         ):
             # Its episode's title was not known when it came in.
             _note(conn, row, None, None)
-        if file.length_tells:
+        if file.length_tells or (file.titled and file.named is not None):
             found.append(file)
         elif row["other_show_state"] not in (None, TAKEN):
             _note(conn, row, None, None)
@@ -590,18 +612,36 @@ def files_of(conn: sqlite3.Connection, series_id: int) -> list[File]:
             for o in (going_by((by,), ours, others) if release is not None else ())
             if o.may_have(o.night(release.air_date) if release and release.air_date else places)
         )
-        if release is not None and not release.unparsed:
+        titled, leans = False, None
+        known = release is not None and not release.unparsed
+        if release is not None and known:
             said = whose_name(release, ours, places, others)
             named = said.other if said.says is Says.OTHER else None
-            proved = said.says is Says.OURS
-        if named is None and own is not None and not own.unparsed:
-            # A file is mostly named by this show's own episodes when it is filed, so its name
-            # says something only where it speaks for another show.
+            proved, titled = said.says is Says.OURS, said.titled
+            leans = said.other if said.says is Says.NOTHING else None
+            if titled and named is None and _FILED.search(row["release_title"]):
+                titled = False
+        if own is not None and not own.unparsed:
             said = whose_name(own, ours, places, others)
-            named = said.other if said.says is Says.OTHER else None
+            theirs = said.other if said.says is Says.OTHER else None
+            given = _FILED.search(posixpath.basename(row["relative_path"])) is not None
+            if said.titled and titled:
+                if theirs != named and not (given and theirs is None):
+                    # Two names with two shows' titles leave it open.
+                    named, titled = named or theirs, False
+            elif said.titled and theirs is not None:
+                named, titled = theirs, True
+            elif said.titled and not given:
+                named, proved, titled = None, True, True
+            elif said.titled and not known:
+                proved = True
+            elif theirs is not None and named is None and not titled:
+                named = theirs
+            elif said.says is Says.NOTHING:
+                leans = leans or said.other
         path = Path(folder, row["relative_path"])
         names = tuple(name for name in (release, own) if name is not None)
-        found.append(File(row, path, ours, places, names, named, among, proved))
+        found.append(File(row, path, ours, places, names, named, among, proved, titled, leans))
     return found
 
 
@@ -718,15 +758,21 @@ def _judge(conn: sqlite3.Connection, file: File, length: float) -> tuple[Show | 
         return other, HAS_OWN if own else LACKS
 
     if file.named is not None:
+        if file.titled:
+            return known(file.named)
         says = by_length(file.named, named=True)
         if says is Says.OTHER:
             return known(file.named)
         return file.named, LENGTH if says is Says.OURS else UNSURE
-    for other in file.among:
+    # Only the show whose title it has, where it has one: no third one for its length alone.
+    among = file.among if file.leans is None else (file.leans,)
+    for other in among:
         if by_length(other, named=False) is Says.OTHER:
             return (other, RUNS) if file.proved else known(other)
+    if file.leans is not None and not fits(length, file.ours, file.places):
+        return file.leans, UNSURE
     if not file.proved and twice(length, file.ours, file.places):
-        for other in file.among:
+        for other in among:
             if fits(length, other, file.theirs(other)):
                 return other, DOUBLE
     return None, None
