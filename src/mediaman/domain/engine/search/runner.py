@@ -2275,7 +2275,11 @@ class SearchRunner:
         if _on_its_way(conn, ctx.unit, pack) is not None:
             free = None  # nothing more would be fetched
         out = ctx.standings.keys() | ctx.active | search_state.stopped_items(conn, ctx.unit)
-        gaps = tuple(i for i in pack.episode_ids if i in ctx.wanted and i not in out)
+        gaps = tuple(
+            i
+            for i in pack.episode_ids
+            if i in ctx.wanted and i not in out and not failures.lacked_by_packs(conn, i)
+        )
         others = frozenset(pack.episode_ids) - set(gaps)
         if not gaps or not others:
             return verdict

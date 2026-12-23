@@ -77,9 +77,13 @@ def _arrives(home, release: str, *places: tuple[int, int]) -> None:
         total_bytes=0, remaining_bytes=0, in_history=True,
     )  # fmt: skip
     importer = Importer(
-        lambda: home.conn, clock=lambda: home.now.isoformat(), read=lambda _: 3000.0
+        lambda: home.conn,
+        clock=lambda: home.now.isoformat(),
+        read=lambda _: 3000.0,
+        next_release=lambda unit: home.parts[0].retry_next(unit, asked=False),
     )
     importer.import_job(done, str(job))
+    home.run_waiting()
 
 
 def _brought(home) -> set[tuple[int, int]]:
@@ -242,6 +246,32 @@ def test_a_pack_on_its_way_takes_the_episodes_whose_single_ones_die(home, monkey
     assert _holds(home, PACK) == [2, 3, 4, 5, 6]
     _arrives(home, PACK, *_season_one(1, 2, 3, 4, 5, 6))
     assert _brought(home) == set(_season_one(2, 3, 4, 5, 6))
+
+
+# With a fifth episode, which the first pack does hold, that one is imported and counts too.
+@pytest.mark.parametrize("episodes", [4, 5])
+def test_two_packs_without_an_episode_are_enough_and_single_ones_are_still_looked_for(
+    home, episodes
+):
+    here = {n: f"Example.Show.S01E0{n}.1080p.WEB-DL.x264-OLD" for n in (1, 2, 3)}
+    show = _season(home, episodes, here=here)
+    packs = [PACK.replace("GRP", group) for group in ("ONE", "TWO", "THREE", "FOUR")]
+    indexer = home.indexer(*(post(name, gb=8 + n) for n, name in enumerate(packs)))
+    home.press(Unit("tv", show, 1))
+
+    # None of them holds the fourth.
+    for turn in range(len(packs)):
+        if len(home.client.sent) > turn:
+            brought = [(1, n) for n in (1, 2, 3, 5) if n <= episodes]
+            _arrives(home, home.client.sent[turn], *brought)
+        home.pass_time(timedelta(days=8), timedelta(hours=12))
+
+    assert len(home.client.sent) == 2
+
+    indexer.posts.append(post(_single(4)))
+    home.pass_time(timedelta(days=15), timedelta(hours=12))
+
+    assert home.client.sent[2:] == [_single(4)]
 
 
 @pytest.mark.parametrize(("here", "waits"), [(9, False), (5, True)])
