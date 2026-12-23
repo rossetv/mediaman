@@ -8,6 +8,8 @@ caller never rewrites a segment it has not understood.
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 PACKET = 188
@@ -16,6 +18,8 @@ CLOCK = 90_000
 #: Samples in one AAC frame.
 FRAME_SAMPLES = 1024
 _PTS_WRAP = 1 << 33
+#: As long as a PES header gets; no more of a picture is read than this.
+_PES_HEADER_MAX = 9 + 255
 
 _ADTS_AAC = 0x0F
 _VIDEO_TYPES = frozenset({0x01, 0x02, 0x10, 0x1B, 0x24})
@@ -111,11 +115,13 @@ def parse(data: bytes) -> Segment:
     """Read *data*, one whole TS segment."""
     if not data or len(data) % PACKET:
         raise TsAudioError("not whole TS packets")
-    packets = [_payload(data, at) for at in range(0, len(data), PACKET)]
-    pmt_pid = _program_map_pid(packets)
-    video_pid, audio_pid = _streams(packets, pmt_pid)
-    video = _pes(packets, video_pid)
-    audio = _pes(packets, audio_pid)
+    # A damaged packet anywhere is refused, also one that nothing below reads.
+    for at in range(0, len(data), PACKET):
+        _place(data, at)
+    pmt_pid = _program_map_pid(_packets(data))
+    video_pid, audio_pid = _streams(_packets(data), pmt_pid)
+    video = _pes(data, video_pid, keep=_PES_HEADER_MAX)
+    audio = _pes(data, audio_pid)
     first_pts, adts = _audio(audio)
     return Segment(
         pmt_pid=pmt_pid,
@@ -127,8 +133,20 @@ def parse(data: bytes) -> Segment:
     )
 
 
+def _packets(data: bytes) -> Iterator[tuple[int, bool, bytes]]:
+    # Read one at a time: a segment holds too many packets to keep an object for each.
+    return (_payload(data, at) for at in range(0, len(data), PACKET))
+
+
 def _payload(data: bytes, at: int) -> tuple[int, bool, bytes]:
     """(PID, starts a unit, payload) of the packet at *at*."""
+    pid, start, begins = _place(data, at)
+    return pid, start, data[begins : at + PACKET]
+
+
+def _place(data: bytes, at: int) -> tuple[int, bool, int]:
+    """(PID, starts a unit, where its payload begins) of the packet at *at*; one without a
+    payload begins at its end."""
     if data[at] != 0x47:
         raise TsAudioError("lost TS sync")
     if data[at + 1] & 0x80:
@@ -143,11 +161,10 @@ def _payload(data: bytes, at: int) -> tuple[int, bool, bytes]:
         offset += 1 + data[at + 4]
         if offset > PACKET:
             raise TsAudioError("TS adaptation field too long")
-    payload = data[at + offset : at + PACKET] if control & 0x01 else b""
-    return pid, start, payload
+    return pid, start, at + (offset if control & 0x01 else PACKET)
 
 
-def _section(packets: list[tuple[int, bool, bytes]], pid: int, table_id: int) -> bytes:
+def _section(packets: Iterable[tuple[int, bool, bytes]], pid: int, table_id: int) -> bytes:
     """Body of the first table *table_id* on *pid*, after its 8-byte header, before its CRC."""
     for packet_pid, start, payload in packets:
         if packet_pid != pid or not start or not payload:
@@ -162,7 +179,7 @@ def _section(packets: list[tuple[int, bool, bytes]], pid: int, table_id: int) ->
     raise TsAudioError("table missing")
 
 
-def _program_map_pid(packets: list[tuple[int, bool, bytes]]) -> int:
+def _program_map_pid(packets: Iterable[tuple[int, bool, bytes]]) -> int:
     body = _section(packets, 0x0000, 0x00)
     pids = [
         ((body[i + 2] & 0x1F) << 8) | body[i + 3]
@@ -191,7 +208,7 @@ def no_picture(head: bytes) -> bool:
     return bool(kinds) and all(kind in _AUDIO_TYPES for kind, _ in kinds)
 
 
-def _streams(packets: list[tuple[int, bool, bytes]], pmt_pid: int) -> tuple[int, int]:
+def _streams(packets: Iterable[tuple[int, bool, bytes]], pmt_pid: int) -> tuple[int, int]:
     video: list[int] = []
     audio: list[int] = []
     for kind, pid in _kinds(packets, pmt_pid):
@@ -206,7 +223,7 @@ def _streams(packets: list[tuple[int, bool, bytes]], pmt_pid: int) -> tuple[int,
     return video[0], audio[0]
 
 
-def _kinds(packets: list[tuple[int, bool, bytes]], pmt_pid: int) -> list[tuple[int, int]]:
+def _kinds(packets: Iterable[tuple[int, bool, bytes]], pmt_pid: int) -> list[tuple[int, int]]:
     """(stream type, PID) of each stream the program map names."""
     body = _section(packets, pmt_pid, 0x02)
     if len(body) < 4:
@@ -219,18 +236,20 @@ def _kinds(packets: list[tuple[int, bool, bytes]], pmt_pid: int) -> list[tuple[i
     return kinds
 
 
-def _pes(packets: list[tuple[int, bool, bytes]], pid: int) -> list[tuple[int | None, bytes]]:
-    """(PTS, elementary bytes) of each PES on *pid*."""
+def _pes(data: bytes, pid: int, keep: int = sys.maxsize) -> list[tuple[int | None, bytes]]:
+    """(PTS, elementary bytes) of each PES on *pid*; a PES is read no further once *keep* bytes
+    of it are held."""
     units: list[bytearray] = []
-    for packet_pid, start, payload in packets:
+    for at in range(0, len(data), PACKET):
+        packet_pid, start, begins = _place(data, at)
         if packet_pid != pid:
             continue
         if start:
-            units.append(bytearray(payload))
-        elif units:
-            units[-1] += payload
-        else:
+            units.append(bytearray(data[begins : at + PACKET]))
+        elif not units:
             raise TsAudioError("stream starts inside a packet")
+        elif len(units[-1]) < keep:
+            units[-1] += data[begins : at + PACKET]
     out: list[tuple[int | None, bytes]] = []
     for unit in units:
         if len(unit) < 9 or unit[:3] != b"\x00\x00\x01":

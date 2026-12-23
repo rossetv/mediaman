@@ -9,6 +9,7 @@ import socket
 import ssl
 import threading
 import time
+import tracemalloc
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -3236,6 +3237,30 @@ def test_a_segment_too_big_to_level_that_did_not_say_so_plays_unlevelled_whole(
     assert _segment(levelling, stream_id, "alice", "00001.ts")[0] == b"1234567890ab"
     said = [r for r in caplog.records if "could not be levelled (too_big)" in r.getMessage()]
     assert len(said) == 1
+
+
+def test_a_segment_is_held_once_while_it_is_levelled_and_sent_in_pieces(
+    levelling, leveller, plex, monkeypatch
+):
+    piece, pieces = plex_stream._SEGMENT_CHUNK_BYTES, 32
+    stream_id = _start(levelling, level=True)
+    levelling.playlist(stream_id, "alice")
+    answer = _Chunked([], length=piece * pieces)
+    answer.chunks = (bytes([i]) * piece for i in range(pieces))
+    _segments_are(plex, monkeypatch, answer)
+    held: list[int] = []
+    leveller.on_level = lambda *_: held.append(tracemalloc.get_traced_memory()[0])
+
+    tracemalloc.start()
+    try:
+        segment = levelling.segment(SegmentRead(stream_id, "alice"), "00000.ts")
+    finally:
+        tracemalloc.stop()
+    sent = list(segment.chunks)
+
+    assert held[0] < piece * pieces * 1.5
+    assert max(map(len, sent)) == piece
+    assert b"".join(sent) == b"levelled " + b"".join(bytes([i]) * piece for i in range(pieces))
 
 
 def test_a_levelled_originals_room_is_held_until_its_segment_is_sent(levelling, plex, monkeypatch):

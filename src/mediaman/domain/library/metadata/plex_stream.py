@@ -19,7 +19,9 @@ the Plex address, a session URL or the token.
 from __future__ import annotations
 
 import contextlib
+import functools
 import http.client
+import io
 import itertools
 import json
 import logging
@@ -96,8 +98,9 @@ _SEGMENT_MAX_BYTES = 32 * 1024 * 1024
 _SEGMENT_CHUNK_BYTES = 256 * 1024
 # Enough of a segment's start for its PAT and program map, which Plex writes first.
 _PICTURE_HEAD_BYTES = 16 * ts_audio.PACKET
-# A levelled original's segment is held twice over, as Plex sent it and as levelled: two at once
-# take 384 MiB, which the container's 1 GiB has room for beside the rest.
+# A levelled original's segment is held twice over, as Plex sent it and as levelled, and three
+# times while ffmpeg's output is taken over: two at once take about 576 MiB, which the
+# container's 1 GiB has room for beside the rest.
 MAX_LEVELLED_ORIGINAL_READS = 2
 _PLAYLIST_MAX_BYTES = 4 * 1024 * 1024
 _SUBTITLE_MAX_BYTES = 8 * 1024 * 1024
@@ -639,6 +642,12 @@ class Segment:
     length: int | None
     #: Gives back the room it holds; run once it has been sent or given up.
     close: Callable[[], None] = lambda: None
+
+
+def _in_pieces(body: bytes) -> Iterator[bytes]:
+    """*body* a piece at a time: handed over whole, the server copies what it cannot send at once."""
+    step = _SEGMENT_CHUNK_BYTES
+    return (body[at : at + step] for at in range(0, len(body), step))
 
 
 def _length(response: requests.Response) -> int | None:
@@ -1219,21 +1228,23 @@ class StreamManager:
                 release()
                 self._unlevelled(stream, "too_big")
                 return Segment(chunks, content_type, declared)
-            held: list[bytes] = []
-            size = 0
+            held = io.BytesIO()
             for chunk in chunks:
-                held.append(chunk)
-                size += len(chunk)
-                if size > cap:
+                if held.tell() + len(chunk) > cap:
                     # What came so far goes first, then the rest as Plex sends it.
                     release()
                     self._unlevelled(stream, "too_big")
-                    return Segment(itertools.chain(held, chunks), content_type, declared)
-            body = self._level(stream, read, int(name[:-3]), b"".join(held))
+                    held.seek(0)
+                    so_far = iter(functools.partial(held.read, _SEGMENT_CHUNK_BYTES), b"")
+                    rest = itertools.chain(so_far, [chunk], chunks)
+                    return Segment(rest, content_type, declared)
+                held.write(chunk)
+            # getvalue hands over the buffer itself, so the segment is held once.
+            body = self._level(stream, read, int(name[:-3]), held.getvalue())
         except BaseException:
             release()
             raise
-        return Segment(iter([body]), content_type, len(body), release)
+        return Segment(_in_pieces(body), content_type, len(body), release)
 
     def _unlevelled(self, stream: _Stream, kind: str) -> None:
         """Say once of *stream* that a segment of it plays unlevelled, and why."""
