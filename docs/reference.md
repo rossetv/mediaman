@@ -39,4 +39,4 @@
 - Quality is Automatic, or a step from 1080p down to 480p.
 - It runs as one process.
 - Give its container no CPU limit (`cpus`) on a Mac: there a slow disk uses the limit up and the whole app freezes. `cpu_shares` is fine.
-- A very fast download can fill a shared disk before room is made. NZBGet then pauses until you resume it.
+- A very fast download can fill a shared disk before room is made. NZBGet then pauses, and mediaman resumes it once there is room.
