@@ -197,6 +197,10 @@ def test_a_name_with_its_year_puts_that_title_first_and_asks_no_ai(
     assert (out["early"], out["own"]) == (0, 0)
 
 
+def test_a_wish_and_a_year_that_only_begin_a_title_s_words_still_ask(named: dict) -> None:
+    assert named["begins"]["asked"] == 1
+
+
 def test_ask_ai_pressed_on_a_name_with_its_year_still_asks(named: dict) -> None:
     assert named["pressed"]["asked"] == 1
 

@@ -367,6 +367,7 @@ const scenarios = {
       subtitled: await run('Glass Orchard (2021)', subtitled),
       entered: await run('glass orchard 2021', whole, { enter: true }),
       pressed: await run('glass orchard 2021', whole, { press: true }),
+      begins: await run('horror 2024', [film(6, 'Horror Nights', 2024, false)], { enter: true }),
       wish: await run('best films of 1999', [], { enter: true }),
       like: await run('something like glass orchard but from the 80s', whole),
       otherYear: await run('glass orchard films 1999', whole),

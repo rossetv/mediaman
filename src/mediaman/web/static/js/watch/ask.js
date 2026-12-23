@@ -61,13 +61,13 @@
     return !!found && !TAIL.test(found[1]) && !STRONG.test(tidy(text));
   }
 
-  /* How *text*, a name with a year after it, names *title*: 2 by its whole name and year, 1 by the
-     words its name begins with (a subtitle follows) and its year, else 0. */
+  /* How *text*, a name with a year after it, names *title*: 2 by its whole name and year, 1 by its
+     name before a subtitle and its year, else 0. */
   function ofYear(text, title) {
     var found = YEARED.exec(titleWords(text));
     if (!found || String(title.year) !== found[2]) return 0;
     var whole = titleWords(title.title);
-    return whole === found[1] ? 2 : (whole.indexOf(found[1] + ' ') === 0 ? 1 : 0);
+    return whole === found[1] ? 2 : (titleWords(String(title.title).split(/: | [-–—] /)[0]) === found[1] ? 1 : 0);
   }
 
   /* Whether *text* is one of *titles*, those a search found: the whole of a name, its start, one
