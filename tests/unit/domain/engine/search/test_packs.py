@@ -274,6 +274,34 @@ def test_two_packs_without_an_episode_are_enough_and_single_ones_are_still_looke
     assert home.client.sent[2:] == [_single(4)]
 
 
+def test_single_episodes_that_came_to_nothing_do_not_count_against_packs(home):
+    here = {n: f"Example.Show.S01E0{n}.1080p.WEB-DL.x264-OLD" for n in (1, 2, 3)}
+    show = _season(home, 4, here=here)
+    (fourth,) = home.conn.execute(
+        "SELECT id FROM engine_episodes WHERE episode_number = 4"
+    ).fetchone()
+    for n in (1, 2):
+        grab = state.begin_grab(
+            home.conn,
+            tracking_id=f"earlier-{n}",
+            kind="tv",
+            title_id=show,
+            release_title=_single(4).replace("GRP", f"OLD{n}"),
+            origin="backlog",
+            now=home.now.isoformat(),
+            episode_ids=(fourth,),
+        )
+        for step in ("completed", "importing", "failed"):
+            state.set_grab_state(
+                home.conn, grab, step, home.now.isoformat(), error=failures.NOTHING_TO_IMPORT
+            )
+    home.indexer(post(PACK, gb=8))
+
+    home.press(Unit("tv", show, 1))
+
+    assert home.client.sent == [PACK]
+
+
 @pytest.mark.parametrize(("here", "waits"), [(9, False), (5, True)])
 def test_titles_go_for_a_pack_only_while_half_of_it_is_missing(home, monkeypatch, here, waits):
     there = {n: f"Example.Show.S01E{n:02d}.1080p.WEB-DL.x264-OLD" for n in range(1, here + 1)}

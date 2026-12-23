@@ -140,13 +140,7 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
         taken.append(pick)
         covered.update(pick.episode_ids)
         ordered = [_beside(c, pick, ctx) for c in ordered]
-    for candidate in ordered:
-        held = set(candidate.episode_ids)
-        if held & covered or not held & ctx.wanted:
-            continue
-        taken.append(candidate)
-        covered |= held
-    for candidate in last:
+    for candidate in (*ordered, *last):
         left = uncovered(candidate, covered, ctx)
         if left is not None and not ctx.wanted.isdisjoint(left.episode_ids):
             taken.append(left)

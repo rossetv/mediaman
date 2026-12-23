@@ -954,7 +954,7 @@ class SearchRunner:
                     return "grabbed" if grabbed else "out_of_time"
                 slots = _slots(pick, ctx)
                 if pick.season_pack and _on_its_way(self._connect(), ctx.unit, pick) is not None:
-                    if self._add_to_download(pick, ctx, slots):
+                    if self._add_to_download(pick, ctx.unit, slots):
                         grabbed += 1
                         covered.update(slots)
                     continue
@@ -1051,13 +1051,13 @@ class SearchRunner:
             return "none_taken" if unsent else search_state.IN_LINE
         return search_state.HELD_BACK if full else "grab_failed"
 
-    def _add_to_download(self, pack: Candidate, ctx: TitleContext, slots: Sequence[int]) -> bool:
-        """Have the download *pack* is coming by bring *slots* too, where they are still wanted."""
+    def _add_to_download(self, pack: Candidate, unit: Unit, slots: Sequence[int]) -> bool:
+        """Have the download *pack* is coming by bring *slots* too."""
         conn = self._connect()
         try:
             with state.own_transaction(conn):
-                coming = _on_its_way(conn, ctx.unit, pack)
-                if coming is None or not still_wanted(conn, ctx, slots, self._clock()):
+                coming = _on_its_way(conn, unit, pack)
+                if coming is None:
                     return False
                 conn.executemany(
                     "INSERT INTO engine_grab_items (grab_id, episode_id) VALUES (?, ?)",
@@ -2212,7 +2212,7 @@ class SearchRunner:
         the pack for those that are missing alone, which leaves every file where it is."""
         pack = verdict.candidate
         series = pack.parsed.series
-        if chosen(pack, ctx) or series is None or series.is_multi_season:
+        if series is None or series.is_multi_season:
             return verdict
         if all(r.kind is RejectionKind.ROOM for r in verdict.rejections):
             return verdict
@@ -2232,7 +2232,6 @@ class SearchRunner:
             standings={},
             wanted=ctx.wanted | others,
             active=ctx.active - others,
-            evicted=ctx.evicted - others,
         )
         part = replace(pack, episode_ids=gaps)
         if spares := spares_titles(part, ctx):
@@ -2331,17 +2330,14 @@ class SearchRunner:
 
 
 def _on_its_way(conn: sqlite3.Connection, unit: Unit, pack: Candidate) -> int | None:
-    """The title's download that fetches the very release of *pack* and has yet to be looked
-    through."""
-    for post in (pack, *pack.fallbacks):
-        row = conn.execute(
-            "SELECT id FROM engine_grabs WHERE kind = ? AND title_id = ? AND indexer_id = ?"
-            " AND guid = ? AND state IN ('sending', 'queued', 'downloading')",
-            (unit.kind, unit.title_id, post.indexer_id, post.guid),
-        ).fetchone()
-        if row is not None:
-            return int(row[0])
-    return None
+    """The title's download of the release of *pack*, by whichever indexer, that has yet to be
+    looked through."""
+    rows = conn.execute(
+        "SELECT id, release_title FROM engine_grabs WHERE kind = ? AND title_id = ?"
+        " AND state IN ('sending', 'queued', 'downloading')",
+        (unit.kind, unit.title_id),
+    )
+    return next((int(r[0]) for r in rows if name_key(r[1]) == name_key(pack.name)), None)
 
 
 def _beside_the_others(verdict: Verdict) -> Verdict:
