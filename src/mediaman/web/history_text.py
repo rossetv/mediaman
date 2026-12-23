@@ -102,7 +102,10 @@ def shown_detail(action: str, detail: str | None) -> str | None:
     """An event's stored text as History shows it."""
     if detail and action in ("delete_replaced", "downloaded"):
         detail = _TMDB_ID_RE.sub("", _REPLACED_IDS_RE.sub("", detail))
-    return nameless(detail) if detail else detail
+    if detail:
+        # Older rows hold these words.
+        detail = nameless(detail.replace("Kept for forever", "Kept forever", 1))
+    return detail
 
 
 def event_title(action: str, media_item_id: str, detail: str | None) -> str:

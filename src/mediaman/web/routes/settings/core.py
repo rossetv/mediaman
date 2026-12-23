@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 #: Each URL field, by the name the page gives it.
 _URL_LABELS: dict[str, str] = {
-    "base_url": "Base URL",
+    "base_url": "Web address",
     "plex_url": "Plex URL",
     "plex_public_url": "Plex Public URL",
     "docker_proxy_url": "Docker proxy URL",

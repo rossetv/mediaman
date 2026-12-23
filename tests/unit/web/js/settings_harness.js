@@ -1468,7 +1468,7 @@ const scenarios = {
     const save = h.add('button', { id: 'btn-save' }, bar);
     const status = h.add('span', { id: 'save-status' }, bar);
     const url = h.add('input', { id: 'base_url', type: 'text' });
-    url.setAttribute('aria-label', 'Base URL');
+    url.setAttribute('aria-label', 'Web address');
     h.add('input', { id: 'min_age_days', type: 'number' }).setAttribute('aria-label', 'Minimum age in days');
     h.ctx.MM.api = { poll: (fn) => fn,
       put: () => Promise.reject({ status: 422, data: { detail: [
@@ -1496,7 +1496,7 @@ const scenarios = {
     h.add('span', { id: 'save-status' }, bar);
     const urlRow = h.add('div', { className: 'setg-row' }, page);
     const url = h.add('input', { id: 'base_url', type: 'text' }, urlRow);
-    url.setAttribute('aria-label', 'Base URL');
+    url.setAttribute('aria-label', 'Web address');
     const ageRow = h.add('div', { className: 'setg-row' }, page);
     const box = h.add('div', { className: 'thresh-field' }, ageRow);
     const age = h.add('input', { id: 'min_age_days', type: 'number', value: '30' }, box);

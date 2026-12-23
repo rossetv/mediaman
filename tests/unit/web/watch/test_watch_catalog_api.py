@@ -2070,8 +2070,9 @@ class TestTitleDownloadNotify:
     OWN = "viewer@example.com"
 
     @pytest.fixture(autouse=True)
-    def mail_set_up(self, monkeypatch):
+    def mail_set_up(self, monkeypatch, conn):
         """The server can send mail unless a test turns it off."""
+        insert_settings(conn, base_url="https://watch.example.org")
         state = {"on": True}
         monkeypatch.setattr(
             catalog_api, "load_mailer", lambda conn, key: object() if state["on"] else None
@@ -2101,6 +2102,12 @@ class TestTitleDownloadNotify:
 
     def test_mail_is_none_without_an_address(self, viewer, library, tmdb, arr):
         assert self._mail(viewer) == "none"
+
+    def test_mail_invites_nobody_while_no_web_address_is_set(self, viewer, library, tmdb, arr):
+        library.execute("DELETE FROM settings WHERE key = 'base_url'")
+        library.commit()
+
+        assert self._mail(viewer) is None
 
     def test_mail_says_nothing_where_the_server_cannot_send_mail(self, emailed, mail_set_up):
         mail_set_up["on"] = False

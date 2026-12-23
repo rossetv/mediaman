@@ -125,7 +125,7 @@ def test_the_side_list_and_the_weekly_email_speak_of_eviction_and_the_weekly_ema
     assert "Cleanup" in names and "Cleanup rules" not in names
     for said in (
         "Storage, weekly email, services",
-        "Base URL, weekly email, AI",
+        "Web address, weekly email, AI",
         "Libraries, folders<",
     ):
         assert said in html, said

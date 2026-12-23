@@ -205,7 +205,7 @@
         <input class="inp" type="email" id="account-email" autocomplete="email" inputmode="email" placeholder="you@example.com" value="{{ email or '' }}" aria-describedby="account-email-sub account-email-result">
         <span class="me-msg" id="account-email-result" role="status"></span>
       </div>
-      <div class="yo-note nt-sub" id="account-email-sub"{% if mail_ready %} data-live{% endif %}>{% if mail_ready %}{{ "Where your emails go." if email else "Add the address you want these sent to." }}{% elif role == "admin" %}Email isn’t set up, so no emails are sent. <a class="yo-link" href="/?you=settings/integrations/email">Set it up in Settings, under Integrations.</a>{% else %}Email isn’t set up on this server, so no emails are sent. Ask an admin.{% endif %}</div>
+      <div class="yo-note nt-sub" id="account-email-sub"{% if mail_ready and not no_address %} data-live{% endif %}>{% if no_address and role == "admin" %}No email can be saved until mediaman has a web address. <a class="yo-link" href="/?you=settings/general">Set it in Settings, under General &amp; Schedule.</a>{% elif no_address %}No email can be saved yet. Ask an admin to give mediaman its web address.{% elif mail_ready %}{{ "Where your emails go." if email else "Add the address you want these sent to." }}{% elif role == "admin" %}Email isn’t set up, so no emails are sent. <a class="yo-link" href="/?you=settings/integrations/email">Set it up in Settings, under Integrations.</a>{% else %}Email isn’t set up on this server, so no emails are sent. Ask an admin.{% endif %}</div>
       <div class="nt-wait" id="account-email-pending"{% if not pending_email %} hidden{% endif %}>
         <span class="yo-row__ico yo-ico--orange nt-wait__ico">{{ c.icon("i-envelope") }}</span>
         <p class="nt-wait__text">Waiting for you to confirm <b id="account-email-pending-to">{{ pending_email or '' }}</b></p>
@@ -220,7 +220,7 @@
       {{ choice("ready", "i-circle-check", "green", "When something I asked for is ready", "One email when it’s in the library.") }}
       {{ choice("updates", "i-magnifying-glass", "blue", "Updates while it’s being searched for", "Only if it’s still looking after an hour, or can’t be found.") }}
     </div>
-    <p class="yo-note nt-why" id="account-notify-why">{{ "Each one saves as you switch it." if email else "Add an email to get these." }}</p>
+    <p class="yo-note nt-why" id="account-notify-why"{% if no_address %} data-no-address{% endif %}>{{ "Each one saves as you switch it." if email else "These go to your email." if no_address else "Add an email to get these." }}</p>
       <div class="yo-foot"><button class="btn btn--primary" type="submit" id="account-submit-email" disabled>Save email</button></div>
     </form>
   </div>
