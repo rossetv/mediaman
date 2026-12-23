@@ -241,6 +241,7 @@ class FakeEngine:
                 search.looking, search.last = False, self._now
                 if unit in unfound:
                     search.count += 1
+                    search.sought = True
 
     def progress(self, ref: str, remaining_bytes: int, *, bytes_per_second: int = 0) -> None:
         grab = self._download(ref)
