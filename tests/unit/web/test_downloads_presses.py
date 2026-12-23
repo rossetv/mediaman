@@ -183,14 +183,6 @@ def test_stop_of_a_show_partly_here_keeps_later_episodes_coming(fake, admin):
     assert _seasons_still_to_come(fake) == {3}
 
 
-def test_stop_is_refused_while_all_of_it_is_being_imported(fake, admin):
-    fake.add_title(FILM)
-    fake.downloaded(_downloading(fake, _release(FILM, "one")))
-
-    assert _refused(_press(admin, "movie-501", "stop")) == (409, "importing")
-    assert fake.states([FILM])[FILM].status is not TitleStatus.NOT_WANTED
-
-
 def test_stop_of_a_show_that_names_no_season_is_refused(fake, admin):
     fake.add_title(SHOW)
 
@@ -207,48 +199,64 @@ def test_stop_reaches_what_the_download_program_still_unpacks(fake, admin):
     assert fake.queue() == ()
 
 
-def _page_stop(conn, key: str, *keep: int) -> dict:
-    """The body the panel's Stop sends for the row *key* as the list tells it, made by the page's
-    own script; with *keep*, those seasons alone are left ticked in its dialog."""
-    listed = titles.answer(conn, "0" * 64, "alex", admin=True)["items"]
-    item = next(i for i in listed if i["key"] == key)
-    result = run_node(LIST_PAGE, "stopBody", json.dumps(item), json.dumps(keep))
+def _page_cancel(conn, key: str) -> dict:
+    """The body the panel's Cancel sends for the row *key*, made by the page's own script."""
+    titles.forget_built()
+    listed = titles.glance(conn, "0" * 64, "alex", admin=True)["arriving"]
+    row = next(i for i in listed if i["key"] == key)
+    result = run_node(LIST_PAGE, "cancelBody", json.dumps(row))
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
 
 @pytest.mark.parametrize(
-    ("followed", "keep", "left"),
-    [
-        (frozenset({1}), (), set()),
-        (frozenset({1, 2}), (), set()),
-        (frozenset({1, 2}), (2,), {1}),
-    ],
-    ids=["one season", "both of two", "one of two"],
+    ("media", "episodes"),
+    [(FILM, ()), (SHOW, (EpisodeRef(1, 1),)), (TitleKey("tv", 602), (EpisodeRef(0, 1),))],
+    ids=["a film", "a show", "specials alone"],
 )
-def test_the_page_s_stop_of_a_show_is_taken_by_the_route(fake, admin, conn, followed, keep, left):
-    fake.add_title(SHOW, followed)
-
-    _keys(_press(admin, "tv-601", "stop", **_page_stop(conn, "tv-601", *keep)))
-
-    assert _seasons_still_to_come(fake) == left
-
-
-def test_the_page_s_stop_of_specials_alone_is_taken_by_the_route(fake, admin, conn):
+def test_the_page_s_cancel_is_taken_by_the_route_and_what_it_answers_asks_again(
+    fake, admin, conn, app_factory, media, episodes
+):
     fake.know_show(602, "Quiet Mill", tvdb_id=902, seasons={0: [date(2025, 1, 1)]})
-    fake.add_title(TitleKey("tv", 602), frozenset({0}))
+    fake.add_title(media, frozenset(e.season for e in episodes) or None)
+    _downloading(fake, _release(media, "one", *episodes))
+    key = f"{media.kind}-{media.tmdb_id}"
 
-    _keys(_press(admin, "tv-602", "stop", **_page_stop(conn, "tv-602")))
+    reply = _press(admin, key, "stop", **_page_cancel(conn, key))
 
-    assert fake.queue() == ()
+    assert key not in _keys(reply) and fake.queue() == ()
+    said = reply.json()
+    assert (said["arrived"], said["all"]) == (0, False)
+    app = app_factory(manage_api.router, conn=conn)
+    page = TestClient(app)
+    page.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "alex"))
+    for again in said["again"]:
+        asked = page.post(f"/api/watch/manage/tmdb-{key}/wanted", json={"wanted": True, **again})
+        assert asked.status_code == 200, asked.text
+    assert [q.key for q in fake.queue()] == [media]
 
 
-def test_the_page_s_stop_of_a_film_is_taken_by_the_route(fake, admin, conn):
+def test_a_cancel_says_what_had_arrived_and_asks_again_for_the_rest_alone(fake, admin):
+    _here(fake, 1)
+    _downloading(fake, _release(SHOW, "two", EpisodeRef(1, 2)))
+
+    # As the page still had it: the first was on its way.
+    said = _press(admin, "tv-601", "stop", seasons=[1], episodes=[[1, 1], [1, 2]]).json()
+
+    assert (said["arrived"], said["all"]) == (1, False)
+    assert said["again"] == [{"season": 1, "episodes": [2]}]
+
+
+@pytest.mark.parametrize("filed", [False, True], ids=["being put in its place", "in its place"])
+def test_a_cancel_that_comes_too_late_says_it_is_all_here(fake, admin, filed):
     fake.add_title(FILM)
+    ref = _downloading(fake, _release(FILM, "one"))
+    (fake.finish if filed else fake.downloaded)(ref)
 
-    _keys(_press(admin, "movie-501", "stop", **_page_stop(conn, "movie-501")))
+    said = _press(admin, "movie-501", "stop").json()
 
-    assert fake.states([FILM])[FILM].status is TitleStatus.NOT_WANTED
+    assert (said["all"], said["again"]) == (True, [])
+    assert fake.states([FILM])[FILM].status is not TitleStatus.NOT_WANTED
 
 
 def _here(fake: FakeEngine, *numbers: int) -> None:
@@ -360,25 +368,7 @@ def test_the_tools_cancel_of_a_held_copy_keeps_what_is_here_wanted(fake, client,
         assert _still_wanted(fake)
 
 
-# --- Resume, Look now, another copy, Remove ------------------------------------------------
-
-
-def test_resume_goes_on_with_a_paused_download_once(fake, admin):
-    fake.add_title(FILM)
-    fake.pause(_downloading(fake, _release(FILM, "one")))
-
-    _keys(_press(admin, "movie-501", "resume"))
-
-    assert _queued(fake)[0][1] is not QueueStatus.PAUSED
-    assert _refused(_press(admin, "movie-501", "resume")) == (409, "changed")
-
-
-def test_resume_is_refused_while_the_whole_download_program_is_paused(fake, admin):
-    fake.add_title(FILM)
-    fake.pause(_downloading(fake, _release(FILM, "one")))
-    fake.pause_client()
-
-    assert _refused(_press(admin, "movie-501", "resume")) == (409, "client_paused")
+# --- Look now, another copy ----------------------------------------------------------------
 
 
 def test_look_now_searches_once_however_often_it_is_pressed(fake, admin, monkeypatch):
@@ -410,74 +400,6 @@ def test_another_copy_takes_the_place_of_a_stuck_download_once(fake, admin):
     assert _refused(_press(admin, "movie-501", "another")) == (409, "not_stuck")
 
 
-@pytest.mark.parametrize(("size", "left"), [(9000, "held"), (2000, "small")])
-def test_a_smaller_copy_drops_the_held_one_only_when_there_is_one(fake, admin, size, left):
-    fake.add_title(FILM)
-    fake.hold(_downloading(fake, _release(FILM, "held")), NO_ROOM)
-    fake.offer(_release(FILM, "small" if left == "small" else "bigger", size=size))
-
-    reply = _press(admin, "movie-501", "another", smaller=True)
-
-    assert [name for name, _ in _queued(fake)] == [left]
-    if left == "held":
-        assert _refused(reply) == (409, "none_smaller")
-
-
-def test_a_smaller_copy_is_not_looked_for_in_place_of_one_a_person_chose(fake, admin):
-    chosen, other = EpisodeRef(1, 1), EpisodeRef(1, 2)
-    fake.add_title(SHOW, frozenset({1}))
-    fake.finish(_downloading(fake, _release(SHOW, "there", chosen)))
-    fake.hold(_downloading(fake, _release(SHOW, "held", other)), NO_ROOM)
-    fake.make_room(100)
-    fake.offer(_release(SHOW, "chosen", chosen))
-    fake.grab(_release(SHOW, "chosen", chosen), replace_existing=True, picked=True, waits=True)
-    fake.offer(_release(SHOW, "small", other, size=50))
-    fake.offer(_release(SHOW, "small too", chosen, size=50))
-
-    assert _press(admin, "tv-601", "another", smaller=True).status_code == 200
-
-    assert {name for name, _ in _queued(fake)} == {"chosen", "small"}
-
-
-def _leftovers(conn) -> str:
-    """The key of the one row of leftovers, as an admin's list has it."""
-    forget_built()
-    rows = titles.built(conn, "0" * 64).rows
-    (key,) = [row.item["key"] for row in rows if row.item["state"] == "kept"]
-    return key
-
-
-def _row(reply, key: str) -> dict:
-    assert reply.status_code == 200, reply.text
-    return next(i for i in reply.json()["items"] if i["key"] == key)
-
-
-def _listed(conn, key: str) -> dict:
-    items = titles.answer(conn, "0" * 64, "alex", admin=True)["items"]
-    return next(i for i in items if i["key"] == key)
-
-
-def test_clear_takes_away_the_row_of_a_finished_try_for_another_copy(fake, admin, conn):
-    stamp = now_utc().isoformat()
-    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
-    store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
-    grab = state.begin_grab(
-        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="one",
-        origin="upgrade", now=stamp, movie_id=movie,
-    )  # fmt: skip
-    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
-        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'none_taken')",
-        (movie, stamp, stamp),
-    )
-    conn.commit()
-
-    assert "movie-501:tried" not in _keys(_press(admin, "movie-501:tried", "clear"))
-
-    assert _refused(_press(admin, "movie-501:tried", "clear")) == (404, "gone")
-
-
 @pytest.mark.parametrize("media", [SHOW, FILM], ids=["show", "film"])
 def test_stop_ends_a_search_for_another_copy_and_leaves_no_row(fake, admin, conn, media):
     stamp = now_utc().isoformat()
@@ -504,7 +426,7 @@ def test_stop_ends_a_search_for_another_copy_and_leaves_no_row(fake, admin, conn
 
     assert reply.status_code == 200, reply.text
     # A film that has just arrived keeps its row for that.
-    assert not {item["state"] for item in reply.json()["items"]} & {"searching", "tried"}
+    assert not {item["state"] for item in reply.json()["items"]} & {"searching"}
     assert search_state.claim_next(conn, stamp) is None
     if media.kind == "movie":
         assert _still_wanted(fake)
@@ -528,14 +450,14 @@ def test_a_press_while_the_queue_cannot_be_read_says_so_and_not_that_it_is_gone(
 
 def test_presses_sent_too_often_are_refused_with_how_long_to_wait(fake, admin):
     allowed = downloads_act._ITEM_ACTION_LIMITER._max_attempts
-    assert {_press(admin, "movie-9", "resume").status_code for _ in range(allowed)} == {404}
+    assert {_press(admin, "movie-9", "look").status_code for _ in range(allowed)} == {404}
 
-    reply = _press(admin, "movie-9", "resume")
+    reply = _press(admin, "movie-9", "look")
 
     assert _refused(reply) == (429, "too_many_requests") and reply.json()["retry_after"] > 0
 
 
-@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear", "remove", "use"])
+@pytest.mark.parametrize("press", ["stop", "another", "look"])
 def test_only_an_admin_may_press_what_acts_on_the_downloads(fake, client, press):
     fake.add_title(FILM)
 

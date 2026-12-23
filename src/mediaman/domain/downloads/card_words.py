@@ -15,8 +15,6 @@ from mediaman.domain.setup.progress import setup_note
 class Says(TypedDict):
     text: str
     icon: str
-    #: Only a person can put it right: an admin is told "Needs you" instead of ``text``.
-    stuck: bool
     #: It is in place and only for Plex to list: nothing to say of a title Plex has.
     arriving: bool
 
@@ -27,36 +25,34 @@ _WORDS: Final[Mapping[str, tuple[str, str]]] = {
     "downloading": ("Downloading", "i-arrow-down"),
     "almost_ready": ("Nearly there", "i-check"),
     "waiting_for_space": (label(False), "i-hard-drive"),
-    "queued": ("Up next", "i-clock"),
-    "paused": ("Paused", "i-clock"),
+    "queued": ("Getting it", "i-download"),
+    "paused": ("On hold", "i-clock"),
 }
 
 
 def _search_words(item: titles.Item) -> str:
     told = item.get("told", "")
-    if item.get("looking") or told == "another":
+    if item.get("looking") or told in ("another", "turn"):
         return "Looking for a copy"
     # One whose folder waits for a yes is not looked for, whatever the last search said.
-    if told == "news_server" or item.get("asks"):
+    if told in ("news_server", "library_away") or item.get("asks"):
         return "On hold"
-    if told == "turn":
-        return "Not looked for yet"
-    if item["state"] == "given_up":
-        return "Couldn’t find it"
-    return "Last copy failed" if told == "failed" else "Not found yet"
+    if told in ("no_space", "unsure_no_space"):
+        return label(False)
+    return "Not available yet"
 
 
 def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     item, state = row.item, row.item["state"]
     if row.is_arrival:
-        return {"text": "Nearly there", "icon": "i-check", "stuck": False, "arriving": True}
+        return {"text": "Nearly there", "icon": "i-check", "arriving": True}
     if state == "needs_attention" or (state == "paused" and item.get("stuck")):
-        # What takes the place of a file that plays goes on by itself, as its page says: only
-        # Downloads asks about it, where a press can make the room.
-        if item.get("by_itself"):
+        text, icon = "Not available yet", "i-magnifying-glass"
+        if item.get("stuck") == "room":
             text, icon = _WORDS["waiting_for_space"]
-            return {"text": text, "icon": icon, "stuck": False, "arriving": False}
-        return {"text": "Delayed", "icon": "i-circle-exclamation", "stuck": True, "arriving": False}
+        elif state == "paused" or item.get("stuck") in ("disk", "paused"):
+            text, icon = _WORDS["paused"]
+        return {"text": text, "icon": icon, "arriving": False}
     if state in _SEARCHED:
         if item.get("copy") and not (item.get("looking") or item.get("told") == "another"):
             return None  # it is here, and only no other copy of it has been found
@@ -71,11 +67,12 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
             text = "On hold"
     else:
         return None
-    return {"text": text, "icon": icon, "stuck": False, "arriving": False}
+    return {"text": text, "icon": icon, "arriving": False}
 
 
 def as_told(says: Says, *, admin: bool) -> str:
-    return "Needs you" if says["stuck"] and admin else says["text"]
+    """The words, the same for everybody."""
+    return says["text"]
 
 
 def of_titles(conn: sqlite3.Connection) -> dict[str, Says]:

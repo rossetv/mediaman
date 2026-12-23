@@ -27,7 +27,6 @@ from mediaman.domain.downloads.queue import (
 from mediaman.domain.downloads.queue.from_engine import key_of, ref_of
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine.api import (
-    CLIENT_PAUSED,
     AlreadyImporting,
     Engine,
     EngineError,
@@ -35,7 +34,6 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     EventKind,
     QueueItem,
-    QueueStatus,
     TitleKey,
     UnknownDownload,
     UnknownTitle,
@@ -558,7 +556,7 @@ def find_row(conn: sqlite3.Connection, secret_key: str, key: str) -> Row:
 def _check_offered(row: Row, press: Press) -> None:
     """Refuse a press the row no longer offers."""
     if press not in row.item["can"]:
-        if press in ("another", "smaller"):
+        if press == "another":
             raise JobError("not_stuck", _NOT_STUCK)
         raise JobError("changed", _CHANGED)
 
@@ -578,6 +576,67 @@ def stop_row(conn: sqlite3.Connection, row: Row, seasons: Collection[int] = ()) 
     if of_a_show and not seasons and not _looks_again(row):
         raise JobError("changed", _CHANGED)
     stop_title(conn, row, seasons)
+
+
+def cancel_row(
+    conn: sqlite3.Connection, row: Row, seasons: Collection[int], shown: Collection[tuple[int, int]]
+) -> dict[str, object]:
+    """stop_row, and what became of it: ``arrived``, how many of the episodes *shown* as arriving
+    are here all the same, ``all``, whether everything is, and ``again``, what asks for what was
+    stopped once more, a season at a time; none of a copy of what is here."""
+    key, engine = row.media, _engine()
+    copy = "copy" in row.item
+    picked = {
+        e
+        for p in row.parts
+        if not p.another
+        for e in p.episodes
+        if not seasons or e.season in seasons
+    } | {EpisodeRef(*e) for e in shown}
+
+    def here() -> set[EpisodeRef | None]:
+        """What has a file or is being put in its place; None stands for a film."""
+        going = [q for q in engine.queue() if q.key == key and not q.stoppable]
+        if key.kind == "movie":
+            return {None} if going or engine.files_of(key) else set()
+        there = [s.episode for s in engine.episodes(key) if s.has_file]
+        return {*there, *(e for q in going for e in q.episodes)}
+
+    # Of a show with nothing here all is stopped, and with it what is still to come.
+    followed = (
+        key.kind == "tv"
+        and conn.execute(
+            "SELECT 1 FROM engine_series WHERE tmdb_id = ? AND monitor_new != 'none'",
+            (key.tmdb_id,),
+        ).fetchone()
+    )
+    listed = {e.season for p in row.parts for e in p.episodes}
+    if copy:
+        stop_row(conn, row, seasons)
+        return {"arrived": 0, "all": False, "again": []}
+    try:
+        whole = not engine.files_of(key)
+        try:
+            stop_row(conn, row, seasons)
+        except JobError as exc:
+            # It may have come in while it was pressed.
+            came = exc.code in ("importing", "changed") and here()
+            if not came or not (key.kind == "movie" or (picked and picked <= came)):
+                raise
+        there = here()
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    if key.kind == "movie":
+        return {"arrived": len(there), "all": bool(there), "again": [] if there else [{}]}
+    left = sorted(picked - there, key=lambda e: (e.season, e.number))
+    again: list[dict[str, object]] = []
+    if left and whole and followed and listed <= (set(seasons) or listed):
+        return {"arrived": 0, "all": False, "again": [{}]}
+    for season in sorted({e.season for e in left}):
+        numbers = [e.number for e in left if e.season == season]
+        again.append({"season": season} | ({} if whole else {"episodes": numbers}))
+    arrived = sum(EpisodeRef(*e) in there for e in set(shown))
+    return {"arrived": arrived, "all": not left, "again": again}
 
 
 def _looks_again(row: Row) -> bool:
@@ -681,23 +740,6 @@ def _stop_show(
     return downloads
 
 
-def resume_row(row: Row) -> None:
-    """Go on with each of *row*'s downloads paused by itself."""
-    engine = _engine()
-    try:
-        # Of the whole client paused no download can be resumed by itself.
-        if CLIENT_PAUSED in engine.health().problems:
-            raise JobError("client_paused", "The download program is paused. Resume it first.")
-        _check_offered(row, "resume")
-        resumed = [engine.resume(d.ref) for d in row.downloads if d.status is QueueStatus.PAUSED]
-    except EngineError as exc:
-        raise _engine_error(exc) from exc
-    finally:
-        forget_built()
-    if not any(resumed):
-        raise JobError("changed", "It’s not paused any more.")
-
-
 def look_now(row: Row) -> None:
     """Search at once for what *row*'s title is missing; nothing more while a search is on."""
     if row.item.get("looking"):
@@ -714,48 +756,14 @@ def look_now(row: Row) -> None:
         raise JobError("changed", "There’s nothing left to look for.")
 
 
-def _stuck(row: Row, why: str) -> list[QueueItem]:
-    """The downloads of *row* that wait for a person for *why*: "room" or "other"."""
-    return [
-        p.download
+def another_copy(row: Row) -> None:
+    """Drop each download of *row* that is stuck, and have the engine fetch another copy."""
+    _check_offered(row, "another")
+    stuck = [
+        p.download.ref
         for p in row.parts
-        if p.download is not None and p.stuck == why and not p.download.unfetched
+        if p.download is not None and p.stuck == "other" and not p.download.unfetched
     ]
-
-
-def smaller_copies(row: Row) -> frozenset[str]:
-    """The downloads of *row* held for want of room of which the indexers offer a copy that is
-    smaller and that the engine would take. Asks the indexers, and drops nothing. Raises
-    none_smaller when there are none."""
-    _check_offered(row, "smaller")
-    engine = _engine()
-    found = set()
-    for held in _stuck(row, "room"):
-        seasons = {e.season for e in held.episodes}
-        try:
-            offered = engine.search_releases(held.key, seasons.pop() if len(seasons) == 1 else None)
-        except EngineError as exc:
-            raise _engine_error(exc) from exc
-        if any(
-            release.size_bytes < held.size_bytes
-            and set(held.episodes) <= set(release.episodes)
-            and release.takeable(replace_existing=held.replaces_existing)
-            for release in offered
-        ):
-            found.add(held.ref)
-    if not found:
-        raise JobError("none_smaller", "No smaller copy was found. The one held stays.")
-    return frozenset(found)
-
-
-def another_copy(row: Row, smaller: frozenset[str] | None = None) -> None:
-    """Drop each download of *row* that needs a person, or of the *smaller* ones alone, and
-    have the engine fetch another copy."""
-    _check_offered(row, "another" if smaller is None else "smaller")
-    if smaller is None:
-        stuck = [d.ref for d in _stuck(row, "other")]
-    else:
-        stuck = [d.ref for d in _stuck(row, "room") if d.ref in smaller]
     if not stuck:
         raise JobError("not_stuck", _NOT_STUCK)
     engine = _engine()
@@ -766,18 +774,6 @@ def another_copy(row: Row, smaller: frozenset[str] | None = None) -> None:
         raise _engine_error(exc) from exc
     finally:
         forget_built()
-
-
-def clear_tried(conn: sqlite3.Connection, row: Row) -> None:
-    """Clear the row of a try for another copy that is over."""
-    _check_offered(row, "clear")
-    from mediaman.domain.engine import state
-
-    key = row.media
-    cleared = key is not None and state.clear_replacements_asked_again(conn, key.kind, key.tmdb_id)
-    forget_built()
-    if not cleared:
-        raise JobError("changed", _CHANGED)
 
 
 def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:

@@ -1816,8 +1816,6 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
 ):
     out = _run("downloadingStands")
     assert out["shown"] == [
-        "Needs you",
-        ["Orchard Stopped", "The disk refused it."],
         "Ready to watch",
         ["Orchard Done", "Ready to watch"],
         "Downloading",
@@ -1826,6 +1824,7 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
         ["Orchard Sought", "Looking for a copy"],
         ["Orchard Waiting", "Waiting for space"],
         ["Orchard Held", "Paused"],
+        ["Orchard Stopped", "Delayed"],
         # All in is coming in no more, and says what Downloads says of it.
         ["Orchard Nearly", "Nearly there"],
         ["Orchard Unfiled", "Can’t be filed yet"],
@@ -1841,7 +1840,7 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
     ]
     # Read out under the same names, so a wanted title is never counted as downloading.
     assert out["status"].startswith(
-        "1 needs you, 1 ready to watch, 1 downloading, 9 on the way, 2 still looking, 1 coming up"
+        "1 ready to watch, 1 downloading, 10 on the way, 2 still looking, 1 coming up"
     )
     assert out["held"] == ["On the way", ["Orchard Coming In", "42% · On hold"]]
 

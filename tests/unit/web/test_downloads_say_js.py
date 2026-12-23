@@ -45,8 +45,6 @@ def test_every_state_answers_when_it_can_be_watched() -> None:
         "tv-604": "10\u00a0Mar",
         "movie-517": "2\u00a0Apr",
         "movie-508:better": "26 min",
-        "kept:ab12": "3.1 GB",
-        "movie-507:tried": "",
     }
 
 
@@ -93,10 +91,6 @@ def test_a_show_a_part_of_which_stands_still_is_given_no_time_for_all_of_it() ->
     assert still["pill"] == "Downloading"
 
 
-def test_a_question_says_beside_it_how_much_else_of_the_show_is_on_its_way() -> None:
-    assert _run("busy")["asks"][1] == "2 seasons · 45% · 84 on the way"
-
-
 def test_the_reason_of_a_stuck_part_names_its_episode_once() -> None:
     assert _run("busy")["stuck"] == [
         "Season 1, episode 2: The copy is locked.",
@@ -107,10 +101,6 @@ def test_the_reason_of_a_stuck_part_names_its_episode_once() -> None:
 def test_a_title_that_is_here_never_reads_as_not_found() -> None:
     when, sub, _ = _run("busy")["replaced"]
     assert when == "No other copy yet" and sub.startswith("Season 1")
-
-
-def test_a_question_says_beside_it_which_part_is_paused() -> None:
-    assert _run("busy")["paused"].endswith("isn’t sure: x. Episode 2: Paused in NZBGet.")
 
 
 def test_a_row_with_play_still_says_how_it_stands() -> None:
@@ -124,23 +114,6 @@ def test_a_row_with_play_still_says_how_it_stands() -> None:
     assert busy["held"][1].endswith("on hold")
 
 
-def test_the_leftovers_of_a_title_are_counted_and_no_size_is_made_up() -> None:
-    unknown, known = _run("leftovers")
-    assert unknown[:2] == ["", "7 leftover downloads"]
-    assert known[0] == "3 GB"
-    assert "these videos" in known[2]
-
-
-def test_the_question_about_a_copy_names_what_a_yes_ends() -> None:
-    asked = "Is this Example? mediaman isn’t sure: x."
-    assert _run("yesEnds") == [
-        asked,
-        f"{asked} Using it replaces the copy you have.",
-        f"{asked} Using it stops the copy someone picked.",
-        f"{asked} Using it replaces the copy you have and stops the copy someone picked.",
-    ]
-
-
 def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed() -> None:
     whys = {key: told["why"] for key, told in _run("admin").items() if told["why"]}
     assert whys == {
@@ -149,35 +122,9 @@ def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed()
         "It goes on by itself once there is room.",
         "tv-602": "Paused in NZBGet.",
         "tv-603": "Season 1, episode 2: The copy is locked with a password.",
-        "movie-506": "Two went, 13 GB. Hollow Summer was kept meanwhile. 11 GB more is needed.",
+        "movie-506": "The copy found needs 11 GB more on Films. "
+        "It goes on by itself once there is room.",
     }
-    assert _run("made")["plexSilent"] == "Nothing was removed: Plex didn’t answer."
-
-
-def test_room_that_is_made_names_what_goes_and_what_it_waits_for() -> None:
-    room = _run("made")["room"]
-    assert room["names"] == [
-        "Making room",
-        "Removing Hollow Summer, The Lantern Year and Marble Parade.",
-    ]
-    assert room["many"][1] == "Removing A, B, C and 3 more."
-    assert room["plex"][0] == room["disk"][0] == "Waiting for space"
-    assert "Plex" in room["plex"][1] and "watched" in room["plex"][1]
-    assert "disk" in room["disk"][1]
-    assert room["done"][1].endswith("It carries on by itself")
-
-
-def test_room_that_was_not_made_says_first_that_nothing_went() -> None:
-    room = _run("made")["room"]
-    assert room["kept"] == (
-        "Nothing was removed. Hollow Summer was kept meanwhile, and the rest is not enough."
-    )
-    # With none of them left there is no rest.
-    assert room["all"] == (
-        "Nothing was removed. Hollow Summer was kept meanwhile and Marble Parade is playing."
-    )
-    for word in ("grown", "client", "late"):
-        assert room[word].startswith("Nothing was removed")
 
 
 def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
@@ -199,13 +146,8 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
     assert _run("made")["viewerNoneTaken"] == "No good copy is out there yet."
 
 
-def test_a_copy_that_may_be_another_titles_waits_for_an_admin_in_every_row_that_tells_of_it():
+def test_a_search_held_back_by_another_show_s_copies_says_why_to_an_admin_alone() -> None:
     made = _run("made")
-    kept = "A copy was found that may be another title’s, so it was kept for you."
-    assert made["maybeAnother"] == [
-        kept,
-        "A copy was found that may be another title’s. An admin has to look at it first.",
-    ]
     assert made["anothers"] == [
         "Eight copies were, or may be, another show’s. Only one that says it’s this show is taken now, until"
         " someone looks for it again.",
@@ -215,10 +157,19 @@ def test_a_copy_that_may_be_another_titles_waits_for_an_admin_in_every_row_that_
         "A copy was found that may be another title’s, so nothing is removed to make room for it."
         " It goes on once there is room."
     )
-    assert (made["triedInDoubt"]["sub"], made["triedInDoubt"]["facts"]) == (
-        "The copy you have stays",
-        kept,
-    )
+
+
+def test_a_row_of_downloads_says_one_time_and_what_it_is_of() -> None:
+    assert [(a["when"], a["sub"]) for a in _run("arrivals")] == [
+        ("1 h 15 min left", "Film · 40%"),
+        ("Downloading", "Film · 40%"),
+        ("1 h 15 min left", "Season 2, episode 4 · 40%"),
+        ("1 h 15 min left", "Several seasons · 40%"),
+        ("1 h 15 min left", "Another copy · 40%"),
+        ("On hold", "Film · 40%"),
+        ("Can’t be filed yet", "Film"),
+        ("1 h 15 min left", "Film · 40% · for mia and 2 others"),
+    ]
 
 
 def test_no_time_is_told_while_the_download_program_or_mediaman_cannot_be_reached() -> None:
@@ -315,7 +266,7 @@ def test_the_pill_goes_from_get_it_to_play() -> None:
     assert pills["movie-505"]["text"] == "Looking for a copy"
     assert pills["movie-503"]["text"] == "Not found yet"
     assert pills["tv-604"]["text"] == "Out 10\u00a0Mar"
-    assert pills["movie-501"]["text"] == "Needs you"
+    assert pills["movie-501"]["text"] == "Delayed"
 
 
 def test_rows_only_searched_for_say_so_while_setup_is_not_done() -> None:
@@ -350,7 +301,7 @@ def test_the_pill_says_the_percent_too_where_it_is_asked_to() -> None:
     made = _run("made")
     assert made["percent"] == [
         "63% · 12 min left",
-        "Needs you",
+        "Delayed",
         "Not found yet",
         "Play",
         "Play",
@@ -395,7 +346,7 @@ def test_a_stuck_better_copy_is_an_admin_s_to_act_on_though_it_stays_in_the_back
     assert better["why"] == "The copy is locked."
     assert (better["say"]["when"], better["say"]["sub"]) == ("", "Better copy")
     assert better["facts"].startswith("This copy won’t be tried again")
-    assert better["pill"]["text"] == "Needs you"
+    assert better["pill"]["text"] == "Delayed"
 
 
 def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -> None:

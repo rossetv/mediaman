@@ -894,16 +894,16 @@ class TestAnAskHeldOnlyAsAMailNotice:
     def _no_tmdb(self, monkeypatch):
         monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
 
-    def test_the_panel_and_the_chip_show_it_to_its_own_account_alone(self, client_of, conn, engine):
+    def test_downloads_shows_it_to_its_own_account_alone(self, client_of, conn, engine):
         aoife = client_of("aoife", email=ADDRESS)
         bram = client_of("bram")
         engine.movie(12, "downloading", pct=40)
         _ask(conn, "Glass Onion", 12, notified=0)
 
         assert _listed(aoife) == [("movie-12", True)]
-        assert aoife.get("/api/downloads/strip").json()["chip"]["next"]["percent"] == 40
+        assert aoife.get("/api/downloads/strip").json()["arriving"][0]["percent"] == 40
         assert _listed(bram) == []
-        assert bram.get("/api/downloads/strip").json()["chip"]["next"] is None
+        assert bram.get("/api/downloads/strip").json()["arriving"] == []
 
     def test_cancelling_it_from_the_panel_takes_it_off_everywhere(self, aoife, conn, engine):
         engine.movie(12, "downloading", pct=40)

@@ -8,11 +8,14 @@ from datetime import timedelta
 
 import pytest
 
+from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library.catalog import clear_library_index
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from tests.unit.web.watch.test_watch_asked_api import (  # noqa: F401 - fixtures
+    ADDRESS,
     NOW,
     _ask,
     _audit,
@@ -59,17 +62,17 @@ def _film_release() -> Release:
     )
 
 
-def _episode_release() -> Release:
+def _episode_release(number: int = 1) -> Release:
     return Release(
         key=SHOW,
-        guid="s1",
+        guid=f"s{number}",
         indexer_id=1,
         indexer="Indexer A",
-        name="Salt.Road.S01E01.1080p.WEB-DL-s1",
+        name=f"Salt.Road.S01E0{number}.1080p.WEB-DL-s1",
         quality="WEBDL-1080p",
         size_bytes=1_000,
         age_days=2,
-        episodes=(EpisodeRef(1, 1),),
+        episodes=(EpisodeRef(1, number),),
     )
 
 
@@ -239,3 +242,45 @@ def test_a_show_just_asked_for_again_stands_first_with_the_percent_downloads_giv
     ]
     assert (first["title"], first["state"]) == ("Salt Road", "downloading")
     assert first["download_pct"] == listed["percent"] == 25
+
+
+def test_a_season_cancelled_half_way_is_ready_with_what_is_there_and_nothing_more_is_coming(
+    conn, client_of, monkeypatch
+):
+    monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
+    fake = FakeEngine(now=NOW)
+    past = NOW.date() - timedelta(days=30)
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [past] * 6})
+    monkeypatch.setattr(current, "_published", [fake])
+    admin = client_of("aoife", "admin", email=ADDRESS)
+    _ask(conn, "Salt Road", SHOW.tmdb_id, tvdb_id=9701, season_number=1, notified=0)
+    fake.add_title(SHOW, frozenset({1}))
+    for number in range(1, 7):
+        release = _episode_release(number)
+        fake.offer(release)
+        ref = fake.grab(release)
+        if number <= 3:
+            fake.finish(ref)
+        else:
+            fake.progress(ref, 500, bytes_per_second=1)
+    _season(conn, "8101", "81", 1, "Salt Road", 9701, episodes=("e1", "e2", "e3"))
+    conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = '8101'", (SHOW.tmdb_id,))
+    conn.commit()
+    clear_library_index()
+    assert admin.get("/api/downloads/strip").json()["arriving"]
+
+    shown = [[1, n] for n in range(1, 7)]
+    said = admin.post("/api/downloads/tv-601/stop", json={"seasons": [1], "episodes": shown})
+
+    assert said.json()["arrived"] == 3
+    # Right after the press, and with the next build.
+    for _ in range(2):
+        strip = admin.get("/api/downloads/strip").json()
+        assert strip["arriving"] == []
+        (card,) = _body(admin)["items"]
+        assert (card["state"], card["download_state"]) == ("ready", None)
+        assert card["play"]
+        (own,) = [o for o in strip["own"] if o["key"] == "tv-601"] or [None]
+        assert own is None or (own["state"], own["fill"]) == ("ready", 100)
+        assert [q for q in fake.queue() if q.key == SHOW] == []
+        titles.forget_built()

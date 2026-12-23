@@ -385,7 +385,11 @@ def test_a_card_says_the_words_of_its_title_s_page(conn, fake, pages, state, key
 @pytest.mark.parametrize("go", [_searching, _asked_again], ids=["asked", "asked-again"])
 @pytest.mark.parametrize(
     ("searches", "outcome", "said"),
-    [(0, "", "Not looked for yet"), (1, "", "Not found yet"), (1, "grabbed", "Last copy failed")],
+    [
+        (0, "", "Looking for a copy"),
+        (1, "", "Not available yet"),
+        (1, "grabbed", "Not available yet"),
+    ],
     ids=["never-searched", "found-nothing", "copy-failed"],
 )
 def test_a_card_of_a_search_that_only_waits_says_what_its_title_s_page_says(
@@ -411,16 +415,14 @@ def test_a_card_of_a_search_that_only_waits_says_what_its_title_s_page_says(
         assert card["download_state"] == "queued"
 
 
-@pytest.mark.parametrize("press", ["stop", "resume", "look", "switch-off", "switch-on"])
+@pytest.mark.parametrize("press", ["stop", "switch-off", "switch-on"])
 def test_a_press_is_told_by_the_page_and_the_list_at_once(conn, fake, pages, monkeypatch, press):
     # One build is held for everybody, and only a press ends it here.
     monkeypatch.setattr(titles, "HOLD_S", 3600.0)
     world = World(conn, fake, FILM)
-    if press == "resume":
-        _paused(world)
-    elif press == "switch-on":
+    if press == "switch-on":
         fake.set_wanted(FILM, False)
-    elif press != "look":
+    else:
         _downloading(world)
     conn.commit()
     alex = pages("alex")
@@ -435,8 +437,6 @@ def test_a_press_is_told_by_the_page_and_the_list_at_once(conn, fake, pages, mon
     manage = "/api/watch/manage/tmdb-movie-501"
     url, body = {
         "stop": ("/api/downloads/movie-501/stop", {}),
-        "resume": ("/api/downloads/movie-501/resume", {}),
-        "look": (f"{manage}/search", {}),
         "switch-off": (f"{manage}/wanted", {"wanted": False}),
         "switch-on": (f"{manage}/wanted", {"wanted": True}),
     }[press]
@@ -444,8 +444,7 @@ def test_a_press_is_told_by_the_page_and_the_list_at_once(conn, fake, pages, mon
 
     listed, item = told()
     assert titles.built_generation() != build
-    # The stand-in starts no search of its own.
-    assert (listed, item) != before or press == "look"
+    assert (listed, item) != before
     if press in ("stop", "switch-off"):
         assert (listed, item) == (None, None)
     else:

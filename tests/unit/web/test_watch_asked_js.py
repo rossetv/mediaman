@@ -85,7 +85,7 @@ def test_a_poster_fills_as_the_strip_says_and_the_card_keeps_its_place_and_focus
 
 
 def test_what_is_not_searched_yet_says_it_is_being_looked_for_as_the_list_does() -> None:
-    assert _run("just_asked") == {"lines": ["Looking", "Not found yet", "On hold"]}
+    assert _run("just_asked") == {"lines": ["Looking", "Not available yet", "On hold"]}
 
 
 def test_a_show_partly_there_shows_its_count_and_reads_out_the_whole_sentence() -> None:

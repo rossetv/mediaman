@@ -5,15 +5,14 @@ downloads header."""
 from __future__ import annotations
 
 import json
-import re
 from itertools import pairwise
-from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.arriving import MANY, stand_in
 from tests.e2e.watch.library import GB
 
 pytestmark = pytest.mark.e2e
@@ -37,11 +36,6 @@ _STYLE = "([sel, prop]) => getComputedStyle(document.querySelector(sel))[prop]"
 
 PHONES = {"402": (402, 874), "440": (440, 956)}
 
-# A full list, answered to the panel in the app's stead: more rows than a short window holds.
-_LIST = json.loads(
-    (Path(__file__).parents[2] / "unit/web/js/downloads_fixtures.json").read_text(encoding="utf-8")
-)["admin"]
-
 
 def _open(
     browser: Any, app: WatchApp, viewport: str, reduced: bool = False, path: str = "/"
@@ -61,7 +55,7 @@ def _open(
             browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced
         )
     page = context.new_page()
-    page.route(re.compile(r"/api/downloads$"), lambda route: route.fulfill(json=_LIST))
+    stand_in(page, MANY)
     page.goto(f"{app.url}{path}")
     capture.settle(page)
     return page
@@ -536,7 +530,7 @@ def test_top_bar_stands_still_as_the_storage_figures_come_and_downloads_opens_fr
     )
     held: list[Any] = []
     context.route("**/api/dashboard/stats*", held.append)
-    context.route(re.compile(r"/api/downloads$"), lambda route: route.fulfill(json=_LIST))
+    stand_in(context, MANY)
     page = context.new_page()
     try:
         with page.expect_request("**/api/dashboard/stats*"):
