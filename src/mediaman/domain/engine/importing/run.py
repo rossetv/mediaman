@@ -1277,6 +1277,8 @@ class Importer:
             quality=file_quality(fields),
             revision=Revision(fields["revision_real"], fields["revision_version"]),
             score=ctx.merged.language_score(list(parsed.languages), ctx.original_language),
+            sound=ctx.merged.sound(list(parsed.languages), ctx.original_language),
+            third=ctx.merged.is_third(list(parsed.languages), ctx.original_language),
             release_group=parsed.release_group,
         )
         return all(
