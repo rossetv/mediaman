@@ -62,6 +62,8 @@ def _read_engine(conn: sqlite3.Connection, engine: Engine) -> _Work:
     }
     care: list[dict[str, object]] = [
         {"line": p, "needs_you": not (p in passing or p.endswith((GOES_ON, ROOM_GOES_ON)))}
+        # A line that sends a person to a page leads there.
+        | ({"to": "/?you=settings/files"} if "under Quality & Files" in p else {})
         for p in health.problems
         if p not in held
     ]

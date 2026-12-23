@@ -828,6 +828,24 @@ class TestShapes:
     def test_only_plain_tmdb_image_names_reach_the_proxy(self, path, expected):
         assert catalog.tmdb_image_url(path, "w342") == expected
 
+    def test_a_card_found_by_search_says_what_tells_it_from_another_of_its_title(self, cache):
+        hit = {"id": 1, "media_type": "movie", "title": "Tide", "original_language": "es"}
+        other = {**hit, "id": 2, "original_title": "Tide"}
+        client = SimpleNamespace(
+            token="t",
+            _get=lambda path, params: {"results": [{**hit, "original_title": "La Marea"}, other]},
+        )
+
+        cards = [
+            catalog.tmdb_card(item, catalog.LibraryIndex(), _view())
+            for item in catalog.search(client, "tide")
+        ]
+
+        assert [(c.get("original_title"), c["language"]) for c in cards] == [
+            ("La Marea", "es"),
+            (None, "es"),
+        ]
+
     def test_a_card_held_by_the_library_links_to_its_page(self):
         card = catalog.discover_card(
             ref="tmdb-tv-77",

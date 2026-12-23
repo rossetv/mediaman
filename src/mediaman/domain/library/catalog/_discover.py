@@ -83,6 +83,9 @@ _CARD_FIELDS = (
     "first_air_date",
     "poster_path",
     "vote_average",
+    "original_title",
+    "original_name",
+    "original_language",
 )
 
 # What ``people`` reads of a search's person, whose ``known_for`` is cut to titles and ``adult``.
@@ -513,7 +516,7 @@ def tmdb_card(
     if not poster:
         # A list can lack a poster that the title's page, once read, has.
         poster = (held_details(kind, tmdb_id) or {}).get("poster_url")
-    return discover_card(
+    card = discover_card(
         ref=f"tmdb-{kind}-{tmdb_id}",
         kind="movie" if kind == "movie" else "show",
         title=title,
@@ -524,3 +527,10 @@ def tmdb_card(
         download_state=state,
         download_pct=pct,
     )
+    # What tells it from another of its title and year, where there is one.
+    original = str(item.get("original_title") or item.get("original_name") or "")
+    if original and original != title:
+        card["original_title"] = original
+    if item.get("original_language"):
+        card["language"] = str(item["original_language"])
+    return card
