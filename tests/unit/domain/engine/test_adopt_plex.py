@@ -855,6 +855,90 @@ def test_a_download_under_way_for_what_plex_has_is_stopped(conn, libs):
     assert store.get_movie(conn, film)["file_id"] is not None
 
 
+def _pressed_once_downloads_are_stopped(monkeypatch, conn, **items):
+    """A download asked for between the stopping of downloads and the write; holds its grab."""
+    stop, grabs = adopt_plex.stop_downloads, []
+
+    def stop_then_press(*args, **kwargs):
+        stopped = stop(*args, **kwargs)
+        if not grabs:
+            grabs.append(_grab(conn, **items))
+        return stopped
+
+    monkeypatch.setattr(adopt_plex, "stop_downloads", stop_then_press)
+    return grabs
+
+
+def test_a_film_s_download_that_slips_in_is_owed_and_stopped_at_the_next_reading(
+    conn, libs, monkeypatch
+):
+    film = _asked_movie(conn, libs())
+    grabs = _pressed_once_downloads_are_stopped(monkeypatch, conn, movie_id=film)
+
+    first = adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
+
+    assert [o.title for o in first.owed] == ["Example Film"] and first.skipped == []
+    assert store.get_movie(conn, film)["file_id"] is None
+    adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
+    assert state.get_grab(conn, grabs[0])["state"] == "cancelled"
+    assert store.get_movie(conn, film)["file_id"] is not None
+
+
+@pytest.mark.parametrize("downloading", [(0,), (0, 1)])
+def test_an_episode_s_download_that_slips_in_is_owed_and_stopped_at_the_next_reading(
+    conn, libs, monkeypatch, downloading
+):
+    show = _asked_show(conn, libs(kind="tv", root="/media/tv"), seasons=1)
+    episodes = [e["id"] for e in store.list_episodes(conn, show)]
+    pressed = [episodes[i] for i in downloading]
+    grabs = _pressed_once_downloads_are_stopped(monkeypatch, conn, episode_ids=pressed)
+
+    first = adopt_from_plex(conn, _plex_show(1), None, now=NOW)
+
+    assert [o.title for o in first.owed] == ["Example Show"] and first.skipped == []
+    assert [store.get_episode(conn, e)["file_id"] is None for e in pressed] == [True] * len(pressed)
+    adopt_from_plex(conn, _plex_show(1), None, now=NOW)
+    assert state.get_grab(conn, grabs[0])["state"] == "cancelled"
+    assert _held(conn) == [(1, 1, True, 1), (1, 2, True, 1)]
+
+
+def test_a_download_that_slips_in_for_an_episode_kept_in_another_folder_is_owed_and_stopped(
+    conn, libs, monkeypatch
+):
+    show = _asked_show(conn, libs(kind="tv", root="/media/tv"), seasons=1)
+    (first_episode, second) = [e["id"] for e in store.list_episodes(conn, show)]
+    store.add_episode_file(conn, first_episode, "Season 01/mine.mkv", NOW, size_bytes=1)
+    conn.commit()
+    grabs = _pressed_once_downloads_are_stopped(monkeypatch, conn, episode_ids=[second])
+
+    first = adopt_from_plex(conn, _plex_show(1), None, now=NOW)
+
+    assert [o.title for o in first.owed] == ["Example Show"]
+    adopt_from_plex(conn, _plex_show(1), None, now=NOW)
+    assert state.get_grab(conn, grabs[0])["state"] == "cancelled"
+    assert store.get_episode(conn, second)["monitored"] == 0
+
+
+def test_a_download_that_slips_in_is_left_alone_where_plex_gives_its_file_no_size(
+    conn, libs, monkeypatch
+):
+    film = _asked_movie(conn, libs())
+    stop = adopt_plex.stop_downloads
+    grabs = []
+
+    def stop_then_press(*args, **kwargs):
+        stopped = stop(*args, **kwargs)
+        grabs.append(_grab(conn, movie_id=film))
+        return stopped
+
+    monkeypatch.setattr(adopt_plex, "stop_downloads", stop_then_press)
+
+    summary = adopt_from_plex(conn, FakePlex(movies=[_movie(size=0)]), None, now=NOW)
+
+    assert summary.owed == [] and "Plex gives no size" in summary.partial[0].reason
+    assert state.get_grab(conn, grabs[0])["state"] == "downloading"
+
+
 def test_a_download_being_put_in_the_library_goes_on_and_its_title_is_not_touched(conn, libs):
     film = _asked_movie(conn, libs())
     grab = _grab(conn, movie_id=film)
