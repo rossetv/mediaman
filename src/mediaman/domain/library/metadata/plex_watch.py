@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection
-from dataclasses import dataclass
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlencode
 from xml.etree.ElementTree import Element, ParseError
@@ -534,38 +534,47 @@ class PlexWatch:
                 )
         return sorted(seasons, key=lambda s: s.index)
 
-    def get_show(self, show_key: str) -> PlexShow:
+    def get_show(
+        self, show_key: str, *, answered: Callable[[], None] | None = None, last: bool = True
+    ) -> PlexShow:
+        """The show and its seasons. *answered* is called once Plex has given the show itself, to
+        begin what may be read beside the rest. Without *last* the last season is not read, which
+        ``with_last_season`` does."""
         container, node = self._metadata(show_key)
         if node.get("type") != "show":
             raise PlexItemNotFound("Item not found in Plex")
+        if answered is not None:
+            answered()
         listed = self._with_specials(show_key)
         seasons = [s for s in listed if s.index]
         genre = node.find("Genre")
-        year_first = _int(node.get("year"))
-        year_last, last_episodes = self._last_season(seasons[-1]) if seasons else (None, None)
-        if year_last is not None and year_first is not None:
-            year_last = max(year_last, year_first)
-        return PlexShow(
+        show = PlexShow(
             rating_key=node.get("ratingKey", str(show_key)),
             title=node.get("title", ""),
             summary=node.get("summary", ""),
-            year_first=year_first,
-            year_last=year_last,
+            year_first=_int(node.get("year")),
+            year_last=None,
             genre=genre.get("tag") if genre is not None else None,
             library_section_id=node.get("librarySectionID", container.get("librarySectionID", "")),
             thumb=node.get("thumb"),
             seasons=seasons,
-            last_episodes=last_episodes,
             specials=next((s for s in listed if not s.index), None),
         )
+        return self.with_last_season(show) if last else show
 
-    def _last_season(self, season: PlexSeason) -> tuple[int | None, list[PlexEpisode]]:
-        """The year the season last aired, and its episodes as ``get_season_episodes``."""
-        container, nodes = self._children(season.rating_key)
+    def with_last_season(self, show: PlexShow) -> PlexShow:
+        """*show* with its last season's episodes, as ``get_season_episodes``, and the year that
+        season last aired."""
+        if not show.seasons:
+            return show
+        container, nodes = self._children(show.seasons[-1].rating_key)
         years = [
             y for n in nodes if (y := _int((n.get("originallyAvailableAt") or "")[:4])) is not None
         ]
-        return (max(years) if years else None), _episodes(container, nodes)
+        year = max(years, default=None)
+        if year is not None and show.year_first is not None:
+            year = max(year, show.year_first)
+        return replace(show, year_last=year, last_episodes=_episodes(container, nodes))
 
     def get_season_episodes(self, season_key: str) -> list[PlexEpisode]:
         return _episodes(*self._children(season_key))
