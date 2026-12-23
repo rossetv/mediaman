@@ -157,7 +157,7 @@ def test_a_look_lists_what_fits_first_and_each_reason_and_the_press_fetches_that
         "id": first["id"], "release": WEB, "picture": "1080p", "source": "web download",
         "dolby_vision": False, "size_bytes": int(1.5 * 1024**3), "age_days": 2, "languages": [],
         "indexer": "Indexer 1", "pack": False, "episodes": [], "ref": None, "fits": True,
-        "why_not": [], "waits_for_room": False, "can_choose": True,
+        "why_not": [], "waits_for_room": False, "can_choose": True, "takes": [], "replaces": False,
     }  # fmt: skip
     assert (large["release"], large["fits"], large["can_choose"]) == (LARGE, False, True)
     assert (large["picture"], large["source"], large["dolby_vision"]) == ("2160p", "Blu-ray", True)
@@ -455,3 +455,37 @@ def test_the_file_that_came_from_a_chosen_copy_is_known_as_chosen_by_hand(
     assert engine().last_choice(title, 1, 1).here
     assert engine().last_choice(title, 1, 2) is None
     assert engine().last_choice(title, 2) is None
+
+
+def test_each_copy_says_what_it_would_fetch_and_replace_and_so_does_the_press(home, admin):
+    have = {1: "Example.Show.S01E01.720p.HDTV.H.264-GRP"}
+    key = f"tv-{_key(home, 'tv', home.show(episodes=((1, 1), (1, 2)), have=have)).tmdb_id}"
+    one = "Example.Show.S01E01.1080p.WEB-DL.H.264-GRP"
+    worse = "Example.Show.S01.720p.HDTV.H.264-GRP"
+    home.indexer(post(one), post(PACK, gb=3), post(worse, gb=3))
+    first, second = ({"season": 1, "number": n} for n in (1, 2))
+
+    copies = _copies(_look(admin, key, season=1))
+
+    said = {name: (c["takes"], c["replaces"]) for name, c in copies.items()}
+    assert said == {
+        one: ([first], [first]),
+        PACK: ([first, second], [first]),
+        worse: ([second], []),
+    }
+    for _ in range(2):
+        chosen = _take(admin, key, copies[PACK]["id"], season=1).json()["chosen"]
+        assert (chosen["takes"], chosen["replaces"]) == ([first, second], [first])
+
+
+def test_a_films_copy_says_whether_it_replaces_the_file_there(home, admin):
+    profile = home.profile("movie")
+    film = home.film(have="Example.Film.2019.720p.WEB-DL.H.264-GRP", profile_id=profile)
+    key = f"movie-{_key(home, 'movie', film.title_id).tmdb_id}"
+    home.indexer(post(WEB))
+
+    (listed,) = _copies(_look(admin, key)).values()
+    chosen = _take(admin, key, listed["id"]).json()["chosen"]
+
+    assert (listed["takes"], listed["replaces"]) == ([], True)
+    assert (chosen["takes"], chosen["replaces"]) == ([], True)

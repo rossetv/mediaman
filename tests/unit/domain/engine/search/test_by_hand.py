@@ -517,4 +517,5 @@ def test_a_pack_with_anything_against_it_takes_only_what_is_missing(home, monkey
     take = home.parts[0].chosen_copy(key, listed.id, 1, None)
 
     expected = [1, 2] if reason.value in OF_ONE_FILE else [2]
-    assert [e.number for e in take.release.episodes] == expected
+    assert [e.number for e in take.release.takes] == expected
+    assert [e.number for e in take.release.replaces] == expected[:-1]

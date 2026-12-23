@@ -561,7 +561,7 @@ class LiveEngine:
                     conn, ctx.unit, verdict.candidate, self._clock(), picked=True, by_hand=True
                 )
                 wishes.record_choice(conn, ctx.unit, key, season, release, ref, by)
-                return api.Choice(release.name, ref, waits_for_room=True)
+                return self._choice(conn, ctx.unit, release.name, ref, its, waits=True)
             except GrabRefused:
                 # A search of the engine's own may have been quicker.
                 if here := self._on_its_way(
@@ -572,7 +572,7 @@ class LiveEngine:
             wishes.record_choice(conn, ctx.unit, key, season, release, ref, by)
             wishes.give_way(conn, ctx.unit, its, self._clock())
             wishes.tidy(conn, self._clock())
-        return api.Choice(release.name, ref)
+            return self._choice(conn, ctx.unit, release.name, ref, its)
 
     def _on_its_way(self, conn: sqlite3.Connection, take: ToTake) -> api.Choice | None:
         """The copy of *take* as it is already coming for what was asked, or waits, chosen by
@@ -589,7 +589,13 @@ class LiveEngine:
         ).fetchall()
         for row in rows:
             if name_key(row["release_title"]) == name_key(release.name):
-                return api.Choice(release.name, row["tracking_id"])
+                held = conn.execute(
+                    f"SELECT i.{item} FROM engine_grab_items i"  # nosec B608
+                    " JOIN engine_grabs g ON g.id = i.grab_id WHERE g.tracking_id = ?",
+                    (row["tracking_id"],),
+                )
+                its = [found[0] for found in held]
+                return self._choice(conn, unit, release.name, row["tracking_id"], its)
         if rows and not free:
             raise api.AlreadyComing(rows[0]["release_title"], rows[0]["tracking_id"])
         post = (release.indexer_id, release.guid)
@@ -602,8 +608,39 @@ class LiveEngine:
                 and not wish.slots.isdisjoint(asked)
                 and post in chosen.posts
             ):
-                return api.Choice(release.name, wish.ref, waits_for_room=True)
+                return self._choice(conn, unit, release.name, wish.ref, wish.slots, waits=True)
         return None
+
+    def _choice(
+        self,
+        conn: sqlite3.Connection,
+        unit: Unit,
+        release: str,
+        ref: str,
+        its: Collection[int],
+        *,
+        waits: bool = False,
+    ) -> api.Choice:
+        """The answer of a press that has the episodes *its*, or the film, on the way as *ref*."""
+        if unit.kind == "movie":
+            found = conn.execute(
+                "SELECT file_id FROM engine_movies WHERE id = ?", (unit.title_id,)
+            ).fetchone()
+            there = found["file_id"] is not None
+            return api.Choice(release, ref, waits, replaces_film=there)
+        rows = conn.execute(
+            # rationale: only "?" placeholders are interpolated; every value is bound
+            "SELECT season_number, episode_number, file_id FROM engine_episodes"  # nosec B608
+            f" WHERE id IN ({_marks(its)}) ORDER BY season_number, episode_number",
+            (*its,),
+        ).fetchall()
+        takes = tuple(api.EpisodeRef(r["season_number"], r["episode_number"]) for r in rows)
+        replaces = tuple(
+            api.EpisodeRef(r["season_number"], r["episode_number"])
+            for r in rows
+            if r["file_id"] is not None
+        )
+        return api.Choice(release, ref, waits, takes, replaces)
 
     def grab(
         self,

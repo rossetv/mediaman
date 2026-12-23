@@ -17,9 +17,11 @@ from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine.api import (
     AlreadyComing,
+    Choice,
     DailyLimitUsed,
     Engine,
     EngineError,
+    EpisodeRef,
     Evicted,
     GrabRefused,
     NoRoom,
@@ -107,7 +109,10 @@ def copies(
             ],
             "unheard": [{"name": u.name, "why": u.why} for u in offers.unheard],
             "left_out": max(len(releases) - _MOST, 0),
-            "copies": [_shown(r, refs.pop(r.name, None)) for r in releases[:_MOST]],
+            "copies": [
+                {**_shown(r, refs.pop(r.name, None)), **_taken(title_key, r)}
+                for r in releases[:_MOST]
+            ],
         }
     )
 
@@ -156,7 +161,12 @@ def choose_copy(
     titles.forget_built()
     conn = get_db()
     listed = titles.answer(conn, request.app.state.config.secret_key, admin, admin=True)
-    chosen = {"release": choice.release, "ref": choice.ref, "waits_for_room": choice.waits_for_room}
+    chosen = {
+        "release": choice.release,
+        "ref": choice.ref,
+        "waits_for_room": choice.waits_for_room,
+        **_taken(title_key, choice),
+    }
     return JSONResponse({**listed, "chosen": chosen})
 
 
@@ -236,6 +246,19 @@ def _picture_and_source(name: str) -> tuple[str | None, str | None]:
     return (f"{found.resolution}p" if found.resolution else None), source
 
 
+def _episodes(of: tuple[EpisodeRef, ...]) -> list[dict[str, int]]:
+    return [{"season": e.season, "number": e.number} for e in of]
+
+
+def _taken(key: TitleKey, of: Release | Choice) -> dict[str, object]:
+    """What choosing fetches, and replaces: of a film, only whether its file goes."""
+    film = key.kind == "movie"
+    return {
+        "takes": _episodes(of.takes),
+        "replaces": of.replaces_film if film else _episodes(of.replaces),
+    }
+
+
 def _shown(release: Release, ref: str | None) -> dict[str, object]:
     picture, source = _picture_and_source(release.quality)
     return {
@@ -249,7 +272,7 @@ def _shown(release: Release, ref: str | None) -> dict[str, object]:
         "languages": [LANGUAGES[code] for code in release.languages if code in LANGUAGES],
         "indexer": release.indexer,
         "pack": release.season_pack,
-        "episodes": [{"season": e.season, "number": e.number} for e in release.episodes],
+        "episodes": _episodes(release.episodes),
         "ref": ref,
         "fits": not release.rejections,
         "why_not": [

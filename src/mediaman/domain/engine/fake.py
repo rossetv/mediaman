@@ -611,8 +611,28 @@ class FakeEngine:
                     continue
             elif not any(_unit(s) in units for s in slots):
                 continue
-            found.append(replace(release, rejections=self._rejections(release)))
+            judged = replace(release, rejections=self._rejections(release))
+            found.append(self._with_takes(judged, season, episode))
         return tuple(found)
+
+    def _with_takes(self, release: Release, season: int | None, episode: int | None) -> Release:
+        """*release* with the episodes choosing it takes and the files that go for them."""
+        files = self._titles[release.key].files
+        if release.key.kind == "movie":
+            return replace(release, replaces_film=None in files)
+        takes = release.episodes
+        if release.season_pack:
+            of = [e for e in self._slots(release.key) if e is not None]
+            its = [e for e in of if season in (None, e.season) and episode in (None, e.number)]
+            if episode is None and any(e not in files for e in its):
+                its = []  # no copy of the stand-in's betters a file that is there
+            missing = [
+                e
+                for e in self._missing(release.key)
+                if e is not None and season in (None, e.season)
+            ]
+            takes = tuple(e for e in takes if e in its or e in missing)
+        return replace(release, takes=takes, replaces=tuple(e for e in takes if e in files))
 
     def offers(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
@@ -668,16 +688,7 @@ class FakeEngine:
         if offered is None:
             raise SearchAgain
         if key.kind == "tv" and offered.season_pack:
-            its = [
-                e
-                for e in self._slots(key)
-                if e is not None and e.season == season and episode in (None, e.number)
-            ]
-            missing = [e for e in self._missing(key) if e is not None and e.season == season]
-            if episode is None and any(e not in tracked.files for e in its):
-                its = []  # no copy of the stand-in's betters a file that is there
-            taken = tuple(e for e in offered.episodes if e in its or e in missing)
-            offered = replace(offered, episodes=taken)
+            offered = replace(offered, episodes=offered.takes)
         slots = self._slots_of(offered)
         post = (offered.indexer_id, offered.guid)
         theirs = [
@@ -685,7 +696,10 @@ class FakeEngine:
         ]
         for grab in theirs:
             if (grab.release.indexer_id, grab.release.guid) == post:
-                return Choice(offered.name, grab.ref, waits_for_room=grab.unfetched)
+                return Choice(
+                    offered.name, grab.ref, grab.unfetched, offered.takes, offered.replaces,
+                    offered.replaces_film,
+                )  # fmt: skip
         if coming := next((g for g in theirs if not g.unfetched), None):
             raise AlreadyComing(coming.release.name, coming.ref)
         if any(_unit(s) in tracked.evicted for s in slots):
@@ -710,7 +724,9 @@ class FakeEngine:
             grab.unfetched = True
         held = tuple(e.number for e in offered.episodes)
         self._chosen.append(((key, season), offered.name, self._now, ref, held))
-        return Choice(offered.name, ref, waits_for_room=lacks)
+        return Choice(
+            offered.name, ref, lacks, offered.takes, offered.replaces, offered.replaces_film
+        )
 
     def grab(
         self,

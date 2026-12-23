@@ -730,6 +730,11 @@ class Release:
     age_unknown: bool = False
     #: Of one in ``offers``: chosen, it comes once older titles were removed to make room.
     waits_for_room: bool = False
+    #: Of a copy on offer to be chosen: the episodes of a show that choosing it would fetch, and
+    #: those of them with a file here that would go; of a film, whether its file would.
+    takes: tuple[EpisodeRef, ...] = ()
+    replaces: tuple[EpisodeRef, ...] = ()
+    replaces_film: bool = False
 
     @property
     def id(self) -> str:
@@ -781,6 +786,10 @@ class Choice:
     #: What ``queue`` calls it.
     ref: str
     waits_for_room: bool = False
+    #: As ``Release`` has them, of what is on its way.
+    takes: tuple[EpisodeRef, ...] = ()
+    replaces: tuple[EpisodeRef, ...] = ()
+    replaces_film: bool = False
 
 
 @dataclass(frozen=True)
