@@ -436,4 +436,5 @@ def test_a_press_here_or_on_a_title_s_page_is_read_by_the_other_at_once() -> Non
 
 
 def test_a_title_of_an_empty_folder_leads_an_admin_to_its_library_without_opening_it() -> None:
-    assert _run("emptyFolder") == {"shown": True, "link": "/?you=settings/files/library-1"}
+    link = "/?you=settings/files/library-1"
+    assert _run("emptyFolder") == {"shown": True, "link": link, "said": 1}

@@ -171,7 +171,10 @@ const scenarios = {
     const p = page({ answer: changed(answers.admin, 'movie-503', { asks: { folder: 'films', page: 'settings/files/library-1' } }) });
     await p.open();
     const link = p.row('movie-503').querySelector('.dlp-row__help a');
-    return { shown: !p.row('movie-503').querySelector('.dlp-row__help').hidden, link: link && link.getAttribute('href') };
+    const shown = !p.row('movie-503').querySelector('.dlp-row__help').hidden;
+    await p.act('movie-503', 'fold');
+    const said = p.row('movie-503').textContent.split('folder is empty').length - 1;
+    return { shown, link: link && link.getAttribute('href'), said };
   },
 
   /* What is pressed here is told to the page, and what the page was pressed for is read here. */

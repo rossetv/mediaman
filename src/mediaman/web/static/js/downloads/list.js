@@ -220,7 +220,9 @@
   }
 
   function insideOf(item, view) {
-    return [seasonsOf(item)].concat(episodesOf(item), [fact(D.facts(item, view.outage, view.setup)), actions(item, view)]);
+    // That a folder waits for a yes is on the row's own line already.
+    var facts = item.asks && !D.holds(item) ? '' : D.facts(item, view.outage, view.setup);
+    return [seasonsOf(item)].concat(episodesOf(item), [fact(facts), actions(item, view)]);
   }
 
   function makeRow() {
