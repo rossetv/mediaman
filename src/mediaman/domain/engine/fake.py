@@ -48,6 +48,7 @@ from mediaman.domain.engine.api import (
     Landing,
     MediaFile,
     Overrides,
+    PastFolders,
     QueueItem,
     QueueStatus,
     Rejection,
@@ -176,6 +177,7 @@ class FakeEngine:
         self._grabs: dict[str, _Grab] = {}
         #: Failed downloads kept for a video nobody could place.
         self._kept: dict[str, _Grab] = {}
+        self._past: PastFolders | None = None
         self._events: list[Event] = []
         self._next_seq = itertools.count(1)
         self._pending: list[TitleKey] = []
@@ -543,6 +545,19 @@ class FakeEngine:
                     search.asks = None
                     return
         raise UnknownDownload(f"no release waits as {ref}")
+
+    def leave_folders(self, *names: str, size: int) -> None:
+        """These folders of past downloads are kept for videos the library lacks."""
+        self._past = PastFolders(f"past-{len(names)}", names, size) if names else None
+
+    def past_folders(self) -> PastFolders | None:
+        return self._past
+
+    def clear_past_folders(self, ref: str) -> None:
+        self._answering()
+        if self._past is None or self._past.ref != ref:
+            raise UnknownDownload("the folders of past downloads are others by now")
+        self._past = None
 
     def remove_kept(self, ref: str) -> bool:
         if self._kept.pop(ref, None) is None:

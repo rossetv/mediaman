@@ -292,7 +292,7 @@
         if (item.arriving) return said('Nearly there', line(kind, some(item), who), { pct: 100, live: true, soft: false });
         return said('Ready', line(kind, item.at ? 'arrived ' + arrived(item.at) : '', who), { soft: false });
       case 'kept':
-        return said(item.size && known(item.size.total) ? D.gb(item.size.total) : '', 'Leftover download');
+        return said(item.size && known(item.size.total) ? D.gb(item.size.total) : '', item.folders ? 'Videos the library doesn’t have' : 'Leftover download');
       case 'tried':
         return said('', !item.told || item.told === 'none_better' ? 'No better copy found' : 'The copy you have stays');
       default:
@@ -440,6 +440,12 @@
         return ['Expected on ' + weekday(day) + ' ' + day.getDate() + ' ' + MONTHS[day.getMonth()] + '. It’s looked for by itself from then on.'];
       }
       case 'kept':
+        if (item.folders) {
+          var rest = item.folders - item.holds.length;
+          return ['These downloads are over, but their folders hold videos the library doesn’t have: '
+            + D.names(rest > 0 ? item.holds.concat(rest + ' more') : item.holds)
+            + '. Remove deletes these folders and nothing else.'];
+        }
         return ['It wasn’t clear what this video belongs to, so it was kept for you. Removing it deletes the video and nothing else.'];
       case 'tried':
         return [TOLD[item.told] || TOLD.none_better];

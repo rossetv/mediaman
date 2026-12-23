@@ -565,6 +565,46 @@ def kept_folders(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     return found if isinstance(found, dict) else {}
 
 
+#: Set in a folder's record once a person has said that it may go.
+CLEAR = "clear"
+
+
+def past_folders(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """The kept folders that nobody was asked about: all of the downloads they are of are over, and
+    none is held for a person. One whose videos could not be read is left out."""
+    over = {
+        row[0]
+        for row in conn.execute(
+            "SELECT tracking_id FROM engine_grabs WHERE state IN ('imported', 'failed')"
+        )
+    }
+    return {
+        folder: kept
+        for folder, kept in kept_folders(conn).items()
+        if kept.get("videos") and kept.get("by") and set(kept["by"]) <= over and CLEAR not in kept
+    }
+
+
+def past_ref(folders: Mapping[str, Mapping[str, Any]]) -> str:
+    """What stands for *folders* with the videos they hold."""
+    held = sorted((folder, kept["videos"]) for folder, kept in folders.items())
+    return sha256(json.dumps(held).encode()).hexdigest()[:16]
+
+
+def let_go_past(conn: sqlite3.Connection, ref: str) -> bool:
+    """Mark the past folders, for the watcher to delete, where *ref* still stands for them."""
+    with state.own_transaction(conn):
+        going = past_folders(conn)
+        if not going or past_ref(going) != ref:
+            return False
+        kept = kept_folders(conn)
+        kept.update({folder: {**of, CLEAR: True} for folder, of in going.items()})
+        conn.execute(
+            "UPDATE engine_meta SET value = ? WHERE key = ?", (json.dumps(kept), KEPT_FOLDERS)
+        )
+    return True
+
+
 def folder_owners(conn: sqlite3.Connection, *, but: str | None = None) -> list[cleanup.Grabbed]:
     """Who may have files in a folder of the client's, besides its jobs (cleanup.sharer_of):
     unfinished_titles, and the finished downloads whose folder is kept for a video. A new
@@ -572,7 +612,7 @@ def folder_owners(conn: sqlite3.Connection, *, but: str | None = None) -> list[c
     return unfinished_titles(conn, but=but) + [
         cleanup.Grabbed(posixpath.basename(folder), tracking, "held")
         for folder, kept in kept_folders(conn).items()
-        if os.path.isdir(folder)
+        if CLEAR not in kept and os.path.isdir(folder)
         for tracking in kept.get("by", [""])
         if tracking != but
     ]

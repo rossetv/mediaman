@@ -72,7 +72,7 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from concurrent.futures import wait as wait_for
 from datetime import UTC, datetime
@@ -102,6 +102,7 @@ from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
     CANNOT_MARK,
     CANNOT_READ,
+    CLEAR,
     DISK_AWAY,
     FINISH_AWAY,
     KEPT_FOLDERS,
@@ -386,6 +387,7 @@ class Watcher:
         self._retry_disk(conn, found)
         self._reap()
         self._drop_kept(conn)
+        self._clear_past(conn)
         # A look through old folders may run long, and nothing waits for it.
         return busy > 0 or bool(self._pending.keys() - self._looking)
 
@@ -2004,6 +2006,54 @@ class Watcher:
                         return
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
+
+    def _clear_past(self, conn: sqlite3.Connection) -> None:
+        """Remove the folders of past downloads that a person said may go. One that did not go, or
+        holds something else by now, is told of again."""
+        going = {folder: kept for folder, kept in kept_folders(conn).items() if kept.get(CLEAR)}
+        client = self._client_for() if going else None
+        if client is None:
+            return
+        try:
+            # The queue first: a job that finishes between the two reads is then in the history.
+            queued = client.queue()
+            history = client.history()
+            for folder, kept in going.items():
+                try:
+                    if self._ask("videos", folder, _videos_in, afresh=True) == kept["videos"]:
+                        for job in self._jobs_of(conn, folder, kept["by"], _by_tracking(history)):
+                            self._remove(job, "a past download", (client, [*queued, *history]))
+                    gone = self._ask("gone", folder, _is_gone, afresh=True)
+                except TimeoutError:
+                    continue
+                if gone or _disk_of(folder) not in self._silent:
+                    again = {k: v for k, v in kept.items() if k != CLEAR}
+                    _keep_folder(conn, folder, None if gone else again)
+                    logger.info(
+                        "the past download at %s %s", folder, "was removed" if gone else "stays"
+                    )
+        except DownloadClientError as exc:
+            logger.warning("download client not read: %s", exc)
+
+    def _jobs_of(
+        self,
+        conn: sqlite3.Connection,
+        folder: str,
+        by: Sequence[str],
+        history: Mapping[str, DownloadJob],
+    ) -> Iterator[DownloadJob]:
+        """The jobs of the downloads *by* whose folder is *folder*, each looked for as it is asked
+        for. Raises DownloadClientError."""
+        for tracking in by:
+            grab = conn.execute(
+                "SELECT * FROM engine_grabs WHERE tracking_id = ?", (tracking,)
+            ).fetchone()
+            job = history.get(tracking)
+            if job is None and grab is not None:
+                with contextlib.suppress(_Unreadable):
+                    job = self._on_disk(grab)
+            if job is not None and self._local(job) == folder:
+                yield job
 
     def _remove_kept(
         self,

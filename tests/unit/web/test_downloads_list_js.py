@@ -212,6 +212,18 @@ def test_removing_a_leftover_asks_first() -> None:
     assert out["posted"] == [["/api/downloads/kept%3Aab12/remove", {}]]
 
 
+def test_the_folders_of_past_downloads_are_one_row_that_names_them_and_asks_before_they_go() -> (
+    None
+):
+    out = _run("past")
+    row = out["row"]
+    assert (row["name"], row["sub"]) == ("7 old downloads", "Videos the library doesn’t have")
+    assert "Old.Show.S01, Old.Show.S02 and 5 more" in _unbroken(row["facts"])
+    asked = _unbroken(out["asked"]["body"])
+    assert asked.startswith("It deletes 7 old downloads (80 GB)")
+    assert out["posted"] == [["/api/downloads/past%3Ac0ffee/remove", {}]]
+
+
 def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid() -> None:
     out = _run("kept")
     asked = out["asked"]

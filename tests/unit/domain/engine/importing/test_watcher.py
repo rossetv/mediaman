@@ -25,7 +25,7 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.importing import cleanup, watcher
+from mediaman.domain.engine.importing import cleanup, run, watcher
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -3377,6 +3377,89 @@ def _kept_downloads(conn, lib, client, count, *, origin="press", **columns):
         )
         for n in range(count)
     ]  # fmt: skip
+
+
+def _past(conn, lib, client, name, *, end="imported", listed=True):
+    """A download that is over, whose folder stays for a video the library lacks."""
+    folder = _movie_job_folder(lib, name)
+    movie = store.add_movie(conn, tmdb_id=len(name) * 100, title=name, now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id=name, kind="movie", title_id=movie, movie_id=movie, release_title=name,
+        origin="press", now=EARLIER,
+    )  # fmt: skip
+    for step in ("completed", "importing", end):
+        state.set_grab_state(conn, gid, step, EARLIER)
+    record = {"videos": watcher._videos_in(str(folder)), "bytes": 5, "by": [name], "why": ""}
+    watcher._keep_folder(conn, str(folder), record)
+    if listed:
+        path = f"/downloads/.mediaman-incoming/mm-movies/{name}"
+        client.finished.append(_done(path, tracking=name, category="mm-movies", client_id=name))
+    return folder
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["in the history", "on the disk alone"])
+def test_the_folders_of_past_downloads_go_only_once_a_person_says_so(
+    conn, lib, client, make, listed
+):
+    folders = [_past(conn, lib, client, name, listed=listed) for name in ("one", "three")]
+    w = make()
+    w.poll()
+    assert all(folder.exists() for folder in folders)
+
+    told = run.past_ref(run.past_folders(conn))
+    assert run.let_go_past(conn, told)
+    later = _past(conn, lib, client, "seventh", listed=listed)
+    w.poll()
+
+    assert [folder.exists() for folder in (*folders, later)] == [False, False, True]
+    assert set(kept_folders(conn)) == {str(later)}
+
+
+def test_a_past_folder_a_person_let_go_stays_if_it_holds_something_else_by_then(
+    conn, lib, client, make
+):
+    folder = _past(conn, lib, client, "one")
+    told = run.past_ref(run.past_folders(conn))
+    assert run.let_go_past(conn, told)
+    (folder / "came.since.mkv").write_bytes(b"another video")
+
+    make().poll()
+
+    assert (folder / "came.since.mkv").exists() and list(run.past_folders(conn)) == [str(folder)]
+
+
+def test_a_past_folder_two_downloads_left_things_in_goes_as_one(conn, lib, client, make):
+    folder = _past(conn, lib, client, "one")
+    other = _past(conn, lib, client, "three")
+    shared = {**kept_folders(conn)[str(folder)], "by": ["one", "three"]}
+    watcher._keep_folder(conn, str(folder), shared)
+    watcher._keep_folder(conn, str(other), None)
+    path = "/downloads/.mediaman-incoming/mm-movies/one"
+    client.finished[1] = _done(path, tracking="three", category="mm-movies", client_id="three")
+    remove = client.remove
+
+    def gone(job):
+        client.finished = [j for j in client.finished if j != job]
+        remove(job)
+
+    client.remove = gone
+    assert run.let_go_past(conn, run.past_ref(run.past_folders(conn)))
+    make().poll()
+    assert not folder.exists() and kept_folders(conn) == {}
+
+
+def test_what_a_person_was_not_shown_is_not_let_go(conn, lib, client):
+    _past(conn, lib, client, "one")
+    told = run.past_ref(run.past_folders(conn))
+    _past(conn, lib, client, "three")
+    assert not run.let_go_past(conn, told) and len(run.past_folders(conn)) == 2
+
+
+def test_a_folder_held_for_a_person_is_no_past_download(conn, lib, client):
+    [(_, folder)] = _kept_downloads(conn, lib, client, 1)
+    record = {"videos": [["film.mkv", 5]], "bytes": 5, "by": [folder.name], "why": ""}
+    watcher._keep_folder(conn, str(folder), record)
+    assert run.past_folders(conn) == {}
 
 
 def _unasked(conn, lib, client):

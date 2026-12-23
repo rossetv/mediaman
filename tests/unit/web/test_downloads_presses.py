@@ -444,6 +444,23 @@ def test_a_smaller_copy_is_not_looked_for_in_place_of_one_a_person_chose(fake, a
     assert {name for name, _ in _queued(fake)} == {"chosen", "small"}
 
 
+def test_one_row_tells_of_all_the_folders_of_past_downloads_and_clears_them(fake, admin, conn):
+    names = [f"Old.Show.S0{n}" for n in range(1, 8)]
+    fake.leave_folders(*names, size=700)
+    key = "past:past-7"
+
+    row = next(
+        i for i in titles.answer(conn, "x" * 32, "alex", admin=True)["items"] if i["key"] == key
+    )
+    assert (row["title"], row["folders"], row["holds"]) == ("7 old downloads", 7, names[:5])
+    assert (row["group"], row["can"], row["size"]["total"]) == ("back", ["remove"], 700)
+
+    assert _refused(_press(admin, "past:past-6", "remove"))[0] == 404
+    assert fake.past_folders() is not None
+    assert key not in _keys(_press(admin, key, "remove"))
+    assert fake.past_folders() is None
+
+
 def test_remove_drops_a_kept_download_with_its_folder(fake, admin):
     fake.add_title(FILM)
     ref = _downloading(fake, _release(FILM, "one"))
