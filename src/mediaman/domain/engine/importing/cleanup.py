@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import stat
+import unicodedata
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -103,6 +104,11 @@ def remove_history(client: DownloadClient, job: DownloadJob, *, recorded: bool) 
     return Cleaned(Outcome.REMOVED)
 
 
+def letters(name: str) -> str:
+    """*name* without what the client may change in it for a folder's name."""
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", name).casefold())
+
+
 def sharer_of(
     job: DownloadJob,
     jobs: Collection[DownloadJob],
@@ -114,10 +120,11 @@ def sharer_of(
     *grabs* not finished yet. Only one whose files can be in the folder by now counts: the
     next release is often named like the one that just failed. *direct* tells whether the
     client writes into the folder while downloading (writes_direct). Letter case is ignored,
-    as some disks do."""
+    as some disks do, and in a name what the client may have changed for the folder's."""
     if job.output_path is None:
         return Sharer.NOBODY
     folder = _folder_key(job.output_path)
+    named = letters(folder.name)
     found = Sharer.NOBODY
     for other in jobs:
         if other.client_id == job.client_id or other.status is JobStatus.DELETED:
@@ -127,7 +134,7 @@ def sharer_of(
                 return Sharer.FINISHED
         elif (
             other.category == job.category
-            and other.name.casefold() == folder.name
+            and letters(other.name) == named
             and _has_files(other, direct)
         ):
             found = Sharer.OTHER
@@ -140,7 +147,7 @@ def sharer_of(
         may = grab.state in ("completed", "importing", "held") or (
             grab.state in ("queued", "downloading") and grab.tracking_id not in listed
         )
-        if may and grab.title.casefold() == folder.name:
+        if may and letters(grab.title) == named:
             found = Sharer.OTHER
     return found
 

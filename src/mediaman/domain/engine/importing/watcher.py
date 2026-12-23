@@ -69,11 +69,9 @@ import logging
 import math
 import os
 import posixpath
-import re
 import sqlite3
 import threading
 import time
-import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
@@ -1899,14 +1897,16 @@ class Watcher:
 
     def _forget_gone(self, conn: sqlite3.Connection) -> None:
         """Drop from the record of kept folders those that are gone, and those of downloads
-        somebody dropped. One whose category folder is away too may be back."""
+        somebody dropped. One whose category folder is away too may be back, but for one that no
+        mapping leads to any more."""
         dropped = {
             r[0]
             for r in conn.execute("SELECT tracking_id FROM engine_grabs WHERE state = 'cancelled'")
         }
+        categories = self._categories_listed()
         for folder, kept in kept_folders(conn).items():
             try:
-                gone = self._ask("gone", folder, _is_gone)
+                gone = self._has_gone(folder) or self._left_behind(folder, categories)
             except TimeoutError:
                 gone = False
             by = set(kept.get("by", []))
@@ -2100,6 +2100,7 @@ class Watcher:
             if not self._pending.keys() & set(kept["by"])
             and not self._removing(_disk_of(folder))
             and not self._rests(folder)
+            and not self._away_now(folder)
         ]
         client = self._client_for() if due else None
         if client is None:
@@ -2128,6 +2129,41 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
         return False
+
+    def _away_now(self, folder: str) -> bool:
+        """Whether the disk of *folder* is away; one that does not answer is not said to be."""
+        with contextlib.suppress(TimeoutError):
+            return self._is_away(_disk_of(folder))
+        return False
+
+    def _has_gone(self, folder: str) -> bool:
+        """Whether *folder* is gone now. Raises ``TimeoutError`` where nothing can tell, as on the
+        bare mount point of a disk that is away."""
+        gone = self._ask("gone", folder, _is_gone, afresh=True)
+        if gone and self._is_away(_disk_of(folder)):
+            raise TimeoutError(f"the disk of {folder} is away")
+        return gone
+
+    def _left_behind(self, folder: str, categories: Sequence[ClientCategory]) -> bool:
+        """Whether the record of *folder* is of before the mappings changed: none of the client's
+        *categories* leads there now, and nothing stands there. False where that cannot be told.
+        Raises ``TimeoutError``."""
+        roots = self._roots(categories)
+        if not roots or _under(folder, roots):
+            return False
+        there = self._ask("place", os.path.dirname(folder), os.path.lexists, afresh=True)
+        return not there and not self._is_away(_disk_of(folder))
+
+    def _roots(self, categories: Sequence[ClientCategory]) -> list[str]:
+        """Where the folders of *categories* are here; none where one of them cannot be told."""
+        try:
+            return [
+                posixpath.normpath(self._mapper.map(c.dest_dir))
+                for c in categories
+                if c.dest_dir.strip()
+            ]
+        except ValueError:
+            return []
 
     def _rests(self, folder: str) -> bool:
         """Whether *folder*, which did not answer in time, is not to be asked again yet."""
@@ -2158,7 +2194,7 @@ class Watcher:
         conn, disk = self._connect(), _disk_of(folder)
         if self._ask("link", folder, os.path.islink, afresh=True):
             return "a link to another place has to be deleted by hand"
-        gone = self._ask("gone", folder, _is_gone, afresh=True)
+        gone = self._has_gone(folder)
         ended = self._ending.pop(folder, None)
         if ended is not None and not gone:
             how = cleanup.Outcome.FAILED if ended.exception() else ended.result().outcome
@@ -2166,10 +2202,17 @@ class Watcher:
                 return _PAST_STAYS[how]
         jobs = self._past_jobs(folder, kept["by"], look[1], categories)
         if not jobs and not gone:
+            if self._left_behind(folder, categories):
+                _keep_folder(conn, folder, None)
+                return None
             return "NZBGet has no such download folder any more"
         if not gone:
             if why := self._needed(conn, folder, jobs, look[1], categories):
                 return why
+            if not self._ask("stands", folder, os.path.isdir, afresh=True):
+                if self._is_away(disk):
+                    raise TimeoutError(f"the disk of {folder} is away")
+                return "its folder can’t be found"
             if self._ask("videos", folder, _videos_in, afresh=True) != kept["videos"]:
                 self._look_again(jobs[0].tracking_id or "", jobs[0])
                 return _CHANGED
@@ -2186,7 +2229,7 @@ class Watcher:
             # How it went is read once it is over, which the next round comes for.
             self._ending[folder] = removal
             removal.add_done_callback(lambda _: self._wake.set())
-        if self._ask("gone", folder, _is_gone, afresh=True):
+        if self._has_gone(folder):
             _keep_folder(conn, folder, None)
             logger.info("the folder of a past download was removed: %s", folder)
             return None
@@ -2204,10 +2247,11 @@ class Watcher:
     ) -> str | None:
         """Why *folder*, that of the *past* jobs, may hold files of a download that is not over, as
         the end of a sentence; None where it holds none. That is told by what the client lists, by
-        its import, or by its name as the client may have changed it. One whose files nothing tells
-        of may have them there, where the folder is of its kind and changed since it was sent."""
+        its import, or by its name as the client may have changed it, whatever else is known of
+        it. A place it was known at counts only while it is there, below a category's folder as the
+        mappings are now. One whose files nothing tells of may have them there, where the folder is of its kind and changed since it was sent."""
         jobs, at = _by_tracking(listed), PurePosixPath(folder.casefold())
-        named = _letters(posixpath.basename(folder))
+        named = cleanup.letters(posixpath.basename(folder))
 
         def within(path: str) -> bool:
             return PurePosixPath(path.casefold()).is_relative_to(at)
@@ -2215,10 +2259,14 @@ class Watcher:
         for one in listed:
             # Its files come here once it is done, whosever it is.
             if not one.in_history and (
-                _letters(one.name) == named or ((to := self._local(one)) and within(to))
+                cleanup.letters(one.name) == named or ((to := self._local(one)) and within(to))
             ):
                 return _NEEDED
-        homes = {t: home for home, of in kept_folders(conn).items() for t in of.get("by", [])}
+        homes: defaultdict[str, list[str]] = defaultdict(list)
+        for home, of in kept_folders(conn).items():
+            for tracking in of.get("by", []):
+                homes[tracking].append(home)
+        roots = self._roots(categories)
         here = {c.name for c in self._categories_at(folder, categories)}
         here |= {job.category for job in past}
         unplaced = []
@@ -2230,18 +2278,20 @@ class Watcher:
                 "SELECT source_path FROM engine_import_steps WHERE grab_id = ?", (grab["id"],)
             )
             known = [source for (source,) in steps]
-            known += [homes[tracking]] if tracking in homes else []
+            known += homes.get(tracking, [])
             if job is not None and job.in_history and (local := self._local(job)):
                 known.append(local)
-            if any(map(within, known)):
+            if any(map(within, known)) or cleanup.letters(grab["release_title"]) == named:
                 return _NEEDED
             queued = job is not None and not job.in_history
-            if (queued or not known) and _letters(grab["release_title"]) == named:
-                return _NEEDED
-            if queued or known or here <= self._other_kinds(grab["kind"]):
+            if queued or here <= self._other_kinds(grab["kind"]):
                 continue
             try:
-                placed = self._on_disk(grab, categories) is not None
+                placed = any(
+                    _under(path, roots) and self._ask("there", path, os.path.lexists, afresh=True)
+                    for path in known
+                )
+                placed = placed or self._on_disk(grab, categories) is not None
             except (_Unreadable, TimeoutError):
                 placed = False
             if not placed:
@@ -2324,7 +2374,7 @@ class Watcher:
         state.release_kept(conn, grab["id"], _iso(self._clock()))
         done = self._remove(job, "a kept download", look)
         try:
-            gone = self._ask("gone", folder, _is_gone, afresh=True)
+            gone = self._has_gone(folder)
         except TimeoutError:
             gone = False
         if not gone:
@@ -2653,9 +2703,9 @@ def _kinds_of(kind: str) -> tuple[str, ...]:
     return ("movie",) if kind == "movie" else ("tv", "anime")
 
 
-def _letters(name: str) -> str:
-    """*name* without what a client may change in it for a folder's name."""
-    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", name).casefold())
+def _under(path: str, roots: Sequence[str]) -> bool:
+    """Whether *path* lies below one of *roots*."""
+    return any(root in map(str, PurePosixPath(path).parents) for root in roots)
 
 
 def _last_change(folder: str) -> float | None:
