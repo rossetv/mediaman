@@ -699,3 +699,19 @@ def test_french_subtitles_are_fine_where_french_is_wished(changes) -> None:
     changes = {**changes, "merged": changes.get("profile", _REMUXES)}
     verdict = _sized(_SUBTITLED, 2000, standings={102: Standing(q.WEBDL_720P)}, **changes)
     assert verdict.accepted, verdict.rejections
+
+
+def _anime(name: str, **changes) -> Verdict:
+    episodes = (Episode(102, 1, 2, absolute=2),)
+    return _judge(name, _tv(series_type="anime", episodes=episodes, **changes))
+
+
+@pytest.mark.parametrize(
+    ("group", "raw"),
+    [("Someone-Raws", True), ("Someone-RAW", True), ("Erai-raws", False), ("Someone", False)],
+)
+def test_a_raw_anime_copy_never_replaces_a_file(group, raw) -> None:
+    name = f"[{group}] Example Show - 02 [1080p][WEB-DL]"
+    assert _anime(name).accepted
+    there = {"standings": {102: Standing(q.WEBDL_720P)}}
+    assert _anime(name, **there).accepted is not raw

@@ -78,6 +78,8 @@ _PROFILE = RejectionKind.PROFILE
 _SIZE_BOUNDS = {720: (3, 150), 1080: (4, 300), 2160: (10, 500)}
 #: MB a minute under which a copy is taken only where there is no other.
 _THIN = {720: 5, 1080: 10, 2160: 25}
+# Anime groups that post the broadcast as it was; Erai-raws adds subtitles despite its name.
+_RAW_GROUP = re.compile(r"(?<!erai)-raws?$", re.I)
 _FRENCH_SUBTITLES = re.compile(r"(?<![a-z0-9])(?:vostfr|subfrench)(?![a-z0-9])", re.I)
 
 
@@ -442,9 +444,10 @@ def awkward(candidate: Candidate, ctx: TitleContext) -> str:
     wish = ctx.merged.preferred_language or ctx.original_language
     if wish != "fr" and _FRENCH_SUBTITLES.search(candidate.name):
         return "it has French subtitles"
-    # An anime is small for its length, so its size says nothing.
     if ctx.series_type == "anime":
-        return ""
+        raw = _RAW_GROUP.search(candidate.parsed.release_group or "")
+        # An anime is small for its length, so its size says nothing.
+        return "it is a raw, with no subtitles" if raw else ""
     per_minute = _mb_per_minute(candidate, ctx)
     floor = _THIN.get(candidate.quality.resolution)
     if per_minute is None or floor is None or per_minute >= floor:

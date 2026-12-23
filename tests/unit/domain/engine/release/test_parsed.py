@@ -152,3 +152,14 @@ def test_a_name_that_ends_like_a_program_is_unfit(name, kind):
 )
 def test_a_name_that_merely_holds_a_programs_letters_is_not_unfit(name, kind):
     assert parse_release(name, kind).unfit is None
+
+
+@pytest.mark.parametrize(
+    "tags", ["1080p.WEB-DL.Passworded", "PASSWORD.PROTECTED.1080p.WEB-DL", "1080p.pw-protected"]
+)
+def test_a_post_that_says_it_needs_a_password_is_unfit(tags):
+    assert parse_release(f"Quiet.Orchard.2019.{tags}-GRP", "movie").unfit == "it needs a password"
+
+
+def test_a_title_about_passwords_needs_none():
+    assert parse_release("Password.Protected.2019.1080p.WEB-DL-GRP", "movie").unfit is None

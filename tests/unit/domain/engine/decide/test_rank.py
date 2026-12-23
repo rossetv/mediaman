@@ -372,3 +372,10 @@ def test_dolby_vision_goes_first_only_with_a_picture_behind_it(tags, before_plai
     # The better indexer would put the plain copy first where the picture did not tell.
     other = _cand(f"Example.Show.S01E02.1080p.{plain}-GRP", priority=1 if before_plain else 99)
     assert (_order([other, dv])[0] == dv.name) is before_plain
+
+
+def test_a_raw_anime_copy_goes_after_a_subtitled_one_of_a_lower_quality() -> None:
+    ctx = _ctx(series_type="anime", episodes=(Episode(102, 1, 2, absolute=2),))
+    raw = _cand("[Someone-Raws] Example Show - 02 [1080p][WEB-DL]", ctx=ctx)
+    subbed = _cand("[Someone] Example Show - 02 [720p][WEB-DL]", ctx=ctx)
+    assert _order([raw, subbed], ctx) == [subbed.name, raw.name]
