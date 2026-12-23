@@ -515,5 +515,7 @@
   window.addEventListener('pageshow', function (e) { if (e.persisted) soon(0); });
 
   window.MM.downloading.subscribe(heard);
-  refresh();
+  // Behind the pane or title the page was opened at, it waits for that one's files (watch/behind.js).
+  if (anchor.closest('.is-behind')) document.addEventListener('mm:home-shown', refresh, { once: true });
+  else refresh();
 })();

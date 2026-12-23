@@ -1,7 +1,7 @@
 /* Watch, loaded at the address of a pane or a title: the home behind it waits (watch.html's
- * is-behind), its pictures held by _watch.css and its Discover rows by watch/browse.js, so what was
- * asked for has the line. It comes as that closes, or once it is drawn and nothing has landed for a
- * moment. Runs after watch.js, which opens what the address names.
+ * is-behind), its pictures held by _watch.css, its Discover rows by watch/browse.js and its Asked row
+ * by watch/asked.js, so what was asked for has the line. It comes as that closes, or once it is drawn
+ * and nothing has landed for a moment. Runs after watch.js, which opens what the address names.
  *
  *   mm:home-shown   on document, as the home no longer waits
  */
