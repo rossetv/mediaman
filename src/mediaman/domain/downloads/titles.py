@@ -68,7 +68,7 @@ _LANDED_FOR = timedelta(days=7)
 _TMDB_TIMEOUT_S = 3.0
 
 #: Where a row stands, in the order the list shows them.
-Group = Literal["needs", "ready", "way", "looking", "coming", "back"]
+Group = Literal["ready", "way", "looking", "coming", "back"]
 State = Literal[
     "downloading",
     "almost_ready",
@@ -243,54 +243,6 @@ class Item(TypedDict):
     coming: NotRequired[int]
     seasons: NotRequired[list[dict[str, int]]]
     episodes: NotRequired[list[Episode]]
-
-
-class Arrival(TypedDict):
-    """A title as Downloads lists it: what of it comes in now, and nothing else of it."""
-
-    key: str
-    kind: Kind
-    title: str
-    href: str
-    poster_url: str
-    state: State
-    #: How far the title is, as every page gives it.
-    percent: int
-    #: Until all that comes in now is here; None where nothing tells.
-    minutes: int | None
-    #: The one season all of it is in, else None, and the episodes, as [season, number].
-    season: int | None
-    episodes: list[list[int]]
-    copy: Literal["", "better", "another"]
-    #: The others who asked for it, for an admin.
-    who: list[str]
-    #: The press that cancels it: of an admin the title, of a viewer their request; "" for none.
-    cancel: Literal["", "stop", "forget"]
-
-
-class Sought(TypedDict):
-    """A title as Downloads lists it while a copy of it is looked for; of a show, what of it is not
-    arriving already."""
-
-    #: Its own among all the rows, as a show may be arriving too.
-    id: str
-    key: str
-    kind: Kind
-    title: str
-    href: str
-    poster_url: str
-    seasons: list[int]
-    since: str | None
-    who: list[str]
-    #: As the rows of the list say them: see ``Item``.
-    looking: bool
-    sought: bool
-    told: str
-    asks: dict[str, str] | None
-    next_look: str | None
-    #: Whether a press looks for it now, and which one ends it: see ``Arrival``.
-    look: bool
-    cancel: Literal["", "stop", "forget"]
 
 
 @dataclass(frozen=True)
@@ -617,7 +569,7 @@ def _item(
     if better:
         group = "back"
     elif stuck:
-        group = "needs"
+        group = "way"  # whatever is looked for or still to come beside it
     elif state == "coming":
         group = "coming"
     # By the searches made, so that one that starts by itself does not move the row.
@@ -795,8 +747,7 @@ MISFILED = "misfiled"
 
 
 def _place(row: Row, item: Item) -> tuple[int, int, float, float, str]:
-    """Where a row stands among those told: those that need a person by the oldest, the
-    newest arrival first, what moves by the minutes left, what is looked for with what was
+    """Where a row stands among those told: the newest arrival first, what moves by the minutes left, what is looked for with what was
     given up on last, what comes by its day, the rest by name."""
     group = item["group"]
     rank, when, then = 0, 0.0, min((p.added for p in row.parts), default=0.0)
@@ -806,8 +757,6 @@ def _place(row: Row, item: Item) -> tuple[int, int, float, float, str]:
         rank = _WAY.index(item["state"])
         minutes = _all_in(item)
         when = float("inf") if minutes is None else float(minutes)
-    elif group == "needs":
-        when = then
     elif group == "looking":
         rank, when = int(item["state"] == "given_up"), then
     elif group == "coming":
@@ -1102,7 +1051,7 @@ def _dress(
         if row.is_arrival and not plays:
             item["state"], item["group"], item["arriving"] = "almost_ready", "way", True
             if wrong := misfiled.get((media.kind, media.tmdb_id)):
-                item["state"], item["group"], item["stuck"] = "needs_attention", "needs", "other"
+                item["state"], item["stuck"] = "needs_attention", "other"
                 item["told"], item["why"], item["percent"] = MISFILED, wrong, None
         return replace(
             row,
@@ -1119,7 +1068,7 @@ def _dress(
     return [
         made
         for made in map(dressed, rows)
-        if not (made.is_arrival and not made.plays and made.item["group"] == "way")
+        if not (made.is_arrival and not made.plays and "stuck" not in made.item)
         or (made.arrived_at is not None and now - made.arrived_at <= LISTED_WITHIN)
     ]
 
@@ -1592,9 +1541,6 @@ def _tell(
     seen.update(mine=mine, play=play)
     if "asks" in item:
         seen["asks"] = {**item["asks"], "page": ""}
-    # What only an admin can put right stands among what is on its way.
-    if item["group"] == "needs":
-        seen["group"] = "way"
     if "stuck" in item and "part" not in item:
         seen["stuck"] = item["stuck"] if item["stuck"] in ("room", "disk") else "admin"
     # What an admin could no longer stop, nobody can.
@@ -1721,140 +1667,6 @@ def last_listed(
     return _listed_rows(conn, found, items(conn, found, username, admin=admin), of, admin=admin)
 
 
-# What comes in now, in the order Downloads lists it.
-_ARRIVES: tuple[State, ...] = ("almost_ready", "downloading", "queued")
-
-
-def _comes_in(part: Part) -> bool:
-    """Whether *part* arrives now: one held for a reason of its own does too, as it is tried again
-    and then another copy is taken. A copy that is downloaded and waits for the place of a file that
-    is there does not: what it is of plays meanwhile."""
-    if part.download is None or (part.state == "almost_ready" and part.replaces):
-        return False
-    return part.state in _ARRIVES or part.stuck == "other"
-
-
-def _arrival(row: Row, item: Item, now: datetime) -> Arrival | None:
-    """*row*, told to somebody as *item*, as Downloads lists it; None where nothing of it arrives
-    now."""
-    # One that is held is told as one that waits its turn, with no reason.
-    parts = [replace(p, state="queued") if p.stuck else p for p in row.parts if _comes_in(p)]
-    just_in = (
-        "arriving" in item
-        and item.get("told") != MISFILED
-        and row.arrived_at is not None
-        and now - row.arrived_at <= LISTED_WITHIN
-    )
-    if not (parts or just_in):
-        return None
-    state = most_telling(p.state for p in parts) if parts else "almost_ready"
-    # One is put in its place while others wait for theirs: more of it is to come.
-    if state == "almost_ready" and any(p.state != "almost_ready" for p in parts):
-        state = "downloading"
-    percent = item["percent"] or 0
-    if all(p.stuck for p in parts):
-        percent = 0 if parts else 100
-    downloads = [
-        p.download
-        for p in parts
-        if p.download and not p.stuck and p.state in ("downloading", "queued")
-    ]
-    speed = sum(q.bytes_per_second for q in downloads)
-    left = sum(max(q.remaining_bytes, 0) for q in downloads)
-    episodes = sorted(
-        {(e.season, e.number) for p in parts for e in p.episodes}
-        or {(e.season, e.number) for e in row.arrived}
-    )
-    seasons = {season for season, _ in episodes}
-    can = item["can"]
-    return {
-        "key": item["key"],
-        "kind": item["kind"],
-        "title": item["title"],
-        "href": item["href"],
-        "poster_url": item["poster_url"],
-        "state": state,
-        "percent": percent,
-        "minutes": left // speed // 60 if state == "downloading" and speed > 0 else None,
-        "season": seasons.pop() if len(seasons) == 1 else None,
-        "episodes": [list(e) for e in episodes],
-        "copy": item.get("copy", ""),
-        "who": item.get("who", []),
-        "cancel": "stop" if "stop" in can else "forget" if "forget" in can else "",
-    }
-
-
-def arriving(found: Built, told: Sequence[Item]) -> list[Arrival]:
-    """What Downloads lists of *told*, the rows of *found* as a person is told them: what is in
-    its place first, then by the time left, then what waits its turn."""
-    now = now_utc()
-    rows = {row.item["key"]: row for row in found.rows}
-    listed = [a for i in told if (a := _arrival(rows[i["key"]], i, now)) is not None]
-
-    def place(a: Arrival) -> tuple[int, float, str]:
-        minutes = float("inf") if a["minutes"] is None else float(a["minutes"])
-        return _ARRIVES.index(a["state"]), minutes, a["title"].casefold()
-
-    return sorted(listed, key=place)
-
-
-def _looked_for(row: Row, item: Item, *, admin: bool) -> Sought | None:
-    """What of *row*, told to somebody as *item*, a copy is looked for and none arrives; None where
-    there is none of that."""
-    if item["group"] == "back":
-        return None
-    coming = [p for p in row.parts if _comes_in(p)]
-    if coming and item["kind"] == "film":
-        return None
-    seasons = {e.season for p in coming for e in p.episodes}
-    parts = [
-        p
-        for p in row.parts
-        if p.download is None
-        and (p.state in _SEARCHED or p.state == "waiting_for_space" or p.stuck == "room")
-        # Of what is here a copy is looked for only while a person waits for another.
-        and (not p.replaces or p.looking or p.told == "another")
-        and not (seasons and seasons.issuperset(e.season for e in p.episodes))
-    ]
-    if not parts:
-        return None
-    its = _item(item["key"], item["kind"], item["title"], parts)
-    told = its.get("told", "") if any(p.state in _SEARCHED for p in parts) else "no_space"
-    asks = its.get("asks")
-    can = item["can"]
-    # A viewer takes back their whole request, which is what brings the rest.
-    cancel: Literal["", "stop", "forget"] = (
-        "stop" if "stop" in can else "forget" if "forget" in can and not coming else ""
-    )
-    return {
-        "id": f"{item['key']}:looked",
-        "key": item["key"],
-        "kind": item["kind"],
-        "title": item["title"],
-        "href": item["href"],
-        "poster_url": item["poster_url"],
-        "seasons": sorted({e.season for p in parts for e in p.episodes} - seasons),
-        "since": its.get("since"),
-        "who": item.get("who", []),
-        "looking": any(p.looking for p in parts),
-        "sought": all(p.sought for p in parts),
-        "told": told,
-        "asks": asks and (asks if admin else {**asks, "page": ""}),
-        "next_look": its.get("next_look"),
-        "look": "look" in can,
-        "cancel": cancel,
-    }
-
-
-def looked_for(found: Built, told: Sequence[Item], *, admin: bool) -> list[Sought]:
-    """Of *told*, the rows of *found* as a person is told them, each title a copy of which is
-    looked for, the one asked for last first."""
-    rows = {row.item["key"]: row for row in found.rows}
-    listed = [s for i in told if (s := _looked_for(rows[i["key"]], i, admin=admin)) is not None]
-    listed.sort(key=lambda s: s["title"].casefold())
-    return sorted(listed, key=lambda s: s["since"] or "9999", reverse=True)
-
-
 def glance(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -1924,8 +1736,6 @@ def glance(
         "rows": waited.rows,
         **({"quiet": waited.quiet} if admin else {}),
         "listed": _listed_rows(conn, found, listed, of, admin=admin),
-        "arriving": arriving(found, listed),
-        "looked": looked_for(found, listed, admin=admin),
         "setup": setup_note(conn, "admin" if admin else "viewer") or "",
         "rate": found.response.get("rate", 0) if admin else 0,
         "chip": {

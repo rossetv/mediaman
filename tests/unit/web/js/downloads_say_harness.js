@@ -121,7 +121,7 @@ const scenarios = {
       nearly: ['almost_ready', 'queued', 'paused'].map((state) => says({ ...show, state, play: '/p' })),
       held: says({ ...show, play: '/p' }, 'client'),
       still: { say: says({ ...show, left: null }), facts: D.facts({ ...show, left: null }), pill: D.pill({ ...show, left: null }).text },
-      stuck: ['Season 1, episode 2: The copy is locked.', ''].map((why) => D.why({ ...show, group: 'needs', stuck: 'other', part: 'Episode 2', why })),
+      stuck: ['Season 1, episode 2: The copy is locked.', ''].map((why) => D.why({ ...show, stuck: 'other', part: 'Episode 2', why })),
       replaced: says({ ...show, seasons: [{ n: 1, replacing: 2 }], season: 1, state: 'stuck', group: 'looking', copy: 'another', told: 'none_taken', looking: false }),
       apart: D.episodes({ ...show, season: 1, episodes: [1, 2].map((n) => ({ n, name: '', state: 'moving', play: null })) }).note,
       last: says({ ...show, season: 1, episode: 5, left: 4, coming: 1, seasons: undefined }),
@@ -203,14 +203,13 @@ const scenarios = {
       })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
-      anothers: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'anothers', next_look: null })),
       unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
       nothing: D.pill(null),
       held: (() => {
         const item = { ...find('admin', 'movie-501'), percent: 38, size: { done: 1610612736, total: 4294967296 } };
         const viewers = { ...find('viewer', 'movie-501'), percent: 38 };
         return {
-          say: D.say(item), facts: D.facts(item), pills: [D.pill(item).pct, D.pill({ ...item, state: 'paused', stuck: undefined }).pct], viewer: D.say(viewers), viewerFacts: D.facts(viewers),
+          pills: [D.pill(item).pct, D.pill({ ...item, state: 'paused', stuck: undefined }).pct], viewer: D.say(viewers), viewerFacts: D.facts(viewers),
           waiting: D.say({ ...find('admin', 'movie-513'), percent: 38 }),
           paused: D.say({ ...find('admin', 'movie-514'), state: 'paused', percent: 38 }, 'paused'),
         };
@@ -218,7 +217,7 @@ const scenarios = {
       better: (() => {
         const item = { ...find('admin', 'movie-508:better'), state: 'needs_attention', stuck: 'other', why: 'The copy is locked.',
           percent: null, minutes: null, play: null, can: ['another', 'stop'] };
-        return { say: D.say(item), why: D.why(item), facts: D.facts(item), pill: D.pill(item) };
+        return { why: D.why(item), pill: D.pill(item) };
       })(),
       percent: ['movie-512', 'movie-501', 'movie-503', 'tv-601', 'movie-508:better'].map((k) => D.pill(find('admin', k), null, { percent: true }).text),
       percentOnHold: D.pill(find('admin', 'movie-512'), 'client', { percent: true }).text,

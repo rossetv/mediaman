@@ -286,7 +286,7 @@ def test_a_season_cancelled_half_way_is_ready_with_what_is_there_and_nothing_mor
     conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = '8101'", (SHOW.tmdb_id,))
     conn.commit()
     clear_library_index()
-    assert admin.get("/api/downloads/strip").json()["arriving"]
+    assert admin.get("/api/downloads/strip").json()["rows"]
 
     shown = [[1, n] for n in range(1, 7)]
     said = admin.post("/api/downloads/tv-601/stop", json={"seasons": [1], "episodes": shown})
@@ -295,7 +295,7 @@ def test_a_season_cancelled_half_way_is_ready_with_what_is_there_and_nothing_mor
     # Right after the press, and with the next build.
     for _ in range(2):
         strip = admin.get("/api/downloads/strip").json()
-        assert strip["arriving"] == []
+        assert strip["rows"] == []
         (card,) = _body(admin)["items"]
         assert (card["state"], card["download_state"]) == ("ready", None)
         assert card["play"]

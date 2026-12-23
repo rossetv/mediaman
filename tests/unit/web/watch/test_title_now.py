@@ -1113,7 +1113,7 @@ def test_the_downloads_list_says_what_the_page_does_of_a_film_plex_takes_for_ano
     [seen] = titles.answer(conn, KEY, "mia", admin=False)["items"]
 
     assert (asked["group"], asked["state"], asked["told"]) == (
-        "needs", "needs_attention", "misfiled",
+        "way", "needs_attention", "misfiled",
     )  # fmt: skip
     assert asked["percent"] is None
     assert "why" not in seen and (seen["group"], seen["told"]) == ("way", "misfiled")

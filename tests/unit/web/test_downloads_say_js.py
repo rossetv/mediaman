@@ -25,11 +25,11 @@ def _whens(scenario: str) -> dict[str, str]:
 
 def test_every_state_answers_when_it_can_be_watched() -> None:
     assert _whens("admin") == {
-        "movie-501": "",
-        "movie-502": "",
+        "movie-501": "Getting it",
+        "movie-502": "Waiting for space",
         "tv-602": "Getting it",
         "tv-603": "22 min",
-        "movie-506": "",
+        "movie-506": "Waiting for space",
         "movie-510": "Ready",
         "tv-606": "Ready",
         "movie-511": "Nearly there",
@@ -57,7 +57,7 @@ def test_the_line_under_the_name_says_what_kind_of_thing_and_how_far() -> None:
     assert subs["movie-516"] == "Film · since 5\u00a0Jan · for mia"
     assert subs["movie-503"] == "Film · since Tuesday · for mia"
     assert subs["tv-604"] == "Season 4, episode 1"
-    assert subs["movie-506"] == "Film"
+    assert subs["movie-506"].startswith("There’s no room for it yet.")
     assert subs["movie-508:better"] == "Better copy · 34%"
     assert subs["movie-515"] == "Finding another copy"
     assert subs["movie-513"] == "Film · 9 GB to go"
@@ -145,12 +145,8 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
     assert _run("made")["viewerNoneTaken"] == "No good copy is out there yet."
 
 
-def test_a_search_held_back_by_another_show_s_copies_says_why_to_an_admin_alone() -> None:
+def test_a_copy_that_may_be_another_titles_says_why_nothing_makes_room_for_it() -> None:
     made = _run("made")
-    assert made["anothers"] == [
-        "The copies found so far were of another show. It goes on looking.",
-        "No good copy is out there yet.",
-    ]
     assert made["unsureRoom"] == (
         "A copy was found that may be another title’s, so nothing is removed to make room for it."
         " It goes on once there is room."
@@ -308,12 +304,6 @@ def test_the_words_load_on_an_old_tv_s_browser() -> None:
 
 def test_a_held_title_says_how_much_of_it_came() -> None:
     held = _run("made")["held"]
-    assert (held["say"]["when"], held["say"]["sub"], held["say"]["pct"]) == (
-        "",
-        "Film · 38% · for jo",
-        38,
-    )
-    assert held["facts"].endswith("1.5 of 4 GB.")
     assert (held["viewer"]["when"], held["viewer"]["pct"]) == ("Getting it", None)
     assert "GB" not in held["viewerFacts"]
     # While room is made the bar is of the room, and the line says how much came.
@@ -323,11 +313,9 @@ def test_a_held_title_says_how_much_of_it_came() -> None:
     assert held["pills"] == [None, None]
 
 
-def test_a_stuck_better_copy_is_an_admin_s_to_act_on_though_it_stays_in_the_background() -> None:
+def test_a_stuck_better_copy_says_why_though_it_stays_in_the_background() -> None:
     better = _run("made")["better"]
     assert better["why"] == "The copy is locked."
-    assert (better["say"]["when"], better["say"]["sub"]) == ("", "Better copy")
-    assert better["facts"] == "6 of 18 GB."
     assert better["pill"]["text"] == "Getting it"
 
 

@@ -103,7 +103,7 @@ const scenarios = {
       of('GivenUp', { state: 'stuck', looking: false }, { ...sought, state: 'given_up' }),
       ready('Ready'),
       item('Part', { state: 'ready', line: 'Some episodes ready' }),
-      of('Told', { state: 'needs_attention' }, { group: 'needs', state: 'needs_attention', stuck: 'other', why }),
+      of('Told', { state: 'needs_attention' }, { group: 'way', state: 'needs_attention', stuck: 'other', why }),
       of('Viewer', { state: 'needs_attention' }, { state: 'needs_attention', stuck: 'admin' }),
       of('NoRow', { state: 'stuck', looking: false }, null),
     ];

@@ -4,7 +4,6 @@
  *   say(item, outage, setup)  {when, sub, pct, live, soft}: when it can be watched, the line under
  *                             its name, how far it is (or null), whether something is at work
  *                             with no end known, and whether *when* is only a remark
- *   holds(item)               whether an admin has to act on it, wherever the list has it
  *   why(item)                 what holds it up, for an admin, else ""
  *   facts(item, outage, setup)  the sentences of its opened row, "" where there is nothing to add
  *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two, or
@@ -55,7 +54,6 @@
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
-    anothers: 'The copies found so far were of another show. It goes on looking.',
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
@@ -76,7 +74,6 @@
   // Where a viewer is told other words than an admin.
   var VIEWERS = {
     none_taken: 'No good copy is out there yet.',
-    anothers: 'No good copy is out there yet.',
     unnamed_packs: 'No good copy is out there yet.',
     daily_limit: LATER,
     unavailable: LATER,
@@ -86,8 +83,6 @@
     library_away: 'An admin has to look at the library’s disk first. This one then goes on by itself.',
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
-
-  D.toldAs = function (word, admin) { return (!admin && VIEWERS[word]) || TOLD[word] || ''; };
 
   /* What is said where the library's folder is empty and waits for a yes, not for a disk; ''
    * where it does not. *item.asks* is {folder, page, unwritable}: the page an admin says it on,
@@ -188,9 +183,6 @@
     return item.state === 'needs_attention';
   }
 
-  // A copy nobody asked for keeps its place in the background, stuck or not.
-  D.holds = function (item) { return item.group === 'needs' || (item.group === 'back' && !!item.stuck); };
-
   function share(item) { return known(item.percent) ? item.percent : null; }
 
   // Until all that downloads of it is in: `minutes` is of the first of several to land, and a part
@@ -243,7 +235,6 @@
     // How far one that stands still had got.
     var got = some(item) || percent;
     if (isStuck(item)) {
-      if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
       if (misfiled(item)) return said('Can’t play yet', misfiled(item), { pct: null });
       if (item.stuck === 'room') return said(D.space(item), NO_ROOM, { pct: share(item) });
       if (item.stuck === 'disk') return said('On hold', waitsFor(item) || DISK_AWAY, { pct: share(item) });
@@ -460,7 +451,8 @@
   };
 
   function whyHeld(item) {
-    if (!D.holds(item)) return '';
+    // A viewer's title has no `why`, and is told none.
+    if (!item.stuck || item.why === undefined) return '';
     var room = item.room || {};
     var disk = room.disk || 'the disk';
     var text;
@@ -478,10 +470,7 @@
 
   function factsOf(item, outage) {
     var admin = isAdmins(item);
-    if (isStuck(item)) {
-      if (!D.holds(item)) return [];
-      return [sizeOf(item)];
-    }
+    if (isStuck(item)) return [];
     switch (item.state) {
       case 'downloading': {
         if (item.copy === 'better') return ['You can watch this one now. The better copy takes its place when it’s here.'];

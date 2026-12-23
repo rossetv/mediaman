@@ -91,7 +91,7 @@ function load(who, items) {
   return {
     doc, chip, toasts, lose, panel: window.MM.downloads.panel,
     async tell(state) {
-      last = Object.assign({ summary: {}, items: [], own: [], rows: [], quiet: [], arriving: [], looked: [], chip: null, setup: '', lost: false, at: clock.now }, state);
+      last = Object.assign({ summary: {}, items: [], own: [], rows: [], quiet: [], chip: null, setup: '', lost: false, at: clock.now }, state);
       readers.forEach((fn) => fn(last));
       await settle();
     },

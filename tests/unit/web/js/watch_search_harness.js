@@ -2124,7 +2124,7 @@ const scenarios = {
       item(6, 'Orchard Broke', 'searching', { group: 'looking', state: 'searching', looking: false, told: 'failed', sought: true }),
       item(7, 'Orchard Unmade', 'searching', { group: 'coming', state: 'coming', day: '2099-03-10' }),
       item(8, 'Orchard Done', 'ready', null, { percent: 100, line: '' }),
-      item(9, 'Orchard Stopped', 'needs_attention', { group: 'needs', state: 'needs_attention', stuck: 'other', why: 'The disk refused it.' }),
+      item(9, 'Orchard Stopped', 'needs_attention', { group: 'way', state: 'needs_attention', stuck: 'other', why: 'The disk refused it.' }),
       item(11, 'Orchard Nearly', 'almost_ready', { group: 'way', state: 'almost_ready' }),
       item(12, 'Orchard Unfiled', 'almost_ready', { group: 'way', state: 'almost_ready', outage: 'filing' }),
       item(13, 'Orchard Still Coming', 'downloading', { group: 'way', state: 'downloading', percent: 42, minutes: 14, outage: 'filing' }),

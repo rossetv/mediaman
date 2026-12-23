@@ -565,7 +565,7 @@ def _wants(conn) -> list[int]:
 def _looked(conn, name: str) -> dict[str, dict]:
     titles.forget_built()
     seen = titles.glance(conn, "0" * 64, name, admin=name == "alex")
-    return {row["key"]: row for row in seen["looked"]}
+    return {row["key"]: row for row in seen["rows"]}
 
 
 @pytest.mark.parametrize("found_nothing", [False, True], ids=["never searched", "found nothing"])
@@ -583,7 +583,7 @@ def test_stop_looking_ends_it_at_the_press_and_undo_looks_for_the_same_again(
         for season in [1, 2] if show else [None]:
             fake.searched(media, season)
     before = _looked(conn, name)[key]
-    assert before["cancel"] == ("stop" if name == "alex" else "forget")
+    assert before["press"] == ("stop" if name == "alex" else "forget")
     wanted = _seasons_wanted(fake) if show else None
 
     said = _cancel_and_undo(conn, page(name), name, key)
@@ -741,8 +741,8 @@ def test_a_request_cancelled_while_it_unpacks_ends_it_at_the_first_press(fake, c
     _add(conn, "sam")
     fake.unpacking(_downloading(fake, _release(FILM, "one")))
     titles.forget_built()
-    (row,) = titles.glance(conn, "0" * 64, "sam", admin=False)["arriving"]
-    assert row["cancel"] == "forget"
+    (row,) = titles.glance(conn, "0" * 64, "sam", admin=False)["rows"]
+    assert row["press"] == "forget"
 
     first = _press(client("sam"), "movie-501", "forget")
     second = _press(client("sam"), "movie-501", "forget")
