@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field
 from mediaman.domain.auth.middleware import get_current_admin, get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -137,6 +136,9 @@ def _press(
                 "downloads.press_failed path=%r by=%r why=%r", request.url.path, username, why
             )
             if admin and exc.__cause__ is not None:
+                # Imported here: with the engine off none of it is loaded.
+                from mediaman.domain.engine.reasons import plain_reason
+
                 message = f"The download engine didn’t take it: {plain_reason(why).rstrip('.')}."
         return respond_err(exc.code, status=_STATUS[exc.code], message=message, **exc.extra)
     logger.info("downloads.pressed path=%r by=%r", request.url.path, username)
