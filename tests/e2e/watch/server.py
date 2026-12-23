@@ -39,7 +39,8 @@ Seams, all in this process and none in the app:
   (``_install_search_answer``).
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
-  download along; each answers what it did as JSON.
+  download along; each answers what it did as JSON. ``/_watch/stop_link?site=&email=&what=`` answers
+  with the link a mail to that address ends with.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ import zlib
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import requests
@@ -727,6 +728,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     from fastapi import HTTPException
     from fastapi.responses import JSONResponse
 
+    from mediaman.domain.mail.links import stop_url
     from mediaman.platform.db import open_thread_connection
     from mediaman.web.routes import downloads_strip
 
@@ -792,6 +794,11 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     app.add_api_route("/_watch/state/{name}", state, methods=["GET"])
     app.add_api_route("/_watch/step", step, methods=["GET"])
 
+    def stop_link(site: str, email: str, what: str) -> JSONResponse:
+        return JSONResponse(stop_url(email, cast(Any, what), site, secret_key))
+
+    app.add_api_route("/_watch/stop_link", stop_link, methods=["GET"])
+
     def play(title: str = "", user: str = "bob") -> JSONResponse:
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             states.play(world, title, user)
@@ -833,7 +840,7 @@ def _forget(app: FastAPI) -> None:
 
     _reset_status_cache_for_tests()
     _reset_download_dedup_for_tests()
-    # The sign-ins one test had refused are not the next one's.
+    # What one test used up, sign-ins refused or a mail link's presses, is not the next one's.
     reset_all_limiters()
     strip.shared.clear()
     titles.forget_built()

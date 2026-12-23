@@ -6,7 +6,7 @@ import logging
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -18,6 +18,7 @@ from mediaman.domain.downloads.strip import Answer, Strip, StripItem
 from mediaman.domain.engine import current as engine_current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.library import catalog
+from mediaman.domain.library.activity import needs
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -52,18 +53,39 @@ def api_downloads_strip(
     except strip.Unavailable:
         return respond_err("busy", status=503)
     admin = get_user_role(conn, username) == "admin"
-    return respond_ok(
-        {
-            **payload_for(conn, secret_key, username, answer),
-            **titles.glance(
-                conn,
-                secret_key,
-                username,
-                admin=admin,
-                row=asked_repo.row_keys(username),
-            ),
-        }
+    payload = payload_for(conn, secret_key, username, answer)
+    glance = titles.glance(
+        conn,
+        secret_key,
+        username,
+        admin=admin,
+        row=asked_repo.row_keys(username),
+        of=list_keys_of(payload),
     )
+    add_listed(payload, cast("dict[str, object]", glance.pop("listed")))
+    if admin:
+        cast("dict[str, object]", glance["chip"])["server"] = needs.something_needs_you(
+            conn, secret_key
+        )
+    return respond_ok({**payload, **glance})
+
+
+def _list_key(item: dict[str, Any]) -> str:
+    """The key *item*'s title has in the list: its tmdb_ref's, "" without one."""
+    return str(item["tmdb_ref"] or "").removeprefix("tmdb-")
+
+
+def list_keys_of(payload: dict[str, Any]) -> set[str]:
+    """The keys the list may have the titles of *payload* under: a better copy has its own."""
+    keys = (_list_key(item) for item in payload["items"])
+    return {name for key in keys if key for name in (key, f"{key}:better")}
+
+
+def add_listed(payload: dict[str, Any], listed: dict[str, object]) -> None:
+    """Give each item of *payload* the list's row of its title as "listed", None without one."""
+    for item in payload["items"]:
+        key = _list_key(item)
+        item["listed"] = listed.get(key) or listed.get(f"{key}:better")
 
 
 def current(conn: sqlite3.Connection, secret_key: str) -> Answer:

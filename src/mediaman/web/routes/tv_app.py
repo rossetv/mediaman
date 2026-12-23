@@ -14,10 +14,10 @@ import logging
 import math
 import re
 import threading
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import Future, wait
 from functools import cache
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -28,13 +28,20 @@ from starlette.responses import Response
 from mediaman.domain.auth import tv_viewer
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
-from mediaman.domain.downloads import card_words, strip
+from mediaman.domain.downloads import card_words, strip, titles
+from mediaman.domain.downloads.queue import DownloadsResponse
 from mediaman.domain.library import catalog
+from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.settings_reader import plex_is_configured
-from mediaman.shared.title_states import ACTION_WAITING_FOR_SPACE, TELLING_ORDER
+from mediaman.shared.title_states import (
+    ACTION_IN_LIBRARY,
+    ACTION_PARTIAL,
+    ACTION_WAITING_FOR_SPACE,
+    TELLING_ORDER,
+)
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_library as lib
@@ -45,8 +52,9 @@ from mediaman.web.routes.downloads_strip import api_downloads_strip
 from mediaman.web.routes.library_api.redownload import _RedownloadRequest, api_media_redownload
 from mediaman.web.routes.search import assist
 from mediaman.web.routes.search.download import _DownloadRequest, api_download
-from mediaman.web.routes.watch import pages
+from mediaman.web.routes.watch import pages, title_now
 from mediaman.web.routes.watch.another_copy_api import _Ask, another_copy_state, get_another_copy
+from mediaman.web.routes.watch.asked_api import api_watch_asked, owed_cards, ready_cards
 from mediaman.web.routes.watch.browse_api import (
     _KeepBody,
     _UnkeepBody,
@@ -421,18 +429,150 @@ def _on_its_way(raws: Any) -> list[Any]:
 
 
 def _cards(
-    request: Request, held: repo.Tv, raws: Any, strip_held: Held | None = None
+    request: Request,
+    held: repo.Tv,
+    raws: Any,
+    strip_held: Held | None = None,
+    found_fields: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """*raws* as cards, said as the strip says them: as read once by the caller, or read now."""
+    """*raws* as cards, said as the strip says them: as read once by the caller, or read now.
+    *found_fields* gives each card what else a found title says, from its raw."""
     if strip_held is None:
         strip_held = _strip_held(request)
     # Read once for all the cards, and only where one is of a title watched together.
     here = cache(lambda: frozenset(repo.people(get_db(), held.id)))
     says = _says(held.owner)
-    cards = (
-        _card(request, held, raw, strip_held, here, says) for raw in raws if isinstance(raw, dict)
+    cards = []
+    for raw in raws:
+        if isinstance(raw, dict) and (card := _card(request, held, raw, strip_held, here, says)):
+            if found_fields is not None:
+                card |= found_fields(raw)
+            cards.append(card)
+    return cards
+
+
+# ── what was asked for ──
+
+# Web addresses, and presses the TV has none of.
+_NOT_FOR_TV = frozenset({"href", "poster_url", "can", "episodes"})
+
+
+def _download(item: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A viewer's row of Downloads as the TV is given it, for the web's own words of it; what
+    plays is named by its rating key."""
+    if item is None:
+        return None
+    told = {key: value for key, value in item.items() if key not in _NOT_FOR_TV}
+    play = _PLAY_HREF.fullmatch(told.get("play") or "")
+    told["play"] = play[1] if play else None
+    return told
+
+
+def _asked_card(
+    request: Request, held: repo.Tv, raw: Mapping[str, Any], here: Callable[[], frozenset[str]]
+) -> dict[str, Any] | None:
+    """A card of the web's row of what was asked for, as the TV shows it; None for one that
+    names no title the TV can open."""
+    # A season on its way of a show the library holds opens the library's show.
+    shaped = {**raw, "library_ref": raw.get("library_ref") or raw.get("held_ref")}
+    card = _card(request, held, shaped, {}, here, lambda _refs: None)
+    if card is None:
+        return None
+    if play := _PLAY_HREF.fullmatch(raw.get("play") or ""):
+        card["rating_key"] = play[1]
+    card.update(
+        state=None,
+        key=raw["key"],
+        asked_state=raw.get("state"),
+        release_date=raw.get("release_date"),
+        ready_note=raw.get("ready_note") or "",
+        arrival=raw.get("arrival"),
+        new_season=raw.get("new_season"),
     )
-    return [card for card in cards if card is not None]
+    return card
+
+
+def _row_card(
+    request: Request, held: repo.Tv, row: Mapping[str, Any], here: Callable[[], frozenset[str]]
+) -> dict[str, Any] | None:
+    """The card of a title Downloads lists and the row of what was asked for does not."""
+    kind, _, number = str(row["key"]).partition("-")
+    if not number.isdecimal():
+        return None
+    told = downloads_strip.held_told(kind, int(number))
+    raw = {
+        "ref": f"tmdb-{kind}-{number}",
+        "key": row["key"],
+        "kind": "movie" if kind == "movie" else "show",
+        "title": row["title"],
+        "year": told.get("year"),
+        "poster_url": row["poster_url"] or told.get("poster_url"),
+        "download_state": None,
+    }
+    return _asked_card(request, held, raw, here)
+
+
+def _ready(request: Request, viewer: Viewer) -> list[dict[str, Any]]:
+    """What the chosen person asked for that arrived and they have not begun, as cards."""
+    here = cache(lambda: frozenset(repo.people(get_db(), viewer.tv.id)))
+    raws = ready_cards(get_db(), viewer.username)
+    cards = (_asked_card(request, viewer.tv, raw, here) for raw in raws)
+    return [card for card in cards if card]
+
+
+def _group(card: Mapping[str, Any]) -> str:
+    """The heading a title that is not ready stands under."""
+    download = card["download"]
+    state = download["state"] if download else card["asked_state"]
+    # One given up on that is searched again is said as looked for, so it is not "Not found".
+    searched = download and (download.get("looking") or download.get("told") == "another")
+    if state == "given_up" and not searched:
+        return "gone"
+    return "later" if state == "coming" else "way"
+
+
+def _found(
+    request: Request, username: str, raws: Sequence[Mapping[str, Any]]
+) -> tuple[titles.Built, Callable[[Mapping[str, Any]], dict[str, Any]]]:
+    """(the list of downloads, what a found title says beside its card), for the *raws* found:
+    how it stands, as its own page tells a viewer, whoever asked for it; the day one not out
+    yet comes out; why one that is held cannot play; and whether it was evicted."""
+    conn = get_db()
+    try:
+        built = titles.built(conn, request.app.state.config.secret_key)
+    # rationale: a search goes on where how its titles stand cannot be told.
+    except Exception:
+        logger.warning("tv.app.found downloads unread", exc_info=True)
+        built = titles.Built(cast("DownloadsResponse", {}), outage="engine")
+    named = [m for raw in raws if (m := _TMDB_REF.fullmatch(str(raw.get("ref"))))]
+    gone = {
+        ("movie" if e.kind == "movie" else "tv", e.tmdb_id)
+        for e in lib.evicted_titles(
+            conn, lib.scanned_library_ids(conn), tmdb_ids=[int(m[2]) for m in named]
+        )
+    }
+
+    def said(raw: Mapping[str, Any]) -> dict[str, Any]:
+        told: dict[str, Any] = {"download": None, "key": None}
+        if raw.get("release_date"):
+            told["release_date"] = raw["release_date"]
+        # Held, and not listed by Plex: the web's card of it says why.
+        says = raw.get("download_says")
+        if says and raw.get("download_state") in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
+            told["unplayed"] = card_words.as_told(says, admin=False)
+        ref = _TMDB_REF.fullmatch(str(raw.get("tmdb_ref") or raw.get("ref")))
+        if ref is None:
+            return told
+        kind, number = ref[1], int(ref[2])
+        told["key"] = f"{kind}-{number}"
+        there = bool(raw.get("library_ref")) or str(raw.get("ref")).startswith(("movie-", "show-"))
+        item, _copy = title_now._rows(conn, built, f"{kind}-{number}", username, there, admin=False)
+        told["download"] = _download(item)
+        if not there and (kind, number) in gone:
+            told["evicted"] = True
+        return told
+
+    return built, said
 
 
 # ── rows ──
@@ -559,7 +699,78 @@ def app_home(request: Request, viewer: _ReadsViewer) -> Response:
         if items:
             rows.append({"id": row_id, "title": title, "items": items, "after": after})
     hero = next((row["items"][0] for row in rows if row["items"]), None)
-    return respond_ok({"rows": rows, "hero": hero})
+    # Asked here, not of the pool: it reads the database alone, and no row then waits on it.
+    try:
+        ready: int | None = len(ready_cards(get_db(), viewer.username))
+    except Exception:
+        logger.warning("tv.app.home ready failed", exc_info=True)
+        ready = None
+    return respond_ok({"rows": rows, "hero": hero, "ready": ready})
+
+
+@router.get("/api/tv/device/app/asked")
+def app_asked(request: Request, viewer: _ReadsViewer) -> Response:
+    """What the chosen person asked for, under Ready to watch, On the way, Not out yet and Not
+    found. Always as a viewer is told it, an admin too."""
+    if isinstance(viewer, Response):
+        return viewer
+    answer = api_watch_asked(request, username=viewer.username)
+    if answer.status_code != 200:
+        return _relay(request, viewer, answer)
+    asked = _body(answer)
+    listed = titles.answer(
+        get_db(), request.app.state.config.secret_key, viewer.username, admin=False
+    )
+    # What arrived is told by the row of what was asked for, which keeps it until it is played.
+    rows = {
+        row["key"]: row
+        for row in cast("list[Mapping[str, Any]]", listed["items"])
+        if row["group"] != "ready"
+    }
+    order = {key: place for place, key in enumerate(rows)}
+    here = cache(lambda: frozenset(repo.people(get_db(), viewer.tv.id)))
+    ready = _ready(request, viewer)
+    for card in ready:
+        card["download"] = _download(rows.pop(card["key"], None))
+    shown = {card["key"] for card in ready}
+    others: list[dict[str, Any]] = []
+    listed_keys = {raw["key"] for raw in asked["items"]} | shown
+    owed = [raw for raw in owed_cards(get_db(), viewer.username) if raw["key"] not in listed_keys]
+    for raw in [*asked["items"], *owed]:
+        row = rows.pop(raw["key"], None)
+        if raw["state"] == "ready":
+            # One already begun is here only while more of it comes.
+            if row is None or raw["key"] in shown:
+                continue
+            raw = {**raw, "state": "downloading"}
+        if other := _asked_card(request, viewer.tv, raw, here):
+            others.append({**other, "download": _download(row)})
+    for unasked in rows.values():
+        if other := _row_card(request, viewer.tv, unasked, here):
+            others.append({**other, "download": _download(unasked)})
+    others.sort(key=lambda card: order.get(card["key"], len(order)))
+    groups: dict[str, list[dict[str, Any]]] = {"way": [], "later": [], "gone": []}
+    for card in others:
+        groups[_group(card)].append(card)
+    return respond_ok(
+        {
+            "ready": ready,
+            **groups,
+            "outage": listed["outage"],
+            "stops": listed["stops"],
+            "setup": listed["setup"],
+            "complete": asked["complete"],
+        }
+    )
+
+
+@router.get("/api/tv/device/app/arrived")
+def app_arrived(request: Request, viewer: _ReadsViewer) -> Response:
+    """What is ready, for the TV to ask every half minute and say what is new in it: from the
+    database and the engine's memory alone."""
+    if isinstance(viewer, Response):
+        return viewer
+    return respond_ok({"ready": _ready(request, viewer)})
 
 
 @router.get("/api/tv/device/app/row/{kind}")
@@ -608,31 +819,49 @@ def app_search(request: Request, viewer: _ReadsViewer, q: str = "", only: str = 
         return viewer
     term = q.strip()[:_MAX_QUERY]
     found = _body(api_watch_search(q=term, username=viewer.username))["items"]
-    strip_held = _strip_held(request)
-    library = _cards(request, viewer.tv, _on_its_way(found), strip_held)
-    elsewhere: list[dict[str, Any]] = []
+    held: list[Any] = []
+    others: list[Any] = []
     failed: dict[str, bool] = {}
     if len(term) >= _TMDB_MIN_CHARS and only != "library":
         answer = api_watch_search_tmdb(request, q=term, username=viewer.username)
         if answer.status_code == 200:
             body = _body(answer)
-            library += _cards(request, viewer.tv, _on_its_way(body.get("held", [])), strip_held)
-            elsewhere = _cards(request, viewer.tv, body.get("items", []), strip_held)
+            held, others = body.get("held", []), body.get("items", [])
         else:
             # Said, so that the TV does not tell a failed search from one that found nothing.
             failed = {"elsewhere_failed": True}
-    return respond_ok({"library": library, "elsewhere": elsewhere, **failed})
+    mine = _on_its_way(found) + _on_its_way(held)
+    built, said = _found(request, viewer.username, [*mine, *others])
+    strip_held = _strip_held(request)
+    outage, stops = titles.stopped(built, admin=False)
+    return respond_ok(
+        {
+            "library": _cards(request, viewer.tv, mine, strip_held, said),
+            "elsewhere": _cards(request, viewer.tv, others, strip_held, said),
+            "outage": outage or None,
+            "stops": stops,
+            "setup": setup_note(get_db(), "viewer") or "",
+            **failed,
+        }
+    )
 
 
 def _asked(request: Request, viewer: Viewer, answer: Response) -> Response:
     """An AI answer as the TV is given it: its titles the library holds, and the others, as
     cards."""
     body = _body(answer)
-    found = {
-        group: _cards(request, viewer.tv, body[group])
+    groups = {
+        group: [raw for raw in body[group] if isinstance(raw, dict)]
         for group in ("owned", "others")
         if isinstance(body, dict) and isinstance(body.get(group), list)
     }
+    found = {}
+    if groups:
+        _built, said = _found(request, viewer.username, [r for g in groups.values() for r in g])
+        found = {
+            name: _cards(request, viewer.tv, raws, found_fields=said)
+            for name, raws in groups.items()
+        }
     return _relay(request, viewer, answer, **found)
 
 

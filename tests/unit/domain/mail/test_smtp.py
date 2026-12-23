@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from mediaman.domain.mail import smtp
-from mediaman.domain.mail.sending import MailTransportError, describe_refusal
+from mediaman.domain.mail.sending import MailTransportError, describe_refusal, may_have_gone
 from mediaman.domain.mail.smtp import SmtpClient
 
 HOST_NAME = "mail.example.test"
@@ -100,13 +100,16 @@ def trust_test_cert(monkeypatch, tls_files):
 class FakeSmtpServer:
     """Speaks just enough SMTP for one client at a time, and keeps what it was told."""
 
-    def __init__(self, tls_files, *, implicit_tls=False, starttls=True, refuse_rcpt=False):
+    def __init__(
+        self, tls_files, *, implicit_tls=False, starttls=True, refuse_rcpt=False, hangs_up_after=""
+    ):
         cert_path, key_path = tls_files
         self.context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         self.context.load_cert_chain(cert_path, key_path)
         self.implicit_tls = implicit_tls
         self.starttls = starttls
         self.refuse_rcpt = refuse_rcpt
+        self.hangs_up_after = hangs_up_after
         self.commands: list[str] = []
         self.mails: list[tuple[str, list[str], bytes]] = []
         self.logins: list[tuple[str, str]] = []
@@ -174,6 +177,8 @@ class FakeSmtpServer:
                 _, user, password = base64.b64decode(line.split()[2]).decode().split("\0")
                 self.logins.append((user, password))
                 say("235 ok" if password == "right" else "535 no")
+            elif verb == "MAIL" and self.hangs_up_after == "MAIL":
+                return
             elif verb == "MAIL":
                 mail_from = line.split(":", 1)[1].strip().split()[0].strip("<>")
                 say("250 ok")
@@ -186,6 +191,8 @@ class FakeSmtpServer:
                 while not data.endswith(b"\r\n.\r\n"):
                     data += reader.readline()
                 self.mails.append((mail_from, rcpts, data[:-5]))
+                if self.hangs_up_after == "DATA":
+                    return
                 say("250 queued")
             elif verb in ("NOOP", "RSET"):
                 say("250 ok")
@@ -368,6 +375,23 @@ class TestFailures:
         server = server_for(refuse_rcpt=True)
         with pytest.raises(MailTransportError):
             _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
+
+    @pytest.mark.parametrize(
+        ("server", "maybe"),
+        [
+            ({"hangs_up_after": "DATA"}, True),
+            ({"hangs_up_after": "MAIL"}, False),
+            ({"refuse_rcpt": True}, False),
+        ],
+        ids=["given whole", "not given", "refused"],
+    )
+    def test_only_a_message_given_whole_and_not_answered_may_have_been_taken(
+        self, server_for, server, maybe
+    ):
+        with pytest.raises(MailTransportError) as failure:
+            _client(server_for(**server)).send(to="u@example.com", subject="W", html="<p>x</p>")
+
+        assert may_have_gone(failure.value) is maybe
 
     def test_when_no_checked_address_answers_the_last_failure_is_raised(self, monkeypatch):
         monkeypatch.setattr(

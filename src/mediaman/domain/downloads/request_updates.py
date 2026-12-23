@@ -5,9 +5,9 @@ been searched for an hour and the row is an hour old, and "couldn't find it", on
 auto-abandon has stopped looking for it, which also closes the row so no ready mail follows,
 unless the row asked for a whole show of which more stays monitored.
 
-Each goes once per row. Its column is stamped before the send, and the stamp is taken back
-when the send fails so a later pass tries again; a crash between the two loses the mail
-rather than sending it twice.
+A person hears of every row due in one pass in one mail of each kind. Each goes once per row.
+Its column is stamped before the send, and the stamp is taken back when the send fails so a
+later pass tries again; a crash between the two loses the mail rather than sending it twice.
 """
 
 from __future__ import annotations
@@ -17,11 +17,8 @@ import logging
 import sqlite3
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING
-
-import requests
 
 from mediaman.domain.downloads._notification_claims import (
     STILL_LIVE,
@@ -30,26 +27,24 @@ from mediaman.domain.downloads._notification_claims import (
     live_since,
 )
 from mediaman.domain.downloads._notification_email import (
-    build_update_payload,
-    season_label,
-    seasons_label,
+    Desk,
+    MailKind,
+    News,
+    build_request_mail,
 )
-from mediaman.domain.downloads.notifications import (
-    _fetch_suggestions_batch,
-    _give_up,
-    _refused_for_good,
+from mediaman.domain.downloads._notification_send import (
+    Addressee,
+    PersonMail,
     addressee,
+    by_person,
+    send_request_mail,
 )
+from mediaman.domain.downloads.notifications import _fetch_suggestions_batch, _give_up
 from mediaman.domain.downloads.queue.from_engine import not_out_yet
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineUnavailable, QueueStatus
-from mediaman.domain.mail.sending import MailTransportError, describe_refusal
-from mediaman.platform.http import SafeHTTPError
-from mediaman.shared.format import mask_email
+from mediaman.domain.mail.sending import MailSender
 from mediaman.shared.time import now_iso, now_utc
-
-if TYPE_CHECKING:
-    from mediaman.domain.mail.sending import MailSender
 
 logger = logging.getLogger(__name__)
 
@@ -62,16 +57,24 @@ _NOT_FOUND_TRIED_FOR = timedelta(days=7)
 
 _COLUMNS = "id, email, title, media_type, tmdb_id, tvdb_id, service, season_number, username"
 
-_LOOKING = "looking_sent_at"
-_NOT_FOUND = "gave_up_sent_at"
-
 #: SQL true of a row owed its "couldn't find it" mail: one a give-up closed, which alone
 #: carries gave_up_at, or a whole-show row left open with seasons given up and not yet mailed
 #: ready.
 _GIVEN_UP = "(gave_up_at IS NOT NULL OR (gave_up_seasons IS NOT NULL AND notified = 0))"
 
-#: SQL true of a row whose "still looking" mail may still go.
-_LOOKING_GUARD = "notified = 0 AND gave_up_seasons IS NULL"
+
+@dataclass(frozen=True, slots=True)
+class _Update:
+    """One of the two mails: the column its stamp is in, and the SQL true of a row it may
+    still go for."""
+
+    mail: MailKind
+    column: str
+    guard: str
+
+
+_LOOKING = _Update("looking", "looking_sent_at", "notified = 0 AND gave_up_seasons IS NULL")
+_NOT_FOUND = _Update("not_found", "gave_up_sent_at", _GIVEN_UP)
 
 
 def _title_match(card: Mapping[str, object]) -> tuple[str, list[object]] | None:
@@ -194,7 +197,7 @@ def _still_looking_due(
         )
         rows = conn.execute(
             f"SELECT {_COLUMNS} FROM download_notifications WHERE notified = 0 "
-            f"AND {_LOOKING} IS NULL AND gave_up_seasons IS NULL AND gave_up_at IS NULL "
+            f"AND {_LOOKING.column} IS NULL AND gave_up_seasons IS NULL AND gave_up_at IS NULL "
             f"AND (email LIKE '%@%' OR username IS NOT NULL) AND {STILL_LIVE} "
             f"AND julianday(created_at) <= julianday(?) AND {where}{season_sql}",
             (live_since(), asked_by, *params, *season_params),
@@ -239,13 +242,13 @@ def engine_cards(engine: Engine, today: date) -> list[dict[str, object]]:
     return cards
 
 
-def _not_found_due(conn: sqlite3.Connection) -> list[tuple[ClaimedNotificationRow, list[int]]]:
-    """The rows still owed their "couldn't find it" mail, each with its seasons: a closed one
+def _not_found_due(conn: sqlite3.Connection) -> list[News]:
+    """What is still owed a "couldn't find it" mail, each row with its seasons: a closed one
     for a week, a whole-show one left open for as long as it waits."""
     since = (now_utc() - _NOT_FOUND_TRIED_FOR).isoformat()
     rows = conn.execute(
-        f"SELECT {_COLUMNS}, gave_up_seasons FROM download_notifications "
-        f"WHERE {_GIVEN_UP} AND {_NOT_FOUND} IS NULL AND (email LIKE '%@%' OR username IS NOT NULL) "
+        f"SELECT {_COLUMNS}, gave_up_seasons, gave_up_at FROM download_notifications "
+        f"WHERE {_GIVEN_UP} AND {_NOT_FOUND.column} IS NULL AND (email LIKE '%@%' OR username IS NOT NULL) "
         f"AND (julianday(gave_up_at) >= julianday(?) OR (gave_up_at IS NULL AND {STILL_LIVE}))",
         (since, live_since()),
     ).fetchall()
@@ -256,131 +259,82 @@ def _not_found_due(conn: sqlite3.Connection) -> list[tuple[ClaimedNotificationRo
         except ValueError:
             seasons = []
         numbers = [n for n in seasons if isinstance(n, int)] if isinstance(seasons, list) else []
-        owed.append((_row_to_claimed(row, ""), numbers))
+        if row["season_number"] is not None:
+            numbers = [row["season_number"]]
+        owed.append(
+            News(
+                _row_to_claimed(row, ""),
+                seasons=tuple(numbers),
+                others_carry_on=row["gave_up_at"] is None,
+            )
+        )
     return owed
 
 
-def _claim(conn: sqlite3.Connection, row_id: int, column: str, guard: str) -> str | None:
-    """Stamp *column* of the row, while it is unset and *guard* holds; the stamp, or None when
-    another pass has it or its account has been deleted since the row was read."""
+def _claim(
+    conn: sqlite3.Connection, rows: list[ClaimedNotificationRow], of: _Update
+) -> tuple[str, set[int]]:
+    """Stamp the mail *of* the rows it is still due for; the stamp, and the ids of those rows. Not
+    one another pass has, or whose account has been deleted since the row was read."""
     stamp = now_iso()
+    taken = set()
     with conn:
-        cur = conn.execute(
-            f"UPDATE download_notifications SET {column} = ? "
-            f"WHERE id = ? AND {column} IS NULL AND (email != '' OR username IS NOT NULL) "
-            f"AND {guard}",
-            (stamp, row_id),
-        )
-    return stamp if cur.rowcount else None
+        for row in rows:
+            cur = conn.execute(
+                f"UPDATE download_notifications SET {of.column} = ? "
+                f"WHERE id = ? AND {of.column} IS NULL AND (email != '' OR username IS NOT NULL) "
+                f"AND {of.guard}",
+                (stamp, row.id),
+            )
+            if cur.rowcount:
+                taken.add(row.id)
+    return stamp, taken
 
 
-def _unclaim(conn: sqlite3.Connection, row_id: int, column: str, stamp: str) -> None:
+def _unclaim(conn: sqlite3.Connection, ids: set[int], of: _Update, stamp: str) -> None:
     try:
         with conn:
-            conn.execute(
-                f"UPDATE download_notifications SET {column} = NULL WHERE id = ? AND {column} = ?",
-                (row_id, stamp),
+            conn.executemany(
+                f"UPDATE download_notifications SET {of.column} = NULL "
+                f"WHERE id = ? AND {of.column} = ?",
+                [(row_id, stamp) for row_id in sorted(ids)],
             )
     except sqlite3.Error:
-        logger.warning("request updates: could not free row id=%s for a retry", row_id)
+        logger.warning("request updates: could not free row(s) %s for a retry", sorted(ids))
 
 
 def _deliver(
-    conn: sqlite3.Connection,
-    mailer: MailSender,
-    row: ClaimedNotificationRow,
-    column: str,
-    payload: tuple[str, str],
+    conn: sqlite3.Connection, mailer: MailSender, desk: Desk, mail: PersonMail, of: _Update
 ) -> None:
-    """Claim *row*'s mail by *column*, send it, and free the claim when the send fails.
+    """Claim the rows of one person's mail, send it, and free them when the send fails.
 
-    An address Mailgun refuses for good is given up as the ready mail gives it up. A
-    provider's refusal is logged as one line with every address in it masked.
+    An address the provider refuses for good is given up as the ready mail gives it up.
     """
-    guard = _LOOKING_GUARD if column == _LOOKING else _GIVEN_UP
-    try:
-        stamp = _claim(conn, row.id, column, guard)
-    except sqlite3.Error:
-        logger.warning("request updates: could not claim row id=%s", row.id, exc_info=True)
-        return
-    if stamp is None:
-        return
-    subject, html = payload
-    try:
-        mailer.send(to=row.email, subject=subject, html=html)
-    except SafeHTTPError as exc:
-        if _refused_for_good(exc, row.email):
-            logger.warning(
-                "Request update id=%s to %s for '%s' cannot be sent — giving it up: %s",
-                row.id,
-                mask_email(row.email),
-                row.title,
-                describe_refusal(exc),
-            )
-            if column == _LOOKING:
-                _give_up(conn, row)
-            return
-        _failed(conn, row, column, stamp, describe_refusal(exc))
-        return
-    except MailTransportError as exc:
-        if _refused_for_good(exc, row.email):
-            logger.warning(
-                "Request update id=%s to %s for '%s' cannot be sent — giving it up: %s",
-                row.id,
-                mask_email(row.email),
-                row.title,
-                describe_refusal(exc),
-            )
-            if column == _LOOKING:
-                _give_up(conn, row)
-            return
-        _failed(conn, row, column, stamp, describe_refusal(exc))
-        return
-    except requests.RequestException:
-        _failed(conn, row, column, stamp)
-        return
-    except ValueError:
-        # The client turns down an address or subject no try would change.
-        logger.warning(
-            "Request update id=%s to %s for '%s' cannot be sent — giving it up",
-            row.id,
-            mask_email(row.email),
-            row.title,
-        )
-        return
-    except Exception:  # rationale: an unforeseen failure frees the claim for a later pass
-        _failed(conn, row, column, stamp)
-        return
-    logger.info("Request update sent to %s for '%s'", mask_email(row.email), row.title)
+    to = mail.to
 
+    def build(news: list[News]) -> tuple[str, str, str]:
+        return build_request_mail(of.mail, news, desk, email=to.email, username=to.username)
 
-def _failed(
-    conn: sqlite3.Connection,
-    row: ClaimedNotificationRow,
-    column: str,
-    stamp: str,
-    reply: str | None = None,
-) -> None:
-    """Log the failure and free the claim. With the provider's *reply*, already masked, the
-    line says it instead of a traceback, which would hold the reply unmasked.
-    """
-    if reply is None:
-        logger.warning(
-            "Request update id=%s to %s for '%s' failed; trying again later",
-            row.id,
-            mask_email(row.email),
-            row.title,
-            exc_info=True,
-        )
-    else:
-        logger.warning(
-            "Request update id=%s to %s for '%s' failed; trying again later: %s",
-            row.id,
-            mask_email(row.email),
-            row.title,
-            reply,
-        )
-    _unclaim(conn, row.id, column, stamp)
+    # Made before the rows are taken, as TMDB may be asked for its words.
+    subject, html, stop = build(mail.news)
+    stamp, taken = _claim(conn, [n.row for n in mail.news], of)
+    if not taken:
+        return
+    if len(taken) < len(mail.news):
+        try:
+            subject, html, stop = build([n for n in mail.news if n.row.id in taken])
+        except Exception:
+            _unclaim(conn, taken, of, stamp)
+            raise
+    outcome = send_request_mail(
+        mailer, to=to.email, subject=subject, html=html, stop_url=stop, ids=sorted(taken)
+    )
+    if outcome == "again":
+        _unclaim(conn, taken, of, stamp)
+    elif outcome == "never" and of is _LOOKING:
+        for news in mail.news:
+            if news.row.id in taken:
+                _give_up(conn, news.row)
 
 
 def send_request_updates(
@@ -391,8 +345,8 @@ def send_request_updates(
     now: float,
 ) -> None:
     """Send the "couldn't find it" mails owed and the "still looking" mails due, for the
-    titles *cards* show searching at *now*, through the mail provider chosen. Nothing is
-    sent, or claimed, when it is not set up.
+    titles *cards* show searching at *now*, through the mail provider chosen: one of each to a
+    person. Nothing is sent, or claimed, when it is not set up.
 
     Each goes to the current address of the user who asked; one whose user has turned updates
     off, or has no email, is marked done unsent.
@@ -401,47 +355,41 @@ def send_request_updates(
     from mediaman.shared.settings_reader import get_string_setting
 
     not_found = _not_found_due(conn)
-    looking = _still_looking_due(conn, cards, now)
+    looking = [
+        News(row, seasons=() if row.season_number is None else (row.season_number,))
+        for row in _still_looking_due(conn, cards, now)
+    ]
     if not (not_found or looking):
         return
     mailer = load_mailer(conn, secret_key)
     if mailer is None:
         logger.debug("Request updates skipped — mail not configured")
         return
-    base_url = get_string_setting(conn, "base_url", secret_key=secret_key)
-    suggestions = _fetch_suggestions_batch(conn, [row for row, _ in not_found] + looking)
-
-    def payload(row: ClaimedNotificationRow, template: str, label: str) -> tuple[str, str]:
-        return build_update_payload(
-            row, template, label, suggestions, base_url=base_url, secret_key=secret_key, conn=conn
-        )
-
-    jobs = [
-        (row, _NOT_FOUND, "not_found.html", season_label(row.season_number) or seasons_label(n))
-        for row, n in not_found
-    ]
-    jobs += [
-        (row, _LOOKING, "still_looking.html", season_label(row.season_number)) for row in looking
-    ]
-    for row, column, template, label in jobs:
-        try:
-            address, wanted = addressee(conn, row, "updates")
-            if not wanted or "@" not in address:
+    desk = Desk(
+        conn,
+        get_string_setting(conn, "base_url", secret_key=secret_key),
+        secret_key,
+        _fetch_suggestions_batch(conn, [news.row for news in not_found + looking]),
+    )
+    for of, due in ((_NOT_FOUND, not_found), (_LOOKING, looking)):
+        said: list[tuple[Addressee, News]] = []
+        for news in due:
+            to = addressee(conn, news.row, "updates")
+            if to.wanted and "@" in to.email:
+                said.append((to, news))
+            else:
                 # Turned off, or no address: the update is done with, unsent, since mailed once
                 # one is added it would no longer be news. A ready mail may still come.
-                guard = _LOOKING_GUARD if column == _LOOKING else _GIVEN_UP
-                _claim(conn, row.id, column, guard)
-                continue
-            row = replace(row, email=address)
-            _deliver(conn, mailer, row, column, payload(row, template, label))
-        except Exception:  # rationale: one row's mail must not stop every pass for the rest
-            logger.warning(
-                "Request update id=%s to %s for '%s' could not be built",
-                row.id,
-                mask_email(row.email),
-                row.title,
-                exc_info=True,
-            )
+                _claim(conn, [news.row], of)
+        for mail in by_person(said):
+            try:
+                _deliver(conn, mailer, desk, mail, of)
+            except Exception:  # rationale: one person's mail must not stop every pass for the rest
+                logger.warning(
+                    "request updates: the mail of row(s) %s could not be made",
+                    [news.row.id for news in mail.news],
+                    exc_info=True,
+                )
 
 
 def mail_request_updates(conn: sqlite3.Connection, secret_key: str) -> None:

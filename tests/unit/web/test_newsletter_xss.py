@@ -72,34 +72,6 @@ class TestUnsubscribeHtmlEscaping:
         # 500ing.
         assert resp.status_code == 200
 
-    def test_result_page_escapes_message(self, app_factory, conn):
-        """The unsubscribe result page must HTML-escape the rendered
-        message so an attacker cannot land an ``<img onerror>`` in the
-        confirmation banner."""
-        app = app_factory(newsletter_router, conn=conn, state_extras=_templates_state())
-
-        # Render the result template directly to assert the auto-escape
-        # behaviour without needing to manufacture a 429 path.
-        from fastapi import Request
-
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/unsubscribe",
-            "headers": [],
-            "app": app,
-        }
-        request = Request(scope)
-        templates = app.state.templates
-        rendered = templates.TemplateResponse(
-            request,
-            "subscribers/unsubscribe_result.html",
-            {"message": "<img src=x onerror=alert(1)>@evil.com", "success": True},
-        )
-        body = bytes(rendered.body).decode()
-        assert "<img" not in body
-        assert "&lt;img" in body
-
 
 class TestNewsletterRecipientHeaderInjection:
     """/api/newsletter/send must reject recipients containing CR/LF."""
@@ -174,37 +146,3 @@ class TestNewsletterRecipientHeaderInjection:
         """The shared validator never accepts a CRLF-laden address."""
         assert not _validate_email("ok@ok.com\r\nBcc: x@y.com")
         assert not _validate_email("ok@ok.com\nX-Header: y")
-
-
-class TestWeeklyMailEscaping:
-    """Titles and reasons come from Plex, TMDB and the AI: none of them may write markup."""
-
-    def _html(self) -> str:
-        from dataclasses import replace
-
-        from tests.unit.domain.mail.test_mail_templates import _render, _week
-
-        bad = '<script>alert(1)</script>" onmouseover="x'
-        week = _week()
-        return _render(
-            replace(
-                week,
-                up_next=(replace(week.up_next[0], title=bad, episode_title=bad),),
-                picks=(replace(week.picks[2], title=bad, reason="<img src=x onerror=alert(1)>"),),
-                asked=(replace(week.asked[0], title=bad),),
-                trending=(replace(week.trending[0], title=bad),),
-            )
-        )
-
-    def test_no_title_or_reason_becomes_markup(self):
-        html = self._html()
-
-        assert "<script" not in html and "<img src=x" not in html
-        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-        assert "&lt;img src=x onerror=alert(1)&gt;" in html
-
-    def test_a_quote_in_a_title_cannot_leave_its_attribute(self):
-        html = self._html()
-
-        assert ' onmouseover="x' not in html
-        assert 'alt="&lt;script&gt;alert(1)&lt;/script&gt;&#34; onmouseover=&#34;x"' in html

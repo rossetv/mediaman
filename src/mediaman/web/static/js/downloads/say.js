@@ -78,6 +78,12 @@
     return 'The ' + asks.folder + ' folder is empty. ' + (asks.page ? 'Say whether its disk is connected.' : 'It waits for an admin.');
   }
 
+  /* Said to a viewer of a title that is here, but that Plex has under another; as on the title's page. */
+  function misfiled(item) {
+    return item.told !== 'misfiled' ? '' : 'It’s here, but filed as another ' + (item.kind === 'show' ? 'show' : 'film') +
+      ' by mistake, so it can’t be played until an admin puts it right.';
+  }
+
   function known(n) { return typeof n === 'number' && isFinite(n); }
   function line() { return Array.prototype.filter.call(arguments, Boolean).join(' · '); }
 
@@ -226,6 +232,7 @@
     var got = some(item) || percent;
     if (isStuck(item)) {
       if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
+      if (misfiled(item)) return said('Can’t play yet', misfiled(item), { pct: null });
       return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? waitsFor(item) || DISK_AWAY
         : item.stuck === 'doubt' ? VIEWERS.maybe_another : 'An admin has to sort this one out.', { pct: share(item) });
     }
@@ -330,10 +337,15 @@
   function doubtOf(item) {
     var kept = item.kept;
     var text = 'Is this ' + item.title + '? mediaman isn’t sure: ' + (kept.why || 'it may be another title’s') + '.';
-    if (kept.found) return text + ' There’s no room for it, so using it may remove titles.';
+    var room = ' There’s no room for it, so using it may remove titles.';
+    // A release only found always waits for room, and with eviction off nothing goes by itself.
+    if (kept.found) {
+      return text + (kept.evicts ? room : ' There’s no room for it, so using it makes it wait. Make room then removes only the titles it lists.')
+        + (kept.stops_pick ? ' Using it also stops the copy someone picked.' : '');
+    }
     if (!kept.videos) return text + ' Nothing in it can be put in its place, so it can only be removed.';
     var ends = [kept.replaces.length ? 'replaces the copy you have' : '', kept.stops_pick ? 'stops the copy someone picked' : ''].filter(Boolean);
-    return text + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
+    return text + (kept.evicts ? room : '') + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
   }
 
   /* The very copy a row asks about; *answered* is how many of the title's were just answered for. */
@@ -349,13 +361,20 @@
     return item.group === 'looking' || item.group === 'coming' || item.state === 'searching' || !!(item.kept && item.kept.found);
   };
 
+  /* What room is made for on a row that asks about a copy, as that room is not the question's. */
+  D.roomFor = function (item) {
+    return item.kept.pick ? 'the picked copy' : item.room_for || 'the new copy';
+  };
+
   D.why = function (item) {
     if (!D.holds(item)) return '';
-    if (item.stuck === 'doubt') return doubtOf(item);
     var room = item.room || {};
+    if (item.stuck === 'doubt') {
+      return doubtOf(item) + (room.said ? ' Making room for ' + D.roomFor(item) + ' fell short. ' + shortfall(room) : '');
+    }
     var disk = room.disk || 'the disk';
     var text;
-    if (item.stuck === 'paused') text = 'Paused in the download program.';
+    if (item.stuck === 'paused') text = isAdmins(item) ? 'Paused in NZBGet.' : 'Paused in the download program.';
     else if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
     else if (room.said) text = shortfall(room);
     else if (known(room.need)) text = D.waitsWhy(item);
@@ -467,7 +486,7 @@
       : !!item.play || (item.episodes || []).some(function (e) { return e.state === 'ready'; });
     if (there && outage !== 'unreached') return { state: 'ready', text: 'Play', pct: null, live: false, play: item.play || null };
     var text = s.when || 'Downloading';
-    if (isStuck(item)) text = D.holds(item) ? 'Needs you' : 'Delayed';
+    if (isStuck(item)) text = D.holds(item) ? 'Needs you' : misfiled(item) ? 'Can’t play yet' : 'Delayed';
     else if (item.state === 'downloading' && !outage && known(item.minutes)) text = s.when + ' left';
     else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
     else if (s.when === 'Looking') text = 'Looking for a copy';
@@ -483,18 +502,18 @@
   var DOWNLOAD = 'Nothing can download';
   var FIND = 'Nothing new can be found';
   var FILE = 'Nothing can be filed';
-  // By the problem's code: what of downloading it stops, and why.
+  // By the problem's code: what of downloading it stops, and why, as an admin is told.
   var STOPS = {
     not_started: [DOWNLOAD, 'Downloading didn’t start. Restart mediaman.'],
-    no_nzbget: [DOWNLOAD, 'No download program is connected.'],
-    nzbget_off: [MOVING, 'The download program is switched off.'],
-    nzbget_down: [MOVING, 'The download program isn’t answering.'],
-    nzbget_never: [MOVING, 'Nothing has ever answered at the download program’s address.'],
-    nzbget_address: [MOVING, 'mediaman can’t reach the download program at its address.'],
-    nzbget_login: [MOVING, 'The download program refuses the login.'],
-    nzbget_password_unreadable: [MOVING, 'The download program’s password is needed again.'],
-    nzbget_no_history: [FILE, 'The download program keeps no history, so nothing can be filed.'],
-    nzbget_paused: [MOVING, 'The download program is paused.'],
+    no_nzbget: [DOWNLOAD, 'NZBGet isn’t connected yet.'],
+    nzbget_off: [MOVING, 'NZBGet is switched off here.'],
+    nzbget_down: [MOVING, 'NZBGet isn’t answering.'],
+    nzbget_never: [MOVING, 'Nothing has ever answered at NZBGet’s address.'],
+    nzbget_address: [MOVING, 'mediaman can’t reach NZBGet at its address.'],
+    nzbget_login: [MOVING, 'NZBGet refuses the login.'],
+    nzbget_password_unreadable: [MOVING, 'NZBGet’s password is needed again.'],
+    nzbget_no_history: [FILE, 'NZBGet keeps no history, so nothing can be filed.'],
+    nzbget_paused: [MOVING, 'NZBGet is paused.'],
     nzbget_no_news: [MOVING, 'NZBGet has no news server yet.'],
     nzbget_news_server: [MOVING, 'NZBGet gets nothing from its news server.'],
     no_indexer: [FIND, 'No indexer is added.'],
@@ -557,9 +576,9 @@
     if (code === 'off') return out('Downloads are switched off on this server.', '');
     if (code === 'starting') return out('Starting. A moment.', '', false, null, 'care');
     if (code === 'paused') {
-      return out('The download program is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
+      return out('NZBGet is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
     }
-    if (code === 'client') return out('Nothing is moving', 'The download program isn’t answering.', true);
+    if (code === 'client') return out('Nothing is moving', 'NZBGet isn’t answering.', true);
     if (code === 'news_server') {
       return out('Nothing is moving', 'NZBGet gets nothing from its news server.', false, { href: '/settings#setg-downloading', text: 'Settings' });
     }

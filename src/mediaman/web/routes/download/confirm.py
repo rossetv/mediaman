@@ -20,6 +20,7 @@ from mediaman.domain.library.metadata.item_enrichment import (
     fill_backdrop,
     tidy_summary,
 )
+from mediaman.domain.mail.choices import goes_to
 from mediaman.platform.crypto import (
     download_token_expired,
     generate_poll_token,
@@ -413,8 +414,8 @@ def download_page(request: Request, token: str) -> HTMLResponse:
         item["download_state"] = "used"
         item["state_unread"] = not read
 
-    item["notify_by_email"] = bool(item["email"])
-    if item["download_state"] == ACTION_QUEUED and item["email"] and tmdb_id:
+    item["notify_by_email"] = bool(item["email"]) and goes_to(conn, str(item["email"]), "ready")
+    if item["download_state"] == ACTION_QUEUED and item["notify_by_email"] and tmdb_id:
         # The button is gone, so nobody can ask for the email any more: promise it only if asked for.
         item["notify_by_email"] = has_unsent_notification(
             conn,

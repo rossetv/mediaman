@@ -29,6 +29,7 @@ from mediaman.domain.ai.search.taste import search_taste
 from mediaman.domain.auth.middleware import resolve_page_session
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import strip
+from mediaman.domain.downloads import titles as downloads_titles
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.following import NOT_KNOWN, NotKnown, missing_after
@@ -74,7 +75,7 @@ from mediaman.web.repository.watch_progress import (
     seen_movies,
     show_progress,
 )
-from mediaman.web.routes.downloads_strip import payload_for
+from mediaman.web.routes.downloads_strip import add_listed, list_keys_of, payload_for
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch import all_titles, list_page, ratings_warm
 from mediaman.web.routes.watch.card_marks import scored, title_key, tmdb_ref
@@ -1400,6 +1401,13 @@ def watch_shell(
     downloading = (
         payload_for(conn, request.app.state.config.secret_key, username, answer) if answer else None
     )
+    # The search words its rows from these as the page comes, not only once the strip has answered.
+    if downloading:
+        listed_rows = downloads_titles.last_listed(
+            conn, username, list_keys_of(downloading), admin=is_admin
+        )
+        if listed_rows is not None:
+            add_listed(downloading, listed_rows)
     # An old answer is said by its age in the list; nothing failed unless the answer says so.
     listed = downloading
     if answer is not None and downloading and downloading_as_of and not answer.strip.outage:

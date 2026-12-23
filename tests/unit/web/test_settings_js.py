@@ -1531,6 +1531,27 @@ def test_a_folder_plex_does_not_keep_the_library_in_or_outside_the_delete_roots_
     assert "Plex keeps this library in /data/films." in out["reloaded"]
 
 
+def test_a_folder_card_says_when_titles_plex_keeps_elsewhere_cannot_be_deleted_or_evicted() -> None:
+    out = _run("folderPlexNamesItsOwnWay")
+    # another path in Plex is no fault where mediaman knows the folder, and deletes are judged there
+    assert out["placed"] == ""
+    assert out["judged"] == ["/media/films"]
+    assert "/media/films" in out["anotherFolder"] and "/Volumes" not in out["anotherFolder"]
+    # titles that cannot be placed are told of, one folder of a library or all of it
+    for told, folder in (
+        (out["partly"], "/Volumes/two/more"),
+        (out["notPlaced"], "/Volumes/one/anime"),
+    ):
+        assert folder in told and "Delete refuses" in told and "making room can’t use" in told
+    assert "/media/shows" not in out["partly"]
+    # A library whose files a scan did not find, or whose folder is typed as Plex names it.
+    for said in (out["lost"], out["foundElsewhere"], *out["typedAsPlexs"]):
+        assert "Delete and making room can’t work for this library" in said
+    # Only a folder its files were found in is told to be entered.
+    assert "Enter /media/films here" in out["foundElsewhere"]
+    assert "as mediaman sees it" in out["lost"] and "Enter /" not in out["lost"]
+
+
 def test_a_list_that_could_not_load_says_so_as_an_error_and_loads_again_from_try_again() -> None:
     out = _run("listRetry")
     for name, endpoint, filled in (

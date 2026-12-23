@@ -255,10 +255,17 @@ def test_switching_choosing_and_folding_move_only_without_reduced_motion(
     page = _open(browser, watch_state, reduced=reduced)
     # A box that grows or shrinks moves everything under it.
     moving = capture.MOVING | {"height", "max-height", "grid-template-rows"}
+
+    def press(selector: str) -> None:
+        # What the press starts is held at its first moment: a slow machine would otherwise
+        # read the page after a motion this short has ended, and see none.
+        page.evaluate(capture.HOLD_AT_CLICK)
+        page.click(selector)
+
     steps = {
-        "provider": lambda: page.click(".ai2-prov[data-prov=openai]"),
-        "chooser": lambda: page.click(".ai2-row[data-job=picks]"),
-        "fold": lambda: page.click("#ai2-more-btn"),
+        "provider": lambda: press(".ai2-prov[data-prov=openai]"),
+        "chooser": lambda: press(".ai2-row[data-job=picks]"),
+        "fold": lambda: press("#ai2-more-btn"),
     }
     try:
         for name, action in steps.items():
@@ -288,7 +295,7 @@ def test_switching_choosing_and_folding_move_only_without_reduced_motion(
         capture.settle(page)
         taken = capture.step_frames(
             page,
-            lambda: page.click("#aio-more-toggle"),
+            lambda: press("#aio-more-toggle"),
             frames,
             name="ai-options-more",
             state="ai_anthropic",

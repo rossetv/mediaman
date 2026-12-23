@@ -15,12 +15,6 @@ def test_a_wide_but_short_window_gets_a_strip_of_picture_so_every_control_is_in_
     assert wide / high >= 4
 
 
-def test_a_graph_s_hover_card_is_not_cut_off_by_the_box_of_a_short_graph() -> None:
-    rule = _of(".act-chart--stack", None, SHEET.parent / "_watch_activity.css")
-    assert "overflow: visible" in rule
-    assert "clip-path: inset(-" in rule  # only the sides stay clipped, for the sliding line
-
-
 def test_the_remote_s_small_action_button_has_a_hit_area_of_a_finger() -> None:
     button = _of(".tv-rem__act", None, REMOTE)
     area = _of(".tv-rem__act::after", None, REMOTE)

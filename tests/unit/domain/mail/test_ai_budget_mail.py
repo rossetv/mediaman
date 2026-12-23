@@ -11,6 +11,7 @@ import pytest
 
 from mediaman.domain.ai import budget
 from mediaman.domain.mail import ai_budget, provider
+from mediaman.domain.mail.sending import MailTransportError
 from mediaman.platform.db import init_db
 from tests.helpers.factories import insert_settings
 
@@ -92,8 +93,8 @@ def test_the_cap_is_mailed_once_more_after_the_warning(conn, mailer):
     _spend(conn, 200)
     assert _send(conn) == 2
     assert _send(conn) == 0
-    subjects = [m["subject"] for m in mailer.sent]
-    assert len(set(subjects)) == 2 and len(subjects) == 4
+    near, full = "AI is close to its monthly limit", "AI is paused until 1 January"
+    assert [m["subject"] for m in mailer.sent] == [near, near, full, full]
 
 
 def test_a_month_that_jumps_to_the_cap_gets_no_warning_after_it(conn, mailer):
@@ -152,6 +153,7 @@ def test_the_mail_says_the_spend_the_cap_the_day_and_links_to_ai_settings(conn, 
     _send(conn)
     html = mailer.sent[0]["html"]
     assert "$170" in html and "$200" in html and "1 January" in html
+    assert 'width="85%"' in html
     assert (
         'href="https://media.example.test/login?next=%2F%3Fyou%3Dsettings%2Fintegrations%2Fai"'
         in html
@@ -183,7 +185,7 @@ def test_a_month_whose_every_send_failed_is_tried_again_an_hour_later_and_then_s
     working = mailer.send
 
     def refuse(**kwargs):
-        raise OSError("provider down")
+        raise MailTransportError("provider down")
 
     mailer.send = refuse
     assert _send(conn) == 0
@@ -199,7 +201,7 @@ def test_a_refused_mail_is_not_retried_within_the_hour_and_gives_up_after_three_
 
     def refuse(**kwargs):
         attempts.append(kwargs["to"])
-        raise OSError("provider down")
+        raise MailTransportError("provider down")
 
     mailer.send = refuse
     for minutes in (0, 10, 59, 60, 70, 120, 180, 600):
@@ -212,12 +214,49 @@ def test_the_cap_mail_failing_leaves_no_warning_row_so_a_raised_cap_still_mails(
     working = mailer.send
 
     def refuse(**kwargs):
-        raise OSError("provider down")
+        raise MailTransportError("provider down")
 
     mailer.send = refuse
     assert _send(conn) == 0
     mailer.send = working
     insert_settings(conn, ai_monthly_budget="250")
+    assert _send(conn, NOW + HOUR) == 2
+
+
+class _Killed(BaseException):
+    """The process ended here."""
+
+
+@pytest.mark.parametrize("spent", [170, 210], ids=["warn", "cap"])
+def test_a_kill_while_a_mail_goes_out_sends_no_second_one(conn, mailer, spent):
+    _spend(conn, spent)
+    out = []
+
+    def killed(**mail):
+        out.append(mail["to"])
+        raise _Killed
+
+    mailer.send = killed
+    with pytest.raises(_Killed):
+        _send(conn)
+    mailer.send = lambda **mail: out.append(mail["to"])
+    for hours in (0, 1, 2, 24):
+        _send(conn, NOW + hours * HOUR)
+
+    assert len(out) == 1
+
+
+def test_a_mail_that_cannot_be_written_down_does_not_go_and_is_tried_an_hour_later(conn, mailer):
+    _spend(conn, 170)
+    conn.execute(
+        "CREATE TRIGGER busy BEFORE UPDATE OF tries ON ai_budget_mails WHEN NEW.tries = 0"
+        " BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+    )
+    with pytest.raises(sqlite3.Error):
+        _send(conn)
+    assert mailer.sent == []
+
+    conn.execute("DROP TRIGGER busy")
     assert _send(conn, NOW + HOUR) == 2
 
 
@@ -227,7 +266,7 @@ def test_a_month_where_one_send_went_through_is_not_sent_again(conn, mailer):
 
     def refuse_amy(**kwargs):
         if kwargs["to"].startswith("amy"):
-            raise OSError("mailbox full")
+            raise MailTransportError("mailbox full")
         working(**kwargs)
 
     mailer.send = refuse_amy

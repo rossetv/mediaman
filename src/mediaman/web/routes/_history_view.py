@@ -568,7 +568,7 @@ def _body_field(key: str, value: object) -> dict[str, object]:
 def _who_field(event: str, who: str | None, unsigned: bool) -> dict[str, object]:
     if event == "login.failed":
         return _field("who", "Name tried", who or "")
-    if event == "subscriber.opted_out":
+    if event in ("subscriber.opted_out", "subscriber.opted_in"):
         return _field("who", "Subscriber", who or "")
     if unsigned:
         return _field("who", "Who", "The command line")

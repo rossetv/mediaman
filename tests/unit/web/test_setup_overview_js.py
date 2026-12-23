@@ -25,6 +25,7 @@ def test_the_line_over_overview_says_the_first_thing_that_is_wrong_or_that_all_i
     assert said["noDownloads"] == ["off", "You can watch what you have, but not download yet"]
     assert said["plexAway"] == ["warn", "Plex isn’t answering, so nothing plays"]
     assert said["nzbgetAway"] == ["warn", "Downloads wait: NZBGet isn’t answering"]
+    assert said["nzbgetPaused"] == ["warn", "Downloads wait: NZBGet is paused"]
     assert said["trial"] == ["ok", "On trial: mediaman searches but downloads nothing."]
     assert said["lost"][0] == "warn" and "2 files" in said["lost"][1]
 

@@ -113,8 +113,8 @@ def problems(conn: sqlite3.Connection) -> list[str]:
         )
     if _has_rows(conn) and library_still_in_arr(conn):
         found.append(
-            "not everything in Sonarr and Radarr has been brought into mediaman, so there is"
-            " nothing to key by"
+            "not everything in Sonarr and Radarr has been brought into mediaman. Bring the rest"
+            " in under Settings, Overview, or remove their saved addresses and keys there"
         )
     return found
 

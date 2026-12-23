@@ -352,7 +352,7 @@
       if (who.kind === 'account') return { name: who.name };
       if (who.kind === 'former') return { name: formerName(who.name), gone: true };
       if (item.action === 'sec:login.failed') return { name: '', unsigned: true };
-      if (item.action === 'sec:subscriber.opted_out') return { name: 'a subscriber', unsigned: true };
+      if (/^sec:subscriber\.opted_(out|in)$/.test(item.action)) return { name: 'a subscriber', unsigned: true };
       if (item.action === 'sec:user.unlocked' && item.actor) return { name: 'the command line', unsigned: true };
       return { name: 'mediaman' };
     }

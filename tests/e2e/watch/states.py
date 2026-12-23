@@ -547,9 +547,10 @@ def _settings(conn: sqlite3.Connection, secret_key: str) -> None:
     _set(conn, "evict_only_recoverable", "true")
     _set_secret(conn, "plex_token", "plex-e2e", secret_key)
     _set_secret(conn, "tmdb_read_token", "tmdb-e2e", secret_key)
+    # What only some states save: left, it would be the next one's too.
     conn.execute(
         "DELETE FROM settings WHERE key LIKE 'openai%' OR key LIKE 'anthropic%'"
-        " OR key LIKE 'ai\\_%' ESCAPE '\\'"
+        " OR key LIKE 'sonarr%' OR key LIKE 'radarr%' OR key LIKE 'ai\\_%' ESCAPE '\\'"
     )
 
 

@@ -8,7 +8,9 @@ it.
 from __future__ import annotations
 
 import sqlite3
-from typing import NamedTuple, TypedDict
+from typing import Literal, NamedTuple, TypedDict
+
+ChoiceName = Literal["weekly", "ready", "updates"]
 
 
 class Choices(TypedDict):
@@ -31,20 +33,38 @@ WEEKLY_SQL = "COALESCE(u.notify_weekly, 1)"
 _COLUMNS = {"weekly": "notify_weekly", "ready": "notify_ready", "updates": "notify_updates"}
 
 
+def _choices(conn: sqlite3.Connection, where: str, value: str) -> dict[str, Choices]:
+    rows = conn.execute(
+        f"SELECT u.username, {WEEKLY_SQL} AS weekly, u.notify_ready, u.notify_updates"
+        f" FROM admin_users u WHERE {where} ORDER BY u.id",
+        (value,),
+    ).fetchall()
+    return {
+        row["username"]: {
+            "weekly": bool(row["weekly"]),
+            "ready": bool(row["notify_ready"]),
+            "updates": bool(row["notify_updates"]),
+        }
+        for row in rows
+    }
+
+
 def user_choices(conn: sqlite3.Connection, username: str) -> Choices | None:
     """The emails *username* gets, or None when there is no such user."""
-    row = conn.execute(
-        f"SELECT {WEEKLY_SQL} AS weekly, u.notify_ready, u.notify_updates"
-        " FROM admin_users u WHERE u.username = ?",
-        (username,),
-    ).fetchone()
-    if row is None:
-        return None
-    return {
-        "weekly": bool(row["weekly"]),
-        "ready": bool(row["notify_ready"]),
-        "updates": bool(row["notify_updates"]),
-    }
+    return _choices(conn, "u.username = ?", username).get(username)
+
+
+def choices_at(conn: sqlite3.Connection, email: str) -> dict[str, Choices]:
+    """The emails each user with the address *email* gets, by username, capitals aside: an
+    address may be several users'."""
+    return _choices(conn, "u.email = ? COLLATE NOCASE", email)
+
+
+def goes_to(conn: sqlite3.Connection, email: str, name: ChoiceName) -> bool:
+    """Whether a mail of *name* that names no account goes to *email*: not to one whose every
+    holder turned it off. An address no user has never could."""
+    held = choices_at(conn, email)
+    return not held or any(choices[name] for choices in held.values())
 
 
 def apply_choices(

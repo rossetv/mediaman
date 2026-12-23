@@ -1,86 +1,125 @@
-{#- Parts the two mails share. The light colours are inline, so they hold where <style> is dropped;
-    the dark ones override them where the reader's mail is dark. Solid hex only, since Outlook on
-    Windows ignores rgba(), and never the tokens of static/css/_tokens.css, since mail clients drop
-    custom properties: if the palette changes, change it here by hand. -#}
+{#- What every mail is drawn with. Mail programs keep little: so the layout is tables, each colour
+    and size is written on its element, in solid hex (Outlook for Windows knows nothing else, and no
+    program knows the tokens of static/css/_tokens.css), and the styles in the head only improve on
+    it. Programs that turn the colours round by themselves are safe too: all words are live text on a
+    cell with a colour of its own. -#}
 {#- No quotes, so that it can sit inside a style attribute; short, as each cell repeats it and Gmail
-    cuts a mail at 102 KB. A picture's alt text inherits it from the table. -#}
-{%- set ff="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif" -%}
+    cuts a mail at 102 KB. -#}
+{%- set ff="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;" -%}
 {#- Long words (a release name with no spaces) break rather than widen the mail. -#}
 {%- set wrap="overflow-wrap:anywhere;word-break:break-word;" -%}
-{%- macro head(title) -%}
+{#- The light colours; the dark ones are in the head. *plate* is what stands behind a poster with no
+    colour of its own, dark in every mail. -#}
+{%- set C={"pg":"#f2f2f5","cd":"#ffffff","t1":"#1d1d1f","t2":"#4c4c50","t3":"#66666b","ln":"#e5e5ea","lk":"#0066cc","sf":"#e9e9ee"} -%}
+{%- set plate="#1d1d1f" -%}
+{%- set tile="#3a3a3e" -%}
+{#- The class and style of an element that holds text in colour *c*. -#}
+{%- macro tx(c,size,extra="",also="") -%}class="{{ c }}{% if also %} {{ also }}{% endif %}" style="margin:0;{{ ff }}font-size:{{ size }}px;color:{{ C[c] }};{{ wrap }}{{ extra }}"{%- endmacro -%}
+{%- macro link(href,label,c="lk",css="",aria="") -%}<a href="{{ href }}" class="{{ c }}"{% if aria %} aria-label="{{ aria }}"{% endif %} style="color:{{ C[c] }};text-decoration:none;{{ css }}">{{ label }}</a>{%- endmacro -%}
+{#- The border is the button's size, so the whole of it can be pressed in Outlook too. *aria* names
+    what is done to which title, where the label alone does not; the plain text says it as well,
+    and knows a button by its classes. -#}
+{%- macro button(href,label,aria="",wide=0,soft=false) -%}
+{%- set bg=C.sf if soft else "#0071e3" -%}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"{% if wide %} width="{{ wide }}" align="center" style="width:{{ wide }}px;max-width:100%;"{% endif %}><tr><td align="center" class="bc{% if soft %} sf{% endif %}" bgcolor="{{ bg }}" style="border-radius:980px;background-color:{{ bg }};"><a href="{{ href }}"{% if aria %} aria-label="{{ aria }}"{% endif %} class="{{ "sf sb" if soft else "bt" }}" style="display:block;border-style:solid;border-color:{{ bg }};border-width:{{ "9px 18px" if soft else "15px 28px" }};border-radius:980px;background-color:{{ bg }};{{ ff }}font-size:{{ 14 if soft else 16 }}px;line-height:20px;font-weight:600;color:{{ C.t1 if soft else "#ffffff" }};text-align:center;text-decoration:none;white-space:nowrap;">{{ label }}</a></td></tr></table>
+{%- endmacro -%}
+{#- A poster, or the title's name as live text in its shape. With pictures blocked the picture's
+    place keeps its colour and says the name too. A *fluid* one fills its column. The link round it is the button's or the name's own, so a screen
+    reader and the plain text are spared it. -#}
+{%- macro poster(src,title,w,href="",fluid=false) -%}
+{%- set h=(w * 1.5)|int -%}{%- set r=12 if w > 150 else 8 -%}
+{%- if src -%}
+{%- set img -%}<img src="{{ src }}" width="{{ w }}" height="{{ h }}" alt="{{ title }}" style="display:block;{% if fluid %}width:100%;max-width:{{ w }}px;height:auto;aspect-ratio:2/3;{% else %}width:{{ w }}px;height:{{ h }}px;{% endif %}border:0;border-radius:{{ r }}px;background-color:{{ tile }};{{ ff }}font-size:{{ 17 if w > 150 else 12 }}px;line-height:1.3;font-weight:600;color:#ffffff;text-align:center;">{%- endset -%}
+{%- if href -%}<a href="{{ href }}" aria-hidden="true" tabindex="-1" style="display:block;text-decoration:none;color:#ffffff;">{{ img }}</a>{%- else -%}<span aria-hidden="true">{{ img }}</span>{%- endif -%}
+{%- else -%}<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="{{ "100%" if fluid else w }}" aria-hidden="true" style="width:{{ "100%" if fluid else w ~ "px" }};table-layout:fixed;"><tr><td{% if fluid %} class="ph"{% endif %} align="center" valign="middle" height="{{ h }}" bgcolor="{{ tile }}" style="height:{{ h }}px;padding:0 {{ 16 if w > 150 else 3 }}px;border-radius:{{ r }}px;background-color:{{ tile }};{{ ff }}font-size:{{ 17 if w > 150 else 12 }}px;line-height:1.3;font-weight:600;color:#ffffff;{{ wrap }}">{{ title|truncate(70,false,"…",0) }}</td></tr></table>{%- endif -%}
+{%- endmacro -%}
+{#- What a dark mail changes, by class. -#}
+{%- set D=[("pg","background-color:#000000"),("cd","background-color:#1d1d1f"),("pl","background-color:#2a2a2d"),("sf","background-color:#3a3a3e"),("t1","color:#ffffff"),("t2","color:#bcbcc1"),("t3","color:#9a9aa0"),("lk","color:#5eb0ff"),("ln","border-color:#343438"),("sb","border-color:#3a3a3e"),("sb","color:#ffffff")] -%}
+{#- A whole mail around its cards (the caller's rows). *preview* is the line a program shows beside
+    the subject. With no *site* the name is text, as there is nowhere to load its picture from. The
+    styles stand in blocks of their own: a program that cannot read one rule drops its whole block. -#}
+{%- macro shell(subject,preview,site) -%}
 <!DOCTYPE html>
-<html lang="en" xmlns:o="urn:schemas-microsoft-com:office:office">
+<html lang="en-GB" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
-<meta charset="UTF-8">
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="supported-color-schemes" content="light dark">
-<title>{{ title }}</title>
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+<title>{{ subject }}</title>
 <!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
-{#- Blocks of their own: a client that cannot read one rule drops the whole block it is in. -#}
-<style>
-@media (max-width:520px){
-.wrap{padding:0 0 24px !important}.card{border-radius:0 !important}.pad{padding-left:20px !important;padding-right:20px !important}
-.pk{padding-left:20px !important;padding-right:20px !important}
-.act{display:block !important;width:auto !important;padding:0 0 24px 80px !important;text-align:left !important}.act table{margin:0 !important}
-.stack{display:block !important;width:100% !important}.h1{font-size:28px !important}
-.item,.ib,.item .r{display:block !important;width:100% !important}.item .lead{float:left}.item .txt{display:block !important;padding:0 0 12px 80px !important}.item .lead{width:64px !important;padding:0 0 16px !important}.item .lone{padding-bottom:24px !important}
-}
-</style>
-{#- On a phone the picks are a list: each poster at the left of its words, its button below them,
-    in the order each cell names. -#}
-<style>
-@media (max-width:520px){
-.picks{display:block !important;width:100% !important}.picks colgroup,.gap{display:none !important}
-.pb{display:grid !important;grid-template-columns:100%}.row{display:contents !important}.cell{display:block !important;padding:0 !important}
-.pc{display:flow-root !important}.pp{float:left;width:88px !important}.pt{margin-left:104px;padding-top:0 !important}.pa{padding:10px 0 28px 104px !important}
-.lp{width:88px !important}.lt{padding-left:16px !important}
-}
-</style>
-<style>
-:root{color-scheme:light dark;supported-color-schemes:light dark}
-.t1,.t2{text-wrap:pretty}.h1{text-wrap:balance}
-@media (prefers-color-scheme:dark){
-.bg{background:#000000 !important}.card{background:#141416 !important}.t1{color:#ffffff !important}.t2{color:#b4b4b8 !important}.hair{border-color:#2c2c30 !important}
-.man{color:#2997ff !important}.link{color:#5eb0ff !important}.ok{color:#30d158 !important}.bad{color:#ff7a72 !important}
-.warn{background:#2a1d00 !important;color:#ffb340 !important}.chip{background:#26262a !important;color:#e4e4e7 !important}.pic{background:#26262a !important;color:#e4e4e7 !important}.pill{background:#0d2238 !important}.track{background:#48484d !important}
-}
-</style>
-<style>
-[data-ogsc] .t1{color:#ffffff !important}[data-ogsc] .t2{color:#b4b4b8 !important}[data-ogsc] .link{color:#5eb0ff !important}
-</style>
+<style>body{margin:0;padding:0;-webkit-text-size-adjust:100%;text-size-adjust:100%}table{border-collapse:separate;mso-table-lspace:0;mso-table-rspace:0}</style>
+<style>:root{color-scheme:light dark}</style>
+<style>@media (prefers-color-scheme:dark){ {%- for c,rule in D %}.{{ c }}{ {{- rule }}!important}{% endfor %}}</style>
+{#- Outlook's own dark mode, on a phone and in a browser, marks what it changed and runs no media query. -#}
+<style>{% for c,rule in D %}[data-ogs{{ "b" if rule.startswith("background") else "c" }}] .{{ c }}{ {{- rule }}!important}{% endfor %}</style>
+<style>@media (max-width:520px){.pd{padding-left:20px!important;padding-right:20px!important}.ph{height:146px!important}.h1{font-size:26px!important}.top{padding-top:12px!important}}</style>
 </head>
+<body class="pg" bgcolor="{{ C.pg }}" style="margin:0;padding:0;background-color:{{ C.pg }};">
+{#- The filler keeps the mail's first words out of that line. -#}
+<div aria-hidden="true" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:{{ C.pg }};">{{ preview }}{% for _ in range(40) %}&#847;&zwnj;&nbsp;{% endfor %}</div>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="pg" bgcolor="{{ C.pg }}" style="background-color:{{ C.pg }};"><tr><td align="center" class="top" style="padding:28px 12px 28px;">
+<!--[if mso]><table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;max-width:520px;table-layout:fixed;">
+{{ caller() }}
+<tr><td align="center" style="padding:20px 0 4px;">
+{%- if site -%}<img src="{{ site }}/static/mail/mark.png" width="128" height="38" alt="mediaman" {{ tx("t1",17,"display:block;border:0;font-weight:600;margin:0 auto;") }}>
+{%- else -%}<p {{ tx("t1",17,"font-weight:600;") }}>mediaman</p>{%- endif -%}
+</td></tr></table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table>
+</body>
+</html>
+{% endmacro -%}
+{%- macro gap() -%}<tr><td aria-hidden="true" height="14" style="height:14px;font-size:0;line-height:0;">&nbsp;</td></tr>
+{% endmacro -%}
+{%- macro card() -%}<tr><td class="cd" bgcolor="{{ C.cd }}" style="background-color:{{ C.cd }};border-radius:20px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;table-layout:fixed;">{{ caller() }}</table></td></tr>
+{% endmacro -%}
+{#- The top of a card: what the mail is about, on a band of its own dark colour. -#}
+{%- macro stage(colour="",pad="30px 20px") -%}<tr><td align="center"{% if not colour %} class="pl"{% endif %} bgcolor="{{ colour or plate }}" style="padding:{{ pad }};background-color:{{ colour or plate }};border-radius:20px 20px 0 0;">{{ caller() }}</td></tr>{%- endmacro -%}
+{%- macro cell(pad="26px 32px 32px") -%}<tr><td align="center" class="pd" style="padding:{{ pad }};">{{ caller() }}</td></tr>{%- endmacro -%}
+{%- macro art(src,title,colour="",href="",w=200) -%}{%- call stage(colour) -%}<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td>{{ poster(src,title,w,href) }}</td></tr></table>{%- endcall -%}{%- endmacro -%}
+{#- In a mail with no title, the thing itself stands where a poster would. What the
+    caller has, if anything, follows it. -#}
+{%- macro figure(big,small="",size=44) -%}
+{%- set under=caller() if caller is defined else "" -%}
+{%- call stage("","44px 20px") -%}<p style="margin:0;{{ ff }}font-size:{{ size }}px;line-height:1.1;letter-spacing:-.03em;font-weight:700;color:#ffffff;{{ wrap }}">{{ big }}</p>{% if small %}<p style="margin:0;padding-top:8px;{{ ff }}font-size:15px;line-height:1.4;color:#d2d2d7;">{{ small }}</p>{% endif %}{{ under }}{%- endcall -%}
 {%- endmacro -%}
-{%- macro pre(text) -%}<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f2f2f4">{{ text }}</div>{%- endmacro -%}
-{#- The one call to act of a mail, as the app draws its own: the cell holds the colour, the link the
-    padding. White on #0071e3 is 4.7:1, and the link is at least 44px tall so a thumb finds it. -#}
-{%- macro btn(url,label,w=0) -%}
-<table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#0071e3" style="background:#0071e3;border-radius:23px;{{ ff }}"><a href="{{ url }}" style="display:block;padding:13px 28px;{% if w %}min-width:{{ w }}px;{% endif %}color:#ffffff;font-size:15px;font-weight:600;line-height:20px;text-decoration:none;white-space:nowrap">{{ label }}</a></td></tr></table>
+{%- macro h1(text) -%}<h1 {{ tx("t1",28,"line-height:1.15;letter-spacing:-.02em;font-weight:700;","h1") }}>{{ text }}</h1>{%- endmacro -%}
+{%- macro h2(text) -%}<h2 {{ tx("t1",19,"line-height:1.25;letter-spacing:-.01em;font-weight:700;") }}>{{ text }}</h2>{%- endmacro -%}
+{%- macro name(text) -%}<p {{ tx("t1",17,"padding-top:10px;line-height:1.35;font-weight:600;") }}>{{ text }}</p>{%- endmacro -%}
+{%- macro line(text,c="t2",top=8) -%}<p {{ tx(c,15,"padding-top:" ~ top ~ "px;line-height:1.5;") }}>{{ text }}</p>{%- endmacro -%}
+{%- macro go(href,label,aria="") -%}<div style="padding-top:22px;">{{ button(href,label,aria,300) }}</div>{%- endmacro -%}
+{#- Posters three to a row at any width, with the names as text under them, so it holds with the
+    pictures blocked. One left over stands in the middle, and so do one or two alone, as wide as in a
+    full row: the table is narrower, by its attributes too, as Outlook goes by nothing else. Each of *items* has a title, its poster
+    (*poster_src*), an address (*href*) and a *caption*, any of them "". -#}
+{%- macro wall(items) -%}
+{%- set n=items|length -%}
+{%- set table,share,cell={1:("34%","100%","100%"),2:("67%","50%","50%")}.get(n,("100%","33%","33.33%")) -%}
+{%- set gapcell -%}<td width="33%" style="width:33.33%;"></td>{%- endset -%}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="{{ table }}"{% if n < 3 %} align="center"{% endif %} style="width:{{ table }};{% if n < 3 %}margin:0 auto;{% endif %}table-layout:fixed;">
+{%- for row in items|batch(3) %}{% set alone=row|length == 1 and not loop.first %}{% set last=loop.last %}<tr>{% if alone %}{{ gapcell }}{% endif %}
+{%- for i in row %}<td width="{{ share }}" valign="top" align="left" style="width:{{ cell }};padding:0 6px {{ 0 if last else 18 }}px;">{{ poster(i.poster_src,i.title,142,i.href,true) }}<p {{ tx("t1",13,"padding-top:8px;line-height:1.35;font-weight:600;") }}>{% set short=i.title|truncate(53,false,"…",7) %}{% if i.href %}{{ link(i.href,short,"t1") }}{% else %}{{ short }}{% endif %}</p>{% if i.caption %}<p {{ tx("t3",12,"padding-top:2px;line-height:1.4;") }}>{{ i.caption }}</p>{% endif %}</td>{% endfor -%}
+{%- for _ in range(0 if n < 3 else 1 if alone else 3 - row|length) %}{{ gapcell }}{% endfor %}</tr>{% endfor -%}
+</table>
 {%- endmacro -%}
-{#- An action on one title (Keep, Download): blue words on a blue tint, as the app's own chips.
-    *name* gives the link a name of its own, where its label alone does not say what it is for. -#}
-{%- macro pill(url,label,name="") -%}
-<table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="pill" align="center" bgcolor="#e8f1fc" style="background:#e8f1fc;border-radius:22px;{{ ff }}"><a href="{{ url }}" class="link"{% if name %} aria-label="{{ label }} {{ name }}"{% endif %} style="display:block;padding:12px 20px;color:#0060c7;font-size:14px;font-weight:600;line-height:20px;text-decoration:none;white-space:nowrap">{{ label }}</a></td></tr></table>
+{#- The line that ends every mail: why it came, then its links, each (address, words) and drawn only
+    where it leads somewhere. Each is 44px tall for a thumb. -#}
+{%- macro foot(why,links=()) -%}
+{%- set shown=links|selectattr(0)|list -%}
+<tr><td align="center" style="padding:22px 12px 0;">{% if why %}<p {{ tx("t3",13,"line-height:1.5;") }}>{{ why }}</p>{% endif %}
+{%- if shown %}<div style="padding-top:4px;">{% for href,label in shown %}<div style="display:inline-block;">{{ link(href,label,"lk","display:inline-block;padding:12px 10px;" ~ ff ~ "font-size:13px;line-height:20px;") }}</div> {% endfor %}</div>{% endif %}</td></tr>
+{% endmacro -%}
+{#- What the three mails about requests share: their posters, grey while the title is not here, how
+    many are not drawn, and why the mail came. -#}
+{%- macro request_wall(titles,grey=false) -%}
+{%- set items=[] -%}
+{%- for t in titles -%}{%- set _=items.append({"title":t.title,"caption":(t.season_label,t.note,t.waits)|select|join(" · "),"poster_src":(t.grey_url if grey else "") or t.poster_url,"href":t.play_url or t.title_url}) -%}{%- endfor -%}
+{{ wall(items) }}
 {%- endmacro -%}
-{#- The name as the app draws it, from the site's address, since mail clients block SVG and data:
-    pictures. A dark mail that says so (Apple Mail) takes the light-lettered one; the dark letters
-    have a white edge for the apps that darken the page without saying so. With no site, the name in text. -#}
-{%- macro brand(line="",site="") -%}
-<tr><td class="pad" style="padding:28px 32px 20px;{{ ff }}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>{% if site %}<td class="t1" style="font-size:18px;color:#1d1d1f;{{ ff }}"><picture><source srcset="{{ site }}/static/mail/wordmark-dark.png" media="(prefers-color-scheme:dark)"><img src="{{ site }}/static/mail/wordmark.png" alt="mediaman" width="104" height="24" style="display:block"></picture>{% else %}<td class="t1" style="font-size:20px;font-weight:600;letter-spacing:-.3px;color:#1d1d1f;{{ ff }}">media<span class="man" style="color:#0071e3">man</span>{% endif %}</td><td class="t2" align="right" style="font-size:13px;line-height:18px;color:#5f5f66;{{ ff }}">{{ line }}</td></tr></table></td></tr>
-{%- endmacro -%}
-{#- In a poster's place, its name; in a tile too narrow for a word, or one with the name under it
-    (*initial*), its first letter. -#}
-{%- macro pic(src,title,w,h,r=8,initial=false) -%}
-{%- if src -%}<img class="pic" src="{{ src }}" alt="{{ title }}" width="{{ w }}" height="{{ h }}" style="display:block;width:100%;max-width:{{ w }}px;height:auto;aspect-ratio:{{ w }}/{{ h }};border-radius:{{ r }}px;background:#e3e3e8;color:#1d1d1f">
-{%- else -%}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:{{ w }}px"><tr><td class="pic" aria-hidden="true" height="{{ h }}" align="center" valign="middle" bgcolor="#e3e3e8" style="height:{{ h }}px;padding:8px;border-radius:{{ r }}px;background:#e3e3e8;color:#1d1d1f;font-size:{{ 44 if initial else 18 if w<60 else 12 if w<100 else 15 }}px;font-weight:{{ 700 if initial else 600 }};line-height:1.25;{{ wrap }}{{ ff }}">{{ title[:1]|upper if w<60 or initial else title|truncate(40 if w<100 else 80) }}</td></tr></table>{%- endif -%}
-{%- endmacro -%}
-{#- The line that ends every mail: why it came, then its links. With *site* (the mail goes to an
-    account) a link to the person's notification settings, through sign-in when they are out;
-    with *unsubscribe* the mail's unsubscribe link. Each link is 44px tall for a thumb. -#}
-{%- macro foot(why,site="",unsubscribe="") -%}
-<tr><td class="pad t2" align="center" style="padding:16px 32px 0;font-size:13px;line-height:20px;color:#5f5f66;{{ ff }}">{{ why }}
-{%- if site or unsubscribe %}<br>{% endif %}
-{%- if site %}<a href="{{ site }}/login?next=%2F%3Fyou%3Dprofile%2Fnotifications" class="link" style="display:inline-block;padding:12px 6px;line-height:20px;color:#0060c7;text-decoration:underline">Notification settings</a>{% endif %}
-{%- if site and unsubscribe %} <span aria-hidden="true">&middot;</span> {% endif %}
-{%- if unsubscribe %}<a href="{{ unsubscribe }}" class="link" style="display:inline-block;padding:12px 6px;line-height:20px;color:#0060c7;text-decoration:underline">Unsubscribe</a>{% endif %}</td></tr>
+{%- macro and_more(n) -%}{% if n %}{{ line("and " ~ n ~ " more","t3",16) }}{% endif %}{%- endmacro -%}
+{%- macro request_foot(count,settings_url,stop_url) -%}
+{{ foot("You get this because you asked for " ~ ("it." if count == 1 else "them."),((settings_url,"Notification settings"),(stop_url,"Stop these mails"))) }}
 {%- endmacro -%}

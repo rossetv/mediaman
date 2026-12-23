@@ -319,8 +319,13 @@ class KeptCopy:
     #: It is a release that was only found, and not downloaded for want of room: titles go to make
     #: room for it once a person says that it is this one's.
     found: bool = False
-    #: Using it also stops a copy a person picked, downloaded and waiting only for who watches.
-    stops_pick: bool = False
+    #: The name of the copy a person picked that using it ends, one that waits for room or only for
+    #: who watches; "" for none.
+    pick: str = ""
+
+    @property
+    def stops_pick(self) -> bool:
+        return bool(self.pick)
 
 
 @dataclass(frozen=True)
@@ -470,6 +475,11 @@ class OldFile:
     #: Why it may stay, or give no space back; "" where it goes.
     doubt: str = ""
 
+
+#: The room on a disk for a copy: enough beside what is to stay free there, "tight" where it takes some
+#: of that, which eviction then makes up for, or too little to write it at all; "unknown" where the
+#: disk does not answer.
+RoomLeft = Literal["enough", "tight", "short", "unknown"]
 
 #: What became of a stopped download's files: the client has yet to remove them, has, or answers
 #: and does not.
@@ -636,6 +646,8 @@ class Health:
     problems: tuple[str, ...] = ()
     #: Those of ``problems.judge``, each with its code; no other line has one.
     found: tuple[Problem, ...] = ()
+    #: The titles still looked for that a line of ``problems`` asks about.
+    asks_of: frozenset[TitleKey] = frozenset()
 
     @property
     def ok(self) -> bool:
@@ -718,14 +730,20 @@ class Engine(Protocol):
         ``landing_by_disk`` leave them out."""
         ...
 
-    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> bool:
         """A person says that this download, kept as it may be another title's, is its title's: it is
         put in its place, now or once its disk is there, and never asked about again. What else is on
         its way for the same is stopped. *replace* holds the files they were told it takes the place of.
+        Returns whether it waits for room first.
 
         Raises ``TakesAFilesPlace`` when there is another, ``Evicted``, ``AlreadyImporting``
         while another copy is being put there, and ``UnknownDownload`` when it is no longer kept, or
         nothing in it could be placed."""
+        ...
+
+    def room_for_kept(self, ref: str) -> RoomLeft:
+        """Whether what using this kept download would write to its library's disk fits there now.
+        Raises ``UnknownDownload``."""
         ...
 
     def answer_found(self, ref: str, *, use: bool) -> None:

@@ -138,6 +138,22 @@ def test_a_page_says_where_the_next_starts_even_when_the_indexer_sends_short_one
     page = c.search(SearchKind.TV, ids={"tvdbid": 1}, offset=50, limit=limit)
 
     assert (len(page), page.next_offset, page.by_id) == (2, next_offset, True)
+    assert not page.hollow
+
+
+@pytest.mark.parametrize(("total", "hollow"), [(240, True), (0, False), (None, False)])
+def test_a_page_with_no_posts_says_whether_there_are_said_to_be_some(
+    total: int | None, hollow: bool
+) -> None:
+    said = "" if total is None else (
+        '<n:response xmlns:n="http://www.newznab.com/DTD/2010/feeds/attributes/"'
+        f' offset="0" total="{total}"/>'
+    )  # fmt: skip
+    c, _ = _client(_fix("caps.xml"), f"<rss><channel>{said}</channel></rss>")
+
+    page = c.search(SearchKind.TV, ids={"tvdbid": 1})
+
+    assert (len(page), page.next_offset, page.hollow) == (0, None, hollow)
 
 
 def test_the_next_page_starts_after_every_post_received_not_only_those_kept() -> None:

@@ -64,7 +64,7 @@
       delete state.busy[key];
       delete state.plans[key];
       if (state.open === key && D.holds(item)) state.open = null;
-      if (item.kept) answered(act, item, host);
+      if (item.kept && (act === 'use' || act === 'remove')) answered(act, item, host, answer);
       took(answer, host, key);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {
@@ -83,10 +83,11 @@
   }
 
   /* What became of a copy that was asked about, for who cannot see the row change. */
-  function answered(act, item, host) {
+  function answered(act, item, host, answer) {
     var kept = item.kept;
     host.state.answered[item.key] = act === 'remove' && kept.more ? (host.state.answered[item.key] || 0) + 1 : 0;
-    var words = act === 'use' ? (kept.found ? 'Room is made for ' + item.title + '.' : item.title + ' is being put in its place.')
+    var words = act === 'use' ? (kept.evicts ? 'Room is made for ' + item.title + '.'
+        : item.title + (answer.waits ? ' waits for room.' : ' is being put in its place.'))
       : act === 'remove' ? (kept.found ? 'Looking for another copy of ' + item.title + '.' : 'The download is removed.') + (kept.more ? ' Another copy is asked about.' : '')
       : '';
     if (words) host.say(words);
@@ -191,9 +192,30 @@
     });
   }
 
-  /* The very copy the row shows, and whether it said that one goes for it. */
+  /* A long release name may break after a dot: a dialog would let it run out of its box. */
+  function wraps(name) { return name.replace(/[._]/g, '$&\u200b'); }
+
+  /* What is asked before a yes to the copy the row shows, or null where it ends nothing. */
+  function question(item) {
+    var kept = item.kept;
+    var room = kept.evicts ? 'Titles nobody has kept may be removed to make room for ' + item.title + '.' : '';
+    var picked = kept.stops_pick ? 'stops the copy someone picked: ' + wraps(kept.pick) + '.' : '';
+    function ask(title, body, label) {
+      return { title: title, body: body.filter(Boolean).join(' '), confirmLabel: label, confirmVariant: 'danger' };
+    }
+    var also = picked && 'It also ' + picked;
+    if (kept.replaces.length) {
+      var goes = wraps(kept.file) + ' takes the place of the copy of ' + item.title + ' in your library, which is deleted.';
+      return ask('Replace the copy you have?', [goes, room, also], 'Replace it');
+    }
+    if (room) return ask('Make room and use it?', [room, also], 'Make room');
+    return picked ? ask('Stop the picked copy?', ['Using ' + wraps(kept.file) + ' ' + picked], 'Use it') : null;
+  }
+
+  /* The very copy the row shows, and what it said goes for it: a file, or titles to make room. */
   function use(item, host) {
-    send('use', item, '/use', { download: item.kept.download, replaces: item.kept.replaces }, host);
+    var kept = item.kept;
+    send('use', item, '/use', { download: kept.download, replaces: kept.replaces, evicts: kept.evicts }, host);
   }
 
   D.press = function (act, item, host) {
@@ -224,18 +246,9 @@
         });
         return;
       case 'use':
-        if (!item.kept.replaces.length && !item.kept.found) { use(item, host); return; }
-        window.UIFeedback.confirm(item.kept.found ? {
-          title: 'Make room and use it?',
-          body: 'Titles nobody has kept may be removed to make room for ' + item.title + '.',
-          confirmLabel: 'Make room',
-          confirmVariant: 'danger'
-        } : {
-          title: 'Replace the copy you have?',
-          body: item.kept.file + ' takes the place of the copy of ' + item.title + ' in your library, which is deleted.',
-          confirmLabel: 'Replace it',
-          confirmVariant: 'danger'
-        }).then(function (yes) { if (yes && !state.busy[key]) use(item, host); });
+        var asked = question(item);
+        if (!asked) { use(item, host); return; }
+        window.UIFeedback.confirm(asked).then(function (yes) { if (yes && !state.busy[key]) use(item, host); });
         return;
       case 'remove':
         // Nothing is deleted with a release that was only found.
@@ -244,7 +257,7 @@
         window.UIFeedback.confirm({
           title: 'Remove this download?',
           body: item.kept
-            ? 'It deletes ' + item.kept.file + (bytes ? ' (' + D.gb(bytes) + ')' : '') + ', kept for ' + item.title + '. You can’t get it back.'
+            ? 'It deletes ' + wraps(item.kept.file) + (bytes ? ' (' + D.gb(bytes) + ')' : '') + ', kept for ' + item.title + '. You can’t get it back.'
             : 'It deletes the ' + (bytes ? D.gb(bytes) + ' ' : '') + 'video that was kept for ' + item.title + '. You can’t get it back.',
           confirmLabel: 'Remove',
           confirmVariant: 'danger'

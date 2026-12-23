@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from email import policy
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid, parseaddr
+from typing import Any
 
 from requests.utils import DEFAULT_CA_BUNDLE_PATH
 
@@ -52,7 +53,17 @@ def _tls_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=bundle or DEFAULT_CA_BUNDLE_PATH)
 
 
-class _PinnedSMTP(smtplib.SMTP):
+class _NotesTheMessage(smtplib.SMTP):
+    """Knows whether it began to give the server a message."""
+
+    message_given = False
+
+    def data(self, msg: Any) -> tuple[int, bytes]:
+        self.message_given = True
+        return super().data(msg)
+
+
+class _PinnedSMTP(_NotesTheMessage):
     """Connects to the address the SSRF guard checked, not to a fresh DNS answer, and verifies
     the certificate STARTTLS brings against the host name.
     """
@@ -66,7 +77,7 @@ class _PinnedSMTP(smtplib.SMTP):
         return socket.create_connection((self._address, port), timeout, self.source_address)
 
 
-class _PinnedSMTPSSL(smtplib.SMTP_SSL):
+class _PinnedSMTPSSL(_NotesTheMessage, smtplib.SMTP_SSL):
     """Connects to the checked address, and verifies the certificate against the host name."""
 
     def __init__(
@@ -143,11 +154,11 @@ class SmtpClient:
             raise MailTransportError("refused by SSRF guard", server=self._server)
         return pinned or (self._host,)
 
-    def _connect(self, context: ssl.SSLContext) -> smtplib.SMTP:
+    def _connect(self, context: ssl.SSLContext) -> _NotesTheMessage:
         """Connected to the first checked address that answers; the last failure if none does."""
         failure: OSError = ConnectionError("no address to connect to")
         for address in self._addresses():
-            smtp: smtplib.SMTP
+            smtp: _NotesTheMessage
             if self._security == "tls":
                 smtp = _PinnedSMTPSSL(address, self._host, _TIMEOUT_SECONDS, context)
             else:
@@ -162,7 +173,7 @@ class SmtpClient:
         raise failure
 
     @contextmanager
-    def _session(self) -> Iterator[smtplib.SMTP]:
+    def _session(self) -> Iterator[_NotesTheMessage]:
         try:
             context = _tls_context()
             smtp = self._connect(context)
@@ -205,7 +216,18 @@ class SmtpClient:
     def send(self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None) -> None:
         msg = self.message(to=to, subject=subject, html=html, unsubscribe_url=unsubscribe_url)
         with self._session() as smtp:
-            smtp.send_message(msg, from_addr=self._envelope_from, to_addrs=[to])
+            try:
+                smtp.send_message(msg, from_addr=self._envelope_from, to_addrs=[to])
+            except OSError as exc:
+                # smtplib's refusals are OSErrors too: those are an answer.
+                answered = isinstance(
+                    exc, smtplib.SMTPResponseException | smtplib.SMTPRecipientsRefused
+                )
+                if answered or not smtp.message_given:
+                    raise
+                raise MailTransportError(
+                    type(exc).__name__, server=self._server, maybe_sent=True
+                ) from exc
 
     def check_reachable(self) -> None:
         """Connect, secure the connection, log in when a user is set, and leave; nothing is sent."""

@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Callable, Hashable, Iterable
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any, NamedTuple, cast
 
@@ -70,6 +70,12 @@ SLOW_AFTER_S = 30.0
 # The folders that did not answer a second look, each with when that look began: they are not
 # waited for again until they do.
 _unanswering: dict[str, float] = {}
+
+
+#: How long NZBGet may say nothing before who reads this again and again is told, while what it
+#: said last is no older than the next.
+PATIENT_S = 8.0
+_LAST_WORD_S = 75.0
 
 
 class _Flight:
@@ -231,6 +237,33 @@ class Found(NamedTuple):
     mappings: list[tuple[str, str]]
 
 
+class _LastWord(NamedTuple):
+    """What the client said when it last answered, when, and since when it has said nothing."""
+
+    asked: Asked
+    at: datetime
+    silent_since: datetime | None = None
+
+
+# By database, client and the time its login last changed: an answer to another login says nothing
+# of this one.
+_last_word: dict[tuple[str, int, str], _LastWord] = {}
+
+
+def _patiently(client: tuple[str, int, str], asked: Asked, now: datetime) -> Asked:
+    """*asked*, or what *client* said before while it has been silent for a moment only: one slow
+    answer says nothing of whether it is down."""
+    if asked.answer != "silent":
+        _last_word[client] = _LastWord(asked, now)
+        return asked
+    last = _last_word.get(client)
+    if last is None or now - last.at > timedelta(seconds=_LAST_WORD_S):
+        return asked
+    since = last.silent_since or now
+    _last_word[client] = last._replace(silent_since=since)
+    return last.asked if now - since < timedelta(seconds=PATIENT_S) else asked
+
+
 def find(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -242,6 +275,7 @@ def find(
     paused: Callable[[], bool] | None = None,
     read_at: datetime | None = None,
     probe: bool = True,
+    patient: bool = False,
 ) -> Found:
     """Everything that stands in the way of a download, and what it was read from.
 
@@ -250,7 +284,8 @@ def find(
     whether the client is paused, and *read_at*, when it last read the client's queue.
     Without *probe* only what is already known is read: the client is not asked, no folder is
     looked at, and what either would tell counts as well. What the client last said, kept when
-    it is asked, still counts against it.
+    it is asked, still counts against it. *patient* is for who reads it every few seconds: a
+    moment in which the client says nothing is passed over.
     """
     from mediaman.domain.mail.indexer_expiry import local_today
 
@@ -262,6 +297,10 @@ def find(
         asked = heard = ask(client, paused)
     if in_use is not None:
         if asked is not None:
+            if patient:
+                database = conn.execute("PRAGMA database_list").fetchone()[2]
+                login = config_store.changed_at(conn, "client", in_use["id"], "login_changed")
+                asked = heard = _patiently((database, in_use["id"], login), asked, now)
             _keep_answer(conn, in_use["id"], asked)
         elif not probe:
             heard = _kept_answer(conn, in_use["id"])
@@ -685,7 +724,6 @@ def not_moved_over(conn: sqlite3.Connection) -> str | None:
         return None
     said = " ".join(
         f"Another-copy and language rows are not yet moved over from Sonarr and Radarr: {why}."
-        " Restart mediaman once that is done."
         for why in rekey.problems(conn)
     )
     return said or None

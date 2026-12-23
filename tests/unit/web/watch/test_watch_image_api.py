@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library import pictures
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
@@ -49,7 +50,7 @@ def upstream(monkeypatch):
             raise answer
         return answer
 
-    monkeypatch.setattr(image_api, "_fetch_tmdb_image", fake)
+    monkeypatch.setattr(pictures, "fetch_tmdb_image", fake)
     return SimpleNamespace(calls=calls, answers=answers)
 
 
@@ -181,6 +182,13 @@ def test_a_minute_of_fast_browsing_on_a_cold_cache_is_not_turned_away():
     assert all(image_api._IMG_LIMITER.check("fast-browser") for _ in range(360))
 
 
+def test_a_grey_copy_is_there_for_whoever_is_signed_in(client, upstream, monkeypatch):
+    monkeypatch.setattr(pictures, "_greyed", lambda content: b"grey")
+
+    assert client.get("/api/watch/img/tmdb/w342/a.png?grey=1").content == b"grey"
+    assert client.get("/api/watch/img/tmdb/w342/a.png?grey=0").content == PNG
+
+
 def test_an_image_host_that_hangs_holds_no_worker_thread_and_nobody_for_long(
     client, upstream, monkeypatch
 ):
@@ -192,7 +200,7 @@ def test_an_image_host_that_hangs_holds_no_worker_thread_and_nobody_for_long(
         release.wait(10)
         return PNG, "image/png"
 
-    monkeypatch.setattr(image_api, "_fetch_tmdb_image", hang)
+    monkeypatch.setattr(pictures, "fetch_tmdb_image", hang)
     monkeypatch.setattr(image_api, "_FETCH_WAIT_S", 0.05)
     try:
         codes = [client.get(f"/api/watch/img/tmdb/w342/{n}.jpg").status_code for n in range(10)]
@@ -215,15 +223,15 @@ class TestFetch:
             seen.append(url)
             return reply
 
-        monkeypatch.setattr(image_api, "_TMDB_HTTP", SimpleNamespace(get=get))
+        monkeypatch.setattr(pictures, "_TMDB_HTTP", SimpleNamespace(get=get))
         return SimpleNamespace(seen=seen, reply=reply)
 
     def test_asks_image_tmdb_org_for_that_size_and_name(self, http):
-        assert image_api._fetch_tmdb_image("w500", "x.jpg") == (b"\xff\xd8jpg", "image/jpeg")
+        assert pictures.fetch_tmdb_image("w500", "x.jpg") == (b"\xff\xd8jpg", "image/jpeg")
         assert http.seen == ["https://image.tmdb.org/t/p/w500/x.jpg"]
 
     def test_a_type_outside_the_image_allowlist_is_refused(self, http):
         http.reply.headers["Content-Type"] = "image/svg+xml"
 
         with pytest.raises(SafeHTTPError):
-            image_api._fetch_tmdb_image("w500", "x.jpg")
+            pictures.fetch_tmdb_image("w500", "x.jpg")

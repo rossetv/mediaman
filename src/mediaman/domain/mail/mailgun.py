@@ -15,9 +15,9 @@ from mediaman.shared.email_validation import validate_email_address as _validate
 
 logger = logging.getLogger(__name__)
 
-# Only a 429 is retried: Mailgun refused the message outright.  A 5xx can follow a
-# message Mailgun already accepted, and a send has no idempotency key, so repeating it
-# could deliver twice.
+# Only a 429 is retried at once.  After a 502 or 504 a gateway may have lost the answer to a
+# message Mailgun took, and a send has no idempotency key, so repeating it could deliver twice.
+# A 500 or 503 is Mailgun's own refusal: whoever sends tries again later, not within the outage.
 _RETRYABLE_POST_STATUSES = frozenset({429})
 
 

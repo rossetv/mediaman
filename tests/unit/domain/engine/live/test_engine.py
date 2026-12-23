@@ -9,8 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.queue.from_engine import engine_queue
-from mediaman.domain.engine import config_store, failures, state
+from mediaman.domain.engine import config_store, current, failures, state
 from mediaman.domain.engine.api import (
     MAYBE_ANOTHER,
     UNNAMED_PACKS,
@@ -32,7 +33,7 @@ from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
-from mediaman.domain.engine.search import wishes
+from mediaman.domain.library.activity import needs
 from mediaman.domain.media_actions import swap
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -1019,7 +1020,7 @@ def test_a_held_download_the_client_no_longer_queues_had_finished(conn, reason, 
     assert item.progress == percent
 
 
-def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn):
+def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn, monkeypatch):
     show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=NOW.isoformat())
     ends = ["none_taken", search_state.UNNAMED_PACKS, "none_found"]
     for season, outcome in enumerate(ends, 1):
@@ -1040,6 +1041,24 @@ def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn
     assert len(told) == 1 and "Harbour Lights, season 2" in told[0]
     [card] = engine_queue(engine, NOW)[0]
     assert card["search_hint"].startswith(UNNAMED_PACKS)
+    # Activity asks an admin about it, and does not also say that the show is looked for.
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    config_store.add_indexer(
+        conn,
+        "k" * 64,
+        name="Indexer A",
+        base_url="https://indexer.example",
+        api_key="k",
+        now=_at(9),
+    )
+    titles.reset()
+    said = needs.say(conn, "k" * 64, sources={}, rate=None, watching=0)
+    titles.reset()
+    assert [e["title"] for e in said["needs"] if "Harbour Lights" in (e["title"] or "")] == [
+        told[0].partition(". mediaman")[0]
+    ]
+    assert not [e["title"] for e in said["now"] if "Harbour Lights" in (e["title"] or "")]
 
 
 def test_a_copy_an_admin_uses_shows_as_being_put_in_its_place_and_wakes_the_watcher(conn):
@@ -1069,7 +1088,7 @@ def test_a_copy_an_admin_uses_shows_as_being_put_in_its_place_and_wakes_the_watc
     assert len(failures.held_problems(conn)) == 1
 
 
-def test_once_an_admin_refuses_a_release_found_the_title_is_searched_for_at_once(conn, monkeypatch):
+def test_once_an_admin_refuses_a_release_found_the_title_is_searched_for_at_once(conn):
     film = store.add_movie(conn, tmdb_id=601, title="Example Film", now=_at(9))
     unit = Unit("movie", film)
     root = store.add_root_folder(conn, "movie", "/library/films", _at(9))
@@ -1085,7 +1104,6 @@ def test_once_an_admin_refuses_a_release_found_the_title_is_searched_for_at_once
     found = {"guid": "g", "release_title": "one", "size_bytes": 5, "rank": 0, "rejection": lacked,
              "parsed": {"unsure": True}}  # fmt: skip
     state.record_candidates(conn, job, [found], (NOW + timedelta(days=1)).isoformat())
-    monkeypatch.setattr(wishes, "read_eviction_config", lambda conn: SimpleNamespace(mode="on"))
     engine = _on_engine(conn)
     (asked,) = [q.kept for q in engine.queue()]
 

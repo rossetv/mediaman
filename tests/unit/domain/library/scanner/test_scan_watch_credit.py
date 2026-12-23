@@ -36,6 +36,9 @@ class _StubEngine:
         self._listed_keys = set()
         self._unread_places = set()
 
+    def placed(self, library_id, item):
+        return item
+
 
 def _old_unwatched_season() -> PlexItemFetch:
     """A season added a year ago that nobody has watched in Plex."""

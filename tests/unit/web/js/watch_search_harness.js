@@ -13,7 +13,7 @@ const realDownloading = (() => {
   vm.runInNewContext(fs.readFileSync(path.join(JS, '../downloading.js'), 'utf8'), c);
   return c.window.MM.downloading;
 })();
-const { importing, label, left } = realDownloading;
+const { importing, label } = realDownloading;
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 const LIB = { ref: 'movie-1', title: 'Orchard Keepers', href: '/watch/movie/1', subtitle: 'Movie', keep_id: '7', leaving_days: 3 }; // what an older server sent, which no card shows
@@ -111,7 +111,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
       },
     },
   };
-  ctx.MM.downloading = Object.assign(downloading || {}, { importing, label, left });
+  ctx.MM.downloading = Object.assign(downloading || {}, { importing, label });
   ctx.window = ctx;
   vm.createContext(ctx);
   doc.body.appendChild(build(doc, ['header', { class: 'nav-glass wbar' },
@@ -153,7 +153,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     };
   });
   input.select = () => {};
-  ['../core/dom.js', '../modal-a11y.js', 'core.js', 'address.js', 'keep.js', 'search.js', ...(assist ? ['ask.js', 'tonight.js'] : []), 'explore.js', ...(downloading ? ['downloading.js'] : [])]
+  ['../core/dom.js', '../modal-a11y.js', 'core.js', 'address.js', 'keep.js', 'search.js', ...(assist ? ['ask.js', 'tonight.js'] : []), 'explore.js', ...(downloading ? ['../downloads/say.js', '../downloads/list.js', 'downloading.js'] : [])]
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   // Stands in for the grid: it keeps what it was given, and asks for its first page as the real one does.
   ctx.MMWatch.grid = {
@@ -1978,7 +1978,7 @@ const scenarios = {
     return { first: p.grids[0].titles, cards: got.cards.map((c) => c.textContent), next: got.next, calls: p.calls.length, last: [(await last).cards.length, (await last).next] };
   },
 
-  // The empty search leads to all of the library and to Downloads, whose number follows the page's own.
+  // The empty search leads to all of the library and to Downloads, which claims no download.
   async libraryBlock() {
     let tell = null;
     const strip = { items: [], summary: { total: 5 } };
@@ -1996,7 +1996,7 @@ const scenarios = {
     const calls = p.calls.length;
     strip.summary = { total: 0 };
     tell();
-    out.none = look()[1][0];
+    out.later = look()[1][0];
     click(p.doc, p.$('watch-option-library'));
     await settle();
     out.opened = [opened, p.sheet.classList.contains('is-on'), p.calls.length - calls];
@@ -2022,7 +2022,7 @@ const scenarios = {
   // The small posters in the results ask the smallest TMDB size and load as they near the screen.
   async miniPictures() {
     const poster = (url) => ({ key: 'r::1', title: 'The Órchard Gate', kind: 'movie', state: 'downloading', percent: 42, minutes_left: 14, ref: TM.ref, href: '/#title=' + TM.ref, poster_url: url });
-    const strip = { items: [poster('/api/watch/img/tmdb/w342/f.jpg'), { ...poster('/api/poster/7'), key: 'r::2' }, { ...poster('/api/watch/img/tmdb/w185/g.jpg'), key: 'r::3' }] };
+    const strip = { items: [poster('/api/watch/img/tmdb/w342/f.jpg'), { ...poster('/api/poster/7'), key: 'r::2' }, { ...poster('/api/watch/img/tmdb/w185/g.jpg'), key: 'r::3' }].map((i) => ({ listed: null, ...i })) };
     const p = load(ADMIN, '', null, undefined, { downloading: { last: () => strip, subscribe() {} } });
     p.type('orchard');
     return p.results.querySelectorAll('.results-dl .watch-mini img').map((i) => ({ src: i.src, loading: i.loading, decoding: i.decoding }));
@@ -2085,12 +2085,49 @@ const scenarios = {
     return out;
   },
 
+  // Each title stands under what is true of it, in the words Downloads has for it.
+  async downloadingStands() {
+    const item = (n, title, state, listed, more) => ({ key: 'r::' + n, title, kind: 'movie', state, percent: 0, ref: null, href: '/?dl=1', poster_url: '', listed: listed && { key: 'movie-' + n, kind: 'film', can: [], ...listed }, ...more });
+    const items = [
+      item(1, 'Orchard Coming In', 'downloading', { group: 'way', state: 'downloading', percent: 42, minutes: 14 }, { percent: 42, minutes_left: 14 }),
+      item(2, 'Orchard Wanted', 'stuck', { group: 'looking', state: 'searching', looking: false, told: 'none_found' }, { looking: false, line: 'last tried 15h ago' }),
+      item(3, 'Orchard Sought', 'searching', { group: 'way', state: 'searching', looking: true }),
+      item(4, 'Orchard Waiting', 'searching', { group: 'way', state: 'waiting_for_space', room: {} }),
+      item(5, 'Orchard Held', 'queued', { group: 'way', state: 'paused' }),
+      item(6, 'Orchard Broke', 'searching', { group: 'looking', state: 'searching', looking: false, told: 'failed' }),
+      item(7, 'Orchard Unmade', 'searching', { group: 'coming', state: 'coming', day: '2099-03-10' }),
+      item(8, 'Orchard Done', 'ready', null, { percent: 100, line: '' }),
+      item(9, 'Orchard Stopped', 'needs_attention', { group: 'needs', state: 'needs_attention', stuck: 'other', why: 'The disk refused it.' }),
+      item(11, 'Orchard Nearly', 'almost_ready', { group: 'way', state: 'almost_ready' }),
+      item(12, 'Orchard Unfiled', 'almost_ready', { group: 'way', state: 'almost_ready', outage: 'filing' }),
+      item(13, 'Orchard Still Coming', 'downloading', { group: 'way', state: 'downloading', percent: 42, minutes: 14, outage: 'filing' }),
+      item(14, 'Orchard Halted', 'almost_ready', { group: 'way', state: 'almost_ready', outage: 'paused' }),
+      // In place, and only for Plex to list.
+      item(15, 'Orchard Unlisted', 'ready', { group: 'way', state: 'almost_ready', arriving: true }, { line: 'In your library soon' }),
+      // A second download of the first title: Downloads has one row of it.
+      item(1, 'Orchard Coming In', 'queued', { group: 'way', state: 'downloading', percent: 42, minutes: 14 }, { key: 'r::10' }),
+    ];
+    let tell = null;
+    const strip = { items };
+    const p = load(ADMIN, '', null, undefined, { downloading: { last: () => strip, subscribe(fn) { tell = fn; } } });
+    const look = () => p.results.querySelectorAll('.results-group__title, .results-dl')
+      .map((n) => (n.classList.contains('results-dl') ? [n.querySelector('b').textContent, n.querySelector('small').textContent] : n.textContent));
+    await p.search('orchard');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    const out = { shown: look(), status: p.status.textContent };
+    strip.items = [{ ...items[0], listed: { ...items[0].listed, outage: 'client' } }];
+    tell();
+    out.held = look();
+    return out;
+  },
+
   // What critics scored a title downloading, over its name, as the page knows it; nothing where none is known.
   async downloadingScores() {
     const strip = { items: [
       { key: 'r::1', title: 'The Órchard Gate', kind: 'movie', state: 'downloading', percent: 42, ref: TM.ref, href: '/#title=' + TM.ref, poster_url: '', rt: 88, imdb: '7.4' },
       { key: 'r::2', title: 'Orchard Two', kind: 'movie', state: 'queued', percent: 0, ref: null, href: '/?dl=1', poster_url: '' },
-    ] };
+    ].map((i) => ({ listed: null, ...i })) };
     let tell = null;
     const p = load(ADMIN, '', null, undefined, { downloading: { last: () => strip, subscribe(fn) { tell = fn; } } });
     const look = () => p.results.querySelectorAll('.results-dl').map((n) => {
@@ -4310,7 +4347,7 @@ function aiPlace(p) {
    cards, and the poster beside "Because you like". */
 const standIn = (n) => [n.getAttribute('data-tint') !== null, n.hasAttribute('data-noart'), n.hasAttribute('data-tv')];
 scenarios.standIns = async () => {
-  const strip = { items: [{ key: 's::2', title: 'Salt Orchard', kind: 'show', state: 'queued', percent: 0, ref: null, href: '/downloads', poster_url: '' }] };
+  const strip = { items: [{ key: 's::2', title: 'Salt Orchard', kind: 'show', state: 'queued', percent: 0, ref: null, href: '/downloads', poster_url: '', listed: null }] };
   const p = load(ADMIN, '', null, undefined, { downloading: { last: () => strip, subscribe() {} } });
   p.type('orchard');
   const mini = p.results.querySelectorAll('.results-dl .watch-mini').map(standIn);

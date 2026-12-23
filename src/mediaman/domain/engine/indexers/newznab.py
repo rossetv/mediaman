@@ -175,6 +175,8 @@ class NewznabPage(list[NewznabItem]):
     next_offset: int | None = None
     #: Whether one of the title's ids was asked for, not its name.
     by_id: bool = False
+    #: Whether it is said to hold posts and gives none.
+    hollow: bool = False
 
 
 def _int(value: str | None) -> int | None:
@@ -567,6 +569,7 @@ class NewznabClient:
         read = offset + received
         if received and (received >= limit or (total or 0) > read):
             page.next_offset = read
+        page.hollow = not received and (total or 0) > read
         return page
 
     def _parse_items(self, body: bytes) -> tuple[NewznabPage, int, int | None]:

@@ -35,6 +35,7 @@ from mediaman.domain.mail.provider import (
     read_mail_settings,
 )
 from mediaman.shared.audit import security_event
+from mediaman.shared.format import mask_email
 from mediaman.shared.time import now_utc
 
 from ._types import NewsletterRecItem
@@ -52,8 +53,10 @@ from .render import _TEMPLATE_DIR, _get_jinja_env
 from .sent import (
     WEEK,
     Sent,
+    put_back_mailed_picks,
     read_invited,
     read_mailed_picks,
+    read_sent,
     this_week,
     write_invited,
     write_mailed_picks,
@@ -195,16 +198,23 @@ def send_newsletter(
     from mediaman.shared.settings_reader import get_bool_setting
 
     own_picks: dict[str, list[NewsletterRecItem]] = {}
+    # Read with picks off too: a refused mail puts this back.
+    had_picks = read_mailed_picks(conn)
     picks_on = get_bool_setting(conn, "suggestions_enabled", default=True)
     if picks_on:
-        own_picks = load_own_picks(
-            conn,
-            recipient_emails,
-            now,
-            base_url=base_url,
-            secret_key=secret_key,
-            mailed=read_mailed_picks(conn),
-        )
+        for email in recipient_emails:
+            try:
+                own_picks |= load_own_picks(
+                    conn,
+                    [email],
+                    now,
+                    base_url=base_url,
+                    secret_key=secret_key,
+                    mailed=had_picks,
+                )
+            # rationale: one person's picks must not cost the others their mail, nor them theirs
+            except Exception:
+                logger.exception("newsletter.picks_failed recipient=%s", mask_email(email))
     rec_items = [pick for picks in own_picks.values() for pick in picks]
     if rec_items:
         _annotate_rec_download_states(rec_items)
@@ -225,17 +235,29 @@ def send_newsletter(
         base_url=base_url,
         secret_key=secret_key,
     )
+    before = read_sent(conn)
     had_it = set(week.to)
 
-    def record(email: str, invited: bool) -> None:
-        if invited:
-            write_invited(conn, [email])
-        if not mark_notified:
-            return
+    def write_down(email: str, invited: bool, drawn: int) -> None:
+        with conn:
+            if invited:
+                write_invited(conn, email, True)
+            if mark_notified:
+                write_sent(conn, Sent(since, week.at, frozenset(had_it | {email})))
+                # A pick only counted in "See 9 more" is one they have not had.
+                picked = [(p["media_type"], p["tmdb_id"]) for p in own_picks.get(email, [])[:drawn]]
+                write_mailed_picks(conn, {email: [(t, i) for t, i in picked if i]})
         had_it.add(email)
-        write_sent(conn, Sent(since, week.at, frozenset(had_it)))
-        picked = [(p["media_type"], p["tmdb_id"]) for p in own_picks.get(email, []) if p["tmdb_id"]]
-        write_mailed_picks(conn, {email: picked})
+
+    def take_back(email: str, invited: bool) -> None:
+        had_it.discard(email)
+        with conn:
+            if invited:
+                write_invited(conn, email, False)
+            if mark_notified:
+                # A week whose mail reached nobody is told of in the next one.
+                write_sent(conn, Sent(since, week.at, frozenset(had_it)) if had_it else before)
+                put_back_mailed_picks(conn, email, had_picks.get(email.lower(), []))
 
     sent, attempted = _send_to_recipients(
         recipient_emails=recipient_emails,
@@ -244,7 +266,8 @@ def send_newsletter(
         template=_template(),
         mailer=build_mailer(mail_settings.provider, mail_settings.values),
         weekly=mark_notified,
-        on_sent=record,
+        write_down=write_down,
+        take_back=take_back,
     )
 
     if mark_notified and sent:

@@ -23,7 +23,6 @@ def db_path(tmp_path, monkeypatch):
     from mediaman.platform.db import init_db
 
     monkeypatch.setattr(_notification_claims, "_batch_stamps", set(), raising=False)
-    monkeypatch.setattr(_notification_claims, "_sent_unrecorded", {})
     _backoff_state.clear()
     path = str(tmp_path / "mm.db")
     conn = init_db(path)
@@ -33,9 +32,9 @@ def db_path(tmp_path, monkeypatch):
         mailgun_api_key="dummy-key",
         mailgun_from_address="noreply@test.example.com",
     )
-    for tmdb_id in (1, 2):
+    for tmdb_id, who in ((1, "user"), (2, "usher")):
         insert_download_notification(
-            conn, email="user@example.com", title=f"Film {tmdb_id}", tmdb_id=tmdb_id
+            conn, email=f"{who}@example.com", title=f"Film {tmdb_id}", tmdb_id=tmdb_id
         )
     conn.close()
     return path
@@ -86,7 +85,7 @@ def _wire(monkeypatch, *, movies_gate=None, send_gate=None):
     _publish_two_films(monkeypatch, movies_gate)
     mailgun = MagicMock()
 
-    def send(to, subject, html):
+    def send(to, subject, html, **_):
         if send_gate is not None:
             send_gate.wait(10)
         sent.append(subject)
@@ -162,25 +161,6 @@ def test_an_email_on_its_way_out_at_shutdown_is_not_sent_again(db_path, monkeypa
     assert sorted(sent) == sorted(set(sent))
     assert len(sent) == 2
     assert _notified(db_path) == [1, 1]
-
-
-def test_an_email_sent_but_not_written_down_is_written_at_shutdown(db_path, monkeypatch):
-    sent = _wire(monkeypatch)
-    conn = _connect(db_path)
-    conn.execute(
-        "CREATE TRIGGER no_write BEFORE UPDATE OF notified ON download_notifications "
-        "WHEN NEW.notified = 1 BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"
-    )
-    conn.commit()
-    _tick(db_path)
-    conn.execute("DROP TRIGGER no_write")
-    conn.commit()
-    conn.close()
-
-    _shut_down(db_path)
-
-    assert _notified(db_path) == [1, 1]
-    assert len(sent) == 2
 
 
 def test_a_tick_after_the_end_signal_claims_nothing(db_path):

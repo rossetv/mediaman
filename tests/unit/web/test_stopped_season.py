@@ -12,9 +12,7 @@ import pytest
 from mediaman.domain.downloads import notifications, titles
 from mediaman.domain.downloads._notification_claims import (
     ClaimedNotificationRow,
-    _claim_pending_notifications,
 )
-from mediaman.domain.downloads._notification_email import get_notification_template
 from mediaman.domain.downloads.queue import from_engine
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
@@ -96,6 +94,12 @@ def _stopped(
     return engine
 
 
+def _mail_says(conn, engine, row) -> str | bool:
+    """What the ready mail would say of how much is here, False when none is to go."""
+    news = notifications._ready_news(row, engine, conn, NOW)
+    return False if news is None else news.note
+
+
 @pytest.mark.parametrize("airing", [False, True])
 @pytest.mark.parametrize("filed", [0, 1])
 def test_every_reader_tells_a_stopped_season_as_not_on_its_way(conn, monkeypatch, filed, airing):
@@ -109,7 +113,7 @@ def test_every_reader_tells_a_stopped_season_as_not_on_its_way(conn, monkeypatch
     told = "1 of 2 episodes is ready" if filed else False
     page_says = "ready" if filed else "searching" if airing else "stopped"
     for number in (1, None):
-        assert notifications._engine_ready(_row(number), engine, NOW, conn) == told
+        assert _mail_says(conn, engine, _row(number)) == told
         assert engine_status(conn, engine, SHOW, number)["state"] == page_says
     # The page the link opens offers Download.
     assert read_download_state("tv", tmdb_id=700, season_number=1, tvdb_id=None)[0] is None
@@ -237,15 +241,13 @@ def test_the_mail_and_the_page_say_how_many_episodes_of_a_partly_stopped_one_are
         tmdb_id=700,
         season_number=season,
     )
-    (row,) = _claim_pending_notifications(conn)
     mailer = MagicMock()
+    monkeypatch.setattr("mediaman.domain.mail.provider.load_mailer", lambda *a, **k: mailer)
 
-    notifications._process_one_notification(
-        conn, row, engine, mailer, get_notification_template(), {}, NOW
-    )
+    notifications.check_download_notifications(conn, "k" * 64)
 
     sent = mailer.send.call_args.kwargs
-    assert "1 of 3 episodes is ready" in sent["subject"]
+    assert sent["subject"].startswith("1 of 3 episodes ready: Example Show")
     assert "1 of 3 episodes is ready" in sent["html"]
     page = engine_status(conn, engine, SHOW, season)
     assert (page["state"], page["ready_note"]) == ("ready", "1 of 3 episodes is ready")
@@ -265,7 +267,7 @@ def test_a_season_given_up_from_downloads_is_ready_by_what_arrived(
     engine = _stopped(conn, monkeypatch, filed=filed, airing=airing, out=out)
     engine.set_wanted(SHOW, False, frozenset({1}))
 
-    assert notifications._engine_ready(_row(1), engine, NOW, conn) == told
+    assert _mail_says(conn, engine, _row(1)) == told
     assert engine_status(conn, engine, SHOW, 1)["state"] == page_says
 
 
@@ -276,5 +278,5 @@ def test_a_show_with_nothing_left_to_come_is_ready_though_what_arrived_is_of_a_s
     engine.set_wanted(SHOW, False, frozenset({1}))
     engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(2, 1)}), False)
 
-    assert notifications._engine_ready(_row(None), engine, NOW, conn) == ""
+    assert _mail_says(conn, engine, _row(None)) == ""
     assert engine_status(conn, engine, SHOW, None)["state"] == "ready"

@@ -1,6 +1,5 @@
 // What the TV app says of titles on their way, in tv_harness.js's fake TV: on Home's cards and in
-// its hero ('home'), and on Search's cards ('search'). Usage:
-// node --expose-internals tv_downloads_row_harness.js <home|search>
+// its hero. Usage: node --expose-internals tv_downloads_row_harness.js home
 'use strict';
 const { tv, ready } = require('./tv_harness');
 
@@ -31,18 +30,6 @@ const SCENARIOS = {
       t.key(39);
     }
     return { said: said(all, '.tvc-st'), dimmed: all.map((c) => c.classList.contains('tvc-dl')), heroes, errors: t.errors };
-  },
-  async search() {
-    const t = opened();
-    t.answers['app/search?q=ti&only=library'] = { library: cards(), elsewhere: [] };
-    await t.step(50);
-    t.appDoc.getElementById('tva-search').click();
-    await t.step(400);
-    const field = t.appDoc.querySelector('.tv-search input');
-    field.value = 'ti';
-    field.listeners.input.forEach((fn) => fn({}));
-    await t.step(1000);
-    return { said: said(t.appDoc.querySelectorAll('.tv-sc'), '.tv-sc-tag'), errors: t.errors };
   },
 };
 

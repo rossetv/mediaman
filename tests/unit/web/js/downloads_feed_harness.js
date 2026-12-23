@@ -7,7 +7,7 @@ const vm = require('vm');
 const { makeDocument, build, settle } = require('./fake_dom');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const SOURCES = ['core/dom.js', 'core/api.js', 'downloading.js', 'watch/core.js', 'watch/downloading.js'].map((name) =>
+const SOURCES = ['core/dom.js', 'core/api.js', 'downloading.js', 'downloads/say.js', 'watch/core.js', 'watch/downloading.js'].map((name) =>
   new vm.Script(fs.readFileSync(path.join(JS, name), 'utf8'), { filename: name }));
 
 const item = (title, over) => ({
@@ -82,28 +82,32 @@ function load(answers, opts = {}) {
 const scenarios = {
   async lines() {
     const p = load([answer([])], { quiet: true });
-    const held = { state: 'needs_attention', percent: 0, minutes_left: null };
     const why = 'Single episode file contains all episodes in seasons';
-    const of = {
-      Down: item('Down', { percent: 71, minutes_left: 6 }),
-      Unknown: item('Unknown', { minutes_left: null }),
-      Almost: item('Almost', { state: 'almost_ready' }),
-      All: item('All', { percent: 100 }),
-      Waits: item('Waits', { state: 'almost_ready', line: 'Waiting to import' }),
-      Queued: item('Queued', { state: 'queued' }),
-      Paused: item('Paused', { state: 'queued', line: 'Paused' }),
-      Looking: item('Looking', { state: 'searching' }),
-      Stuck: item('Stuck', { state: 'stuck', line: 'next attempt in ~4h' }),
-      Wanted: item('Wanted', { state: 'searching', looking: false }),
-      Later: item('Later', { state: 'stuck', looking: false, line: 'next attempt in ~4h' }),
-      Ready: ready('Ready'),
-      Part: item('Part', { state: 'ready', line: 'Some episodes ready' }),
-      Told: item('Told', { ...held, attention: why }),
-      Viewer: item('Viewer', { ...held, attention: '' }),
-      Stopped: item('Stopped', { ...held, line: 'Stopped trying after 3 copies failed', attention: why }),
-    };
+    // An item of the strip, and the row Downloads has of its title.
+    const of = (title, over, listed) => item(title, { ...over, listed: listed && { kind: 'film', group: 'way', can: [], ...listed } });
+    const sought = { group: 'looking', state: 'searching', looking: false };
+    const all = [
+      of('Down', {}, { state: 'downloading', percent: 71, minutes: 6 }),
+      of('Unknown', {}, { state: 'downloading', percent: 40, minutes: null }),
+      of('Almost', { state: 'almost_ready' }, { state: 'almost_ready' }),
+      of('All', { percent: 100 }, { state: 'downloading', percent: 100 }),
+      of('Waits', { state: 'almost_ready', line: 'Waiting to import' }, { state: 'almost_ready' }),
+      of('Queued', { state: 'queued' }, { state: 'queued' }),
+      of('Paused', { state: 'queued' }, { state: 'paused' }),
+      of('Room', { state: 'searching' }, { state: 'waiting_for_space' }),
+      of('Looking', { state: 'searching' }, { state: 'searching', looking: true }),
+      of('Wanted', { state: 'stuck', looking: false, line: 'last tried 15h ago' }, { ...sought, told: 'none_found' }),
+      of('Turn', { state: 'searching', looking: false }, { ...sought, group: 'way', told: 'turn' }),
+      of('Failed', { state: 'searching', looking: false }, { ...sought, told: 'failed' }),
+      of('GivenUp', { state: 'stuck', looking: false }, { ...sought, state: 'given_up' }),
+      ready('Ready'),
+      item('Part', { state: 'ready', line: 'Some episodes ready' }),
+      of('Told', { state: 'needs_attention' }, { group: 'needs', state: 'needs_attention', stuck: 'other', why }),
+      of('Viewer', { state: 'needs_attention' }, { state: 'needs_attention', stuck: 'admin' }),
+      of('NoRow', { state: 'stuck', looking: false }, null),
+    ];
     const lines = {};
-    Object.keys(of).forEach((k) => { lines[k] = p.watch.downloading.line(of[k]); });
+    all.forEach((i) => { lines[i.title] = p.watch.downloading.line(i); });
     return lines;
   },
   async links() {
