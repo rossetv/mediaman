@@ -26,6 +26,8 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
+    Kind,
+    Title,
     TitleKey,
     UnknownTitle,
 )
@@ -96,16 +98,22 @@ def _title(conn: sqlite3.Connection, media_item_id: str) -> _Title | None:
     return None if row is None else as_title(row)
 
 
+def engine_ask(title: _Title) -> tuple[Kind, int | None, int | None, str | None]:
+    """What the engine is asked to find *title* by, as ``titles_for`` takes it."""
+    return "movie" if title.movie else "tv", title.tmdb_id, title.tvdb_id, title.file_path
+
+
 def engine_match(engine: Engine, title: _Title) -> tuple[TitleKey | None, bool]:
-    """The key of the title the engine finds by the ids and folder of *title*, and whether it
-    is that title: they share a TMDB or TVDB id, or, where there is none to compare, a file.
+    """``match_found`` of the title the engine finds by the ids and folder of *title*."""
+    kind, tmdb_id, tvdb_id, path = engine_ask(title)
+    found = engine.title_for(kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
+    return match_found(engine, title, found)
+
+
+def match_found(engine: Engine, title: _Title, found: Title | None) -> tuple[TitleKey | None, bool]:
+    """The key of *found*, the engine's title for *title*, and whether it is that title: they
+    share a TMDB or TVDB id, or, where there is none to compare, a file.
     A folder alone proves nothing, and what is taken for the title may be deleted."""
-    found = engine.title_for(
-        "movie" if title.movie else "tv",
-        tmdb_id=title.tmdb_id,
-        tvdb_id=title.tvdb_id,
-        path=title.file_path,
-    )
     if found is None:
         return None, False
     pairs: list[tuple[int | None, int | None]] = [(title.tmdb_id, found.key.tmdb_id)]

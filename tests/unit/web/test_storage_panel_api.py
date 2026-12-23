@@ -50,6 +50,9 @@ class _HoldsEveryTitle:
     def title_for(self, kind, *, tmdb_id=None, tvdb_id=None, path=None):
         return SimpleNamespace(key=TitleKey(kind, tmdb_id or 999_999), tvdb_id=tvdb_id)
 
+    def titles_for(self, asks):
+        return tuple(self.title_for(kind, tmdb_id=t, tvdb_id=v) for kind, t, v, _ in asks)
+
     def states(self, keys):
         return dict.fromkeys(keys)
 

@@ -27,9 +27,10 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import (
     as_title,
-    engine_match,
+    engine_ask,
     hand_picked_ids,
     is_fresh,
+    match_found,
 )
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
@@ -229,8 +230,10 @@ def _engine_keys(
     tracks. A download holds more widely than a title is tracked: in doubt the files stay."""
     keys: dict[str, set[TitleKey]] = {}
     tracked: set[str] = set()
-    for r in rows:
-        key, is_it = engine_match(engine, as_title(r))
+    titles = [as_title(r) for r in rows]
+    found = engine.titles_for([engine_ask(t) for t in titles])
+    for r, title, named in zip(rows, titles, found, strict=True):
+        key, is_it = match_found(engine, title, named)
         keys[r["id"]] = {k for k in (_key(r), key) if k is not None}
         # A season with no number is no season the engine can be asked for.
         if is_it and (r["media_type"] == "movie" or r["season_number"] is not None):

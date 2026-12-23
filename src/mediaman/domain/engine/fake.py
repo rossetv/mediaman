@@ -415,6 +415,14 @@ class FakeEngine:
         ]
         return next((t for t in named if t in held), next(iter(held or named), None))
 
+    def titles_for(
+        self, asks: Sequence[tuple[Kind, int | None, int | None, str | None]]
+    ) -> tuple[Title | None, ...]:
+        return tuple(
+            self.title_for(kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
+            for kind, tmdb_id, tvdb_id, path in asks
+        )
+
     def queue(self) -> tuple[QueueItem, ...]:
         items = self._items(self._grabs)
         for key, tracked in self._titles.items():
