@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store, current
-from mediaman.domain.engine.library import on_disk, store, wanted
+from mediaman.domain.engine.library import on_disk, presence, store, wanted
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
@@ -432,8 +432,8 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
     assert _setting(conn, "setup_source") == "plex"
 
 
-def test_an_empty_folder_set_up_from_plex_counts_as_there_without_a_restart(
-    client_for, plex_set_up, tmp_path, monkeypatch
+def test_an_empty_folder_set_up_from_plex_waits_for_a_yes_without_a_restart(
+    client_for, plex_set_up, conn, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     summary = {
@@ -452,7 +452,8 @@ def test_an_empty_folder_set_up_from_plex_counts_as_there_without_a_restart(
     resp = client.post("/api/setup/import/plex", json={"choices": [choice]})
     _until(_job(resp.json()["id"]), "done")
 
-    assert (tmp_path / "films" / ".mediaman-root").is_file()
+    assert presence.waiting(conn) == [str(tmp_path / "films")]
+    assert not (tmp_path / "films" / ".mediaman-root").exists()
 
 
 def test_a_plex_choice_the_engine_would_refuse_ends_the_job_in_its_words_and_frees_the_slot(
@@ -780,7 +781,7 @@ def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
     assert carried == [True]
 
 
-def test_an_empty_folder_moved_in_from_the_apps_is_marked_as_a_library(
+def test_an_empty_folder_moved_in_from_the_apps_waits_for_a_yes(
     client_for, conn, monkeypatch, tmp_path
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
@@ -801,7 +802,8 @@ def test_an_empty_folder_moved_in_from_the_apps_is_marked_as_a_library(
     client.post(f"/api/setup/import/{job_id}/apply")
     _until(_job(job_id), "done")
 
-    assert (folder / ".mediaman-root").is_file()
+    assert presence.away(conn) == [str(folder)]
+    assert not (folder / ".mediaman-root").exists()
 
 
 @pytest.mark.parametrize("which", range(3))

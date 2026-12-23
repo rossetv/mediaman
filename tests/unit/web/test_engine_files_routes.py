@@ -449,3 +449,41 @@ def test_rules_a_title_has_nothing_to_fall_back_from_are_not_deleted(api, conn, 
     assert resp.json()["titles"] == ["Salt Road"]
     assert _stored(conn) == before
     assert api.delete("/api/engine/profiles/999?let_go=1").status_code == 404
+
+
+def test_an_empty_folder_saved_is_asked_about_and_marked_only_by_a_yes(api, conn, tmp_path):
+    films = tmp_path / "films"
+    films.mkdir()
+
+    saved = api.post(URL, json={"libraries": [_setup("1", "movie", films)]})
+
+    assert saved.status_code == 200, saved.text
+    [root] = saved.json()["roots"]
+    assert root["asks"] and not (films / ".mediaman-root").exists()
+    said = api.post(f"/api/engine/roots/{root['id']}/connected")
+    assert said.status_code == 200, said.text
+    assert (films / ".mediaman-root").is_file()
+    assert not api.get(URL).json()["roots"][0]["asks"]
+
+
+@pytest.mark.parametrize(
+    ("then", "status", "code"),
+    [("gone", 409, "not_found_on_disk"), ("read only", 409, "cannot_write")],
+)
+def test_a_yes_that_cannot_be_acted_on_says_why(
+    api, conn, tmp_path, monkeypatch, then, status, code
+):
+    from mediaman.domain.engine.importing import run
+
+    films = tmp_path / "films"
+    films.mkdir()
+    root = store.add_root_folder(conn, "movie", str(films), NOW)
+    if then == "gone":
+        films.rmdir()
+    else:
+        monkeypatch.setattr(run, "mark_root", lambda _: False)
+
+    said = api.post(f"/api/engine/roots/{root}/connected")
+
+    assert (said.status_code, said.json()["error"]) == (status, code)
+    assert str(films) in said.json()["message"]

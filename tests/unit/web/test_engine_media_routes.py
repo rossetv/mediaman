@@ -449,3 +449,13 @@ def test_an_admin_sees_a_film_that_may_be_another_and_says_what_is_done(api, con
     assert (said["others"], said["looked_for"]) == ([row], True)
     assert _answer(api, file, replace=False, kind="films").status_code == 200
     assert api.get("/api/engine/numbering-review").json()["others"] == []
+
+
+def test_adding_an_empty_root_folder_does_not_mark_it(api, tmp_path):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+
+    resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(folder)})
+
+    assert resp.status_code == 201
+    assert not (folder / ".mediaman-root").exists()

@@ -533,8 +533,8 @@ def _run_plex(
 
 
 def mark_roots(conn: sqlite3.Connection) -> None:
-    """Mark the folders just set up, as adding one under Settings does, so that an empty one
-    counts as there without waiting for the engine's next look."""
+    """Take the engine's look at the library folders at once, after one is added: those that
+    hold something are marked, and an empty one is noted to wait for a person's yes."""
     if engine_mode() != "on":
         return
     from mediaman.domain.engine.importing.run import mark_root
