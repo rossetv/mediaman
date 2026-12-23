@@ -1089,6 +1089,24 @@ class TestAllowMoreToday:
         assert post("/api/eviction/allow", json=self._press(get, world)).status_code == 200
         assert self._allowed(conn) == 500 * GB
 
+    def test_a_notice_read_as_another_allows_more_does_not_let_a_second_limit_go(
+        self, post, get, conn, world, db_path, monkeypatch
+    ):
+        self._held(conn, world)
+        real = _data.read_storage
+
+        def pressed_meanwhile(*args):
+            with contextlib.closing(open_thread_connection(str(db_path))) as own:
+                allow_more_today(own, world.tv)
+            return real(*args)
+
+        monkeypatch.setattr(_data, "read_storage", pressed_meanwhile)
+        resp = post("/api/eviction/allow", json=self._press(get, world))
+
+        assert resp.status_code == 409
+        assert "250 GB more was already allowed" in resp.json()["message"]
+        assert self._allowed(conn) == 250 * GB
+
     def test_two_presses_at_once_allow_once(self, get, conn, world, db_path):
         self._held(conn, world)
         seen = LimitState(**self._press(get, world)["seen"])

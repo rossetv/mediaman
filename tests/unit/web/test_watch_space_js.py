@@ -186,7 +186,7 @@ def test_a_refused_allow_shows_how_the_limit_stands_now():
     # drawn from the refusal itself: the figures did not come
     assert held["notices"][0].endswith("Allow 500 GB more today")
     assert held["toasts"] == ["Nothing was allowed."] and held["sent"] == [0, 250]
-    assert free["notices"] == ["/media/tv is not held any more. Nothing more was allowed."]
+    assert free["notices"] == ["/media/tv is not held any more. Nothing was allowed."]
     assert free["sent"] == [0]
 
 

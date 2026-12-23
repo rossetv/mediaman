@@ -3785,9 +3785,9 @@ const scenarios = {
     const kind = { size_bytes: 0, reclaimable_bytes: 0 };
     const says = (free, more) => ({ mode: 'on', ...more, storage: { configured: true, readable: true, total_bytes: 900 * G, free_bytes: free * G,
       available_bytes: free * G, stays_bytes: 0, reclaimable_bytes: 0, disks: [], kinds: { movie: kind, tv: kind, anime: kind, other: kind } } });
-    const answers = [says(100, { reading: true, outdated: true }), null, says(200, { reading: true }), says(300, {}), says(400, {})];
+    const answers = [says(100, { reading: true, outdated: true }), null, says(200, { reading: true }), 500, says(300, {}), says(400, {})];
     const asked = [], out = [];
-    h.ctx.MM.api = { poll: (fn) => fn, get: (u, o) => { asked.push(o && o.recent ? 'recent' : 'new'); const a = answers.shift(); return a ? Promise.resolve(a) : Promise.reject({ status: 503 }); } };
+    h.ctx.MM.api = { poll: (fn) => fn, get: (u, o) => { asked.push(o && o.recent ? 'recent' : 'new'); const a = answers.shift(); return a && a !== 500 ? Promise.resolve(a) : Promise.reject({ status: a || 503 }); } };
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
     const look = async () => { await h.flush(); out.push([h.doc.getElementById('ov-storage-big').textContent, h.doc.getElementById('set-now-words').textContent.includes('can’t be read'),
       [card, strip].map((b) => b.classList.contains('is-outdated')), asked.length, h.timers.map((t) => t.ms)]); };
@@ -3798,7 +3798,7 @@ const scenarios = {
     watching([{ isIntersecting: false }, { isIntersecting: false }]);
     await h.flush();
     const unseen = asked.length;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       if (!watching) due();
       watching([{ isIntersecting: false }, { isIntersecting: true }]);
       await look();

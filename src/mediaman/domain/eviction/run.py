@@ -34,6 +34,7 @@ import shutil
 import sqlite3
 import threading
 import time
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
@@ -301,12 +302,20 @@ class LimitState(NamedTuple):
     allow_gb: int
 
 
-def limit_state(conn: sqlite3.Connection, disk_key: str, now: datetime | None = None) -> LimitState:
-    day = eviction_day(now or now_utc(), scan_zone(conn))
-    row = conn.execute(
-        "SELECT allowed_bytes FROM eviction_days WHERE disk_key = ? AND day = ?", (disk_key, day)
-    ).fetchone()
-    return LimitState(day, row[0] if row else 0, read_eviction_config(conn).daily_limit_gb)
+def limit_states(
+    conn: sqlite3.Connection, now: datetime | None = None
+) -> defaultdict[str, LimitState]:
+    """Today's state of every disk, by its key."""
+    day, gb = (
+        eviction_day(now or now_utc(), scan_zone(conn)),
+        read_eviction_config(conn).daily_limit_gb,
+    )
+    states: defaultdict[str, LimitState] = defaultdict(lambda: LimitState(day, 0, gb))
+    for key, allowed in conn.execute(
+        "SELECT disk_key, allowed_bytes FROM eviction_days WHERE day = ?", (day,)
+    ):
+        states[key] = LimitState(day, allowed, gb)
+    return states
 
 
 def allow_more_today(
@@ -323,7 +332,7 @@ def allow_more_today(
     press twice allows once. The disk's limit notice goes at once, so the panel stops saying it
     is held; the next pass makes the room.
     """
-    state = limit_state(conn, disk_key, now)
+    state = limit_states(conn, now)[disk_key]
     seen = seen or state
     if (seen.day, seen.allow_gb) != (state.day, state.allow_gb):
         return None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -166,6 +167,16 @@ def test_figures_older_than_an_hour_are_told_as_outdated(disks, clock):
     assert disks.answer() == (1, True, False)
     clock[0] += 1
     assert disks.answer() == (1, True, True)
+
+
+def test_the_next_day_is_read_for_at_once(disks, conn, monkeypatch):
+    monkeypatch.setattr(_one_read, "HOLD_S", 10.0)
+    now = [datetime(2026, 6, 1, 23, 59, 50, tzinfo=UTC)]
+    monkeypatch.setattr(dashboard, "now_utc", lambda: now[0])
+    insert_settings(conn, scan_timezone="UTC")
+    disks.answer()
+    now[0] += timedelta(seconds=20)
+    assert disks.answer() == (2, False, False)
 
 
 def test_more_allowed_by_another_admin_is_waited_for_by_all(disks, conn, monkeypatch):

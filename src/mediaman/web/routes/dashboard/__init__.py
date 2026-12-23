@@ -17,8 +17,10 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction.line import eviction_day, scan_zone
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.shared.format import format_bytes
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.dashboard import (
     StorageMark,
     fetch_notices,
@@ -50,7 +52,8 @@ def api_dashboard_stats(
     secret_key = state.config.secret_key
 
     def mark(of: sqlite3.Connection) -> StorageMark:
-        return storage_mark(of, engine_mode(), read_eviction_config(of))
+        day = eviction_day(now_utc(), scan_zone(of))
+        return storage_mark(of, engine_mode(), read_eviction_config(of), day)
 
     def read() -> tuple[StorageMark, dict[str, object]]:
         with contextlib.closing(open_thread_connection(state.db_path)) as own:

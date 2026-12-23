@@ -428,8 +428,11 @@
         if (data.reading || data.outdated) askAgain();
       }, function (err) {
         if (mine !== storageAsked) return;
-        draw(null);
-        if (err.status === 503) askAgain();
+        var silent = err.status === 503;
+        var kept = !silent && drawn !== '' && drawn !== 'none';
+        if (!kept) draw(null);
+        else if (!again) dim(true); // they may lack what was just saved
+        if (silent || kept || again) askAgain();
       });
   }
 

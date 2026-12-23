@@ -1648,7 +1648,7 @@
           core.toast(err.message, { variant: 'info' });
         } else {
           stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
-          told[key] = { look: 'ok', icon: 'i-circle-check', head: (n.name || n.disk) + ' is not held any more.', rest: ' Nothing more was allowed.' };
+          told[key] = { look: 'ok', icon: 'i-circle-check', head: (n.name || n.disk) + ' is not held any more.', rest: ' ' + err.message };
           live.textContent = told[key].head;
         }
         renderNotices();
