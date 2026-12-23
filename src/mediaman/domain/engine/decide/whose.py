@@ -313,13 +313,15 @@ def film_name_of(title: str) -> str:
     return normalise_title(plain_name(title))
 
 
-def as_posted(name: str, language: str | None) -> str:
-    """*name* with its parted letters as one word and, of a title in German, its umlauts written
-    out, as German posts write them."""
+def as_posted(name: str, language: str | None, *, dotted: bool = True) -> str:
+    """*name* with its parted letters as one word, those parted by dots alone only if *dotted*,
+    and, of a title in German, its umlauts written out, as German posts write them."""
     name = unicodedata.normalize("NFC", name)
     if language == "de":
         name = name.translate(_UMLAUTS)
-    return _PARTED.sub(lambda parted: re.sub(r"[*.]", "", parted[0]), name)
+    return _PARTED.sub(
+        lambda run: re.sub(r"[*.]", "", run[0]) if dotted or "*" in run[0] else run[0], name
+    )
 
 
 def forms_of(name: str, year: int | None, *, film: bool = False) -> frozenset[str]:

@@ -322,3 +322,27 @@ def test_a_post_with_the_word_us_and_the_american_mark_is_taken(home):
     home.press(Unit("tv", show))
 
     assert home.client.sent == [release]
+
+
+def _dotted_show(home: Home) -> Unit:
+    show = home.show("Q.U.I.L.L.")
+    _told(home, "series", show, {"name": "Q.U.I.L.L."})
+    return Unit("tv", show)
+
+
+def test_a_dotted_title_is_asked_for_letter_by_letter(home):
+    release = "Q.U.I.L.L.S01E01.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+
+    home.press(_dotted_show(home))
+
+    assert home.client.sent == [release]
+
+
+def test_a_dotted_title_is_known_in_a_post_that_joins_its_letters(home):
+    release = "QUILL.S01E01.1080p.WEB-DL.H264-GRP"
+    home.indexer(post(release))
+
+    home.press(_dotted_show(home))
+
+    assert home.client.sent == [release]

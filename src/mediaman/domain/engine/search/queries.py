@@ -169,8 +169,15 @@ def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[S
     # Releases are named in Latin letters, and a name that holds every word of the title's own
     # finds nothing that one does not.
     language = ctx.original_language
+    # A dotted name's joined spelling is only for reading posts.
+    joined = _words(_sent(as_posted(ctx.names[0], language), language)) if ctx.names else set()
     other = next(
-        (a for a in ctx.known_as if _is_latin(a) and not own <= _words(_sent(a, language))), None
+        (
+            a
+            for a in ctx.known_as
+            if _is_latin(a) and not own <= (words := _words(_sent(a, language))) and words != joined
+        ),
+        None,
     )
     if other is None:
         return []
@@ -188,7 +195,8 @@ def _plain(name: str) -> str:
 def _sent(name: str, language: str | None = None) -> str:
     """*name* as an indexer is asked for it: indexers match words as written, and post names
     carry no accents or punctuation."""
-    text = as_posted(name.translate(_APOSTROPHES), language).replace("&", " and ")
+    # Most posts write a dotted name dotted, which its letters joined would not find.
+    text = as_posted(name.translate(_APOSTROPHES), language, dotted=False).replace("&", " and ")
     text = _GROUPED.sub(lambda n: re.sub(r"[,.]", "", n[0]), text)
     # Letter by letter: decomposing the whole name would split Hangul and unvoice kana.
     spelt = (

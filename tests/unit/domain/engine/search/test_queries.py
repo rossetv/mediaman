@@ -271,7 +271,7 @@ def test_one_anime_episode_is_asked_for_by_the_other_name_and_its_absolute_numbe
         ("The Keeper’s Lamp", "The Keepers Lamp"),
         ("Harbour: Nightfall", "Harbour Nightfall"),
         ("Salt & Vinegar Road", "Salt and Vinegar Road"),
-        ("Q.U.I.L.L.", "QUILL"),
+        ("Q.U.I.L.L.", "Q U I L L"),
         ("12,000 Lamps", "12000 Lamps"),
         ("The 1.000.000 Lamp", "The 1000000 Lamp"),
         ("Lamps 3,14 and 5,2000", "Lamps 3 14 and 5 2000"),
@@ -316,7 +316,7 @@ def test_an_other_name_with_letters_posts_spell_in_ascii_is_asked_for():
         ("de", "Die Mädchenstraße", "Die Maedchenstrasse"),
         ("sv", "Över bron", "Over bron"),
         (None, "M*A*S*H", "MASH"),
-        (None, "The K.C. Files", "The KC Files"),
+        (None, "The K.C. Files", "The K C Files"),
     ],
 )
 def test_a_name_is_sent_as_posts_in_its_language_write_it(language, name, sent):
@@ -325,4 +325,10 @@ def test_a_name_is_sent_as_posts_in_its_language_write_it(language, name, sent):
     )
 
     assert [r.query for r in name_queries(ctx, ctx.episodes)] == [sent]
+    assert other_name_queries(ctx, ctx.episodes) == []
+
+
+def test_a_dotted_names_joined_spelling_is_not_asked_for_as_another_name():
+    ctx = replace(_show(Episode(1, 1, 1)), names=("Q.U.I.L.L.",), known_as=("QUILL",))
+
     assert other_name_queries(ctx, ctx.episodes) == []
