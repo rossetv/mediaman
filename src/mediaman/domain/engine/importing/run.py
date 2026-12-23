@@ -772,9 +772,7 @@ class Importer:
         said = dataclasses.replace(grab, picked=True, used=True)
         chosen = [c.file for c in select_files(files, said, read=self._read).chosen]
         shown = chosen or sorted(files, key=lambda f: -f.size)[:1]
-        name = shown[0].path.name if len(shown) == 1 else grab.release_title
-        size = sum(f.size for f in shown)
-        return json.dumps({"file": name, "videos": len(chosen), "bytes": size})
+        return _as_kept(grab, shown, len(chosen))
 
     def _look_through(
         self,
@@ -2073,6 +2071,26 @@ class Importer:
         _move_grab(conn, grab_id, "held", now, detail)
         _move_grab(conn, grab_id, "cancelled", now, detail)
         return ImportResult(Result.STOPPED, grab_id, detail)
+
+
+def certain_file(
+    conn: sqlite3.Connection, job: DownloadJob, files: Sequence[VideoFile], read: RuntimeReader
+) -> str | None:
+    """``engine_grabs.kept_file`` for a download kept in doubt before that was: what would be
+    imported of its *files*, were a person to say that it is the title's. None unless each of them
+    is that, or a sample or an extra beside it."""
+    grab = _grab_for(conn, job)
+    if grab is None:
+        return None
+    found = select_files(files, dataclasses.replace(grab, picked=True, used=True), read=read)
+    if not found.chosen or found.flagged or found.unchecked:
+        return None
+    return _as_kept(grab, [c.file for c in found.chosen], len(found.chosen))
+
+
+def _as_kept(grab: GrabMatch, files: Sequence[VideoFile], videos: int) -> str:
+    name = files[0].path.name if len(files) == 1 else grab.release_title
+    return json.dumps({"file": name, "videos": videos, "bytes": sum(f.size for f in files)})
 
 
 class _Unjudged(Exception):

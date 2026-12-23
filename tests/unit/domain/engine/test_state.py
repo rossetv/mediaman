@@ -326,6 +326,7 @@ _WRITES = {
     "fail_release": lambda c: state.fail_release(c, 1, NOW, error="x"),
     "take_back_grab": lambda c: state.take_back_grab(c, 1, NOW, client_job_id="7"),
     "hold_failed_grab": lambda c: state.hold_failed_grab(c, 1, NOW, error="x"),
+    "name_kept_file": lambda c: state.name_kept_file(c, 1, "{}"),
     "drop_in_doubt": lambda c: state.drop_in_doubt(c, 1, NOW),
     "use_kept": lambda c: state.use_kept(c, 1, NOW, why="used", replace=[]),
     "ask_again": lambda c: state.ask_again(c, 1, NOW),

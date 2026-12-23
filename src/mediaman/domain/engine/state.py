@@ -568,6 +568,16 @@ def hold_failed_grab(
         )
 
 
+def name_kept_file(conn: sqlite3.Connection, grab_id: int, kept_file: str) -> None:
+    """Note *kept_file* of a download held in doubt since before that was kept."""
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_grabs SET kept_file = json_patch(COALESCE(kept_file, '{}'), ?)"
+            " WHERE id = ? AND state = 'held' AND in_doubt = 1",
+            (kept_file, grab_id),
+        )
+
+
 def kept_in_doubt(
     conn: sqlite3.Connection, kind: str, title_id: int, slots: Collection[int] | None = None
 ) -> list[sqlite3.Row]:

@@ -113,6 +113,7 @@ from mediaman.domain.engine.importing.run import (
     ImportResult,
     Judge,
     Result,
+    certain_file,
     disk_look,
     folder_owners,
     kept_folders,
@@ -125,11 +126,15 @@ from mediaman.domain.engine.importing.run import (
     waits_for_disk,
     why_kept,
 )
+from mediaman.domain.engine.importing.sample import NotAVideo, read_runtime
 from mediaman.domain.engine.importing.select import (
+    SMALL_BYTES,
     JobTooLarge,
     Left,
     Reason,
     UnsafeJobPath,
+    VideoFile,
+    archive_bytes,
     unplaceable_files,
     video_files,
 )
@@ -142,6 +147,9 @@ from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
+
+#: How long each video of a folder runs, None where that cannot be read, or that it is none.
+type _Lengths = dict[Path, float | NotAVideo | None]
 
 #: Seconds between rounds while a grab is being sent, downloaded or imported.
 ACTIVE_SECONDS = 2.5
@@ -1633,6 +1641,7 @@ class Watcher:
         present = self._folders_present(categories)
         # Held first: what is held is not a failed download to remove.
         self._hold_unplaced(conn, history, categories, present)
+        self._name_kept(conn, history, categories, present)
         left = self._clean_up_failed(conn, history, categories, present)
         left += restart.uncleaned(conn, history)
         left += self._unlisted_imports(conn, history, categories, present)
@@ -1701,6 +1710,40 @@ class Watcher:
             reason = not_placed_reason(size)
             if state.hold_failed_grab(conn, grab["id"], _iso(self._clock()), error=reason):
                 logger.warning("the download of %s is held: %s", grab["release_title"], reason)
+
+    def _name_kept(
+        self,
+        conn: sqlite3.Connection,
+        history: Mapping[str, DownloadJob],
+        categories: Sequence[ClientCategory],
+        present: set[str],
+    ) -> None:
+        """Note what a person could use of each download kept in doubt by a version that did not:
+        only where its folder can be no other download's and leaves no question which file it is."""
+        for grab in conn.execute(
+            f"SELECT g.id, g.tracking_id, g.kind, g.release_title FROM engine_grabs g WHERE {KEPT_SQL}"
+            " AND g.in_doubt = 1 AND json_extract(g.kept_file, '$.file') IS NULL"
+            " AND NOT EXISTS (SELECT 1 FROM engine_grabs o WHERE o.id != g.id"
+            "  AND o.release_title = g.release_title COLLATE NOCASE)"
+        ).fetchall():
+            job = history.get(grab["tracking_id"])
+            if job is None and grab["release_title"] in present:
+                job = self._seen_on_disk(grab, categories)
+            folder = None if job is None else self._local(job)
+            if job is None or folder is None:
+                continue
+            try:
+                files, lengths = self._ask("lengths", folder, _videos_with_lengths)
+            except (OSError, JobTooLarge, UnsafeJobPath):
+                continue
+
+            def length(path: Path, lengths: _Lengths = lengths) -> float | None:
+                if isinstance(found := lengths[path], NotAVideo):
+                    raise found
+                return found
+
+            if kept := certain_file(conn, job, files, length):
+                state.name_kept_file(conn, grab["id"], kept)
 
     def _clean_up_failed(
         self,
@@ -2309,6 +2352,22 @@ def _unplaced_bytes(folder: str, *, videos: bool) -> int | None:
     except (OSError, JobTooLarge, UnsafeJobPath):
         return None
     return sum(file.size for file in files) if files else None
+
+
+def _videos_with_lengths(folder: str) -> tuple[list[VideoFile], _Lengths]:
+    """The videos in *folder* and how long each runs; none where it holds a disc or archives too,
+    which may be what it was fetched for."""
+    root = Path(folder)
+    files = video_files(root)
+    if unplaceable_files(root) or archive_bytes(root) >= SMALL_BYTES:
+        return [], {}
+    lengths: _Lengths = {}
+    for file in files:
+        try:
+            lengths[file.path] = read_runtime(file.path)
+        except NotAVideo as exc:
+            lengths[file.path] = exc
+    return files, lengths
 
 
 def _last_change(folder: str) -> float | None:

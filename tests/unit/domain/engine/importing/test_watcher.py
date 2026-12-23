@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import json
 import os
 import shutil
 import threading
@@ -45,6 +46,7 @@ from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.library import presence, store, wanted
+from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.reasons import plain_reason
@@ -3438,6 +3440,38 @@ def test_a_kept_copy_an_admin_uses_is_handed_over_after_a_restart_and_once_its_d
     # A new watcher knows of nothing but what is stored.
     make().poll()
     assert [job.tracking_id for job, _ in imports.calls] == ["trk-part-0"]
+
+
+@pytest.mark.parametrize("beside", ["a sample", "another video", "another download of its name"])
+def test_a_copy_an_older_version_kept_in_doubt_can_be_used_only_where_its_file_is_certain(
+    conn, lib, client, make, monkeypatch, beside
+):
+    [(gid, folder)] = _kept_downloads(conn, lib, client, 1)
+    conn.execute("UPDATE engine_grabs SET in_doubt = 1, kept_file = '{\"ask_over\": 1}'")
+    conn.execute("UPDATE engine_movies SET runtime_minutes = 100")
+    conn.commit()
+    film = folder / "film.mkv"
+    film.write_bytes(b"video" * 9)
+    if beside == "another download of its name":
+        movie = state.get_grab(conn, gid)["title_id"]
+        state.begin_grab(
+            conn, tracking_id="later", kind="movie", title_id=movie, movie_id=movie,
+            release_title="trk-part-0", origin="press", now=NOW,
+        )  # fmt: skip
+    else:
+        name = "sample.mkv" if beside == "a sample" else "other.mkv"
+        (folder / name).write_bytes(b"video")
+    runs = {"film.mkv": 6000.0, "sample.mkv": 60.0, "other.mkv": 6000.0}
+    monkeypatch.setattr(watcher, "read_runtime", lambda path: runs[path.name])
+
+    make().poll()
+
+    kept = reads.kept_copy(conn, state.get_grab(conn, gid))
+    if beside == "a sample":
+        assert (kept.file, kept.videos, kept.size_bytes) == ("film.mkv", 1, film.stat().st_size)
+    else:
+        assert kept.videos == 0
+    assert json.loads(state.get_grab(conn, gid)["kept_file"])["ask_over"] == 1
 
 
 def test_a_copy_a_person_may_have_asked_for_stays(conn, lib, client, make):
