@@ -29,7 +29,7 @@ function words() {
 
 /* The Overview on a page, against made-up answers. With *sent*, the page came with the state and
    with what was *sent.known* of downloading; *sent.unread*, no read of the state has answered. */
-async function open(over = {}, d = nzbget([]), sent = null) {
+async function open(over = {}, d = nzbget([]), answers = {}, sent = null) {
   const server = { state: made(over), downloading: d, fails: false };
   const bodies = {}, toasts = [];
   const page = load([
@@ -62,6 +62,7 @@ async function open(over = {}, d = nzbget([]), sent = null) {
       if (body.base_url) server.state = { ...server.state, address: body.base_url };
       return { ok: true };
     },
+    ...answers,
   });
   const { doc, MM, click, fire, settle } = page;
   const root = doc.createElement('div');
@@ -153,6 +154,16 @@ async function unfinished() {
   return { answer: t.q('.ov-answer').hidden, dot: t.q('.conn-dot').className };
 }
 
+/* Back from another tab, where NZBGet was put right: the server says so once it reads it anew. */
+async function back() {
+  const d = nzbget([down('nzbget_down', 'nzbget')]);
+  const t = await open({}, d, { 'POST /api/engine/downloading/reread': () => { d.problems = []; return { ok: true }; } });
+  const left = t.card('left');
+  t.doc.listeners.visibilitychange.forEach((fn) => fn({}));
+  await t.settle();
+  return { left, then: t.card('left') };
+}
+
 async function addressed() {
   const t = await open();
   await t.emit('settings/overview/email');
@@ -180,22 +191,22 @@ function said(t) {
 }
 
 async function sentWithThePage() {
-  const t = await open({}, NEVER, { known: nzbget([]), unread: true });
+  const t = await open({}, NEVER, {}, { known: nzbget([]), unread: true });
   return { shown: t.shown(), more: t.card('more'), ...said(t) };
 }
 
 async function healthy() {
-  const t = await open({}, nzbget([]), { known: nzbget([]) });
+  const t = await open({}, nzbget([]), {}, { known: nzbget([]) });
   return said(t);
 }
 
 async function knownFault() {
-  const t = await open({}, NEVER, { known: nzbgetDown(), unread: true });
+  const t = await open({}, NEVER, {}, { known: nzbgetDown(), unread: true });
   return said(t);
 }
 
 async function learned() {
-  const t = await open({}, nzbgetDown(), { known: nzbget([]) });
+  const t = await open({}, nzbgetDown(), {}, { known: nzbget([]) });
   const open_ = said(t);
   t.away();
   await t.emit('settings/overview');
@@ -204,7 +215,7 @@ async function learned() {
 
 async function pressedUnanswered() {
   let answer;
-  const t = await open({}, new Promise((done) => { answer = done; }), { known: nzbget([]) });
+  const t = await open({}, new Promise((done) => { answer = done; }), {}, { known: nzbget([]) });
   await t.press(t.row('nzbget'));
   const before = t.openRows();
   answer(nzbget([]));
@@ -213,7 +224,7 @@ async function pressedUnanswered() {
 }
 
 async function stateUnread() {
-  const t = await open({}, nzbget([]), { known: nzbget([]), fails: true });
+  const t = await open({}, nzbget([]), {}, { known: nzbget([]), fails: true });
   const failed = said(t);
   t.server.fails = false;
   await t.press(t.q('.ov-answer button'));
@@ -221,11 +232,11 @@ async function stateUnread() {
 }
 
 async function downloadingUnread() {
-  const t = await open({}, { fail: { status: 500 } }, { known: nzbget([]) });
+  const t = await open({}, { fail: { status: 500 } }, {}, { known: nzbget([]) });
   return said(t);
 }
 
-const scenarios = { sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed };
+const scenarios = { sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

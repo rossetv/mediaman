@@ -248,8 +248,9 @@
       }
     }
 
-    function read() {
-      ctx.reload().catch(function () {
+    /* *away*: the person has been somewhere else, as in NZBGet's own settings. */
+    function read(away) {
+      (away ? ctx.back() : ctx.reload()).catch(function () {
         if (ctx.state) return;
         ui.text(box.querySelector('[data-answer]'), UNCHECKED);
         retry.hidden = false;
@@ -331,7 +332,7 @@
     document.addEventListener('mm:you-hidden', function (e) {
       if (e.detail && e.detail.group === 'settings') gone = true;
     });
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) read(); });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) read(true); });
     read();
   }
 

@@ -1,101 +1,117 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="830" height="770" viewBox="0 0 830 770" role="img" aria-labelledby="t d">
-<title id="t">How a title is evicted</title>
-<desc id="d">A download needs room on a disk. mediaman lines up the titles that could go, longest untouched first, skipping kept titles, anything being watched, anything that arrived in the last day and, by default, anything that cannot be downloaded again. If they cover the need, it evicts one at a time until the disk has its room, and the download goes on. mediaman removes the files itself, only inside MEDIAMAN_DELETE_ROOTS. If not, nothing is evicted and the download waits for space. Anyone can download an evicted title again with one press. Separately, Delete on Watch removes the title's files, also only inside the roots.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="704" viewBox="0 0 830 704" role="img" aria-labelledby="t d">
+<title id="t">From “I want to see that” to watching it</title>
+<desc id="d">You press Download on Brightwater, Season 2. mediaman picks the best copy from your own indexers by your quality rules: the 1080p one of 38 GB. If the disk is full, and only then, it makes room by removing what nobody has touched for longest. NZBGet downloads it, mediaman files it and tells Plex, and you watch it in the browser or on the TV.</desc>
 <style>
-  .bg { fill: #fbfbfd; }
-  .card { fill: #ffffff; stroke: #d2d2d7; stroke-width: 1; }
-  .keep { fill: #eef9f1; stroke: #34a853; stroke-width: 1.25; }
-  .del { fill: #fdf0ef; stroke: #e5483e; stroke-width: 1.25; }
-  .opt { stroke-dasharray: 5 4; }
-  .panel { fill: none; stroke: #c7c7cc; stroke-width: 1; stroke-dasharray: 5 4; }
-  .num { fill: #eef5fd; stroke: #0071e3; stroke-width: 1; }
-  .numt { font: 600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0058b0; }
-  .tag { fill: #fbfbfd; stroke: #d2d2d7; stroke-width: 1; }
-  .tagt { font: 500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #6e6e73; }
-  .line { fill: none; stroke: #8e8e93; stroke-width: 1.25; }
-  .head { fill: none; stroke: #8e8e93; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
-  .h { font: 600 17px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1d1d1f; }
-  .n { font: 600 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1d1d1f; }
-  .s { font: 400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #515154; }
-  .lab { font: 500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #6e6e73; }
-  .kt { fill: #1e7b34; }
-  .dt { fill: #c0281f; }
-  .m { font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #1d1d1f; }
-  @media (prefers-color-scheme: dark) {
-    .bg, .tag { fill: #0d1117; }
-    .card { fill: #1d1d1f; stroke: #3a3a3f; }
-    .tag { stroke: #3a3a3f; }
-    .keep { fill: #10291a; stroke: #30d158; }
-    .del { fill: #331614; stroke: #ff6961; }
-    .opt { stroke-dasharray: 5 4; }
-  .panel { stroke: #48484d; }
-    .num { fill: #10243b; stroke: #2997ff; }
-    .numt { fill: #6cb6ff; }
-    .tagt, .lab { fill: #a1a1a6; }
-    .line, .head { stroke: #8e8e93; }
-    .h, .n, .m { fill: #f5f5f7; }
-    .s { fill: #c7c7cc; }
-    .kt { fill: #4ade80; }
-    .dt { fill: #ff8a80; }
-  }
+svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
+@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
+.h{font:700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.sub{font:400 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.n{font:600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s{font:400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.l{font:500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.m{font:500 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.mb{font:600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.big{font:700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.num{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.x{font:500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s,.x,.l{fill:var(--soft)}.q{fill:var(--soft)}.ink{fill:var(--ink)}.bt{fill:var(--bluet)}.gt{fill:var(--greent)}.at{fill:var(--ambert)}.rt{fill:var(--redt)}.on{fill:#fff}
+.bg{fill:var(--bg);stroke:var(--line)}.card{fill:var(--card);stroke:var(--line)}.plain{fill:var(--bg);stroke:var(--line)}.some{fill:var(--bg);stroke:var(--arrow);stroke-dasharray:5 4}.core{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}.good{fill:var(--gtint);stroke:var(--green)}.warn{fill:var(--atint);stroke:var(--amber)}.bad{fill:var(--rtint);stroke:var(--red)}.house{fill:none;stroke:var(--line);stroke-width:1.5}
+.tag{fill:var(--bg);stroke:var(--line)}.tagt{fill:var(--soft)}.tagb{fill:var(--tint);stroke:var(--blue)}.tagbt{fill:var(--bluet)}.tagg{fill:var(--gtint);stroke:var(--green)}.taggt{fill:var(--greent)}.taga{fill:var(--atint);stroke:var(--amber)}.tagat{fill:var(--ambert)}.tagr{fill:var(--rtint);stroke:var(--red)}.tagrt{fill:var(--redt)}.btn{fill:#0071e3}.btnt{fill:#fff}
+.line{fill:none;stroke:var(--arrow);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 5}
+.ic,.bdgi,.bdgbi,.bdggi,.bdgai,.icb,.icg,.ics,.icr{fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.bdg{fill:var(--bg);stroke:var(--line)}.bdgb{fill:var(--tint);stroke:var(--blue)}.bdgbi,.icb{stroke:var(--blue)}.bdgg{fill:var(--gtint);stroke:var(--green)}.bdggi,.icg{stroke:var(--green)}.bdga{fill:var(--atint);stroke:var(--amber)}.bdgai{stroke:var(--amber)}.icr{stroke:var(--red)}.ics{stroke:#fff}
+.rail{fill:var(--rail)}.fblue{fill:var(--blue)}.fgreen{fill:var(--green)}.famber{fill:var(--amber)}.screen{fill:#10131a;stroke:var(--line)}
+.dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2;opacity:0}
+@keyframes g0{0%,0.00%{opacity:0}2.33%,15.00%{opacity:1}17.33%,100%{opacity:0}}.g0{animation:g0 15s ease-in-out infinite}
+@keyframes g1{0%,20.00%{opacity:0}22.33%,35.00%{opacity:1}37.33%,100%{opacity:0}}.g1{animation:g1 15s ease-in-out infinite}
+@keyframes g2{0%,40.00%{opacity:0}42.33%,55.00%{opacity:1}57.33%,100%{opacity:0}}.g2{animation:g2 15s ease-in-out infinite}
+@keyframes g3{0%,60.00%{opacity:0}62.33%,75.00%{opacity:1}77.33%,100%{opacity:0}}.g3{animation:g3 15s ease-in-out infinite}
+@keyframes g4{0%,80.00%{opacity:0}82.33%,95.00%{opacity:1}97.33%,100%{opacity:0}}.g4{animation:g4 15s ease-in-out infinite}
+@keyframes ev{0%,45.33%{opacity:1}54.67%,93.33%{opacity:.12}99.33%,100%{opacity:1}}.ev{animation:ev 15s ease-in-out infinite}
+@keyframes f6{0%,60.00%{transform:scaleX(1)}62.00%{transform:scaleX(0)}76.00%,100%{transform:scaleX(1)}}.f6{transform-box:fill-box;transform-origin:left;animation:f6 15s ease-in-out infinite}
+@keyframes d7{0%,15.93%{opacity:0;transform:translate(415px,184px)}16.00%{opacity:1;transform:translate(415px,184px)}20.67%{opacity:1;transform:translate(415px,214px)}21.67%,100%{opacity:0;transform:translate(415px,214px)}}.d7{animation:d7 15s linear infinite}
+@keyframes d8{0%,35.93%{opacity:0;transform:translate(415px,306px)}36.00%{opacity:1;transform:translate(415px,306px)}40.67%{opacity:1;transform:translate(415px,336px)}41.67%,100%{opacity:0;transform:translate(415px,336px)}}.d8{animation:d8 15s linear infinite}
+@keyframes d9{0%,55.93%{opacity:0;transform:translate(415px,428px)}56.00%{opacity:1;transform:translate(415px,428px)}60.67%{opacity:1;transform:translate(415px,458px)}61.67%,100%{opacity:0;transform:translate(415px,458px)}}.d9{animation:d9 15s linear infinite}
+@keyframes d10{0%,75.93%{opacity:0;transform:translate(415px,550px)}76.00%{opacity:1;transform:translate(415px,550px)}80.67%{opacity:1;transform:translate(415px,580px)}81.67%,100%{opacity:0;transform:translate(415px,580px)}}.d10{animation:d10 15s linear infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
-<rect class="bg" width="830" height="770" rx="12"/>
-<text class="h" x="32" y="40">How a title is evicted</text>
-<text class="lab" x="32" y="62">One download, with the default settings. Nothing leaves on a calendar.</text>
-
-<!-- 1 need -->
-<rect class="card" x="32" y="84" width="766" height="92" rx="10"/>
-<circle class="num" cx="62" cy="130" r="13"/><text class="numt" x="62" y="135" text-anchor="middle">1</text>
-<text class="n" x="90" y="119">A download needs room</text>
-<text class="s" x="90" y="142">mediaman is downloading Brightwater, Season 2, 38 GB.</text>
-<text class="s" x="90" y="162">Its disk would be left with less than the 20 GB it keeps free.</text>
-
-<path class="line" d="M415 176 V198"/><path class="head" d="M410 192 L415 198 L420 192"/>
-
-<!-- 2 line -->
-<rect class="card" x="32" y="200" width="766" height="112" rx="10"/>
-<circle class="num" cx="62" cy="256" r="13"/><text class="numt" x="62" y="261" text-anchor="middle">2</text>
-<text class="n" x="90" y="229">mediaman lines up what could go, longest untouched first</text>
-<text class="s" x="90" y="252">The last watch by anyone counts; a title never watched counts from the day it arrived.</text>
-<text class="s" x="90" y="272">Skipped: kept titles, anything being watched and anything that arrived today.</text>
-<text class="s" x="90" y="292">By default it also skips what your indexers no longer have a copy of.</text>
-
-<!-- branch -->
-<path class="line" d="M415 312 V328 H220 V360"/><path class="head" d="M215 354 L220 360 L225 354"/>
-<path class="line" d="M415 328 H610 V360"/><path class="head" d="M605 354 L610 360 L615 354"/>
-<text class="lab kt" x="232" y="348">the line covers it</text>
-<text class="lab" x="622" y="348">the line cannot cover it</text>
-
-<rect class="keep" x="32" y="362" width="376" height="112" rx="10"/>
-<text class="n" x="52" y="390">It evicts only what is needed</text>
-<text class="s" x="52" y="414">Titles go one at a time until the disk has its room.</text>
-<text class="s" x="52" y="434">mediaman deletes their files itself,</text>
-<text class="s" x="52" y="454">all inside <tspan class="m" textLength="158" lengthAdjust="spacingAndGlyphs">MEDIAMAN_DELETE_ROOTS</tspan>.</text>
-
-<rect class="card opt" x="422" y="362" width="376" height="112" rx="10"/>
-<text class="n" x="442" y="390">Nothing is evicted</text>
-<text class="s" x="442" y="414">The download waits and says Waiting for space.</text>
-<text class="s" x="442" y="434">Admins see how much is needed, and on which disk.</text>
-
-<!-- 3 way back -->
-<rect class="card" x="32" y="498" width="766" height="72" rx="10"/>
-<circle class="num" cx="62" cy="534" r="13"/><text class="numt" x="62" y="539" text-anchor="middle">3</text>
-<text class="n" x="90" y="527">Anyone can bring an evicted title back</text>
-<text class="s" x="90" y="550">One press on Download again, from its page or the weekly email. Only admins can Keep.</text>
-
-<!-- separate path -->
-<rect class="panel" x="32" y="594" width="766" height="152" rx="12"/>
-<text class="n" x="52" y="622">Separately: Delete on Watch</text>
-
-<rect class="card" x="52" y="640" width="250" height="86" rx="10"/>
-<text class="n" x="72" y="676">An admin clicks Delete</text>
-<text class="s" x="72" y="700">on a movie or a TV season</text>
-
-<path class="line" d="M302 683 H344"/><path class="head" d="M338 678 L344 683 L338 688"/>
-
-<rect class="del" x="346" y="640" width="432" height="86" rx="10"/>
-<text class="n" x="366" y="670">mediaman deletes its files and stops looking for it</text>
-<text class="s" x="366" y="694">only inside the folders named in</text>
-<text class="m" x="366" y="714" textLength="158" lengthAdjust="spacingAndGlyphs">MEDIAMAN_DELETE_ROOTS</text>
-
+<rect class="bg" x=".5" y=".5" width="829" height="703" rx="16"/>
+<text class="h " x="32" y="44" textLength="365.2" lengthAdjust="spacingAndGlyphs">From “I want to see that” to watching it</text>
+<text class="sub q" x="32" y="68" textLength="392.4" lengthAdjust="spacingAndGlyphs">One evening: Brightwater, Season 2, is not in your library yet.</text>
+<rect class="card" x="32" y="92" width="766" height="92" rx="12"/>
+<rect class="ring g0" x="32" y="92" width="766" height="92" rx="12"/>
+<circle class="bdg" cx="72" cy="138" r="20"/>
+<path class="bdgi" transform="translate(61 127) scale(0.9166666666666666)" d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10l5 1.2a2 2 0 0 1 1.5 2.3L17.8 18a2.5 2.5 0 0 1-2.5 2H12a3 3 0 0 1-2.3-1.1L6 14.4a1.4 1.4 0 0 1 2-2L9 13.3"/>
+<text class="n " x="110" y="134" textLength="145.0" lengthAdjust="spacingAndGlyphs">You press Download</text>
+<text class="s " x="110" y="156" textLength="182.3" lengthAdjust="spacingAndGlyphs">Anyone in the house can ask.</text>
+<rect class="card" x="32" y="214" width="766" height="92" rx="12"/>
+<rect class="ring g1" x="32" y="214" width="766" height="92" rx="12"/>
+<circle class="bdgb" cx="72" cy="260" r="20"/>
+<path class="bdgbi" transform="translate(61 249) scale(0.9166666666666666)" d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20"/>
+<text class="n " x="110" y="256" textLength="217.2" lengthAdjust="spacingAndGlyphs">mediaman picks the best copy</text>
+<text class="s " x="110" y="278" textLength="286.6" lengthAdjust="spacingAndGlyphs">From your own indexers, by your quality rules.</text>
+<rect class="some" x="32" y="336" width="766" height="92" rx="12"/>
+<rect class="ring g2" x="32" y="336" width="766" height="92" rx="12"/>
+<circle class="bdga" cx="72" cy="382" r="20"/>
+<path class="bdgai" transform="translate(61 371) scale(0.9166666666666666)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
+<text class="n " x="110" y="378" textLength="221.8" lengthAdjust="spacingAndGlyphs">It makes room, if the disk is full</text>
+<text class="s " x="110" y="400" textLength="302.0" lengthAdjust="spacingAndGlyphs">What nobody has touched for longest goes first.</text>
+<rect class="card" x="32" y="458" width="766" height="92" rx="12"/>
+<rect class="ring g3" x="32" y="458" width="766" height="92" rx="12"/>
+<circle class="bdgb" cx="72" cy="504" r="20"/>
+<path class="bdgbi" transform="translate(61 493) scale(0.9166666666666666)" d="M12 4v11M7.5 10.8 12 15.2l4.5-4.4M5 19.5h14"/>
+<text class="n " x="110" y="500" textLength="151.2" lengthAdjust="spacingAndGlyphs">NZBGet downloads it</text>
+<text class="s " x="110" y="522" textLength="196.1" lengthAdjust="spacingAndGlyphs">mediaman files it and tells Plex.</text>
+<rect class="good" x="32" y="580" width="766" height="92" rx="12"/>
+<rect class="ring g4" x="32" y="580" width="766" height="92" rx="12"/>
+<circle class="bdgg" cx="72" cy="626" r="20"/>
+<path class="bdggi" transform="translate(61 615) scale(0.9166666666666666)" d="M8 5.5v13l10.5-6.5z"/>
+<text class="n " x="110" y="622" textLength="73.8" lengthAdjust="spacingAndGlyphs">You watch</text>
+<text class="s " x="110" y="644" textLength="298.2" lengthAdjust="spacingAndGlyphs">In the browser or on the TV. It keeps your place.</text>
+<rect class="tag" x="655.0" y="325" width="125.0" height="22" rx="11"/>
+<text class="x tagt" x="717.5" y="340.5" text-anchor="middle" textLength="105.0" lengthAdjust="spacingAndGlyphs">only when needed</text>
+<g><linearGradient id="p5" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b3fa0"/><stop offset="1" stop-color="#f08a5c"/></linearGradient><rect x="510" y="106" width="43" height="64" rx="5" fill="url(#p5)"/><circle cx="538.38" cy="129.04" r="5.59" fill="#fff" opacity=".75"/><path d="M510 155.92000000000002 Q522.9 141.2 533.65 153.36 T553 149.52 V165 a5 5 0 0 1 -5 5 H515 a5 5 0 0 1 -5 -5z" fill="#0b0f1a" opacity=".6"/></g>
+<text class="b " x="568" y="133" textLength="74.6" lengthAdjust="spacingAndGlyphs">Brightwater</text>
+<text class="s " x="568" y="152" textLength="57.7" lengthAdjust="spacingAndGlyphs">Season 2</text>
+<rect class="btn" x="676" y="122" width="102" height="32" rx="16"/>
+<text class="b on" x="727" y="142.5" text-anchor="middle" textLength="62.7" lengthAdjust="spacingAndGlyphs">Download</text>
+<text class="s " x="510" y="242" textLength="39.2" lengthAdjust="spacingAndGlyphs">2160p</text>
+<text class="s " x="572" y="242" textLength="37.0" lengthAdjust="spacingAndGlyphs">61 GB</text>
+<rect class="tag" x="717.7" y="226.5" width="60.3" height="22" rx="11"/>
+<text class="x tagt" x="747.9" y="242" text-anchor="middle" textLength="40.3" lengthAdjust="spacingAndGlyphs">too big</text>
+<text class="b " x="510" y="266" textLength="40.4" lengthAdjust="spacingAndGlyphs">1080p</text>
+<text class="b " x="572" y="266" textLength="39.0" lengthAdjust="spacingAndGlyphs">38 GB</text>
+<rect class="tagb" x="712.0" y="250.5" width="66.0" height="22" rx="11"/>
+<text class="x tagbt" x="745" y="266" text-anchor="middle" textLength="46.0" lengthAdjust="spacingAndGlyphs">this one</text>
+<text class="s " x="510" y="290" textLength="32.1" lengthAdjust="spacingAndGlyphs">720p</text>
+<text class="s " x="572" y="290" textLength="37.1" lengthAdjust="spacingAndGlyphs">14 GB</text>
+<rect class="tag" x="716.1" y="274.5" width="61.9" height="22" rx="11"/>
+<text class="x tagt" x="747" y="290" text-anchor="middle" textLength="41.9" lengthAdjust="spacingAndGlyphs">too low</text>
+<rect class="rail" x="510" y="370" width="268" height="18" rx="9"/>
+<rect class="fblue" x="510" y="370" width="150" height="18" rx="9"/><rect class="fblue" x="630" y="370" width="30" height="18"/>
+<rect class="famber ev" x="662" y="370" width="58" height="18" rx="3"/>
+<text class="s " x="510" y="410" textLength="32.7" lengthAdjust="spacingAndGlyphs">stays</text>
+<text class="s at" x="662" y="410" textLength="42.2" lengthAdjust="spacingAndGlyphs">can go</text>
+<text class="s " x="778" y="410" text-anchor="end" textLength="24.8" lengthAdjust="spacingAndGlyphs">free</text>
+<text class="b " x="510" y="492" textLength="139.1" lengthAdjust="spacingAndGlyphs">Brightwater, Season 2</text>
+<rect class="rail" x="510" y="504" width="268" height="8" rx="4"/>
+<rect class="fblue f6" x="510" y="504" width="193" height="8" rx="4"/>
+<text class="s " x="510" y="532" textLength="28.0" lengthAdjust="spacingAndGlyphs">72%</text>
+<text class="s " x="778" y="532" text-anchor="end" textLength="64.6" lengthAdjust="spacingAndGlyphs">12 min left</text>
+<rect class="screen" x="600" y="594" width="112" height="58" rx="6"/>
+<path d="M646 611 v24 l20 -12z" fill="#fff"/><path class="line" d="M640 658 h32"/>
+<rect class="screen" x="738" y="594" width="34" height="62" rx="7"/>
+<path d="M750 617 v16 l13 -8z" fill="#fff"/>
+<path class="line  " d="M415,184 L415,214"/>
+<path class="line " d="M419.5,208.6 L415,214 L410.5,208.6"/>
+<circle class="dot d7" r="5"/>
+<path class="line  " d="M415,306 L415,336"/>
+<path class="line " d="M419.5,330.6 L415,336 L410.5,330.6"/>
+<circle class="dot d8" r="5"/>
+<path class="line  " d="M415,428 L415,458"/>
+<path class="line " d="M419.5,452.6 L415,458 L410.5,452.6"/>
+<circle class="dot d9" r="5"/>
+<path class="line  " d="M415,550 L415,580"/>
+<path class="line " d="M419.5,574.6 L415,580 L410.5,574.6"/>
+<circle class="dot d10" r="5"/>
 </svg>

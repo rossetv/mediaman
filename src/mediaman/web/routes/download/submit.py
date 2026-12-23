@@ -72,7 +72,7 @@ from ._season import (
     show_media_id,
 )
 from ._tokens import _mark_token_used, _unmark_token_used, token_account
-from .confirm import read_download_state
+from .confirm import library_lists, read_download_state, why_no_play
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +197,8 @@ class _AlreadyThere(Exception):
         self.kept_out = ""
         #: What of a title that is here is missing all the same, "" where nothing is.
         self.waiting = ""
+        #: Why one that is here cannot be played, where the library does not list it.
+        self.unplayable: dict[str, str] | None = None
 
 
 def _ask_for_mail(
@@ -290,7 +292,12 @@ def _already_there(
     if title is not None and tvdb_id is not None:
         with conn:
             remember_tvdb_id(conn, tmdb_id=tmdb_id, tvdb_id=tvdb_id)
-    return _AlreadyThere(state, mail_to_come=mail_to_come, releases_link=not fetched)
+    there = _AlreadyThere(state, mail_to_come=mail_to_come, releases_link=not fetched)
+    if state == ACTION_IN_LIBRARY and not library_lists(
+        conn, payload["secret_key"], media_type, tmdb_id, title, payload["title"]
+    ):
+        there.unplayable = why_no_play(conn, title, season.season_number if season else None)
+    return there
 
 
 def _submit_to_engine(
@@ -559,6 +566,8 @@ def _answer_already_there(
     if there.state:
         extra["download_state"] = there.state
         extra["notify_by_email"] = there.mail_to_come
+    if there.unplayable:
+        extra["unplayable"] = there.unplayable
     said = f"'{title}' has already been added"
     if there.waiting:
         said = f"'{title}' is here, but {there.waiting}."

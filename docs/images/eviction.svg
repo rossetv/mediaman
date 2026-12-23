@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="592" viewBox="0 0 830 592" role="img" aria-labelledby="t d">
+<title id="t">When a disk is full</title>
+<desc id="d">Titles stand in line, the one untouched longest first. A download needs 38 GB. Brass Sparrow, 24 GB, and Fourteen Summers, 22 GB, go. Kestrel Point is kept, Northbound Echo has no copy left to download again, Orchard Hours is playing and Quiet Engines arrived today, so they are skipped. Salt and Ember is not needed. If the line could not cover the need, nothing would go and the download would wait. Anyone can download an evicted title again.</desc>
+<style>
+svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
+@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
+.h{font:700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.sub{font:400 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.n{font:600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s{font:400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.l{font:500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.m{font:500 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.mb{font:600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.big{font:700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.num{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.x{font:500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s,.x,.l{fill:var(--soft)}.q{fill:var(--soft)}.ink{fill:var(--ink)}.bt{fill:var(--bluet)}.gt{fill:var(--greent)}.at{fill:var(--ambert)}.rt{fill:var(--redt)}.on{fill:#fff}
+.bg{fill:var(--bg);stroke:var(--line)}.card{fill:var(--card);stroke:var(--line)}.plain{fill:var(--bg);stroke:var(--line)}.some{fill:var(--bg);stroke:var(--arrow);stroke-dasharray:5 4}.core{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}.good{fill:var(--gtint);stroke:var(--green)}.warn{fill:var(--atint);stroke:var(--amber)}.bad{fill:var(--rtint);stroke:var(--red)}.house{fill:none;stroke:var(--line);stroke-width:1.5}
+.tag{fill:var(--bg);stroke:var(--line)}.tagt{fill:var(--soft)}.tagb{fill:var(--tint);stroke:var(--blue)}.tagbt{fill:var(--bluet)}.tagg{fill:var(--gtint);stroke:var(--green)}.taggt{fill:var(--greent)}.taga{fill:var(--atint);stroke:var(--amber)}.tagat{fill:var(--ambert)}.tagr{fill:var(--rtint);stroke:var(--red)}.tagrt{fill:var(--redt)}.btn{fill:#0071e3}.btnt{fill:#fff}
+.line{fill:none;stroke:var(--arrow);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 5}
+.ic,.bdgi,.bdgbi,.bdggi,.bdgai,.icb,.icg,.ics,.icr{fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.bdg{fill:var(--bg);stroke:var(--line)}.bdgb{fill:var(--tint);stroke:var(--blue)}.bdgbi,.icb{stroke:var(--blue)}.bdgg{fill:var(--gtint);stroke:var(--green)}.bdggi,.icg{stroke:var(--green)}.bdga{fill:var(--atint);stroke:var(--amber)}.bdgai{stroke:var(--amber)}.icr{stroke:var(--red)}.ics{stroke:#fff}
+.rail{fill:var(--rail)}.fblue{fill:var(--blue)}.fgreen{fill:var(--green)}.famber{fill:var(--amber)}.screen{fill:#10131a;stroke:var(--line)}
+.dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2;opacity:0}
+@keyframes go0{0%,16.67%{opacity:1}25.00%,87.50%{opacity:.25}95.83%,100%{opacity:1}}.go0{animation:go0 12s ease-in-out infinite}
+@keyframes go2{0%,33.33%{opacity:1}41.67%,87.50%{opacity:.25}95.83%,100%{opacity:1}}.go2{animation:go2 12s ease-in-out infinite}
+@keyframes d7{0%,43.25%{opacity:0;transform:translate(194px,352px)}43.33%{opacity:1;transform:translate(194px,352px)}51.67%{opacity:1;transform:translate(194px,390px)}52.92%,100%{opacity:0;transform:translate(194px,390px)}}.d7{animation:d7 12s linear infinite}
+@keyframes g8{0%,50.83%{opacity:0}53.75%,72.08%{opacity:1}75.00%,100%{opacity:0}}.g8{animation:g8 12s ease-in-out infinite}
+@keyframes g9{0%,75.00%{opacity:0}77.92%,93.75%{opacity:1}96.67%,100%{opacity:0}}.g9{animation:g9 12s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect class="bg" x=".5" y=".5" width="829" height="591" rx="16"/>
+<text class="h " x="32" y="44" textLength="168.3" lengthAdjust="spacingAndGlyphs">When a disk is full</text>
+<text class="sub q" x="32" y="68" textLength="588.8" lengthAdjust="spacingAndGlyphs">Brightwater, Season 2, needs 38 GB. mediaman walks along the line until that much can go.</text>
+<text class="l " x="32" y="108" textLength="113.8" lengthAdjust="spacingAndGlyphs">Untouched longest</text>
+<text class="l " x="798" y="108" text-anchor="end" textLength="76.3" lengthAdjust="spacingAndGlyphs">Touched last</text>
+<path class="line  " d="M150,104 L708,104"/>
+<path class="line " d="M702.6,99.5 L708,104 L702.6,108.5"/>
+<rect class="bad" x="32" y="122" width="104" height="214" rx="10"/>
+<g class="go0"><linearGradient id="p0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b3fa0"/><stop offset="1" stop-color="#f08a5c"/></linearGradient><rect x="59" y="134" width="50" height="74" rx="5" fill="url(#p0)"/><circle cx="92" cy="160.64" r="6.5" fill="#fff" opacity=".75"/><path d="M59 191.72 Q74 174.7 86.5 188.76 T109 184.32 V203 a5 5 0 0 1 -5 5 H64 a5 5 0 0 1 -5 -5z" fill="#0b0f1a" opacity=".6"/></g>
+<text class="b " x="84" y="228" text-anchor="middle" textLength="35.5" lengthAdjust="spacingAndGlyphs">Brass</text>
+<text class="b " x="84" y="245" text-anchor="middle" textLength="52.9" lengthAdjust="spacingAndGlyphs">Sparrow</text>
+<text class="x " x="84" y="266" text-anchor="middle" textLength="67.0" lengthAdjust="spacingAndGlyphs">3 years ago</text>
+<text class="x " x="84" y="283" text-anchor="middle" textLength="35.5" lengthAdjust="spacingAndGlyphs">24 GB</text>
+<rect class="tagr" x="60.0" y="301" width="48.1" height="22" rx="11"/>
+<text class="x tagrt" x="84" y="316.5" text-anchor="middle" textLength="28.1" lengthAdjust="spacingAndGlyphs">goes</text>
+<rect class="card" x="142.3" y="122" width="104" height="214" rx="10"/>
+<g><linearGradient id="p1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14506c"/><stop offset="1" stop-color="#7fd0c8"/></linearGradient><rect x="169.3" y="134" width="50" height="74" rx="5" fill="url(#p1)"/><circle cx="202.3" cy="160.64" r="6.5" fill="#fff" opacity=".75"/><path d="M169.3 191.72 Q184.3 174.7 196.8 188.76 T219.3 184.32 V203 a5 5 0 0 1 -5 5 H174.3 a5 5 0 0 1 -5 -5z" fill="#0b0f1a" opacity=".6"/></g>
+<text class="b " x="194.3" y="228" text-anchor="middle" textLength="44.5" lengthAdjust="spacingAndGlyphs">Kestrel</text>
+<text class="b " x="194.3" y="245" text-anchor="middle" textLength="32.6" lengthAdjust="spacingAndGlyphs">Point</text>
+<text class="x " x="194.3" y="266" text-anchor="middle" textLength="67.0" lengthAdjust="spacingAndGlyphs">3 years ago</text>
+<text class="x " x="194.3" y="283" text-anchor="middle" textLength="33.5" lengthAdjust="spacingAndGlyphs">12 GB</text>
+<rect class="tag" x="171.6" y="301" width="45.4" height="22" rx="11"/>
+<text class="x tagt" x="194.3" y="316.5" text-anchor="middle" textLength="25.4" lengthAdjust="spacingAndGlyphs">kept</text>
+<rect class="bad" x="252.6" y="122" width="104" height="214" rx="10"/>
+<g class="go2"><linearGradient id="p2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7c2240"/><stop offset="1" stop-color="#ffb060"/></linearGradient><rect x="279.6" y="134" width="50" height="74" rx="5" fill="url(#p2)"/><circle cx="312.6" cy="160.64" r="6.5" fill="#fff" opacity=".75"/><path d="M279.6 191.72 Q294.6 174.7 307.1 188.76 T329.6 184.32 V203 a5 5 0 0 1 -5 5 H284.6 a5 5 0 0 1 -5 -5z" fill="#0b0f1a" opacity=".6"/></g>
+<text class="b " x="304.6" y="228" text-anchor="middle" textLength="56.9" lengthAdjust="spacingAndGlyphs">Fourteen</text>
+<text class="b " x="304.6" y="245" text-anchor="middle" textLength="59.9" lengthAdjust="spacingAndGlyphs">Summers</text>
+<text class="x " x="304.6" y="266" text-anchor="middle" textLength="66.7" lengthAdjust="spacingAndGlyphs">2 years ago</text>
+<text class="x " x="304.6" y="283" text-anchor="middle" textLength="35.1" lengthAdjust="spacingAndGlyphs">22 GB</text>
+<rect class="tagr" x="280.6" y="301" width="48.1" height="22" rx="11"/>
+<text class="x tagrt" x="304.6" y="316.5" text-anchor="middle" textLength="28.1" lengthAdjust="spacingAndGlyphs">goes</text>
+<rect class="card" x="362.9" y="122" width="104" height="214" rx="10"/>
+<g><linearGradient id="p3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f3f6c"/><stop offset="1" stop-color="#9cc8e8"/></linearGradient><rect x="389.9" y="134" width="50" height="74" rx="5" fill="url(#p3)"/><circle cx="422.9" cy="160.64" r="6.5" fill="#fff" opacity=".75"/><path d="M389.9 191.72 Q404.9 174.7 417.4 188.76 T439.9 184.32 V203 a5 5 0 0 1 -5 5 H394.9 a5 5 0 0 1 -5 -5z" fill="#0b0f1a" opacity=".6"/></g>
+<text class="b " x="414.9" y="228" text-anchor="middle" textLength="76.3" lengthAdjust="spacingAndGlyphs">Northbound</text>
+<text class="b " x="414.9" y="245" text-anchor="middle" textLength="31.1" lengthAdjust="spacingAndGlyphs">Echo</text>
+<text class="x " x="414.9" y="266" text-anchor="middle" textLength="66.7" lengthAdjust="spacingAndGlyphs">2 years ago</text>
+<text class="x " x="414.9" y="283" text-anchor="middle" textLength="33.9" lengthAdjust="spacingAndGlyphs">10 GB</text>
+<rect class="tag" x="370.8" y="301" width="88.2" height="22" rx="11"/>
+<text class="x tagt" x="414.9" y="316.5" text-anchor="middle" textLength="68.2" lengthAdjust="spacingAndGlyphs">no copy left</text>
+<rect class="card" x="473.2" y="122" width="104" height="214" rx="10"/>
+<g><linearGradient id="p4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f5a3a"/><stop offset="1" stop-color="#d8d08a"/></linearGradient><rect x="500.2" y="134" width="50" height="74" rx="5" fill="url(#p4)"/><circle cx="533.2" cy="160.64" r="6.5" fill="#fff" opacity=".75"/><path d="M500.2 191.72 Q515.2 174.7 527.7 188.76 T550.2 184.32 V203 a5 5 0 0 1 -5 5 H505.2 a5 5 0 0 1 -5 -5z" fill="#0b0f1a" opacity=".6"/></g>
+<text class="b " x="525.2" y="228" text-anchor="middle" textLength="51.5" lengthAdjust="spacingAndGlyphs">Salt and</text>
+<text class="b " x="525.2" y="245" text-anchor="middle" textLength="40.9" lengthAdjust="spacingAndGlyphs">Ember</text>
+<text class="x " x="525.2" y="266" text-anchor="middle" textLength="58.8" lengthAdjust="spacingAndGlyphs">1 year ago</text>
+<text class="x " x="525.2" y="283" text-anchor="middle" textLength="34.0" lengthAdjust="spacingAndGlyphs">18 GB</text>
+<rect class="tag" x="482.5" y="301" width="85.4" height="22" rx="11"/>
+<text class="x tagt" x="525.2" y="316.5" text-anchor="middle" textLength="65.4" lengthAdjust="spacingAndGlyphs">not needed</text>
+<rect class="card" x="583.5" y="122" width="104" height="214" rx="10"/>
+<g><linearGradient id="p5" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a2f62"/><stop offset="1" stop-color="#d87fa8"/></linearGradient><rect x="610.5" y="134" width="50" height="74" rx="5" fill="url(#p5)"/><circle cx="643.5" cy="160.64" r="6.5" fill="#fff" opacity=".75"/><path d="M610.5 191.72 Q625.5 174.7 638 188.76 T660.5 184.32 V203 a5 5 0 0 1 -5 5 H615.5 a5 5 0 0 1 -5 -5z" fill="#0b0f1a" opacity=".6"/></g>
+<text class="b " x="635.5" y="228" text-anchor="middle" textLength="51.5" lengthAdjust="spacingAndGlyphs">Orchard</text>
+<text class="b " x="635.5" y="245" text-anchor="middle" textLength="38.0" lengthAdjust="spacingAndGlyphs">Hours</text>
+<text class="x " x="635.5" y="266" text-anchor="middle" textLength="54.2" lengthAdjust="spacingAndGlyphs">right now</text>
+<text class="x " x="635.5" y="283" text-anchor="middle" textLength="35.6" lengthAdjust="spacingAndGlyphs">26 GB</text>
+<rect class="tag" x="604.6" y="301" width="61.7" height="22" rx="11"/>
+<text class="x tagt" x="635.5" y="316.5" text-anchor="middle" textLength="41.7" lengthAdjust="spacingAndGlyphs">playing</text>
+<rect class="card" x="693.8" y="122" width="104" height="214" rx="10"/>
+<g><linearGradient id="p6" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26333f"/><stop offset="1" stop-color="#a7b4b8"/></linearGradient><rect x="720.8" y="134" width="50" height="74" rx="5" fill="url(#p6)"/><circle cx="753.8" cy="160.64" r="6.5" fill="#fff" opacity=".75"/><path d="M720.8 191.72 Q735.8 174.7 748.3 188.76 T770.8 184.32 V203 a5 5 0 0 1 -5 5 H725.8 a5 5 0 0 1 -5 -5z" fill="#0b0f1a" opacity=".6"/></g>
+<text class="b " x="745.8" y="228" text-anchor="middle" textLength="34.1" lengthAdjust="spacingAndGlyphs">Quiet</text>
+<text class="b " x="745.8" y="245" text-anchor="middle" textLength="50.0" lengthAdjust="spacingAndGlyphs">Engines</text>
+<text class="x " x="745.8" y="266" text-anchor="middle" textLength="32.2" lengthAdjust="spacingAndGlyphs">never</text>
+<text class="x " x="745.8" y="283" text-anchor="middle" textLength="33.7" lengthAdjust="spacingAndGlyphs">15 GB</text>
+<rect class="tag" x="706.1" y="301" width="79.5" height="22" rx="11"/>
+<text class="x tagt" x="745.8" y="316.5" text-anchor="middle" textLength="59.5" lengthAdjust="spacingAndGlyphs">new today</text>
+<path class="line" d="M84 336 V343 Q84 352 93 352 H295.600 Q304.600 352 304.600 343 V336"/><path class="line" d="M363 346 H798"/>
+<path class="line  " d="M194,352 L194,390"/>
+<path class="line " d="M198.5,384.6 L194,390 L189.5,384.6"/>
+<path class="line dash " d="M580,346 L580,390"/>
+<path class="line " d="M584.5,384.6 L580,390 L575.5,384.6"/>
+<text class="l gt" x="208" y="376" textLength="128.4" lengthAdjust="spacingAndGlyphs">24 + 22 GB is enough</text>
+<text class="l " x="594" y="373" textLength="122.7" lengthAdjust="spacingAndGlyphs">if it were not enough</text>
+<rect class="good" x="32" y="392" width="375" height="84" rx="12"/>
+<circle class="bdgg" cx="70" cy="434" r="20"/>
+<path class="bdggi" transform="translate(59 423) scale(0.9166666666666666)" d="M5 12.500l4.500 4.500L19 7.500"/>
+<text class="n " x="106" y="429" textLength="129.0" lengthAdjust="spacingAndGlyphs">Only those two go</text>
+<text class="s " x="106" y="451" textLength="163.2" lengthAdjust="spacingAndGlyphs">Then the download starts.</text>
+<rect class="some" x="423" y="392" width="375" height="84" rx="12"/>
+<circle class="bdg" cx="461" cy="434" r="20"/>
+<path class="bdgi" transform="translate(450 423) scale(0.9166666666666666)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
+<text class="n " x="497" y="429" textLength="95.5" lengthAdjust="spacingAndGlyphs">Nothing goes</text>
+<text class="s " x="497" y="451" textLength="190.2" lengthAdjust="spacingAndGlyphs">The download waits for space.</text>
+<rect class="card" x="32" y="500" width="766" height="64" rx="12"/>
+<path class="icb" transform="translate(58 520) scale(1)" d="M12 4v11M7.5 10.8 12 15.2l4.5-4.4M5 19.5h14"/>
+<text class="n " x="98" y="527" textLength="232.6" lengthAdjust="spacingAndGlyphs">Miss one? Press Download again</text>
+<text class="s " x="98" y="548" textLength="258.4" lengthAdjust="spacingAndGlyphs">Anyone can bring back what was evicted.</text>
+<circle class="dot d7" r="5"/>
+<rect class="ring g8" x="32" y="392" width="375" height="84" rx="12"/>
+<rect class="ring g9" x="32" y="500" width="766" height="64" rx="12"/>
+</svg>

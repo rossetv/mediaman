@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="362" viewBox="0 0 830 362" role="img" aria-labelledby="t d">
+<title id="t">Ask Claude, and mediaman does it</title>
+<desc id="d">You ask in the chat for the new Dune film. Claude asks mediaman at your address, /mcp, and mediaman starts the download. Claude can do only what your account can. Deleting takes two steps: Claude shows what would go, and it goes only after you say yes.</desc>
+<style>
+svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
+@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
+.h{font:700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.sub{font:400 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.n{font:600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s{font:400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.l{font:500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.m{font:500 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.mb{font:600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.big{font:700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.num{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.x{font:500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s,.x,.l{fill:var(--soft)}.q{fill:var(--soft)}.ink{fill:var(--ink)}.bt{fill:var(--bluet)}.gt{fill:var(--greent)}.at{fill:var(--ambert)}.rt{fill:var(--redt)}.on{fill:#fff}
+.bg{fill:var(--bg);stroke:var(--line)}.card{fill:var(--card);stroke:var(--line)}.plain{fill:var(--bg);stroke:var(--line)}.some{fill:var(--bg);stroke:var(--arrow);stroke-dasharray:5 4}.core{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}.good{fill:var(--gtint);stroke:var(--green)}.warn{fill:var(--atint);stroke:var(--amber)}.bad{fill:var(--rtint);stroke:var(--red)}.house{fill:none;stroke:var(--line);stroke-width:1.5}
+.tag{fill:var(--bg);stroke:var(--line)}.tagt{fill:var(--soft)}.tagb{fill:var(--tint);stroke:var(--blue)}.tagbt{fill:var(--bluet)}.tagg{fill:var(--gtint);stroke:var(--green)}.taggt{fill:var(--greent)}.taga{fill:var(--atint);stroke:var(--amber)}.tagat{fill:var(--ambert)}.tagr{fill:var(--rtint);stroke:var(--red)}.tagrt{fill:var(--redt)}.btn{fill:#0071e3}.btnt{fill:#fff}
+.line{fill:none;stroke:var(--arrow);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 5}
+.ic,.bdgi,.bdgbi,.bdggi,.bdgai,.icb,.icg,.ics,.icr{fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.bdg{fill:var(--bg);stroke:var(--line)}.bdgb{fill:var(--tint);stroke:var(--blue)}.bdgbi,.icb{stroke:var(--blue)}.bdgg{fill:var(--gtint);stroke:var(--green)}.bdggi,.icg{stroke:var(--green)}.bdga{fill:var(--atint);stroke:var(--amber)}.bdgai{stroke:var(--amber)}.icr{stroke:var(--red)}.ics{stroke:#fff}
+.rail{fill:var(--rail)}.fblue{fill:var(--blue)}.fgreen{fill:var(--green)}.famber{fill:var(--amber)}.screen{fill:#10131a;stroke:var(--line)}
+.dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2;opacity:0}
+@keyframes g0{0%,0.71%{opacity:0}3.21%,10.36%{opacity:1}12.86%,100%{opacity:0}}.g0{animation:g0 14s ease-in-out infinite}
+@keyframes g1{0%,13.57%{opacity:0}16.07%,23.21%{opacity:1}25.71%,100%{opacity:0}}.g1{animation:g1 14s ease-in-out infinite}
+@keyframes g2{0%,26.43%{opacity:0}28.93%,36.07%{opacity:1}38.57%,100%{opacity:0}}.g2{animation:g2 14s ease-in-out infinite}
+@keyframes d3{0%,10.64%{opacity:0;transform:translate(266px,138px)}10.71%{opacity:1;transform:translate(266px,138px)}15.00%{opacity:1;transform:translate(298px,138px)}16.07%,100%{opacity:0;transform:translate(298px,138px)}}.d3{animation:d3 14s linear infinite}
+@keyframes d4{0%,23.50%{opacity:0;transform:translate(532px,138px)}23.57%{opacity:1;transform:translate(532px,138px)}27.86%{opacity:1;transform:translate(564px,138px)}28.93%,100%{opacity:0;transform:translate(564px,138px)}}.d4{animation:d4 14s linear infinite}
+@keyframes g5{0%,46.43%{opacity:0}48.93%,59.64%{opacity:1}62.14%,100%{opacity:0}}.g5{animation:g5 14s ease-in-out infinite}
+@keyframes g6{0%,62.14%{opacity:0}64.64%,75.36%{opacity:1}77.86%,100%{opacity:0}}.g6{animation:g6 14s ease-in-out infinite}
+@keyframes g7{0%,77.86%{opacity:0}80.36%,91.07%{opacity:1}93.57%,100%{opacity:0}}.g7{animation:g7 14s ease-in-out infinite}
+@keyframes d8{0%,59.93%{opacity:0;transform:translate(266px,281px)}60.00%{opacity:1;transform:translate(266px,281px)}64.29%{opacity:1;transform:translate(298px,281px)}65.36%,100%{opacity:0;transform:translate(298px,281px)}}.d8{animation:d8 14s linear infinite}
+@keyframes d9{0%,75.64%{opacity:0;transform:translate(532px,281px)}75.71%{opacity:1;transform:translate(532px,281px)}80.00%{opacity:1;transform:translate(564px,281px)}81.07%,100%{opacity:0;transform:translate(564px,281px)}}.d9{animation:d9 14s linear infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect class="bg" x=".5" y=".5" width="829" height="361" rx="16"/>
+<text class="h " x="32" y="44" textLength="322.4" lengthAdjust="spacingAndGlyphs">Ask Claude, and mediaman does it</text>
+<text class="sub q" x="32" y="68" textLength="460.9" lengthAdjust="spacingAndGlyphs">Claude acts as you: it can do what your account can, and nothing more.</text>
+<rect class="card" x="32" y="96" width="234" height="84" rx="12"/>
+<rect class="ring g0" x="32" y="96" width="234" height="84" rx="12"/>
+<path class="ic" transform="translate(48 126) scale(1)" d="M4 5.500h16v11h-9l-4 3.500v-3.500H4z"/>
+<text class="n " x="82" y="133" textLength="134.4" lengthAdjust="spacingAndGlyphs">You ask in the chat</text>
+<text class="s " x="82" y="155" textLength="152.5" lengthAdjust="spacingAndGlyphs">“Get the new Dune film.”</text>
+<rect class="card" x="298" y="96" width="234" height="84" rx="12"/>
+<rect class="ring g1" x="298" y="96" width="234" height="84" rx="12"/>
+<path class="ic" transform="translate(314 126) scale(1)" d="M12 4c.8 4.800 3.200 7.200 8 8-4.800.8-7.200 3.200-8 8-.8-4.800-3.200-7.200-8-8 4.800-.8 7.200-3.200 8-8z"/>
+<text class="n " x="348" y="133" textLength="124.7" lengthAdjust="spacingAndGlyphs">It asks mediaman</text>
+<text class="s " x="348" y="155" textLength="135.8" lengthAdjust="spacingAndGlyphs">at your address, /mcp</text>
+<rect class="core" x="564" y="96" width="234" height="84" rx="12"/>
+<rect class="ring g2" x="564" y="96" width="234" height="84" rx="12"/>
+<path class="icb" transform="translate(580 126) scale(1)" d="M12 4v11M7.5 10.8 12 15.2l4.5-4.4M5 19.5h14"/>
+<text class="n " x="614" y="133" textLength="126.6" lengthAdjust="spacingAndGlyphs">mediaman does it</text>
+<text class="s " x="614" y="155" textLength="139.8" lengthAdjust="spacingAndGlyphs">It starts the download.</text>
+<path class="line  " d="M266,138 L298,138"/>
+<path class="line " d="M292.6,133.5 L298,138 L292.6,142.5"/>
+<circle class="dot d3" r="5"/>
+<path class="line  " d="M532,138 L564,138"/>
+<path class="line " d="M558.6,133.5 L564,138 L558.6,142.5"/>
+<circle class="dot d4" r="5"/>
+<rect class="plain" x="32" y="208" width="766" height="122" rx="12"/>
+<text class="n " x="52" y="238" textLength="176.0" lengthAdjust="spacingAndGlyphs">Deleting takes two steps</text>
+<rect class="card" x="52" y="256" width="214" height="50" rx="12"/>
+<text class="s ink" x="159" y="286" text-anchor="middle" textLength="148.0" lengthAdjust="spacingAndGlyphs">“Delete Brass Sparrow.”</text>
+<rect class="ring g5" x="52" y="256" width="214" height="50" rx="12"/>
+<rect class="card" x="298" y="256" width="234" height="50" rx="12"/>
+<text class="s ink" x="415" y="286" text-anchor="middle" textLength="181.4" lengthAdjust="spacingAndGlyphs">Claude shows what would go</text>
+<rect class="ring g6" x="298" y="256" width="234" height="50" rx="12"/>
+<rect class="warn" x="564" y="256" width="214" height="50" rx="12"/>
+<text class="s ink" x="671" y="286" text-anchor="middle" textLength="154.9" lengthAdjust="spacingAndGlyphs">You say yes, then it goes</text>
+<rect class="ring g7" x="564" y="256" width="214" height="50" rx="12"/>
+<path class="line  " d="M266,281 L298,281"/>
+<path class="line " d="M292.6,276.5 L298,281 L292.6,285.5"/>
+<circle class="dot d8" r="5"/>
+<path class="line  " d="M532,281 L564,281"/>
+<path class="line " d="M558.6,276.5 L564,281 L558.6,285.5"/>
+<circle class="dot d9" r="5"/>
+</svg>

@@ -203,3 +203,11 @@ def test_a_reading_that_brought_in_nothing_is_not_ticked():
     assert missed == ["bad", "No films or shows found", "One thing to fix"]
     # A Plex with nothing in it yet is no fault for the page's heading.
     assert empty == ["bad", "No films or shows found", "Everything is connected"]
+
+
+def test_coming_back_to_the_list_shows_what_nzbget_says_now_not_a_moment_ago():
+    out = _out("back")
+    assert "isn’t answering" in out["before"]
+    assert "isn’t answering" not in out["after"]
+    # NZBGet's settings are asked anew on the return alone
+    assert out["reread"] == [0, 1]

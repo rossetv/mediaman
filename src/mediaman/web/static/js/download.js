@@ -192,7 +192,20 @@
     if (found.note) episodes.appendChild(el('p', 'share-say', found.note));
   }
 
+  /* It is here and nobody can play it: said as its title's page says it. */
+  function heldBack(said) {
+    glide(function () {
+      progressPill({ state: 'queued', text: said.badge, pct: 0, live: false });
+      sentence('', said.note);
+      _episodesKey = '';
+      episodes.textContent = '';
+    });
+    colour(0.25);
+    announce(said.badge + '. ' + said.note);
+  }
+
   function draw(data) {
+    if (data.unplayable) { heldBack(data.unplayable); return; }
     var title = titleOf(data);
     var told = D.pill(title, null);
     glide(function () {
@@ -225,7 +238,7 @@
     }, showRefusal);
   }
 
-  function follow(pollToken, already, notify, keptOut) {
+  function follow(pollToken, already, notify, keptOut, unplayable) {
     if (pollToken) {
       _pollToken = pollToken;
       /* A fresh token means polling can authenticate again. */
@@ -234,7 +247,7 @@
     _already = already;
     _notifyByEmail = notify;
     _keptOut = keptOut || '';
-    draw({ state: 'searching' });
+    draw({ state: 'searching', unplayable: unplayable });
 
     /* A 401 already stopped polling and told the visitor to reload. */
     if (!_pollStopped) {
@@ -377,7 +390,8 @@
     /* A reason of the person's own, which names no service. */
     if (told.why) { fail(false, '', told.why); return; }
     if (status === 409 && told.poll_token) {
-      if (told.download_state === 'queued') follow(told.poll_token, true, told.notify_by_email === true, told.kept_out);
+      // One that cannot play gets no Play, though it is told as in the library.
+      if (told.download_state === 'queued' || told.unplayable) follow(told.poll_token, true, told.notify_by_email === true, told.kept_out, told.unplayable);
       else if (told.download_state === 'in_library') {
         playPill();
         sentence('', ['Already in the library.', told.kept_out].filter(Boolean).join(' '));
