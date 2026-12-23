@@ -267,6 +267,7 @@ class Grabber:
         only_way: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        still_wanted: Callable[[sqlite3.Connection], bool] | None = None,
     ) -> str:
         """Take the verdict's release for the title of *ctx* and return the grab's ref.
 
@@ -279,6 +280,8 @@ class Grabber:
         for is asked for however many of the title's are gone, and though its indexer is backing
         off. *picked* says the same, and that a person chose this very release; any other takes the
         place of a file only where it is surely the title's, whoever asked.
+        *still_wanted* is asked last, under the write lock the grab is stored with: where it says
+        no, as when a file was recorded since the release was judged, nothing is sent.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
@@ -350,6 +353,11 @@ class Grabber:
         limited = not asked and (upgrades or bool(others))
         doubted = not picked and unsure(candidate, ctx)
         tracking_id = uuid.uuid4().hex
+
+        def look_again() -> None:
+            if still_wanted is not None and not still_wanted(conn):
+                raise GrabRefused(f"{candidate.name}: what it holds is no longer wanted")
+
         quality, revision = candidate.quality, candidate.revision
         try:
             # Only these take turns: a person's grab never waits on a disk that hangs.
@@ -397,6 +405,7 @@ class Grabber:
                     picked=int(picked),
                     unsure=int(doubted),
                     client_id=target.client_id,
+                    first=look_again,
                 )
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc

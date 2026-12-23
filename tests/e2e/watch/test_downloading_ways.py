@@ -92,6 +92,9 @@ def test_a_mails_link_leads_through_sign_in_to_its_indexer(
 def test_a_session_that_ended_leads_to_sign_in_and_back(browser, own_app: WatchApp) -> None:
     view = f"{HOME}/nzbget"
     with _opened(browser, own_app, "laptop", view, None) as (page, _):
+        # Settings tests its connections by itself as it opens, and one asked without a session
+        # leads to sign-in before the press.
+        page.wait_for_function("() => !MM.settings.integrations.summary(true).checking")
         page.context.clear_cookies()
         page.click(f'{VIEW} [data-own] [data-act="check:nzbget"]')
         page.wait_for_url("**/login?out=expired**")
@@ -102,14 +105,7 @@ def test_a_session_that_ended_leads_to_sign_in_and_back(browser, own_app: WatchA
 
 
 @pytest.mark.parametrize("size", ["upright", "laptop"])
-def test_overviews_line_and_tiles_lead_to_downloading(
-    browser, watch_state: WatchApp, size: str
-) -> None:
-    ways = (
-        "[data-ov-downloading]",
-        '[data-ov-service="nzbget"] a',
-        '[data-ov-service="indexers"] a',
-    )
+def test_overviews_line_leads_to_downloading(browser, watch_state: WatchApp, size: str) -> None:
     context = browser.new_context(
         viewport=dict(zip(("width", "height"), SIZES[size][:2], strict=True)),
         reduced_motion="reduce",
@@ -118,31 +114,24 @@ def test_overviews_line_and_tiles_lead_to_downloading(
         [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
     )
     page = context.new_page()
-    try:
-        stand_in(page, "login")
-        for way in ways:
-            page.goto(f"{watch_state.url}/?you=settings/overview")
-            expect(page.locator("[data-ov-downloading]")).to_contain_text("NZBGet")
-            capture.settle(page)
-            assert page.evaluate(_SIDEWAYS) == []
-            page.click(way)
-            _arrived(page)
-    finally:
-        capture.close(page)
 
+    def connected(route) -> None:
+        state = route.fetch().json()
+        # The stand-in's Plex lists no folders, which would be said over the rows.
+        state["plex"]["state"] = "ok"
+        route.fulfill(json=state)
 
-@pytest.mark.parametrize("watch_state", ["setup_partial"], indirect=True)
-def test_the_setup_lists_set_up_leads_to_downloading(browser, watch_state: WatchApp) -> None:
-    context = browser.new_context(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
-    context.add_cookies(
-        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
-    )
-    page = context.new_page()
     try:
-        for name in ("Download client", "Indexer"):
-            page.goto(f"{watch_state.url}/?you=settings/overview")
-            page.click(f'[data-setup-steps] a[aria-label="Set up {name}"]')
-            _arrived(page)
+        # The line shows only where nothing over the rows speaks: a fault that stops nothing.
+        stand_in(page, "renames")
+        page.route("**/api/setup/state", connected)
+        page.goto(f"{watch_state.url}/?you=settings/overview")
+        expect(page.locator("[data-ov-downloading]")).to_contain_text("NZBGet")
+        capture.settle(page)
+        assert page.evaluate(_SIDEWAYS) == []
+        page.click("[data-ov-downloading]")
+        _arrived(page)
+        page.unroute_all(behavior="ignoreErrors")
     finally:
         capture.close(page)
 

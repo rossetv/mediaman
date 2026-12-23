@@ -608,6 +608,8 @@ def test_each_eviction_line_reads_as_the_approved_words_with_its_mark() -> None:
             "keep",
             False,
         ),
+        ("ana asked to make room for Brightwater", "", "keep", False),
+        ("ana removed Marble Parade", "To make room for Brightwater", "evict", True),
         (
             "mediaman can evict from /media/tv again",
             "Eviction goes on there from the next pass",

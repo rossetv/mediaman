@@ -218,6 +218,17 @@ def _settings_reauth_required(admin: str) -> JSONResponse:
     )
 
 
+def _read_owed_plex(request: Request, admin: str) -> None:
+    """A reading of Plex that waited for TMDB starts now that its token is saved."""
+    from mediaman.web.routes import setup_import
+
+    try:
+        setup_import.read_if_owed(request.app, admin, get_client_ip(request))
+    # rationale: the save is committed, and the reading starts at the next start if not now.
+    except Exception:
+        logger.warning("settings.plex_reading_not_started", exc_info=True)
+
+
 def _persist_settings(
     request: Request,
     conn: sqlite3.Connection,
@@ -254,6 +265,8 @@ def _persist_settings(
             "internal_error", status=500, message="Couldn’t save the settings. Try again."
         )
     _invalidate_test_cache_for_keys(set(written))
+    if body_dict.get("tmdb_read_token"):
+        _read_owed_plex(request, admin)
     if SCHEDULE_SETTING_KEYS.intersection(written):
         try:
             reschedule_scan_jobs(conn, request.app.state.db_path, secret_key)
@@ -374,8 +387,8 @@ def api_forget_arrs(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Remove the saved Sonarr and Radarr addresses and keys, for an install that no longer
-    uses them: while they are saved and no library was brought in, nothing is deleted.
-    Needs a recent password.
+    uses them or gives up bringing them in: while a move of theirs is not finished, nothing is
+    deleted, and this ends it, saved settings or none. Needs a recent password.
     """
     conn = get_db()
     needs_reauth = not has_recent_reauth(conn, session_token, admin)
@@ -385,17 +398,34 @@ def api_forget_arrs(
     if needs_reauth:
         _SETTINGS_WRITE_LIMITER.release(admin, reserved)
         return _settings_reauth_required(admin)
-    marks = ",".join("?" * len(ARR_SETTING_KEYS))
-    with write_transaction(conn):
-        # rationale: only "?" placeholders are interpolated; every value is bound
-        conn.execute(f"DELETE FROM settings WHERE key IN ({marks})", ARR_SETTING_KEYS)  # nosec B608
-        security_event_or_raise(
-            conn,
-            event="settings.write",
-            actor=admin,
-            ip=get_client_ip(request),
-            detail={"removed": list(ARR_SETTING_KEYS)},
-        )
+    from mediaman.domain.engine.migrate import adopt_titles
+    from mediaman.web.routes import setup_import
+
+    # A move being applied would carry on with deleting back on, so none is given up meanwhile.
+    with setup_import.held_off() as free:
+        if not free:
+            _SETTINGS_WRITE_LIMITER.release(admin, reserved)
+            return respond_err(
+                "busy",
+                status=409,
+                message="The move or a reading from Plex is still running. Wait for it to finish,"
+                " then try again.",
+            )
+        marks = ",".join("?" * len(ARR_SETTING_KEYS))
+        with write_transaction(conn):
+            # rationale: only "?" placeholders are interpolated; every value is bound
+            conn.execute(f"DELETE FROM settings WHERE key IN ({marks})", ARR_SETTING_KEYS)  # nosec B608
+            security_event_or_raise(
+                conn,
+                event="settings.write",
+                actor=admin,
+                ip=get_client_ip(request),
+                detail={"removed": list(ARR_SETTING_KEYS)},
+            )
+            # Not wanted only while their files might still come with the move.
+            adopt_titles.want_left_out(conn)
+        # A move waiting to be applied or tried again lets go of its keys.
+        setup_import.let_waiting_moves_go()
     current.carry_over()
     return respond_ok()
 

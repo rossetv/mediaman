@@ -193,6 +193,9 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     library is forgotten."""
     folders = _folders(conn)
     looks = _looks.read_all(folders, look)
+    for folder, found in looks.items():
+        if found is not None:
+            _silent.pop(folder, None)
     there = {f: found for f, found in looks.items() if found and not is_away(conn, f, found)}
     marked = _marks.read_all(there, mark)
     with conn:

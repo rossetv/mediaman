@@ -72,8 +72,13 @@ def test_overview_s_two_tiles_say_how_nzbget_and_the_indexers_stand() -> None:
     }
 
 
-def test_the_line_is_left_out_where_the_setup_card_already_says_it() -> None:
-    assert _run("besideTheSetupCard") == {"onIt": False, "cardGone": True, "notOnIt": True}
+def test_the_line_is_left_out_where_overview_already_says_what_is_wrong() -> None:
+    assert _run("besideTheAnswer") == {
+        "saysAFault": False,
+        "warns": False,
+        "ready": True,
+        "looking": False,
+    }
 
 
 def test_it_reads_as_the_list_or_overview_is_shown_and_once_from_elsewhere() -> None:
@@ -96,3 +101,9 @@ def test_where_nothing_can_be_downloaded_every_place_is_red() -> None:
     assert said["mixed"][:3] == ["bad", True, "is-stop"]
     assert said["slow"][:3] == ["bad", True, "is-stop"]
     assert said["used_up"] == ["bad", True, "is-stop", "err"]
+
+
+def test_the_permission_to_delete_is_not_said_again_on_overview_s_line() -> None:
+    seen = _run("permission")
+    assert seen["alone"] is None
+    assert seen["beside"] is not None and "more" not in seen["beside"]

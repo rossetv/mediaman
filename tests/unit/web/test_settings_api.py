@@ -2123,3 +2123,47 @@ def test_the_saved_apps_are_removed_only_with_a_recent_password(
     rows = conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'radarr%'").fetchone()
     assert rows[0] == left
     assert bool(carried) is reauthed
+
+
+def test_giving_up_a_move_wants_its_left_out_episodes_again_and_lets_its_keys_go(
+    app_factory, authed_client, conn, monkeypatch
+):
+    from mediaman.domain.engine.library import store
+    from mediaman.web.routes import setup_import
+
+    monkeypatch.setattr(current, "carry_over", lambda: None)
+    show = store.add_series(conn, tmdb_id=1, title="Dockside", now="2026")
+    store.add_season(conn, show, 1, True)
+    episode = store.add_episode(conn, show, 1, 1)
+    store.set_episodes_monitored(conn, [episode], False)
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, ?)",
+        (f"move_left_out:{show}", json.dumps({str(episode): True})),
+    )
+    conn.commit()
+    job = setup_import._Job(username="bea", kind="arr", state="failed", held=True)
+    monkeypatch.setattr(setup_import, "_jobs", {"s": job})
+    client = _client(app_factory, authed_client, conn, with_reauth=True)
+
+    assert client.delete("/api/settings/arr").status_code == 200
+
+    assert store.list_episodes(conn, show)[0]["monitored"] == 1
+    assert job.stop
+
+
+def test_a_move_is_not_given_up_while_it_is_being_applied(
+    app_factory, authed_client, conn, monkeypatch
+):
+    from mediaman.web.routes import setup_import
+
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+    job = setup_import._Job(username="bea", kind="arr", state="applying")
+    monkeypatch.setattr(setup_import, "_jobs", {"s": job})
+    client = _client(app_factory, authed_client, conn, with_reauth=True)
+
+    refused = client.delete("/api/settings/arr")
+
+    assert (refused.status_code, refused.json()["error"]) == (409, "busy")
+    assert "still running" in refused.json()["message"]
+    saved = conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'radarr%'").fetchone()
+    assert saved[0] == 2 and not job.stop

@@ -13,17 +13,19 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.engine import current
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine import config_store, current
+from mediaman.domain.engine.library import on_disk, store, wanted
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.repository.settings import write_settings
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
 from tests.helpers.factories import insert_settings
 from tests.unit.domain.engine.migrate.test_service import FakeRadarr, FakeSonarr
+from tests.unit.domain.setup import test_adopt_run as plex_fakes
 
 SONARR_KEY = "sonarr-key-setup-import-5d1e"
 RADARR_KEY = "radarr-key-setup-import-8c2f"
@@ -79,10 +81,12 @@ def _job(job_id: str) -> setup_import._Job:
 
 
 def _until(job: setup_import._Job, *states: str) -> setup_import._Job:
-    """Wait, a few seconds at most, for *job* to reach one of *states*; ended ones fully."""
+    """Wait, a few seconds at most, for *job* to reach one of *states*; ended and held ones
+    fully."""
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         ended = job.state not in ("done", "failed") or job.ended_at is not None
+        ended = ended or (job.held and not job.stop)
         if job.state in states and ended:
             return job
         time.sleep(0.01)
@@ -145,7 +149,7 @@ def test_an_import_brings_the_library_in_and_its_keys_are_never_answered_logged_
 
 
 def test_another_session_is_told_the_job_expired_just_as_for_an_unknown_id(client_for, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0, "roots": []})
     job_id = _start_arr(client_for())
     _until(_job(job_id), "ready")
     other = client_for()  # the same admin, signed in elsewhere
@@ -163,7 +167,7 @@ def test_another_session_is_told_the_job_expired_just_as_for_an_unknown_id(clien
 
 
 def test_a_dry_run_left_unapplied_lets_go_of_its_keys(client_for, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0, "roots": []})
     monkeypatch.setattr(setup_import, "_READY_SECONDS", 0.05)
     client = client_for()
     job_id = _start_arr(client)
@@ -205,7 +209,7 @@ def test_a_second_import_while_one_runs_is_refused_as_busy(client_for, monkeypat
 
 
 def test_a_poll_is_answered_while_the_apply_holds_the_write_lock(client_for, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1, "roots": []})
     holding, release = threading.Event(), threading.Event()
     released_by_poller: list[bool] = []
 
@@ -268,7 +272,7 @@ def test_apply_with_a_root_folder_mediaman_cannot_see_fails_naming_it(
     error = client.get(f"/api/setup/import/{job_id}").json()["error"]
     assert (error["code"], error["paths"]) == ("missing_roots", [str(unseen)])
     assert str(unseen) in error["message"]
-    assert job.targets is None
+    assert job.held  # the disk may yet be mounted, and the move tried again
     assert _setting(conn, "setup_source") is None
 
 
@@ -395,7 +399,8 @@ def test_an_import_syncs_plex_first_and_goes_on_when_plex_cannot_be_read(client_
 
 
 @pytest.fixture
-def plex_set_up(monkeypatch):
+def plex_set_up(monkeypatch, conn):
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t")
     monkeypatch.setattr(setup_import, "build_plex_from_db", lambda conn, key: object())
     monkeypatch.setattr(service, "tmdb_client", lambda conn, key: None)
 
@@ -405,7 +410,15 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
 ):
     prepared: list = []
     monkeypatch.setattr(adopt_run, "prepare", lambda conn, choices: prepared.append(choices))
-    summary = {"series": 1, "movies": 2, "wanted": 0, "skipped": [], "skipped_total": 0}
+    summary = {
+        "series": 1,
+        "movies": 2,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
     monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
     choice = {"plex_library": "1", "kind": "movie", "folder": "/media/films"}
     client = client_for()
@@ -423,7 +436,14 @@ def test_an_empty_folder_set_up_from_plex_counts_as_there_without_a_restart(
     client_for, plex_set_up, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    summary = {"series": 0, "movies": 0, "wanted": 0, "skipped": [], "skipped_total": 0}
+    summary = {
+        "series": 0,
+        "movies": 0,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
     monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
     (tmp_path / "films").mkdir()
     choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path / "films")}
@@ -538,29 +558,6 @@ def _locations(conn: sqlite3.Connection, folders: str) -> None:
     conn.commit()
 
 
-def test_the_library_list_says_plex_must_be_read_first_and_reads_nothing_itself(
-    client_for, conn, plex_set_up, monkeypatch
-):
-    monkeypatch.setattr(
-        adopt_run, "ensure_scanned", lambda *a: pytest.fail("the list read Plex itself")
-    )
-    _choose_libraries(conn, "1", "2")
-    _scanned_item(conn, "1", "/media/films/A (2020)/a.mkv")
-    client = client_for()
-
-    unscanned = client.get("/api/setup/import/plex/libraries")
-    _scanned_item(conn, "2", "/media/more/B (2021)/b.mkv")
-    _locations(conn, '{"1": ["/media/films"], "2": ["/media/more"]}')
-    ready = client.get("/api/setup/import/plex/libraries")
-
-    assert unscanned.status_code == 200
-    assert unscanned.json()["state"] == "unscanned"
-    assert [lib["plex_library"] for lib in unscanned.json()["libraries"]] == ["1"]
-    assert ready.json()["state"] == "ready"
-    assert [lib["plex_library"] for lib in ready.json()["libraries"]] == ["1", "2"]
-    assert setup_import._jobs == {}
-
-
 def test_a_scan_reads_plex_as_a_job_and_answers_with_the_suggestions(
     client_for, conn, plex_set_up, monkeypatch
 ):
@@ -584,7 +581,7 @@ def test_a_scan_reads_plex_as_a_job_and_answers_with_the_suggestions(
     assert _setting(conn, "setup_source") is None
 
 
-def test_a_scan_is_one_job_under_the_busy_rule_and_a_second_ask_finds_the_first(
+def test_a_scan_is_one_job_for_its_session_and_is_in_nobody_s_way(
     client_for, plex_set_up, monkeypatch
 ):
     started, release = threading.Event(), threading.Event()
@@ -594,19 +591,19 @@ def test_a_scan_is_one_job_under_the_busy_rule_and_a_second_ask_finds_the_first(
         release.wait(10)
 
     monkeypatch.setattr(adopt_run, "ensure_scanned", ensure_scanned)
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0, "roots": []})
     client = client_for()
     first = client.post("/api/setup/import/plex/scan").json()["id"]
     assert started.wait(5)
 
     again = client.post("/api/setup/import/plex/scan")
-    other = client_for("bea").post("/api/setup/import/plex/scan")
-    arr = client.post("/api/setup/import/arr/dry-run", json=BODY)
+    other = client_for("bea").post("/api/setup/import/arr/dry-run", json=BODY)
     release.set()
 
     assert (again.status_code, again.json()["id"]) == (202, first)
-    assert (other.status_code, other.json()["error"]) == (409, "busy")
-    assert (arr.status_code, arr.json()["error"]) == (409, "busy")
+    assert other.status_code == 202
     assert _until(_job(first), "done")
+    assert _until(_job(other.json()["id"]), "ready")
 
 
 def test_a_plex_adoption_reports_its_phase_by_name_for_the_page_to_word(
@@ -619,7 +616,14 @@ def test_a_plex_adoption_reports_its_phase_by_name_for_the_page_to_word(
         progress("adopt", 1, 3)
         reported.set()
         release.wait(10)
-        return {"series": 0, "movies": 0, "wanted": 0, "skipped": [], "skipped_total": 0}
+        return {
+            "series": 0,
+            "movies": 0,
+            "wanted": 0,
+            "skipped": [],
+            "skipped_total": 0,
+            "owed_total": 0,
+        }
 
     monkeypatch.setattr(adopt_run, "run", run)
     client = client_for()
@@ -631,23 +635,6 @@ def test_a_plex_adoption_reports_its_phase_by_name_for_the_page_to_word(
 
     assert (view["phase"], view["done"], view["total"]) == ("adopt", 1, 3)
     assert _until(_job(job_id), "done")
-
-
-def test_starting_empty_records_it_and_setup_moves_past_the_library_step(client_for, conn):
-    for key, value in (("plex_url", "u"), ("plex_token", "t"), ("plex_libraries", '["1"]')):
-        conn.execute(
-            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, '2026')",
-            (key, value),
-        )
-    conn.commit()
-    client = client_for()
-    assert client.get("/setup").headers["location"] == "/setup/source"
-
-    assert client.post("/api/setup/import/empty").status_code == 204
-
-    assert _setting(conn, "setup_source") == "empty"
-    assert client.get("/setup").headers["location"] == "/setup/apps"
-    assert client.get("/api/setup/state").json()["source"] == "empty"
 
 
 def test_cancel_stops_a_plex_adoption_with_no_tmdb_at_the_next_library(
@@ -702,8 +689,6 @@ def _starts(tmp_path) -> list[tuple[str, str, dict | None]]:
         ("post", "/api/setup/import/arr/dry-run", BODY),
         ("post", "/api/setup/import/plex", {"choices": [choice]}),
         ("post", "/api/setup/import/plex/scan", None),
-        ("get", "/api/setup/import/plex/libraries", None),
-        ("post", "/api/setup/import/empty", None),
     ]
 
 
@@ -717,7 +702,7 @@ def _nothing_written(conn: sqlite3.Connection) -> None:
     assert conn.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("which", range(5))
+@pytest.mark.parametrize("which", range(3))
 def test_a_session_without_a_recent_password_starts_nothing_and_writes_nothing(
     client_for, conn, plex_set_up, tmp_path, which
 ):
@@ -732,7 +717,7 @@ def test_a_session_without_a_recent_password_starts_nothing_and_writes_nothing(
 def test_apply_without_a_recent_password_is_refused_and_the_dry_run_keeps_waiting(
     client_for, conn, monkeypatch
 ):
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1, "roots": []})
     applied: list[bool] = []
     monkeypatch.setattr(service, "apply", lambda *a, **k: applied.append(True) or {})
     client = client_for()
@@ -746,17 +731,25 @@ def test_apply_without_a_recent_password_is_refused_and_the_dry_run_keeps_waitin
     assert applied == []
 
 
-def test_starts_past_thirty_an_hour_are_refused_on_every_start_route(client_for, conn, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
+def test_starts_past_thirty_an_hour_are_refused_on_every_start_route(
+    client_for, conn, plex_set_up, monkeypatch
+):
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1, "roots": []})
     client = client_for()
     for _ in range(30):
         _until(_job(_start_arr(client)), "ready")
 
     over = client.post("/api/setup/import/arr/dry-run", json=BODY)
-    empty = client.post("/api/setup/import/empty")
+    scan = client.post("/api/setup/import/plex/scan")
 
-    assert (over.status_code, empty.status_code) == (429, 429)
+    assert (over.status_code, scan.status_code) == (429, 429)
     assert _setting(conn, "setup_source") is None
+
+
+def _holds_a_file(conn: sqlite3.Connection) -> None:
+    movie = store.add_movie(conn, tmdb_id=9001, title="Harbour Lights", now="2026")
+    store.add_movie_file(conn, movie, "Harbour Lights (2019)/film.mkv", "2026")
+    conn.commit()
 
 
 def _finish_setup(conn: sqlite3.Connection) -> None:
@@ -767,36 +760,10 @@ def _finish_setup(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def test_starting_empty_with_folders_leaves_libraries_that_can_download(client_for, conn, tmp_path):
-    client = client_for()
-    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path)}
-
-    assert client.post("/api/setup/import/empty", json={"choices": [choice]}).status_code == 204
-
-    library = conn.execute(
-        "SELECT r.path, p.kind FROM engine_library_settings s"
-        " JOIN engine_root_folders r ON r.id = s.root_folder_id"
-        " JOIN engine_quality_profiles p ON p.id = s.profile_id"
-    ).fetchone()
-    assert tuple(library) == (str(tmp_path), "movie")
-    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
-
-
-def test_starting_empty_with_a_folder_mediaman_cannot_see_is_not_recorded(
-    client_for, conn, tmp_path
-):
-    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path / "gone")}
-
-    resp = client_for().post("/api/setup/import/empty", json={"choices": [choice]})
-
-    assert resp.json()["error"] == "bad_choice"
-    assert _setting(conn, "setup_source") is None
-
-
 def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
     client_for, conn, monkeypatch
 ):
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1, "roots": []})
     monkeypatch.setattr(service, "apply", lambda *a, **_: {"series": 1})
     carried = []
     monkeypatch.setattr(current, "carry_over", lambda: carried.append(True))
@@ -811,7 +778,6 @@ def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
     assert applied.status_code == 202
     _until(_job(job_id), "done")
     assert carried == [True]
-    assert client.post("/api/setup/import/empty").json()["error"] == "setup_done"
 
 
 def test_an_empty_folder_moved_in_from_the_apps_is_marked_as_a_library(
@@ -825,7 +791,7 @@ def test_an_empty_folder_moved_in_from_the_apps_is_marked_as_a_library(
         store.add_root_folder(own, "anime", str(folder), "2026-03-01T12:00:00+00:00")
         return {"series": 0}
 
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0, "roots": []})
     monkeypatch.setattr(service, "apply", apply)
     monkeypatch.setattr(current, "carry_over", lambda: None)
     client = client_for()
@@ -838,7 +804,7 @@ def test_an_empty_folder_moved_in_from_the_apps_is_marked_as_a_library(
     assert (folder / ".mediaman-root").is_file()
 
 
-@pytest.mark.parametrize("which", range(5))
+@pytest.mark.parametrize("which", range(3))
 def test_once_setup_has_finished_no_import_starts_and_nothing_is_written(
     client_for, conn, plex_set_up, tmp_path, which
 ):
@@ -851,7 +817,7 @@ def test_once_setup_has_finished_no_import_starts_and_nothing_is_written(
     _nothing_written(conn)
 
 
-@pytest.mark.parametrize("which", range(5))
+@pytest.mark.parametrize("which", range(3))
 def test_an_install_set_up_before_setup_was_saved_as_finished_starts_no_import(
     client_for, conn, plex_set_up, tmp_path, which
 ):
@@ -868,7 +834,7 @@ def test_an_install_set_up_before_setup_was_saved_as_finished_starts_no_import(
 
 
 def test_once_setup_has_finished_a_waiting_dry_run_cannot_be_applied(client_for, conn, monkeypatch):
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1, "roots": []})
     client = client_for()
     job = _until(_job(_start_arr(client)), "ready")
     _finish_setup(conn)
@@ -911,8 +877,6 @@ _EVERY_ROUTE = [
     ("post", "/api/setup/import/arr/dry-run"),
     ("post", "/api/setup/import/plex"),
     ("post", "/api/setup/import/plex/scan"),
-    ("get", "/api/setup/import/plex/libraries"),
-    ("post", "/api/setup/import/empty"),
     ("get", "/api/setup/import/some-id"),
     ("post", "/api/setup/import/some-id/apply"),
     ("post", "/api/setup/import/some-id/cancel"),
@@ -1022,56 +986,7 @@ def test_a_start_refused_as_busy_is_not_counted(client_for, monkeypatch):
     _until(job, "ready")
 
     assert [b.json()["error"] for b in busy] == ["busy"] * 3
-    assert first.post("/api/setup/import/empty").status_code == 204
-
-
-def test_starting_empty_while_another_session_s_import_runs_is_refused(
-    client_for, conn, monkeypatch
-):
-    started, release = _held_dry_run(monkeypatch)
-    job = _job(_start_arr(client_for()))
-    assert started.wait(5)
-
-    empty = client_for("bea").post("/api/setup/import/empty")
-    release.set()
-
-    assert (empty.status_code, empty.json()["error"]) == (409, "busy")
-    assert _setting(conn, "setup_source") is None
-    _until(job, "ready")
-
-
-def test_starting_empty_writes_its_choice_without_holding_the_jobs_lock_and_refuses_a_racing_start(
-    client_for, monkeypatch
-):
-    inside, release = threading.Event(), threading.Event()
-    seen: dict[str, bool] = {}
-
-    def slow_write(*_a, **_k):
-        seen["locked"] = setup_import._jobs_lock.locked()
-        inside.set()
-        release.wait(10)
-
-    monkeypatch.setattr(setup_import, "_mark", slow_write)
-    first, other = client_for(), client_for("bea")
-    answer: dict[str, int] = {}
-    worker = threading.Thread(
-        target=lambda: answer.update(code=first.post("/api/setup/import/empty").status_code)
-    )
-    worker.start()
-    try:
-        assert inside.wait(5)
-        racing = [
-            other.post("/api/setup/import/empty"),
-            other.post("/api/setup/import/arr/dry-run", json=BODY),
-        ]
-    finally:
-        release.set()
-        worker.join(10)
-
-    assert seen["locked"] is False
-    assert [(r.status_code, r.json()["error"]) for r in racing] == [(409, "busy")] * 2
-    assert answer["code"] == 204
-    assert other.post("/api/setup/import/empty").status_code == 204
+    assert other.post("/api/setup/import/arr/dry-run", json=BODY).status_code == 202
 
 
 def test_cancel_is_not_held_back_by_the_polling_limit(client_for, monkeypatch):
@@ -1091,7 +1006,9 @@ def test_cancel_is_not_held_back_by_the_polling_limit(client_for, monkeypatch):
 
 def test_a_folder_map_reaches_the_dry_run_and_the_apply_alike(client_for, monkeypatch):
     given: list = []
-    monkeypatch.setattr(service, "dry_run", lambda *a, root_map: given.append(root_map) or {})
+    monkeypatch.setattr(
+        service, "dry_run", lambda *a, root_map: given.append(root_map) or {"roots": []}
+    )
     monkeypatch.setattr(service, "apply", lambda *a, root_map, **_: given.append(root_map) or {})
     client = client_for()
 
@@ -1124,3 +1041,805 @@ def test_a_folder_map_the_library_refuses_ends_the_job_in_its_words(client_for, 
     job = _until(_job(_start_arr(client_for(), {**BODY, "root_map": "/tv=/media/tv"})), "failed")
 
     assert job.error == {"code": "bad_root_map", "message": "Nothing is under /tv."}
+
+
+def _finish(app, client: TestClient) -> str | None:
+    """What finishing setup does with the library, as its route calls it."""
+    conn = app.state.db
+    if not config_store.list_library_settings(conn):
+        root = store.add_root_folder(conn, "movie", "/media/films", "2026")
+        config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
+        conn.commit()
+    return setup_import.start_reading(
+        app, "amy", client.cookies.get(HOST_SESSION_COOKIE), "192.168.1.5"
+    )
+
+
+def test_finishing_lets_a_waiting_move_s_keys_go_and_reads_plex(
+    app, client_for, conn, plex_set_up, monkeypatch
+):
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0, "roots": []})
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
+    summary = {
+        "series": 1,
+        "movies": 2,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
+    monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
+    other = client_for("bea")
+    waiting = _until(_job(_start_arr(other)), "ready")
+    client = client_for()
+
+    job_id = _finish(app, client)
+
+    assert _until(waiting, "failed").targets is None
+    assert _until(_job(job_id), "done").summary == summary
+    assert _setting(conn, "setup_source") == "plex"
+
+
+def test_a_reading_without_tmdb_or_cut_short_stays_owed(
+    app, client_for, conn, plex_set_up, monkeypatch
+):
+    summary = {
+        "series": 0,
+        "movies": 2,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
+    monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
+    client = client_for()
+
+    _until(_job(_finish(app, client)), "done")
+    assert _setting(conn, "setup_source") == "plex_pending"
+
+    def broken(*_):
+        raise ConnectionError("Plex went away")
+
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
+    monkeypatch.setattr(adopt_run, "run", broken)
+    _until(_job(_finish(app, client)), "failed")
+    assert _setting(conn, "setup_source") == "plex_pending"
+
+
+def test_finishing_while_a_move_is_applied_leaves_it_be_and_starts_nothing_beside_it(
+    app, client_for, conn, plex_set_up, monkeypatch
+):
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1, "roots": []})
+    applying, release = threading.Event(), threading.Event()
+
+    def apply(*_a, **_k):
+        applying.set()
+        release.wait(10)
+        return {"series": 1}
+
+    monkeypatch.setattr(service, "apply", apply)
+    client = client_for()
+    move = _until(_job(_start_arr(client)), "ready")
+    client.post(f"/api/setup/import/{move.id}/apply")
+    assert applying.wait(5)
+
+    assert _finish(app, client) is None
+    assert _setting(conn, "setup_source") == "plex_pending"
+    release.set()
+
+    assert _until(move, "done").summary == {"series": 1}
+    assert _setting(conn, "setup_source") == "arr"
+
+
+class _RenamedSonarr(FakeSonarr):
+    """A Sonarr that calls the folder its files are in /srv/tv."""
+
+    def root_folders(self):
+        return [{"path": "/srv/tv"}]
+
+    def series(self):
+        return [{**s, "path": f"/srv/tv/{s['title']}"} for s in super().series()]
+
+
+def test_a_folder_the_app_names_otherwise_is_typed_without_the_keys_being_sent_again(
+    client_for, conn, tmp_path, monkeypatch
+):
+    (tmp_path / "tv").mkdir()
+    _fake_readers(monkeypatch, _RenamedSonarr(tmp_path / "tv", 2))
+    client = client_for()
+    job = _job(_start_arr(client, {"sonarr": BODY["sonarr"]}))
+    url = f"/api/setup/import/{job.id}"
+    _until(job, "ready")
+    unseen = {"path": "/srv/tv", "was": None, "titles": 2, "present": False}
+    assert client.get(url).json()["summary"]["roots"] == [unseen]
+
+    # A folder that is not there first, then the right one.
+    assert client.post(f"{url}/map", json={"root_map": "/srv/tv=/not/there"}).status_code == 202
+    _until(job, "ready")
+    view = client.get(url).json()
+    assert (view["error"]["code"], view["summary"]["roots"]) == ("bad_root_map", [unseen])
+    client.post(f"{url}/map", json={"root_map": f"/srv/tv={tmp_path / 'tv'}"})
+    _until(job, "ready")
+    view = client.get(url).json()
+    assert (view["error"], view["summary"]["roots"][0]["present"]) == (None, True)
+
+    client.post(f"{url}/apply")
+    _until(job, "done")
+    assert [r["path"] for r in conn.execute("SELECT path FROM engine_root_folders")] == [
+        str(tmp_path / "tv")
+    ]
+
+
+def test_a_map_for_a_move_that_no_longer_waits_is_expired(client_for, monkeypatch):
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0, "roots": []})
+    client = client_for()
+    job = _until(_job(_start_arr(client)), "ready")
+    client.post(f"/api/setup/import/{job.id}/cancel")
+    _until(job, "failed")
+
+    resp = client.post(f"/api/setup/import/{job.id}/map", json={"root_map": "/srv/tv=/media/tv"})
+
+    assert (resp.status_code, resp.json()["error"]) == (404, "expired")
+    assert job.targets is None
+
+
+def test_a_move_into_a_folder_that_holds_none_of_the_files_is_refused(
+    client_for, conn, tmp_path, monkeypatch
+):
+    (tmp_path / "tv").mkdir()
+    (tmp_path / "wrong").mkdir()
+    _fake_readers(monkeypatch, _RenamedSonarr(tmp_path / "tv", 2))
+    client = client_for()
+    body = {"sonarr": BODY["sonarr"], "root_map": f"/srv/tv={tmp_path / 'wrong'}"}
+    job = _until(_job(_start_arr(client, body)), "ready")
+
+    client.post(f"/api/setup/import/{job.id}/apply")
+
+    error = _until(job, "failed").error
+    assert (error["code"], error["paths"]) == ("missing_roots", [str(tmp_path / "wrong")])
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+
+
+def _save_arrs(conn, secret_key, **more) -> None:
+    write_settings(
+        conn,
+        body_dict={
+            "sonarr_url": SONARR_URL, "sonarr_api_key": SONARR_KEY,
+            "radarr_url": RADARR_URL, "radarr_api_key": RADARR_KEY, **more,
+        },
+        allowed_keys=("sonarr_url", "sonarr_api_key", "radarr_url", "radarr_api_key"),
+        secret_key=secret_key,
+        now="2026-01-01T00:00:00+00:00",
+    )  # fmt: skip
+
+
+def test_the_saved_apps_are_moved_in_without_their_keys_leaving_the_server(
+    client_for, conn, secret_key, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    given: list = []
+    monkeypatch.setattr(service, "dry_run", lambda path, key, *t, **_: given.extend(t[:2]) or {})
+    client = client_for()
+    none = client.post("/api/setup/import/arr/dry-run", json={"saved": True})
+    _save_arrs(conn, secret_key)
+
+    started = client.post("/api/setup/import/arr/dry-run", json={"saved": True})
+    job = _until(_job(started.json()["id"]), "ready")
+    view = client.get(f"/api/setup/import/{job.id}")
+
+    assert (none.status_code, none.json()["error"]) == (409, "none_saved")
+    assert [(t.url, t.key) for t in given] == [(SONARR_URL, SONARR_KEY), (RADARR_URL, RADARR_KEY)]
+    for key in (SONARR_KEY, RADARR_KEY):
+        for where in (started.text, view.text, caplog.text, repr(job)):
+            assert key not in where
+
+
+def test_a_saved_key_that_can_no_longer_be_read_starts_nothing(client_for, conn, secret_key):
+    _save_arrs(conn, secret_key)
+    conn.execute("UPDATE settings SET value = 'v2:broken' WHERE key = 'radarr_api_key'")
+    conn.commit()
+
+    resp = client_for().post("/api/setup/import/arr/dry-run", json={"saved": True})
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "none_saved")
+    assert setup_import._jobs == {}
+
+
+def test_a_page_learns_of_an_import_of_another_sign_in_that_is_in_the_way(client_for, monkeypatch):
+    started, release = _held_dry_run(monkeypatch)
+    job = _job(_start_arr(client_for()))
+    assert started.wait(5)
+    other = client_for("bea")
+
+    during = other.get("/api/setup/import").json()
+    release.set()
+    _until(job, "ready")
+    after = other.get("/api/setup/import").json()
+
+    assert during == {"ok": True, "job": None, "elsewhere": {"kind": "arr", "state": "running"}}
+    assert after["elsewhere"] is None
+
+
+def test_a_reading_still_owed_may_start_after_setup_finished_and_uses_the_saved_folders(
+    client_for, conn, plex_set_up, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
+    summary = {
+        "series": 1,
+        "movies": 0,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
+    monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
+    insert_settings(conn, setup_finished="true", setup_source="plex_pending")
+    client = client_for()
+
+    early = _until(_job(client.post("/api/setup/import/plex", json={}).json()["id"]), "failed")
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "tv", "folder": str(tmp_path)}])
+    late = _until(_job(client.post("/api/setup/import/plex", json={}).json()["id"]), "done")
+
+    assert early.error["code"] == "bad_choice"  # no library has a folder yet
+    assert late.summary == summary and _setting(conn, "setup_source") == "plex"
+    _holds_a_file(conn)
+    assert client.post("/api/setup/import/plex", json={}).json()["error"] == "setup_done"
+
+
+def test_a_move_of_one_app_that_ends_after_setup_finished_leaves_the_reading_owed(
+    app, client_for, conn, plex_set_up, monkeypatch
+):
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"movies": 1, "roots": []})
+    applying, release = threading.Event(), threading.Event()
+
+    def apply(*_a, **_k):
+        applying.set()
+        release.wait(10)
+        return {"movies": 1}
+
+    monkeypatch.setattr(service, "apply", apply)
+    client = client_for()
+    move = _until(_job(_start_arr(client, {"radarr": BODY["radarr"]})), "ready")
+    client.post(f"/api/setup/import/{move.id}/apply")
+    assert applying.wait(5)
+    _finish(app, client)
+    release.set()
+
+    _until(move, "done")
+    assert _setting(conn, "setup_source") == "plex_pending"
+
+
+def test_finishing_with_a_plex_that_does_not_answer_holds_nobody_up_and_leaves_the_reading_owed(
+    app, client_for, conn, monkeypatch
+):
+    asked, release = threading.Event(), threading.Event()
+
+    def silent(_conn, _key):
+        asked.set()
+        release.wait(10)
+        raise ConnectionError("http://192.168.1.20:32400?X-Plex-Token=secret timed out")
+
+    monkeypatch.setattr(setup_import, "build_plex_from_db", silent)
+    client = client_for()
+
+    job = _job(_finish(app, client))
+    assert asked.wait(5)
+    # Plex is still silent: both answer, and only the one reading is there.
+    assert setup_import._jobs_lock.acquire(timeout=1)
+    setup_import._jobs_lock.release()
+    assert client.get(f"/api/setup/import/{job.id}").json()["state"] == "running"
+    assert _finish(app, client) == job.id
+    release.set()
+
+    assert _until(job, "failed").error["code"] == "unreachable"
+    assert "secret" not in client.get(f"/api/setup/import/{job.id}").text
+    assert _setting(conn, "setup_source") == "plex_pending"
+
+
+def test_a_library_read_from_plex_wants_nothing_old_and_no_better_copy_but_a_new_episode(
+    app, client_for, conn, tmp_path, monkeypatch
+):
+    films, tv = tmp_path / "films", tmp_path / "tv"
+    film = plex_fakes._touch(f"{films}/Film (2020)/Film.2020.720p.WEB-DL.mkv")
+    first = plex_fakes._touch(f"{tv}/Show/Season 01/Show.S01E01.720p.WEB-DL.mkv")
+    plex = plex_fakes.FakePlex(
+        movies={"1": [plex_fakes._movie("Film", 50, film)]},
+        seasons={"2": [plex_fakes._season("Show", "s", 1, 7, 70, first)]},
+        locations={"1": [str(films)], "2": [str(tv)]},
+    )
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    # Season one has a second episode, long aired, that Plex lacks.
+    tmdb = plex_fakes.FakeTmdb({70: plex_fakes._info(7, 70, "Show")})
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: tmdb)
+    adopt_run.prepare(
+        conn,
+        [
+            {"plex_library": "1", "kind": "movie", "folder": str(films)},
+            {"plex_library": "2", "kind": "tv", "folder": str(tv)},
+        ],
+    )
+
+    done = _until(_job(_finish(app, client_for())), "done").summary
+
+    assert (done["movies"], done["series"], done["wanted"], done["skipped"]) == (1, 1, 0, [])
+    assert wanted.wanted_movies(conn, lambda *_: True) == []
+    assert wanted.wanted_episodes(conn, lambda *_: True) == []
+    show = conn.execute("SELECT id FROM engine_series").fetchone()[0]
+    listed = [
+        {"season_number": 1, "episode_number": n, "tmdb_episode_id": 70 + n, "air_date_utc": aired}
+        for n, aired in ((1, "2020-01-01"), (2, "2020-01-08"), (3, "2030-01-01"))
+    ]
+    store.refresh_episodes(conn, show, listed, "2026-01-02T00:00:00+00:00")
+    assert [e["episode_number"] for e in wanted.wanted_episodes(conn, lambda *_: True)] == [3]
+
+
+def _two_film_libraries(conn, tmp_path) -> plex_fakes.FakePlex:
+    """Two libraries of one film each, with their folders saved."""
+    listed = {}
+    for library in ("1", "2"):
+        folder = f"{tmp_path}/films{library}"
+        path = plex_fakes._touch(f"{folder}/Film {library} (2020)/film.mkv")
+        listed[library] = [plex_fakes._movie(f"Film {library}", int(library), path)]
+        root = store.add_root_folder(conn, "movie", folder, "2026")
+        config_store.set_library_settings(
+            conn, library, kind="movie", root_folder_id=root, monitor_new="none"
+        )
+    conn.commit()
+    return plex_fakes.FakePlex(movies=listed)
+
+
+def test_a_reading_that_plex_cut_short_can_be_done_again_after_setup_finished(
+    app, client_for, conn, tmp_path, monkeypatch
+):
+    plex = _two_film_libraries(conn, tmp_path)
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t")
+    second = plex.movies.pop("2")  # listing it fails
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: plex_fakes.FakeTmdb({}))
+    client = client_for()
+
+    part = _until(_job(_finish(app, client)), "done").summary
+    _finish_setup(conn)
+    assert (part["movies"], part["owed_total"]) == (1, 1)
+    assert _setting(conn, "setup_source") == "plex_pending"
+
+    plex.movies["2"] = second
+    again = client.post("/api/setup/import/plex", json={})
+    rest = _until(_job(again.json()["id"]), "done").summary
+
+    assert (rest["movies"], rest["owed_total"]) == (1, 0)
+    assert _setting(conn, "setup_source") == "plex"
+
+
+def test_a_disk_that_does_not_answer_ends_the_reading_and_frees_the_next(
+    app, client_for, conn, tmp_path, monkeypatch
+):
+    plex = _two_film_libraries(conn, tmp_path)
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: plex_fakes.FakeTmdb({}))
+    back, real = threading.Event(), on_disk._size
+    monkeypatch.setattr(
+        on_disk, "_size", lambda path: real(path) if "films1" in path else back.wait(10) and None
+    )
+    monkeypatch.setattr(on_disk, "LOOK_SECONDS", 0.2)
+    client = client_for()
+
+    done = _until(_job(_finish(app, client)), "done").summary
+
+    assert (done["movies"], done["owed_total"]) == (1, 1)
+    assert "does not answer" in done["owed"][0]["reason"]
+    assert _setting(conn, "setup_source") == "plex_pending" and not setup_import.bringing_in()
+    back.set()
+
+
+@pytest.mark.parametrize("path", ["/api/setup/import/plex", "/api/setup/import/plex/scan"])
+def test_starting_a_reading_does_not_wait_for_a_plex_that_never_answers(
+    client_for, conn, monkeypatch, path
+):
+    release = threading.Event()
+
+    class Silent:
+        def __init__(self, *_):
+            release.wait(5)
+            raise ConnectionError("gone")
+
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t")
+    monkeypatch.setattr("mediaman.domain.library.metadata.plex.PlexClient", Silent)
+    client = client_for()
+    started = time.monotonic()
+
+    answer = client.post(path, json={})
+
+    took = time.monotonic() - started
+    release.set()
+    assert answer.status_code == 202, answer.text
+    assert took < 3
+
+
+def test_a_reading_takes_nothing_from_a_server_the_libraries_were_not_chosen_on(
+    client_for, conn, plex_set_up, monkeypatch
+):
+    plex = plex_fakes.FakePlex()
+    identity = type("Identity", (), {"machineIdentifier": "shed-id"})()
+    plex.server = type("Server", (), {"identity": lambda _: identity})()
+    insert_settings(conn, plex_libraries='["1"]', setup_plex_server="attic-id")
+    ran: list = []
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: object())
+    monkeypatch.setattr(adopt_run, "prepare", lambda *_: None)
+    monkeypatch.setattr(adopt_run, "run", lambda *a: ran.append(a))
+    client = client_for()
+
+    started = client.post("/api/setup/import/plex", json={"choices": []}).json()
+    job = _until(_job(started["id"]), "done", "failed")
+
+    assert (job.state, ran) == ("failed", [])
+    assert job.error["code"] == "other_server"
+
+
+def _stopped_move(client, monkeypatch, failure) -> tuple[str, setup_import._Job]:
+    """A move whose apply fails with *failure*, waited for until it has."""
+
+    def broken(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(service, "dry_run", lambda *a, **k: {"roots": []})
+    monkeypatch.setattr(service, "apply", broken)
+    job_id = _start_arr(client)
+    job = _until(_job(job_id), "ready")
+    client.post(f"/api/setup/import/{job_id}/apply")
+    return job_id, _until(job, "failed")
+
+
+def _silent_disk() -> Exception:
+    failure = service.MigrationError("The disk does not answer.")
+    failure.__cause__ = on_disk.DiskSilent("/media/tv")
+    return failure
+
+
+@pytest.mark.parametrize(
+    ("failure", "given_up"),
+    [
+        (service.FilesMissing(["one file is missing"]), "cancel"),
+        (service.MissingRootsError(["/media/tv"]), "finish"),
+        (_silent_disk(), "wait"),
+    ],
+    ids=["missing files", "missing folders", "silent disk"],
+)
+def test_a_move_a_disk_stopped_keeps_its_keys_to_try_again_until_it_is_given_up(
+    client_for, monkeypatch, caplog, failure, given_up
+):
+    caplog.set_level(logging.DEBUG)
+    client = client_for()
+    job_id, job = _stopped_move(client, monkeypatch, failure)
+
+    shown = client.get(f"/api/setup/import/{job_id}")
+    assert shown.json()["held"] is True
+    assert SONARR_KEY not in shown.text + caplog.text and RADARR_KEY not in shown.text + caplog.text
+
+    again = client.post(f"/api/setup/import/{job_id}/map", json={"root_map": ""})
+
+    assert again.status_code == 202, again.text
+    _until(job, "ready")
+    assert job.targets is not None
+    if given_up == "wait":
+        # Only now: the waits before this one must outlast a slow machine.
+        monkeypatch.setattr(setup_import, "_READY_SECONDS", 0.5)
+    client.post(f"/api/setup/import/{job_id}/apply")
+    _until(job, "failed")
+    if given_up == "cancel":
+        client.post(f"/api/setup/import/{job_id}/cancel")
+    elif given_up == "finish":
+        setup_import.let_waiting_moves_go()
+    deadline = time.monotonic() + 10
+    while job.ended_at is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert job.targets is None
+    assert client.get(f"/api/setup/import/{job_id}").json().get("held") is None
+
+
+def test_a_move_an_app_broke_off_keeps_no_keys(client_for, monkeypatch):
+    client = client_for()
+
+    job_id, job = _stopped_move(client, monkeypatch, service.ArrUnreachable("Sonarr is gone."))
+
+    _until(job, "failed")
+    assert job.targets is None
+    assert client.get(f"/api/setup/import/{job_id}").json().get("held") is None
+
+
+def _ends_at_once(job, *_args) -> None:
+    """Stands in for a job's own work: it is done as soon as it starts."""
+    job.state = "done"
+    setup_import._end(job)
+
+
+def test_after_setup_plex_may_be_read_again_while_files_it_did_not_find_are_left(
+    client_for, conn, monkeypatch
+):
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t", setup_source="plex")
+    _finish_setup(conn)
+    monkeypatch.setattr(setup_import, "_run_plex", _ends_at_once)
+    _holds_a_file(conn)
+    client = client_for()
+    assert client.post("/api/setup/import/plex", json={}).json()["error"] == "setup_done"
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES ('plex_reading_missing', '{\"1\": 2}')"
+    )
+    conn.commit()
+
+    assert client.post("/api/setup/import/plex", json={}).status_code == 202
+
+
+def test_after_setup_a_move_may_be_run_again_while_it_may_bring_more(client_for, conn, monkeypatch):
+    _finish_setup(conn)
+    monkeypatch.setattr(setup_import, "_run_arr", _ends_at_once)
+    client = client_for()
+    body = {"radarr": BODY["radarr"]}
+    assert client.post("/api/setup/import/arr/dry-run", json=body).json()["error"] == "setup_done"
+    service.note_move_start(conn, "amy", ["radarr"])
+
+    assert client.post("/api/setup/import/arr/dry-run", json=body).status_code == 202
+
+
+def _read_once(conn, tmp_path, monkeypatch, *, source="plex"):
+    """A finished install whose reading held library 1 alone, over two libraries of films."""
+    plex = _two_film_libraries(conn, tmp_path)
+    insert_settings(
+        conn,
+        plex_url="http://plex.example",
+        plex_token="t",
+        plex_libraries='["1", "2"]',
+        setup_read_libraries='["1"]',
+        setup_source=source,
+    )
+    _finish_setup(conn)
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: plex_fakes.FakeTmdb({}))
+    return plex
+
+
+def test_a_library_switched_on_after_setup_can_be_read_and_keeps_what_was_chosen_for_it(
+    client_for, conn, tmp_path, monkeypatch
+):
+    _read_once(conn, tmp_path, monkeypatch)
+    for library in ("1", "2"):
+        settings = config_store.get_library_settings(conn, library)
+        config_store.set_library_settings(
+            conn, library, kind="movie", root_folder_id=settings["root_folder_id"],
+            monitor_new="all",
+        )  # fmt: skip
+    client = client_for()
+
+    resp = client.post("/api/setup/import/plex", json={})
+
+    assert resp.status_code == 202, resp.text
+    _until(_job(resp.json()["id"]), "done")
+    follows = {
+        library: config_store.get_library_settings(conn, library)["monitor_new"]
+        for library in ("1", "2")
+    }
+    assert follows == {"1": "all", "2": "all"}
+    monitored = dict(conn.execute("SELECT title, monitored FROM engine_movies"))
+    assert monitored["Film 2"] == 1
+
+
+def test_a_reading_that_found_nothing_can_be_run_again_until_something_is_there(
+    client_for, conn, tmp_path, monkeypatch
+):
+    _read_once(conn, tmp_path, monkeypatch)
+    conn.execute("UPDATE settings SET value = '[\"1\", \"2\"]' WHERE key = 'setup_read_libraries'")
+    conn.commit()
+    client = client_for()
+
+    again = client.post("/api/setup/import/plex", json={})
+    assert again.status_code == 202, again.text
+    _until(_job(again.json()["id"]), "done")
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_movie_files").fetchone()[0] == 2
+    refused = client.post("/api/setup/import/plex", json={})
+    assert (refused.status_code, refused.json()["error"]) == (409, "setup_done")
+
+
+@pytest.mark.parametrize(
+    ("finished", "source", "mode", "starts"),
+    [
+        (True, "plex_pending", "on", True),
+        (False, "plex_pending", "on", False),
+        (True, "plex", "on", False),
+        (True, "plex_pending", "off", False),
+    ],
+)
+def test_a_reading_still_owed_starts_by_itself(
+    app, conn, tmp_path, monkeypatch, finished, source, mode, starts
+):
+    plex = _two_film_libraries(conn, tmp_path)
+    insert_settings(
+        conn,
+        plex_url="http://plex.example",
+        plex_token="t",
+        plex_libraries='["1", "2"]',
+        tmdb_read_token="t",
+        setup_source=source,
+    )
+    if finished:
+        _finish_setup(conn)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: None)
+    started = []
+    monkeypatch.setattr(setup_import, "_run_plex", _ends_at_once)
+    monkeypatch.setattr(
+        setup_import,
+        "_start",
+        lambda work, job, *args: (started.append(job.kind), work(job, *args)),
+    )
+
+    setup_import.read_if_owed(app, "amy", "")
+
+    assert started == (["plex"] if starts else [])
+
+
+def test_saving_the_tmdb_token_starts_a_reading_that_was_waiting_for_it(
+    app_factory, authed_client, conn, monkeypatch
+):
+    from mediaman.web.routes.settings import router as settings_router
+
+    admin = authed_client(app_factory(settings_router, conn=conn), conn, with_reauth=True)
+    asked = []
+    monkeypatch.setattr(setup_import, "read_if_owed", lambda app, actor, ip: asked.append(actor))
+
+    assert admin.put("/api/settings", json={"base_url": "http://mediaman.example"}).is_success
+    assert asked == []
+    assert admin.put("/api/settings", json={"tmdb_read_token": "a-made-up-token"}).is_success
+    assert len(asked) == 1
+
+
+def test_a_start_reads_what_is_still_owed(app, monkeypatch):
+    from mediaman import app as app_module
+
+    asked = []
+    monkeypatch.setattr(setup_import, "read_at_start", lambda app: asked.append(app))
+    monkeypatch.setattr(app_module.threading, "Thread", lambda **_: _NoThread())
+    app.state.config = type("Config", (), {"secret_key": "a" * 64})()
+
+    app_module._run_startup_reconciliation(app)
+
+    assert len(asked) == 1
+
+
+class _NoThread:
+    def start(self) -> None:
+        pass
+
+
+def _owed(conn, tmp_path, monkeypatch, **more):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    plex = _two_film_libraries(conn, tmp_path)
+    insert_settings(
+        conn,
+        plex_url="http://plex.example",
+        plex_token="t",
+        plex_libraries='["1", "2"]',
+        setup_source="plex_pending",
+        **more,
+    )
+    _finish_setup(conn)
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: None)
+
+
+def test_an_owed_reading_waits_for_the_tmdb_token(app, conn, tmp_path, monkeypatch):
+    _owed(conn, tmp_path, monkeypatch)
+    monkeypatch.setattr(setup_import, "_start", lambda *a: pytest.fail("a reading started"))
+
+    assert setup_import.read_if_owed(app, "amy", "") is None
+
+
+@pytest.mark.parametrize(("failures", "tries"), [(0, 1), (2, 3), (9, 4)])
+def test_a_reading_at_a_start_is_tried_again_a_few_times_while_plex_is_not_up(
+    app, conn, tmp_path, monkeypatch, failures, tries
+):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    ran = []
+
+    def run(job, *_args):
+        ran.append(job)
+        if len(ran) <= failures:
+            setup_import._fail(job, setup_import._PLEX_UNREADABLE)
+        else:
+            job.state = "done"
+        setup_import._end(job)
+
+    monkeypatch.setattr(setup_import, "_run_plex", run)
+    monkeypatch.setattr(setup_import, "_start", lambda work, *args: work(*args))
+    monkeypatch.setattr(setup_import, "_AGAIN_AFTER", (0, 0, 0))
+
+    setup_import._read_at_start(app)
+
+    assert len(ran) == tries
+
+
+def test_a_reading_mediaman_started_is_the_admins_own_and_not_another_sign_ins(
+    app, client_for, conn, tmp_path, monkeypatch
+):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    monkeypatch.setattr(setup_import, "_start", lambda *a: None)
+    job = setup_import.read_if_owed(app, "mediaman", "")
+    client = client_for()
+
+    told = client.get("/api/setup/import").json()
+
+    assert (told["job"]["id"], told["elsewhere"]) == (job.id, None)
+    assert client.get(f"/api/setup/import/{job.id}").json()["state"] == "running"
+    setup_import._end(job)
+    job.state = "done"
+
+
+@pytest.mark.parametrize("state", ["ready", "held"])
+def test_no_scan_takes_the_place_of_a_move_that_waits_to_be_applied(
+    client_for, conn, monkeypatch, state
+):
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t")
+    monkeypatch.setattr(setup_import, "_start", lambda *a: None)
+    monkeypatch.setattr(setup_import, "plex_connector", lambda *a: object())
+    client = client_for()
+    move = _job(_start_arr(client))
+    move.state = "ready" if state == "ready" else "failed"
+    move.held = state == "held"
+
+    resp = client.post("/api/setup/import/plex/scan")
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "busy")
+    assert client.get("/api/setup/import").json()["job"]["id"] == move.id
+    assert not move.stop
+    move.state, move.held = "done", False
+    setup_import._end(move)
+
+
+def test_a_reading_that_was_stopped_at_a_start_is_not_tried_again(app, conn, tmp_path, monkeypatch):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    ran = []
+
+    def run(job, *_args):
+        ran.append(job)
+        setup_import._fail(job, setup_import._CANCELLED)
+        setup_import._end(job)
+
+    monkeypatch.setattr(setup_import, "_run_plex", run)
+    monkeypatch.setattr(setup_import, "_start", lambda work, *args: work(*args))
+    monkeypatch.setattr(setup_import, "_AGAIN_AFTER", (0, 0, 0))
+
+    setup_import._read_at_start(app)
+
+    assert len(ran) == 1
+
+
+def test_an_owed_reading_leaves_a_move_held_with_its_keys(
+    app, client_for, conn, monkeypatch, tmp_path
+):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    monkeypatch.setattr(setup_import, "_start", lambda *a: None)
+    move = setup_import._Job(username="amy", kind="arr")
+    move.state, move.held = "failed", True
+    with setup_import._jobs_lock:
+        setup_import._jobs["another-session"] = move
+
+    assert setup_import.read_if_owed(app, "amy", "") is None
+    assert not move.stop
+    move.held = False
+    setup_import._end(move)
+
+
+def test_a_reading_by_hand_takes_away_the_ended_one_mediaman_started(
+    app, client_for, conn, monkeypatch, tmp_path
+):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    monkeypatch.setattr(setup_import, "_run_plex", _ends_at_once)
+    monkeypatch.setattr(setup_import, "_start", lambda work, *args: work(*args))
+    own = setup_import.read_if_owed(app, "mediaman", "")
+    setup_import._fail(own, setup_import._PLEX_UNREADABLE)
+
+    assert client_for().post("/api/setup/import/plex", json={}).status_code == 202
+
+    assert client_for().get("/api/setup/import").json()["job"] is None

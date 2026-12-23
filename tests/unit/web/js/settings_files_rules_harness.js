@@ -275,6 +275,15 @@ const scenarios = {
       ownPage: run(null, () => F.rules.useOwn('2')),
     };
   },
+  // What the page shows for a library nobody has chosen for.
+  unchosen: () => {
+    const of = (followNew) => {
+      unset();
+      F.data.follow_new = followNew;
+      return [F.rules.follows({}, true), F.rules.follows({}, false), F.rules.follows({ monitor_new: 'all' }, true)];
+    };
+    return { before: of(false), after: of(true) };
+  },
   // One library is set up and changed; the button sets up the other.
   alsoSaved: () => {
     unset();

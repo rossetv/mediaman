@@ -20,7 +20,7 @@ from mediaman.domain.engine.clients import checks, nzbget_setup
 from mediaman.domain.engine.indexers import search
 from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import engine_downloading
@@ -927,3 +927,23 @@ def test_what_is_known_is_answered_without_asking_nzbget(api, working, net):
     # Nothing is made of folders that were not looked at, or of categories NZBGet was not asked for.
     assert {lib["state"] for lib in body["libraries"] if lib["folder"]} == {"unknown"}
     assert "checking" not in _read(api)
+
+
+def test_a_library_whose_disk_is_away_is_told_though_its_empty_folder_is_still_there(
+    api, working, conn, folders, monkeypatch
+):
+    films = folders / "films"
+    (films / "Harbour Lights (2019)").mkdir()
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, '1')",
+            (f"library_seen:{films}",),
+        )
+    (films / "Harbour Lights (2019)").rmdir()
+    monkeypatch.setattr(presence, "SILENT_S", 0)
+
+    (told,) = [p for p in _read(api)["problems"] if p["code"] == "folder_missing"]
+
+    assert (told["what"], told["level"], told["path"]) == ("away", "stop", str(films))
+    assert told["kinds"] == ["movie"]
+    assert told["text"] == presence.why_away(conn, str(films))

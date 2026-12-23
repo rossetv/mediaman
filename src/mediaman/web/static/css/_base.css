@@ -18,8 +18,8 @@
 :root { color-scheme: dark; }
 /* Where the scrollbar takes room, that is kept from the start: first kept as a pop-up opens, it
    would change what 1vw measures, and what is sized by it would shrink behind the pop-up. The
-   player's picture has the whole window. */
-html:not(.has-player) { scrollbar-gutter: stable; }
+   player's picture has the whole window. Weak enough for a page to say otherwise. */
+:where(html:not(.has-player)) { scrollbar-gutter: stable; }
 
 html, body {
   background: var(--bg);

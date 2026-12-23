@@ -1,0 +1,123 @@
+/**
+ * setup/tmdb.js — the TMDB part: the Read Access Token, checked with TMDB before it is saved.
+ */
+(function () {
+  'use strict';
+
+  var MM = window.MM;
+  var ui = MM.setup.ui;
+
+  var API_PAGE = 'https://www.themoviedb.org/settings/api';
+  /* TMDB's other key, which is not the one mediaman uses. */
+  var SHORT_KEY = /^[0-9a-f]{32}$/i;
+  /* This much arriving at once was pasted, not typed. */
+  var PASTED = 20;
+
+  function why(err) {
+    if (err.error === 'reauth_cancelled') return 'Not saved: saving the token needs your password.';
+    if (err.status === 429) return 'Too many tries in a row. Wait a minute, then try again.';
+    if (String(err.error).indexOf('auth_failed') === 0) return 'TMDB didn’t accept this token. Copy all of it, from “eyJ” to the end.';
+    if (err.error === 'network_error') return ui.say(err);
+    return 'mediaman couldn’t reach TMDB. Check its internet connection, then press Enter to try again.';
+  }
+
+  function ask(body) {
+    var check = null;
+    function wire(form) {
+      var input = form.querySelector('[name="tok"]');
+      var box = form.querySelector('[data-field="tok"]');
+      var help = box.querySelector('.fs-help');
+      var forget = ui.draft(form, 'tmdb');
+      /* What was typed before is back in the field, and is no new paste. */
+      var length = input.value.length, tried = '', busy = false;
+
+      check = function (asked) {
+        var token = input.value.trim();
+        if (busy) return;
+        if (!token) {
+          if (asked) ui.refuse(form, 'tok', 'Paste the token first.');
+          return;
+        }
+        if (!asked && token === tried) return;
+        tried = token;
+        if (SHORT_KEY.test(token)) { ui.refuse(form, 'tok', 'That’s the short API key. The one you need is called API Read Access Token.'); return; }
+        if (token.length < 40) { ui.refuse(form, 'tok', 'That’s too short. The token is long and starts with eyJ.'); return; }
+        send(token);
+      };
+
+      function send(token) {
+        var live = body.live(), typed = { tmdb_read_token: token };
+        busy = true;
+        box.classList.add('is-busy');
+        input.readOnly = true;
+        input.removeAttribute('aria-invalid');
+        help.classList.remove('is-bad');
+        help.textContent = 'Checking with TMDB…';
+        MM.reauth.run(function () { return MM.api.post('/api/settings/test/tmdb', typed); })
+          .then(function () { return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); }); })
+          .then(function () {
+            forget();
+            input.value = '';
+            input.setAttribute('placeholder', 'Saved');
+            box.classList.remove('is-busy');
+            box.classList.add('is-ok');
+            help.textContent = 'TMDB accepts it.';
+            /* The page reads its state again as the part is done. */
+            if (live()) body.after(450, function () { body.done('Titles and posters are ready'); });
+            else body.ctx.reload().catch(function () {});
+          }, function (err) {
+            busy = false;
+            box.classList.remove('is-busy');
+            input.readOnly = false;
+            if (live()) ui.refuse(form, 'tok', why(err));
+          });
+      }
+
+      input.addEventListener('input', function () {
+        var grew = input.value.length - length;
+        length = input.value.length;
+        /* After the page has cleared the field's last refusal, which this same event does. */
+        if (grew >= PASTED) body.after(0, check);
+      });
+      input.addEventListener('change', function () { check(); });
+    }
+    return {
+      lead: 'mediaman looks up every film and show at TMDB. It’s free, and nothing can be asked for without it.',
+      html: '<ol class="fs-how"><li><span>Sign in to TMDB, or make a free account, and open its API page.</span>' +
+        '<a class="btn btn--secondary btn--lg" href="' + API_PAGE + '" target="_blank" rel="noreferrer noopener">Open TMDB<span aria-hidden="true">↗</span><span class="sr-only"> in a new tab</span></a></li>' +
+        '<li><span>Copy the <b>API Read Access Token</b>, the long one.</span></li><li class="fs-how__f">' +
+        ui.field({ name: 'tok', label: 'Paste it here', type: 'password', help: 'It’s checked as soon as you paste it.' }) + '</li></ol>',
+      wire: wire,
+      submit: function () { check(true); },
+    };
+  }
+
+  /* What the page's own check of the saved token says. */
+  function verdict(check) {
+    if (!check) return ui.msg('Checking the saved token', '', 'now');
+    if (check.ok) return ui.msg('TMDB accepts the saved token', '', 'ok');
+    return String(check.error || '').indexOf('auth_failed') === 0
+      ? ui.msg('TMDB doesn’t accept the saved token', 'Replace it with a new one.')
+      : ui.msg('mediaman couldn’t check the saved token', ui.esc(check.message || 'TMDB didn’t answer.'), 'warn');
+  }
+
+  /* A token is saved: whether TMDB still takes it. */
+  function done(body) {
+    return {
+      html: '<div data-said></div>',
+      acts: '<button type="button" class="btn btn--secondary btn--lg" data-go="ask" data-dir="1">Replace the token</button>',
+      wire: function (form) {
+        var said = form.querySelector('[data-said]'), drawn = '';
+        body.watch(function (ctx) {
+          var now = verdict(ctx.tmdb);
+          if (now !== drawn) said.innerHTML = drawn = now;
+        });
+      },
+    };
+  }
+
+  MM.setup.part('tmdb', {
+    start: function (ctx) { return ctx.state.tmdb ? 'done' : 'ask'; },
+    stages: { ask: ask, done: done },
+  });
+})();

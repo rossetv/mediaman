@@ -1748,3 +1748,11 @@ def test_a_user_row_shows_the_address_and_which_emails_they_get() -> None:
         ["d@x.example", ["Emails off"], "Change email"],
         ["No email", [], "Add email"],
     ]
+
+
+def test_giving_up_a_move_is_asked_first_and_says_deleting_comes_back_on() -> None:
+    asked = _run("forgetAsked")
+
+    title, body = asked["move"]
+    assert "deleting" in title and "deletes and evicts again" in body
+    assert asked["left"][0] == "Remove the Sonarr and Radarr settings?"

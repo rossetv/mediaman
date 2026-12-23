@@ -84,6 +84,8 @@ class Candidate:
     status: str
     reason: str | None = None
     paths: tuple[str, ...] = ()
+    #: Its latest watch by anyone, None when nobody is known to have watched it.
+    watched_at: datetime | None = None
 
     @property
     def evictable(self) -> bool:
@@ -498,6 +500,7 @@ def line_for(
                 status=state,
                 reason=reason,
                 paths=_files(r),
+                watched_at=t.watched,
             )
         )
     return line

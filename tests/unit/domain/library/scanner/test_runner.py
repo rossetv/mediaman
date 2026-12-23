@@ -247,3 +247,24 @@ class TestLibraryPlexDidNotAnswerFor:
         summary = self._scan(conn, {"9": "Plex does not list it"}, ids=("9",), listed=())
 
         assert runner.scan_end(summary) == ("error", runner.SCAN_FAILED_NO_LIBRARY)
+
+
+@pytest.mark.parametrize("says", ["shed-id", None])
+def test_neither_sync_nor_scan_reads_a_server_that_is_not_the_noted_one(conn, says):
+    _seed_plex_settings(conn, ["1"])
+    _set_setting(conn, "setup_plex_server", "attic-id")
+    conn.execute("UPDATE settings SET value = 'attic-id' WHERE key = 'setup_plex_server'")
+    conn.commit()
+    plex = _make_plex_mock([{"id": "1", "title": "Movies", "type": "movie"}])
+    plex.server.identity.return_value.machineIdentifier = says
+    with (
+        patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=plex),
+        patch("mediaman.domain.library.scanner.engine.ScanEngine") as engine,
+        patch("mediaman.platform.crypto.decrypt_value", return_value="fake-token"),
+    ):
+        synced = runner.run_library_sync(conn, "test-secret")
+        scanned = runner.run_scan_from_db(conn, "test-secret")
+
+    engine.assert_not_called()
+    assert synced["skipped_reason"] == scanned["skipped_reason"]
+    assert "Plex" in scanned["skipped_reason"]

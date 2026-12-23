@@ -174,8 +174,10 @@
 html.page-held:not(.has-space, .has-ttl, .has-tv-remote) body {
   overflow: hidden;
 }
-/* The scrollbar that goes with the scrolling keeps its room (_base.css). A browser that cannot
-   keep it keeps the page's width at least, on a page that had one (MM.dom.holdPage marks it). */
+/* The scrollbar that goes with the scrolling keeps its room on a page that had one
+   (MM.dom.holdPage marks it), one that keeps none from the start (the setup page) included. A
+   browser that cannot keep the room keeps the page's width at least. */
+html.page-bar { scrollbar-gutter: stable; }
 @supports not (scrollbar-gutter: stable) {
   html.page-bar body { padding-right: var(--page-bar, 0); }
 }

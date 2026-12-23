@@ -61,6 +61,7 @@ EVICTION_DISK_ACTIONS = (
     "eviction_limit",
     "eviction_allowed",
     "eviction_resumed",
+    "room_asked",
 )
 _WAITING_ACTIONS = ("eviction_waiting", "eviction_limit")
 #: A title that was evicted, or in a trial run would have been, and what the room was for.

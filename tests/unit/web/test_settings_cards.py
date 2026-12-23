@@ -204,18 +204,20 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
     } == _logos()
 
 
-def test_the_overview_shows_every_service_s_logo_and_links_to_its_row() -> None:
+def test_the_overview_shows_each_extra_service_s_logo_and_links_to_its_row() -> None:
+    # Plex, TMDB and email are rows of their own, drawn by the page.
+    extras = ("omdb", "ai", "docker")
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
     html = env.get_template("settings/_sec_overview.html").render(settings={})
-    assert sorted(re.findall(r'data-ov-service="(\w+)"', html)) == sorted(SERVICES)
-    for service in SERVICES:
+    assert sorted(re.findall(r'data-ov-service="(\w+)"', html)) == sorted(extras)
+    for service in extras:
         tile = html[html.index(f'data-ov-service="{service}"') :]
         tile = tile[: tile.index("</li>")]
         assert f'href="#intg-{service}"' in tile, service
         assert f'href="#logo-{MARKS.get(service, service)}"' in tile, service
-        # Each is listed once, on the services card and not again under Extras.
+        # Each is listed once.
         assert html.count(f'href="#intg-{service}"') == 1, service
     assert "OMDB" not in html
 
@@ -266,9 +268,6 @@ def test_the_email_card_shows_the_fields_and_mark_of_its_provider(saved, shown, 
     cards = card[: card.index('id="intg-ai"')]
     assert re.findall(r'data-prov="(\w+)"[^>]*\s+aria-checked="true"', cards) == [shown]
     assert card.index(f'href="#logo-{mark}"') < card.index("intg-card-bd")
-    overview = env.get_template("settings/_sec_overview.html").render(settings=saved)
-    tile = overview[overview.index('data-ov-service="email"') :]
-    assert tile.index(f'href="#logo-{mark}"') < tile.index("</li>")
 
 
 def test_a_connected_service_is_a_dot_named_connected_with_no_words() -> None:
