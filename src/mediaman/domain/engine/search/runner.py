@@ -90,6 +90,7 @@ from mediaman.domain.engine.decide.rank import (
     merge_twins,
     name_key,
     rank,
+    spares_titles,
     uncovered,
 )
 from mediaman.domain.engine.decide.reading import scene_season
@@ -993,7 +994,8 @@ class SearchRunner:
                         requested_by=requested_by,
                         asked=theirs,
                         only_way=only_way and missing,
-                        spared=any(_key(c) in spared for c in (pick, *pick.fallbacks)),
+                        spared=spares_titles(pick, ctx)
+                        or any(_key(c) in spared for c in (pick, *pick.fallbacks)),
                         still_wanted=few.gate(
                             ctx.unit,
                             partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
@@ -2219,15 +2221,7 @@ class SearchRunner:
                     ):
                         verdict = self._for_the_gaps(conn, verdict, ctx, aired, free_left, bad)
                     if _key(candidate) in spared:
-                        verdict = replace(
-                            verdict,
-                            rejections=tuple(
-                                replace(r, reason=Reason.NO_SPARE_ROOM)
-                                if r.reason is Reason.NO_SPACE
-                                else r
-                                for r in verdict.rejections
-                            ),
-                        )
+                        verdict = _beside_the_others(verdict)
                     verdicts[_key(candidate)] = verdict
             except sqlite3.Error:
                 # The database failing is no fault of this post's.
@@ -2269,10 +2263,14 @@ class SearchRunner:
             active=ctx.active - others,
             evicted=ctx.evicted - others,
         )
+        part = replace(pack, episode_ids=gaps)
+        if spares := spares_titles(part, ctx):
+            free = allowance.room_for(conn, ctx, free, {_key(pack)})(pack)
         found = self._verdict(conn, pack, as_if, aired, free, bad)
         if any(r.kind is not RejectionKind.ROOM for r in found.rejections):
             return verdict
-        return replace(found, candidate=replace(pack, episode_ids=gaps))
+        found = replace(found, candidate=part)
+        return _beside_the_others(found) if spares else found
 
     def _verdict(
         self,
@@ -2359,6 +2357,15 @@ class SearchRunner:
             ],
             (now + kept).isoformat(),
         )
+
+
+def _beside_the_others(verdict: Verdict) -> Verdict:
+    """*verdict* on a release no title goes for: what it lacks is room beside the others."""
+    said = tuple(
+        replace(r, reason=Reason.NO_SPARE_ROOM) if r.reason is Reason.NO_SPACE else r
+        for r in verdict.rejections
+    )
+    return replace(verdict, rejections=said)
 
 
 def _claim(conn: sqlite3.Connection, job_id: int, now: str) -> sqlite3.Row | None:

@@ -83,6 +83,15 @@ def fills_gaps(c: Candidate, ctx: TitleContext) -> bool:
     return any(scene_season(e) in series.seasons and e.id not in held for e in ctx.episodes)
 
 
+def spares_titles(c: Candidate, ctx: TitleContext) -> bool:
+    """Whether fewer than half the episodes of a pack that fills gaps are to come of it: all of it
+    has to be fetched, and no title goes for so little."""
+    series = c.parsed.series
+    if series is None or not fills_gaps(c, ctx):
+        return False
+    return 2 * len(c.episode_ids) < sum(scene_season(e) in series.seasons for e in ctx.episodes)
+
+
 def uncovered(c: Candidate, covered: set[int], ctx: TitleContext) -> Candidate | None:
     """*c* for what those taken, which hold *covered*, leave to it; None where it cannot go
     with them. Only a pack that fills gaps is cut down."""

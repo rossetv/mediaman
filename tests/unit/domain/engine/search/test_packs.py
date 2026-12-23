@@ -13,7 +13,8 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import ReleaseGone
 from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.search import runner
+from mediaman.domain.engine.live import unwritten
+from mediaman.domain.engine.search import runner, wishes
 
 from .everyday_home import NOW, Home, _file, post
 
@@ -206,6 +207,20 @@ def test_another_copy_of_a_file_there_still_takes_the_whole_pack(home):
     home.run_waiting()
 
     assert _holds(home, PACK) == [1, 2]
+
+
+@pytest.mark.parametrize(("here", "waits"), [(9, False), (5, True)])
+def test_titles_go_for_a_pack_only_while_half_of_it_is_missing(home, monkeypatch, here, waits):
+    there = {n: f"Example.Show.S01E{n:02d}.1080p.WEB-DL.x264-OLD" for n in range(1, here + 1)}
+    show = _season(home, 10, here=there)
+    home.indexer(post(PACK, gb=60))
+    monkeypatch.setattr(unwritten, "free_on", lambda _folder: 20 * 1024**3)
+    monkeypatch.setattr(unwritten, "_usage", lambda _path: (10**15, 20 * 1024**3))
+
+    home.press(Unit("tv", show, 1))
+
+    assert home.client.sent == []
+    assert bool(wishes.claims(home.conn, home.now)) is waits
 
 
 # --- A pack of several seasons -----------------------------------------------
