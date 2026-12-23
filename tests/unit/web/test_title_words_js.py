@@ -317,10 +317,20 @@ def test_a_season_an_admin_deleted_is_told_so_and_an_admin_may_get_it_back() -> 
         ["season", gone, True, now],
         ["season", {**gone, "askable": False}, False, now],
     )
-    assert line["text"] == "Season 9 was deleted by an admin."
+    assert line["text"] == "Season 9 was deleted."
     assert line["link"] == {"act": "get", "text": "Get it back", "seasons": [9]}
-    assert (row["text"], row["press"]["act"]) == ("Deleted by an admin", "get")
+    assert (row["text"], row["press"]["act"]) == ("Deleted", "get")
     assert (theirs["text"], theirs["press"]) == ("Deleted by an admin", None)
+    folds = _ask(["run", [gone, gone], now, True], ["run", [gone, gone], now, False])
+    assert [r["text"] for r in folds] == ["Deleted", "Deleted by an admin"]
+
+
+def test_a_show_all_of_which_was_deleted_tells_a_viewer_alone_who_did_it() -> None:
+    d, now = _title("ttl_none_show")
+    now = _deleted(now, 1, 2, 3)
+    admins, viewers = _ask(["line", d, now, True], ["line", d, now, False])
+    assert admins["text"] == "Deleted."
+    assert viewers["text"] == "An admin deleted this show, and only an admin can bring it back."
 
 
 def _deleted(now: dict, *numbers: int) -> dict:
@@ -585,7 +595,7 @@ SEASONS = {
     8: ("wait", "Getting it", "Cancel"),
     9: ("dl", "Nearly there", None),
     10: ("off", "Out 14 Mar 2027", "Get it then"),
-    11: ("off", "Deleted by an admin", None),
+    11: ("off", "Deleted", None),
     12: ("off", "Can’t be asked for yet", None),
     13: ("part", "5 of 8 here", None),
     14: ("lost", "Not available yet", "Cancel"),

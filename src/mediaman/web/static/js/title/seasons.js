@@ -549,7 +549,7 @@
     var k = kind(r[0]).split('|')[0];
     var row = li.firstChild;
     var head = row.firstChild;
-    var said = MM.title.words.run(r.map(function (s) { return s.now; }), page().now());
+    var said = MM.title.words.run(r.map(function (s) { return s.now; }), page().now(), page().admin);
     var eps = r.reduce(function (n, s) { return n + size(s); }, 0);
     li.classList.toggle('is-open', on);
     row.classList.toggle('is-away', k === 'none' || k === 'evicted');

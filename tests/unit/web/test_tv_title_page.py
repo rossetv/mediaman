@@ -278,7 +278,7 @@ def test_a_film_watched_to_its_end_elsewhere_keeps_no_place() -> None:
 
 def test_a_deleted_season_says_so_to_an_admin_and_offers_to_bring_it_back() -> None:
     said = _run("removed")
-    assert "Deleted by an admin." in said
+    assert "Deleted." in said
     assert "Press OK to get it back." in said
 
 

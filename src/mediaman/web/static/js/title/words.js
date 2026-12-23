@@ -16,7 +16,7 @@
  *                            the title's own answer holds of it: {episode_count, year, air_date}
  *                              mark     here, part, dl, wait, room, look, lost, off
  *                              press    {act, text} or null, act: get, keep, cancel
- *   run(list, now)           alike seasons folded into one row: {mark, text}
+ *   run(list, now, admin)    alike seasons folded into one row: {mark, text}
  *   episode(m, s, now)       what is said of an episode of season *s* that is not here
  *   told()                   what is said over a season nothing of which is to be had yet
  *   room(size)               what it takes and what is spare, of an admin's {low, high, spare, evicts}
@@ -415,7 +415,7 @@
       return say(nameOf(d, fresh.number) + ' is out, but not here yet.', { link: get('Get it', fresh) });
     }
     if (have && removed && admin) {
-      return say(nameOf(d, removed.number) + ' was deleted by an admin.', { link: get('Get it back', removed) });
+      return say(nameOf(d, removed.number) + ' was deleted.', { link: get('Get it back', removed) });
     }
     if (!have && can.length > 1) {
       var out = can.filter(function (s) { return s.status !== 'not_out'; }).length;
@@ -424,7 +424,7 @@
       if (out) return say(plural(out, 'season') + ' now' + later + '. Or pick below.');
     }
     if (!have && seasons.every(function (one) { return !one.number || one.refusal === 'removed'; })) {
-      return say(admin ? 'An admin deleted this show.' : 'An admin deleted this show, and only an admin can bring it back.');
+      return say(admin ? 'Deleted.' : 'An admin deleted this show, and only an admin can bring it back.');
     }
     if (!soon) return now.follows ? say('New seasons come by themselves.') : null;
     var when = soon.airs ? ' comes out on ' + day(soon.airs) + '.' : ' isn’t out yet.';
@@ -584,6 +584,9 @@
     return copySaid((copy.copy === 'better' ? 'A better copy' : 'Another copy') + (known(copy.episode) ? ' of episode ' + copy.episode : copy.some ? ' of ' + copy.some + ' episodes' : ''), copy, now);
   };
 
+  /* Who did it tells a viewer why it is gone. */
+  function deletedSaid(admin) { return admin ? 'Deleted' : 'Deleted by an admin'; }
+
   function seasonRow(s, admin, now, listed) {
     var checks = s.checks || 0;
     var count = checks ? (s.all || 0) + checks : s.all || s.out || listed.episode_count;
@@ -608,7 +611,7 @@
       return row('here', lead + W.copyOf(s, { copy: asCopy(s), outage: now.outage }));
     }
     if (s.part) return broughtRow(s, now);
-    if (s.refusal === 'removed') return row('off', 'Deleted by an admin', { press: admin ? get('Get back') : null });
+    if (s.refusal === 'removed') return row('off', deletedSaid(admin), { press: admin ? get('Get back') : null });
     if (s.refusal === 'leaving') return row('here', lead + 'About to be evicted', { press: admin ? { act: 'keep', text: 'Keep' } : null });
     if (s.refusal === 'not_listed') return row('off', lead + 'Can’t be asked for yet');
     if (s.status === 'held') return row('here', s.airs && s.out ? 'All ' + s.out + ' out so far are here' : episodes || 'Here');
@@ -626,7 +629,7 @@
   }
 
   /* What every season of a fold has in common: the caller folds only those alike. */
-  function ofRun(list, now) {
+  function ofRun(list, now, admin) {
     var s = list[0];
     if (s.part) {
       if (s.part.state === 'coming') return 'Not out yet';
@@ -634,7 +637,7 @@
       var why = held(s.part);
       return why ? heldText(s.part, why) : SEARCHED[s.part.state] ? 'Looking for a copy' : 'On their way';
     }
-    if (s.refusal === 'removed') return 'Deleted by an admin';
+    if (s.refusal === 'removed') return deletedSaid(admin);
     if (s.refusal === 'leaving') return 'About to be evicted';
     if (s.refusal === 'not_listed') return 'Can’t be asked for yet';
     if (s.status === 'held') return 'All here';
@@ -646,9 +649,9 @@
     return when.every(function (w) { return w === when[0]; }) ? when[0] : 'Evicted';
   }
 
-  W.run = function (list, now) {
+  W.run = function (list, now, admin) {
     now = now || {};
-    return { mark: W.season(list[0], false, now).mark, text: ofRun(list, now) };
+    return { mark: W.season(list[0], false, now).mark, text: ofRun(list, now, admin) };
   };
 
   W.episode = function (m, s, now) {
