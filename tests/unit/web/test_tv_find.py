@@ -32,11 +32,11 @@ def test_the_list_holds_what_was_asked_for_and_is_one_press_from_either_side_of_
         "Lanterns [Play]",
         "# On the way",
         "Kites [12 min left]",
-        "Post [Not available yet]",
+        "Post [Still looking]",
         "# Not out yet",
         "Orbit [In cinemas from 14 March]",
         "# Not found",
-        "Moon [Not available yet]",
+        "Moon [Still looking]",
     ]
     assert (out["focused"], out["left"], out["back"], out["right"]) == (
         "A",
@@ -72,12 +72,12 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024 · 34%", "12 min left", 66],
         ["Film · 2024", "52%", 48],
         ["Show · 2024 · Season 4 · 9%", "20 min left", 91],
-        ["Film · 2024", "Nearly there", 0],
-        ["Film · 2024", "Getting it", 100],
+        ["Film · 2024", "Almost ready", 0],
+        ["Film · 2024", "Waiting its turn", 100],
         ["Film · 2024", "Waiting for space", 100],
         ["Film · 2024", "!Getting it", 100],
-        ["Film · 2024", "Looking for a copy", 100],
-        ["Film · 2024", "Not available yet", 100],
+        ["Film · 2024", "Still looking", 100],
+        ["Film · 2024", "Still looking", 100],
         ["Film · 2024", "At home from 14 March", 100],
         ["Film · 2024", "Not out yet", 100],
         # Its day but not the words for it: no date is made up here.
@@ -143,7 +143,7 @@ def test_quick_oks_on_play_ask_for_one_play_and_none_reaches_the_film(times, gap
 def test_back_to_a_row_that_has_left_is_on_the_row_that_took_its_place() -> None:
     out = _run("rowGone")
     assert out["under"] == "title" and out["at"] == ["Moon"]
-    assert out["seen"] == ["# On the way", "Kites [12 min left]", "Moon [Getting it]"]
+    assert out["seen"] == ["# On the way", "Kites [12 min left]", "Moon [Waiting its turn]"]
 
 
 def test_nothing_of_the_person_before_shows_or_is_counted_once_another_is_chosen() -> None:
@@ -289,7 +289,7 @@ def test_back_from_a_title_asked_for_is_on_it_in_the_same_search_as_it_stands_no
     out = _run("askedFor")
     assert out["opened"] == "title tmdb-movie-Kites"
     assert (out["top"], out["value"], out["focused"]) == ("search", "kit", "Kites")
-    assert out["seen"] == ["# Not here yet", "Kitchen [Get]", "Kites [Looking for a copy]"]
+    assert out["seen"] == ["# Not here yet", "Kitchen [Get]", "Kites [Still looking]"]
 
 
 def test_a_reload_puts_back_the_words_their_finds_and_the_focus() -> None:
