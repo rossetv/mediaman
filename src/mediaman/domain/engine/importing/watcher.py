@@ -20,7 +20,8 @@ A held grab never waits for a person. Each round looks whether its job is back, 
 there, and tries its import again. How it ends says its reason (run.ending): one that may come right
 fails after ``PATIENCE_SECONDS`` in which the client and the disk answered, and the next release is
 grabbed; one whose cause is ours is tried on and blames nothing; one that waits for room or a disk
-goes on once that is there. A job that was lost says nothing of its release, so the same one may be
+goes on once that is there. While several titles in a row stop for one cause (run.cannot_file) none
+of them fails for it. A job that was lost says nothing of its release, so the same one may be
 fetched again, but a title loses ``LOST_A_DAY`` downloads a day at most.
 
 A job of ours found paused by itself is resumed, unless too much of it is missing, and then it has
@@ -105,6 +106,8 @@ from mediaman.domain.engine.importing.run import (
     ImportResult,
     Judge,
     Result,
+    cannot_file,
+    cause,
     disk_look,
     ending,
     library_root,
@@ -1217,6 +1220,7 @@ class Watcher:
         held = self._held(conn)
         kept = {grab["tracking_id"] for grab in held} | self._pending.keys()
         self._patience = {t: had for t, had in self._patience.items() if t in kept}
+        stops_all = cannot_file(conn) if held else None
         for grab in held:
             tracking = grab["tracking_id"]
             if tracking in self._pending:
@@ -1231,7 +1235,9 @@ class Watcher:
                 logger.warning("%s was not tried again: %s", grab["release_title"], exc)
             except Exception:
                 logger.exception("%s could not be tried again", grab["release_title"])
-            if answered is not None:
+            if stops_all is not None and cause(str(grab["last_error"])) == stops_all.what:
+                self._patience.pop(tracking, None)  # its time begins once that is over
+            elif answered is not None:
                 self._spend(conn, grab, answered)
 
     def _spend(self, conn: sqlite3.Connection, grab: sqlite3.Row, answered: bool) -> None:

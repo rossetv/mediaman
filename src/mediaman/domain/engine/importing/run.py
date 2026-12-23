@@ -127,6 +127,7 @@ from mediaman.domain.engine.importing.transfer import (
 )
 from mediaman.domain.engine.importing.watching import Old, Playing, Watching
 from mediaman.domain.engine.library import namesakes, presence, store
+from mediaman.domain.engine.problems import CannotFile, CannotFileFor
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
@@ -141,7 +142,7 @@ from mediaman.platform.storage import (
     unavailable_folder,
 )
 from mediaman.platform.storage.deletion import _SIDECAR_EXTENSIONS, _extension, _is_sidecar
-from mediaman.shared.time import now_iso
+from mediaman.shared.time import now_iso, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -231,6 +232,20 @@ _ENDINGS = {
 }
 #: What the system answers where mediaman may not write or read, or the disk is full.
 _OURS = {errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT}
+#: Which of the causes that may stop every download a reason is of, by how it starts.
+_CAUSES: dict[str, CannotFileFor] = {
+    NO_FOLDER: "no_folder",
+    UNUSABLE: "no_folder",
+    NO_ROOT: "no_folder",
+    CANNOT_READ: "no_folder",
+    NOT_UNPACKED: "not_unpacked",
+    f"{Failure.PERMISSION_DENIED}:": "not_writable",
+    f"{Failure.IO_ERROR}:": "not_writable",
+    _NO_PLACE: "not_writable",
+    "[Errno ": "not_writable",
+}
+#: So many different titles in a row stopped for one cause are no fault of theirs.
+TITLES_IN_A_ROW = 3
 _ERRNO = re.compile(r"\[Errno (\d+)\]")
 
 
@@ -241,6 +256,36 @@ def ending(reason: str) -> Ending:
             return how
     said = _ERRNO.search(reason)
     return Ending.OURS if said and int(said[1]) in _OURS else Ending.RETRIES
+
+
+def cause(reason: str) -> CannotFileFor | None:
+    """Which cause that may stop every download *reason* is of; None for one of this one alone,
+    and for a full disk."""
+    said = _ERRNO.search(reason)
+    if said and int(said[1]) in (errno.ENOSPC, errno.EDQUOT):
+        return None
+    return next((what for start, what in _CAUSES.items() if reason.startswith(start)), None)
+
+
+def cannot_file(conn: sqlite3.Connection) -> CannotFile | None:
+    """The one cause for which downloads of ``TITLES_IN_A_ROW`` titles sent since the last import
+    were not put in the library; None where there is none. While there is, no release is blamed for
+    it."""
+    stopped: dict[CannotFileFor, list[sqlite3.Row]] = {}
+    for row in conn.execute(
+        "SELECT kind, title_id, tracking_id, last_error, created_at FROM engine_grabs"
+        " WHERE state IN ('held', 'importing', 'failed') AND last_error IS NOT NULL"
+        " AND created_at > COALESCE("
+        "(SELECT MAX(state_since) FROM engine_grabs WHERE state = 'imported'), '') ORDER BY id"
+    ):
+        if what := cause(row["last_error"]):
+            stopped.setdefault(what, []).append(row)
+    for what, rows in stopped.items():
+        if len({(row["kind"], row["title_id"]) for row in rows}) >= TITLES_IN_A_ROW:
+            since = parse_iso_utc(min(row["created_at"] for row in rows))
+            kinds = tuple(sorted({row["kind"] for row in rows}))
+            return CannotFile(what, since, kinds, library_root(conn, rows[-1]["tracking_id"]))
+    return None
 
 
 #: A row of ``engine_grabs`` named g that waits for a person to fix something.

@@ -11,7 +11,14 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.engine import config_store, health_check, news_server, problems, read_cache
+from mediaman.domain.engine import (
+    config_store,
+    health_check,
+    news_server,
+    problems,
+    read_cache,
+    state,
+)
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadAddressError,
@@ -581,3 +588,28 @@ def test_a_moment_of_silence_from_nzbget_is_no_problem_to_who_reads_often_and_a_
     paused = silent
     # Nor does an answer from long ago stand in.
     assert codes(600) == {"nzbget_never"}
+
+
+def test_three_titles_that_could_not_be_filed_are_told_of_from_what_is_stored(conn, secret_key):
+    at = NOON.isoformat()
+    root = store.add_root_folder(conn, "movie", "/library/films", at)
+    for number in range(3):
+        assert "cannot_file" not in [p.code for p in _find(conn, secret_key).problems]
+        film = store.add_movie(
+            conn, tmdb_id=number + 1, title="Film", now=at, root_folder_id=root, path=f"f{number}"
+        )
+        grab = state.begin_grab(
+            conn, tracking_id=f"trk-{number}", kind="movie", title_id=film, movie_id=film,
+            release_title="Film", origin="press", now=at,
+        )  # fmt: skip
+        for step in ("queued", "downloading"):
+            state.set_grab_state(conn, grab, step, at)
+        state.set_grab_state(conn, grab, "held", at, error="permission_denied: x", our_fault=True)
+
+    told = _problem(conn, secret_key, "cannot_file")
+    assert (told.what, told.path, told.kinds, told.since) == (
+        "not_writable",
+        "/library/films",
+        ("movie",),
+        NOON,
+    )

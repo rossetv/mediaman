@@ -20,8 +20,9 @@ from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import DownloadClientError, JobStatus
 from mediaman.domain.engine.importing import run, watcher
 from mediaman.domain.engine.importing.transfer import Failure
+from mediaman.domain.engine.library import store
 
-from .test_watcher import _at, _Client, _Films, _job, _state
+from .test_watcher import NOW, _at, _Client, _Films, _job, _state
 
 HALF_AN_HOUR = watcher.PATIENCE_SECONDS
 
@@ -48,12 +49,15 @@ class _Home(_Films):
         if self.fault is None:
             return super().hand_over(job, local_path)
         future: Future[Any] = Future()
-        if _state(self.conn, self.gid) != "importing":
-            state.set_grab_state(self.conn, self.gid, "importing", watcher._iso(self.clock[0]))
+        (gid,) = self.conn.execute(
+            "SELECT id FROM engine_grabs WHERE tracking_id = ?", (job.tracking_id,)
+        ).fetchone()
+        if _state(self.conn, gid) != "importing":
+            state.set_grab_state(self.conn, gid, "importing", watcher._iso(self.clock[0]))
         if isinstance(self.fault, Exception):
             future.set_exception(self.fault)
         else:
-            future.set_result(self.importer._held(self.conn, self.gid, self.fault))
+            future.set_result(self.importer._held(self.conn, gid, self.fault))
         return future
 
     def until_over(self, most: float) -> float:
@@ -384,6 +388,52 @@ def test_a_title_that_loses_its_downloads_is_not_fetched_a_fourth_time_within_a_
     home.rounds(2)
     assert _state(home.conn, home.gid) == "failed" and len(home.searched) == 3
     assert home.blocked() == 0
+
+
+# --- a cause that stops them all ------------------------------------------------------------
+
+
+def _stop_two_others(home: _Home) -> None:
+    """Hold a download of each of two more titles for *home*'s fault."""
+    for number in range(2):
+        title = store.add_movie(home.conn, tmdb_id=50 + number, title="Another", now=NOW)
+        gid = state.begin_grab(
+            home.conn, tracking_id=f"other-{number}", kind="movie", title_id=title,
+            release_title=f"Other.{number}", origin="press", now=NOW, movie_id=title,
+        )  # fmt: skip
+        _at(home.conn, gid, "downloading")
+        home.client.finished.append(replace(home.job, tracking_id=f"other-{number}"))
+
+
+def test_a_cause_that_stops_three_titles_blames_none_and_is_over_with_the_first_success(home):
+    home.fault = run.NOT_UNPACKED
+    _stop_two_others(home)
+
+    home.until_over(3 * HALF_AN_HOUR)
+    stopped = run.cannot_file(home.conn)
+    assert stopped is not None and (stopped.what, stopped.kinds) == ("not_unpacked", ("movie",))
+    assert home.blocked() == 0 and home.searched == []
+
+    home.fault = None
+    home.until_over(watcher.MAX_RETRY_SECONDS)
+    assert _state(home.conn, home.gid) == "imported" and run.cannot_file(home.conn) is None
+
+
+def test_one_title_that_stops_three_times_is_blamed_as_any(home):
+    home.fault = run.NOT_UNPACKED
+    title = state.get_grab(home.conn, home.gid)["title_id"]
+    for number in range(3):
+        home.until_over(2 * HALF_AN_HOUR)
+        assert _state(home.conn, home.gid) == "failed"
+        assert run.cannot_file(home.conn) is None
+        home.gid = state.begin_grab(
+            home.conn, tracking_id=f"trk-{number}", kind="movie", title_id=title,
+            release_title=f"Film.{number}", origin="retry", now=watcher._iso(home.clock[0]),
+            movie_id=title,
+        )  # fmt: skip
+        _at(home.conn, home.gid, "downloading")
+        home.client.finished = [replace(home.job, tracking_id=f"trk-{number}")]
+    assert len(home.searched) == 3
 
 
 # --- what is paused -------------------------------------------------------------------------

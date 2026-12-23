@@ -31,6 +31,8 @@ Kind = Literal["movie", "tv", "anime"]
 NzbgetAnswer = Literal[
     "ok", "silent", "name", "refused", "login", "add_only", "password_unreadable"
 ]
+#: Why finished downloads cannot be put in the library.
+CannotFileFor = Literal["no_folder", "not_unpacked", "not_writable"]
 LibraryTrouble = Literal[
     "category_missing",
     "folder_unseen",
@@ -81,6 +83,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "library_away": ("file", "folder"),
     "may_not_delete": ("file", "folder"),
     "not_moved_over": ("file", "engine"),
+    "cannot_file": ("file", "folder"),
 }
 CODES = tuple(_CODES)
 
@@ -119,6 +122,16 @@ _RANK = {"stop": 0, "setup": 1, "warn": 2, "wait": 3}
 _SETUP_STEPS = {"engine": -1, "nzbget": 0, "library": 1, "folder": 1}
 _EXPIRY_WARNS_DAYS = 30
 _NAME_GONE_AFTER = timedelta(hours=24)
+_CANNOT_FILE = {
+    "no_folder": "A folder that finished downloads go through can’t be used, so nothing gets into the"
+    " library. Check NZBGet’s category folders and the folder names in Settings, Downloading.",
+    "not_unpacked": "NZBGet doesn’t unpack what it downloads, so nothing gets into the library. Check"
+    " Unpack in NZBGet under Settings, Unpack.",
+    "not_writable": "mediaman can’t write to {path}, so finished downloads don’t get into the"
+    " library. Check the disk and the folder’s permissions.",
+}
+#: The troubles of a library's folder that say as much of a download that cannot be put there.
+_SAYS_AS_MUCH = frozenset({"not_writable", "folder_unseen", "folder_missing"})
 _KIND_WORDS = {"movie": "films", "tv": "TV", "anime": "anime"}
 
 
@@ -218,6 +231,18 @@ class LibraryFacts:
 
 
 @dataclass(frozen=True)
+class CannotFile:
+    """Downloads of several titles in a row that could not be put in the library for one cause."""
+
+    what: CannotFileFor
+    #: When the first of them was sent.
+    since: datetime | None
+    kinds: tuple[Kind, ...]
+    #: The library folder of the latest of them; None where it has none.
+    path: str | None = None
+
+
+@dataclass(frozen=True)
 class Facts:
     mode: str
     now: datetime
@@ -233,6 +258,7 @@ class Facts:
     #: Another download client is saved as well.
     second_client: bool = False
     libraries: tuple[LibraryFacts, ...] = ()
+    cannot_file: CannotFile | None = None
     #: Plex is connected.
     plex: bool = True
     #: Library folders mediaman may not delete from, each with its kind.
@@ -258,6 +284,8 @@ def judge(facts: Facts) -> list[Problem]:
         found += _nzbget(facts.nzbget)
     found += _indexers(facts.indexers, facts.now)
     found += _libraries(facts.libraries)
+    if facts.cannot_file is not None:
+        found += _cannot_file(facts.cannot_file, found)
     if facts.nzbget is not None and facts.nzbget.renames:
         found.append(
             _problem(
@@ -549,6 +577,28 @@ def _indexers(indexers: Iterable[IndexerFacts], now: datetime) -> list[Problem]:
             )
         )
     return found
+
+
+def _cannot_file(stopped: CannotFile, found: Iterable[Problem]) -> list[Problem]:
+    """That downloads cannot be put in the library; none where a problem of *found* says so."""
+    for problem in found:
+        kinds = {"tv" if kind == "anime" else kind for kind in problem.kinds}
+        says = problem.code in _SAYS_AS_MUCH and stopped.what != "not_unpacked"
+        if says and kinds & set(stopped.kinds):
+            return []
+    path = stopped.path if stopped.what == "not_writable" else None
+    text = _CANNOT_FILE[stopped.what].format(path=path or "the library folder")
+    return [
+        _problem(
+            "cannot_file",
+            "stop",
+            text,
+            kinds=stopped.kinds,
+            since=stopped.since,
+            what=stopped.what,
+            path=path,
+        )
+    ]
 
 
 def _days(count: int) -> str:
