@@ -265,6 +265,22 @@ def list_library_settings(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def has_anime_library(conn: sqlite3.Connection) -> bool:
+    """Whether an anime library is set up: one with a folder."""
+    return any(
+        lib["kind"] == "anime" and lib["root_folder_id"] is not None
+        for lib in list_library_settings(conn)
+    )
+
+
+def download_kind(conn: sqlite3.Connection, kind: str) -> str:
+    """The kind of library whose download category, and so folder, a title of *kind* uses.
+
+    An anime with no anime library goes with TV, however it is searched for.
+    """
+    return "tv" if kind == "anime" and not has_anime_library(conn) else kind
+
+
 # === Indexers ===
 
 

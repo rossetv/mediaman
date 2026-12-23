@@ -36,9 +36,10 @@ def test_a_confirm_is_named_by_its_title_and_described_by_its_body() -> None:
 def test_a_confirm_is_not_answered_by_the_rest_of_a_double_click_on_what_asked() -> None:
     out = _run("stray")
     assert out["doubleClick"] == [None, None, None]
-    # nor before it could be read, as where a second tap on a phone counts as a first: the dialog
-    # stays, and only a key on Cancel shuts it that soon
-    assert out["early"] == [None, None, None] and out["cancelKey"] is False
+    # nor by a second tap, which a touch screen does not number
+    assert out["early"] == [None, None, None]
+    # but a key on Cancel shuts it that soon
+    assert out["cancelKey"] is False
     assert out["meant"] == [True, False, False]
     assert out["byKey"] == [True, False]
 
@@ -47,11 +48,9 @@ def test_a_confirm_can_be_answered_after_the_clock_was_put_back_under_it() -> No
     assert _run("stray")["meant"] == [True, False, False]
 
 
-def test_a_confirm_is_answered_by_a_run_of_clicks_that_began_in_it() -> None:
+def test_a_confirm_is_answered_by_a_run_of_clicks_that_began_in_it_and_not_on_what_asked() -> None:
     out = _run("stray")
-    assert out["run"] == [True, True, False]
-    # but still not before it could be read, nor by a run that began on what asked
-    assert out["soon"] == [None, None]
+    assert out["run"] is True
     assert out["strayRun"] == [None, None, None]
 
 

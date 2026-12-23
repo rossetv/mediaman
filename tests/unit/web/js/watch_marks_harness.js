@@ -479,15 +479,15 @@ const scenarios = {
         return i < 0 ? own.call(this) : { top: 200 + i * 50, bottom: 250 + i * 50, left: 0, right: 40, width: 40, height: 50 };
       };
       // A click that stops where it is told to, as a browser's does.
-      const dispatch = (target) => {
+      const dispatch = (target, detail) => {
         let stopped = false;
-        const e = { target, detail: 1, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { stopped = true; } };
+        const e = { target, detail, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { stopped = true; } };
         e.stopPropagation = e.stopImmediatePropagation;
         // The document's listeners first, as a capture listener of it goes before the button's own.
         (p.doc.listeners.click || []).slice().forEach((fn) => { if (!stopped) fn(e); });
         for (let n = target; n && !stopped; n = n.parentNode) (n.listeners.click || []).forEach((fn) => { if (!stopped) fn(e); });
       };
-      Node.prototype.click = function () { dispatch(this); };
+      Node.prototype.click = function () { dispatch(this, 0); };
       p.open(a);
       const thumbB = b.querySelector('[data-card-rate]');
       const at = (y) => ({ pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: 20, clientY: y, target: thumbB });
@@ -498,7 +498,7 @@ const scenarios = {
         await c.pass(700);
       }
       send(p.win.pointerup, { type: 'pointerup', ...at(210) });
-      if (!slide) dispatch(thumbB);
+      if (!slide) dispatch(thumbB, 1);
       await c.pass(100);
       return { calls: p.calls, aShut: !a.classList.contains('is-lifted'), bOpen: b.classList.contains('is-lifted') };
     };

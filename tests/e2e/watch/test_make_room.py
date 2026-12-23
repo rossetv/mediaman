@@ -61,6 +61,7 @@ class _Phone:
         self.page.click(".dl-chip")
         self.page.wait_for_selector(f".dlp.is-open {ROOM}")
         capture.settle(self.page)
+        self.page.wait_for_timeout(450)  # a person's next press, not the second of a double tap
 
     def _room(self, route: Any) -> None:
         if route.request.method == "GET":
@@ -181,6 +182,7 @@ def test_delete_is_nowhere_that_make_room_was(
         spots = [(left + 1, top + 1), (far - 1, top + 1), (left + 1, low - 1), (far - 1, low - 1)]
         for spot in [*spots, ((left + far) / 2, (top + low) / 2)]:
             if not page.locator(MAKE).count():
+                page.wait_for_timeout(450)
                 page.touchscreen.tap(*phone.middle(ROOM))
                 page.wait_for_selector(MAKE)
             page.wait_for_timeout(700)

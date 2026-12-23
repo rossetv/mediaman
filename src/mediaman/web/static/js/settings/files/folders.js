@@ -236,7 +236,9 @@
     list.addEventListener('click', function (e) {
       var bin = e.target.closest('[data-forget]');
       if (bin) {
+        var still = MM.dom.moving();
         forget(+bin.getAttribute('data-forget'), sync);
+        still();
         input.focus({ preventScroll: true });
         return;
       }

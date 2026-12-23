@@ -232,7 +232,13 @@ def test_an_older_answer_does_not_replace_a_newer_one() -> None:
 
 
 def test_the_rest_of_a_double_click_neither_closes_the_dialog_nor_asks_again() -> None:
-    assert _run("doubleClick") == {"open": True, "ids": [2, 3, 4], "stays": True, "closed": True}
+    assert _run("doubleClick") == {
+        "open": True,
+        "early": 0,
+        "ids": [2, 3, 4],
+        "stays": True,
+        "closed": True,
+    }
 
 
 def test_the_row_is_found_where_it_was_left() -> None:
@@ -289,7 +295,7 @@ def test_a_session_that_ends_stops_the_run_without_a_question_about_leaving() ->
 
 
 def test_enter_held_down_does_not_press_what_comes_next() -> None:
-    assert _run("held") == {"prevented": [False, True], "soon": True, "later": False}
+    assert _run("held") == {"soon": True, "later": False}
 
 
 def test_all_films_are_unticked_or_ticked_at_once_while_none_is_added() -> None:

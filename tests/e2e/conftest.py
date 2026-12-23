@@ -7,13 +7,16 @@ fetched the browsers.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
+import math
 import os
 import socket
 import subprocess
 import sys
 import time
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -98,10 +101,39 @@ def _env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("MEDIAMAN_")}
 
 
+# A page takes a press this soon after the one before for the second of a double tap, and what the
+# first has brought is not pressed by it (core/dom.js). A person's next press comes later.
+_NEXT_PRESS_MS = 450
+
+
+def _at_a_persons_pace(press):
+    """*press*, a page's or a locator's, no sooner after the page's last than a person's next.
+    A test of quick presses makes them with ``page.mouse`` or ``page.touchscreen``."""
+
+    @functools.wraps(press)
+    def paced(self, *args, **kwargs):
+        page = getattr(self, "page", self)
+        wait = _NEXT_PRESS_MS - (time.monotonic() - _pressed.get(page, -math.inf)) * 1000
+        if wait > 0:
+            page.wait_for_timeout(wait)
+        try:
+            return press(self, *args, **kwargs)
+        finally:
+            _pressed[page] = time.monotonic()
+
+    return paced
+
+
+_pressed: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
 @pytest.fixture(scope="session")
 def playwright():
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Locator, Page, sync_playwright
 
+    for kind in (Page, Locator):
+        for name in ("click", "tap", "check", "uncheck"):
+            setattr(kind, name, _at_a_persons_pace(getattr(kind, name)))
     with sync_playwright() as driver:
         yield driver
 

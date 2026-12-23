@@ -593,6 +593,8 @@
   /* What is said under a row, `line` as texts and {code}. */
   function sayBox(s) {
     var box = el('div', 'play-on__say' + (s.bad ? ' is-bad' : '') + (s.seen ? '' : ' is-new'));
+    // On a phone the sheet grows up from its foot, which brings these buttons under the finger.
+    if (!s.seen) MM.dom.placed(sheet.node);
     s.seen = true;
     box.setAttribute('role', s.bad ? 'alert' : 'status');
     box.appendChild(el('b', '', s.title));
@@ -1047,6 +1049,7 @@
     say = null;
     limit = false;
     (host.into || document.body).appendChild(node);
+    MM.dom.placed(node);
     draw();
     if (host.grow) {
       node.setAttribute('aria-modal', 'true');

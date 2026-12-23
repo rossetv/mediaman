@@ -82,9 +82,11 @@ async function page(answers = {}, { sections = false } = {}) {
     UIFeedback: { toast() {}, success() {}, confirm: () => Promise.resolve(true) },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
   load('core/api.js');
+  load('core/dom.js');
   ctx.MM.reauth = { run: (fn) => fn() };
   ctx.MM.you = { shown: () => true, go: (p, o) => went.push(o && o.replace ? [p, 'replace'] : [p]), up: () => went.push(['up']), retitle() {} };
   ctx.MM.settings = {};

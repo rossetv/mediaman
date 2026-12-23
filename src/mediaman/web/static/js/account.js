@@ -787,10 +787,12 @@
       cancel.type = 'button';
       [input, cancel, save].forEach(function (node) { form.appendChild(node); });
       row.appendChild(form);
+      MM.dom.placed(row);
       function shut() {
         if (isBusy(save)) return;
         var held = MM.dom.focusStillIn(row);
         var opener = fill(tv);
+        MM.dom.placed(row);
         if (held) opener.focus({ preventScroll: true });
       }
       cancel.addEventListener('click', shut);

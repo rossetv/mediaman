@@ -656,6 +656,7 @@
     land();
     closeMenus();
     isOpen = true;
+    MM.dom.placed(root);
     root.hidden = false;
     root.inert = false;
     root.classList.remove('is-under');

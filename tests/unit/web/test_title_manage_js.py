@@ -70,6 +70,10 @@ def test_the_question_opens_on_cancel_and_cancel_sends_nothing() -> None:
     assert out == {"sent": [], "open": True, "focus": "go", "go": "Delete 2 seasons · 40 GB"}
 
 
+def test_the_second_tap_on_a_row_chooses_nothing_in_the_view_it_opened() -> None:
+    assert _run("twiceOnARow") == {"early": 0, "sent": 1}
+
+
 def test_a_double_press_asks_once_and_sends_once_and_an_early_yes_does_nothing() -> None:
     assert _run("doublePress") == {"asked": 1, "early": 0, "sent": 1}
 
