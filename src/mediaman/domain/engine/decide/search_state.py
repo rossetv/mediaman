@@ -117,7 +117,7 @@ def enqueue(
     season = _season_param(unit)
     with own_transaction(conn):
         row = conn.execute(
-            "SELECT id, priority FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+            "SELECT id, priority, reason FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
             " AND season_number IS ? AND started_at IS NULL AND finished_at IS NULL"
             " ORDER BY id LIMIT 1",
             (unit.kind, unit.title_id, season),
@@ -129,12 +129,13 @@ def enqueue(
                 (unit.kind, unit.title_id, season, reason, priority, requested_by, now),
             )
             return int(cur.lastrowid or 0)
-        if reason == "press":
-            # When it was last asked for is read from here.
-            conn.execute(
-                "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?", (now, row["id"])
-            )
         if priority > row["priority"]:
+            # When it was last asked for is read from here. A press that waits keeps its place,
+            # and a retry the moment what has come or been stopped since is counted from.
+            if reason == "press" and row["reason"] != "retry":
+                conn.execute(
+                    "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?", (now, row["id"])
+                )
             conn.execute(
                 "UPDATE engine_search_jobs SET reason = ?, priority = ?,"
                 " requested_by = COALESCE(?, requested_by) WHERE id = ?",
