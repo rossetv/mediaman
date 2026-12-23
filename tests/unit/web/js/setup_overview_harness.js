@@ -213,6 +213,16 @@ async function learned() {
   return { then: open_, again: said(t) };
 }
 
+async function warnedOf() {
+  const about = (code, level, more) => ({ ...down(code, 'nzbget'), level, ...more });
+  const of = async (problems) => { const t = await open({}, nzbget(problems)); return said(t); };
+  return {
+    warn: await of([about('folder_slow', 'warn', { about: 'folder' })]),
+    passes: await of([about('nzbget_busy', 'wait', { text: 'NZBGet is busy' })]),
+    ownRow: await of([about('may_not_delete', 'warn', { about: 'folder' })]),
+  };
+}
+
 async function pressedUnanswered() {
   let answer;
   const t = await open({}, new Promise((done) => { answer = done; }), {}, { known: nzbget([]) });
@@ -237,7 +247,7 @@ async function downloadingUnread() {
   return { ...said(t), marked: t.q('.conn-dot').classList.contains('lost') };
 }
 
-const scenarios = { sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
+const scenarios = { warnedOf, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

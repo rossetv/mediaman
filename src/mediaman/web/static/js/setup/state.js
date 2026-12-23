@@ -122,6 +122,17 @@
     });
   }
 
+  /* A part that is connected. What Downloading warns of it takes its tick, and is said over the rows
+     of Overview: `mark` is 'bad', or 'wait' where it passes by itself and the line says it. */
+  function connected(title, line, downloading, about, waits) {
+    var p = part(title, line, 'ok', true);
+    var warned = downloading.state !== 'trial' && problems(downloading, about, ['warn']).some(function (x) {
+      return x.code !== 'may_not_delete'; // has a row of its own
+    });
+    if (warned || waits) p.mark = warned ? 'bad' : 'wait';
+    return p;
+  }
+
   /* With nothing read of downloading, the state's own list of gaps is all there is to go on. */
   function unread(s, gap) { return (s.progress.missing || []).indexOf(gap) < 0; }
 
@@ -151,7 +162,7 @@
     /* What is known without asking NZBGet: it is not ticked before it has answered. */
     if (downloading.checking) return part('Downloads', CHECKING.nzbget, 'now', true);
     var waits = problems(downloading, about, ['wait'])[0];
-    return part('Downloads', waits ? waits.text : 'Through NZBGet', 'ok', true);
+    return connected('Downloads', waits ? waits.text : 'Through NZBGet', downloading, about, waits);
   }
 
   function indexer(s, downloading) {
@@ -166,7 +177,7 @@
     if (stop) return part('Somewhere to search', MM.settings.downloadingWords.problem(stop, downloading).title, 'bad', false);
     var waits = problems(downloading, ['indexer'], ['wait'])[0];
     var names = list.length > 2 ? many(list.length, 'indexer', 'indexers') : list.map(function (x) { return x.name; }).join(' and ');
-    return part('Somewhere to search', waits ? waits.text : names, 'ok', true);
+    return connected('Somewhere to search', waits ? waits.text : names, downloading, ['indexer'], waits);
   }
 
   /* What the row says while its part is being checked. */

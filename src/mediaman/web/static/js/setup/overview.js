@@ -223,6 +223,7 @@
         });
         var own = OWN[name] && OWN[name](s);
         var p = own ? { title: own[0], line: own[1], state: where === 'on' ? 'ok' : '' } : parts[name];
+        if (p.mark) p = Object.assign({}, p, { state: p.mark });
         /* With nothing checked, nothing is ticked. */
         row.set({ title: p.title, line: p.line, state: lost && p.state === 'ok' ? '' : p.state, bad: p.state === 'bad',
           act: where === 'on' || p.state ? null : ACT[name] });

@@ -68,6 +68,15 @@ def test_a_fault_learned_while_open_is_said_in_place_and_has_its_card_at_the_nex
     assert seen["again"]["left"] == ["nzbget"]
 
 
+def test_what_downloading_warns_of_has_no_tick():
+    seen = _out()["warnedOf"]
+
+    assert (seen["warn"]["mark"], seen["warn"]["ticks"]) == ("bad", 4)
+    assert (seen["passes"]["line"], seen["passes"]["ticks"]) == ("NZBGet is busy", 4)
+    # Deleting has a row of its own that says so.
+    assert (seen["ownRow"]["mark"], seen["ownRow"]["ticks"]) == ("ok", 5)
+
+
 def test_nzbgets_row_pressed_before_it_answered_opens_once_it_has():
     assert _out()["pressedUnanswered"] == {"before": [], "after": ["nzbget"]}
 
