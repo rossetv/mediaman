@@ -47,7 +47,7 @@ from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import gone, namesakes, presence
+from mediaman.domain.engine.library import namesakes, presence
 from mediaman.domain.engine.live import actions, events, ticker
 from mediaman.domain.engine.live.config import (
     DbStatusStore,
@@ -442,11 +442,6 @@ class Runtime:
 
         def look_over() -> None:
             # Not on the ticker's thread: it reads videos, and a disk that hangs would hold it.
-            if engine_mode() == "on":
-                try:
-                    gone.look_over(self._connect(), self._clock(), should_stop=lambda: tk.stopping)
-                except Exception:
-                    logger.exception("looking for deleted files failed")
             try:
                 namesakes.look_over(self._connect(), should_stop=lambda: tk.stopping)
             except Exception:
