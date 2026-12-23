@@ -230,6 +230,23 @@ def test_a_shows_original_title_another_show_has_takes_no_post(home):
     assert home.client.sent == []
 
 
+def _panels(home: Home) -> tuple[int, int]:
+    home.indexer(post("Panel.Night.UK.S01E01.1080p.WEB-DL.H264-GRP"))
+    british, namesake = home.show("Panel Night"), home.show("Panel Night UK")
+    _told(home, "series", british, {"name": "Panel Night", "origin_country": ["GB"]})
+    return british, namesake
+
+
+@pytest.mark.parametrize("way", ["press", "feed"])
+def test_a_shows_own_name_wins_over_another_shows_country_mark(home, way):
+    _, namesake = _panels(home)
+
+    home.press(Unit("tv", namesake)) if way == "press" else home.poll()
+
+    taken = home.conn.execute("SELECT title_id FROM engine_grabs").fetchall()
+    assert [row[0] for row in taken] == [namesake]
+
+
 def test_a_show_written_with_its_country_in_full_is_taken(home):
     home.indexer(post(_episode(".Australia")))
 
