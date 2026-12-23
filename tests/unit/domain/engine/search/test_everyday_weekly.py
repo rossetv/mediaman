@@ -159,3 +159,62 @@ def test_a_press_that_takes_over_a_waiting_search_starts_a_new_daily_week(home):
     home.press(film)
 
     assert planner.due_searches(home.conn, home.now + DAY) != []
+
+
+def _a_week_daily_then_weekly(times, start):
+    """The times of *times*, searches from *start* on, keep to that rhythm."""
+    week = [t for t in times if t < start + 7 * DAY]
+    assert max(_gaps([start, *week])) <= DAY and week[-1] > start + 5 * DAY
+    assert set(_gaps([t for t in times if t >= start + 9 * DAY])) == {7 * DAY}
+
+
+def _sent_long_after_it_was_asked_for(home):
+    """An old film that only now has a copy posted, sent by its weekly search."""
+    _old_film(home)
+    indexer = home.indexer(post("Example.Film.2019.1080p.BluRay.x264-ALPHA", hours=-240))
+    _searched(home, 18)
+    assert home.client.sent
+    indexer.posts.clear()
+
+
+def test_an_old_film_whose_download_fails_is_searched_daily_for_a_week_again(home):
+    _sent_long_after_it_was_asked_for(home)
+    failed = home.now - NOW
+
+    home.fail()
+
+    _a_week_daily_then_weekly(_searched(home, 30), failed)
+
+
+def test_an_old_film_another_copy_is_asked_of_is_searched_daily_for_a_week(home, monkeypatch):
+    _sent_long_after_it_was_asked_for(home)
+    engine = _engine(home, monkeypatch)
+    # The download is days old by now, so its own week is over.
+    home.now += 10 * DAY
+    (item,) = engine.queue()
+    asked = home.now - NOW
+    # Its own thread would share this test's one connection; the search runs here instead.
+    monkeypatch.setattr(home.parts[0], "_start_now", lambda _job: None)
+
+    engine.retry(item.ref)
+    home.run_waiting()
+
+    _a_week_daily_then_weekly(_searched(home, 30), asked)
+
+
+@pytest.mark.parametrize("copies", [3, 12], ids=["runs out of copies", "gives up"])
+def test_a_film_whose_every_copy_fails_is_in_the_end_searched_weekly(home, copies):
+    _old_film(home)
+    indexer = home.indexer(
+        *(post(f"Example.Film.2019.1080p.BluRay.x264-GROUP{n}") for n in range(copies))
+    )
+    home.search_due()
+    sent = 0
+    while len(home.client.sent) > sent:
+        sent = len(home.client.sent)
+        home.fail()
+    indexer.posts.clear()
+
+    times = _searched(home, 40)
+
+    assert set(_gaps([t for t in times if t >= 9 * DAY])) == {7 * DAY}

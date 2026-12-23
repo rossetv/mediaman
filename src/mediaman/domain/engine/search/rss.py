@@ -539,6 +539,7 @@ class RssLoop:
                 out_at=w.out_at,
                 unit=None if outage else w.unit,
                 asked_at=asked_at(w.unit),
+                counted_from=progress.counted_from,
             )
             if due > now:
                 continue

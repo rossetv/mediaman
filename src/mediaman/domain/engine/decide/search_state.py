@@ -90,6 +90,8 @@ class SearchProgress:
     unnamed_packs: bool = False
     #: No indexer answered the latest to finish.
     unanswered: bool = False
+    #: The latest grab or reset of failures, from when these searches count; None before any.
+    counted_from: datetime | None = None
 
 
 def _season_param(unit: Unit) -> int | None:
@@ -630,4 +632,5 @@ def progress_of_jobs(
         no_space=last == NO_SPACE,
         unnamed_packs=last == UNNAMED_PACKS,
         unanswered=last == UNAVAILABLE,
+        counted_from=start,
     )

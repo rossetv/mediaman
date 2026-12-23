@@ -13,8 +13,9 @@ When a missing unit is searched:
 - otherwise after each search that found nothing, waiting twice as long each time, from 15
   minutes up to a day (a movie with no release date is searched this way from when it is
   wanted);
-- weekly, a week after it aired, came out or was asked for (added, or last pressed), on a
-  weekday and hour of the title's own;
+- weekly, a week after it aired, came out, was asked for (added, pressed, or another copy
+  asked of it) or was last grabbed or had its failures reset, on a weekday and hour of the
+  title's own;
 - weekly, once its failed downloads have reached the cap and it gave up;
 - weekly while a movie's release date is still to come, and again on that date.
 
@@ -37,7 +38,7 @@ from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import namesakes, wanted
-from mediaman.domain.engine.state import GAVE_UP_SQL
+from mediaman.domain.engine.state import GAVE_UP_SQL, TRIED_ANOTHER
 from mediaman.shared.time import parse_iso_utc
 
 # Past the first day too: an evening show airs after its date has ended in UTC.
@@ -181,11 +182,12 @@ def next_search_at(
     unit: Unit | None = None,
     asked_at: datetime | None = None,
     unanswered: bool = False,
+    counted_from: datetime | None = None,
 ) -> datetime:
     """When a missing unit is next due; a time at or before ``now`` means it is due now.
 
     ``searches`` and ``last_searched_at`` are its searches since it was last grabbed or
-    reset; ``not_before`` is a time its failure record holds it back until, and ``out_at``
+    reset, which was at ``counted_from``; ``not_before`` is a time its failure record holds it back until, and ``out_at``
     a movie's release date. Without ``unit`` it never turns weekly for its age, nor while
     its latest search is ``unanswered``: that one has not looked.
     """
@@ -208,7 +210,8 @@ def next_search_at(
         due = now if last_searched_at is None else last_searched_at + backoff(searches)
     to_come = out_at is not None and out_at > now
     if unit is not None and last_searched_at is not None and not (to_come or unanswered):
-        started = max((t for t in (last_aired, out_at, asked_at) if t is not None), default=None)
+        since = (last_aired, out_at, asked_at, counted_from)
+        started = max((t for t in since if t is not None), default=None)
         # By when it is due, not by now, so that the time shown ahead is the one that comes.
         if started is not None and due - started >= DAILY_FOR:
             due = _weekly_slot(unit, last_searched_at + BACKOFF_MAX)
@@ -227,13 +230,20 @@ def _weekly_slot(unit: Unit, earliest: datetime) -> datetime:
 
 
 def asked_times(conn: sqlite3.Connection) -> Callable[[Unit], datetime | None]:
-    """When each unit was last asked for: its title added, or pressed for since."""
+    """When a person last asked for each unit: its title added, pressed for, or another copy
+    asked of one of its downloads. The searches and grabs that follow by themselves do not count,
+    so a title whose every copy fails still settles."""
     times: dict[tuple[str, int, int | None], datetime] = {}
     for kind, title_id, season, at in conn.execute(
         "SELECT 'movie', id, NULL, added_at FROM engine_movies"
         " UNION ALL SELECT 'tv', id, NULL, added_at FROM engine_series"
         " UNION ALL SELECT kind, title_id, season_number, created_at FROM engine_search_jobs"
         " WHERE reason = 'press'"
+        " UNION ALL SELECT g.kind, g.title_id, e.season_number, g.state_since FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " WHERE g.state = 'cancelled' AND g.last_error LIKE ?",
+        (f"{TRIED_ANOTHER}%",),
     ):
         if (when := parse_iso_utc(at)) is not None:
             key = (kind, title_id, season)
@@ -278,6 +288,7 @@ def _missing_due(
             unit=item.unit,
             asked_at=asked_at(item.unit),
             unanswered=progress.unanswered,
+            counted_from=progress.counted_from,
         )
         if when <= now:
             gave_up = record is not None and record["gave_up_at"] is not None

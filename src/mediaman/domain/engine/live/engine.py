@@ -878,6 +878,7 @@ class LiveEngine:
                         unit=unit,
                         asked_at=asked_at(unit),
                         unanswered=progress.unanswered,
+                        counted_from=progress.counted_from,
                     ),
                     gave_up=gave_up_at is not None,
                 )
