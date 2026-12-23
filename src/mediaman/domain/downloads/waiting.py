@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Literal, NotRequired, TypedDict, get_args
 
 from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.space import is_making
 from mediaman.domain.downloads.titles import Built, Item, Part, Row
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -77,6 +78,8 @@ class WaitRow(TypedDict):
     size: WaitSize | None
     #: What still has to be freed for it.
     room_bytes: int | None
+    #: There, and true, while titles are going for the room.
+    making: NotRequired[bool]
     why: Literal["asked", "new_ep", "person_copy"]
     #: An admin's: the copy chosen by hand is coming; the last one chosen could not be had,
     #: as it was broken, or (only then there) as it was never fetched.
@@ -133,6 +136,11 @@ class Waited:
 
 
 _ORDER: tuple[WaitState, ...] = get_args(WaitState)
+# Which of a title's states speaks for it: what comes or waits its turn says more than what was
+# only just asked for.
+_TELLS: tuple[WaitState, ...] = (
+    "placing", "downloading", "getting", "room", "waiting", "finding", "hold", "looking", "later"
+)  # fmt: skip
 # How a search ends with copies on offer, none of which is taken.
 _NONE_FITS = frozenset({"none_taken", "unnamed_packs", "anothers"})
 # Found, and not yet sent to be downloaded.
@@ -186,6 +194,8 @@ def _state(part: Part, outage: str) -> WaitState:
         return "downloading" if part.state == "downloading" else "waiting"
     if part.state == "queued":
         return "waiting"
+    if part.told in ("no_space", "unsure_no_space"):
+        return "room"
     if part.told in _BEING_SENT:
         return "finding"
     # A copy asked for that has no search of its own yet is being looked for.
@@ -198,7 +208,7 @@ def _of_row(states: set[WaitState]) -> WaitState:
     # One is put in its place while others wait for theirs: more of it is to come.
     if "placing" in states and states & {"downloading", "waiting"}:
         return "downloading"
-    return min(states, key=_ORDER.index)
+    return min(states, key=_TELLS.index)
 
 
 def wait_of(parts: Sequence[Part]) -> WaitState:
@@ -389,6 +399,8 @@ def _row(
         "look": admin and "look" in can,
         "copies": admin and state not in ("placing", "later"),
     }
+    if state == "room" and any(is_making(p.room or {}) for p in parts):
+        made["making"] = True
     # Only a download on its way has a time.
     moving = ("downloading", "waiting", "placing")
     if any(p.download is None or _state(p, outage) not in moving for p in parts):

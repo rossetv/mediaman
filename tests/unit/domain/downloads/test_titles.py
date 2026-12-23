@@ -1156,7 +1156,7 @@ def test_a_title_is_told_as_searched_only_once_a_search_of_it_found_nothing(
     for item in (_one(conn), _one(conn, "mia", admin=False)):
         assert item["sought"] is sought
     said = card_words.of_titles(conn)["movie-601"]["text"]
-    assert said == ("Not available yet" if sought else "Looking for a copy")
+    assert said == "Still looking"
 
 
 def test_the_next_look_is_told_to_everybody_and_never_before_searches_go_on(

@@ -312,6 +312,11 @@
 
   var MOVES = { finding: true, waiting: true, getting: true, room: true, downloading: true, placing: true };
 
+  /* Whether what stands at *wait* is held by the downloads being stopped, by their *outage*. */
+  D.stops = function (wait, outage) {
+    return !!outage && !/^(filing|unreached|signedout)$/.test(outage) && !!MOVES[wait];
+  };
+
   D.over = function (chip) {
     var outage = (chip && chip.outage) || '';
     var spent = ((chip && chip.stops) || []).filter(function (s) { return /^used_up /.test(s); })[0];
@@ -402,7 +407,7 @@
       case 'waiting': return told(WORD.waiting, { short: 'Waiting' });
       case 'getting': return told(WORD.getting, { bar: percent > 0, still: true });
       case 'hold': return held(row);
-      case 'room': return told('Making room', { line: known(row.room_bytes) ? D.gb(row.room_bytes) + ' still to free' : '' });
+      case 'room': return told(D.space(row), { line: known(row.room_bytes) ? D.gb(row.room_bytes) + ' still to free' : '' });
       case 'downloading': {
         // Until that is mended nobody can watch it, so no time is promised.
         if (over && over.filing) return told(percent + '%', { line: 'Waits to be put in the library', bar: true });
@@ -567,6 +572,14 @@
     }
     else if (item.state === 'downloading' && !outage && known(ends(item))) text = s.when + ' left';
     else if (item.state === 'coming' && (item.comes || dayOf(item.day))) text = item.comes || 'Out ' + s.when;
+    // Where it stands is said as the list's row of it says it.
+    var wait = item.wait;
+    var sought = !item.setup || !/^(searching|stuck|given_up)$/.test(item.state);
+    if (sought && !misfiled(item) && item.state !== 'ready') {
+      if (wait === 'hold' || D.stops(wait, outage)) text = 'On hold';
+      else if (wait === 'room') text = D.space(item);
+      else if (WORD[wait] && !(wait === 'placing' && outage)) text = WORD[wait];
+    }
     if (how && how.percent && item.state === 'downloading' && known(item.percent)) text = Math.floor(item.percent) + '% · ' + text;
     // "ready" is the state that draws a Play button, so nothing that cannot be played answers it.
     var state = item.state !== 'ready' ? item.state : item.arriving ? 'almost_ready' : 'unreached';

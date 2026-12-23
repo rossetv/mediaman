@@ -2371,6 +2371,7 @@
       "left": null,
       "size": null,
       "room_bytes": 12000000000,
+      "making": true,
       "why": "asked",
       "hand": false,
       "hand_broken": false,

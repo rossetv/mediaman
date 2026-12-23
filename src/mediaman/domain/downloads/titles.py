@@ -589,6 +589,9 @@ def _item(
         group = "looking" if any(p.searched for p in parts) else "way"
     item = _blank(key, kind, title, group, state)
     item["wait"] = wait_of(parts)
+    # One is put in its place while others wait for theirs: more of it is to come.
+    if item["wait"] == "downloading" and state == "almost_ready":
+        item["state"] = "downloading"
     item["percent"], item["minutes"] = first.percent, first.minutes
     _numbers(
         item,

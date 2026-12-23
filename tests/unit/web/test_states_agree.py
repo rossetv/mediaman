@@ -470,6 +470,35 @@ def _placing(w: World) -> None:
     w.fake.downloaded(w.grab())
 
 
+def _words(conn, pages, key: TitleKey) -> dict[str, str]:
+    """What each place says of the title: the card, and of the admin and a viewer the list's row,
+    the title page and its seasons."""
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+    said: dict[str, str] = {"card": catalog.download_view().says(key.kind, key.tmdb_id)["text"]}
+    calls, places = [], []
+    for name in ("alex", "amy"):
+        d = pages(name).get(f"/api/watch/title/tmdb-{key.kind}-{key.tmdb_id}").json()
+        titles.forget_built()
+        told = titles.glance(conn, "key", name, admin=name == "alex")
+        # As say.js's `over` reads the chip.
+        over = {"stopped": told["chip"]["outage"] not in ("", None, "filing")}
+        for row in told["rows"]:
+            calls.append(["tell", row, over])
+            places.append((f"{name}'s row", "big"))
+        calls.append(["stand", d, d["now"], name == "alex"])
+        places.append((f"{name}'s title page", "text"))
+        for season in d["now"]["seasons"]:
+            calls.append(["season", season, name == "alex", d["now"]])
+            places.append((f"{name}'s season", "text"))
+    ran = run_node(harness, json.dumps(calls))
+    assert ran.returncode == 0, ran.stderr
+    for (place, field), got in zip(places, json.loads(ran.stdout), strict=True):
+        # A season's line has room to say that it goes on.
+        said[place] = got[field].removesuffix(". It carries on by itself")
+
+    return said
+
+
 @pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
 @pytest.mark.parametrize(
     ("go", "word"),
@@ -490,27 +519,77 @@ def test_every_page_has_the_one_word_for_where_a_title_stands(
         monkeypatch.setattr(module, "setup_note", lambda *_a, **_k: None)
     go(World(conn, fake, key))
     conn.commit()
-    harness = Path(__file__).parent / "js" / "title_words_harness.js"
-    said: dict[str, str] = {"card": catalog.download_view().says(key.kind, key.tmdb_id)["text"]}
-    calls, places = [], []
-    for name in ("alex", "amy"):
-        d = pages(name).get(f"/api/watch/title/tmdb-{key.kind}-{key.tmdb_id}").json()
-        titles.forget_built()
-        told = titles.glance(conn, "key", name, admin=name == "alex")
-        for row in told["rows"]:
-            calls.append(["tell", row])
-            places.append((f"{name}'s row", "big"))
-        calls.append(["stand", d, d["now"], name == "alex"])
-        places.append((f"{name}'s title page", "text"))
-        for season in d["now"]["seasons"]:
-            calls.append(["season", season, name == "alex", d["now"]])
-            places.append((f"{name}'s season", "text"))
-    ran = run_node(harness, json.dumps(calls))
-    assert ran.returncode == 0, ran.stderr
-    for (place, field), got in zip(places, json.loads(ran.stdout), strict=True):
-        said[place] = got[field]
+    said = _words(conn, pages, key)
 
     assert said == dict.fromkeys(said, word)
+
+
+def _rest(**searched) -> Callable[[World], None]:
+    """A search for what of it no download brings."""
+
+    def go(w: World) -> None:
+        w.fake.searched(w.key, 1, **searched)
+
+    return go
+
+
+def _stopped(w: World) -> None:
+    w.fake.pause_client()
+
+
+_TAKEN = {
+    "queued": _queued,
+    "held": _held,
+    "disk": _disk_away,
+    "no-room": _no_room,
+    "placing": _placing,
+}
+_SOUGHT = {
+    "asked": _rest(outcome="", times=0, looking=True),
+    "found-nothing": _rest(outcome="none_found", sought=True),
+    "in-line": _rest(outcome="in_line"),
+    "unsure-room": _rest(outcome="unsure_no_space", sought=True),
+}
+
+
+def _first(go: Callable[[World], None], then: Callable[[World], None]):
+    """*go* for the first episode alone, and *then* for what is left of the season."""
+
+    def both(w: World) -> None:
+        w.want = frozenset({EpisodeRef(1, 1)})
+        go(w)
+        then(w)
+
+    return both
+
+
+_MIXED = (
+    {f"{a}+{b}": _first(go, then) for a, go in _TAKEN.items() for b, then in _SOUGHT.items()}
+    | {f"queued+{b}": _each(_queued, _TAKEN[b]) for b in ("held", "disk", "no-room")}
+    | {
+        f"stopped-{b}": _then(_stopped, go)
+        for b, go in (_SOUGHT | {"queued": _queued, "no-room": _no_room}).items()
+    }
+)
+
+
+@pytest.mark.parametrize("mix", _MIXED)
+def test_the_list_and_the_pages_say_one_word_of_a_show_that_stands_two_ways(
+    conn, fake, pages, monkeypatch, mix
+):
+    for module in (card_words, title_now):
+        monkeypatch.setattr(module, "setup_note", lambda *_a, **_k: None)
+    _MIXED[mix](World(conn, fake, SHOW))
+    conn.commit()
+    said = _words(conn, pages, SHOW)
+
+    # The list's own word is what every page goes by.
+    row = said["alex's row"]
+    if row.endswith("%"):
+        # A page has room to say what the percent is of; a card draws the figure itself.
+        assert said.pop("card") == "Downloading"
+        said = {place: got.removesuffix(" · Downloading") for place, got in said.items()}
+    assert said == dict.fromkeys(said, row)
 
 
 @pytest.mark.parametrize("press", ["stop", "switch-off", "switch-on"])

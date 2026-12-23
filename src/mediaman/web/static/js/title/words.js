@@ -188,15 +188,29 @@
     var p = pill(x, now);
     if (p.state === 'ready') return shown('play', 'Play', 'i-play', { href: p.play });
     if (now.setup && SEARCHED[x.state]) return shown('way', p.text, 'i-clock');
+    var at = stands(x, now);
+    if (at) return shown('way', at.text, at.icon, { pct: x.wait === 'waiting' ? p.pct : null, live: x.wait === 'finding' });
     var why = held(x);
     if (why && !stalled(x.state, now.outage)) return shown('way', heldText(x, why), why === 'room' ? 'i-hard-drive' : why === 'none' ? 'i-magnifying-glass' : 'i-clock', { pct: x.state === 'downloading' ? p.pct : null });
     return shown('way', wayText(x, now, p), ICONS[x.state], { pct: p.pct, live: p.live || isLooking(x) });
   }
 
+  /* What is said of *x*, a title or a season's part, by where it stands (`wait`), as the list's row
+   * of it says it: {text, icon}; null where how far it is, or its day, says more. */
+  function stands(x, now) {
+    var wait = x.wait;
+    if (wait === 'hold' || D().stops(wait, now.outage)) return { text: 'On hold', icon: 'i-clock' };
+    if (wait === 'room') return { text: D().space(x), icon: 'i-hard-drive' };
+    if (!D().word(wait) || (wait === 'placing' && now.outage)) return null;
+    var icons = { waiting: 'i-clock', getting: 'i-download', placing: 'i-check' };
+    return { text: D().word(wait), icon: icons[wait] || 'i-magnifying-glass' };
+  }
+
   /* One that waits for its turn, or is tried again after a hitch, is on its way like any other. */
   function wayText(x, now, p) {
-    // A download paused by itself is queued, and is being got all the same.
-    if (x.state === 'needs_attention' || (x.wait === 'getting' && !stalled(x.state, now.outage))) return D().word('getting');
+    var at = stands(x, now);
+    if (at) return at.text;
+    if (x.state === 'needs_attention') return D().word('getting');
     if (x.state === 'queued' && !stalled(x.state, now.outage)) return D().word('waiting');
     return SEARCHED[x.state] ? looked(x) : p.text;
   }
@@ -531,6 +545,11 @@
     var which = one ? 'Episode ' + one.n + ' · ' : '';
     var halted = stalled(p.state, now.outage);
     if (now.setup && SEARCHED[p.state]) return row('wait', 'Not looking yet');
+    var at = stands(p, now);
+    if (at) {
+      var mode = { room: 'room', finding: 'look', looking: held(p) === 'none' ? 'lost' : 'look' }[p.wait] || 'wait';
+      return row(mode, p.wait === 'room' ? at.text + '. It carries on by itself' : at.text);
+    }
     var why = halted ? '' : held(p);
     if (why === 'room') return row('room', D().space(p) + '. It carries on by itself');
     if (why) return row(why === 'none' ? 'lost' : 'wait', heldText(p, why));
@@ -540,7 +559,7 @@
       case 'almost_ready':
         return row('dl', which + (halted ? 'On hold' : D().word('placing')), { pct: which || known(p.several) ? come(s, s.all || s.out) : 100 });
       case 'queued':
-        return row('wait', halted ? 'On hold' : D().word(p.wait === 'getting' ? 'getting' : 'waiting'));
+        return row('wait', halted ? 'On hold' : D().word('waiting'));
       case 'needs_attention':
         return row('wait', D().word('getting'));
       case 'waiting_for_space':
@@ -656,6 +675,9 @@
     if (s.part) {
       if (s.part.state === 'coming') return 'Not out yet';
       if (now.setup && SEARCHED[s.part.state]) return 'Not looking yet';
+      var at = stands(s.part, now);
+      // Said of several seasons at once.
+      if (at) return at.text === D().word('waiting') ? 'Waiting their turn' : at.text;
       var why = held(s.part);
       return why ? heldText(s.part, why) : SEARCHED[s.part.state] ? looked(s.part) : s.part.state === 'queued' ? 'Waiting their turn' : 'On their way';
     }

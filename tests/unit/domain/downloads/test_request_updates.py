@@ -14,12 +14,12 @@ from mediaman.domain.downloads import request_updates
 from mediaman.domain.downloads._notification_claims import _claim_pending_notifications
 from mediaman.domain.downloads.request_updates import Sought
 from mediaman.domain.engine.api import SeasonState, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail.plaintext import html_to_text
 from mediaman.domain.mail.sending import MailTransportError
 from mediaman.platform.db import init_db
 from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_download_notification
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = time.time()
 HOUR = 3600
@@ -109,6 +109,14 @@ def test_only_left_out_posts_are_mailed_at_once_after_a_search_of_the_ask_s_own(
     _pass(conn, request_updates.sought(engine, now.date()))
 
     assert mailgun.send.call_count == mails
+
+
+def test_nothing_is_mailed_as_not_found_before_a_search_has_ended_with_nothing(conn, mailgun):
+    _ask(conn)
+
+    _pass(conn, [_film(sought=False)])
+
+    assert mailgun.send.call_count == 0
 
 
 class TestStillLooking:
@@ -256,7 +264,7 @@ class TestWhatItSays:
         assert mailgun.send.call_count == 1
         subject, text = self._told(mailgun)
         assert subject == "Still looking: Dune"
-        assert "Not available yet. We’ll keep looking and tell you." in text
+        assert "No copy found yet. We’ll keep looking and tell you." in text
         assert [r.id for r in _claim_pending_notifications(conn)] == [row_id]
 
     @pytest.mark.parametrize("season", [1, None], ids=["season", "show"])
