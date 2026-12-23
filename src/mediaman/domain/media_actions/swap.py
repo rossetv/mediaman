@@ -993,7 +993,7 @@ def _look_engine(
     longer has, is left as it is, as is one whose file is not the one first seen."""
     # Imported here: the engine's modules are loaded only when a swap needs them.
     from mediaman.domain.engine.decide.rank import name_key
-    from mediaman.domain.engine.search import refused
+    from mediaman.domain.engine.state import refused
 
     episode = _episode(swap, ids)
     if key.kind == "tv" and episode is None:
@@ -1051,10 +1051,7 @@ def _look_engine(
         return stopped
     if _out_of_tries(conn, swap):
         return _give_up(conn, swap)
-    if file is not None and file.scene_name:
-        # First, so that no search of the engine's own brings it back meanwhile either.
-        refused.turn_down(conn, key.kind, ids.title, file.scene_name, now_utc().isoformat())
-    not_again = refused.names(conn, key.kind, ids.title)
+    not_again = refused(conn, key.kind, ids.title)
     held = set(swap.episode_ids)
     covers = frozenset(e for e, row_id in ids.episodes.items() if row_id in held)
     try:

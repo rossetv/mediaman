@@ -126,7 +126,7 @@ from mediaman.domain.engine.indexers.search import (
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
-from mediaman.domain.engine.search import refused, turned_down, wishes
+from mediaman.domain.engine.search import turned_down, wishes
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -1089,9 +1089,9 @@ class SearchRunner:
         if unit.kind == "tv" and not replace_existing and empty:
             candidate = replace(candidate, episode_ids=empty)
         aired = aired_ids(conn, unit, now)
-        refusals = refused.of_title(conn, unit.kind, unit.title_id)
+        bad = failures.bad_uploads(conn, unit.kind, unit.title_id)
         free = free_bytes_for(conn, unit)
-        return self._verdict(conn, candidate, picked, aired, free, refusals), ctx
+        return self._verdict(conn, candidate, picked, aired, free, bad), ctx
 
     def _with_twins(
         self,
@@ -1109,10 +1109,10 @@ class SearchRunner:
             for h in hits.values()
             if name_key(h.item.title) == name
         ]
-        refusals = refused.of_title(conn, ctx.unit.kind, ctx.unit.title_id)
-        posts.sort(key=lambda c: refusals.hold(conn, ctx, c))
+        bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
+        posts.sort(key=lambda c: failures.is_blocked(conn, ctx, c, bad))
         lead = next(c for c in posts if _key(c) in wanted)
-        fit = [c for c in posts if c is not lead and not refusals.hold(conn, ctx, c)]
+        fit = [c for c in posts if c is not lead and not failures.is_blocked(conn, ctx, c, bad)]
         same = next(
             g for g in merge_twins([lead, *fit]) if _key(lead) in map(_key, (g, *g.fallbacks))
         )
@@ -1720,7 +1720,7 @@ class SearchRunner:
         free = None if any_size else free_bytes_for(conn, ctx.unit)
         spared = wishes.spared(conn, ctx.unit.kind, ctx.unit.title_id) if fills else frozenset()
         room = allowance.room_for(conn, ctx, free, spared)
-        refusals = refused.of_title(conn, ctx.unit.kind, ctx.unit.title_id)
+        bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         verdicts: dict[tuple[int, str], Verdict] = {}
         for hit in hits:
             if not hit.item.guid:
@@ -1733,9 +1733,7 @@ class SearchRunner:
                     judged = ctx
                     if fills and empty and candidate.season_pack and chosen(candidate, ctx):
                         judged = replace(ctx, standings={})
-                    verdict = self._verdict(
-                        conn, candidate, judged, aired, room(candidate), refusals
-                    )
+                    verdict = self._verdict(conn, candidate, judged, aired, room(candidate), bad)
                     if judged is not ctx:
                         # Only now, as its size is that of the whole season.
                         filling = replace(candidate, episode_ids=empty)
@@ -1769,9 +1767,9 @@ class SearchRunner:
         ctx: TitleContext,
         aired: frozenset[int],
         free: int | None,
-        refusals: refused.Refusals,
+        bad: failures.BadUploads,
     ) -> Verdict:
-        blocklisted = refusals.hold(conn, ctx, candidate)
+        blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
         verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
         if holds_unaired(ctx.unit, candidate, aired):
             verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
