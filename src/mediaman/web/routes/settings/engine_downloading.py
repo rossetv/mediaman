@@ -185,6 +185,16 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     return respond_ok({**body_now, "checked": checked, "unchecked": unchecked, "failed": failed})
 
 
+@router.post("/downloading/reread")
+def reread() -> Response:
+    """Forget what NZBGet last said of itself, for someone back from changing its settings
+    there; the next read asks it anew."""
+    from mediaman.domain.engine import read_cache
+
+    read_cache.forget_all()  # it holds NZBGet's answers alone
+    return respond_ok()
+
+
 @router.post("/downloading/put-away")
 def put_away(request: Request, body: _PutAway, admin: str = Depends(get_current_admin)) -> Response:
     """Stop showing a notice until it says something else."""

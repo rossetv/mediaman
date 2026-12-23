@@ -230,6 +230,7 @@ def _grab(conn, client_id, tracking_id="t1", held=None):
     [
         ("get", "/api/engine/downloading"),
         ("post", "/api/engine/downloading/check"),
+        ("post", "/api/engine/downloading/reread"),
         ("post", "/api/engine/downloading/put-away"),
         ("post", "/api/engine/downloading/resume"),
         ("post", "/api/engine/downloading/categories"),
@@ -271,6 +272,14 @@ def test_the_read_writes_nothing_asks_no_indexer_and_reads_nzbgets_settings_once
     assert net.asked == ["status", "config", "status"]
     assert conn.total_changes == written
     assert not (folders / "downloads" / "tv").exists()
+
+
+def test_a_person_back_from_nzbget_has_its_settings_read_afresh(api, working, net):
+    assert _codes(_read(api)) == []
+    net.config["RenameAfterUnpack"] = "yes"
+    assert _codes(_read(api)) == []  # still remembered
+    assert api.post("/api/engine/downloading/reread").status_code == 200
+    assert _codes(_read(api)) == ["nzbget_renames"]
 
 
 def test_nothing_is_said_fine_while_there_is_no_nzbget(api, conn, secret_key):

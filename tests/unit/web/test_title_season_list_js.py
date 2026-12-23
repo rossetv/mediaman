@@ -240,3 +240,7 @@ def test_a_viewer_can_ask_for_seasons_while_nothing_moves_and_not_while_download
 def test_a_missing_season_found_has_the_focus_on_its_head_and_not_on_get():
     out = _run("jumpMissing")
     assert out["season"][1] == "sl__open"
+
+
+def test_a_held_episode_switched_off_still_says_why_it_does_not_play():
+    assert _run("heldOff") == ["Plex isn’t set up", "Not fetched"]

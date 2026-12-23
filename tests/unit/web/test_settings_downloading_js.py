@@ -105,6 +105,27 @@ def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen)
     assert got["marks"] == [True, True, True]
 
 
+def test_what_is_typed_before_the_full_answer_stays_in_the_field_with_its_caret(seen) -> None:
+    got = seen["typedEarly"]
+    assert got["landed"] == {"value": "half-a-ke", "focused": True, "caret": [2, 4]}
+    # and through leaving the section and coming back to it, still unanswered
+    assert got["back"] == "half-a-ke"
+
+
+def test_the_early_field_sends_nothing_where_the_browser_would_load_the_page_anew(seen) -> None:
+    assert (seen["typedEarly"]["held"], seen["typedEarly"]["writes"]) == (True, [])
+
+
+def test_what_was_typed_goes_only_to_the_field_that_asks_for_the_same(seen) -> None:
+    got = seen["typedEarly"]
+    assert got["elsewhere"] == {"value": "", "focused": "dlg-now__t"}
+    assert got["returned"] == "half-a-ke"
+
+
+def test_an_address_typed_early_is_saved_with_the_usual_scheme(seen) -> None:
+    assert seen["typedAddress"] == [{"base_url": "https://other.example"}]
+
+
 def test_what_passes_by_itself_leaves_the_card_ready_with_its_line(seen) -> None:
     waiting = seen["verdicts"]["waiting"]
     assert waiting["title"] == "Ready to download"

@@ -87,10 +87,11 @@
       unsay();
       wrap.classList.toggle('is-typed', !!input.value);
     });
-    form.addEventListener('change', function () {
+    function addScheme() {
       var value = input.value.trim();
       if (spec.scheme && value && !/^[a-z]+:\/\//i.test(value)) input.value = spec.scheme + '://' + value;
-    });
+    }
+    form.addEventListener('change', addScheme);
     form.addEventListener('click', function (e) {
       var reveal = e.target.closest('.inp-reveal');
       if (!reveal) return;
@@ -101,6 +102,8 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       if (busy) return;
+      // Here too: what was carried over into the field has had no change of its own.
+      addScheme();
       var value = input.value.trim();
       var why = (spec.check || CHECKS[spec.field])(value);
       if (why) { say(why); return; }

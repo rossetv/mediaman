@@ -162,7 +162,7 @@
       var name = s.n === 0 ? 'Specials' : 'Season ' + s.n;
       return el('div', 'keep-season-item', [
         boxes[i], el('label', 'keep-season-name', name, { 'for': boxes[i].getAttribute('id') }),
-        el('span', 'keep-all-note', s.missing === 1 ? '1 episode missing' : s.missing + ' episodes missing')
+        el('span', 'keep-all-note', D.seasonCount(item, s))
       ]);
     }));
     card.insertBefore(list, card.querySelector('.ui-confirm-actions'));

@@ -815,6 +815,26 @@ const scenarios = {
     return p.sent.later[0].what.body;
   },
 
+  // What Stop's dialog says beside each season of one row, given as an argument.
+  async stopLines() {
+    const item = JSON.parse(process.argv[3]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    if (!p.row(item.key)) await p.press(p.q('[data-g="back"]'));
+    await p.act(item.key, 'fold');
+    await p.act(item.key, 'stop');
+    return p.sent.confirms[0].card.querySelectorAll('.keep-all-note').map((n) => n.textContent);
+  },
+
+  // What an opened row, given as an argument, says of each of its seasons.
+  async seasonLines() {
+    const item = JSON.parse(process.argv[3]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    await p.act(item.key, 'fold');
+    return p.row(item.key).querySelectorAll('.dlp-seasons li').map((li) => li.textContent);
+  },
+
   async first() {
     const p = page();
     p.server.wait = true;

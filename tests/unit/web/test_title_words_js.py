@@ -718,6 +718,21 @@ def test_a_title_that_only_waits_for_a_yes_is_not_said_to_be_lost_or_without_a_g
     assert told == "The films folder is empty. Say whether its disk is connected."
 
 
+def test_a_held_episode_says_why_it_does_not_play_whatever_comes_of_its_season() -> None:
+    season = {"number": 1, "part": {"state": "downloading"}, "coming": [{"n": 1, "percent": 40}]}
+    states = ("unlisted", "unset", "away", "lost", "misfiled")
+
+    said = _ask(*(["episode", {"number": 1, "state": s}, season, {}] for s in states))
+
+    assert said == [
+        "Not listed yet",
+        "Plex isn’t set up",
+        "Disk isn’t connected",
+        "File can’t be found",
+        "Filed as another show",
+    ]
+
+
 def test_a_film_plex_keeps_from_playing_is_told_why_and_is_not_got_again() -> None:
     plex = {"note": "It waits for Plex.", "badge": "Can’t play yet"}
 
@@ -726,6 +741,18 @@ def test_a_film_plex_keeps_from_playing_is_told_why_and_is_not_got_again() -> No
         assert _line("ttl_none", admin, plex=plex) == "It waits for Plex."
     arrived = TITLES["ttl_coming"]["now"]["item"]
     assert _stand("ttl_coming", item=arrived, plex=plex)["mode"] == "none"
+
+
+def test_a_show_that_cannot_play_is_still_offered_the_seasons_it_lacks() -> None:
+    plex = {"note": "It waits for Plex.", "badge": "Can’t play yet"}
+    lacked = TITLES["ttl_none_show"]["now"]["seasons"][1]
+    held = {**TITLES["ttl_none_show"]["now"]["seasons"][0], "status": "held", "askable": False}
+
+    button = _stand("ttl_none_show", seasons=[held, lacked], tracked=True, plex=plex)
+    nothing = _stand("ttl_none_show", seasons=[held], tracked=True, plex=plex)
+
+    assert (button["mode"], button["seasons"]) == ("get", [lacked["number"]])
+    assert nothing["mode"] == "none"
 
 
 def test_a_film_that_plays_another_films_file_keeps_its_play_and_is_told_so() -> None:

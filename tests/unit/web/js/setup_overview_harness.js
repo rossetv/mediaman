@@ -28,7 +28,7 @@ function words() {
 }
 
 /* The Overview on a page, against made-up answers. */
-async function open(over = {}, d = nzbget([])) {
+async function open(over = {}, d = nzbget([]), answers = {}) {
   const server = { state: made(over) };
   const bodies = {}, toasts = [];
   const page = load([
@@ -60,6 +60,7 @@ async function open(over = {}, d = nzbget([])) {
       if (body.base_url) server.state = { ...server.state, address: body.base_url };
       return { ok: true };
     },
+    ...answers,
   });
   const { doc, MM, click, fire, settle } = page;
   const root = doc.createElement('div');
@@ -145,6 +146,16 @@ async function unfinished() {
   return { answer: t.q('.ov-answer').hidden, dot: t.q('.conn-dot').className };
 }
 
+/* Back from another tab, where NZBGet was put right: the server says so once it reads it anew. */
+async function back() {
+  const d = nzbget([down('nzbget_down', 'nzbget')]);
+  const t = await open({}, d, { 'POST /api/engine/downloading/reread': () => { d.problems = []; return { ok: true }; } });
+  const left = t.card('left');
+  t.doc.listeners.visibilitychange.forEach((fn) => fn({}));
+  await t.settle();
+  return { left, then: t.card('left') };
+}
+
 async function addressed() {
   const t = await open();
   await t.emit('settings/overview/email');
@@ -154,7 +165,7 @@ async function addressed() {
   return { first, link, then: t.openRows() };
 }
 
-const scenarios = { words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed };
+const scenarios = { words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */
