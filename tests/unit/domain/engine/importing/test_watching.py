@@ -423,6 +423,25 @@ def test_a_file_a_crash_caught_half_replaced_does_not_wait_with_nothing_at_its_n
     assert name.read_bytes() == b"newer"
 
 
+def _stopped_with_the_disk_away(home, tmp_path, grab):
+    """mediaman starts again without the library's disk, a person stops the download, and the disk
+    comes back. The new process's importer."""
+    root, away = home.season.parents[1], tmp_path / "away"
+    away.mkdir()
+    for name in (home.season.parent.name, ROOT_MARKER):
+        (root / name).rename(away / name)
+    importer = home.importer()
+    home.later(hours=1)
+    assert importer.resume(grab).result is Result.HELD
+    left = actions._stop_grabs(
+        home.conn, [grab], NOW, "stopped", client=None, mapper=PathMapper([])
+    )
+    assert left == [] and state.get_grab(home.conn, grab)["state"] == "cancelled"
+    for name in (home.season.parent.name, ROOT_MARKER):
+        (away / name).rename(root / name)
+    return importer
+
+
 def _stopped_in_its_copy(home, tmp_path):
     """The pack's first file is in place as mediaman stops; it starts again with the library's
     disk away, a person stops the download, and the disk comes back. The new process's importer."""
@@ -435,20 +454,7 @@ def _stopped_in_its_copy(home, tmp_path):
     home.later(hours=1)
     with pytest.raises(KeyboardInterrupt):
         importer.import_job(JOB, str(home.job))
-    root, away = home.season.parents[1], tmp_path / "away"
-    away.mkdir()
-    for name in (home.season.parent.name, ROOT_MARKER):
-        (root / name).rename(away / name)
-    importer = home.importer()
-    home.later(hours=1)
-    assert importer.resume(home.grab).result is Result.HELD
-    left = actions._stop_grabs(
-        home.conn, [home.grab], NOW, "stopped", client=None, mapper=PathMapper([])
-    )
-    assert left == [] and home.state() == "cancelled"
-    for name in (home.season.parent.name, ROOT_MARKER):
-        (away / name).rename(root / name)
-    return importer
+    return _stopped_with_the_disk_away(home, tmp_path, home.grab)
 
 
 def _fetched_again(home, importer):
@@ -506,3 +512,50 @@ def test_a_stopped_import_moves_nothing_any_more(home, tmp_path):
     importer = home.importer(move=lambda *a, **_kw: moved.append(a))
     assert importer.import_job(JOB, "").result is Result.STOPPED
     assert moved == []
+
+
+@pytest.mark.parametrize("reached", ["transferring", "verified"])
+@pytest.mark.parametrize("download", ["there", "gone", "gone, its size never saved"])
+def test_a_stop_gives_the_old_file_of_the_same_name_its_name_back(
+    home, tmp_path, monkeypatch, reached, download
+):
+    first = home.importer()
+    home.later(hours=1)
+    first.import_job(JOB, str(home.job))
+    [name] = home.new(1)
+    files = {p.name for p in home.season.iterdir()}
+    grab = state.begin_grab(
+        home.conn, tracking_id="trk-2", kind="tv", title_id=home.series, release_title=PACK,
+        origin="press", now=NOW, episode_ids=home.eps[:1],
+    )  # fmt: skip
+    state.set_grab_state(home.conn, grab, "completed", NOW)
+    job = dataclasses.replace(JOB, tracking_id="trk-2")
+    (home.job / name.name).write_bytes(b"newer")
+
+    def dies(*args, **kw):
+        if reached == "transferring":
+            transfer(*args, **kw)
+        raise KeyboardInterrupt
+
+    importer = home.importer()
+    monkeypatch.setattr(importer, "_move" if reached == "transferring" else "_record", dies)
+    home.later(hours=1)
+    with pytest.raises(KeyboardInterrupt):
+        importer.import_job(job, str(home.job))
+    assert name.read_bytes() == b"newer"
+    importer = _stopped_with_the_disk_away(home, tmp_path, grab)
+    if download != "there":
+        shutil.rmtree(home.job)
+    if "never saved" in download:
+        home.conn.execute("UPDATE engine_import_steps SET size_bytes = NULL")
+        home.conn.commit()
+
+    assert importer.import_job(job, "").result is Result.STOPPED
+
+    open_step = (grab, "trk-2") in importer.unfinished()
+    if "never saved" in download:
+        # Nothing shows it to be the import's own: it stays, and is looked at again.
+        assert name.read_bytes() == b"newer" and open_step
+    else:
+        assert name.read_bytes() == b"new" and not open_step
+        assert {p.name for p in home.season.iterdir()} == files

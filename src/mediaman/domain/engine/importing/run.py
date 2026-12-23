@@ -1430,7 +1430,7 @@ class Importer:
                     (step["id"], step["source_path"], step["target_path"], step["temp_path"])
                 )
             except _Stop as stop:
-                self._fail_and_put_back(conn, step, str(stop), grab=grab, items=items)
+                self._fail_and_put_back(conn, step, str(stop), grab=grab, items=items, stopped=True)
                 stopped = str(stop)
             except _Hold as hold:
                 if hold.fail:
@@ -1522,7 +1522,7 @@ class Importer:
         current = step["step"]
         episode_ids = items.get(src, ())
         if (
-            current == "transferring"
+            current in ("transferring", "verified")
             and copied is None
             and (fault := _root_fault(conn, title.root))
         ):
@@ -1831,16 +1831,18 @@ class Importer:
         *,
         grab: GrabMatch,
         items: dict[str, tuple[int, ...]],
+        stopped: bool = False,
     ) -> None:
         """Fail a step that stopped before it was recorded, and undo what it placed: the new
         file back to the download, the old file back to its name. What came to be at the new
-        file's place since then stays (_is_anothers). An old file of a title
+        file's place since then stays (_is_anothers). Where the new file cannot go back, as its
+        download is gone, a *stopped* import deletes it, and otherwise the step stays open, so
+        that the file is not forgotten. An old file of a title
         evicted meanwhile is deleted instead: the eviction no longer tracks it,
         so put back it would stay in the library for good."""
         reached = _step_now(conn, step["id"])
         if reached in _RECORDED:
             return
-        self._fail(conn, step, error)
         src, target, aside = step["source_path"], step["target_path"], step["temp_path"]
         try:
             # Only a step that got to its transfer can have put a file at the target.
@@ -1850,16 +1852,24 @@ class Importer:
                 and placed
                 and not _is_anothers(conn, grab, step)
             ):
+                goes = os.path.lexists(src) and same_content(src, target)
                 if not os.path.lexists(src):
-                    os.rename(target, src)
-                elif same_content(src, target):
-                    # A copy or a link of a download that is still there.
+                    try:
+                        os.rename(target, src)
+                    except OSError as exc:
+                        if not stopped or step["size_bytes"] is None:
+                            logger.warning("%s stays for now: %s", target, exc)
+                            return
+                        goes = True
+                if goes:
+                    # A copy or a link of a download that is still there, or that is not wanted.
                     found = os.lstat(target)
                     if found.st_nlink == 1:
                         note_removal(conn, target, found.st_size)
                     os.unlink(target)
         except OSError as exc:
             logger.warning("could not put back %s: %s", target, exc)
+        self._fail(conn, step, error)
         if aside and os.path.lexists(aside):
             episode_ids = items.get(src, ())
             old_id = step["old_file_id"]
