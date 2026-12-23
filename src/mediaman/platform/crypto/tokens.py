@@ -37,7 +37,7 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Literal, NotRequired, TypedDict, cast
 
@@ -218,6 +218,7 @@ _MAX_PAYLOAD_BYTES = 8192
 _TOKEN_PURPOSE_KEEP = b"mediaman-token-keep-v1"
 _TOKEN_PURPOSE_DOWNLOAD = b"mediaman-token-download-v1"
 _TOKEN_PURPOSE_UNSUBSCRIBE = b"mediaman-token-unsubscribe-v1"
+_TOKEN_PURPOSE_TURN_ON = b"mediaman-token-turn-on-v1"
 _TOKEN_PURPOSE_POSTER = b"mediaman-token-poster-v1"
 _TOKEN_PURPOSE_POLL = b"mediaman-token-poll-v1"
 _TOKEN_PURPOSE_TMDB_IMAGE = b"mediaman-token-tmdb-image-v1"
@@ -247,7 +248,7 @@ _SUBKEY_CACHE_MAX_ENTRIES = 64
 
 # Per-process HMAC sub-key cache; avoids re-deriving for every token validation.
 # Single-worker invariant. The entry count is bounded by
-# N_PURPOSES (12) × the keys in use (the current and, while rotating, the
+# N_PURPOSES (13) × the keys in use (the current and, while rotating, the
 # previous one) — well below 64 in practice, so the
 # clear-all eviction path is never triggered in production; a comment rather
 # than lru_cache suffices here.
@@ -534,6 +535,26 @@ def validate_unsubscribe_token(token: str, secret_key: str) -> UnsubscribeTokenP
     if result is None or result.get("what", "weekly") not in ("weekly", "asked"):
         return None
     return cast(UnsubscribeTokenPayload, result)
+
+
+def generate_turn_on_token(
+    *, email: str, switches: Sequence[str], secret_key: str, ttl_s: int = 3600
+) -> str:
+    """Issue what the page that follows a stop holds, to undo that stop: it names the *switches*
+    the stop turned off for *email*, and lasts about as long as the page is looked at."""
+    payload = {"email": email.lower(), "on": list(switches), "exp": int(time.time()) + ttl_s}
+    return _encode_signed(payload, secret_key, _TOKEN_PURPOSE_TURN_ON)
+
+
+def validate_turn_on_token(token: str, email: str, secret_key: str) -> frozenset[str]:
+    """The switches a token of generate_turn_on_token names; none when it is invalid, expired,
+    tampered or made for another address than *email*."""
+    result = _validate_signed(token, secret_key, _TOKEN_PURPOSE_TURN_ON)
+    fields = cast(dict[str, object], result or {})
+    switches = fields.get("on")
+    if fields.get("email") != email.lower() or not isinstance(switches, list):
+        return frozenset()
+    return frozenset(str(s) for s in switches)
 
 
 def generate_poster_token(

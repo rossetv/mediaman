@@ -86,7 +86,8 @@ class TestUnsubscribeUrlFormat:
             template=_get_jinja_env().get_template("newsletter.html"),
             mailer=mailer,
             weekly=False,
-            on_sent=lambda *_: None,
+            write_down=lambda *_: None,
+            take_back=lambda *_: None,
         )
 
         mailer.send.assert_called_once()
@@ -121,7 +122,7 @@ class TestUnsubscribeRoute:
     def test_get_with_invalid_token_returns_invalid_response(self, client, secret_key):
         resp = client.get("/unsubscribe?token=notavalidtoken")
         assert resp.status_code == 200
-        assert "This link is too old" in resp.text
+        assert resp.context["state"] == "old"
 
     def test_a_users_unsubscribe_turns_their_weekly_choice_off(self, client, app, secret_key):
         conn = app.state.db
@@ -144,7 +145,7 @@ class TestUnsubscribeRoute:
 
         page = client.get(f"/unsubscribe?token={token}")
         assert page.status_code == 200
-        assert "already off" in page.text
+        assert page.context["state"] == "already"
 
     def test_one_click_post_reads_the_token_from_the_query(self, client, app, secret_key):
         conn = app.state.db
@@ -219,14 +220,10 @@ class TestTheMailsAboutRequests:
             email="mia@example.com", what="asked", secret_key=secret_key
         )
 
-    @staticmethod
-    def _back(page: str) -> str:
-        return re.search(r'name="back" value="([^"]*)"', page).group(1)
-
     def test_a_press_stops_them_and_leaves_the_weekly_mail(self, client, app, token):
         page = client.post("/unsubscribe", data={"token": token, "do": "stop"})
 
-        assert page.status_code == 200 and "are off" in page.text
+        assert (page.status_code, page.context["state"]) == (200, "done")
         assert user_choices(app.state.db, "reader") == {
             "weekly": True,
             "ready": False,
@@ -241,30 +238,55 @@ class TestTheMailsAboutRequests:
             assert answer.status_code == 200
         assert not user_choices(app.state.db, "reader")["ready"]
 
+    @staticmethod
+    def _turn_on(client, token: str, back: str):
+        return client.post("/unsubscribe", data={"token": token, "do": "on", "back": back})
+
     def test_turning_them_on_again_brings_back_only_what_the_stop_turned_off(
         self, client, app, token
     ):
         conn = app.state.db
         set_choices(conn, "reader", updates=False)
-        stopped = client.post("/unsubscribe", data={"token": token, "do": "stop"}).text
+        back = client.post("/unsubscribe", data={"token": token, "do": "stop"}).context["back"]
 
-        page = client.post(
-            "/unsubscribe", data={"token": token, "do": "on", "back": self._back(stopped)}
-        )
+        page = self._turn_on(client, token, back)
 
-        assert page.status_code == 200 and "are on" in page.text
+        assert (page.status_code, page.context["state"]) == (200, "on")
         assert user_choices(conn, "reader") == {"weekly": True, "ready": True, "updates": False}
 
-    def test_what_the_form_names_cannot_reach_another_kind_of_mail(self, client, app, token):
-        set_choices(app.state.db, "reader", weekly=False, ready=False, updates=False)
+    def test_a_link_opened_again_offers_no_way_to_turn_them_on(self, client, app, token):
+        """What was off by the person's own choice, or for long, is theirs to change signed in."""
+        client.post("/unsubscribe", data={"token": token})
 
-        client.post("/unsubscribe", data={"token": token, "do": "on", "back": "weekly,ready"})
+        for page in (
+            client.get(f"/unsubscribe?token={token}"),
+            client.post("/unsubscribe", data={"token": token}),
+        ):
+            assert (page.context["state"], page.context["back"]) == ("already", "")
 
-        assert user_choices(app.state.db, "reader") == {
-            "weekly": False,
-            "ready": True,
-            "updates": False,
-        }
+    def test_nothing_but_a_stop_s_own_answer_turns_them_on(
+        self, client, app, token, secret_key, monkeypatch
+    ):
+        from mediaman.platform.crypto import tokens
+
+        conn = app.state.db
+        _add_user(conn, "other", "other@example.com")
+        theirs = generate_unsubscribe_token(
+            email="other@example.com", what="asked", secret_key=secret_key
+        )
+        another = client.post("/unsubscribe", data={"token": theirs}).context["back"]
+        weekly = generate_unsubscribe_token(email="mia@example.com", secret_key=secret_key)
+        weekly_back = client.post("/unsubscribe", data={"token": weekly}).context["back"]
+        own = client.post("/unsubscribe", data={"token": token}).context["back"]
+
+        for back in ("", "ready", "ready,updates", token, another, weekly_back):
+            page = self._turn_on(client, token, back)
+            assert page.context["state"] == "already", back
+        real = tokens.time.time
+        monkeypatch.setattr(tokens.time, "time", lambda: real() + 3700)
+        assert self._turn_on(client, token, own).context["state"] == "already"
+        off = {"weekly": False, "ready": False, "updates": False}
+        assert user_choices(conn, "reader") == off
 
     def test_an_address_two_people_share_is_stopped_for_both(self, client, app, token):
         conn = app.state.db
@@ -297,38 +319,48 @@ class TestTheMailsAboutRequests:
         }
 
 
-class TestAnOldGuestLink:
-    """A link mailed to an address nobody holds any more answers as a used link does, so it
-    neither fails nor tells whether the address was ever listed."""
+class TestAnAddressNoLongerInUse:
+    """The person changed their address, or their account is gone: mails may go to the new one, so
+    the page does not say that they are off."""
 
     @pytest.fixture(autouse=True)
     def _reset_limiter(self):
         _setup_limiter()
 
-    @pytest.mark.parametrize("method", ["GET", "POST"])
-    def test_it_answers_as_a_user_s_does_whose_mail_is_off(self, client, app, secret_key, method):
+    @pytest.mark.parametrize(
+        ("method", "form", "status"),
+        [
+            ("GET", {}, 200),
+            ("POST", {"do": "stop"}, 410),
+            ("POST", {"do": "on", "back": "x"}, 410),
+            ("POST", {"List-Unsubscribe": "One-Click"}, 410),
+        ],
+        ids=["opened", "stop", "on", "one-click"],
+    )
+    def test_the_page_says_so_and_nothing_changes(
+        self, client, app, secret_key, method, form, status
+    ):
         conn = app.state.db
-        _add_user(conn, "reader", "reader@example.com")
-        set_choices(conn, "reader", weekly=False)
-        pages = []
-        for email in ("reader@example.com", "guest1@example.com"):
-            token = generate_unsubscribe_token(email=email, secret_key=secret_key)
-            page = client.request(
-                method, f"/unsubscribe?token={token}", data={"List-Unsubscribe": "One-Click"}
-            )
-            assert page.status_code == 200
-            pages.append(page.text.replace(token, "TOKEN").replace(email, "EMAIL"))
+        _add_user(conn, "reader", "old@example.com")
+        token = generate_unsubscribe_token(
+            email="old@example.com", what="asked", secret_key=secret_key
+        )
+        set_user_email(conn, "reader", "new@example.com")
 
-        nonce = re.compile(r'nonce="[^"]*"')
-        assert nonce.sub("", pages[0]) == nonce.sub("", pages[1])
-        assert "EMAIL" in pages[0]
+        page = client.request(
+            method, f"/unsubscribe?token={token}", data={"token": token, **form} if form else None
+        )
 
-    def test_it_cannot_be_turned_on(self, client, secret_key):
-        token = generate_unsubscribe_token(email="guest@example.com", secret_key=secret_key)
-
-        page = client.post("/unsubscribe", data={"token": token, "do": "on", "back": "weekly"})
-
-        assert page.status_code == 410 and "This link is too old" in page.text
+        assert page.status_code == status
+        told = {k: page.context[k] for k in ("state", "email", "what", "token", "back")}
+        assert told == {
+            "state": "unused",
+            "email": "old@example.com",
+            "what": "asked",
+            "token": "",
+            "back": "",
+        }
+        assert user_choices(conn, "reader") == {"weekly": True, "ready": True, "updates": True}
 
 
 class TestUnsubscribeAuditAtomicity:
@@ -382,7 +414,7 @@ class TestUnsubscribeAuditAtomicity:
         ):
             page = TestClient(app).post("/unsubscribe", data={"token": token})
 
-        assert page.status_code == 503 and "Nothing has changed" in page.text
+        assert (page.status_code, page.context["state"]) == (503, "failed")
 
         assert user_choices(conn, "reader")["weekly"] is True, (
             "the weekly email must stay on when the audit write fails — "

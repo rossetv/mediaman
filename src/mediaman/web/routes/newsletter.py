@@ -9,7 +9,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping
 from typing import Literal, cast
 
 import requests
@@ -22,13 +22,19 @@ from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.mail.choices import (
     ChoiceName,
+    Choices,
     apply_choices,
     choices_at,
     weekly_recipients,
 )
 from mediaman.domain.mail.newsletter import NewsletterConfigError
 from mediaman.domain.mail.provider import load_mailer
-from mediaman.platform.crypto import UnsubscribeKind, validate_unsubscribe_token
+from mediaman.platform.crypto import (
+    UnsubscribeKind,
+    generate_turn_on_token,
+    validate_turn_on_token,
+    validate_unsubscribe_token,
+)
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
@@ -337,7 +343,7 @@ def api_send_newsletter_status(
     return JSONResponse({"status": "idle"})
 
 
-_StopState = Literal["ask", "done", "on", "already", "old", "failed", "many"]
+_StopState = Literal["ask", "done", "on", "already", "unused", "old", "failed", "many"]
 _STOP_STATUS: dict[_StopState, int] = {"failed": 503, "many": 429}
 
 #: The switches a stop link turns off, by what it stops.
@@ -353,13 +359,14 @@ def _stop_page(
     link: tuple[str, UnsubscribeKind] = ("", "weekly"),
     *,
     token: str = "",
-    back: Sequence[ChoiceName] = (),
+    back: str = "",
     do: str = "",
 ) -> HTMLResponse:
-    """The stop page in *state*, for the address and the mails of *link*. *back* names the
-    switches a press turns on again."""
+    """The stop page in *state*, for the address and the mails of *link*. *back* is what a press
+    that undoes the stop posts."""
     templates = cast(Jinja2Templates, request.app.state.templates)
-    gone = state == "old" and request.method == "POST"
+    # A mail program that posts for the person then does not tell them that it worked.
+    gone = state in ("old", "unused") and request.method == "POST"
     return templates.TemplateResponse(
         request,
         "subscribers/unsubscribe.html",
@@ -368,7 +375,7 @@ def _stop_page(
             "what": link[1],
             "email": link[0],
             "token": token,
-            "back": ",".join(back),
+            "back": back,
             "do": do,
         },
         status_code=410 if gone else _STOP_STATUS.get(state, 200),
@@ -389,6 +396,19 @@ def _open_stop_link(request: Request, token: str) -> HTMLResponse | tuple[str, U
     return email, payload.get("what", "weekly")
 
 
+def _stop_page_now(
+    request: Request, link: tuple[str, UnsubscribeKind], token: str, held: Mapping[str, Choices]
+) -> HTMLResponse:
+    """The stop page as things stand for *held*, the choices of the accounts at the address."""
+    if not held:
+        # They changed their address, or their account is gone: mails may well go to the new one.
+        return _stop_page(request, "unused", link)
+    if any(choices[name] for choices in held.values() for name in _STOPS[link[1]]):
+        return _stop_page(request, "ask", link, token=token)
+    # Off for long, perhaps by their own choice: turning them on is for the mail settings.
+    return _stop_page(request, "already", link, token=token)
+
+
 @router.get("/unsubscribe", response_class=HTMLResponse)
 def unsubscribe_page(request: Request, token: str = "") -> HTMLResponse:
     """Ask before the mails of the link are stopped. Opening it changes nothing, since mail
@@ -397,12 +417,7 @@ def unsubscribe_page(request: Request, token: str = "") -> HTMLResponse:
     link = _open_stop_link(request, token)
     if isinstance(link, HTMLResponse):
         return link
-    email, what = link
-    held = choices_at(get_db(), email)
-    if any(choices[name] for choices in held.values() for name in _STOPS[what]):
-        return _stop_page(request, "ask", link, token=token)
-    # An address no account has gets the same page, so the link is no oracle for who has one.
-    return _stop_page(request, "already", link, token=token, back=_STOPS[what])
+    return _stop_page_now(request, link, token, choices_at(get_db(), link[0]))
 
 
 @router.post("/unsubscribe", response_class=HTMLResponse)
@@ -414,7 +429,7 @@ def unsubscribe_confirm(
     one_click: str = Form(default="", alias="List-Unsubscribe"),
     query_token: str = Query(default="", alias="token"),
 ) -> HTMLResponse:
-    """Stop the mails of the link, or with *do* "on" turn those named in *back* on again.
+    """Stop the mails of the link, or with *do* "on" undo the stop whose answer gave *back*.
     CSRF-exempt: the route is HMAC-token-authenticated (the token rides in the form body) and
     submitted from email clients whose Origin is whichever webmail host the recipient uses.
 
@@ -430,15 +445,14 @@ def unsubscribe_confirm(
     conn = get_db()
     on = do == "on"
     held = choices_at(conn, email)
-    if on and not held:
-        return _stop_page(request, "old", ("", what))
-    if on:
-        # Those the stop turned off, so that one that was off before it stays so.
-        changed = [n for n in _STOPS[what] if n in back.split(",")] or list(_STOPS[what])
-    else:
-        changed = [n for n in _STOPS[what] if any(c[n] for c in held.values())]
+    named = validate_turn_on_token(back, email, request.app.state.config.secret_key) if on else ()
+    changed = [
+        name
+        for name in _STOPS[what]
+        if held and (name in named if on else any(c[name] for c in held.values()))
+    ]
     if not changed:
-        return _stop_page(request, "already", link, token=token, back=_STOPS[what])
+        return _stop_page_now(request, link, token, held)
     try:
         with conn:
             for username in held:
@@ -455,8 +469,11 @@ def unsubscribe_confirm(
             )
     except sqlite3.Error:
         logger.exception("The mails of a stop link could not be changed")
-        return _stop_page(request, "failed", link, token=token, back=changed if on else (), do=do)
+        return _stop_page(request, "failed", link, token=token, back=back if on else "", do=do)
     logger.info("%s mails turned %s via link: %s", what, "on" if on else "off", mask_email(email))
-    return _stop_page(
-        request, "on" if on else "done", link, token=token, back=() if on else changed
+    if on:
+        return _stop_page(request, "on", link, token=token)
+    undo = generate_turn_on_token(
+        email=email, switches=changed, secret_key=request.app.state.config.secret_key
     )
+    return _stop_page(request, "done", link, token=token, back=undo)
