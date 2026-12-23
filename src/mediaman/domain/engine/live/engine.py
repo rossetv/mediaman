@@ -23,9 +23,8 @@ from datetime import UTC, date, datetime
 from functools import partial
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import api, config_store, failures, state
+from mediaman.domain.engine import api, config_store, state
 from mediaman.domain.engine.api import (
-    ANOTHERS,
     EVENTS_KEPT,
     NO_ROOM,
     STOPPED,
@@ -243,6 +242,11 @@ class LiveEngine:
         path: str | None = None,
     ) -> api.Title | None:
         return reads.title_for(self._conn(), kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
+
+    def titles_for(
+        self, asks: Sequence[tuple[api.Kind, int | None, int | None, str | None]]
+    ) -> tuple[api.Title | None, ...]:
+        return reads.titles_for(self._conn(), asks)
 
     def episodes(self, key: TitleKey, season: int | None = None) -> tuple[api.EpisodeState, ...]:
         return reads.episodes(self._conn(), key, self._clock(), season)
@@ -838,7 +842,6 @@ class LiveEngine:
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
         asked_at = planner.asked_times(conn, missing)
-        wary = failures.seasons_with_wrong_copies(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         waiting = asking.titles(conn) if self._parts.mode == "on" else {}
         items = []
@@ -870,8 +873,6 @@ class LiveEngine:
                     last_searched_at=progress.last_searched_at,
                     attention=NO_ROOM
                     if no_space
-                    else ANOTHERS
-                    if (unit.title_id, unit.season) in wary and unit.kind == "tv"
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",

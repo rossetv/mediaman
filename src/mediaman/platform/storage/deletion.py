@@ -13,15 +13,21 @@ containment and the root's filesystem device at unlink time, and refuses any
 final component that is a symlink or not a regular file; ``os.unlink`` never
 follows a final symlink. A bare folder is opened with ``O_NOFOLLOW`` and its
 contents removed relative to that descriptor.
+
+A disk may take seconds to give back a large file, but moves one at once. So a delete somebody
+waits for only puts the files aside, in ``ASIDE`` on the same disk, and ``remove_set_aside``
+removes them after. A file put aside is deleted: nothing brings it back.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import stat as _stat
 import time
 import unicodedata
+import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +39,11 @@ from mediaman.platform.storage._delete_roots import (
     _validate_delete_roots,
 )
 from mediaman.platform.storage.mounts import MountTable, same_mount
+
+#: The folder, in one that holds a library, of the files a delete put aside.
+ASIDE = ".mediaman-deleted"
+# The name a file is given there, as ``uuid4().hex`` is.
+_SET_ASIDE = re.compile(r"[0-9a-f]{32}")
 
 
 def folded(path: str) -> str:
@@ -441,6 +452,7 @@ def delete_tracked_files(
     sweep_sidecars_of: Collection[str] = frozenset(),
     note: Callable[[str, int], object] | None = None,
     stamps: Mapping[str, Stamp | None] | None = None,
+    aside: Collection[str] = (),
 ) -> TrackedFilesResult:
     """Remove each tracked file of an item and its same-stem sidecars, nothing else.
 
@@ -474,8 +486,14 @@ def delete_tracked_files(
     With *stamps* (path -> ``file_stamp`` when the removal was worked out) a tracked
     file that came or changed since is left, with its sidecars, and reported in ``failed``.
     Removing one hard link changes the others: those of them that are tracked still go.
+
+    A tracked file inside one of the folders *aside* is put aside in the nearest of them, to be
+    removed later: ``set_aside`` lists it, and *note* is not told of it. A folder that is no delete root nor inside one is not used, and
+    a file that cannot be moved there is removed at once.
     """
     roots = _validate_delete_roots(allowed_roots)
+    real_asides = [Path(folder).resolve() for folder in aside]
+    inside = [f for f in real_asides if any(root == f or root in f.parents for root in roots)]
     targets = [_checked_tracked_path(entry, roots) for entry in tracked_files]
     protected = _protected_by_name(protected_paths)
     sweep = {os.path.normpath(path) for path in sweep_sidecars_of}
@@ -506,8 +524,11 @@ def delete_tracked_files(
                     failed.append((str(target), f"{target.name} came or changed meanwhile"))
                     continue
                 links = _other_links(str(target), expected)
-            _tell_of(target, note)
-            size = _unlink_regular_file(target, roots)
+            if inside:
+                size = _unlink_regular_file(target, roots, aside=inside, note=note)
+            else:
+                _tell_of(target, note)
+                size = _unlink_regular_file(target, roots)
             for link in links:
                 expected[link] = _one_link_less(link, expected[link])
         except (DeletionRefused, OSError) as exc:
@@ -696,8 +717,14 @@ def _tell_of(path: Path, note: Callable[[str, int], object] | None) -> None:
     note(str(path), lst.st_size if lst.st_nlink == 1 else 0)
 
 
-def _unlink_regular_file(path: Path, roots: list[Path]) -> int | None:
-    """Unlink the regular file at *path* and return its size, or None if it is missing.
+def _unlink_regular_file(
+    path: Path,
+    roots: list[Path],
+    aside: Collection[Path] = (),
+    note: Callable[[str, int], object] | None = None,
+) -> int | None:
+    """Unlink the regular file at *path*, or put it aside in the nearest folder of *aside*, and
+    return its size, or None if it is missing. *note* is told of one about to be unlinked.
 
     Only the parent is resolved, so a final component swapped for a symlink
     is seen by ``lstat`` and refused rather than followed.
@@ -711,8 +738,86 @@ def _unlink_regular_file(path: Path, roots: list[Path]) -> int | None:
     _require_root_device(real, lst, pinned)
     if not _stat.S_ISREG(lst.st_mode):
         raise DeletionRefused(f"Refusing to delete '{real}' — not a regular file.")
-    os.unlink(real)
+    above = max((f for f in aside if f in real.parents), key=lambda f: len(f.parts), default=None)
+    # One of several links gives nothing back, so it goes at once.
+    if above is None or lst.st_nlink != 1 or not _put_aside(real, above):
+        _tell_of(path, note)
+        os.unlink(real)
     return lst.st_size
+
+
+def _put_aside(real: Path, folder: Path) -> bool:
+    """Move the file at *real* to ``ASIDE`` in *folder*; False where that cannot be done, as
+    where another disk is mounted in between, with the file left as it was."""
+    kept = folder / ASIDE
+    # Twice, as it may be removed in between, with the last file of an earlier delete.
+    for _ in range(2):
+        try:
+            kept.mkdir(mode=0o700, exist_ok=True)
+            fd = os.open(kept, _ONLY_A_FOLDER)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        try:
+            os.rename(real, uuid.uuid4().hex, dst_dir_fd=fd)
+            return True
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
+    return False
+
+
+_ONLY_A_FOLDER = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
+
+
+def set_aside(folder: str) -> dict[str, int]:
+    """The files put aside in *folder*, with the bytes each frees; none where nothing was. Any
+    other file there is somebody else's, or one put aside that is open and that its disk only
+    renames till it is closed. Raises ``OSError`` when the disk cannot say."""
+    kept = os.path.join(folder, ASIDE)
+    try:
+        fd = os.open(kept, _ONLY_A_FOLDER)
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    except OSError:
+        # A link in its place is not followed.
+        if os.path.islink(kept):
+            return {}
+        raise
+    try:
+        with os.scandir(fd) as entries:
+            found = {}
+            for entry in entries:
+                if _SET_ASIDE.fullmatch(entry.name):
+                    # One may go as it is looked at.
+                    with contextlib.suppress(FileNotFoundError):
+                        found[entry.name] = entry.stat(follow_symlinks=False)
+    finally:
+        os.close(fd)
+    return {
+        os.path.join(kept, name): stat.st_size if stat.st_nlink == 1 else 0
+        for name, stat in found.items()
+        if _stat.S_ISREG(stat.st_mode)
+    }
+
+
+def remove_set_aside(path: str) -> None:
+    """Remove the file at *path*, one of ``set_aside``, and the folder with the last of them. One
+    that is gone already is no error; raises ``OSError`` when it cannot go."""
+    kept, name = os.path.split(path)
+    fd = os.open(kept, _ONLY_A_FOLDER)
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=fd)
+    finally:
+        os.close(fd)
+    # Refused while it holds another.
+    with contextlib.suppress(OSError):
+        os.rmdir(kept)
 
 
 def _extension(name: str) -> str:

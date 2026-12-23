@@ -6,12 +6,15 @@ import json
 import os
 import time
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import reads
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.line import (
@@ -44,8 +47,11 @@ def _ago(days: float) -> str:
 class _HoldsEveryTitle:
     """A running engine that holds every title and downloads nothing."""
 
-    def title_for(self, kind, **_ids):
-        return SimpleNamespace(key=TitleKey(kind, 999_999))
+    def title_for(self, kind, *, tmdb_id=None, tvdb_id=None, path=None):
+        return SimpleNamespace(key=TitleKey(kind, tmdb_id or 999_999), tvdb_id=tvdb_id)
+
+    def titles_for(self, asks):
+        return tuple(self.title_for(kind, tmdb_id=t, tvdb_id=v) for kind, t, v, _ in asks)
 
     def states(self, keys):
         return dict.fromkeys(keys)
@@ -72,6 +78,13 @@ def _disk(free: int = 100 * GB, total: int = 1000 * GB, trusted: bool = True) ->
     return LibraryDisk("/media", ("1",), (FOLDER,), total, free, trusted)
 
 
+def _give_id(conn, media_id):
+    """Plex's id for the title, each its own: with none, only a file on record makes it
+    the engine's."""
+    conn.execute("UPDATE media_items SET tmdb_id = 1000 + rowid WHERE id = ?", (media_id,))
+    conn.commit()
+
+
 def _movie(conn, root, key, *, added=100, watched=None, size=10 * GB, **extra):
     insert_media_item(
         conn,
@@ -84,6 +97,7 @@ def _movie(conn, root, key, *, added=100, watched=None, size=10 * GB, **extra):
         file_size_bytes=size,
         **extra,
     )
+    _give_id(conn, key)
 
 
 def _season(conn, root, show, number, *, added=100, watched=None, size=10 * GB, **extra):
@@ -103,6 +117,7 @@ def _season(conn, root, show, number, *, added=100, watched=None, size=10 * GB, 
         file_size_bytes=size,
         **extra,
     )
+    _give_id(conn, key)
 
 
 def _line(conn, *, playing=NOBODY, queue=(), cfg=ON):
@@ -745,3 +760,27 @@ def test_with_downloads_off_no_disk_has_anything_reclaimable(mixed, monkeypatch,
         80 * GB,
         "downloads_off",
     )
+
+
+def test_a_reading_of_many_titles_asks_the_engine_for_them_at_once(conn, root, monkeypatch):
+    stamp = _ago(100)
+    folder = store.add_root_folder(conn, "movie", str(root), stamp)
+    for number in range(350):
+        key = f"film-{number}"
+        _movie(conn, root, key)
+        tmdb_id = conn.execute("SELECT tmdb_id FROM media_items WHERE id = ?", (key,)).fetchone()[0]
+        film = store.add_movie(conn, tmdb_id=tmdb_id, title=key, now=stamp)
+        store.set_title_path(conn, "movie", film, folder, key)
+    engine = SimpleNamespace(
+        title_for=partial(reads.title_for, conn),
+        titles_for=lambda asks: reads.titles_for(conn, asks),
+    )
+    monkeypatch.setattr(current, "_published", [engine])
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+
+    line = _line(conn, cfg=CHECKED)
+    conn.set_trace_callback(None)
+
+    assert [c.status for c in line] == ["unchecked"] * 350
+    assert len(statements) <= 60

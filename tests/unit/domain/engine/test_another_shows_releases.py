@@ -465,26 +465,20 @@ def _copies(n: int, group: str = "") -> list[str]:
 
 
 @pytest.mark.parametrize("group", ["", "-GR{i:02d}"], ids=["no group", "a group each"])
-def test_after_eight_wrong_copies_a_season_takes_only_what_says_whose_it_is(duel, group):
+def test_after_eight_wrong_copies_an_episode_with_no_file_waits_and_its_season_goes_on(duel, group):
     assert len(_all_taken(duel, _copies(12, group))) == 8
-    silent, by_id_alone = _name(2, what=GOOD), f"BBC.{_uk(3)}"
-    assert duel.search(silent) == duel.search(by_id_alone) == duel.feed(by_id_alone) == []
-    assert duel.search(_uk(2)) == duel.feed(_uk(2)) == [_uk(2)]
-    # And the season gives up, as after any eight failures.
+    assert duel.search(_name(1, what=GOOD)) == duel.feed(_name(1, what=GOOD)) == []
+    silent = _name(2, what=GOOD)
+    assert duel.search(silent) == [silent]
+    # The season gives up all the same, as after any eight failures.
     assert state.given_up_items(duel.conn, "tv", duel.old) == set(duel.eps)
-    # Another season has a count of its own.
-    store.add_episode(duel.conn, duel.new, 2, 1, title="Pilot", air_date_utc="2011-02-21")
-    duel.conn.commit()
-    duel.unit = Unit("tv", duel.old, 2)
-    second = silent.replace("S01E02", "S02E01")
-    assert duel.search(second) == [second]
 
 
-def test_wrong_copies_by_the_id_alone_end_at_eight_though_no_other_show_shares_the_name(duel):
+def test_wrong_copies_by_the_id_alone_end_at_three_for_a_file_though_no_show_shares_the_name(duel):
     show, duel.eps = duel.show("Quiet Garden", 913, 2015, 45, ("One",), "2015-02-21")
     old = "Quiet.Garden.S01E01.1080p.WEB-DL.H.264-OLD"
     file = duel.file(show, duel.eps, old, quality="WEBDL-1080p")
-    # A person has it replaced.
+    # It is being replaced.
     duel.conn.execute(
         "UPDATE engine_episode_files SET other_show_state = 'again', size_bytes = 5 WHERE id = ?",
         (file,),
@@ -493,9 +487,7 @@ def test_wrong_copies_by_the_id_alone_end_at_eight_though_no_other_show_shares_t
     duel.old, duel.unit, duel.tags = show, Unit("tv", show, 1), {"tvdbid": 7913}
     names = [f"BBC.Quiet.Garden.S01E01.v{i}x.720p.WEB-DL.x264-GR{i:02d}" for i in range(12)]
     # Tagged as the show's, under a name it is not known by, and none runs as it does.
-    assert len(_all_taken(duel, names, "BBC.Quiet.Garden.S01E01.mkv", 75)) == 8
-    right = "Quiet.Garden.S01E01.720p.WEB-DL.H.264-GRP"
-    assert duel.search(right) == [right]
+    assert len(_all_taken(duel, names, "BBC.Quiet.Garden.S01E01.mkv", 75)) == namesakes.TRIES
 
 
 @pytest.mark.parametrize("alone", [True, False], ids=["a name of its own", "a shared name"])
@@ -536,7 +528,7 @@ def test_eight_wrong_seasons_are_enough_for_the_one_episode_missing(duel):
 
 def test_a_person_who_asks_again_lifts_it(duel):
     assert len(_all_taken(duel, _copies(8))) == 8
-    silent = _name(2, what=GOOD)
+    silent = _name(1, what=GOOD)
     assert duel.search(silent) == []
     runner, grabber = duel.runner(silent)
     runner._clock = lambda: NOW + timedelta(minutes=1)
@@ -546,19 +538,6 @@ def test_a_person_who_asks_again_lifts_it(duel):
         time.sleep(0.01)
     assert grabber.names == [silent]
     assert duel.search(silent) == [silent]
-
-
-def test_what_a_season_waits_for_in_doubt_is_stopped_with_its_eighth_wrong_copy(duel):
-    for n in range(7):
-        _fails(duel, n, MAYBE)
-    queued = [
-        _under_way(duel, _name(2, what=GOOD), duel.eps[1]),
-        _under_way(duel, _name(3, what=GOOD), duel.eps[2], picked=1),
-        _under_way(duel, _uk(4), duel.eps[3], unsure=0),
-    ]
-    _fails(duel, 7, MAYBE)
-    states = [state.get_grab(duel.conn, grab)["state"] for grab in queued]
-    assert states == ["cancelled", "downloading", "downloading"]
 
 
 @pytest.mark.parametrize("how", ["its names contradict", "how long it runs"])
@@ -590,7 +569,7 @@ def test_a_doubt_that_names_no_show_counts_against_no_group(duel):
 def test_clearing_the_blocked_releases_starts_the_counts_again(duel):
     for n in range(8):
         _fails(duel, n, MAYBE)
-    silent = _name(2, what=GOOD)
+    silent = _name(1, what=GOOD)
     assert duel.search(silent) == []
 
     actions.unblock(duel.conn, "on", TitleKey("tv", 911), None, now=NOW + timedelta(minutes=1))
