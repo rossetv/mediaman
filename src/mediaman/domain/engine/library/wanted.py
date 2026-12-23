@@ -25,7 +25,12 @@ from mediaman.domain.engine.library.store import (
     show_evicted,
     unknown_quality_at_cutoff,
 )
-from mediaman.domain.engine.state import RESET_ATTEMPTS_SQL, TRIED_ANOTHER, own_transaction
+from mediaman.domain.engine.state import (
+    RESET_ATTEMPTS_SQL,
+    TRIED_ANOTHER,
+    end_asks,
+    own_transaction,
+)
 
 # The file row and the title's profile: its own, else its library's, with the title's
 # overrides on top. None when neither the title nor its library names a profile.
@@ -345,6 +350,7 @@ def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
             remember_before_stop(conn, kind, [i[column] for i in items if i[column] is not None])
         for item in items:
             if item["movie_id"] is not None:
+                end_asks(conn, "movie_id = ?", (item["movie_id"],))
                 conn.execute(_MOVIE_FILES, (1, item["movie_id"]))
                 conn.execute(
                     "UPDATE engine_movies SET monitored = 0"
@@ -352,6 +358,7 @@ def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
                     (item["movie_id"],),
                 )
             else:
+                end_asks(conn, "episode_id = ?", (item["episode_id"],))
                 conn.execute(_EPISODE_FILES + "id = ?)", (1, item["episode_id"]))
                 conn.execute(
                     "UPDATE engine_episodes SET monitored = 0"
@@ -515,6 +522,7 @@ def unmonitor(
                 raise LookupError(f"no movie {title_id}")
             conn.execute(RESET_ATTEMPTS_SQL, ("movie", title_id, -1, now))
             conn.execute(_MOVIE_FILES, (1, title_id))
+            end_asks(conn, "movie_id = ?", (title_id,))
             return _movie_grabs(conn, title_id)
         have = _seasons_of(conn, title_id)
         targets = have if seasons is None else sorted(seasons)
@@ -539,6 +547,12 @@ def unmonitor(
             conn.execute(RESET_ATTEMPTS_SQL, ("tv", title_id, season, now))
             conn.execute(
                 _EPISODE_FILES + "series_id = ? AND season_number = ?)", (1, title_id, season)
+            )
+            end_asks(
+                conn,
+                "episode_id IN"
+                " (SELECT id FROM engine_episodes WHERE series_id = ? AND season_number = ?)",
+                (title_id, season),
             )
         if seasons is None:
             conn.execute("UPDATE engine_series SET monitor_new = 'none' WHERE id = ?", (title_id,))
@@ -676,6 +690,7 @@ def set_episodes_wanted(
             remember_before_stop(conn, "tv", chosen)
             conn.execute(f"UPDATE engine_episodes SET monitored = 0 WHERE id IN ({marks})", chosen)
             conn.executemany(_EPISODE_FILES + "id = ?)", [(1, episode) for episode in chosen])
+            end_asks(conn, f"episode_id IN ({marks})", chosen)
             rows = conn.execute(
                 f"SELECT DISTINCT i.grab_id FROM {_ITEMS}"
                 f" WHERE {_HOLDS} AND i.episode_id IN ({marks})"

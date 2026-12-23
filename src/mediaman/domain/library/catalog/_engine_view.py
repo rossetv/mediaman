@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING
 
+from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine.api import (
     NO_ROOM,
@@ -70,12 +71,32 @@ def ready_note(found: TitleState, season_number: int | None) -> str | None:
     note = _there(found, season_number)
     if note is None:
         return None
-    held = sum(s.held for s in found.seasons if season_number in (None, s.number))
+    held = sum(s.held for s in _asked_of(found, season_number))
     return "; ".join(filter(None, (note, waiting_note(held))))
 
 
+def _asked_of(found: TitleState, season_number: int | None) -> list[SeasonState]:
+    """The seasons an ask is of: the one named, else every one but Specials, which are no part of
+    a show asked for whole."""
+    if season_number is None:
+        return [s for s in found.seasons if s.number]
+    return [s for s in found.seasons if s.number == season_number]
+
+
+def whole_status(found: TitleState, asked: Iterable[int] | None = None) -> TitleStatus:
+    """*found*'s status for an ask of the *asked* seasons, None for the title whole: a show is
+    not partly here for lacking only Specials, unless they are what was asked for."""
+    if found.status is not TitleStatus.PARTIAL or 0 in (asked or ()):
+        return found.status
+    counted = [s for s in _asked_of(found, None) if s.wanted]
+    # With no other season wanted, the Specials are what was asked for.
+    if not counted or any(s.missing for s in counted):
+        return found.status
+    return TitleStatus.IN_LIBRARY
+
+
 def _there(found: TitleState, season_number: int | None) -> str | None:
-    seasons = [s for s in found.seasons if season_number is None or s.number == season_number]
+    seasons = _asked_of(found, season_number)
     if season_number is not None and seasons and not (seasons[0].wanted or seasons[0].evicted):
         # Switched off, as giving up on it does: what is here is all that is coming.
         season = seasons[0]
@@ -86,7 +107,10 @@ def _there(found: TitleState, season_number: int | None) -> str | None:
     if 0 < stopped < aired and not any(s.missing for s in seasons):
         return _how_many(aired - stopped, aired)
     if season_number is None:
-        there = found.status is TitleStatus.IN_LIBRARY
+        # The status counts wanted Specials too, so one missing must not hold the show back.
+        due = [s for s in seasons if s.wanted and s.aired]
+        done = bool(due) and all(map(season_held, due))
+        there = done or found.status is TitleStatus.IN_LIBRARY
     else:
         there = bool(seasons) and season_held(seasons[0])
     return "" if there else None
@@ -240,7 +264,12 @@ class EngineView(DownloadView):
         found = self.title_state(kind, tmdb_id)
         if found is None or found.status is TitleStatus.NOT_WANTED:
             return None, None
-        status: str = found.status.value
+        whole = whole_status(found)
+        if whole is not found.status:
+            # Only here does it turn on them whether an open request names the Specials.
+            asked = requested.seasons_asked_for(get_db(), tmdb_id, frozenset(), None)
+            whole = whole_status(found, asked)
+        status: str = whole.value
         if found.status in (TitleStatus.DOWNLOADING, TitleStatus.NEEDS_ATTENTION):
             # The engine's word says only that there are downloads: they say how they stand.
             live = [

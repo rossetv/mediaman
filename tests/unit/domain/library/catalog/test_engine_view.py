@@ -9,6 +9,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
@@ -458,3 +460,19 @@ def test_a_library_folder_that_does_not_answer_takes_no_time_past_the_cards(
 
     awake.set()
     assert why == "unknown" and time.monotonic() - began < 1
+
+
+@pytest.mark.parametrize(
+    ("asked", "told"), [(None, "in_library"), (frozenset({0}), "partial")], ids=["whole", "them"]
+)
+def test_specials_make_a_complete_show_partly_here_only_where_somebody_asked_for_them(
+    conn, fake, asked, told
+):
+    create_user(conn, "amy", "password1234", enforce_policy=False)
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={0: [PAST], 1: [PAST]})
+    fake.add_title(SHOW, frozenset({0, 1}))
+    release = replace(_season(1, "s1"), episodes=(EpisodeRef(1, 1),))
+    fake.finish(_grab(fake, release))
+    requested.record(conn, "amy", "tv", SHOW.tmdb_id, NOW, asked_for=asked)
+
+    assert catalog.download_view().state("tv", SHOW.tmdb_id) == (told, None)

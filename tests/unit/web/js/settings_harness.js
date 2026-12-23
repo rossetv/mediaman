@@ -3673,6 +3673,23 @@ const scenarios = {
   },
 
 
+  // The height each of the two drawings keeps once the figures of a fresh install are painted.
+  async storageKeepsRoom() {
+    const h = build();
+    const card = h.add('div', { className: 'ov-storage' });
+    ['ov-storage-chips', 'ov-storage-big', 'ov-storage-note', 'ov-storage-key', 'set-now-key', 'set-now-words',
+      'ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free', 'set-now-bar'].forEach((id) => h.add('div', { id }));
+    h.add('div', { id: 'ov-storage-bar', className: 'skel' }, card);
+    const strip = h.add('div', { id: 'set-now', className: 'set-now is-loading' });
+    card.offsetHeight = 356;
+    strip.offsetHeight = 113;
+    h.ctx.MM.api = { get: () => Promise.resolve({ mode: 'on', storage: { configured: false, readable: false } }) };
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    await h.flush();
+    return [card.style.minHeight, strip.style.minHeight];
+  },
+
   // No answer at first, then the figures once Try again is pressed.
   async storageTriedAgain() {
     const G = 1 << 30;

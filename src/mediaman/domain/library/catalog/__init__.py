@@ -28,6 +28,7 @@ from ._engine_view import (
     season_held,
     still_to_air,
     waiting_note,
+    whole_status,
     why_title_unplayed,
     why_unplayed,
 )
@@ -125,6 +126,7 @@ __all__ = [
     "tmdb_id_for_tvdb",
     "tmdb_image_url",
     "waiting_note",
+    "whole_status",
     "why_title_unplayed",
     "why_unplayed",
 ]

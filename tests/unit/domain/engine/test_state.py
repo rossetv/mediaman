@@ -351,6 +351,13 @@ _WRITES = {
 }
 
 
+#: Writes that land with the change their caller makes, and so are only made inside its
+#: transaction.
+_JOINING = {
+    "end_asks": lambda c: state.end_asks(c, "movie_id = ?", (1,)),
+}
+
+
 def test_every_write_of_the_state_store_is_guarded():
     readers = {"get_grab", "grab_units", "is_blocklisted", "blocklist_of", "own_transaction"}
     readers |= {"replacements_asked_again", "asked_items", "asked_of", "parts_since"}
@@ -376,7 +383,7 @@ def test_every_write_of_the_state_store_is_guarded():
         and getattr(value, "__module__", "") == state.__name__
         and not isinstance(value, type)
     }
-    assert public - readers == set(_WRITES)
+    assert public - readers == set(_WRITES) | set(_JOINING)
 
 
 @pytest.mark.parametrize("name", sorted(_WRITES))
@@ -386,6 +393,13 @@ def test_a_write_refuses_to_join_a_transaction_the_caller_has_open(conn, name):
     with pytest.raises(state.OpenTransactionError):
         _WRITES[name](conn)
     conn.rollback()
+
+
+@pytest.mark.parametrize("name", sorted(_JOINING))
+def test_a_write_that_joins_its_caller_refuses_to_run_on_its_own(conn, name):
+    assert not conn.in_transaction
+    with pytest.raises(state.OpenTransactionError):
+        _JOINING[name](conn)
 
 
 def test_a_grab_is_on_disk_for_another_connection_when_begin_grab_returns(conn, eps, db_path):

@@ -242,6 +242,12 @@ def _library_folders(conn: sqlite3.Connection) -> dict[str, list[str]]:
     return folders
 
 
+def has_library_folders(conn: sqlite3.Connection) -> bool:
+    """Whether a ticked library has a folder, so that there are disks to tell of. None is
+    looked at."""
+    return bool(_library_folders(conn))
+
+
 def _device(folder: str) -> Hashable:
     """What names the disk *folder* is on: its mount, as the mount table tells it."""
     return disk_key(folder)

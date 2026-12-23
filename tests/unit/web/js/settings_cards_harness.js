@@ -159,14 +159,13 @@ const scenarios = {
     return out;
   },
 
-  // The overview's services, and the section list's Integrations line, after each service has
+  // The overview's services, what the list would say of them, and its Integrations line, after each service has
   // answered as `arg.tones` says, or as the page's own checks answer for the saved `arg.settings`.
   async overview(arg) {
     const p = load(['overview.js', 'integrations.js']);
     const services = ['plex', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
       ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
-      ['p', { id: 'ov-services-sum' }, 'Checking services…'],
       ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s },
         ['a', { class: 'ov-svc', href: '#intg-' + s },
           ['span', { class: 'glyph' }], ['span', { class: 'nm' }, s],
@@ -194,31 +193,43 @@ const scenarios = {
       };
     });
     return {
-      summary: p.doc.getElementById('ov-services-sum').textContent,
+      summary: p.ctx.MM.settings.integrations.summary().text,
       list: grid.querySelector('.stx-link__sub').textContent,
       tiles,
     };
   },
 
-  // Overview's line and the list's Integrations line, with tiles another script paints.
-  async standing() {
-    const p = load(['overview.js', 'integrations.js']);
+  // The list's Integrations line with Downloading's read in as well, and every card of the page
+  // answered as `arg.tones` says.
+  async besideDownloading(arg) {
+    const p = load(['integrations.js']);
+    const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
+      ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']]]));
+    p.ctx.MM.settings.downloading = { data: { state: 'ready', problems: [], indexers: [], nzbget: null }, reload() {} };
+    p.ctx.MM.settings.downloadingWords = { nzbgetLine: () => ['off', 'Off'], indexerLine: () => ['ok', 'Working'] };
+    vm.runInContext(fs.readFileSync(path.join(JS, 'downloading/summary.js'), 'utf8'), p.ctx);
+    (p.doc.listeners['mm:downloading-read'] || []).forEach((fn) => fn({}));
+    const set = p.ctx.MM.settings.integrations.setConnStatus;
+    Object.keys(arg).forEach((s) => set(s, arg[s], arg[s] === 'ok' ? 'Connected' : 'Something went wrong'));
+    return page.querySelector('.stx-link__sub').textContent;
+  },
+
+  // The list's Integrations line and its spoken name as each service answers in turn, then as
+  // one is asked again.
+  async oneChange() {
+    const p = load(['integrations.js']);
     const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
       ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
-      ['p', { id: 'ov-services-sum' }, 'Checking services…'],
-      ['ul', {}, ...['nzbget', 'indexers'].map((s) => ['li', { 'data-ov-service': s }])]]));
-    const at = () => [p.doc.getElementById('ov-services-sum').textContent,
-      page.querySelector('.stx-link__sub').textContent].map((t) => t.replace(/\u00a0/g, ' '));
-    const integrations = p.ctx.MM.settings.integrations;
-    ['plex', 'docker', 'email', 'ai', 'tmdb', 'omdb'].forEach((s) => integrations.setConnStatus(s, 'ok', 'Connected'));
-    integrations.stand('nzbget', 'NZBGet', 'untested', '');
-    const asking = at();
-    integrations.stand('nzbget', 'NZBGet', 'err', 'Not answering');
-    integrations.stand('indexers', 'Indexers', 'ok', 'Working');
-    const answered = at();
-    integrations.stand('nzbget', 'NZBGet', null, '');
-    integrations.stand('indexers', 'Indexers', null, '');
-    return { asking, answered, leftOut: at() };
+      ...['plex', 'docker', 'email', 'ai', 'tmdb', 'omdb'].map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
+    const link = page.querySelector('.stx-link');
+    const seen = [];
+    const set = (s, tone) => {
+      p.ctx.MM.settings.integrations.setConnStatus(s, tone, tone === 'ok' ? 'Connected' : 'Something went wrong');
+      seen.push([page.querySelector('.stx-link__sub').textContent.replace(/\u00a0/g, ' '), (link.getAttribute('aria-label') || '').replace(/\u00a0/g, ' ')]);
+    };
+    set('plex', 'err'); set('docker', 'ok'); set('email', 'ok'); set('ai', 'ok'); set('tmdb', 'err'); set('omdb', 'ok');
+    set('plex', 'untested');
+    return seen;
   },
 
   // The open card's Save, as drawn for a card with edits and one without, and what pressing it does.

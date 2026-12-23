@@ -1361,6 +1361,10 @@ def test_cleanups_strip_names_a_disk_under_its_mark_by_more_than_it_can_reclaim(
     )
 
 
+def test_the_storage_card_and_cleanups_strip_keep_the_room_they_were_served_with() -> None:
+    assert _run("storageKeepsRoom") == ["356px", "113px"]
+
+
 def test_cleanups_strip_counts_several_disks_under_their_marks_between_them() -> None:
     words = _plain(_run("storageFigures")["twoUnder"]["words"])
     assert words.startswith(
