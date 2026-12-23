@@ -905,17 +905,6 @@
       window.MMWatch.expand.library('', '', { fromSearch: true });
     }
 
-    function downloadsWords() {
-      var state = downloads && window.MM.downloading.last();
-      var n = state ? state.summary.total : 0;
-      return 'Downloading' + (n ? ' · ' + n : '');
-    }
-
-    function sayDownloads() {
-      var link = byId('watch-option-downloads');
-      if (link) link.querySelector('span').textContent = downloadsWords();
-    }
-
     function allWords(n) { return 'All ' + core.plural(n, 'title'); }
 
     document.addEventListener('mm:watch-total', function (e) {
@@ -936,7 +925,7 @@
       link.setAttribute('href', '/?dl=1');
       link.setAttribute('data-dl-open', '');
       link.appendChild(MM.dom.icon('i-download'));
-      link.appendChild(el('span', '', downloadsWords()));
+      link.appendChild(el('span', '', 'Downloads'));
       nodes.push(link);
       drawPart('Your library', 'watch-tries', again ? nodes : nodes.map(function (b, i) { return staged(b, 130 + i * 22); }));
     }
@@ -1906,7 +1895,13 @@
     }
 
     function downloadRows(list) {
-      return [headRow('dl', 'Downloading', list.length)].concat(list.map(function (item) {
+      return [].concat.apply([], downloads.sections(list).map(function (s) {
+        return [headRow('dl-' + s.key, s.title, s.items.length)].concat(titleRows(s.items));
+      }));
+    }
+
+    function titleRows(list) {
+      return list.map(function (item) {
         var ref = downloads.ref(item);
         var poster = downloads.picture(item.poster_url);
         var scores = core.scores(item);
@@ -1930,7 +1925,7 @@
           },
           update: function (node) { node.querySelector('small').textContent = downloads.line(item); }
         };
-      }));
+      });
     }
 
     function withDownloads(q, rows) {
@@ -2235,7 +2230,7 @@
     function unasked() { return pillAs === 'wish'; }
 
     function readOut(c, all, coming) {
-      var parts = coming ? [coming + ' downloading'] : [];
+      var parts = coming.length ? downloads.sections(coming).map(function (s) { return s.items.length + ' ' + lower(s.title); }) : [];
       if (c.lib.state === 'ok' && all.lib.length) parts.push((all.total > all.lib.length ? all.lib.length + ' of ' : '') + all.total + ' in your library');
       if (all.out.length) parts.push(all.out.length + ' ' + outTitle.toLowerCase());
       status.textContent = [parts.length
@@ -2413,7 +2408,7 @@
       refocus(c, 'tmdb', tmdb);
       if (settled) {
         last = c;
-        readOut(c, all, coming.length);
+        readOut(c, all, coming);
         autoAsk();
       }
     }
@@ -2914,7 +2909,6 @@
     // They come in, or are there, while the search is on show.
     if (downloads) {
       window.MM.downloading.subscribe(function () {
-        sayDownloads();
         var c = current;
         if (!c || view !== 'results' || shownDownloads === downloadsOf(c.q)) return;
         paint(c);

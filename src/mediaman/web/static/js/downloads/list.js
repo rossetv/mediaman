@@ -21,6 +21,7 @@
   // [group, its heading, the rows shown before "Show n more"]; "back" has a fold of its own.
   var GROUPS = [['needs', 'Needs you', 8], ['ready', 'Ready to watch', 4], ['way', 'On the way', 6],
     ['looking', 'Still looking', 4], ['coming', 'Coming up', 4]];
+  D.GROUPS = GROUPS; // the search heads its titles with these too
   var BUTTONS = {
     another: ['Try another copy', 'Asking…'], smaller: ['Smaller copy', 'Asking…'],
     make: ['', 'Deleting…'], resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Asking…'],

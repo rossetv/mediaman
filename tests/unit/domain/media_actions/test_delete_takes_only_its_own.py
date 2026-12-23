@@ -1098,10 +1098,11 @@ def _told(world, client) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("third", "stays"), [("asked-for", [3]), ("files-not-listed", [3]), ("announced", [])]
+    ("third", "stays", "here"),
+    [("asked-for", [3], []), ("files-not-listed", [3], [3]), ("announced", [], [])],
 )
 def test_the_page_is_told_which_seasons_a_delete_of_all_here_would_leave(
-    world, app_factory, authed_client, third, stays
+    world, app_factory, authed_client, third, stays, here
 ):
     show = world.show(11, "Salt Road")
     world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
@@ -1118,8 +1119,9 @@ def test_the_page_is_told_which_seasons_a_delete_of_all_here_would_leave(
     told = _told(world, client)
     said = _delete_all_here(world, app_factory, authed_client, client)
 
-    assert told["stays"] == stays
-    assert ("Season 3 is still on its way and stays" in said) is bool(stays)
+    assert (told["stays"], told["here"]) == (stays, here)
+    assert ("Season 3 is still on its way and stays" in said) is bool(stays and not here)
+    assert ("Season 3 is here already and stays" in said) is bool(here)
 
 
 def test_the_page_is_told_which_seasons_have_more_to_come(world, app_factory, authed_client):
