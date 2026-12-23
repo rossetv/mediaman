@@ -90,9 +90,14 @@ def _cleanup(
         return {"label": "Never evicted", "sub": None}
     if why := _never_evictable(conn, kind, facts):
         return {"label": "Not evicted", "sub": why}
-    added = parse_iso_utc(facts.added_at)
-    if kind == "movie" and added is not None and now - added < ARRIVED_TODAY_FOR:
-        tmdb_id = lib.film_tmdb_id(conn, key)
+    # A show's earlier seasons stay while its latest one does.
+    latest = conn.execute(
+        "SELECT added_at FROM media_items WHERE id = ?",
+        (lib.last_evicted_of(conn, facts.item_ids),),
+    ).fetchone()
+    added = parse_iso_utc(latest["added_at"]) if latest else None
+    if added is not None and now - added < ARRIVED_TODAY_FOR:
+        tmdb_id = lib.film_tmdb_id(conn, key) if kind == "movie" else None
         again = tmdb_id is not None and lib.was_evicted_film(conn, tmdb_id)
         return {
             "label": "Stays at least a day",

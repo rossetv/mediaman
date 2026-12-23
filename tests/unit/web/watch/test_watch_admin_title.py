@@ -333,6 +333,21 @@ def test_a_movie_that_arrived_today_stays_at_least_a_day(admin, library):
     assert _facts(admin, "movie-100")["cleanup"]["sub"] == "downloaded again today"
 
 
+def test_a_show_whose_latest_season_arrived_today_stays_at_least_a_day_too(admin, library):
+    def arrived_today(season: str) -> str:
+        library.execute(
+            "UPDATE media_items SET added_at = '2020-01-01' WHERE media_type != 'movie'"
+        )
+        library.execute(
+            "UPDATE media_items SET added_at = ? WHERE id = ?",
+            ((datetime.now(UTC) - timedelta(hours=2)).isoformat(), season),
+        )
+        library.commit()
+        return _facts(admin, "show-500")["cleanup"]["label"]
+
+    assert [arrived_today("502"), arrived_today("501")] == ["Stays at least a day", "Reclaimable"]
+
+
 def test_an_evicted_film_says_its_size_then_and_when_it_was_evicted(admin, library):
     _evict_film(library, "201", 77)
     library.execute(
