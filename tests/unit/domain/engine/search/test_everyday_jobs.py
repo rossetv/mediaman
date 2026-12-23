@@ -516,10 +516,10 @@ def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
     assert home.client.sent == [second, third]
 
 
-@pytest.mark.parametrize(("tags", "sent"), [("VOSTFR.", 0), ("", 1)])
-def test_another_copy_asked_for_is_no_french_subtitled_one(home, tags, sent):
+@pytest.mark.parametrize("tags", ["VOSTFR.", ""], ids=["french subtitles", "plain"])
+def test_another_copy_asked_for_is_had_even_where_only_a_poor_one_is_left(home, tags):
     film = home.film(have=_fm("720p.WEB-DL.x264-ALPHA"), original_language="en")
     home.indexer(post(_fm(f"{tags}1080p.WEB-DL.x264-BRAVO"), gb=8))
     home.parts[0].retry_later(film, frozenset({film.title_id}))
     home.run_waiting()
-    assert len(home.client.sent) == sent
+    assert len(home.client.sent) == 1
