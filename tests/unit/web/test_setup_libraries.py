@@ -42,7 +42,12 @@ class _Plex:
     def get_libraries(self, *, counts=False):
         listed = [
             {"id": "1", "type": "movie", "title": "Films", "folders": [self.folders["films"]]},
-            {"id": "2", "type": "show", "title": "Telly", "folders": ["/data/telly"]},
+            {
+                "id": "2",
+                "type": "show",
+                "title": "Telly",
+                "folders": [self.folders.get("plex_telly", "/data/telly")],
+            },
             {"id": "3", "type": "artist", "title": "Music", "folders": ["/data/music"]},
         ]
         if counts:
@@ -457,3 +462,14 @@ def test_saving_names_the_empty_folders_to_ask_about_and_leaves_them_unmarked(
     assert answer.json()["empty"] == [{"id": telly["id"], "path": folders["telly"], "warning": ""}]
     assert (Path(folders["films"]) / ".mediaman-root").is_file()
     assert not (Path(folders["telly"]) / ".mediaman-root").exists()
+
+
+def test_the_question_says_what_plex_lists_in_the_folder_before_it_is_read(
+    client, scans, folders, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    _serves(monkeypatch, _Plex(folders | {"plex_telly": folders["telly"]}))
+
+    answer = _save(client, ("2", "tv", folders["telly"]))
+
+    assert answer.json()["empty"][0]["warning"].startswith("Plex still lists 12 titles in this")

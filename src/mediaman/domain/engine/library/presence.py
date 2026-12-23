@@ -15,7 +15,7 @@ import contextlib
 import os
 import sqlite3
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple
 
 from mediaman.platform.storage.disk_reads import DiskReads
@@ -246,10 +246,22 @@ def waiting(conn: sqlite3.Connection) -> list[str]:
     return [f for f, found in looks.items() if found is not None and _asks(conn, f, found)]
 
 
-def warning(conn: sqlite3.Connection, folder: str) -> str:
-    """What a person is to know before a yes for *folder*; "" where Plex lists nothing in it."""
+def warning(
+    conn: sqlite3.Connection, folder: str, listed: Iterable[tuple[Sequence[str], int]] = ()
+) -> str:
+    """What a person is to know before a yes for *folder*; "" where Plex lists nothing in it.
+    *listed* is each Plex library's folders and how many titles Plex says it holds, for those
+    mediaman has not read yet."""
     found = _looks.read(folder, look)
-    count = count_titles(conn, folder, found.real if found else folder)
+    bases = (folder, found.real if found else folder)
+    inside = tuple(base.rstrip("/") + "/" for base in bases)
+    said = sum(
+        titles
+        for folders, titles in listed
+        # One with a folder elsewhere too does not say how many are in this one.
+        if folders and all(f"{f.rstrip('/')}/".startswith(inside) for f in folders)
+    )
+    count = max(said, count_titles(conn, *bases))
     titles = f"{count} title{'' if count == 1 else 's'}"
     return LISTED.format(titles=titles) if count else ""
 

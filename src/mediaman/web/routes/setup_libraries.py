@@ -155,7 +155,9 @@ def save_libraries(
     if setup_import.bringing_in():
         return _busy()
     ip = get_client_ip(request)
-    read = _read_plex(conn, request.app.state.config.secret_key, counts=False)
+    # Until setup ends, what Plex holds may not be read yet: its counts say it meanwhile.
+    first = not read_progress(conn)["finished"]
+    read = _read_plex(conn, request.app.state.config.secret_key, counts=first)
     if isinstance(read, Response):
         return read
     server_id, server, sections = read
@@ -189,13 +191,20 @@ def save_libraries(
         setup_import.forget_readings()
     setup_import.mark_roots(conn)
     scan = None
-    if not read_progress(conn)["finished"] and adopt_run.needs_scan(conn):
+    if first and adopt_run.needs_scan(conn):
         scan, _ = setup_import.start_scan(request.app, admin, session_token)
     return respond_ok(
         {
             "server": server,
             "libraries": adopt_run.library_choices(conn, sections),
             "scan": scan,
-            "empty": state.asks(conn),
+            "empty": state.asks(
+                conn,
+                [
+                    (s.get("folders", []), s.get("count", 0))
+                    for s in sections
+                    if s["type"] in _SUITS
+                ],
+            ),
         }
     )
