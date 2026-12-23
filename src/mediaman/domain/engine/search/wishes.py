@@ -288,6 +288,9 @@ def _wish(
 
 # --- A copy a person chose ------------------------------------------------
 
+#: What History says of a choice that another one by hand took the place of.
+_CHOSE_ANOTHER = "You chose another"
+
 
 def chosen(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
     """Every copy a person chose that is not fetched yet, the longest waiting first."""
@@ -475,7 +478,7 @@ def keep(
             raise GrabRefused(f"{candidate.name}: another copy already waits for room")
         for wish in waits:
             if row := _row_of(conn, wish.ref):
-                _end(conn, row, now, ANOTHER_COPY)
+                _end(conn, row, now, ANOTHER_COPY, said=_CHOSE_ANOTHER if by_hand else "")
         files = _files_there(conn, unit.kind, unit.title_id, candidate.episode_ids)
         kept = {
             "quality": candidate.quality.name,
@@ -622,6 +625,17 @@ def end_for(
     for wish in chosen(conn, now):
         if (wish.unit.kind, wish.unit.title_id) == (unit.kind, unit.title_id) and wanted(wish):
             end(conn, wish.ref, now, why)
+
+
+def give_way(conn: sqlite3.Connection, unit: Unit, slots: Collection[int], now: datetime) -> None:
+    """``end`` the copies that wait for any of *slots*, as another chosen by hand is coming."""
+    # The rows themselves: ``chosen`` leaves out those the download just begun is over for.
+    for row in conn.execute(_CHOSEN).fetchall():
+        kept = json.loads(row["parsed"])
+        held = [row["title_id"]] if row["kind"] == "movie" else kept["episode_ids"]
+        same = (row["kind"], row["title_id"]) == (unit.kind, unit.title_id)
+        if same and not set(held).isdisjoint(slots):
+            end(conn, kept["ref"], now, ANOTHER_COPY, said=_CHOSE_ANOTHER)
 
 
 def is_sent(conn: sqlite3.Connection, ref: str) -> None:

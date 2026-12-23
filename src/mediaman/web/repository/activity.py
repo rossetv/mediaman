@@ -30,6 +30,7 @@ _DEEDS = {
     "downloaded": "asked",
     "re_downloaded": "asked",
     "download_cancelled": "cancelled",
+    "copy_given_up": "given_up",
     "deleted": "removed",
     "evicted": "removed",
 }
@@ -47,6 +48,7 @@ _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
     "asked": (("{who} asked for", ""), ("", "was asked for")),
     "another": (("{who} asked for another copy of", ""), ("Another copy of", "was asked for")),
     "cancelled": (("{who} cancelled", ""), ("", "was cancelled")),
+    "given_up": (("Stopped waiting for a copy of", ""),) * 2,
     "removed": (("{who} removed", ""), ("", "was removed")),
     "kept": (("{who} kept", ""), ("", "was kept")),
     "watched": (("{who} watched", ""),) * 2,
@@ -66,6 +68,8 @@ class Fact:
     seasons: dict[int, frozenset[int]] = field(default_factory=dict)
     to_make_room: bool = False
     freed_bytes: int = 0
+    #: Why mediaman stopped waiting for a chosen copy.
+    why: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +144,10 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
                 {} if season is None else {season: frozenset()},
                 to_make_room=row["action"] == "evicted",
                 freed_bytes=(row["freed"] or 0) if what == "removed" else 0,
+                # The stored text ends in the reason, after the release's name.
+                why=_clean((row["detail"] or "").rstrip(".").rpartition(". ")[2])
+                if what == "given_up"
+                else "",
             )
 
 
@@ -238,7 +246,7 @@ def _joined(facts: Iterable[Fact], zone: tzinfo) -> list[Fact]:
     out: dict[tuple[object, ...], Fact] = {}
     for fact in sorted(facts, key=lambda f: f.at, reverse=True):
         day = fact.at.astimezone(zone).date()
-        key = (day, fact.what, fact.title, fact.who, fact.to_make_room)
+        key = (day, fact.what, fact.title, fact.who, fact.to_make_room, fact.why)
         newest = out.get(key)
         if newest is None:
             out[key] = fact
@@ -256,6 +264,7 @@ def _line(fact: Fact, at: datetime, reader: str) -> Line:
     who = "You" if fact.who == reader else fact.who
     more = [
         _part(fact.seasons),
+        fact.why,
         "To make room" if fact.to_make_room else "",
         f"{format_bytes(fact.freed_bytes).replace('.0 ', ' ')} freed" if fact.freed_bytes else "",
     ]

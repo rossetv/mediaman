@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import pytest
 
@@ -32,6 +32,9 @@ from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import runner as search_runner
 from mediaman.domain.engine.search import wishes
 from mediaman.platform.db import init_db
+from mediaman.shared.time import now_utc
+from mediaman.web.repository import activity
+from mediaman.web.repository.history import Viewer
 from tests.unit.domain.engine.search.everyday_home import NOW, Home, post
 from tests.unit.domain.media_actions.test_swap import release, show_engine
 
@@ -120,6 +123,47 @@ def _refuses(monkeypatch, reason):
         return type(verdict)(verdict.candidate, (*verdict.rejections, more))
 
     monkeypatch.setattr(search_runner, "evaluate", with_it)
+
+
+def _activity(home):
+    viewer = Viewer(1, "alex", "2026-01-01", is_admin=True)
+    days = activity.days(home.conn, viewer, now_utc(), UTC)
+    return [(line.before, line.title, line.more) for day in days for line in day.lines]
+
+
+@pytest.mark.parametrize("newer", ["fetched at once", "waits too"])
+def test_activity_says_a_waiting_choice_gave_way_to_a_newer_one(home, monkeypatch, newer):
+    key = _film(home)
+    home.indexer(post(WEB), post(OTHER))
+    live = _live(home)
+    releases = {r.name: r for r in live.offers(key).releases}
+    with monkeypatch.context() as patched:
+        _full(patched, removable=True)
+        live.choose(key, releases[WEB].id)
+        if newer == "waits too":
+            live.choose(key, releases[OTHER].id)
+    if newer == "fetched at once":
+        live.choose(key, releases[OTHER].id)
+
+    assert _activity(home) == [
+        ("Stopped waiting for a copy of", "Example Film", "You chose another")
+    ]
+
+
+def test_activity_says_a_choice_waited_a_day_for_room_in_vain(home, monkeypatch):
+    key = _film(home)
+    home.indexer(post(WEB))
+    live = _live(home)
+    _full(monkeypatch, removable=True)
+    (listed,) = live.offers(key).releases
+    live.choose(key, listed.id)
+    home.now += timedelta(days=1, hours=1)
+
+    _look(home)
+
+    assert _activity(home) == [
+        ("Stopped waiting for a copy of", "Example Film", "There was no room for it in a day")
+    ]
 
 
 def test_every_reason_has_a_decision():

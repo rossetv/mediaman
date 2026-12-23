@@ -537,13 +537,13 @@ class LiveEngine:
                 return here
             release = take.release
             verdict, ctx = runner.verdict_for(release, replace_existing=take.replaces, by_hand=True)
+            its = verdict.candidate.episode_ids if key.kind == "tv" else (ctx.unit.title_id,)
             try:
                 ref = grabber.grab(
                     verdict, ctx, origin="press", replace_existing=take.replaces, pressed=True,
                     picked=True, by_hand=True,
                 )  # fmt: skip
             except LacksRoom:
-                its = verdict.candidate.episode_ids if key.kind == "tv" else (ctx.unit.title_id,)
                 if release.size_bytes > allowance.room_after_removals(conn, ctx.unit, key, its):
                     raise api.NoRoom from None
                 ref = wishes.keep(
@@ -557,6 +557,7 @@ class LiveEngine:
                 ):
                     return here
                 raise
+            wishes.give_way(conn, ctx.unit, its, self._clock())
             wishes.tidy(conn, self._clock())
         return api.Choice(release.name, ref)
 
