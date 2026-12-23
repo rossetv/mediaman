@@ -582,6 +582,60 @@ def test_a_page_that_reaches_the_cursor_loses_nothing(world):
     assert world.jobs() == []
 
 
+def _limited_loop(world, feed, limit):
+    clock = [NOW]
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
+    loop = world.loop(world.indexers(feed, daily_query_limit=limit), clock=lambda: clock[0])
+    return loop, clock
+
+
+def test_after_a_day_away_a_limited_feed_is_read_on_until_it_meets_what_it_knew(
+    world, small_pages, monkeypatch
+):
+    monkeypatch.setattr(rss, "MAX_PAGES", 10)
+    feed = _Indexer(_old_post())
+    loop, clock = _limited_loop(world, feed, 100)
+    loop.poll()
+    clock[0] = NOW + timedelta(days=1)
+    missed = [_item(E01, feed.id, ago=timedelta(hours=3))]
+    feed.items = [*_filler(feed.id, rss.PAGE_SIZE * 4, at=clock[0]), *missed, *feed.items]
+
+    assert loop.poll() == 1
+    assert world.jobs() == []
+
+
+def test_catching_up_early_in_a_day_leaves_the_feed_its_reads_for_the_rest_of_it(
+    world, small_pages, monkeypatch
+):
+    monkeypatch.setattr(rss, "MAX_PAGES", 10)
+    feed = _Indexer(_old_post())
+    loop, clock = _limited_loop(world, feed, 100)
+    loop.poll()
+    clock[0] = NOW + timedelta(hours=13)  # an hour into the next day
+    feed.items = _filler(feed.id, rss.PAGE_SIZE * 20, at=clock[0])
+
+    loop.poll()
+
+    assert len(feed.asked) <= 3
+
+
+def test_an_old_post_among_new_ones_does_not_end_the_reading(world, small_pages, monkeypatch):
+    monkeypatch.setattr(rss, "MAX_PAGES", 3)
+    feed = _Indexer(_old_post())
+    slots = world.indexers(feed)
+    loop = world.loop(slots)
+    loop.poll()
+    backfilled = _item("Unrelated.Old.Upload", feed.id, ago=timedelta(days=30))
+    feed.items = [
+        backfilled,
+        *_filler(feed.id, rss.PAGE_SIZE),
+        _item(E01, feed.id, ago=timedelta(minutes=10)),
+        *feed.items,
+    ]
+
+    assert loop.poll() == 1
+
+
 def test_the_cursor_is_kept_per_indexer_in_the_engine_meta(world):
     feed = _Indexer(_item(E01, 0))
     slots = world.indexers(feed)

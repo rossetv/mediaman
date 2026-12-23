@@ -2078,6 +2078,11 @@ def _unasked_today(conn: sqlite3.Connection, indexer_id: int, day: date) -> tupl
         return 0, 0
 
 
+def fed_today(conn: sqlite3.Connection, slot: IndexerSlot, status: IndexerStatusService) -> int:
+    """The queries the feed has read with today."""
+    return _unasked_today(conn, slot.id, status.today())[1]
+
+
 def _day_allows(
     conn: sqlite3.Connection, status: IndexerStatusService, slot: IndexerSlot, *, pressed: bool
 ) -> tuple[int | None, bool]:

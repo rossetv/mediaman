@@ -10,6 +10,7 @@ of the title, which weighs it against all there are: what is missing is searched
 as far as the indexers' limits let it be, and weekly once it gave up. A better copy of a file there
 waits for the sweep.
 
+A read goes on until a page ends in a post already known, as an old one higher up says nothing.
 A feed read to ``MAX_PAGES`` pages, or stopped by its share of the day, without reaching the
 cursor may have missed posts: that is a gap. It is logged, and the missing units it could affect
 are queued for a search, bar those still waiting out the backoff of their last search.
@@ -20,7 +21,9 @@ daily query limit reads with its own part of it (see ``runner.feed_part``) and n
 that part lasts a day, so the polls never use it up and leave the feed unread until midnight: a read that took several pages,
 each of them a query, rests it that many times as long, though never for more pages than an
 hour's part covers, so the rest is never over an hour (longer only where that part is under one
-query an hour) and a long one cannot bring a backlog that keeps it long.
+query an hour) and a long one cannot bring a backlog that keeps it long. A read takes as many
+pages as the hour's part covers, or what the time since the last one has saved up, as far as the
+day's even spread has room.
 While searches of the backlog wait for the indexer's queries, its feed rests twice as long after
 a read of one page; a busier one needs its share to keep up. The thread is built with the loop and
 started only by ``start``.
@@ -35,7 +38,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Protocol, cast
 
@@ -87,6 +90,7 @@ from mediaman.domain.engine.search.context import (
     titles_known_by,
 )
 from mediaman.domain.engine.search.runner import (
+    fed_today,
     feed_part,
     take_query,
     within_share,
@@ -466,12 +470,21 @@ class RssLoop:
     def _fetch(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> _Fetched | None:
         """The feed read page by page back to the cursor; a feed with no cursor yet is read one
         page deep. None when not even its first page could be read."""
+        most = self._most_pages(slot)
+        last = self._status.get(slot.id).last_rss_at
+        if slot.daily_query_limit and last is not None:
+            part = feed_part(slot.daily_query_limit)
+            day = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+            saved = (now - last) / timedelta(days=1) * part
+            # Not ahead of the day's even spread, or catching up stops the feed before midnight.
+            spare = (now - day) / timedelta(days=1) * part - fed_today(conn, slot, self._status)
+            most = max(most, min(MAX_PAGES, int(min(saved, spare))))
         cursor = _load_cursor(conn, slot.id)
         # Posts shift down the feed while it is paged, so one can come twice.
         items: dict[str, NewznabItem] = {}
         reached = failed = False
         offset = queries = 0
-        for page in range(self._most_pages(slot)):
+        for page in range(most):
             if not take_query(conn, self._status, slot, pressed=False, feed=True):
                 logger.info("RSS: %s is backing off or at its share of the daily limit", slot.name)
                 if page == 0:
@@ -491,7 +504,7 @@ class RssLoop:
             for item in got:
                 if item.guid:
                     items.setdefault(item.guid, item)
-            if cursor is None or not got or any(cursor.covers(i) for i in got):
+            if cursor is None or not got or cursor.covers(got[-1]):
                 reached = True
                 break
         if not failed:
