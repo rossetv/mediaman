@@ -255,3 +255,26 @@ def test_a_prefix_in_brackets_does_not_hide_the_dub(prefix, word, code, name, ki
 )
 def test_the_lone_tag_of_an_anime_name_says_nothing_of_the_sound(name, kind, series_type, expected):
     assert parse_release(name, kind, series_type).languages == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "unfit"),
+    [
+        ("Quiet.Orchard.S01E02.Upscale.1080p.WEB.H264-GRP", "tv", None),
+        ("Quiet.Orchard.S01E02.The.Upscale.1080p.WEB.H264-GRP", "tv", None),
+        ("Quiet.Orchard.S01E02.Upscale.WEB.H264-GRP", "tv", None),
+        ("Quiet.Orchard.S01E02.1080p.Upscale.WEB.H264-GRP", "tv", "it is an upscaled picture"),
+        ("Quiet.Orchard.S01E02.Upscaled.1080p.WEB.H264-GRP", "tv", "it is an upscaled picture"),
+        ("Quiet.Orchard.S01E02.AI.Upscale.1080p.WEB-GRP", "tv", "it is an upscaled picture"),
+        ("Quiet.Orchard.2019.2160p.NOT.UPSCALED.BluRay-GRP", "movie", None),
+        ("Quiet.Orchard.S01E02.2160p.Not.Upscaled.WEB-GRP", "tv", None),
+        ("Quiet.Orchard.2019.2160p.UPSCALED.BluRay-GRP", "movie", "it is an upscaled picture"),
+        ("Quiet.Orchard.2019.1080p.WEB.exe ", "movie", "its name ends like a program"),
+        ("Quiet.Orchard.2019.1080p.WEB.exe.", "movie", "its name ends like a program"),
+        ("Quiet.Orchard.2019.1080p.WEB.scr.nzb", "movie", "its name ends like a program"),
+        ("Quiet.Orchard.S01E02.1080p.WEB.exe.mkv", "tv", "its name ends like a program"),
+        ("Quiet.Orchard.2019.1080p.WEB.scr.x264-GRP", "movie", None),
+    ],
+)
+def test_upscaled_and_program_names_are_told_from_titles(name, kind, unfit):
+    assert parse_release(name, kind).unfit == unfit

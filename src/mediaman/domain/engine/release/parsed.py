@@ -62,7 +62,8 @@ _EXTRAS = _tags(
     r"|interviews?|behind[-_. ]the[-_. ]scenes|deleted[-_. ]scenes|making[-_. ]of"
     r"|special[-_. ]features"
 )
-_PROGRAM = re.compile(r"\.(?:exe|scr|lnk|bat|msi)$", re.I)
+# Posters put a media ending, ".nzb" or a stray dot or space behind it.
+_PROGRAM = re.compile(r"\.(?:exe|scr|lnk|bat|msi)(?:\.(?:nzb|mkv|mp4|m4v|avi)|[ .])*$", re.I)
 _WORD_BEFORE = re.compile(r"([a-z0-9]+)[-_. ]+$", re.I)
 _INCLUDED = re.compile(r"[-_. ]*incl", re.I)
 # Not "PT.5.1", which is Portuguese audio.
@@ -178,6 +179,16 @@ def _is_locked(tail: str, *, episode: bool) -> bool:
     return _LOCKED.search(tail, picture.end() if picture else 0) is not None
 
 
+def _says_no_upscale(tail: str, tag: re.Match[str], *, episode: bool) -> bool:
+    """Whether a tag of upscaling says the opposite, or is an episode's own title: there the bare
+    "Upscale" counts only behind what says the picture."""
+    before = _WORD_BEFORE.search(tail, 0, tag.start())
+    if before and before[1].lower() == "not":
+        return True
+    title = episode and tag[0].lower() == "upscale"
+    return title and _PICTURE_OR_SOURCE.search(tail, 0, tag.start()) is None
+
+
 def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> Iterator[str]:
     """*whole* is what follows the title, *tail* that without the release group."""
     episode = series is not None and not series.is_full_season
@@ -191,6 +202,8 @@ def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> Iterator[str]:
         for tag in pattern.finditer(tail):
             # Of the 3D tags only the bare one is a word a title could hold.
             word = episode and (pattern is not _THREE_D or tag[0].lower() == "3d")
+            if pattern is _UPSCALED and _says_no_upscale(tail, tag, episode=episode):
+                continue
             if not (word and _in_episode_title(tail, tag, may_end_one=may_end_one)):
                 yield why
                 break
