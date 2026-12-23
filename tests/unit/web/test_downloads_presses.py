@@ -212,8 +212,8 @@ def _cancel_and_undo(conn, page: TestClient, name: str, key: str) -> dict:
         return json.loads(ran.stdout)
 
     titles.forget_built()
-    listed = titles.glance(conn, "0" * 64, name, admin=name == "alex")["arriving"]
-    row = next(i for i in listed if i["key"] == key)
+    seen = titles.glance(conn, "0" * 64, name, admin=name == "alex")
+    row = next(i for i in (*seen["arriving"], *seen["looked"]) if i["key"] == key)
     ((url, body), *_) = script({})
     reply = page.post(url, json=body)
     assert key not in _keys(reply)
@@ -558,6 +558,50 @@ def _wants(conn) -> list[int]:
 
 
 # --- Cancel request -------------------------------------------------------------------------
+
+
+def _looked(conn, name: str) -> dict[str, dict]:
+    titles.forget_built()
+    seen = titles.glance(conn, "0" * 64, name, admin=name == "alex")
+    return {row["key"]: row for row in seen["looked"]}
+
+
+@pytest.mark.parametrize("found_nothing", [False, True], ids=["never searched", "found nothing"])
+@pytest.mark.parametrize("name", ["alex", "sam"])
+@pytest.mark.parametrize(
+    ("show", "seasons"), [(False, None), (True, [1]), (True, None)], ids=["film", "season", "show"]
+)
+def test_stop_looking_ends_it_at_the_press_and_undo_looks_for_the_same_again(
+    fake, page, conn, name, show, seasons, found_nothing
+):
+    media = SHOW if show else FILM
+    key = f"{media.kind}-{media.tmdb_id}"
+    _add(conn, name, seasons=seasons, show=show)
+    if found_nothing:
+        for season in [1, 2] if show else [None]:
+            fake.searched(media, season)
+    before = _looked(conn, name)[key]
+    assert before["cancel"] == ("stop" if name == "alex" else "forget")
+    wanted = _seasons_wanted(fake) if show else None
+
+    said = _cancel_and_undo(conn, page(name), name, key)
+
+    assert (said["arrived"], said["all"]) == (0, False)
+    assert _looked(conn, name)[key]["seasons"] == before["seasons"]
+    if show:
+        assert _seasons_wanted(fake) == wanted
+
+
+def test_a_member_stops_looking_for_their_own_alone(fake, page, conn):
+    _add(conn, "sam")
+    _add(conn, "maya")
+    _add(conn, "maya", show=True)
+    assert set(_looked(conn, "sam")) == {"movie-501"}
+
+    _keys(_press(page("sam"), "movie-501", "forget"))
+
+    assert _looked(conn, "sam") == {}
+    assert set(_looked(conn, "maya")) == {"movie-501", "tv-601"}
 
 
 def _get(page: TestClient, key: str) -> int:

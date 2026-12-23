@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import ticker
@@ -138,6 +138,7 @@ class _Runner:
         #: When the next search starts, as the real runner's clock would say.
         self.now = NOW
         self.started: list[datetime] = []
+        self.titles: list[int] = []
 
     def run_next(self):
         job = search_state.claim_next(self.conn, self.now.isoformat())
@@ -145,6 +146,7 @@ class _Runner:
             return None
         state.finish_search_job(self.conn, job["id"], "none_found", self.now.isoformat())
         self.started.append(self.now)
+        self.titles.append(job["title_id"])
         self.ran += 1
         return "none_found"
 
@@ -213,6 +215,71 @@ def test_nothing_is_queued_while_nothing_could_be_downloaded(conn, movies, monke
     conn.execute(f"DELETE FROM {table}")
     conn.commit()
     assert ticker.queue_due(conn, NOW) == 0
+
+
+def _filed_or_not(conn, tmdb_id, *states):
+    """A film whose download came as far as the last of *states*."""
+    film = store.add_movie(conn, tmdb_id=tmdb_id, title="Another Film", now=NOW.isoformat())
+    grab = state.begin_grab(
+        conn, tracking_id=f"trk-{tmdb_id}", kind="movie", title_id=film, movie_id=film,
+        release_title="Another.Film", origin="press", now=NOW.isoformat(),
+    )  # fmt: skip
+    for step in states:
+        why = {"error": "verify_failed: x", "our_fault": True} if step == "held" else {}
+        state.set_grab_state(conn, grab, step, (NOW + timedelta(days=1)).isoformat(), **why)
+    return grab
+
+
+def _a_day_of_searches(conn, runner, begin):
+    ran = runner.ran
+    for step in range(24 * 12):
+        runner.now = begin + timedelta(minutes=5 * step)
+        ticker.queue_due(conn, runner.now)
+        ticker.search_tick(conn, runner, runner.now, cap=50)
+    return runner.ran - ran
+
+
+def test_while_nothing_can_be_filed_ten_titles_cost_the_searches_of_one(conn, movies, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    ten = movies + [
+        store.add_movie(conn, tmdb_id=950 + number, title="Film", now=NOW.isoformat())
+        for number in range(4)
+    ]
+    for number in range(3):
+        _filed_or_not(conn, 960 + number, "downloading", "held")
+    runner = _Runner(conn)
+
+    in_a_day = _a_day_of_searches(conn, runner, NOW)
+    one_title = next(
+        n
+        for n in range(50)
+        if sum(map(planner.backoff, range(n)), timedelta()) >= timedelta(days=1)
+    )
+    assert 0 < in_a_day <= one_title
+    # Another title each time, until all had their turn.
+    for day in range(1, 6):
+        _a_day_of_searches(conn, runner, NOW + timedelta(days=day))
+    assert sorted(runner.titles[: len(ten)]) == sorted(ten)
+
+    # A press goes all the same.
+    search_state.enqueue(conn, Unit("movie", movies[0]), "press", runner.now.isoformat())
+    assert ticker.search_tick(conn, runner, runner.now) == 1
+
+    _filed_or_not(conn, 970, "completed", "importing", "imported")
+    ticker.queue_due(conn, NOW + timedelta(days=9))
+    assert set(ten) <= set(_waiting_titles(conn))
+
+
+def test_no_other_title_is_tried_while_a_download_is_on_its_way_that_will_tell(
+    conn, movies, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    for number in range(3):
+        _filed_or_not(conn, 960 + number, "downloading", "held")
+    trial = _filed_or_not(conn, 970, "downloading")
+    assert ticker.queue_due(conn, NOW) == 0
+    state.set_grab_state(conn, trial, "held", NOW.isoformat(), error="verify_failed: x")
+    assert ticker.queue_due(conn, NOW) == 1
 
 
 def test_a_tick_runs_at_most_its_cap_and_stops_when_nothing_waits_or_it_is_told_to(

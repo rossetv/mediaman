@@ -198,13 +198,6 @@ def test_the_overview_opens_the_row_its_address_names(browser, tmp_path) -> None
 
 def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) -> None:
     for app, page, _ in _overview(browser, tmp_path):
-        # The check would look the indexer's name up, which the stand-in does not answer.
-        page.route(
-            "**/api/engine/downloading/check",
-            lambda route, _, app=app, page=page: route.fulfill(
-                json=page.request.get(f"{app.url}/api/engine/downloading").json()
-            ),
-        )
         page.goto(f"{app.url}/settings/overview/indexer")
         _press(page, '#fs-row-indexer [data-go="ask"]')
         page.fill('#fs-row-indexer [name="address"]', "http://indexer.test/second")

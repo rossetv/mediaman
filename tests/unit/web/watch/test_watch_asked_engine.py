@@ -97,6 +97,25 @@ def test_a_season_asked_by_its_tvdb_id_that_has_not_aired_is_coming(conn, aoife,
     assert card["release_date"] == (NOW.date() + timedelta(days=9)).isoformat()
 
 
+@pytest.mark.parametrize("found_nothing", [False, True], ids=["never searched", "found nothing"])
+def test_a_title_still_looked_for_says_what_every_other_page_says_of_it(
+    conn, aoife, fake, monkeypatch, found_nothing
+):
+    from mediaman.domain.downloads import card_words
+
+    monkeypatch.setattr(card_words, "setup_note", lambda *_: "")
+    _ask(conn, "Paper Lanterns", tmdb_id=FILM.tmdb_id, media_type="movie")
+    fake.add_title(FILM)
+    if found_nothing:
+        fake.searched(FILM)
+
+    card = _by_title(aoife)["Paper Lanterns"]
+
+    assert card["state"] == "queued"
+    assert card["says"] == card_words.of_titles(conn)["movie-501"]["text"]
+    assert card["says"] == ("Not available yet" if found_nothing else "Looking for a copy")
+
+
 def test_a_title_asked_for_by_name_alone_shows_as_asked_for(conn, aoife, fake):
     _ask(conn, "Lantern Keepers", media_type="movie")
     assert _by_title(aoife)["Lantern Keepers"]["state"] == "queued"

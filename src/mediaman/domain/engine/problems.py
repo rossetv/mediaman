@@ -32,7 +32,7 @@ NzbgetAnswer = Literal[
     "ok", "silent", "name", "refused", "login", "add_only", "password_unreadable"
 ]
 #: Why finished downloads cannot be put in the library.
-CannotFileFor = Literal["no_folder", "not_unpacked", "not_writable"]
+CannotFileFor = Literal["no_folder", "not_unpacked", "not_writable", "not_filed"]
 LibraryTrouble = Literal[
     "category_missing",
     "folder_unseen",
@@ -129,6 +129,8 @@ _CANNOT_FILE = {
     " Unpack in NZBGet under Settings, Unpack.",
     "not_writable": "mediaman can’t write to {path}, so finished downloads don’t get into the"
     " library. Check the disk and the folder’s permissions.",
+    "not_filed": "Finished downloads can’t be put in the library. Check the library’s disk, and the"
+    " folder NZBGet and mediaman share.",
 }
 #: The troubles of a library's folder that say as much of a download that cannot be put there.
 _SAYS_AS_MUCH = frozenset({"not_writable", "folder_unseen", "folder_missing"})

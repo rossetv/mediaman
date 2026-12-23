@@ -11,12 +11,14 @@ import sys
 import threading
 import time
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from mediaman.domain.library.metadata import plex_level, ts_audio
 from mediaman.domain.library.metadata.plex_level import LevelError, Leveller
+from mediaman.domain.library.metadata.plex_stream import SegmentRead
 from tests.unit.domain.library.metadata.test_ts_audio import TICKS_48K, adts_frame, frames, segment
 
 _FAKE = """\
@@ -218,6 +220,81 @@ def test_killing_the_held_process_ends_the_levelling_at_once(tmp_path):
         leveller.level(SOURCE, hold=cancel_soon)
 
     assert time.monotonic() - began < 3
+
+
+def _until(condition) -> None:
+    for _ in range(1000):
+        if condition():
+            return
+        time.sleep(0.005)
+    pytest.fail("never came true")
+
+
+@pytest.fixture
+def busy(tmp_path):
+    """A leveller with as many segments under way as may be; the reads they are for, the log of
+    its ffmpegs, and a pool to ask for more in."""
+    leveller, log = _fake(tmp_path, "hang")
+    reads = [SegmentRead("stream", "alice") for _ in range(plex_level.MAX_AT_ONCE)]
+    with ThreadPoolExecutor(4) as pool:
+        for read in reads:
+            pool.submit(leveller.level, SOURCE, (), read.hold_process)
+        _until(lambda: len(_calls(log)) == 2)
+        yield leveller, reads, log, pool
+        for read in reads:
+            read.cancel()
+
+
+def test_a_third_segment_starts_no_ffmpeg_until_one_of_two_is_done(busy):
+    leveller, reads, log, pool = busy
+    reads.append(SegmentRead("stream", "bob"))
+    third = pool.submit(leveller.level, SOURCE, (), reads[-1].hold_process)
+    time.sleep(0.2)
+    before = len(_calls(log))
+
+    reads[0].cancel()
+
+    _until(lambda: len(_calls(log)) == 3)
+    assert before == 2
+    assert not third.done()
+
+
+def test_a_segment_whose_viewer_leaves_while_it_waits_gives_its_place_up(busy, monkeypatch):
+    monkeypatch.setattr(plex_level, "TURN_WAIT_SECONDS", 60)
+    leveller, reads, log, pool = busy
+    leaving = SegmentRead("stream", "bob")
+    waiting = pool.submit(leveller.level, SOURCE, (), leaving.hold_process)
+    _until(lambda: leaving._process is not None)
+
+    leaving.cancel()
+
+    with pytest.raises(LevelError, match="given up"):
+        waiting.result(5)
+    assert len(_calls(log)) == 2
+    reads.append(SegmentRead("stream", "carol"))
+    pool.submit(leveller.level, SOURCE, (), reads[-1].hold_process)
+    reads[0].cancel()
+    _until(lambda: len(_calls(log)) == 3)
+
+
+def test_a_segment_whose_turn_does_not_come_in_time_is_given_back_as_it_is(busy, monkeypatch):
+    monkeypatch.setattr(plex_level, "TURN_WAIT_SECONDS", 0.01)
+    leveller, _, log, _ = busy
+
+    out = leveller.level(SOURCE)
+
+    assert (out.data, out.tail) == (SOURCE, tuple(SOURCE_FRAMES))
+    assert len(_calls(log)) == 2
+
+
+def test_an_ffmpeg_that_times_out_gives_its_place_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(plex_level, "_LEVEL_TIMEOUT", 0.1)
+    monkeypatch.setattr(plex_level, "TURN_WAIT_SECONDS", 0.01)
+    leveller, _ = _fake(tmp_path, "hang")
+
+    for _ in range(plex_level.MAX_AT_ONCE + 1):
+        with pytest.raises(LevelError, match="timeout"):
+            leveller.level(SOURCE)
 
 
 def test_no_leveller_without_ffmpeg(monkeypatch):

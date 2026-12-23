@@ -12,6 +12,7 @@ between the watcher's last two reads.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
 import sqlite3
@@ -22,7 +23,7 @@ from datetime import UTC, date, datetime
 from functools import partial
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import api, config_store, failures
+from mediaman.domain.engine import api, config_store, failures, state
 from mediaman.domain.engine.api import (
     ANOTHERS,
     EVENTS_KEPT,
@@ -30,6 +31,7 @@ from mediaman.domain.engine.api import (
     STOPPED,
     UNNAMED_PACKS,
     UNWANTED,
+    AlreadyImporting,
     EngineUnavailable,
     EpisodeRef,
     GrabRefused,
@@ -43,9 +45,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import LacksRoom
-from mediaman.domain.engine.importing.run import (
-    disk_is_away,
-)
+from mediaman.domain.engine.importing.run import Ending, disk_is_away, ending
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import asking, presence, store
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
@@ -476,14 +476,34 @@ class LiveEngine:
         title = unit_for(conn, key)
         for season in seasons or ():
             unit_for(conn, key, season)  # refuses a season the show does not have
+        self._end_waits(conn, title, seasons)
         units = [
             u
             for u in sorted(_missing(conn, self._clock(), title), key=lambda u: u.season or 0)
             if seasons is None or u.season in seasons
         ]
         for unit in units:
+            if unit.kind == "movie":  # a press begins a season's count anew itself
+                state.reset_attempts(conn, "movie", unit.title_id, self._clock().isoformat())
             self._parts.runner.press(unit)
         return bool(units)
+
+    def _end_waits(
+        self, conn: sqlite3.Connection, title: Unit, seasons: frozenset[int] | None
+    ) -> None:
+        """Stop the title's held downloads that would only be fetched again: a person asks now. One
+        that brings another copy goes on, as nothing is missing without it."""
+        for grab in conn.execute(
+            "SELECT id, tracking_id, last_error FROM engine_grabs WHERE state = 'held'"
+            " AND origin != 'upgrade' AND kind = ? AND title_id = ?",
+            (title.kind, title.title_id),
+        ).fetchall():
+            its = {season for _, _, season in state.grab_units(conn, grab["id"])}
+            if ending(str(grab["last_error"])) is Ending.AGAIN and (
+                seasons is None or its & seasons
+            ):
+                with contextlib.suppress(AlreadyImporting):
+                    self.cancel(grab["tracking_id"])
 
     def search_releases(
         self, key: TitleKey, season: int | None = None, episode: int | None = None

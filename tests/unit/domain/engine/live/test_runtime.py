@@ -91,6 +91,8 @@ class _Indexer:
 class _Client:
     """A download client that notes every call made to it."""
 
+    queue_paused = False
+
     def __init__(self, keep_history: int = 7) -> None:
         self.calls: list[str] = []
         self.keep_history = keep_history

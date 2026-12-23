@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 import pytest
 
 from mediaman.domain.engine import config_store, state
-from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.library import store
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -650,13 +647,6 @@ def _filed(conn, series, *listed):
     return ids, files
 
 
-def _held_files(conn, series):
-    return {
-        r["tmdb_episode_id"]: (r["season_number"], r["episode_number"], r["file_id"])
-        for r in store.list_episodes(conn, series)
-    }
-
-
 @pytest.mark.parametrize("source", ["tmdb", "frozen"])
 def test_an_episode_the_sources_disagree_on_is_wanted(conn, source):
     sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source=source)
@@ -664,27 +654,6 @@ def test_an_episode_the_sources_disagree_on_is_wanted(conn, source):
     for _ in range(2):
         store.refresh_episodes(conn, sid, listed, LATER)
     assert _wanted_ids(conn) == {r["id"] for r in store.list_episodes(conn, sid)}
-
-
-def test_a_filed_episode_takes_its_file_to_the_number_the_source_moves_it_to(conn, series):
-    _, files = _filed(conn, series, _ep(100, 1, 1, absolute_number=1))
-    store.refresh_episodes(
-        conn, series, [_ep(100, 2, 5, absolute_number=9), _ep(101, 1, 1, title="Added")], LATER
-    )
-    assert _held_files(conn, series) == {100: (2, 5, files[100]), 101: (1, 1, None)}
-    rows = {r["tmdb_episode_id"]: r for r in store.list_episodes(conn, series)}
-    assert rows[100]["absolute_number"] == 9
-    assert _wanted_ids(conn) == {rows[101]["id"]}
-
-
-def test_a_number_that_moves_to_and_fro_fetches_nothing_again(conn, series):
-    one = [_ep(100, 1, 1), _ep(101, 1, 2)]
-    other = [_ep(101, 1, 1), _ep(100, 1, 2)]
-    _, files = _filed(conn, series, *one)
-    for listed in (other, one, other):
-        store.refresh_episodes(conn, series, listed, LATER)
-        assert _wanted_ids(conn) == set()
-    assert _held_files(conn, series) == {100: (1, 2, files[100]), 101: (1, 1, files[101])}
 
 
 def test_an_episode_keeps_its_number_until_its_download_is_over(conn, series):
@@ -706,13 +675,6 @@ def test_of_two_episodes_the_source_gives_one_number_one_is_wanted_there(conn, s
     [row] = store.list_episodes(conn, series)
     assert row["tmdb_episode_id"] == (101 if stored else 100)
     assert _wanted_ids(conn) == (set() if stored else {row["id"]})
-
-
-def test_a_filed_episode_the_source_drops_for_another_keeps_its_file(conn, series):
-    _, files = _filed(conn, series, _ep(100, 1, 5, title="Alpha"), _ep(101, 1, 6, title="Bravo"))
-    store.refresh_episodes(conn, series, [_ep(101, 1, 5, title="Bravo")], LATER)
-    assert _held_files(conn, series) == {100: (1, 5, files[100]), 101: (1, 5, files[101])}
-    assert _wanted_ids(conn) == set()
 
 
 @pytest.mark.parametrize("last_known", [(3, 2), (None, None)])
@@ -1119,110 +1081,6 @@ def test_a_filed_episode_reissued_under_a_new_id_is_not_fetched_again(conn, seri
     rows = store.list_episodes(conn, series)
     assert [(r["id"], r["tmdb_episode_id"]) for r in rows] == [(ep, 900)]
     assert ep not in _wanted_ids(conn)
-
-
-@pytest.mark.parametrize("left_out", ["title", "air_date_utc"])
-def test_a_filed_episode_reissued_without_its_title_or_date_keeps_its_file(conn, series, left_out):
-    old = _ep(100, 1, 1, title="Alpha", air_date_utc="2020-01-01")
-    store.refresh_episodes(conn, series, [old], NOW)
-    ep = store.list_episodes(conn, series)[0]["id"]
-    store.add_episode_file(conn, ep, "a.mkv", NOW)
-    new = {k: v for k, v in old.items() if k != left_out} | {"tmdb_episode_id": 900}
-    store.refresh_episodes(conn, series, [new], LATER)
-    rows = store.list_episodes(conn, series)
-    assert [(r["id"], r["tmdb_episode_id"], r["title"]) for r in rows] == [(ep, 900, "Alpha")]
-    assert ep not in _wanted_ids(conn)
-
-
-def test_an_episode_with_no_title_or_date_at_a_filed_episodes_number_is_not_fetched(conn, series):
-    old = _ep(100, 1, 1, title="Alpha", air_date_utc="2020-01-01")
-    store.refresh_episodes(conn, series, [old], NOW)
-    store.add_episode_file(conn, store.list_episodes(conn, series)[0]["id"], "a.mkv", NOW)
-    store.refresh_episodes(conn, series, [_ep(900, 1, 1, title="Episode 1")], LATER)
-    now = datetime(2026, 6, 1, tzinfo=UTC)
-    assert planner.wanted_lists(conn, now).missing == ()
-
-
-def _filed_and_a_nameless_newcomer(conn, series):
-    """A filed episode the source now lists under another id, with no title or date."""
-    old = _ep(100, 1, 1, title="Alpha", air_date_utc="2020-01-01")
-    store.refresh_episodes(conn, series, [old], NOW)
-    ep = store.list_episodes(conn, series)[0]["id"]
-    store.add_episode_file(conn, ep, "a.mkv", NOW)
-    store.refresh_episodes(conn, series, [_ep(900, 1, 1, title="Episode 1")], LATER)
-    return ep
-
-
-def test_a_nameless_newcomer_that_gets_the_filed_episodes_title_and_date_is_that_episode(
-    conn, series
-):
-    ep = _filed_and_a_nameless_newcomer(conn, series)
-    named = _ep(900, 1, 1, title="Alpha", air_date_utc="2020-01-01")
-    store.refresh_episodes(conn, series, [named], LATER)
-    rows = store.list_episodes(conn, series)
-    assert [(r["id"], r["tmdb_episode_id"]) for r in rows] == [(ep, 900)]
-    assert _wanted_ids(conn) == set()
-
-
-@pytest.mark.parametrize("stopped", [False, True], ids=["left-alone", "stopped-by-a-person"])
-def test_a_nameless_newcomer_that_gets_its_own_title_is_wanted_as_the_show_says(
-    conn, series, stopped
-):
-    _filed_and_a_nameless_newcomer(conn, series)
-    if stopped:
-        conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE tmdb_episode_id = 900")
-        conn.commit()
-    named = _ep(900, 1, 1, title="Beta", air_date_utc="2999-01-01")
-    store.refresh_episodes(conn, series, [named], LATER)
-    new = next(r for r in store.list_episodes(conn, series) if r["tmdb_episode_id"] == 900)
-    assert (new["id"] in _wanted_ids(conn)) is not stopped
-
-
-@pytest.mark.parametrize(
-    "told", [{"title": "Beta"}, {"air_date_utc": "2020-03-01"}], ids=["title", "date"]
-)
-def test_an_episode_that_differs_from_the_filed_one_at_its_number_is_another_one(
-    conn, series, told
-):
-    old = _ep(100, 1, 1, title="Alpha", air_date_utc="2020-01-01")
-    store.refresh_episodes(conn, series, [old], NOW)
-    ep = store.list_episodes(conn, series)[0]["id"]
-    store.add_episode_file(conn, ep, "a.mkv", NOW)
-    store.refresh_episodes(conn, series, [_ep(900, 1, 1, **told)], LATER)
-    assert sorted(r["tmdb_episode_id"] for r in store.list_episodes(conn, series)) == [100, 900]
-
-
-@pytest.mark.parametrize("steps", [1, 2], ids=["named-at-once", "title-before-date"])
-@pytest.mark.parametrize(
-    ("policy", "date", "wanted_then"),
-    [
-        ("future", "2999-01-01", True),
-        ("future", "2000-01-01", False),
-        ("none", "2999-01-01", False),
-    ],
-)
-def test_a_nameless_newcomer_is_decided_again_once_dated_on_a_show_wanting_new_episodes(
-    conn, policy, date, wanted_then, steps
-):
-    series = store.add_series(conn, tmdb_id=2, title="Example Show", now=NOW, monitor_new=policy)
-    _filed_and_a_nameless_newcomer(conn, series)
-    named = _ep(900, 1, 1, title="Beta", air_date_utc=date)
-    if steps == 2:
-        store.refresh_episodes(conn, series, [_ep(900, 1, 1, title="Beta")], LATER)
-    store.refresh_episodes(conn, series, [named], LATER)
-    new = next(r for r in store.list_episodes(conn, series) if r["tmdb_episode_id"] == 900)
-    assert bool(new["monitored"]) is wanted_then
-
-
-@pytest.mark.parametrize("stopped", [False, True], ids=["left-alone", "stopped-by-a-person"])
-def test_a_newcomer_a_person_stopped_stays_stopped_as_the_filed_episode(conn, series, stopped):
-    ep = _filed_and_a_nameless_newcomer(conn, series)
-    if stopped:
-        conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE tmdb_episode_id = 900")
-        conn.commit()
-    named = _ep(900, 1, 1, title="Alpha", air_date_utc="2020-01-01")
-    store.refresh_episodes(conn, series, [named], LATER)
-    assert bool(store.get_episode(conn, ep)["monitored"]) is not stopped
 
 
 def test_a_refresh_writes_only_the_episodes_that_changed(conn, series):

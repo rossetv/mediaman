@@ -20,6 +20,7 @@ from datetime import datetime
 from typing import Protocol
 
 from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.search.runner import searches_wait
 from mediaman.domain.setup.progress import setup_under_way
 
@@ -125,13 +126,49 @@ class _Runner(Protocol):
 
 def queue_due(conn: sqlite3.Connection, now: datetime) -> int:
     """Queue the searches that are due and return how many were queued. None are queued
-    while searches are held back, or while setup is under way."""
+    while searches are held back, or while setup is under way. While nothing can be put in the
+    library (run.cannot_file) one is at a time, so that the fault costs the indexers' daily limits
+    no more than one title would."""
     if setup_under_way(conn) or searches_wait(conn):
         return 0
     due = planner.due_searches(conn, now)
+    if due and (stopped := run.cannot_file(conn)):
+        since = None if stopped.since is None else stopped.since.isoformat()
+        due = [_least_searched(conn, due)] if _next_may_try(conn, since or "", now) else []
     for item in due:
         search_state.enqueue(conn, item.unit, item.reason, now.isoformat())
     return len(due)
+
+
+def _next_may_try(conn: sqlite3.Connection, since: str, now: datetime) -> bool:
+    """Whether another title may be searched for to see if it can be put in the library by now: no
+    download is on its way that will tell, and the wait is over that one title's searches would
+    have had after as many as were made since *since*."""
+    if conn.execute(
+        "SELECT 1 FROM engine_grabs WHERE state IN ('sending', 'queued', 'downloading', 'completed')"
+        " LIMIT 1"
+    ).fetchone():
+        return False
+    searches, last = conn.execute(
+        "SELECT COUNT(*), MAX(created_at) FROM engine_search_jobs"
+        " WHERE reason IN ('new_episode', 'backlog', 'cutoff') AND created_at >= ?",
+        (since,),
+    ).fetchone()
+    return last is None or datetime.fromisoformat(last) + planner.backoff(searches) <= now
+
+
+def _least_searched(
+    conn: sqlite3.Connection, due: Sequence[planner.DueSearch]
+) -> planner.DueSearch:
+    """The one of *due* whose title was searched for longest ago, or never: another title each time,
+    should one itself be why nothing comes in."""
+    last = {
+        (kind, title_id): at
+        for kind, title_id, at in conn.execute(
+            "SELECT kind, title_id, MAX(created_at) FROM engine_search_jobs GROUP BY kind, title_id"
+        )
+    }
+    return min(due, key=lambda d: last.get((d.unit.kind, d.unit.title_id), ""))
 
 
 def search_tick(

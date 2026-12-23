@@ -10,7 +10,7 @@ import pytest
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
-from tests.e2e.watch.arriving import MANY, stand_in
+from tests.e2e.watch.arriving import MANY, row, stand_in
 
 pytestmark = pytest.mark.e2e
 
@@ -79,6 +79,29 @@ def test_a_link_in_the_panel_leads_where_it_says_and_back_returns(
         # One more Back goes on to where the person was before, not to this page again.
         page.go_back()
         page.wait_for_url(f"{watch_state.url}{'/settings' if path == '/' else '/'}")
+    finally:
+        capture.close(page)
+
+
+def test_a_link_that_came_with_the_first_answer_opens_at_the_first_press(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280")
+    late: list[Any] = []
+    try:
+        page.route("**/api/downloads/strip", late.append)
+        with page.expect_request("**/api/downloads/strip"):
+            page.goto(f"{watch_state.url}/")
+        # With no rows yet it says that nothing is downloading, and has a button of its own.
+        _show(page)
+        page.locator(".dlp-empty").wait_for()
+        page.unroute("**/api/downloads/strip")
+        body = late[0].fetch().json()
+        late[0].fulfill(json={**body, "arriving": [row(501, "Salt Lamp")]})
+
+        page.click('.dlp a[href="/movie/salt-lamp-501"]')
+
+        page.wait_for_url("**/movie/salt-lamp-501")
     finally:
         capture.close(page)
 

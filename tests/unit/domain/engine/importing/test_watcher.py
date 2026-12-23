@@ -82,7 +82,11 @@ class _Client:
         self.disk = None
         self.resumed: list[DownloadJob | None] = []
         self.spare = 10**12
-        self.paused_itself = False
+        #: When its log says it paused itself.
+        self.paused_itself_at = None
+        self.delay: float | None = 0.0
+        #: Paused with nothing in its queue to say so.
+        self.paused_empty = False
         self.free = True
 
     def queue(self):
@@ -90,6 +94,10 @@ class _Client:
         if self.down:
             raise DownloadClientError("no answer")
         return self.queued
+
+    @property
+    def queue_paused(self):
+        return self.paused_empty or any(j.client_paused for j in self.queued)
 
     def history(self):
         self.history_reads += 1
@@ -128,10 +136,15 @@ class _Client:
         return self.spare
 
     def paused_for_room(self, since):
-        return self.paused_itself
+        return self.paused_itself_at is not None and self.paused_itself_at >= since
 
     def is_free(self, since):
         return self.free
+
+    def propagation_delay(self):
+        if self.delay is None:
+            raise DownloadClientError("no such setting")
+        return self.delay
 
 
 class _Imports:

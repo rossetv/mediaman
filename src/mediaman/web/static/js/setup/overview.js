@@ -35,6 +35,8 @@
       return ['off', parts.missing.indexOf('plex') > -1 ? 'Not ready yet' : 'You can watch what you have, but not download yet'];
     }
     if (bad('tmdb')) return ['warn', parts.tmdb.line];
+    var unheard = [parts.plex, parts.tmdb].filter(function (p) { return p.unchecked; })[0];
+    if (unheard) return ['warn', unheard.line];
     if (asked('plex')) return ['checking', 'Checking Plex…'];
     if (asked('tmdb')) return ['checking', 'Checking TMDB…'];
     if (parts.library.fix) return ['warn', parts.library.fix];
@@ -182,7 +184,7 @@
       return { error: /^auth_failed/.test(answer.error) ? 'plex_refused' : 'plex_unread', message: answer.message, days: answer.days };
     }
     function tell(service, read) {
-      if (!integrations || !read || told[service] === read || read.error === 'too_many_requests') return;
+      if (!integrations || !read || told[service] === read || read.unchecked) return;
       told[service] = read;
       if (service === 'tmdb') integrations.answered('tmdb', read);
       else if (!read.error) integrations.answered('plex', { ok: true });
@@ -235,7 +237,7 @@
       ui.text(box.querySelector('[data-answer]'), said[1]);
       retry.hidden = !lost;
       var at = document.activeElement, held = box.contains(at);
-      readAgain(lost || ORDER.some(function (name) { return parts[name] && (parts[name].state === 'bad' || parts[name].mark === 'bad'); }));
+      readAgain(lost || ORDER.some(function (name) { return parts[name] && (parts[name].state === 'bad' || parts[name].mark === 'bad' || parts[name].unchecked); }));
       var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
       ORDER.forEach(function (name) {
         var where = place(name, parts, s);
@@ -373,14 +375,15 @@
 
     document.addEventListener('mm:service-answered', function (e) {
       var service = e.detail.service, answer = e.detail.answer;
-      if (!ctx.state || answer.status === 429) return;
+      // Neither says how the service is.
+      if (!ctx.state || answer.status === 429 || answer.error === 'network_error') return;
       if (service === 'tmdb') {
         ctx.tmdb = told.tmdb = answer.ok ? { ok: true } : { ok: false, error: answer.error, message: answer.message };
         draw();
       } else if (service === 'plex' && !answer.ok) {
         ctx.libraries = told.plex = plexRead(answer);
         draw();
-      } else if (service === 'plex' && ctx.libraries && ctx.libraries.error) read();
+      } else if (service === 'plex' && ctx.libraries && (ctx.libraries.error || ctx.libraries.unchecked)) read();
     });
     document.addEventListener('mm:you-shown', function (e) {
       var d = e.detail || {};

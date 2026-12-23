@@ -153,7 +153,7 @@ def test_killed_as_a_better_copy_takes_the_name_of_the_first(rig: Rig, call: str
     _post_better(rig, tmdb_id, better)
 
     def is_in() -> bool:
-        return path.exists() and path.stat().st_size == len(_better())
+        return _files_of(rig.films, title).get(str(path)) == len(_better())
 
     wait_until("the better copy", lambda: rig.app.process.poll() is not None or is_in(), 90)
     if rig.app.process.poll() is None:
@@ -168,7 +168,8 @@ def test_killed_after_a_better_copy_took_the_name_of_the_first(rig: Rig):
     path, better = _with_a_first_copy(rig, 126, "Linen Compass")
     _post_better(rig, 126, better)
 
-    _kill_once(rig, lambda: path.exists() and path.stat().st_size == len(_better()))
+    # The name is free for a moment, with the old file moved aside.
+    _kill_once(rig, lambda: _files_of(rig.films, "Linen Compass").get(str(path)) == len(_better()))
     print("recorded when killed:", rig.app.recorded("Linen Compass"))
     rig.app.start()
 

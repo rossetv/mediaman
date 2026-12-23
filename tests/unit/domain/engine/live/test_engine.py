@@ -409,6 +409,44 @@ def test_search_now_presses_each_missing_season_of_the_title_and_no_other(conn):
     assert runner.pressed == [Unit("tv", show, 1), Unit("movie", runner.pressed[-1].title_id)]
 
 
+def _held(conn, reason, *, tracking="ref-h", **what) -> int:
+    grab = state.begin_grab(
+        conn, tracking_id=tracking, release_title="x", origin="backlog", now=_at(5), **what
+    )
+    for step in ("queued", "downloading"):
+        state.set_grab_state(conn, grab, step, _at(5))
+    state.set_grab_state(conn, grab, "held", _at(4), error=reason, our_fault=True)
+    return grab
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_search_now_ends_the_wait_of_a_held_download_and_looks_at_once(conn, kind):
+    (film,), show = _missing_titles(conn, 1)
+    episodes = [
+        r[0] for r in conn.execute("SELECT id FROM engine_episodes WHERE season_number = 1")
+    ]
+    if kind == "movie":
+        key, unit = TitleKey("movie", 600), Unit("movie", film)
+        what = {"kind": "movie", "title_id": film, "movie_id": film}
+    else:
+        key, unit = TitleKey("tv", 700), Unit("tv", show, 1)
+        what = {"kind": "tv", "title_id": show, "episode_ids": episodes}
+    grab = _held(conn, MISSING, **what)
+    engine = _on_engine(conn)
+
+    assert engine.search_now(key, None if kind == "movie" else frozenset({1})) is True
+
+    assert state.get_grab(conn, grab)["state"] == "cancelled"
+    assert engine._parts.runner.pressed == [unit]
+
+
+def test_search_now_leaves_a_held_download_whose_own_files_are_only_waited_for(conn):
+    (film,), _ = _missing_titles(conn, 1)
+    grab = _held(conn, "no_room: x", kind="movie", title_id=film, movie_id=film)
+    assert _on_engine(conn).search_now(TitleKey("movie", 600)) is False
+    assert state.get_grab(conn, grab)["state"] == "held"
+
+
 def test_no_longer_wanting_the_last_seasons_closes_the_shows_own_waiting_search(conn):
     _, show = _missing_titles(conn, 0)
     _searched(conn, Unit("tv", show, None), _at(2))

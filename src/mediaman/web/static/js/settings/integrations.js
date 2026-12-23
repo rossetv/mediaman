@@ -190,7 +190,6 @@
   var AUTO_CHECKS = [
     { service: 'tmdb',    name: 'TMDB',   fields: ['tmdb_read_token'], optional: true },
     { service: 'omdb',    name: 'OMDb',   fields: ['omdb_api_key'], optional: true },
-    { service: 'docker',  name: 'Docker', fields: ['docker_proxy_url'], optional: true },
     { service: 'ai',      name: 'AI',     fields: function (valueOf) { return [aiProvider(valueOf) + '_api_key']; }, also: ['ai_provider'], test: aiProvider, optional: true },
     { service: 'email',   name: 'Email',  fields: mailCheckFields, also: MAIL_KEYS },
     // Last, as Overview reads Plex by itself (setup/overview.js), and then it is not tested.
@@ -301,6 +300,8 @@
     return newest[service];
   }
   function isNewest(service, run) { return newest[service] === run; }
+  /* The run of each service's pressed Test while it is unanswered. */
+  var pressed = {};
 
   function serviceName(btn) {
     var h = btn.closest('.intg-card') && btn.closest('.intg-card').querySelector('h3');
@@ -378,8 +379,10 @@
       if (!q) { look(); return; }
       if (!isNewest(q.service, q.run)) { next(); return; }
       function heard(answer) {
-        // mediaman itself not answering says nothing new of the service.
-        var silent = answer.error === 'network_error' && standing[q.service].tone !== 'untested';
+        // mediaman itself not answering, or turning its own test down, says nothing new of the service.
+        var silent = (answer.error === 'network_error' || answer.status === 429) && standing[q.service].tone !== 'untested';
+        // One that reached the service or was turned down counts towards asking less often.
+        if (!answer.ok && answer.error !== 'network_error' && isNewest(q.service, q.run)) putBack(q.service);
         if (isNewest(q.service, q.run) && !silent) {
           paintAnswer(q.service, answer);
           tell(q.service, answer);
@@ -402,11 +405,23 @@
 
   /* ── When a service is tested again ── */
 
-  /* While Settings is looked at, a service that failed is tested again each minute, so that its
-     fault goes by itself once it is mended, and the others each hour. */
+  /* While Settings is looked at, a service that failed is tested again, so that its fault goes by
+     itself once it is mended: after a minute, then less often while it goes on failing, as each test
+     counts towards the day's limit. The others are tested each hour. */
+  var WAIT_MINUTES = [1, 2, 5, 10];
   var MINUTE_MS = 60000;
   var HOUR_MS = 3600000;
   var again = null, lookedAt = 0, allAt = 0;
+
+  /* By service, its failures in a row and the time before which it is not tested again. */
+  var missed = {};
+
+  function putBack(service) {
+    var times = (missed[service] || {}).times || 0;
+    missed[service] = { times: times + 1, until: Date.now() + WAIT_MINUTES[Math.min(times, WAIT_MINUTES.length - 1)] * MINUTE_MS };
+  }
+
+  function until(c) { return (missed[c.service] || {}).until || 0; }
 
   function hasFailed(c) {
     var tone = (standing[c.service] || {}).tone;
@@ -417,15 +432,16 @@
     clearTimeout(again);
     if (document.hidden || (MM.you && !MM.you.shown('settings'))) return;
     var now = Date.now(), all = now - allAt >= HOUR_MS;
-    if (!all && !AUTO_CHECKS.some(hasFailed)) return;
-    var wait = lookedAt + MINUTE_MS - now;
+    var failed = AUTO_CHECKS.filter(hasFailed);
+    if (!all && !failed.length) return;
+    var wait = Math.max(lookedAt + MINUTE_MS, all ? 0 : Math.min.apply(null, failed.map(until))) - now;
     if (wait > 0) { again = setTimeout(look, wait); return; }
     lookedAt = now;
     if (all) allAt = now;
     ask(AUTO_CHECKS.filter(function (c) {
       var s = standing[c.service] || {};
       // One being tested, or that tells of typed values, is the person's own.
-      return isSet(c, savedField) && !s.typed && s.tone !== 'untested' && (all || hasFailed(c));
+      return isSet(c, savedField) && !s.typed && s.tone !== 'untested' && (all || (hasFailed(c) && until(c) <= now));
     }), savedField);
   }
 
@@ -535,6 +551,7 @@
       var word = days ? short + ' ' + days + (days === 1 ? ' day ago' : ' days ago') : short;
       var optional = isOptional(service);
       standing[service] = { tone: tone, word: word, typed: !!typed };
+      if (tone === 'ok') delete missed[service];
       document.querySelectorAll('[data-conn="' + service + '"]').forEach(function (el) {
         el.classList.remove('ok', 'warn', 'err', 'off', 'untested', 'is-refused');
         if (tone === 'refused') el.classList.add('err', 'is-refused');
@@ -570,6 +587,8 @@
     },
 
     answered: function (service, answer) {
+      // What the person asked to be tested stands: the test still running, or its answer for typed values.
+      if ((standing[service] || {}).typed || (pressed[service] && isNewest(service, pressed[service]))) return;
       begin(service);
       paintAnswer(service, answer);
     },
@@ -771,7 +790,7 @@
       }
 
       function testService(service, btn) {
-        var run = begin(service);
+        var run = pressed[service] = begin(service);
         // Values the card holds and the server has not are tested in place of the saved ones.
         var typed = !!btn && self.hasEdits(btn);
         if (service === 'email') mailTested = shownMail;
@@ -791,6 +810,7 @@
         }) : MM.api.post(url))
           .then(function (res) {
             if (!isNewest(service, run)) return;
+            pressed[service] = 0;
             self.setConnStatus(service, 'ok', 'Connected', typed);
             if (!typed) tell(service, { ok: true });
             if (btn) { btn.textContent = 'OK ✓'; self.announce(service, serviceName(btn) + ': Connected'); }
@@ -799,6 +819,7 @@
           })
           .catch(function (err) {
             if (!isNewest(service, run)) return;
+            pressed[service] = 0;
             if (err && err.error === 'reauth_cancelled') { untested(service, btn); btn = null; return; }
             // MM.api rejects on ok:false too, so a failed test lands here.
             var label = setFailedStatus(service, err, typed);

@@ -137,7 +137,6 @@ _SES_HOST_RE = re.compile(rf"email\.{AWS_REGION_PATTERN}\.amazonaws\.com")
 _INTEGRATION_URL_SETTING_KEYS = (
     "plex_url",
     "nzbget_url",
-    "docker_proxy_url",
 )
 
 
@@ -166,8 +165,8 @@ def allowed_outbound_hosts(conn: sqlite3.Connection) -> frozenset[str]:
     """Return the current outbound host allowlist.
 
     The union of ``PINNED_EXTERNAL_HOSTS`` (TMDB, OMDb, Mailgun, OpenAI) and the
-    hostnames (IDN-normalised; port and path ignored) of the ``plex_url``,
-    ``nzbget_url`` and ``docker_proxy_url`` settings. Empty or
+    hostnames (IDN-normalised; port and path ignored) of the ``plex_url``
+    and ``nzbget_url`` settings. Empty or
     unparseable rows are dropped, so an unconfigured NZBGet does not refuse
     Plex calls. URL settings are stored plaintext (only credentials are
     encrypted), so they are read as stored.

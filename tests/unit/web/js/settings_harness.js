@@ -3190,9 +3190,9 @@ const scenarios = {
     const save = h.add('button', { id: 'btn-save' }, bar);
     const discard = h.add('button', { id: 'btn-discard' }, bar);
     const f = {};
-    ['plex_url', 'plex_token', 'docker_proxy_url', 'tmdb_read_token', 'base_url'].forEach((id) => { f[id] = h.add('input', { id, value: 'v', type: 'text' }, page); });
+    ['plex_url', 'plex_token', 'omdb_api_key', 'tmdb_read_token', 'base_url'].forEach((id) => { f[id] = h.add('input', { id, value: 'v', type: 'text' }, page); });
     const pills = {};
-    ['plex', 'docker', 'tmdb'].forEach((s) => {
+    ['plex', 'omdb', 'tmdb'].forEach((s) => {
       pills[s] = h.add('span', { className: 'conn' }, page);
       pills[s].setAttribute('data-conn', s);
       h.add('span', {}, pills[s]).setAttribute('data-conn-label', '');
@@ -3226,14 +3226,14 @@ const scenarios = {
     await h.flush(); h.drain();
     out.pressed = checks;
     check = () => Promise.reject({ status: 502 });
-    edit('docker_proxy_url', 'wrong');
+    edit('omdb_api_key', 'wrong');
     edit('tmdb_read_token', 'other');
-    out.written = [await saveNow(), look('plex'), look('docker'), look('tmdb')];
+    out.written = [await saveNow(), look('plex'), look('omdb'), look('tmdb')];
     check = () => Promise.resolve({});
     edit('base_url', 'q');
     out.elsewhere = await saveNow();
-    edit('docker_proxy_url', '');
-    out.emptied = [await saveNow(), look('docker')];
+    edit('omdb_api_key', '');
+    out.emptied = [await saveNow(), look('omdb')];
 
     // a check of what was stored before answers after the new one
     const answers = [];
@@ -3417,11 +3417,10 @@ const scenarios = {
       const item = h.add('a', { className: 'stx-link' });
       item.setAttribute('data-sec', 'integrations');
       const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, email, AI' }, item);
-      ['plex', 'tmdb', 'omdb', 'docker'].forEach((svc) => h.add('span', { className: 'conn untested' }).setAttribute('data-conn', svc));
+      ['plex', 'tmdb', 'omdb'].forEach((svc) => h.add('span', { className: 'conn untested' }).setAttribute('data-conn', svc));
       h.ctx.MM.api = { poll: (fn) => fn, post: (u) => (plex === 'down' && u.includes('/plex') ? Promise.reject({ status: 502 }) : Promise.resolve({})), messageOf: () => 'x' };
       ['plex_url', 'plex_token', 'tmdb_read_token'].forEach((id) => h.add('input', { id, value: 'v' }));
       h.add('input', { id: 'omdb_api_key', value: '' });
-      h.add('input', { id: 'docker_proxy_url', value: '' });
       h.ctx.MM.settings.integrations.init();
       h.timers.forEach((t) => t.fn());
       await h.flush();
@@ -3437,12 +3436,12 @@ const scenarios = {
     let now = 1e9;
     h.ctx.Date = { now: () => now };
     h.load('settings/integrations.js');
-    const services = ['docker', 'omdb', 'tmdb', 'plex'];
+    const services = ['ai', 'omdb', 'tmdb', 'plex'];
     const pills = {};
     services.forEach((svc) => { pills[svc] = h.add('span', { className: 'conn' }); pills[svc].setAttribute('data-conn', svc); });
-    ['docker_proxy_url', 'omdb_api_key', 'tmdb_read_token', 'plex_url', 'plex_token'].forEach((id) => h.add('input', { id, value: 'v' }));
+    ['openai_api_key', 'omdb_api_key', 'tmdb_read_token', 'plex_url', 'plex_token'].forEach((id) => h.add('input', { id, value: 'v' }));
     h.add('div', { id: 'ov-status' }).setAttribute('data-answers', JSON.stringify({
-      docker: { ok: false, error: 'timeout', message: 'Slow.', days: 0, due: true },
+      openai: { ok: false, error: 'timeout', message: 'Slow.', days: 0, due: true },
       omdb: { ok: true, days: 0, due: false },
       tmdb: { ok: true, days: 2, due: true },
     }));
@@ -3469,7 +3468,7 @@ const scenarios = {
     out.again = asked().slice(3);
     posts[3].ok();
     await h.flush();
-    out.healed = titles().docker;
+    out.healed = titles().ai;
     out.left = h.timers.length;
     return out;
   },

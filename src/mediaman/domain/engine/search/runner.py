@@ -86,6 +86,7 @@ from mediaman.domain.engine.decide.rank import (
 )
 from mediaman.domain.engine.decide.specs import (
     a_surer_may_come,
+    awkward,
     chosen,
     doubt_of,
     evaluate,
@@ -125,7 +126,7 @@ from mediaman.domain.engine.indexers.search import (
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
-from mediaman.domain.engine.search import wishes
+from mediaman.domain.engine.search import turned_down, wishes
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -659,6 +660,7 @@ class SearchRunner:
             now,
             wishes.KEPT if short else CANDIDATES_KEPT,
         )
+        turned_down.note(conn, verdicts, ctx, now)
         if not verdicts:
             return "none_found"
         if not ranked:
@@ -1005,6 +1007,7 @@ class SearchRunner:
                 or there is None
                 or offered < there
                 or gives_up_language(file, score)
+                or (awkward(candidate, ctx) and not chosen(candidate, ctx))
                 or (offered == there and (candidate.revision < file.revision or score < file.score))
             ):
                 kept[slot] = file

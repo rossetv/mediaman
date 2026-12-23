@@ -180,9 +180,6 @@ class SettingsUpdate(BaseModel):
         Field(max_length=128),
     ] = None
 
-    # A read-only Docker socket proxy, for each app's CPU and memory on Activity. Optional.
-    docker_proxy_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-
     mailgun_domain: Annotated[str | None, Field(max_length=_HOST_MAX)] = None
     mailgun_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     mailgun_from_address: Annotated[str | None, Field(max_length=_MAX_EMAIL_LEN)] = None
@@ -283,11 +280,11 @@ class SettingsUpdate(BaseModel):
     older_tvs_http: bool | None = None
     tv_address: str | None = None
     google_cast_enabled: bool | None = None
+    docker_proxy_url: str | None = None
 
     @field_validator(
         "plex_url",
         "plex_public_url",
-        "docker_proxy_url",
         "base_url",
         mode="before",
     )
