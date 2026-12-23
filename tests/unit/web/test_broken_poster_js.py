@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from mediaman.platform.storage import disk_cache
 from mediaman.web.routes.watch import image_api
 
 HARNESS = Path(__file__).parent / "js" / "broken_poster_harness.js"
+_STATIC = Path(image_api.__file__).parents[2] / "static"
 
 
 def _run() -> dict:
@@ -180,3 +184,32 @@ def test_the_srcset_is_given_the_new_address_so_the_old_one_is_never_drawn_from_
     tries = _run()["tries"]
     assert tries["nextOverSrcset"]["bare"] == []
     assert tries["retryOverSrcset"]["bare"] == []
+
+
+def test_a_box_around_a_picture_element_shows_its_stand_in_too() -> None:
+    assert _run()["inPicture"] is True
+
+
+@pytest.mark.parametrize(
+    ("sheet", "img"),
+    [("_watch_search.css", ".watch-mini img"), ("_watch_browse.css", ".rec-spot__thumb img")],
+)
+def test_a_rule_that_lays_out_a_poster_does_not_show_it_once_it_failed(
+    sheet: str, img: str
+) -> None:
+    css = (_STATIC / "css" / sheet).read_text()
+    # The rule that lays it out weighs as much as the one that hides a broken picture, and is later.
+    after = css[css.index(img + " {") :]
+    assert re.search(re.escape(img) + r'\[data-broken=""\] \{ display: none; \}', after)
+
+
+@pytest.mark.parametrize(
+    ("script", "drawn"),
+    [
+        ("watch/languages.js", "art.setAttribute('data-broken-on-error'"),
+        ("watch/languages.js", "fill.setAttribute('data-broken-on-error'"),
+        ("profile-taste-checkin.js", 'alt="" decoding="async" data-broken-on-error>'),
+    ],
+)
+def test_a_poster_drawn_outside_the_cards_can_be_marked_as_failed(script: str, drawn: str) -> None:
+    assert drawn in (_STATIC / "js" / script).read_text()

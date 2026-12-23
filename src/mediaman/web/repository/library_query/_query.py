@@ -9,10 +9,12 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from mediaman.domain.eviction.kept import kept_under_another_key
 from mediaman.domain.library.scanner.repository import (
     fetch_kept_show_keys,
     fetch_protected_media_ids,
 )
+from mediaman.domain.library.scanner.repository.rekeyed import keeps_under_another_key
 from mediaman.shared.evicted import NOT_EVICTED as NOT_EVICTED
 from mediaman.shared.library_selected import LIBRARY_SELECTED
 from mediaman.shared.removed_files import FILES_GONE
@@ -280,6 +282,8 @@ def _fetch_protection_maps(
             prev = strongest.get(sa["media_item_id"])
             if prev is None or lapse_key(keep) > lapse_key(prev):
                 strongest[sa["media_item_id"]] = keep
+    for i in kept_under_another_key(conn, [i for i in item_ids if i not in strongest]):
+        strongest[i] = max((keep[:2] for keep in keeps_under_another_key(conn, i)), key=lapse_key)
     sa_map = {
         rid: {i: strongest[i] for i in ids if i in strongest} for rid, ids in items_of.items()
     }

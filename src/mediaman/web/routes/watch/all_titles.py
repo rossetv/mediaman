@@ -19,6 +19,7 @@ from typing import Any, Literal, cast, get_args
 from mediaman.domain.downloads import card_words
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
+from mediaman.domain.eviction.kept import kept_under_another_key
 from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.catalog import DownloadView, EngineView, held_details
@@ -29,12 +30,13 @@ from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.repository.kept import fetch_keeps
+from mediaman.web.repository.kept import fetch_keeps, fetch_keeps_elsewhere
 from mediaman.web.repository.library_query import (
     TitleSearch,
     days_ago,
     display_key,
     fetch_display_rows,
+    row_items,
     shape_display_rows,
     title_ref,
 )
@@ -447,11 +449,16 @@ def load(
     rows = {display_key(r): r for r in fetch_display_rows(conn)}
     touched, freed = _line(conn)
     return Library(
-        _admin_titles(rows, held, touched, set_aside_film_watches(conn)), seen, rows, evicted, freed
+        _admin_titles(conn, rows, held, touched, set_aside_film_watches(conn)),
+        seen,
+        rows,
+        evicted,
+        freed,
     )
 
 
 def _admin_titles(
+    conn: sqlite3.Connection,
     rows: dict[str, sqlite3.Row],
     held: dict[str, lib.LibraryTitle],
     touched: dict[str, str],
@@ -459,6 +466,9 @@ def _admin_titles(
 ) -> list[lib.LibraryTitle]:
     """*set_aside* is when a returned film was last watched while it was away, by its library id."""
     titles = []
+    elsewhere = kept_under_another_key(
+        conn, [i for row in rows.values() if not row["is_kept"] for i in row_items(row)]
+    )
     for key, row in rows.items():
         kind = cast(Any, "movies" if row["display_type"] == "movie" else row["display_type"])
         own = held.get(key)
@@ -473,7 +483,7 @@ def _admin_titles(
                 own,
                 size_bytes=row["file_size_bytes"] or 0,
                 watched_at=later(row["last_watched_at"], set_aside.get(row["id"])),
-                kept=bool(row["is_kept"]),
+                kept=bool(row["is_kept"]) or not elsewhere.isdisjoint(row_items(row)),
                 untouched_at=touched.get(key),
             )
         )
@@ -800,7 +810,9 @@ def _cards(
     if library.rows is None:
         return [{**held[t.ref], "key": t.key} for t in page if t.ref in held]
     items = shape_display_rows(conn, [library.rows[t.key] for t in page])
-    keeps = fetch_keeps(conn, [cast(str, i["id"]) for i in items], now_iso())
+    ids = [cast(str, i["id"]) for i in items]
+    keeps = fetch_keeps(conn, ids, now_iso())
+    keeps |= fetch_keeps_elsewhere(conn, [i for i in ids if i not in keeps])
     cards = []
     for title, item in zip(page, items, strict=True):
         card = {**(held.get(title.ref or "") or _unheld_card(item)), "key": title.key}
@@ -878,7 +890,9 @@ def unheld(
     )
     # Neither what was seen nor its place in the line is on such a card.
     rows = {display_key(r): r for r in fetch_display_rows(conn, q=term)}
-    library = Library(_admin_titles(rows, held, {}, set_aside_film_watches(conn)), set(), rows)
+    library = Library(
+        _admin_titles(conn, rows, held, {}, set_aside_film_watches(conn)), set(), rows
+    )
     search = TitleSearch(conn, term)
     page = [t for t in library.titles if t.key not in held and search.distance(t.title) is not None]
     return _cards(conn, library, page, lambda _refs: {}, DEFAULT_SORT, "", now_utc())

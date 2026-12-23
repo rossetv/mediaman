@@ -11,6 +11,7 @@
  *     - Send (#btn-confirm-newsletter, a dialog naming how many people get it,
  *       then POST /api/newsletter/send, which sends in the background; the send is
  *       followed through GET /api/newsletter/send/status and its outcome toasted)
+ *     - When the last one went and to how many (GET /api/newsletter/last), beside Send
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
@@ -78,6 +79,7 @@
         paintToggle(true);
         noteBaseUrl();
         openRecipients();
+        loadLast(0);
       }
       function closeNewsletter() {
         if (!newsletterPanel) return;
@@ -85,7 +87,7 @@
         rows.close(newsletterPanel, clearStatus);
       }
 
-      // A send needs Email, from the provider chosen, and a Base URL; say what is missing in
+      // A send needs Email, from the provider chosen, and a Web address; say what is missing in
       // the words the server answers with, or that a change waits for Save Settings.
       function field(id) { return document.getElementById(id); }
       function fieldText(id) { var f = field(id); return f ? f.value : ''; }
@@ -101,15 +103,15 @@
           needs.push('set up Email under Integrations');
         }
         var url = baseUrlField ? baseUrlField.value.trim() : '';
-        if (baseUrlField && !url) needs.push('set Base URL under General & Schedule');
-        else if (url && !/^https?:\/\//i.test(url)) needs.push('make Base URL start with http:// or https://');
+        if (baseUrlField && !url) needs.push('set a Web address under General & Schedule');
+        else if (url && !/^https?:\/\//i.test(url)) needs.push('make the Web address start with http:// or https://');
         if (needs.length) {
           var text = needs.join(' and ') + ' first';
           return text.charAt(0).toUpperCase() + text.slice(1);
         }
         var sb = MM.settings.savebar;
         var unsaved = sb && sb.isEdited && setupFields.some(function (f) { return f && sb.isEdited(f); });
-        return unsaved ? 'Save Settings first, so the new email or Base URL settings are used' : '';
+        return unsaved ? 'Save Settings first, so the new email or Web address settings are used' : '';
       }
       function noteBaseUrl() {
         if (!baseNote) return;
@@ -294,16 +296,36 @@
         });
       });
 
+      var lastLine = document.getElementById('newsletter-last');
+      var lastToken = 0;
+      // *retries*: how many more times to ask while mediaman does not answer.
+      function loadLast(retries) {
+        if (!lastLine) return;
+        var token = ++lastToken;
+        MM.api.get('/api/newsletter/last').then(function (data) {
+          if (token !== lastToken) return;
+          var last = data.last;
+          lastLine.textContent = !last ? '' : 'Last sent ' + MM.dom.lately(last.at).replace(', ', ' at ') +
+            ' to ' + (last.to === 1 ? '1 person' : last.to + ' people') + '.';
+        }, function () {
+          // An older send left on show would read as if this one had not gone.
+          if (token !== lastToken) return;
+          lastLine.textContent = '';
+          if (retries > 0) setTimeout(MM.api.poll(function () { if (token === lastToken) loadLast(retries - 1); }), 5000);
+        });
+      }
+      // Long enough for a restart.
+      var LAST_RETRIES = 12;
+
       // The server sends in the background: its answer says a send is under way, and the
       // status read says how it went once it is over.
       var POLL_MS = 1500;
       var MAX_FAILURES = 4;
       var STATUS_URL = '/api/newsletter/send/status';
 
-      // The server puts the send in History as it starts, so the time it began finds it there.
       function lostSince(at) {
-        var when = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        return 'A send started at ' + when + '. Check History before sending again.';
+        var when = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        return 'This started at ' + when + ' and may already have gone out.';
       }
 
       // Resolves with the send's outcome; once the send is accepted, losing track of it is never
@@ -319,10 +341,10 @@
               failures = 0;
               if (st.status === 'running') { setTimeout(MM.api.poll(tick), POLL_MS); return; }
               resolve(st.status === 'done' && st.result ? st.result : { ok: false, message: LOST });
-            }, function (err) {
+            }, function () {
               failures += 1;
               if (failures < MAX_FAILURES) { setTimeout(MM.api.poll(tick), POLL_MS * failures); return; }
-              resolve({ ok: false, message: MM.api.messageOf(err, LOST) });
+              resolve({ ok: false, message: LOST });
             });
           }
           setTimeout(MM.api.poll(tick), POLL_MS);
@@ -340,6 +362,7 @@
 
       function told(data) {
         enableConfirm();
+        loadLast(LAST_RETRIES);
         var sentTo = data.sent_to;
         if (data.ok === false || typeof sentTo !== 'number') {
           failed(data.message || 'Couldn’t send. Try again.');
@@ -362,11 +385,14 @@
         btnConfirmNL.textContent = 'Sending…';
         newsletterStatus.textContent = '';
         rows.reveal(newsletterStatus);
+        var lost = lostSince(new Date());
         MM.api.post('/api/newsletter/send', { recipients: recipients })
           .then(function (data) {
             return data.status === 'started' ? followSend(data.send_id) : data;
           })
           .then(told, function (err) {
+            // The request went and its answer did not come back: it may be sending.
+            if (MM.reach && err && err.message === MM.reach.DOUBT) return told({ ok: false, message: lost });
             enableConfirm();
             failed(MM.api.messageOf(err, 'Couldn’t send. Try again.'));
           });

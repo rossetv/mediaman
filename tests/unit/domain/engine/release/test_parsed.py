@@ -152,3 +152,93 @@ def test_a_name_that_ends_like_a_program_is_unfit(name, kind):
 )
 def test_a_name_that_merely_holds_a_programs_letters_is_not_unfit(name, kind):
     assert parse_release(name, kind).unfit is None
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        "1080p.WEB-DL.Passworded",
+        "PASSWORD.PROTECTED.1080p.WEB-DL",
+        "1080p.pw-protected",
+        "1080p.FULL.MOVIE.password.in.nfo",
+        "1080p.password.inside",
+        "1080p pass in nfo",
+        "1080p PW in the description",
+    ],
+)
+def test_a_post_that_says_it_needs_a_password_is_unfit(tags):
+    assert parse_release(f"Quiet.Orchard.2019.{tags}-GRP", "movie").unfit == "it needs a password"
+
+
+@pytest.mark.parametrize(
+    "title", ["Password.Protected", "The.Password.Inside", "Pass.in.Description"]
+)
+def test_a_title_about_passwords_needs_none(title):
+    assert parse_release(f"{title}.2019.1080p.WEB-DL-GRP", "movie").unfit is None
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "1080p.WEB.H264-GRP password in nfo",
+        "1080p.WEB.H264-GRP password in comments",
+        "1080p.WEB.H264-GRP.pass.in.NFO",
+        "1080p.WEB.H264-GRP (passworded)",
+        "1080p.WEB.H264-GRP PASSWORD PROTECTED",
+        "1080p.WEB.H264-GRP [PASSWORD PROTECTED]",
+        "1080p.WEB.H264-GRP.PASSWORDED",
+    ],
+)
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("Quiet.Orchard.2019.", "movie"), ("Quiet.Orchard.S01E04.", "tv")],
+)
+def test_a_password_said_behind_the_release_group_is_seen(name, kind, tail):
+    assert parse_release(name + tail, kind).unfit == "it needs a password"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Quiet.Orchard.S01E05.Password.Protected.1080p.WEB.H264-GRP",
+        "Quiet.Orchard.S01E05.Passworded.720p.HDTV.x264-GRP",
+        "Quiet.Orchard.S01E05.The.Password.Inside.WEB.H264-GRP",
+    ],
+)
+def test_an_episode_titled_about_passwords_needs_none(name):
+    assert parse_release(name, "tv").unfit is None
+
+
+@pytest.mark.parametrize(
+    "prefix", ["[ Site.example ] ", "[Site.sh] ", "[GRP] ", "[PRiVATE]-[WtF]-"]
+)
+@pytest.mark.parametrize(("word", "code"), [("FRENCH", "fr"), ("GERMAN", "de"), ("iTALiAN", "it")])
+@pytest.mark.parametrize(
+    ("name", "kind", "series_type"),
+    [
+        ("Copper.Vale.2019.{}.1080p.BluRay.x264", "movie", "standard"),
+        ("Copper Vale (2019) [1080p] [{}]", "movie", "standard"),
+        ("Paper.Kettle.S01E04.{}.720p.WEB.H264", "tv", "standard"),
+        ("Paper Kettle S01E04 [720p] [{}]", "tv", "standard"),
+    ],
+)
+def test_a_prefix_in_brackets_does_not_hide_the_dub(prefix, word, code, name, kind, series_type):
+    parsed = parse_release(prefix + name.format(word), kind, series_type)
+    assert parsed.languages == [code]
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "series_type", "expected"),
+    [
+        ("[Grp] Moon Tide - 05 [ENG] [1080p]", "tv", "anime", ["unknown"]),
+        ("[Grp] Moon Tide - 05 [1080p][CHS]", "tv", "anime", ["unknown"]),
+        ("[Grp] Moon Tide - 05 [1080p][JPN+ENG][Multi-Subs]", "tv", "anime", ["ja", "en"]),
+        # A file's name is read again with no series type at hand.
+        ("[Grp] Moon Tide - 05 [ENG] [1080p]", "tv", "", ["unknown"]),
+        ("[Grp] Moon Tide (1080p) [CHS] [9C41D0AA]", "movie", "standard", ["unknown"]),
+        # A language word of a dotted name is one.
+        ("[Grp] Moon Tide - 05 [1080p].GERMAN", "tv", "anime", ["de"]),
+    ],
+)
+def test_the_lone_tag_of_an_anime_name_says_nothing_of_the_sound(name, kind, series_type, expected):
+    assert parse_release(name, kind, series_type).languages == expected

@@ -48,7 +48,7 @@ def _insert_movie(
         title=title,
         plex_rating_key=f"rk-{media_id}",
         added_at=added_at or _now_iso(),
-        file_path="/f",
+        file_path=f"/f/{media_id}",
         file_size_bytes=file_size,
     )
 
@@ -96,7 +96,7 @@ def _insert_tv_season(
         media_type=media_type,
         plex_rating_key=f"rk-{media_id}",
         added_at=added_at or _now_iso(),
-        file_path="/f",
+        file_path=f"/f/{media_id}",
         file_size_bytes=500000,
         show_title=show_title,
         show_rating_key=show_rating_key,
@@ -716,7 +716,7 @@ def _insert_season(conn, media_id: str, show: str, key: str, size: int = 10) -> 
         show_rating_key=key,
         plex_rating_key=f"rk-{media_id}",
         added_at=_now_iso(),
-        file_path="/f",
+        file_path=f"/f/{media_id}",
         file_size_bytes=size,
     )
 

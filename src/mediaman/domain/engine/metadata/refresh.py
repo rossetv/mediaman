@@ -347,6 +347,16 @@ def _due(
     return [(kind, title_id) for _, kind, title_id in due[:limit]]
 
 
+def home_dated_films(conn: sqlite3.Connection) -> set[int]:
+    """The TMDB id of each film whose stored release date is the one it can be had at home,
+    not only its cinema date."""
+    rows = conn.execute(
+        "SELECT m.tmdb_id FROM engine_movies m JOIN engine_meta e ON e.key = ? || m.id",
+        (_HOME_DATE_KNOWN,),
+    )
+    return {tmdb_id for (tmdb_id,) in rows}
+
+
 def awaits_xem(conn: sqlite3.Connection, series_id: int) -> bool:
     """Whether the series' numbers wait for XEM to answer."""
     return _recall(conn, f"{_XEM_AWAITED}{series_id}") is not None
@@ -555,7 +565,11 @@ def _of_one_name(
 ) -> list[NamedTitle]:
     """The other titles known by a name of *info*'s, the most popular first: its own name and a few
     of its others are asked for, a call each."""
-    others = {fold(t.title): plain_name(t.title) for t in info.alt_titles if t.title.isascii()}
+    others = {
+        fold(t.title): plain_name(t.title)
+        for t in info.alt_titles
+        if t.title.isascii() and t.source != "country"
+    }
     others = {k: n for k, n in others.items() if k not in ("", fold(info.title))}
     names = [plain_name(info.title), *sorted(others.values(), key=len)[:_OTHER_NAMES]]
     found = {title.tmdb_id: title for name in names for title in ask(name)}

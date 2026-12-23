@@ -978,7 +978,7 @@ class SearchRunner:
     ) -> bool:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
         files of *replacing* count as absent unless the release is a step down from them:
-        a lower quality, the same with a lower revision or language score, or one that gives up
+        a lower quality, the same with a lower revision or a language that suits less, or one that gives up
         the preferred language. A file whose quality cannot be ranked stays, and so does any a
         release in doubt would replace: a person who wants another copy has not said that this one
         is the title's. With *any_size* none is refused for want of room."""
@@ -994,7 +994,12 @@ class SearchRunner:
         ):
             return False
         offered = ctx.merged.rank(candidate.quality)
-        score = ctx.merged.language_score(list(candidate.languages), ctx.original_language)
+        languages = list(candidate.languages)
+        score = ctx.merged.language_score(languages, ctx.original_language)
+        heard = (
+            ctx.merged.sound(languages, ctx.original_language),
+            ctx.merged.is_third(languages, ctx.original_language),
+        )
         kept = {}
         for slot, file in ctx.standings.items():
             there = None if file.quality == UNKNOWN else ctx.merged.rank(file.quality)
@@ -1004,7 +1009,7 @@ class SearchRunner:
                 or there is None
                 or offered < there
                 or gives_up_language(file, score)
-                or (offered == there and (candidate.revision < file.revision or score < file.score))
+                or (offered == there and (candidate.revision < file.revision or heard > file.heard))
             ):
                 kept[slot] = file
         if len(kept) == len(ctx.standings):
@@ -1591,7 +1596,7 @@ class SearchRunner:
         of the day. A long backlog comes back to a title so seldom that its searches are
         forgotten before they count up to a turn: then it has one ``NAME_AGAIN`` after its last."""
         due = turn == 2
-        if not backlog or not other_name_queries(ctx, episodes):
+        if not backlog:
             return due, False
         last = search_state.last_by_name(conn, ctx.unit)
         now = self._clock()
@@ -1599,7 +1604,7 @@ class SearchRunner:
             return False, False
         # A first search only starts the count, after which the title's own name comes first.
         asks = due or last is not None
-        other = last is not None and not last[1]
+        other = last is not None and not last[1] and bool(other_name_queries(ctx, episodes))
         search_state.note_by_name(conn, ctx.unit, now.isoformat(), other=other or not asks)
         return asks and not other, other
 

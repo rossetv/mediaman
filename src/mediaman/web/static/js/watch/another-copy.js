@@ -127,6 +127,8 @@
     var asked = false, lostPost = false;
     // The server keeps a swap as done for ever: at a failed play, the first answer's done is old news.
     var heard = false, old = false, oldAtPress = false, posting = false, presses = 0;
+    // Whether each title of the header's strip was ready, and what ends the listening to it.
+    var ready = null, unheard = null, landed = false;
 
     /* *quiet*: asked for before a press had its answer, so that a done it finds is still the old one. */
     function hear(data, quiet) {
@@ -153,6 +155,7 @@
       ended = true;
       if (timer) { clearTimeout(timer); timer = null; }
       document.removeEventListener('visibilitychange', onVisible);
+      if (unheard) unheard();
       live[key] = (live[key] || []).filter(function (f) { return f !== me; });
     }
 
@@ -163,6 +166,20 @@
       poll();
     }
     var me = { nudge: nudge };
+
+    /* The "is ready" notice goes by the strip: an answer is asked for when it says so. */
+    function strip(state) {
+      if (state.lost) return;
+      var now = {}, came = false;
+      (state.items || []).forEach(function (item) {
+        now[item.key] = item.state === 'ready';
+        if (ready && ready[item.key] === false && now[item.key]) came = true;
+      });
+      ready = now;
+      if (!came || document.hidden || !showing || showing === 'offer') return;
+      // An ask on its way may have been answered before the copy came.
+      if (polling) landed = true; else nudge();
+    }
 
     /* *quiet*: the answer was asked for before a press, or while one is on its way, and may not know of it. */
     function apply(data, quiet) {
@@ -197,6 +214,7 @@
         // An answer that could not be read leaves the card as it is; the next one is asked for.
         var quiet = early || press0 !== presses || posting;
         if (data) apply(hear(data, quiet), quiet); else if (!showing) emit(null);
+        if (landed) { landed = false; nudge(); }
         schedule();
       };
       MM.api.get(url).then(got, function () { got(null); });
@@ -249,6 +267,7 @@
     document.addEventListener('visibilitychange', onVisible);
     (live[key] = live[key] || []).push(me);
     poll();
+    if (MM.downloading) unheard = MM.downloading.subscribe(strip);
     return { press: press, close: close };
   }
 

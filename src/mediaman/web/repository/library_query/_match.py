@@ -75,12 +75,20 @@ def _spellings(text: str) -> tuple[str, str]:
 class TitleSearch:
     """The titles of the library of *conn*, as compared with *query*. *forgiving*: a title
     may also differ from it by a plural or a small typo, which costs a search far more. *typos*
-    False: a forgiving search holds its words, in any order, only as typed."""
+    False: a forgiving search holds its words, in any order, only as typed. *swaps* False: a short
+    word may not have two letters swapped."""
 
     def __init__(
-        self, conn: sqlite3.Connection, query: str, *, forgiving: bool = False, typos: bool = True
+        self,
+        conn: sqlite3.Connection,
+        query: str,
+        *,
+        forgiving: bool = False,
+        typos: bool = True,
+        swaps: bool = True,
     ) -> None:
         self._typos = typos
+        self._swaps = swaps
         query = query[:MAX_SEARCH_TERM_LEN]
         self._wanted = _spellings(query)
         # Each word typed, whether it is the last, and whether each word of a title is it,
@@ -118,7 +126,7 @@ class TitleSearch:
                 fits = known.get(word)
                 if fits is None:
                     fits = known[word] = (
-                        _word_fits(typed, word, last)
+                        _word_fits(typed, word, last, self._swaps)
                         if self._typos
                         else _word_is(typed, word, last)
                     )
@@ -189,19 +197,28 @@ def _near(a: str, b: str, most: int) -> bool:
     return row[-1] <= most
 
 
+def _swapped(a: str, b: str) -> bool:
+    """Whether *a* is *b* with two neighbouring letters swapped."""
+    return len(a) == len(b) and any(
+        a[i] != a[i + 1] and a[:i] + a[i + 1] + a[i] + a[i + 2 :] == b for i in range(len(a) - 1)
+    )
+
+
 def _word_is(typed: str, word: str, last: bool) -> bool:
     return typed == word or (last and len(typed) >= 2 and word.startswith(typed))
 
 
-def _word_fits(typed: str, word: str, last: bool) -> bool:
+def _word_fits(typed: str, word: str, last: bool, swaps: bool = True) -> bool:
     if _word_is(typed, word, last):
         return True
     a, b = _stem(typed), _stem(word)
     if a == b:
         return True
-    # A typo is forgiven only in a word long enough that another word is not meant.
-    if len(a) < 5 or typed.isdigit() or word.isdigit():
+    if typed.isdigit() or word.isdigit():
         return False
+    # A typo is forgiven only in a word long enough that another word is not meant.
+    if len(a) < 5:
+        return swaps and len(typed) == 4 and _swapped(typed, word)
     return _near(a, b, 2 if len(a) >= 9 else 1)
 
 

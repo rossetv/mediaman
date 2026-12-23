@@ -155,7 +155,7 @@ class Problem:
     days: int | None = None
     #: Each library's own folder, where the problem has several and ``path`` names only one.
     folders: tuple[tuple[str, str], ...] = ()
-    #: Set where the folder is empty and waits for a person's yes.
+    #: Set where mediaman could not write to the folder when it was chosen.
     asks: Asks | None = None
 
 
@@ -280,7 +280,7 @@ def judge(facts: Facts) -> list[Problem]:
             _problem(
                 "not_started",
                 "stop",
-                "Downloading didn’t start. Restart mediaman; its log says why.",
+                "Downloading didn’t start. Restart mediaman where it’s installed.",
             )
         )
     found += [_gap(code) for code in gaps if code == "nzbget_off"]

@@ -4,7 +4,7 @@
 
 {% block title %}Confirm it is you · mediaman{% endblock %}
 
-{% block head %}<link rel="stylesheet" href="/static/css/_password.css?v={{ static_v }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/_password.css?v={{ asset_v('css/_password.css') }}">{% endblock %}
 
 {% block content %}
 <div class="login-page login-page--oauth">
@@ -33,6 +33,6 @@
     </div>
   </div>
 </div>
-<script src="/static/js/submit-guard.js?v={{ static_v }}" defer></script>
-<script src="/static/js/show-password.js?v={{ static_v }}" defer></script>
+<script src="/static/js/submit-guard.js?v={{ asset_v('js/submit-guard.js') }}" defer></script>
+<script src="/static/js/show-password.js?v={{ asset_v('js/show-password.js') }}" defer></script>
 {% endblock %}

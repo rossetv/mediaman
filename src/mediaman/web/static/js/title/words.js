@@ -74,6 +74,11 @@
     return Number(m[3]) + (short ? '\u00a0' + month.slice(0, 3) : ' ' + month) + year;
   }
 
+  /* A film's day to come, named: when it can be had at home, or only when the cinemas have it. */
+  function comes(now) { return (now.at_home ? 'At home from ' : 'In cinemas from ') + day(now.airs); }
+  // The same on a poster, which has room for few words; the date never breaks.
+  function comesShort(now) { return (now.at_home ? 'Home ' : 'Cinema ') + day(now.airs, true).replace(/ /g, '\u00a0'); }
+
   function nameOf(d, number) {
     var all = (d.seasons || []).concat(d.more_seasons || []);
     for (var i = 0; i < all.length; i++) {
@@ -238,7 +243,7 @@
       return now.plex.request && W.takes(now) ? shown('get', AGAIN, 'i-download') : shown('none', '', null);
     }
     if (now.item) {
-      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', 'Out ' + day(now.airs, true), 'i-clock');
+      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', comes(now), 'i-clock', { badge: comesShort(now) });
       return onItsWay(now.item, now);
     }
     var lead = leading(now.seasons);
@@ -333,7 +338,7 @@
       if (gone) return say(gone.said + (gone.kept_place ? ' ' + placeKept(gone.kept_place) : ''));
       // Held by the library, with no Play to show: there is nothing to ask for.
       if (d.in_library) return null;
-      if (now.airs) return withMail('Out ' + day(now.airs) + '.', mailOf(now, false));
+      if (now.airs) return withMail(comes(now) + '.', mailOf(now, false));
       var room = admin && size ? W.room(size) : '';
       if (room) return say(room);
       return withMail('', mailOf(now, false));

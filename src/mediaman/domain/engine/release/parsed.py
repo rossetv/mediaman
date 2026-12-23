@@ -33,6 +33,16 @@ _THREE_D = _tags(
     r"3d|bd3d|3dbd|hsbs|hou|(?:half|h)[-_. ]sbs|half[-_. ]?(?:sbs|ou)|(?:full|f)[-_. ]?(?:sbs|ou)"
 )
 _UPSCALED = _tags(r"(?:ai[-_. ]?)?up-?scal(?:ed?|ing)|ai[-_. ]?enhanced|aius|upsuhd")
+_LOCKED = _tags(r"passworded|(?:password|pw)[-_. ]?protected|(?:password|pass|pw)[-_. ]inside")
+# Says where to find the password, which no episode's title does.
+_PASSWORD_ELSEWHERE = _tags(
+    r"(?:password|pass|pw)[-_. :]+(?:is[-_. ]+)?in[-_. ]+(?:the[-_. ]+)?"
+    r"(?:nfo|desc(?:ription)?|comments)"
+)
+_PICTURE_OR_SOURCE = _tags(
+    r"\d{3,4}[pi]|4k|uhd|web(?:[-_. ]?(?:dl|rip))?|[hp]dtv|sdtv|blu-?ray|b[dr]rip|dvd(?:rip)?"
+    r"|hdrip|remux"
+)
 _SUBTITLE_PACK = _tags(r"sub(?:s|title)?[-_. ]?pack|subspack")
 # A pack too, unless it says which subtitles a release carries ("Forced.Subs.Only", "[Sub Only]").
 _SUBS_ONLY = _tags(r"sub(?:s|titles?)?[-_. ]?only")
@@ -61,6 +71,8 @@ class ParsedRelease:
     hdr: bool
     dolby_vision: bool
     languages: list[str]
+    #: The languages were read from a bare "Dubbed" alone.
+    bare_dub: bool = False
     #: Set for a TV release; the other is None.
     series: ParsedSeries | None = None
     movie: ParsedMovie | None = None
@@ -96,7 +108,8 @@ def _title_end(name: str, title: str) -> int:
 def _after_title(name: str, title_end: int, group: str | None) -> str:
     """The tags after the title, without the release group: where a word is a tag, not a name."""
     tail = name[title_end:]
-    if group and not any(p.fullmatch(group) for p in (_EXTRAS, _SUBTITLE_PACK, _UPSCALED)):
+    tags = any(p.fullmatch(group or "") for p in (_EXTRAS, _SUBTITLE_PACK, _UPSCALED))
+    if group and not tags:
         tail = re.sub(rf"-{re.escape(group)}(?![a-z0-9]).*$", "", tail, flags=re.I)
     return tail
 
@@ -145,7 +158,17 @@ def names_an_extra(episode: ParsedSeries, title: str) -> bool:
     return not _in_episode_title(tail, tag, may_end_one=False)
 
 
-def _unfit(tail: str, series: ParsedSeries | None) -> str | None:
+def _is_locked(tail: str, *, episode: bool) -> bool:
+    """Whether the post says that it needs a password. An episode's own title may hold the words,
+    so there they count only behind what says the picture, where the name has that."""
+    if _PASSWORD_ELSEWHERE.search(tail):
+        return True
+    picture = _PICTURE_OR_SOURCE.search(tail) if episode else None
+    return _LOCKED.search(tail, picture.end() if picture else 0) is not None
+
+
+def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> str | None:
+    """*whole* is what follows the title, *tail* that without the release group."""
     episode = series is not None and not series.is_full_season
     if _is_subtitle_pack(tail):
         return "it is a subtitle pack"
@@ -159,6 +182,9 @@ def _unfit(tail: str, series: ParsedSeries | None) -> str | None:
             word = episode and (pattern is not _THREE_D or tag[0].lower() == "3d")
             if not (word and _in_episode_title(tail, tag, may_end_one=may_end_one)):
                 return why
+    # A poster puts the password's mark behind the group too.
+    if _is_locked(whole, episode=episode):
+        return "it needs a password"
     if episode:
         return None
     if _is_extras(tail):
@@ -173,17 +199,19 @@ def unfit_after(release: ParsedRelease, title: str) -> str | None:
     end = _title_end(release.name, title)
     if not end:
         return None
-    return _unfit(_after_title(release.name, end, release.release_group), release.series)
+    tail = _after_title(release.name, end, release.release_group)
+    return _unfit(tail, release.name[end:], release.series)
 
 
-def parse_release(name: str, kind: Kind, series_type: str = "standard") -> ParsedRelease:
+def parse_release(name: str, kind: Kind, series_type: str = "") -> ParsedRelease:
+    """*series_type* is the show's, empty where that is not known."""
     # Over the cap the parsers refuse the name; decoding it first would only cost time.
     if len(name) <= MAX_NAME_LENGTH:
         name = unescape_entities(name)
     if kind == "anime":  # type: ignore[comparison-overlap]
         kind, series_type = "tv", "anime"
     quality = parse_quality(name, kind)
-    series = parse_series(name, series_type) if kind == "tv" else None
+    series = parse_series(name, series_type or "standard") if kind == "tv" else None
     movie = None if kind == "tv" else parse_movie(name)
     parsed = series or movie
     title = parsed.title if parsed and not parsed.unparsed else ""
@@ -195,7 +223,12 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
         unfit: str | None = "its name ends like a program"
     else:
         # With no title found there is no telling a tag from a word of it.
-        unfit = _unfit(tail, series) if title_end else None
+        unfit = _unfit(tail, name[title_end:], series) if title_end else None
+    anime = series_type == "anime" if kind == "tv" and series_type else None
+    languages = parse_languages(name, title_end, anime=anime)
+    bare_dub = languages == ["en"] and parse_languages(
+        name, title_end, bare_dub=False, anime=anime
+    ) != ["en"]
     common = {
         "name": name,
         "kind": kind,
@@ -203,7 +236,8 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
         "revision": quality.revision,
         "hdr": hdr,
         "dolby_vision": dolby_vision,
-        "languages": parse_languages(name, title_end),
+        "languages": languages,
+        "bare_dub": bare_dub,
         "unfit": unfit,
     }
     return ParsedRelease(**common, series=series, movie=movie)  # type: ignore[arg-type]

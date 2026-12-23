@@ -465,6 +465,18 @@ def test_changing_an_email_leaves_the_notification_switches_as_they_were() -> No
     assert (switches, row, toasts) == (["true"] * 3, "All on", ["Email saved."])
 
 
+def test_a_web_address_saved_since_lifts_the_note_that_there_was_none() -> None:
+    out = _run("webAddressSaved")
+    assert out["before"][0].startswith("No email can be saved")
+    assert out["after"][:2] == [
+        "Add the address you want these sent to.",
+        "Add an email to get these.",
+    ]
+    assert out["after"][2] == "Add an email"
+    # once there is one, the pane is not read again
+    assert out["reads"] == out["after"][3]
+
+
 def test_the_plex_card_is_told_after_a_password_may_have_been_given() -> None:
     assert _run("toldOfPassword") == [[0, ["mm:reauth"]]] * 2
 
