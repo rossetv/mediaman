@@ -644,10 +644,11 @@ class SearchRunner:
     ) -> None:
         """Where a person asked for another copy of files there, have the best of *tried* that only
         want of room keeps out wait for that, as a copy they picked does. Never one that may be
-        another title's, nor one that holds more than they asked about."""
+        another title's, nor one that holds more than they asked about, nor in place of a file
+        marked for replacement: no title goes for that."""
         unit = ctx.unit
         theirs = replacing & state.asked_items(conn, unit.kind, unit.title_id, unit.season)
-        theirs &= ctx.standings.keys() | ctx.mistaken
+        theirs &= ctx.standings.keys()
         if not theirs or engine_mode() != "on":
             return
         free = free_bytes_for(conn, unit)

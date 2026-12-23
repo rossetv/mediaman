@@ -168,12 +168,11 @@ def _replaces_the_file(chosen, *, asked: bool) -> int:
     )  # fmt: skip
 
 
-def _looks(chosen) -> str | None:
-    """The search that waits runs."""
-    ((job,),) = chosen.world.conn.execute(
+def _runs_what_waits(world, hunt) -> str | None:  # noqa: F811
+    ((job,),) = world.conn.execute(
         "SELECT id FROM engine_search_jobs WHERE finished_at IS NULL"
     ).fetchall()
-    return chosen.hunt.runner.run_job(job)
+    return hunt.runner.run_job(job)
 
 
 def test_another_copy_a_person_asks_for_that_does_not_fit_waits_for_room_and_is_then_fetched(
@@ -183,7 +182,7 @@ def test_another_copy_a_person_asks_for_that_does_not_fit_waits_for_room_and_is_
     monkeypatch.setattr(chosen.hunt.runner, "_start_now", lambda _job: None)
     _replaces_the_file(chosen, asked=False)
     chosen.engine().retry("first")
-    _looks(chosen)
+    _runs_what_waits(chosen.world, chosen.hunt)
 
     [waits] = chosen.engine().queue()
     assert (waits.unfetched, waits.attention, waits.size_bytes) == (True, NO_ROOM, 14 * UNIT)
@@ -210,7 +209,7 @@ def test_no_title_goes_for_the_next_copy_that_nobody_asked_for_or_that_may_be_an
     else:
         state.fail_release(world.conn, grab, ISO, error="it is broken")
         runner.retry_next(chosen.hunt.unit, frozenset({chosen.film}), asked=False)
-    assert _looks(chosen) == "none_taken"
+    assert _runs_what_waits(chosen.world, chosen.hunt) == "none_taken"
 
     assert not any(item.unfetched for item in chosen.engine().queue())
     assert world.engine.wishes() == ()
@@ -238,15 +237,54 @@ def test_what_does_not_fit_of_another_copy_of_two_episodes_waits_though_the_othe
         world.set_free(11)
         engine = _live(world, hunt)
         engine.retry("first")
-        ((job,),) = conn.execute(
-            "SELECT id FROM engine_search_jobs WHERE finished_at IS NULL"
-        ).fetchall()
-        assert hunt.runner.run_job(job) == "grabbed"
+        assert _runs_what_waits(world, hunt) == "grabbed"
 
         [fetched] = had.fetched
         assert fetched in ("S01E01", "S01E02")
         [waits] = [q for q in engine.queue() if q.unfetched]
         assert waits.size_bytes == (8 if fetched == "S01E01" else 6) * UNIT
+
+
+@pytest.mark.parametrize("marked", ["asked", "again"])
+@pytest.mark.parametrize("found_by", ["press", "backlog"])
+def test_no_title_goes_for_another_copy_of_an_episode_whose_file_is_marked_for_replacement(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    monkeypatch,
+    marked,
+    found_by,
+):
+    conn, had = world.conn, _Episodes({"S01E01": 3})
+    with _Hunt(world, [marked], had, _Sent(world), keep=1) as hunt:
+        monkeypatch.setattr(hunt.runner, "_start_now", lambda _job: None)
+        world.set_free(10)
+        assert hunt.search(found_by) == "grabbed"
+        [ref] = _states(world)
+        had.offered = {"S01E01.PROPER": 8}
+        world.set_free(5)
+        _live(world, hunt).retry(ref)
+        assert _runs_what_waits(world, hunt) == "no_space"
+
+        assert world.engine.wishes() == () and world.evicts() == 0
+        assert not any(item.unfetched for item in _live(world, hunt).queue())
+        assert search_state.other_copy(conn, "tv", 900) == "no_space"
+
+
+@pytest.mark.parametrize("marked", ["asked", "again"])
+def test_no_title_goes_for_another_copy_of_a_film_whose_file_is_marked_for_replacement(
+    chosen, monkeypatch, marked
+):
+    world = chosen.world  # noqa: F811
+    monkeypatch.setattr(chosen.hunt.runner, "_start_now", lambda _job: None)
+    _replaces_the_file(chosen, asked=True)
+    world.conn.execute("UPDATE engine_movie_files SET other_show_state = ?", (marked,))
+    world.conn.commit()
+    chosen.engine().retry("first")
+    assert _runs_what_waits(chosen.world, chosen.hunt) == "no_space"
+
+    assert world.engine.wishes() == () and world.evicts() == 0
+    assert not any(item.unfetched for item in chosen.engine().queue())
+    assert search_state.other_copy(world.conn, "movie", 77) == "no_space"
 
 
 def test_nothing_goes_for_a_chosen_copy_whose_room_cannot_all_be_made(chosen):
