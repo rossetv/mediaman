@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import socket
 import threading
+import tracemalloc
 from unittest.mock import MagicMock
 
 import pytest
@@ -1311,6 +1312,23 @@ class TestTotalReadDeadline:
         now = [0.0]
         resp = self._trickle(now, step=1.0, parts=[b"ab", b"cd"])
         assert _read_capped(resp, 1024, total_timeout=5.0, clock=lambda: now[0]) == b"abcd"
+
+    def test_a_large_body_is_held_once_while_it_is_read(self):
+        from mediaman.platform.http.streaming import _read_capped
+
+        size = 7 * 1024 * 1024
+        resp = _response(headers={})
+        resp.iter_content = lambda chunk_size: (
+            b"x" * chunk_size for _ in range(size // chunk_size)
+        )
+        tracemalloc.start()
+        try:
+            body = _read_capped(resp, size)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert type(body) is bytes and len(body) == size
+        assert peak < size * 1.5
 
     def test_redirect_hops_share_one_deadline(self, monkeypatch):
         now = [0.0]

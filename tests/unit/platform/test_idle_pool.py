@@ -120,3 +120,18 @@ def test_work_still_queued_when_the_interpreter_exits_is_done() -> None:
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=20, check=True
     )
     assert ran.stdout == "done\n"
+
+
+def test_a_pool_with_an_exit_wait_drops_its_queue_and_does_not_wait_out_hung_work() -> None:
+    script = (
+        "import time\n"
+        "from mediaman.platform.idle_pool import IdlePool\n"
+        "pool = IdlePool(1, 'exit', exit_wait=0.1)\n"
+        "pool.submit(time.sleep, 60)\n"
+        "pool.submit(print, 'begun after all')\n"
+        "print('leaving')\n"
+    )
+    ran = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=True
+    )
+    assert ran.stdout == "leaving\n"

@@ -612,6 +612,23 @@ def test_a_season_on_its_way_back_says_how_far_its_download_is(titled, viewer, c
     assert (card["download_state"], card["download_pct"]) == ("downloading", 40)
 
 
+def test_a_season_coming_back_under_another_number_shows_the_engine_s_download(
+    titled, viewer, conn, monkeypatch
+):
+    # Plex filed the show under 8; the engine holds it, by the same TVDB id, under 9.
+    _evict(conn, "72", "Northern Line", tmdb_id=8, tvdb_id=90, season=1)
+    view = _tracking_view(downloading=True)
+    monkeypatch.setattr(library_row_api.catalog, "download_view", lambda *_a, **_k: view)
+
+    (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
+
+    assert (card["ref"], card["download_state"], card["download_pct"]) == (
+        "tmdb-tv-9",
+        "downloading",
+        40,
+    )
+
+
 def test_a_season_of_a_show_the_library_still_holds_opens_the_show_it_holds(
     titled, viewer, conn, monkeypatch
 ):
