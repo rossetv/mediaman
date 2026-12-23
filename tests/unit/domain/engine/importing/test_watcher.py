@@ -2368,14 +2368,19 @@ def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
     assert folder.exists() is (other == "held")
 
 
-def test_a_folder_put_there_since_a_download_of_its_name_was_dropped_stays(conn, lib, client, make):
-    error = {"error": "cancelled by request", "our_fault": True}
-    _ended_grab(conn, "trk-kept", 11, "completed", "importing", "held", "cancelled", **error)
-    folder = _movie_job_folder(lib, "trk-kept")  # made by this test: long after EARLIER
+def test_a_download_stopped_as_the_client_unpacked_it_loses_the_folder_left_behind(
+    conn, lib, client, make
+):
+    _ended_grab(conn, "trk-stop", 11, "downloading", "cancelled", error="no longer wanted")
+    client.queued = [_job(tracking="trk-stop", category="mm-movies")]
     w = make()
+    w.poll()
+    assert [job.tracking_id for job in client.removed] == ["trk-stop"]
+    client.queued = []
+    folder = _movie_job_folder(lib, "trk-stop")  # NZBGet deletes the job and leaves this
     w.clock[0] += watcher.SENDING_GRACE
     w.poll()
-    assert folder.exists()
+    assert not folder.exists()
 
 
 def test_the_folder_of_an_import_the_client_forgot_is_handed_over_to_be_cleaned(
