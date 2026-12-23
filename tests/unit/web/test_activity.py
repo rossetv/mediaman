@@ -55,6 +55,23 @@ def _event(
     conn.commit()
 
 
+def _swapped(conn, files, ref="r"):
+    """The grab *ref*, *files* of whose imported files took an old one's place."""
+    conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state_since,"
+        " created_at, updated_at) VALUES (?, 'tv', 1, 'Pack', 'search', '', '', '')",
+        (ref,),
+    )
+    grab = conn.execute("SELECT id FROM engine_grabs WHERE tracking_id = ?", (ref,)).fetchone()[0]
+    for n in range(files):
+        conn.execute(
+            "INSERT INTO engine_import_steps (grab_id, source_path, old_file_id, step, updated_at)"
+            " VALUES (?, ?, ?, 'done', '')",
+            (grab, f"/in/{n}", n + 1),
+        )
+    conn.commit()
+
+
 def _deed(conn, action, detail, *, hours=1.0, **fields):
     insert_audit_log(
         conn, action=action, detail=detail, created_at=NOW - timedelta(hours=hours), **fields
@@ -128,8 +145,18 @@ def test_a_season_that_came_an_episode_at_a_time_is_one_line_a_day(people):
     days = activity.days(people, viewer_for(people, "root"), NOW, UTC)
     assert [day.lines[0].more for day in days] == [
         "Season 2, episodes 1 to 3 and 5",
-        "Seasons 1 and 2",
+        "Season 1, episode 1; Season 2, episode 4",
     ]
+
+
+@pytest.mark.parametrize("files", [0, 1])
+def test_a_pack_that_swapped_only_some_files_is_not_said_to_replace_the_season(people, files):
+    season = [[1, n] for n in range(1, 7)]
+    _event(people, "imported", "Night Ferry", hours=24 * 40, tmdb_id=9, episodes=season)
+    _event(people, "imported", "Night Ferry", hours=2, tmdb_id=9, episodes=season, replaced=True)
+    _swapped(people, files)
+
+    assert _came(people, "root") == [("came in", "Season 1, episodes 1 to 6")]
 
 
 @pytest.mark.parametrize("name", ["root", "ana"])
@@ -138,6 +165,7 @@ def test_a_whole_season_replaced_is_said_to_be_though_it_came_in_long_ago(people
     _event(people, "imported", "Night Ferry", hours=24 * 40, tmdb_id=9, episodes=season)
     _ask(people, "ana", hours=24)
     _event(people, "imported", "Night Ferry", hours=2, tmdb_id=9, episodes=season, replaced=True)
+    _swapped(people, 8)
 
     assert _came(people, name) == [("replaced the old one", "Season 1, episodes 1 to 8")]
 

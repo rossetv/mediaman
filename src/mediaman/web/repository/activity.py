@@ -186,8 +186,6 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
     asks = None if viewer.is_admin else _asks(conn, viewer)
     if asks is not None and not asks:
         return
-    # Each episode, or film, that has come in, by all the events kept; 0 is no season or episode.
-    here: set[tuple[str, int, int, int]] = set()
     # When what one asked for was last told to have come in.
     told: dict[tuple[str, int, int, int], datetime] = {}
     for event in read_events(conn, kinds=_ENDS):
@@ -197,10 +195,8 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             parts = {(int(of[1]) if of else 0, 0)}
         film = event.key.kind == "movie"
         keys = {(event.key.kind, event.key.tmdb_id, *part) for part in parts}
-        # A pack that replaced one file brought others, unless each was here.
-        better = event.replaced and (len(parts) == 1 or keys <= here)
-        if event.kind is EventKind.IMPORTED:
-            here |= keys
+        # A pack that replaced one file may have brought the others.
+        better = event.replaced and (len(parts) == 1 or _swapped(conn, event.ref) >= len(parts))
         if asks is not None:
             own = [
                 ask
@@ -223,6 +219,16 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
                 seasons[season] = seasons.get(season, frozenset()) | ({number} if number else set())
             what = "replaced" if better else _ENDS[event.kind]
             yield Fact(event.at, what, _clean(event.title), seasons=seasons)
+
+
+def _swapped(conn: sqlite3.Connection, ref: str) -> int:
+    """How many of the files imported for the grab *ref* took an old one's place."""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM engine_grabs g JOIN engine_import_steps s ON s.grab_id = g.id"
+        " WHERE g.tracking_id = ? AND s.old_file_id IS NOT NULL",
+        (ref,),
+    ).fetchone()
+    return int(row[0])
 
 
 class _Ask(NamedTuple):
@@ -305,13 +311,16 @@ def _line(fact: Fact, at: datetime, reader: str) -> Line:
 
 def _part(seasons: dict[int, frozenset[int]]) -> str:
     """The seasons and episodes in words: "Season 2, episodes 1 to 8", "Seasons 1, 2 and 4"."""
-    if len(seasons) == 1:
-        ((season, episodes),) = seasons.items()
-        name = f"Season {season}" if season else "Specials"
-        if not episodes:
-            return name
-        return f"{name}, {'episode' if len(episodes) == 1 else 'episodes'} {_numbers(episodes)}"
-    return f"Seasons {_numbers(seasons)}" if seasons else ""
+    if len(seasons) > 1 and not all(seasons.values()):
+        return f"Seasons {_numbers(seasons)}"
+    return "; ".join(_season(season, episodes) for season, episodes in sorted(seasons.items()))
+
+
+def _season(season: int, episodes: frozenset[int]) -> str:
+    name = f"Season {season}" if season else "Specials"
+    if not episodes:
+        return name
+    return f"{name}, {'episode' if len(episodes) == 1 else 'episodes'} {_numbers(episodes)}"
 
 
 def _numbers(numbers: Iterable[int]) -> str:
