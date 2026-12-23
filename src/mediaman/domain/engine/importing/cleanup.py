@@ -120,7 +120,8 @@ def sharer_of(
     *grabs* not finished yet. Only one whose files can be in the folder by now counts: the
     next release is often named like the one that just failed. *direct* tells whether the
     client writes into the folder while downloading (writes_direct). Letter case is ignored,
-    as some disks do, and in a name what the client may have changed for the folder's."""
+    as some disks do, and in a name what the client may have changed for the folder's, unless its
+    history shows that download in another."""
     if job.output_path is None:
         return Sharer.NOBODY
     folder = _folder_key(job.output_path)
@@ -139,6 +140,16 @@ def sharer_of(
         ):
             found = Sharer.OTHER
     listed = {other.tracking_id for other in jobs}
+    # By the folder's own name: two paths may lead to one folder, as after the client's own moved.
+    elsewhere = {
+        other.tracking_id
+        for other in jobs
+        if other.in_history
+        and other.output_path is not None
+        and _folder_key(other.output_path).name != folder.name
+        and other.status is not JobStatus.DELETED
+        and not other.duplicate
+    }
     for grab in grabs:
         if grab.tracking_id == job.tracking_id:
             continue
@@ -147,7 +158,8 @@ def sharer_of(
         may = grab.state in ("completed", "importing", "held") or (
             grab.state in ("queued", "downloading") and grab.tracking_id not in listed
         )
-        if may and letters(grab.title) == named:
+        alike = letters(grab.title) == named and grab.tracking_id not in elsewhere
+        if may and (alike or grab.title.casefold() == folder.name):
             found = Sharer.OTHER
     return found
 

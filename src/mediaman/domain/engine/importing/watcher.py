@@ -2627,8 +2627,15 @@ def _is_folder(path: str) -> bool:
 
 
 def _is_gone(folder: str) -> bool:
-    """Whether *folder* is gone from the one around it, which is there."""
-    return not os.path.isdir(folder) and os.path.isdir(os.path.dirname(folder))
+    """Whether *folder* is gone from the one around it, which is there; not one that only cannot
+    be read."""
+    try:
+        os.lstat(folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return os.path.isdir(os.path.dirname(folder))
+    except OSError:
+        pass
+    return False
 
 
 def _folder_names(folder: str) -> set[str]:
