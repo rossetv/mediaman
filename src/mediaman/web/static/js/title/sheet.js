@@ -6,6 +6,8 @@
  *                        the focus back on the way out
  *   pop()                a step back, from the first one out
  *   close()
+ *   holdBack(shut)       Back calls shut() in place of leaving the page: for what the sheet is, or
+ *                        opens in its own place. letBack() once it has closed by any other way
  *   render()             draws the view on show again, as below
  *   top()                the view on show, or null
  *   redraw(node, draw)   draws *node* again, by draw(fresh node): only what differs is replaced, and
@@ -36,6 +38,41 @@
   var parts = null;
   var stack = [];
   var opener = null;
+
+  /* Back closes what is over the page: an entry of the history, the page's own over again, so
+     that everything else the address says stays as it is. */
+  var shutter = null;    // closes what the entry stands for
+  var stepping = false;  // the step back off it is asked for and not yet made
+
+  function held() { return !!(global.history.state && global.history.state.mmSheet); }
+  function mark(on) { return Object.assign({}, global.history.state, { mmSheet: on }); }
+
+  function holdBack(shut) {
+    shutter = shut;
+    if (!stepping && !held()) global.history.pushState(mark(true), '');
+  }
+
+  function letBack() {
+    shutter = null;
+    if (stepping || !held()) return;
+    stepping = true;
+    global.history.back();
+  }
+
+  global.addEventListener('popstate', function () {
+    // Its own step: what opened since it was asked for takes an entry now.
+    if (stepping) {
+      stepping = false;
+      if (shutter) holdBack(shutter);
+      return;
+    }
+    if (!shutter || held()) return;
+    // Back with a question open takes the question away, and only that.
+    if (global.UIFeedback && global.UIFeedback.dismissConfirm && global.UIFeedback.dismissConfirm()) holdBack(shutter);
+    else shutter();
+  });
+  // Left over from before a reload: nothing is open.
+  if (held()) global.history.replaceState(mark(false), '');
 
   function phone() { return global.matchMedia('(max-width: 699.98px)').matches; }
   function calm() { return global.MMWatch.core.reduceMotion(); }
@@ -121,6 +158,7 @@
     place();
     global.ModalA11y.register(ID, function () { close(); });
     global.ModalA11y.onOpened(ID);
+    holdBack(function () { close(); });
   }
 
   /* Under what opened it, or over it where there is more room; it grows away from it. */
@@ -211,6 +249,7 @@
     gone.inert = true;
     gone.classList.add('is-leaving');
     views.forEach(left);
+    if (now !== true) letBack();
     setTimeout(function () { gone.remove(); }, now === true || calm() ? 0 : phone() ? 200 : 150);
   }
 
@@ -247,6 +286,7 @@
   T.sheet = {
     show: show, push: push, pop: pop, render: render, redraw: redraw,
     close: function () { close(); },
+    holdBack: holdBack, letBack: letBack,
     top: function () { return top() || null; }
   };
 })(window);

@@ -1,4 +1,4 @@
-"""Admin JSON routes for the engine's download clients: list, add, change, remove and test.
+"""Admin JSON routes for the engine's download clients: list, add, change and remove.
 
 NZBGet is the one kind. A client's password is never sent back: a row carries
 ``has_password`` only, and a change that leaves it out, or sends it empty, keeps the stored
@@ -18,12 +18,10 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.platform.db import get_db
-from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
+from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import (
-    KEY_UNREADABLE,
-    KEY_UNREADABLE_WORDS,
     Name,
     Secret,
     Url,
@@ -194,40 +192,3 @@ def delete_client(
     config_store.delete_client(conn, client_id)
     logger.info("engine.client_removed id=%d", client_id)
     return respond_ok()
-
-
-@router.post("/{client_id}/test")
-def try_client(
-    client_id: int, request: Request, admin: str = Depends(get_current_admin)
-) -> Response:
-    """Check the saved client in plain words.
-
-    ``{"ok": bool, "results": [{"level": "ok" | "problem" | "slower", "text": "..."}]}``,
-    always with status 200 once the client exists. ``ok`` is false when any line is a
-    ``problem``; ``slower`` means finished downloads will be copied instead of renamed.
-    """
-    from mediaman.domain.engine import config_store, health_check
-    from mediaman.domain.engine.clients.checks import Level
-
-    conn = get_db()
-    refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many tests.")
-    if refused is not None:
-        return refused
-    try:
-        row = config_store.get_client(
-            conn, request.app.state.config.secret_key, client_id, with_secret=True
-        )
-    except KEY_UNREADABLE:
-        logger.warning("the saved password of client %d could not be opened", client_id)
-        return respond_err(
-            "test_failed",
-            status=200,
-            results=[{"level": Level.PROBLEM.value, "text": KEY_UNREADABLE_WORDS}],
-        )
-    if row is None:
-        return not_found()
-    check = health_check.client_check(conn, row, client_id)
-    results = [{"level": r.level.value, "text": r.text} for r in check()]
-    if any(r["level"] == Level.PROBLEM for r in results):
-        return respond_err("test_failed", status=200, results=results)
-    return respond_ok({"results": results})

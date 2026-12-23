@@ -1,0 +1,120 @@
+/* SETUP — the first-time setup page (setup_list.html): the card for the code, the account and the
+   refusals, and the list with the first title beside it. The parts themselves are _setup_parts.css's. */
+
+html { scrollbar-gutter: auto; }
+/* The product pins its text at 17px. Here the root follows the browser's own text size, and is 17px
+   at its default, so that a size written as calc(13rem / 17) is 13px there and grows with it. */
+html { font-size: 106.25%; }
+body { font-size: 1rem; }
+/* The shared controls on this page, written the same way; a longer label then takes a second line. */
+.skip-link, .ui-toast, .ui-confirm-body { font-size: calc(14rem / 17); }
+.ui-confirm-title { font-size: calc(18rem / 17); }
+:where(.fs-solo, .fs-setup, .ui-confirm-card) .btn { font-size: calc(14rem / 17); white-space: normal; text-align: center; }
+:where(.fs-solo, .fs-setup) .btn--lg { font-size: calc(15rem / 17); }
+:where(.fs-solo, .fs-setup) .setg-pg .fld-lbl { font-size: calc(13rem / 17); }
+:where(.fs-solo, .fs-setup) .fold-more > summary { font-size: calc(14rem / 17); }
+:where(.fs-solo, .fs-setup) .setg-pg .inp { font-size: calc(14rem / 17); }
+:where(.fs-solo, .fs-setup) .setg-pg .inp--mono { font-size: calc(13rem / 17); }
+@media (max-width: 639.98px), (pointer: coarse) { :where(.fs-solo, .fs-setup) .setg-pg .inp { font-size: max(16px, calc(16rem / 17)); } }
+.fs-card :is(.pwd-why, .pwd-aside, .pwd-rules li) { font-size: calc(13rem / 17); }
+.fs-card .err-msg { font-size: calc(15rem / 17); }
+.reauth-sheet .reauth-title { font-size: calc(22rem / 17); }
+.reauth-sheet .reauth-desc { font-size: calc(14rem / 17); }
+.reauth-sheet .reauth-field-lbl, .reauth-sheet .reauth-msg, .reauth-sheet .btn { font-size: calc(12rem / 17); }
+.reauth-sheet .btn { white-space: normal; }
+.reauth-sheet .inp { font-size: calc(14rem / 17); }
+@media (max-width: 639.98px), (pointer: coarse) { .reauth-sheet .inp { font-size: max(16px, calc(16rem / 17)); } }
+[hidden].fs-solo, [hidden].fs-setup, .fs-want[hidden] { display: none; }
+/* Leaving says each thing lost on its own line. */
+.ui-confirm-body { white-space: pre-line; }
+
+.fs-h { font-size: calc(28rem / 17); font-weight: 700; letter-spacing: -.025em; line-height: 1.15; text-wrap: balance; outline: 0; }
+.fs-h + .fs-lead { margin-top: 8px; }
+
+/* ---- The card ---- */
+.fs-solo { position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; display: flex; justify-content: center; align-items: flex-start; padding: clamp(20px, 13vh, 130px) 20px 40px; padding-top: clamp(20px, 13dvh, 130px); }
+.login-card.fs-card { padding: 36px 34px 34px; border-radius: 20px; }
+.fs-card .login-brand { margin-bottom: 22px; font-size: calc(27rem / 17); }
+.fs-card .fs-h { font-size: calc(24rem / 17); }
+.fs-card .fs-lead:last-of-type { margin-bottom: 4px; }
+/* The account, with the product's password box and rules (_password.css), set as the card's own
+   fields: room for a reason only where one is said. */
+.fs-card .pwd-in { margin-top: 18px; }
+.fs-card .pwd-lbl { margin-bottom: 6px; font-size: calc(13rem / 17); }
+.fs-card .setg-pg .pwd-box > .inp, .fs-card .pwd-box > .inp { min-height: 44px; }
+.fs-card .pwd-why { min-height: 16px; padding: 0; line-height: 1.25; }
+.fs-card .pwd-fld--new .pwd-why { min-height: 12px; padding: 4px 0 0; }
+.fs-card .pwd-aside { min-height: 0; margin: 0; }
+.fs-card .pwd-aside::before { content: none; }
+.fs-card .pwd-aside.is-wrong { margin-top: 12px; }
+.fs-card .pwd-btns { margin-top: 18px; }
+.fs-card .pwd-btns > [type="submit"] { min-height: 48px; }
+@media (max-width: 699.98px), (pointer: coarse) { .fs-card .pwd-box > .inp { min-height: 46px; font-size: max(16px, calc(16rem / 17)); } }
+.fs-card.err-card .login-brand { justify-content: center; }
+.fs-card .err-title { font-size: calc(22rem / 17); outline: 0; }
+.fs-card .err-msg { margin-bottom: 24px; color: var(--t2); }
+.fs-card.err-card .fs-copy { margin-bottom: 24px; text-align: left; }
+.fs-card .err-actions .btn { width: 100%; }
+
+/* ---- The code: one field under eight boxes ---- */
+.fs-code { position: relative; margin-top: 24px; }
+.fs-code__in { position: absolute; inset: 0; z-index: 1; width: 100%; opacity: 0; font-size: calc(16rem / 17); cursor: text; }
+.fs-code__cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 10px repeat(4, minmax(0, 1fr)); gap: 6px; align-items: center; }
+.fs-code__cells i { display: grid; place-items: center; height: 52px; border: 1px solid var(--g-field-edge); border-radius: var(--r-md); background: var(--s2); font: 500 calc(21rem / 17)/1 "SF Mono", Menlo, Consolas, monospace; font-style: normal; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.fs-code__cells b { height: 2px; border-radius: 2px; background: var(--t4); opacity: .6; }
+.fs-code__cells i.is-at { border-color: var(--g-focus); box-shadow: 0 0 0 1px var(--g-focus), 0 0 0 4px color-mix(in srgb, var(--g-focus) 16%, transparent); }
+.fs-code.is-bad i { border-color: var(--danger-text); }
+.fs-code.is-ok i { border-color: var(--success); background: var(--rgba-success-bg); }
+.fs-code.is-busy i { opacity: .7; }
+.fs-code:has(:disabled) i { opacity: .4; }
+.fs-code__say { min-height: calc(20rem / 17); margin: 10px 0 14px; font-size: calc(13rem / 17); line-height: calc(20rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
+.fs-code.is-bad + .fs-code__say { color: var(--danger-text); }
+
+/* ---- The list ---- */
+.fs-setup { position: relative; z-index: 1; padding: clamp(20px, 9vh, 88px) max(20px, env(safe-area-inset-right)) 48px max(20px, env(safe-area-inset-left)); animation: fade-in var(--dur-slow) var(--ease-out); }
+.fs-setup__in { max-width: 1060px; margin: 0 auto; }
+.fs-top__w { display: block; margin-bottom: 26px; font-size: calc(24rem / 17); }
+.fs-top__w .wordmark { --accent: var(--wordmark-blue); display: block; }
+.fs-top .fs-h { font-size: clamp(calc(30rem / 17), 3.6vw, calc(36rem / 17)); letter-spacing: -.03em; line-height: 1.08; min-height: 1.08em; }
+.fs-top .fs-lead { margin-top: 10px; font-size: calc(17rem / 17); max-width: 34ch; }
+.login-card.fs-panel { max-width: none; padding: 6px; border-radius: 20px; }
+.has-want .fs-want { animation: fade-in var(--dur-slow) var(--ease-out); }
+.is-quick .fs-want { animation: none; }
+.fs-want__in { padding: 14px; }
+.fs-end { opacity: 0; visibility: hidden; transition: opacity var(--dur-slow) var(--ease-out), visibility 0s linear var(--dur-slow); }
+.fs-end.is-on { opacity: 1; visibility: visible; transition: opacity var(--dur-slow) var(--ease-out), visibility 0s; }
+.is-quick .fs-end { transition: none; }
+@media (min-width: 1000px) {
+  .fs-setup__in { display: grid; grid-template-columns: 392px minmax(0, 600px); grid-template-rows: auto auto 1fr; align-items: start; justify-content: space-between; gap: 26px 48px; }
+  .fs-top { grid-area: 1 / 1; }
+  .fs-want { grid-area: 2 / 1; }
+  .fs-end { grid-area: 3 / 1; }
+  .fs-need { grid-area: 1 / 2 / 4; align-self: start; }
+}
+@media (max-width: 999.98px) {
+  .fs-setup__in { max-width: 620px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .fs-end .btn { width: 100%; }
+}
+@media (max-width: 699.98px) {
+  .fs-setup { padding: 22px 14px 32px; }
+  .fs-top { padding: 0 6px; }
+  .fs-top__w { margin-bottom: 20px; font-size: calc(21rem / 17); }
+  .fs-top .fs-lead { font-size: calc(16rem / 17); }
+  .login-card.fs-panel { padding: 4px; }
+  .fs-want__in { padding: 14px 12px; }
+  .fs-solo { padding-inline: 14px; }
+  .login-card.fs-card { padding: 28px 22px 24px; }
+  .fs-code__cells { gap: 5px; grid-template-columns: repeat(4, minmax(0, 1fr)) 7px repeat(4, minmax(0, 1fr)); }
+}
+@media (max-height: 500px) and (min-width: 700px) {
+  .fs-solo { padding-block: 16px; }
+  .fs-setup { padding-top: 20px; }
+  .login-card.fs-card { max-width: 480px; padding: 22px 30px 26px; }
+  .fs-card .login-brand { margin-bottom: 14px; font-size: calc(22rem / 17); }
+  .fs-code { margin-top: 16px; }
+  .fs-code__cells i { height: 44px; }
+}
+@media (forced-colors: active) {
+  .fs-code__cells i { border: 1px solid CanvasText; }
+  .fs-code__cells i.is-at { border-color: Highlight; }
+}

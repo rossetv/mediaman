@@ -57,6 +57,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "nzbget_no_history": ("get", "nzbget"),
     "nzbget_paused": ("get", "nzbget"),
     "nzbget_news_server": ("get", "nzbget"),
+    "nzbget_no_news": ("get", "nzbget"),
     "nzbget_news_unproven": ("get", "nzbget"),
     "nzbget_renames": ("get", "nzbget"),
     "nzbget_second": ("get", "nzbget"),
@@ -180,6 +181,8 @@ class NzbgetFacts:
     history_days: int | None = None
     #: NZBGet names what it unpacks after the download, where its own name is scrambled.
     renames: bool = False
+    #: A news server is entered in it.
+    news: bool = True
     #: It gets nothing from its news server.
     news_server_down: bool = False
     #: That was forgotten on an admin's word, and no article has got through since.
@@ -428,7 +431,15 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
         )
     elif client.paused:
         found.append(stop("nzbget_paused", CLIENT_PAUSED))
-    if client.news_server_down:
+    if not client.news:
+        found.append(
+            stop(
+                "nzbget_no_news",
+                "NZBGet has no news server yet, so it has nowhere to download from. Enter one in"
+                " NZBGet under Settings, News-Servers.",
+            )
+        )
+    elif client.news_server_down:
         found.append(stop("nzbget_news_server", NEWS_SERVER_PROBLEM))
     elif client.news_unproven:
         found.append(_problem("nzbget_news_unproven", "warn", NEWS_NOT_PROVEN))

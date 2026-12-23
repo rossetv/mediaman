@@ -5,7 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 import sqlite3
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import cast
@@ -72,6 +72,25 @@ def load_context(
     if unit.kind == "movie":
         return _movie(conn, unit, library)
     return _series(conn, unit, now, library)
+
+
+def still_wanted(
+    conn: sqlite3.Connection, ctx: TitleContext, slots: Iterable[int], now: datetime
+) -> bool:
+    """Whether what a release judged in *ctx* would be taken for is wanted as it was then: no
+    other file has come for any of *slots*, and none is unwanted or stopped since."""
+    try:
+        # Names only judge releases, and reading every title's is slow under a write lock.
+        fresh = load_context(conn, ctx.unit, now, library={})
+    except (UnknownTitle, NoProfile):
+        return False
+    for slot in slots:
+        there, judged = fresh.standings.get(slot), ctx.standings.get(slot)
+        if there is not None and (judged is None or there.release_name != judged.release_name):
+            return False
+        if slot not in fresh.wanted or slot in fresh.stopped - ctx.stopped:
+            return False
+    return True
 
 
 def aired_ids(conn: sqlite3.Connection, unit: Unit, now: datetime) -> frozenset[int]:

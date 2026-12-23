@@ -285,6 +285,13 @@
       return alone('NZBGet is paused', 'It is paused, so everything mediaman sends waits there.',
         { acts: [['resume', 'Resume', 'primary']] });
     },
+    nzbget_no_news: function () {
+      return alone('NZBGet has no news server yet',
+        'Without one it has nowhere to download from. Get an account with a Usenet provider.', {
+          todo: 'Then enter its details in NZBGet under Settings, News-Servers.',
+          acts: [['visit', 'Open NZBGet', 'primary'], check('nzbget', 'Check again')]
+        });
+    },
     nzbget_news_server: function () {
       return alone('NZBGet gets nothing from its news server',
         'The account may have ended, or the server refuses its login. mediaman goes on by itself once a download gets through.', {
@@ -436,6 +443,9 @@
         (many ? 'They' : 'It') + ' may be waking up.', { acts: [check('all', 'Check again')] });
     },
     folder_missing: function (p) {
+      if (p.what === 'away') {
+        return folder(p, 'A library folder isn’t connected', p.text, { acts: [check('all', 'Check again')] });
+      }
       return folder(p, 'A library folder is missing', 'mediaman can’t find ' + (p.path || 'it') + '.', {
         todo: 'Check that the disk is there, or choose another folder.',
         acts: [check('all', 'Check again'), go('settings/files', 'Choose folders', 'ghost')]
@@ -587,6 +597,7 @@
       nzbget_never: 'Has never answered', nzbget_address: 'mediaman can’t reach this address',
       nzbget_login: 'Refuses the login', nzbget_paused: 'Paused',
       nzbget_password_unreadable: 'Needs its password again', nzbget_no_history: 'Keeps no history',
+      nzbget_no_news: 'Has no news server yet',
       nzbget_news_server: 'Gets nothing from its news server'
     }[state];
     return ['bad', words || saidBy(data, state, 'nzbget'), brief];

@@ -98,6 +98,7 @@ OWN_RINGS = {
     ("_unsubscribe.css", "var(--t1)"),
     ("_profile_picture.css", "var(--t1)"),
     ("_play_on.css", "var(--accent)"),
+    ("_setup_parts.css", "var(--danger-text)"),
 }
 # How many visible rings each sheet draws in the glass's ring: one dropped to `none` is one lost.
 RINGS = {
@@ -115,6 +116,7 @@ RINGS = {
     "_settings_pg_panels.css": 2,
     "_settings_ai.css": 3,
     "_settings_ai_options.css": 3,
+    "_setup_parts.css": 1,
     "_settings_files.css": 2,
     "_settings_files_lists.css": 1,
     "_tv_remote.css": 3,

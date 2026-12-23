@@ -1488,6 +1488,10 @@ _ENGINE_SETTINGS_SUBS = frozenset(
         for sub in ("nzbget", "indexer-new", "library-movie", "library-tv", "library-anime")
     ]
 )
+#: The rows of Overview that have an address of their own.
+_OVERVIEW_ROWS = frozenset(
+    {"plex", "tmdb", "library", "nzbget", "indexer", "email", "address", "delete"}
+)
 _SETTINGS_CARDS = frozenset(
     {
         "plex",
@@ -1583,7 +1587,8 @@ def settings_section_valid(section: str, sub: str | None = None) -> bool:
         return engine_settings_shown()
     if section not in _SETTINGS_SECTIONS:
         return False
-    return sub is None or (section == "integrations" and sub in _SETTINGS_CARDS)
+    views = {"integrations": _SETTINGS_CARDS, "overview": _OVERVIEW_ROWS}
+    return sub is None or sub in views.get(section, ())
 
 
 def _as_of(age_s: float) -> str:

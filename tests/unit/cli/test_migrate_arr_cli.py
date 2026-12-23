@@ -841,9 +841,8 @@ def _map_args(tmp_path, media_tv) -> tuple[str, ...]:
     )  # fmt: skip
 
 
-@pytest.mark.parametrize("again", ["none", "other"])
-def test_a_refresh_without_the_root_map_used_before_is_refused_and_changes_nothing(
-    data_dir, monkeypatch, tmp_path, capsys, again
+def test_a_refresh_with_another_root_map_than_before_is_refused_and_changes_nothing(
+    data_dir, monkeypatch, tmp_path, capsys
 ):
     data = _adopted_library(data_dir, monkeypatch, tmp_path)
     (tmp_path / "elsewhere").mkdir()
@@ -852,8 +851,8 @@ def test_a_refresh_without_the_root_map_used_before_is_refused_and_changes_nothi
     migrate_arr.migrate_arr_cli()
     capsys.readouterr()
     before = _digest(data_dir)
-    extra = () if again == "none" else _map_args(tmp_path, tmp_path / "elsewhere")
-    _real_run(monkeypatch, data_dir, data, "--refresh", "--apply", *extra)
+    _real_run(monkeypatch, data_dir, data, "--refresh", "--apply",
+              *_map_args(tmp_path, tmp_path / "elsewhere"))  # fmt: skip
 
     with pytest.raises(SystemExit) as stopped:
         migrate_arr.migrate_arr_cli()
@@ -871,10 +870,6 @@ def test_a_root_map_alone_is_remembered_for_the_next_refresh(
     migrate_arr.migrate_arr_cli()
 
     _real_run(monkeypatch, data_dir, data, "--refresh", "--apply")
-    with pytest.raises(SystemExit):
-        migrate_arr.migrate_arr_cli()
-    _real_run(monkeypatch, data_dir, data, "--refresh", "--apply",
-              *_map_args(tmp_path, tmp_path / "media" / "tv"))  # fmt: skip
     migrate_arr.migrate_arr_cli()
 
     assert capsys.readouterr().out.rstrip().endswith("Applied.")

@@ -162,7 +162,15 @@ def check(typed: str, address: str) -> Checked:
         return "wrong"
 
 
-def tries_left() -> int:
+def tries_left(address: str | None = None) -> int:
+    """How many wrong codes may still be typed before the code is spent, and for *address* no
+    more than it has left this minute."""
     with _lock:
         _renew_if_due()
-        return MAX_WRONG - _wrong if _code is not None else 0
+        left = MAX_WRONG - _wrong if _code is not None else 0
+    return left if address is None else min(left, _per_address.remaining(_client(address)))
+
+
+def retry_after(address: str) -> int:
+    """Whole seconds until a ``slow`` *address* may try again."""
+    return _per_address.retry_after(_client(address))

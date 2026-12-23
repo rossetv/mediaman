@@ -1,9 +1,7 @@
-{# The fields of the services that both Settings → Integrations and the first-time setup draw:
+{# The fields of the services Settings draws:
        {% import "_service_fields.html" as fields with context %}
    Each is a list of rows, as c.service_card takes them; a row is a list of fields, or a mapping whose
-   `fields` show only for one choice of another field. Settings lays every row out on the service's
-   card. Setup takes the fields it asks for by id (setup_field) and lays them out on its own card;
-   a field's `setup` holds what setup says or shows in its place. #}
+   `fields` show only for one choice of another field. #}
 
 {# Never chosen, the provider is Mailgun, which every install used before there was a choice. #}
 {% set mail = (settings.get("mail_provider") if settings else "") or "mailgun" %}
@@ -12,16 +10,12 @@
   [
     {"kind": "text", "id": "plex_url", "label": "Plex URL",
      "sub": "Internal address mediaman uses to reach Plex.",
-     "placeholder": "http://plex:32400", "narrow": True,
-     "setup": {"label": "Plex address", "placeholder": "http://192.168.1.20:32400", "address": True,
-               "hint": "The address of the machine Plex runs on, with port 32400."}},
+     "placeholder": "http://plex:32400", "narrow": True},
   ],
   [
     {"kind": "secret", "id": "plex_token", "label": "Plex token",
      "sub": "Found in Plex settings or Preferences.xml.",
-     "placeholder": "Your X-Plex-Token",
-     "setup": {"name": "Plex token",
-               "hint": "In Plex Web, open any film → ⋯ → Get Info → View XML. The token is the text after <code>X-Plex-Token=</code> in the address bar."}},
+     "placeholder": "Your X-Plex-Token"},
   ],
 ] %}
 
@@ -38,16 +32,13 @@
   ],
   {"shown_by": "mail_provider", "shown_for": "mailgun", "shown": mail == "mailgun", "fields": [
     {"kind": "text", "id": "mailgun_domain", "label": "Mailgun domain", "name": "Mailgun domain",
-     "placeholder": "mg.example.com",
-     "setup": {"label": "Domain"}},
+     "placeholder": "mg.example.com"},
     {"kind": "text", "id": "mailgun_from_address", "label": "From address", "name": "Mailgun from address",
-     "placeholder": "mediaman@example.com",
-     "setup": {"type": "email"}},
+     "placeholder": "mediaman@example.com"},
   ]},
   {"shown_by": "mail_provider", "shown_for": "mailgun", "shown": mail == "mailgun", "fields": [
     {"kind": "secret", "id": "mailgun_api_key", "label": "Mailgun API key", "name": "Mailgun API key",
-     "placeholder": "key-…",
-     "setup": {"label": "API key"}},
+     "placeholder": "key-…"},
   ]},
   {"shown_by": "mail_provider", "shown_for": "ses", "shown": mail == "ses", "fields": [
     {"kind": "text", "id": "ses_region", "label": "Region", "name": "Amazon SES region",
@@ -55,8 +46,7 @@
      "placeholder": "eu-west-1"},
     {"kind": "text", "id": "ses_from_address", "label": "From address", "name": "Amazon SES from address",
      "sub": "A verified address, or one at a verified domain.",
-     "placeholder": "mediaman@example.com",
-     "setup": {"type": "email"}},
+     "placeholder": "mediaman@example.com"},
   ]},
   {"shown_by": "mail_provider", "shown_for": "ses", "shown": mail == "ses", "fields": [
     {"kind": "text", "id": "ses_access_key_id", "label": "Access key ID", "name": "Amazon SES access key ID",
@@ -70,8 +60,7 @@
      "placeholder": "smtp.example.com"},
     {"kind": "text", "id": "smtp_port", "label": "Port", "name": "SMTP port", "optional": True, "inputmode": "numeric",
      "sub": "Empty for 587 with STARTTLS, 465 with TLS.",
-     "placeholder": "587",
-     "setup": {"optional": False}},
+     "placeholder": "587"},
   ]},
   {"shown_by": "mail_provider", "shown_for": "smtp", "shown": mail == "smtp", "fields": [
     {"kind": "select", "id": "smtp_security", "label": "Security", "name": "SMTP security",
@@ -81,8 +70,7 @@
        {"value": "tls", "label": "TLS"},
      ]},
     {"kind": "text", "id": "smtp_from_address", "label": "From address", "name": "SMTP from address",
-     "placeholder": "mediaman@example.com",
-     "setup": {"type": "email"}},
+     "placeholder": "mediaman@example.com"},
   ]},
   {"shown_by": "mail_provider", "shown_for": "smtp", "shown": mail == "smtp", "fields": [
     {"kind": "text", "id": "smtp_username", "label": "User name", "name": "SMTP user name", "optional": True,
@@ -91,34 +79,3 @@
      "placeholder": "SMTP password"},
   ]},
 ] %}
-
-{# One field of *rows*, found by its id, drawn as the setup draws it: the sign-in page's field, with
-   one line under it on where to find what it asks for. #}
-{% macro setup_field(rows, id) -%}
-{%- for entry in rows -%}{%- for f in (entry.fields if entry is mapping else entry) if f.id == id -%}
-{%- set s = f.setup or {} -%}
-{%- set label = s.label or f.label -%}
-{%- set optional = s.optional if s.optional is defined else f.optional -%}
-<div class="login-field">
-  <label for="{{ f.id }}">{{ label }}{% if optional %} <span class="su-opt">optional</span>{% endif %}</label>
-  <div class="login-box">
-    {%- if f.kind == "secret" %}<div class="pwd-box"><input class="inp pwd-inp" id="{{ f.id }}" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="{{ s.placeholder or f.placeholder }}" data-key="{{ f.id }}"><button type="button" class="pwd-eye" aria-pressed="false" aria-label="Show {{ s.name or f.name or label }}" aria-controls="{{ f.id }}" title="Show"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="lid" d="M2.800 12C5.100 7.900 8.300 5.800 12 5.800s6.900 2.100 9.200 6.200c-2.300 4.100-5.500 6.200-9.200 6.200S5.100 16.100 2.800 12Z"/><circle class="ball" cx="12" cy="12" r="2.800"/><path class="cut" pathLength="1" d="M5 5 19 19"/><path class="slash" pathLength="1" d="M5 5 19 19"/></svg></button></div>
-    {%- else %}<input id="{{ f.id }}" type="{{ s.type or 'text' }}" autocapitalize="none" spellcheck="false" placeholder="{{ s.placeholder or f.placeholder }}" data-key="{{ f.id }}"
-      {%- if s.address %} inputmode="url" data-addr{% elif f.inputmode %} inputmode="{{ f.inputmode }}"{% endif %}>
-    {%- endif %}</div>
-  {% if s.hint %}<p class="su-hint"{% if s.address %} data-hint-for="{{ f.id }}"{% endif %}>{{ s.hint|safe }}</p>{% endif %}
-</div>
-{%- endfor -%}{%- endfor -%}
-{%- endmacro %}
-
-{# A choice of *rows* found by its id, drawn as the setup's segmented buttons. #}
-{% macro setup_choice(rows, id, label_id="") -%}
-{%- for entry in rows -%}{%- for f in (entry.fields if entry is mapping else entry) if f.id == id -%}
-<div class="su-seg{% if label_id %} su-seg--sm{% endif %}" role="radiogroup" data-key="{{ f.id }}" {% if label_id %}aria-labelledby="{{ label_id }}"{% else %}aria-label="{{ f.name or f.label }}"{% endif %}>
-  {%- for o in f.options %}
-  <button type="button" role="radio" aria-checked="{{ 'true' if o.value == f.default else 'false' }}" tabindex="{{ '0' if o.value == f.default else '-1' }}" data-value="{{ o.value }}">
-    {%- if not label_id %}{% set mark = "mailgun" if o.value == "mailgun" else "email" %}<span class="glyph gy-{{ mark }}" aria-hidden="true"><svg class="logo"><use href="#logo-{{ mark }}"/></svg></span>{% endif %}{{ o.label }}</button>
-  {%- endfor %}
-</div>
-{%- endfor -%}{%- endfor -%}
-{%- endmacro %}

@@ -265,8 +265,8 @@ class PlexClient:
             self._movie_histories[movie["plex_rating_key"]] = history
         return movies
 
-    def get_show_seasons(self, library_id: str) -> list[PlexSeasonItem]:
-        """Return all non-special seasons across every show in a TV library.
+    def get_show_seasons(self, library_id: str, *, specials: bool = False) -> list[PlexSeasonItem]:
+        """Return all seasons across every show in a TV library, season 0 only with *specials*.
 
         The season directory is the parent of the first episode's file; its added date
         is the newest of the season's own addedAt and its episodes' addedAt.
@@ -281,7 +281,7 @@ class PlexClient:
         results = []
         for show in section.all():
             for season in show.seasons():
-                if season.index == 0:
+                if season.index == 0 and not specials:
                     continue
                 item = _season_to_item(show, season)
                 results.append(item)

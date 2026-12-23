@@ -228,7 +228,11 @@ def test_an_upgraded_v36_database_has_the_schema_of_a_fresh_one(upgraded, tmp_pa
 
 # What an upgrade adds: an install that already had people has finished setup, and the
 # check that found it is not made again.
-_ADDED = {("settings", "setup_finished"), ("eviction_meta", "setup_finished_checked")}
+_ADDED = {
+    ("settings", "setup_finished"),
+    ("settings", "setup_plex_address"),
+    ("eviction_meta", "setup_finished_checked"),
+}
 
 
 def test_an_upgraded_v36_database_keeps_every_row_as_it_was(upgraded):

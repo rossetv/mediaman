@@ -146,6 +146,8 @@ def test_the_addresses_of_the_sections_downloading_replaced_lead_to_it_as_do_its
         "/settings/downloading/indexer-new": "/settings/downloading/indexer-new",
         "/?you=settings/downloading/indexer-3": "/?you=settings/downloading/indexer-3",
         "/?you=settings/downloading/nothing": "/profile",
+        "/settings/overview/plex": "/settings/overview/plex",
+        "/?you=settings/overview/email": "/settings/overview/email",
     }
 
 

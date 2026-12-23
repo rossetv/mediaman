@@ -400,10 +400,45 @@ def test_cleanup_says_nothing_is_evicted_until_the_library_is_brought_in() -> No
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     page = env.get_template("settings/_sec_cleanup.html")
 
-    waiting = page.render(settings={}, engine_on=True, move_in_path="/setup/source?single=1")
+    waiting = page.render(settings={}, engine_on=True, move_in_path="/setup/source")
 
     assert "until your library is brought in" in waiting
     assert "until your library is brought in" not in page.render(settings={}, engine_on=True)
+
+
+@pytest.mark.parametrize(
+    ("given", "says"),
+    [
+        ({"setup_waiting": True}, "Nothing is searched for yet"),
+        ({"plex_trouble": "Plex is another server."}, "Plex is another server."),
+    ],
+)
+def test_overview_says_why_nothing_happens(given, says) -> None:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    page = env.get_template("settings/_sec_overview.html")
+
+    assert says in page.render(settings={}, **given)
+    assert says not in page.render(settings={})
+
+
+def test_the_page_is_told_that_searching_waits_for_setup(client, templates_stub) -> None:
+    client.get("/settings?pane=1", headers={"sec-fetch-mode": "cors"})
+
+    given = templates_stub.TemplateResponse.call_args.args[2]
+    assert given["setup_waiting"] is True and given["plex_trouble"] is None
+
+
+@pytest.mark.parametrize(
+    ("saved", "way_out"), [(False, "Give up the move"), (True, "Remove their settings")]
+)
+def test_overview_offers_a_way_to_end_a_move_that_holds_deleting(saved, way_out) -> None:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    page = env.get_template("settings/_sec_overview.html")
+
+    card = page.render(settings={}, move_in_path="/setup/source", arr_saved=saved)
+
+    assert "Not everything Sonarr or Radarr holds has been brought" in card
+    assert "still set up" not in card and way_out in card
 
 
 def _extras(**context: object) -> str:

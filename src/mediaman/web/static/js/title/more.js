@@ -103,12 +103,14 @@
           host: document.getElementById('ttl') || document.body,
           placed: function (box) { place(box, m.by); },
           pick: function (change) { keep(m, change); },
-          changed: function () { read(m); }
+          changed: function () { read(m); },
+          closed: T.sheet.letBack
         });
       }
       m.by = opener;
       m.chooser.set(state(m));
       m.chooser.openLanguages(opener, byKey);
+      if (m.chooser.isOpen()) T.sheet.holdBack(function () { m.chooser.close(true); });
     }
     if (m.data) show();
     else read(m).then(show);

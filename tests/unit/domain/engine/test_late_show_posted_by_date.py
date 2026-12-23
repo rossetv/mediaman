@@ -189,6 +189,11 @@ class _World:
 
 @pytest.fixture
 def world(conn, monkeypatch, tmp_path):
+    # Searches wait until a download client is set up.
+    conn.execute(
+        "INSERT INTO engine_download_clients (kind, name, url)"
+        " VALUES ('stand-in', 'client', 'http://client.example.invalid')"
+    )
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
     w = _World(conn, tmp_path)

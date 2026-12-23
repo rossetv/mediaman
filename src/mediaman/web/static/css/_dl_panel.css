@@ -116,6 +116,12 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp-acts .dlp-quiet { padding: 0 10px; }
 .dlp-acts .dlp-quiet:last-child { margin-right: -10px; margin-left: auto; }
 @media (hover: hover) { .dlp-quiet:hover { background: var(--s2); color: var(--t1); } }
+.dlp-acts .btn[data-as] { display: inline-grid; flex: none; grid-template-rows: 1fr 0; row-gap: 0; }
+.dlp-acts .btn[data-as]::before { content: attr(data-as); grid-row: 2; height: 0; overflow: hidden; visibility: hidden; }
+.dlp-as { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+/* Delete stays beside Not now, never on a line of its own under it: a long name breaks inside. */
+.dlp-acts--ask { flex-wrap: nowrap; }
+.dlp-acts--ask [data-act="make"] { min-width: 0; padding: 4px 12px; line-height: 1.2; white-space: normal; }
 .dlp-outage .btn { flex: none; min-height: 34px; padding: 0 14px; font-size: 13px; }
 @media (max-width: 699.98px), (pointer: coarse) {
   .dlp-acts .btn, .dlp-outage .btn { position: relative; min-height: 38px; font-size: 14px; }
@@ -126,6 +132,8 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp-seasons li:first-child { border-top: 0; }
 .dlp-seasons b { font-weight: 500; }
 .dlp-seasons span { color: var(--t3); }
+/* The room around it is for the ring it takes with the keyboard. */
+.dlp-ask { display: flex; flex-direction: column; gap: 12px; margin: -8px; padding: 8px; border-radius: var(--r-sm); }
 .dlp-plan ul { list-style: none; margin-top: 10px; }
 .dlp-plan li { display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: 14px; }
 .dlp-plan__poster { flex: none; display: block; width: 28px; height: 42px; overflow: hidden; border-radius: var(--r-xxs); }
