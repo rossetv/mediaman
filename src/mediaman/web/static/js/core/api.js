@@ -44,9 +44,10 @@
  * ``options.hold``, for a poll, it waits on even then. Aborts are not mapped.
  *
  * A write is never sent twice. One asked for while mediaman is known not to answer
- * is sent once it does, or rejects as above, unsent; those so held go in the order
- * they were asked for, each once the one before is answered, has failed or has been
- * out for 25 s. One whose
+ * is sent once it does, or rejects as above, unsent; so it does when more than two
+ * minutes have passed since ``options.pressed`` (else since the call). Held writes to
+ * one address go in the order asked for, each once the one before is answered, has
+ * failed or has been out for 25 s. One whose
  * answer was lost rejects as above, and says that it may have gone through.
  * ``options.keepalive`` sends it at once, to outlive the page. ``options.onSend`` is
  * called as a request goes out: until then an abort leaves it unsent. A write has no
@@ -224,7 +225,7 @@
       var cancel = MM.reach.when(function (ok) {
         if (signal) signal.removeEventListener('abort', gaveUp);
         resolve(ok);
-      }, options.hold);
+      }, options.hold, options.now);
       if (!signal) return;
       if (signal.aborted) gaveUp();
       else signal.addEventListener('abort', gaveUp);
@@ -277,8 +278,14 @@
     }).then(function (got) { over(); return got; }, function (err) { over(); return cut(err); });
   }
 
-  var turn = null; // settles once the next held write may go
+  var turns = {}; // by address: settles once the next held write to it may go
   var TURN_MS = 25000; // a write out this long holds back no other
+  var HELD_MS = 120000; // a press older than this is not sent: what it was for is long past
+  var KEEPALIVE_MAX = 60000; // the browser refuses more than 64 KB of a request that outlives its page
+  var queued = []; // one for each held write, to send it as the page goes
+  window.addEventListener('pagehide', function () {
+    queued.slice().forEach(function (go) { go(); });
+  });
 
   /* *endpoint*'s answer, waited for as the head of this file says. */
   function answerOf(endpoint, fetchOpts, options, isWrite) {
@@ -288,8 +295,15 @@
     var lates = 0;
     var renewed = false;
     var out = null; // called as a held write goes out
+    var goes = null; // resolves where the page goes and a held write must go now
+    var pressed = options.pressed || Date.now();
+    function refused() {
+      return unanswered(MM.reach.words().title + (isWrite ? '. Nothing was sent.' : '. Try again in a moment.'));
+    }
+    function tooOld() { return unanswered('That wasn’t sent. Try again.'); }
     function send() {
       if (options.signal && options.signal.aborted) return Promise.reject(aborted());
+      if (isWrite && Date.now() - pressed > HELD_MS) return Promise.reject(tooOld());
       if (options.onSend) options.onSend();
       if (out) out();
       return exchange(endpoint, Object.assign({}, fetchOpts), options.signal, limit, !isWrite && !atOnce && !renewed).then(function (got) {
@@ -311,23 +325,56 @@
     }
     function ask() {
       if (!MM.reach.gap() || atOnce) return send();
-      return back(options).then(function (ok) {
+      return (goes ? Promise.race([back(options), goes]) : back(options)).then(function (ok) {
         if (ok) return ask();
-        throw unanswered(MM.reach.words().title + (isWrite ? '. Nothing was sent.' : '. Try again in a moment.'));
+        throw refused();
       });
     }
-    if (!isWrite || atOnce || !(turn || MM.reach.gap())) return ask();
+    // MOMENT and keepalive writes go as they are pressed.
+    if (!isWrite || atOnce || !(turns[endpoint] || MM.reach.gap())) return ask();
+    var signal = options.signal;
+    var before = turns[endpoint] || Promise.resolve();
     var free;
     var timer = null;
-    var before = turn || Promise.resolve();
-    var done = turn = new Promise(function (resolve) { free = resolve; });
+    var done = turns[endpoint] = new Promise(function (resolve) { free = resolve; });
     done.then(function () {
       clearTimeout(timer);
-      if (turn === done) turn = null;
+      if (turns[endpoint] === done) delete turns[endpoint];
     });
-    out = function () { timer = setTimeout(free, TURN_MS); };
-    var mine = before.then(ask);
-    mine.then(free, free);
+    var expiry = null;
+    function leave() {
+      clearTimeout(expiry);
+      var at = queued.indexOf(go);
+      if (at >= 0) queued.splice(at, 1);
+    }
+    out = function () {
+      leave();
+      timer = setTimeout(free, TURN_MS);
+    };
+    // As the page goes it is sent, to outlive it, though mediaman does not answer yet.
+    var go;
+    goes = new Promise(function (resolve) {
+      go = function () {
+        if (fetchOpts.body && fetchOpts.body.length > KEEPALIVE_MAX) return;
+        atOnce = fetchOpts.keepalive = true;
+        resolve(true);
+      };
+    });
+    queued.push(go);
+    // Mediaman's return is waited for beside the turn, so that lost or given up is told at once.
+    var there = MM.reach.gap() ? back({ signal: signal, now: true }).then(function (ok) { if (!ok) throw refused(); }) : null;
+    var mine = Promise.race([
+      Promise.race([Promise.all([there, before]), goes]).then(ask),
+      new Promise(function (_, reject) {
+        if (signal) signal.addEventListener('abort', function () { reject(aborted()); });
+        expiry = setTimeout(function () { reject(tooOld()); }, pressed + HELD_MS + 1 - Date.now());
+      }),
+    ]);
+    function over() {
+      leave();
+      before.then(free);
+    }
+    mine.then(over, over);
     return mine;
   }
 

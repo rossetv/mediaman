@@ -39,7 +39,9 @@ def test_a_long_silence_is_said_and_ends_by_itself(out) -> None:
     assert lost["lost"]["said"] == "Can’t reach mediaman"
     assert lost["lost"]["read"]["error"] == "network_error"
     assert lost["lost"]["poll"] == "waits"
-    assert lost["slower"] <= 26
+    # Every 3 s for five minutes, so a page is soon right again, and every 10 s after that.
+    assert 55 <= lost["early"] <= 85
+    assert 8 <= lost["slower"] <= 14
     assert (lost["poll"], lost["after"], lost["last"]) == ("came", False, "")
 
 
@@ -59,24 +61,45 @@ def test_a_read_that_runs_out_of_time_is_asked_once_more_and_no_longer(out) -> N
     assert list(late.values()) == [[1, 2, "failed"]] * 3
 
 
-def test_writes_held_in_a_silence_go_one_after_another_in_the_order_pressed(out) -> None:
-    assert out["heldWritesInOrder"] == {
-        "early": ["/first"],
-        "sent": ["/first", "/second"],
-        "ends": ["came", "came"],
-    }
-    assert out["heldWriteAfterAFailedOne"] == {
-        "sent": ["/first", "/second"],
-        "ends": ["failed", "came"],
+def test_held_writes_all_go_as_mediaman_returns_and_none_waits_for_another_address(out) -> None:
+    got = out["heldWritesGoAtOnce"]
+    assert sorted(got["back"]) == ["/one", "/two"]
+    assert got["after"][2:] == ["/three"]
+
+
+def test_held_writes_to_one_address_go_one_after_another_and_wait_only_so_long(out) -> None:
+    assert out["heldWritesToOneAddress"] == {"early": 1, "then": 2, "ends": ["waits", "waits"]}
+
+
+def test_a_held_write_is_refused_at_once_when_given_up_or_when_mediaman_is_lost(out) -> None:
+    assert out["heldWritesGivenUp"] == {
+        "aborted": "AbortError",
+        "lost": ["failed", "failed"],
+        "sent": 0,
     }
 
 
-def test_a_held_write_with_no_answer_keeps_the_next_back_only_so_long(out) -> None:
-    assert out["heldWriteNeverAnswered"] == {
-        "early": ["/first"],
-        "sent": ["/first", "/second"],
-        "ends": ["waits", "came"],
+def test_a_press_held_through_a_nights_sleep_is_not_sent(out) -> None:
+    assert out["heldOverANight"] == {
+        "gone": 0,
+        "sent": 0,
+        "said": "That wasn’t sent. Try again.",
     }
+
+
+def test_writes_waiting_their_turn_are_sent_as_the_page_goes(out) -> None:
+    assert out["queuedWritesAsThePageGoes"] == {"before": 1, "gone": 3, "kept": 2, "after": 3}
+
+
+def test_a_held_write_is_sent_once_as_the_page_goes_though_the_silence_lasts(out) -> None:
+    # before the page goes, sent by its going, sent to outlive it, sent in all
+    assert out["heldWritesAsThePageGoesInASilence"] == {"one": [0, 1, 1, 1], "behind": [1, 1, 1, 1]}
+
+
+def test_a_held_write_is_refused_after_two_minutes_though_nothing_happens(out) -> None:
+    got = out["heldWriteInAHiddenTab"]
+    assert got["then"] == {"is": "failed", "said": "That wasn’t sent. Try again."}
+    assert got["sent"] == 0
 
 
 def test_a_change_still_held_as_the_page_goes_is_sent_then_and_only_then(out) -> None:
