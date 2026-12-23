@@ -2609,6 +2609,7 @@
     return Object.assign({
       audio: p.audio || null, subtitle: p.subtitle && p.subtitle !== 'off' ? p.subtitle : null,
       audio_tracks: p.audio_tracks || [], subtitle_tracks: p.subtitle_tracks || [],
+      text_subtitles: p.text_subtitles, subtitle_burned: p.subtitle_burned,
       remembered: !!kept.remembered, defaults: kept.defaults || null,
       loud: loudState(p),
       title: p.title, series: episode(p), on: name(),

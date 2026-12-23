@@ -441,6 +441,13 @@ def test_back_closes_audio_and_subtitles_before_the_remote() -> None:
     assert out["page"] == []
 
 
+def test_the_phone_warns_of_a_restart_only_where_a_change_makes_one() -> None:
+    all_text, two_audio, a_picture_subtitle = _run("restartSaid")
+    assert "restarts" not in all_text
+    assert "Another audio track restarts the picture" in two_audio
+    assert "The picture restarts" in a_picture_subtitle
+
+
 def test_closing_by_a_button_steps_back_out_of_its_own_entries() -> None:
     out = _run("closedOtherwise")
     # a chosen row, a menu another episode closed, a remote opened again before the step was made
