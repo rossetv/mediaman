@@ -366,12 +366,13 @@ def test_the_feed_brings_nothing_of_the_others(world, name):
 
 
 def test_the_feed_brings_none_in_doubt_while_one_a_person_chose_waits(world):
-    world.add_newer()
-    assert world.feed(SILENT) == [SILENT]
+    world.tags = {"tvdbid": 7901}
+    by_id_alone = f"BBC.{RIGHT_SILENT}"
+    assert world.feed(by_id_alone) == [by_id_alone]
     chosen = {"season": 1, "episodes": world.eps[:1], "copies": [(1, "another")]}
     state._set_chosen(world.conn, "tv", world.old, [chosen])
     world.conn.commit()
-    assert world.feed(SILENT) == [] and world.feed(RIGHT) == [RIGHT]
+    assert world.feed(by_id_alone) == [] and world.feed(RIGHT) == [RIGHT]
 
 
 def test_the_feed_still_brings_the_shows_own(world):

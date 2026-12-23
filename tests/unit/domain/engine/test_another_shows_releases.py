@@ -9,6 +9,7 @@ from datetime import timedelta
 import pytest
 
 from mediaman.domain.engine import state
+from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import Result
 from mediaman.domain.engine.library import namesakes, store
@@ -70,6 +71,41 @@ def test_of_two_that_do_not_say_the_tagged_one_goes_first(duel, monkeypatch):
 def test_a_show_whose_uploads_never_say_its_country_still_gets_every_episode(duel):
     names = [_name(n) for n in range(1, 5)]
     assert sorted(duel.search(*names)) == names
+
+
+# --- The feed ---------------------------------------------------------------
+
+
+def test_the_feed_leaves_what_does_not_say_whose_it_is_to_the_next_search(duel):
+    silent = _name(1)
+    # Searched just now, for the last of many times: the longest pause there is begins.
+    for ago in range(20, -1, -1):
+        at = (NOW - timedelta(days=ago)).isoformat()
+        job = search_state.enqueue(duel.conn, duel.unit, "backlog", at)
+        duel.conn.execute(
+            "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?, outcome = 'none_found'"
+            " WHERE id = ?",
+            (at, at, job),
+        )
+        duel.conn.commit()
+    assert duel.feed(silent) == []
+    # The feed asks for no search of its own, however much it brings.
+    assert search_state.waiting_units(duel.conn) == set()
+
+    due = planner.due_searches(duel.conn, NOW + timedelta(days=1))
+    assert duel.unit in [d.unit for d in due]
+    assert duel.search(silent) == [silent]
+
+
+def test_the_feed_takes_at_once_what_says_whose_it_is(duel):
+    assert duel.feed(_name(1), _uk(1)) == [_uk(1)]
+
+
+def test_the_feed_takes_a_silent_name_that_no_other_show_has(duel):
+    alone, _ = duel.show("Quiet Garden", 913, 2015, 45, ("One",), "2015-02-21")
+    duel.tags = {"tvdbid": 7913}
+    name = "Quiet.Garden.S01E01.1080p.WEB-DL.H.264-GRP"
+    assert duel.feed(name) == [name]
 
 
 # --- A dub ------------------------------------------------------------------

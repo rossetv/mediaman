@@ -188,6 +188,13 @@ def says_not(candidate: Candidate, ctx: TitleContext) -> bool:
     return bool(whose.among) and not whose.sign and not chosen(candidate, ctx)
 
 
+def a_surer_may_come(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether another release may say what this one's name leaves open (``says_not``). None of a film
+    says more than its year."""
+    film = candidate.parsed.movie
+    return says_not(candidate, ctx) and not (film and film.year)
+
+
 def doubt_of(candidate: Candidate, ctx: TitleContext) -> str:
     """Why the release's name leaves open that it is another title's, as a person is told after
     being asked whether it is this one; empty where it does not."""

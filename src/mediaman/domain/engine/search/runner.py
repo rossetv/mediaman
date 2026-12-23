@@ -83,11 +83,11 @@ from mediaman.domain.engine.decide.rank import (
     rank,
 )
 from mediaman.domain.engine.decide.specs import (
+    a_surer_may_come,
     chosen,
     doubt_of,
     evaluate,
     in_doubt,
-    says_not,
     unsure,
 )
 from mediaman.domain.engine.decide.types import (
@@ -1376,10 +1376,7 @@ class SearchRunner:
                     and self._may_take(conn, v, ctx, aired, replacing)
                     and (parts or not self._deleted(conn, v.candidate, ctx))
                 ):
-                    film = v.candidate.parsed.movie
-                    # The year is all that a name can say of which film it is.
-                    unsaid = says_not(v.candidate, ctx) and not (film and film.year)
-                    found_for = doubtful if unsaid else takes
+                    found_for = doubtful if a_surer_may_come(v.candidate, ctx) else takes
                     found_for.update(_slots(v.candidate, ctx))
             needed -= takes
             calls = more() if needed else []

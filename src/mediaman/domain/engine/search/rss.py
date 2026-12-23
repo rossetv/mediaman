@@ -5,6 +5,10 @@ indexer, and keeps what is newer than it. The releases of all indexers are poole
 title with anything wanted (by its ids, then by its name or an alias), judged, ranked, merged
 where two indexers carry the same post, and the best set is grabbed with origin ``rss``. As in a
 search, a release that is not a season pack is refused while an episode it holds has not aired.
+One whose name does not say which of several titles of that name it is of is left to the next search
+of the title, which weighs it against all there are: what is missing is searched for daily at least,
+as far as the indexers' limits let it be, and weekly once it gave up. A better copy of a file there
+waits for the sweep.
 
 A feed read to ``MAX_PAGES`` pages, or stopped by its share of the day, without reaching the
 cursor may have missed posts: that is a gap. It is logged, and the missing units it could affect
@@ -41,7 +45,13 @@ from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
-from mediaman.domain.engine.decide.specs import EARLIEST_YEAR, evaluate, names_meant, unsure
+from mediaman.domain.engine.decide.specs import (
+    EARLIEST_YEAR,
+    a_surer_may_come,
+    evaluate,
+    names_meant,
+    unsure,
+)
 from mediaman.domain.engine.decide.types import (
     Candidate,
     KnownName,
@@ -602,6 +612,11 @@ class RssLoop:
                     candidate, ctx, blocklisted=blocklisted, free_bytes=room(candidate)
                 )
                 verdicts.append(verdict)
+                if verdict.accepted and a_surer_may_come(candidate, ctx):
+                    logger.info(
+                        "RSS: %s is left to a search: its name does not say whose it is", item.title
+                    )
+                    continue
                 # While one a person chose waits, none as much in doubt comes before it.
                 overtakes = bool(ctx.chosen) and unsure(candidate, ctx)
                 if (
