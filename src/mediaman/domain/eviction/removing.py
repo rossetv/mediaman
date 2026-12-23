@@ -12,10 +12,9 @@ removes nothing beside it and its disk counts as silent too once it gets no furt
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -23,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 #: Seconds; a large file can take a slow disk many of them to remove.
 ANSWERS_WITHIN = 30.0
+#: Seconds for a look at all the files of a disk, each of which may answer in time.
+LOOKS_WITHIN = 120.0
 
 #: Told the path of a file about to go and the bytes that frees; raises ``OSError`` to keep it.
 type Note = Callable[[str, int], object]
@@ -152,20 +153,31 @@ def remove[T](
     return removal.wait(note)
 
 
-def can_be_read(paths: Iterable[str], folders: Collection[str]) -> bool:
-    """Whether the disk of *folders* tells of each file at *paths*, however many, with no wait of
-    ``ANSWERS_WITHIN`` for any."""
+def look_apart[T](work: Callable[[Callable[[], None]], T], folders: Collection[str]) -> T | None:
+    """Return ``work(got_on)``, which reads the disk of *folders*, run apart; it calls ``got_on``
+    before each file. None when the disk hangs on one, or all take longer than ``LOOKS_WITHIN``."""
+    until = time.monotonic() + LOOKS_WITHIN
 
-    def look(ask: Note) -> None:
-        for path in paths:
-            ask(path, 0)
-            os.path.lexists(path)
+    def reading(ask: Note) -> T:
+        told = time.monotonic()
+
+        def got_on() -> None:
+            nonlocal told
+            # Now and then is enough to tell it from one that hangs, and costs far less.
+            if (now := time.monotonic()) - told >= ANSWERS_WITHIN / 30:
+                ask("", 0)
+                told = now
+
+        return work(got_on)
+
+    def goes_on(*_: object) -> None:
+        if time.monotonic() >= until:
+            raise TimeoutError("the disk is too slow")
 
     try:
-        remove(look, lambda *_: None, folders=folders, rows=())
-    except DiskHangs:
-        return False
-    return True
+        return remove(reading, goes_on, folders=folders, rows=())
+    except (DiskHangs, TimeoutError):
+        return None
 
 
 def busy_folders() -> frozenset[str]:

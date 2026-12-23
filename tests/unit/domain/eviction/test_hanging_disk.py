@@ -448,3 +448,99 @@ def test_a_title_that_went_as_mediaman_stopped_counts_against_today(world, monke
 
     assert not os.path.exists(first) and os.path.exists(second)
     assert world.counted_today()["one"] == 10 * GB
+
+
+def test_what_a_later_pass_finishes_counts_though_mediaman_stops_on_its_last_file(
+    world, monkeypatch
+):
+    first, _ = _hang_on_disk_one(world, files=3)
+    world.run_pass()
+    world.answer()
+    unlink = deletion.os.unlink
+
+    def stops(path, **kw):
+        unlink(path, **kw)
+        if str(path) == first[2]:
+            raise SystemExit
+
+    with monkeypatch.context() as patch:
+        patch.setattr(deletion.os, "unlink", stops)
+        with pytest.raises(SystemExit):
+            world.run_pass()
+
+    world.run_pass()
+
+    assert not any(map(os.path.exists, first))
+    assert world.counted_today()["one"] == 3 * (10 * GB // 3)
+
+
+def test_a_file_that_went_counts_once_though_the_rest_of_its_title_is_tried_again(
+    world, monkeypatch
+):
+    first, _ = _hang_on_disk_one(world, files=3)
+    world.run_pass()
+    world.answer()
+    tries: list[str] = []
+
+    def fails_then_stops(path, **kw):
+        tries.append(str(path))
+        if len(tries) > 2:
+            raise SystemExit
+        raise OSError(5, "Input/output error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(deletion.os, "unlink", fails_then_stops)
+        with pytest.raises(SystemExit):
+            world.run_pass()
+    assert [os.path.exists(path) for path in first] == [False, True, True]
+
+    world.run_pass()
+
+    assert not any(map(os.path.exists, first))
+    assert world.counted_today()["one"] == 3 * (10 * GB // 3)
+
+
+def test_a_disk_slow_to_tell_of_its_files_holds_no_other_and_has_its_evictions_in_the_end(
+    world, monkeypatch
+):
+    films = [world.film("one", f"film{n}", days=300 - n)[0] for n in range(12)]
+    world.film("two", "other", days=300)
+    monkeypatch.setattr(removing, "LOOKS_WITHIN", 0.3)
+    monkeypatch.setattr(removing, "ANSWERS_WITHIN", 2)
+    looked: list[str] = []
+    lstat = os.lstat
+
+    def slow(path, **kw):
+        if str(path) in films:
+            looked.append(str(path))
+            time.sleep(0.05)
+        return lstat(path, **kw)
+
+    monkeypatch.setattr(os, "lstat", slow)
+
+    world.run_pass()
+
+    assert [title for title, _ in world.evicted()] == ["other"]
+    assert len(set(looked)) < len(films)
+
+    for _ in range(4):
+        world.run_pass()
+    assert "film0" in [title for title, _ in world.evicted()]
+
+
+def test_a_pass_looks_once_at_a_file_it_does_not_remove(world, monkeypatch):
+    world.film("one", "first", days=300)
+    [second] = world.film("one", "second", days=200)
+    world.run_pass()
+    looked: list[str] = []
+    lstat = os.lstat
+
+    def look(path, **kw):
+        looked.append(str(path))
+        return lstat(path, **kw)
+
+    monkeypatch.setattr(os, "lstat", look)
+
+    world.run_pass()
+
+    assert looked.count(second) == 1
