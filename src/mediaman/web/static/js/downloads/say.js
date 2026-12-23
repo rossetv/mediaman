@@ -11,9 +11,9 @@
  *                             where of several seasons one comes whole
  *   pill(item, outage, how)   {state, text, pct, live, play}: one button from Get it to Play;
  *                             with how.percent, "34% · 12 min left"
- *   outage(code, admin, asOf) {title, line, retry, link} of the note over the list
- *   notes(outage, stops, admin, asOf)  those notes: one for each cause that stops all downloading
- *                             (*stops*, problem codes), else the outage's own
+ *   outage(code, admin, asOf) {title, line, retry, link, tone} of the note over the list
+ *   notes(outage, stops, admin, asOf)  those notes: what stops all downloading (*stops*, problem
+ *                             codes), a note for each heading, else the outage's own
  *   gb(bytes)                 "4.4 GB"
  *   time(minutes)             "<1 min", "12 min", "1 h 5 min", "21 h"
  *
@@ -34,6 +34,7 @@
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var COUNTS = ['None', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
+  var UNFILED = 'Can’t be filed yet';
   var DISK_AWAY = 'The library’s disk isn’t connected. It goes on once the disk is back.';
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
@@ -48,9 +49,10 @@
     client_busy: 'The download program was busy. It tries again by itself.',
     library_away: DISK_AWAY,
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
-    failed: 'The last copy failed. mediaman keeps looking by itself.',
+    failed: 'The last copy failed. Another is looked for when its turn comes.',
     none_better: 'The copy you have is the best there is right now.',
     another: 'Looking for another copy.',
+    turn: 'It’s looked for by itself when its turn comes.',
     maybe_another: 'A copy was found that may be another title’s, so it was kept for you.',
     news_server: 'NZBGet gets nothing from its news server. This goes on by itself once the server answers.'
   };
@@ -173,7 +175,9 @@
     var state = item.state;
     var who = askers(item);
     var kind = lead(item);
-    var held = !!outage && HELD[state] === true;
+    // Where only the filing stopped, downloads are fetched as ever.
+    var unfiled = outage === 'filing';
+    var held = !!outage && !unfiled && HELD[state] === true;
     var onHold = outage === 'unreached' || outage === 'signedout' ? '' : 'On hold';
     var copy = item.copy === 'better' ? 'Better copy' : item.copy === 'another' ? 'Another copy' : '';
     var percent = known(item.percent) ? Math.floor(item.percent) + '%' : '';
@@ -190,18 +194,18 @@
       case 'downloading': {
         // Nothing comes while the news server does not answer.
         if (item.told === 'news_server') held = true;
-        var timed = !held && known(item.minutes);
+        var timed = !held && !unfiled && known(item.minutes);
         var time = timed ? duration(item.minutes) : '';
         var sub = copy ? line(copy, percent) : line(kind, some(item) || percent, who);
         // With a Play button where the time stands, the time moves into the line.
         if (timed && item.play && item.kind === 'show') {
           sub = line(known(item.season) && item.season ? 'S' + item.season : kind, some(item), 'next in ' + time);
         }
-        return said(held ? onHold : time || 'Downloading', sub,
+        return said(held ? onHold : time || (unfiled ? UNFILED : 'Downloading'), sub,
           { pct: known(item.percent) ? item.percent : null, soft: !timed || item.copy === 'better' });
       }
       case 'almost_ready':
-        return said(held ? onHold : 'Nearly there', copy || line(kind, some(item), who),
+        return said(held ? onHold : unfiled ? UNFILED : 'Nearly there', copy || line(kind, some(item), who),
           { pct: 100, live: !held, soft: held });
       case 'waiting_for_space': {
         var room = item.room || {};
@@ -222,6 +226,8 @@
           return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
         if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
+        if (item.told === 'failed' && state !== 'given_up') return said('Last copy failed', line(kind, who));
+        if (item.told === 'turn') return said('Not looked for yet', line(kind, who));
         if (state === 'given_up') return said('Couldn’t find it', line(kind, 'still looks once a week', who));
         return said('Not found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
@@ -409,6 +415,7 @@
   var MOVING = 'Nothing is moving';
   var DOWNLOAD = 'Nothing can download';
   var FIND = 'Nothing new can be found';
+  var FILE = 'Nothing can be filed';
   // By the problem's code: what of downloading it stops, and why.
   var STOPS = {
     not_started: [DOWNLOAD, 'Downloading didn’t start. Restart mediaman.'],
@@ -419,25 +426,30 @@
     nzbget_address: [MOVING, 'mediaman can’t reach the download program at its address.'],
     nzbget_login: [MOVING, 'The download program refuses the login.'],
     nzbget_password_unreadable: [MOVING, 'The download program’s password is needed again.'],
-    nzbget_no_history: [DOWNLOAD, 'The download program keeps no history, so nothing can be filed.'],
+    nzbget_no_history: [FILE, 'The download program keeps no history, so nothing can be filed.'],
     nzbget_paused: [MOVING, 'The download program is paused.'],
     nzbget_news_server: [MOVING, 'NZBGet gets nothing from its news server.'],
     no_indexer: [FIND, 'No indexer is added.'],
     indexers_off: [FIND, 'No indexer is switched on.'],
     indexer: [FIND, 'No indexer works.'],
-    no_folders: [DOWNLOAD, 'No library folder is chosen.'],
-    category_missing: [DOWNLOAD, 'NZBGet has no category for your libraries.'],
-    folder_unseen: [DOWNLOAD, 'mediaman can’t see NZBGet’s folder.'],
-    not_writable: [DOWNLOAD, 'mediaman can’t write to your library folders.'],
-    folder_missing: [DOWNLOAD, 'A library folder is missing.'],
-    folder_slow: [DOWNLOAD, 'The disks of your libraries are slow to answer.']
+    no_folders: [FILE, 'No library folder is chosen.'],
+    category_missing: [FILE, 'NZBGet has no category for your libraries.'],
+    folder_unseen: [FILE, 'mediaman can’t see NZBGet’s folder.'],
+    not_writable: [FILE, 'mediaman can’t write to your library folders.'],
+    folder_missing: [FILE, 'A library folder is missing.'],
+    library_away: [FILE, 'A library folder can’t be reached.'],
+    folder_slow: [FILE, 'The disks of your libraries are slow to answer.']
   };
+  // Not set up yet: nothing is wrong.
+  var UNSET = { no_nzbget: true, no_indexer: true, no_folders: true };
 
   D.notes = function (outage, stops, admin, asOf) {
     var cut = outage === 'unreached' || outage === 'signedout';
     if (cut || !stops || !stops.length) return outage ? [D.outage(outage, admin, asOf)] : [];
-    if (!admin) return [D.outage('unavailable', false, asOf)];
+    // A viewer is told of no cause: only what it means for them.
+    if (!admin) return [{ title: 'New titles can’t be found right now', line: 'What’s already on its way carries on.', retry: false, link: null, tone: 'bad' }];
     var out = [];
+    var under = {};
     var said = {};
     for (var i = 0; i < stops.length; i++) {
       // Each indexer has its own problem: together they are one cause.
@@ -445,25 +457,35 @@
       var words = STOPS[code] || [DOWNLOAD, 'mediaman says why in Settings.'];
       if (said[words[1]]) continue;
       said[words[1]] = true;
-      out.push({ title: words[0], line: words[1], retry: code === 'nzbget_down', link: { href: '/settings#setg-downloading', text: 'Settings' } });
+      var note = under[words[0]];
+      if (note) note.line += ' ' + words[1];
+      else {
+        note = under[words[0]] = { title: words[0], line: words[1], retry: false, link: { href: '/settings#setg-downloading', text: 'Settings' }, tone: 'off' };
+        out.push(note);
+      }
+      note.retry = note.retry || code === 'nzbget_down';
+      if (!UNSET[code]) note.tone = 'bad';
     }
     return out;
   };
 
   D.outage = function (code, admin, asOf) {
-    var out = function (title, text, retry, link) { return { title: title, line: text, retry: !!retry, link: link || null }; };
+    var out = function (title, text, retry, link, tone) { return { title: title, line: text, retry: !!retry, link: link || null, tone: tone || 'bad' }; };
     if (code === 'unreached') {
       var minutes = asOf ? Math.floor((Date.now() - asOf) / 60000) : 0;
       return out('Can’t reach mediaman', !asOf ? 'It tries again by itself.'
-        : minutes < 1 ? 'As it was a moment ago.' : 'As it was ' + duration(minutes) + ' ago.', true);
+        : minutes < 1 ? 'As it was a moment ago.' : 'As it was ' + duration(minutes) + ' ago.', true, null, 'care');
     }
-    if (code === 'signedout') return out('You’re signed out', 'Sign in to see downloads.', false, { href: '/login', text: 'Sign in' });
+    if (code === 'signedout') return out('You’re signed out', 'Sign in to see downloads.', false, { href: '/login', text: 'Sign in' }, 'care');
+    if (code === 'filing') {
+      return out('Downloads can’t be finished', 'They still download, and are added to your library once this is put right.');
+    }
     if (code === 'waiting') return out('Nothing is moving right now', 'You can still ask for things. They come once downloads go on.');
     if (!admin || code === 'unavailable') {
       return out('Downloads aren’t available right now', 'Nothing is lost. They go on once downloads are back.');
     }
     if (code === 'off') return out('Downloads are switched off on this server.', '');
-    if (code === 'starting') return out('Starting. A moment.', '');
+    if (code === 'starting') return out('Starting. A moment.', '', false, null, 'care');
     if (code === 'paused') {
       return out('The download program is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
     }

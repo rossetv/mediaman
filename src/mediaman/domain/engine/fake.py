@@ -239,7 +239,7 @@ class FakeEngine:
                 self._start(release, replace_existing=False)
             unfound = {_unit(s) for s in self._uncovered(key)}
             for unit, search in tracked.searches.items():
-                search.last = self._now
+                search.looking, search.last = False, self._now
                 if unit in unfound:
                     search.count += 1
 
@@ -1221,7 +1221,8 @@ class FakeEngine:
     def _ask(self, key: TitleKey) -> None:
         tracked = self._titles[key]
         for slot in self._missing(key):
-            tracked.searches.setdefault(_unit(slot), _Search(self._now))
+            # What a person asks for counts as looked for from the press on.
+            tracked.searches.setdefault(_unit(slot), _Search(self._now)).looking = True
         if key not in self._pending:
             self._pending.append(key)
 

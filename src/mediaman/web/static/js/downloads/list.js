@@ -265,8 +265,8 @@
     });
     if (view.loading) return wants.concat([0, 1, 2].map(function (i) { return { k: 'skel' + i, t: 'skel' }; }));
     var items = view.items;
-    // With the list itself unread, that there is nothing on the way cannot be said.
-    if (!items.length) return view.outage ? wants : wants.concat({ k: 'none', t: 'none' });
+    // Under a note that something is out, an invitation to find something would jar.
+    if (!items.length) return wants.length ? wants : [{ k: 'none', t: 'none' }];
     // What an admin has to act on stands under Needs you, a stuck copy from the background too.
     var of = function (group) { return items.filter(function (i) { return (D.holds(i) ? 'needs' : i.group) === group; }); };
     var row = function (item) { wants.push({ k: item.key, t: 'row', item: item }); };
@@ -319,11 +319,13 @@
     } else if (want.t === 'outage') {
       var o = want.note;
       put(node, [o, view.busy.outage], function () {
-        return [el('div', 'dlp-outage', [
+        return [el('div', 'dlp-outage is-' + o.tone, [
           icon('i-triangle-exclamation'),
           el('span', 'dlp-outage__text', [el('b', '', o.title), o.line ? el('span', '', o.line) : null]),
-          o.retry ? button('reach', 'btn--secondary', view.busy.outage) : null,
-          o.link ? el('a', 'btn btn--sm btn--secondary', o.link.text, { href: o.link.href, 'data-act': 'open' }) : null
+          o.retry || o.link ? el('span', 'dlp-outage__acts', [
+            o.retry ? button('reach', 'btn--secondary', view.busy.outage) : null,
+            o.link ? el('a', 'btn btn--sm btn--secondary', o.link.text, { href: o.link.href, 'data-act': 'open' }) : null
+          ]) : null
         ], { role: 'status' })];
       });
     }

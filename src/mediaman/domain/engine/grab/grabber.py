@@ -127,6 +127,10 @@ class LibraryAway(WaitingFull):
     """The disk of the title's library is away: nothing is taken for it until it is back."""
 
 
+class LibraryWaking(LibraryAway):
+    """That disk has not answered yet, and may only be waking."""
+
+
 class HeldBack(GrabRefused):
     """The allowance does not let this upgrade, or right copy of another show's file, be sent now;
     *for_room* where only room is wanting."""
@@ -326,6 +330,8 @@ class Grabber:
         if full:
             raise WaitingFull(f"{candidate.name}: too many grabs wait for the download client")
         if folder := presence.library_away(conn, unit.kind, unit.title_id):
+            if presence.waking(folder):
+                raise LibraryWaking(presence.WAKING.format(folder=folder))
             raise LibraryAway(presence.why_away(conn, folder))
 
         if namesakes.waits_for_another(conn, unit.kind, unit.title_id, ctx.mistaken & set(slots)):

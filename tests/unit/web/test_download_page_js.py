@@ -559,3 +559,10 @@ def test_an_ask_that_was_taken_before_setup_is_finished_is_not_drawn_as_an_error
     for case in ("taken", "waiting"):
         assert not out[case]["alert"] and "Reload" not in out[case]["words"], case
     assert out["refused"]["alert"]
+
+
+def test_a_title_waiting_its_turn_says_it_is_looked_for_when_that_comes() -> None:
+    turn = _run("states")["turn"]
+
+    assert turn["pill"] == "Not looked for yet"
+    assert turn["line"].startswith("It’s looked for by itself when its turn comes.")

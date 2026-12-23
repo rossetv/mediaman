@@ -94,6 +94,8 @@ const scenarios = {
       Paused: item('Paused', { state: 'queued', line: 'Paused' }),
       Looking: item('Looking', { state: 'searching' }),
       Stuck: item('Stuck', { state: 'stuck', line: 'next attempt in ~4h' }),
+      Wanted: item('Wanted', { state: 'searching', looking: false }),
+      Later: item('Later', { state: 'stuck', looking: false, line: 'next attempt in ~4h' }),
       Ready: ready('Ready'),
       Part: item('Part', { state: 'ready', line: 'Some episodes ready' }),
       Told: item('Told', { ...held, attention: why }),

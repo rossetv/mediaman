@@ -46,6 +46,8 @@
   // A folder still being checked is asked about again until it answers, for about a minute.
   var AGAIN_MS = 4000;
   var AGAIN_TIMES = 15;
+  // A disk that is away is asked about for as long as it is, as often as the list asks while idle.
+  var AWAY_MS = 30000;
   var again = null; // the timer of the next such ask
   var asked = 0;
 
@@ -69,22 +71,28 @@
     load();
   }
 
+  function said(code) { return !!D.data && (D.data.problems || []).some(function (p) { return p.code === code; }); }
+
+  function readAgain() {
+    again = null;
+    if (onShow()) load();
+  }
+
   function lookAgain() {
     clearTimeout(again);
     again = null;
-    var checking = !!D.data && (D.data.problems || []).some(function (p) { return p.code === 'folder_checking'; });
+    var checking = said('folder_checking');
     if (!checking) asked = 0;
-    if (!checking || !onShow()) return;
-    if (asked >= AGAIN_TIMES) {
+    if (!(checking || said('library_away')) || !onShow()) return;
+    if (checking && asked >= AGAIN_TIMES && !D.data.gaveUp) {
       // Said once: the next read is a new body.
-      if (!D.data.gaveUp) {
-        D.data.gaveUp = true;
-        frame.renderAll('data');
-        told();
-      }
+      D.data.gaveUp = true;
+      frame.renderAll('data');
+      told();
       return;
     }
-    again = setTimeout(MM.api.poll ? MM.api.poll(askAgain) : askAgain, AGAIN_MS);
+    var next = checking && asked < AGAIN_TIMES ? askAgain : said('library_away') ? readAgain : null;
+    if (next) again = setTimeout(MM.api.poll ? MM.api.poll(next) : next, next === askAgain ? AGAIN_MS : AWAY_MS);
   }
 
   function paint(data) {

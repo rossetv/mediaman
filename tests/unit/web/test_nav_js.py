@@ -598,3 +598,16 @@ def test_the_swell_rests_a_few_per_cent_past_its_height_at_any_frame_rate() -> N
 def test_a_downloads_row_whose_pane_was_kept_open_opens_no_panel_on_a_later_close() -> None:
     assert _run("dlFromPaneAsked", kept=True)["open"] is False
     assert _run("dlFromPaneAsked", kept=False)["open"] is True
+
+
+def test_the_header_s_badge_has_the_colour_of_the_list_s_triangle() -> None:
+    assert _run("badge") == {
+        "noIndexer": "stopped",
+        "notSetUp": "unset",
+        "clientOut": "stopped",
+        "viewerFind": "stopped",
+        "viewerOut": "stopped",
+        "starting": "off",
+        "fine": "",
+        "untold": "",
+    }

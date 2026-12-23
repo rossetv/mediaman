@@ -164,7 +164,7 @@ class APIError extends Error {
 
 /* A film on its way, as `now` lists it. */
 const onItsWay = (state) => ({ state, group: 'way', kind: 'film', percent: state === 'downloading' ? 10 : null, minutes: null,
-  looking: false, told: null, mine: true, can: [], play: null });
+  looking: state === 'searching', told: null, mine: true, can: [], play: null });
 
 /* ── The page ── */
 

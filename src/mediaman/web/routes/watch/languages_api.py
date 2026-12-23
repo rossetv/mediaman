@@ -588,7 +588,18 @@ def _why_not_asked(request: Request, exc: EngineError) -> str:
     """What this person is told of a copy the engine could not be asked for."""
     # Imported where used: with downloads off no engine code is loaded.
     from mediaman.domain.engine import news_server
+    from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryWaking
 
+    if isinstance(exc, LibraryWaking):
+        return (
+            "The disk this title is on isn’t answering yet. Nothing was asked for; try again in"
+            " a minute."
+        )
+    if isinstance(exc, LibraryAway):
+        return (
+            "The disk this title is on isn’t connected. Nothing was asked for; ask again once"
+            " it’s back."
+        )
     if str(exc) != news_server.PROBLEM:
         return _ENGINE_UNREACHABLE
     if is_admin(request):

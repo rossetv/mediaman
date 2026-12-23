@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
@@ -297,7 +298,10 @@ def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck
 
     chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
 
-    assert chip == {"next": {"state": "downloading", "percent": 75, "minutes": 16}, "needs": 1}
+    assert (chip["next"], chip["needs"]) == (
+        {"state": "downloading", "percent": 75, "minutes": 16},
+        1,
+    )
 
 
 def test_what_a_person_played_is_looked_up_by_the_titles_listed(conn, people):
@@ -704,23 +708,51 @@ def test_a_news_server_that_gives_nothing_is_named_as_why_the_list_stands_still(
     assert titles.answer(conn, KEY, "alex", admin=True)["outage"] == "news_server"
 
 
-def test_what_stops_all_downloading_is_named_to_an_admin_and_to_a_viewer_only_as_being_so(
+def _troubled(fake, monkeypatch, *found) -> None:
+    monkeypatch.setattr(fake, "health", lambda: Health(tuple(p.text for p in found), found))
+
+
+NO_INDEXER = Problem("indexers_off", "stop", "find", "indexer", "None is on.")
+NO_FOLDER = Problem("folder_missing", "stop", "file", "folder", "A folder is gone.")
+
+
+def test_with_only_nothing_new_to_be_found_what_is_on_its_way_carries_on(
     conn, people, fake, monkeypatch
 ):
     _download(fake)
-    found = (
-        Problem("indexers_off", "stop", "find", "indexer", "None is on."),
-        Problem("folder_missing", "stop", "file", "folder", "A folder is gone."),
+    _troubled(
+        fake,
+        monkeypatch,
+        NO_INDEXER,
         Problem("indexer_key", "warn", "find", "indexer", "One refused its key."),
         Problem("no_tmdb", "setup", "find", "tmdb", "No key for TMDB."),
     )
-    monkeypatch.setattr(fake, "health", lambda: Health(tuple(p.text for p in found), found))
 
     admin = titles.answer(conn, KEY, "alex", admin=True)
     viewer = titles.answer(conn, KEY, "sam", admin=False)
 
-    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], None)
-    assert (viewer["stops"], viewer["outage"]) == (["unavailable"], None)
+    assert (admin["stops"], admin["outage"]) == (["indexers_off"], None)
+    assert (viewer["stops"], viewer["outage"]) == (["find"], None)
+    # The button in the header is told the same, to draw it in the list's own colour.
+    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+    assert (chip["outage"], chip["stops"]) == (None, ["indexers_off"])
+    chip = titles.glance(conn, KEY, "sam", admin=False)["chip"]
+    assert (chip["outage"], chip["stops"]) == (None, ["find"])
+
+
+def test_where_nothing_can_be_filed_no_time_to_go_is_told(conn, people, fake, monkeypatch):
+    fake.progress(_download(fake), 1000, bytes_per_second=1)
+    _troubled(fake, monkeypatch, NO_INDEXER, NO_FOLDER)
+
+    admin = titles.answer(conn, KEY, "alex", admin=True)
+    viewer = titles.answer(conn, KEY, "sam", admin=False)
+
+    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], "filing")
+    assert (viewer["stops"], viewer["outage"]) == ([], "filing")
+    # NZBGet goes on fetching: the share still shows, only no time until it can be watched.
+    [item] = admin["items"]
+    assert (item["state"], item["minutes"]) == ("downloading", None) and item["percent"] is not None
+    assert titles.glance(conn, KEY, "alex", admin=True)["chip"]["outage"] == "filing"
 
 
 def test_one_build_serves_every_read_until_something_is_done(conn, people, fake, monkeypatch):
@@ -786,3 +818,25 @@ def test_two_films_of_one_name_are_told_apart_by_their_years_the_kept_one_too(co
     named = {(i["state"], i["title"]) for i in _listed(conn)}
 
     assert named >= {("kept", "Ember Coast (2024)"), ("searching", "Ember Coast (1998)")}
+
+
+@pytest.mark.parametrize(("outcome", "told"), [("", "turn"), ("another", "turn")])
+def test_a_search_still_waiting_its_turn_is_not_said_to_be_looking(outcome, told):
+    (row,) = _gathered(_queued("searching", 1, searches=0, looking=False, outcome=outcome))
+
+    assert (row.item["looking"], row.item["group"], row.item["told"]) == (False, "way", told)
+
+
+def test_a_copy_that_was_found_and_failed_is_not_said_to_be_out_nowhere():
+    (row,) = _gathered(_queued("searching", 1, searches=1, looking=False, outcome="grabbed"))
+
+    assert row.item["told"] == "failed"
+
+
+def test_a_search_waiting_its_turn_is_listed_as_not_looking_on_every_page(conn, fake):
+    fake.add_title(FILM)
+    fake.searched(FILM, times=2, looking=False, outcome="none_found")
+
+    (item,) = engine_queue(fake, NOW)[0]
+
+    assert item["looking"] is False

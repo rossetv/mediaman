@@ -210,6 +210,15 @@ class EngineView(DownloadView):
         found = [self._told(item) for item in items]
         return most_telling(found) if found else None
 
+    def looks_now(self, kind: str, tmdb_id: int, season: int | None = None) -> bool:
+        """Whether a search of the title, or of its season, runs now or a person has just asked
+        for one. One that only waits its turn does not look."""
+        return any(
+            i.looking
+            for i in self._items(kind, tmdb_id)
+            if season is None or any(e.season == season for e in i.episodes)
+        )
+
     def _told(self, item: QueueItem) -> Status:
         if item.status is QueueStatus.SEARCHING:
             return "asked" if item.kept is None or item.kept.found else "needs_attention"
