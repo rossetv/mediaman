@@ -1295,13 +1295,13 @@ class SearchRunner:
             asked = [ctx.unit.title_id]
         else:
             its = [e for e in ctx.episodes if season is None or e.season == season]
-            if episode is not None:
+            if episode is None:
+                its = [e for e in its if e.id in candidate.episode_ids]
+            else:
                 its = [e for e in its if e.number == episode]
                 if not its:
                     raise ValueError(f"{key} has no episode {episode} in season {season}")
-            asked = [e.id for e in its if e.id not in ctx.standings] or [e.id for e in its]
-            if episode is not None:
-                asked = [e.id for e in its]
+            asked = [e.id for e in its]
         held = candidate.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
         if not set(held) & set(asked):
             raise SearchAgain

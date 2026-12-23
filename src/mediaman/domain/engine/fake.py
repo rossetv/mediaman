@@ -644,9 +644,8 @@ class FakeEngine:
                 for e in self._slots(key)
                 if e is not None and e.season == season and episode in (None, e.number)
             ]
-            asked = [e for e in its if episode is not None or e not in tracked.files] or its
             missing = [e for e in self._missing(key) if e is not None and e.season == season]
-            taken = tuple(e for e in offered.episodes if e in asked or e in missing)
+            taken = tuple(e for e in offered.episodes if e in its or e in missing)
             offered = replace(offered, episodes=taken)
         slots = self._slots_of(offered)
         post = (offered.indexer_id, offered.guid)

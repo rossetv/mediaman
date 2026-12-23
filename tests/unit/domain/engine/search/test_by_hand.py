@@ -297,8 +297,8 @@ def test_an_id_not_of_what_was_asked_or_no_longer_held_is_refused(home):
     assert home.client.sent == []
 
 
-@pytest.mark.parametrize(("asked", "taken"), [(3, [3, 4]), (1, [1, 3, 4])])
-def test_a_pack_chosen_for_an_episode_brings_the_missing_ones_and_no_other_file(home, asked, taken):
+@pytest.mark.parametrize(("asked", "taken"), [(3, [3, 4]), (1, [1, 3, 4]), (None, [1, 2, 3, 4])])
+def test_a_chosen_pack_brings_what_was_asked_for_and_the_missing_episodes(home, asked, taken):
     have = {n: f"Example.Show.S01E0{n}.720p.WEB-DL.H.264-GRP" for n in (1, 2)}
     series = home.show(episodes=((1, 1), (1, 2), (1, 3), (1, 4)), have=have)
     key = _key(home, "tv", series)
@@ -308,7 +308,7 @@ def test_a_pack_chosen_for_an_episode_brings_the_missing_ones_and_no_other_file(
     live.choose(key, listed.id, 1, asked)
     (coming,) = [q for q in live.queue() if q.release_name == PACK]
     assert [e.number for e in coming.episodes] == taken
-    assert coming.replaces_existing is (asked in have)
+    assert coming.replaces_existing is (asked != 3)
 
 
 def test_an_unaired_episodes_post_cannot_be_chosen(home):
@@ -343,3 +343,18 @@ def test_the_stand_in_gives_reasons_a_page_can_be_tested_on():
     fake.make_room(1, removable=1)
     (listed,) = [r for r in fake.offers(key, 1, 6).releases if r.name == "Show.S01E06.DV.2160p"]
     assert not listed.can_choose and Reason.NO_ROOM in [r.reason for r in listed.rejections]
+
+
+E01 = "Example.Show.S01E01.1080p.WEB-DL.H.264-GRP"
+
+
+def test_a_copy_of_an_episode_that_is_there_can_be_chosen_from_its_season(home):
+    have = {1: "Example.Show.S01E01.720p.WEB-DL.H.264-GRP"}
+    key = _key(home, "tv", home.show(episodes=((1, 1), (1, 2)), have=have))
+    home.indexer(post(E01))
+    live = _live(home)
+    (listed,) = live.offers(key, 1).releases
+    live.choose(key, listed.id, 1)
+    (coming,) = [q for q in live.queue() if q.release_name == E01]
+    assert [e.number for e in coming.episodes] == [1]
+    assert coming.replaces_existing
