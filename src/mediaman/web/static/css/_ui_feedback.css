@@ -247,6 +247,7 @@ html.page-bar { scrollbar-gutter: stable; }
 }
 
 .ui-confirm-body {
+  overflow-wrap: anywhere; /* a folder's path */
   color: var(--t2);
   font-size: 14px;
   line-height: 1.5;

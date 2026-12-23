@@ -338,8 +338,8 @@
 
   /* The question of a folder still empty, kept here until a yes. */
   function asked(at) {
-    return ui.msg('This folder is empty. Is its disk connected?', esc(at.path) + ' gets no downloads without a yes.', 'warn') +
-      '<div class="fs-acts">' + button('Yes, it is', 'secondary', ' data-yes="' + at.id + '"') + '</div>';
+    return '<div class="fs-ask">' + ui.msg('This folder is empty. Is its disk connected?', esc(at.path) + ' gets no downloads without a yes.', 'warn') +
+      '<div class="fs-acts">' + button('Yes, it is', 'secondary', ' data-yes="' + at.id + '" data-first') + '</div></div>';
   }
 
   function libs(body, d) {
