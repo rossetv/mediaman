@@ -675,7 +675,11 @@ def keeps_under_another_key(
     if title is None:
         return
     for other in other_keys(conn, media_id, ()):
+        same = is_surely_same(title, other)
         for keep in _live_item_keeps(conn, other["id"]):
+            # One that may be another title's is never taken away, so this title's line ends it.
+            if not same and _keep_removed_since(conn, keep, media_id):
+                continue
             yield keep["action"], keep["execute_at"], keep["snoozed_at"]
     for keep in _copy_keeps(conn, title):
         if not _keep_removed_since(conn, keep, media_id):
@@ -683,9 +687,25 @@ def keeps_under_another_key(
     for keep in _other_show_keeps(conn, title):
         if not (
             _show_keep_removed_since(conn, keep, title["show_rating_key"])
-            or _removed_since(conn, media_id, keep["created_at"])
+            or _removed_since(conn, media_id, _show_keep_got(conn, keep))
         ):
             yield keep["action"], keep["execute_at"], keep["created_at"]
+
+
+def is_surely_same(title: sqlite3.Row, other: sqlite3.Row) -> bool:
+    """Return True if the two have a file in common or ids that are one title's."""
+    return bool(title_files(title) & title_files(other)) or ids_match(
+        title_ids(title), title_ids(other)
+    )
+
+
+def _show_keep_got(conn: sqlite3.Connection, keep: sqlite3.Row) -> str:
+    """When the show of *keep* last got it: a keep given again for longer keeps its date."""
+    (kept_at,) = conn.execute(
+        "SELECT MAX(created_at) FROM audit_log WHERE media_item_id = ? AND action = 'kept_show'",
+        (keep["show_rating_key"],),
+    ).fetchone()
+    return max(keep["created_at"], kept_at or "")
 
 
 def _copy_keeps(conn: sqlite3.Connection, title: sqlite3.Row) -> list[sqlite3.Row]:

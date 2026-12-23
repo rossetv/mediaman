@@ -23,7 +23,11 @@ from mediaman.domain.library.scanner.repository import (
     delete_show_scheduled_deletions,
     is_kept_under_another_key,
 )
-from mediaman.domain.library.scanner.repository.rekeyed import other_keys
+from mediaman.domain.library.scanner.repository.rekeyed import (
+    fetch_title,
+    is_surely_same,
+    other_keys,
+)
 from mediaman.domain.scheduled_actions import resolve_keep_decision
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -182,8 +186,12 @@ def end_keeps(conn: sqlite3.Connection, media_id: str, admin: str) -> int:
     """Stop keeping the title *media_id*, under whichever key its keep stands, and tell the
     history; return how many keeps ended, 0 where it was not kept."""
     elsewhere = is_kept_under_another_key(conn, media_id)
-    # A key with the same files cannot be let go while another keeps them.
-    ids = [media_id, *(other["id"] for other in other_keys(conn, media_id, ()))]
+    # A keep of the same title under another key goes too; one that may be another's stays.
+    title = fetch_title(conn, media_id)
+    ids = [media_id]
+    if title is not None:
+        others = other_keys(conn, media_id, ())
+        ids += [o["id"] for o in others if is_surely_same(title, o)]
     ended = {each: n for each in ids if (n := delete_protections(conn, each))}
     if elsewhere:
         # The line on this title is what overrules a copy's keep and another key's show keep.

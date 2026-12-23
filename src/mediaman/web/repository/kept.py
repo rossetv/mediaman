@@ -138,7 +138,7 @@ def fetch_protected_items(conn: sqlite3.Connection, now: str) -> list[ProtectedR
 
 
 def fetch_seasons_for_show(
-    conn: sqlite3.Connection, show_rating_key: str, *, elsewhere: bool = True
+    conn: sqlite3.Connection, show_rating_key: str, *, could_reach: set[str] | None = None
 ) -> list[SeasonRow]:
     """Return all seasons of a show ordered by season_number.
 
@@ -163,10 +163,11 @@ def fetch_seasons_for_show(
     now = now_iso()
     kept_set = fetch_protected_media_ids(conn, [r["id"] for r in rows], now)
     keeps = fetch_keeps(conn, sorted(kept_set), now)
-    if elsewhere:
-        others = fetch_keeps_elsewhere(conn, [r["id"] for r in rows if r["id"] not in kept_set])
-        kept_set |= others.keys()
-        keeps |= others
+    others = fetch_keeps_elsewhere(
+        conn, [r["id"] for r in rows if r["id"] not in kept_set], could_reach
+    )
+    kept_set |= others.keys()
+    keeps |= others
 
     return [
         SeasonRow(
@@ -204,14 +205,17 @@ def fetch_keep(conn: sqlite3.Connection, media_id: str) -> KeepRow | None:
     return own or fetch_keeps_elsewhere(conn, [media_id]).get(media_id)
 
 
-def fetch_keeps_elsewhere(conn: sqlite3.Connection, media_ids: list[str]) -> dict[str, KeepRow]:
-    """The strongest keep that holds each of *media_ids* from under another key."""
+def fetch_keeps_elsewhere(
+    conn: sqlite3.Connection, media_ids: list[str], could_reach: set[str] | None = None
+) -> dict[str, KeepRow]:
+    """The strongest keep that holds each of *media_ids* from under another key. *could_reach*
+    is ``a_keep_could_reach`` where it was read already."""
     return {
         media_id: max(
             (KeepRow(*keep) for keep in keeps_under_another_key(conn, media_id)),
             key=lambda k: (k.action == "protected_forever", k.execute_at or "", k.kept_at or ""),
         )
-        for media_id in kept_under_another_key(conn, media_ids)
+        for media_id in kept_under_another_key(conn, media_ids, could_reach)
     }
 
 

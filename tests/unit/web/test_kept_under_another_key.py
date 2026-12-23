@@ -9,9 +9,10 @@ import pytest
 
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion as delete_route
+from mediaman.shared.audit import log_audit
 from mediaman.web.routes import kept
 from mediaman.web.routes.library_api import router as library_api_router
-from mediaman.web.routes.watch import title_admin
+from mediaman.web.routes.watch import library_row_api, title_admin
 from tests.helpers.factories import insert_kept_show, insert_scheduled_action, insert_settings
 from tests.unit.web.test_library_mutations import (
     _insert_movie,
@@ -37,7 +38,9 @@ def _nothing_plays(library):  # noqa: F811
 @pytest.fixture
 def client(app_factory, authed_client, conn):
     insert_settings(conn, plex_libraries='["1"]', eviction_mode="on")
-    app = app_factory(library_api_router, kept.router, title_admin.router, conn=conn)
+    app = app_factory(
+        library_api_router, kept.router, title_admin.router, library_row_api.router, conn=conn
+    )
     return authed_client(app, conn)
 
 
@@ -191,3 +194,49 @@ def test_a_season_not_dropped_stays_kept_when_the_show_keep_ends(client, conn):
 
     assert answer.status_code == 200, answer.json()
     assert client.post(f"/api/media/{S1}/delete").json()["error"] == "kept"
+
+
+def test_the_card_of_a_film_kept_under_another_key_is_kept_and_takes_a_keep(client, conn):
+    _film_kept_elsewhere(conn)
+    row = f"/api/watch/library/library/row?only=id:{FILM}"
+
+    (card,) = client.get(f"{row}&type=kept").json()["items"]
+    admin = card["admin"]
+    assert (admin["kept"], admin["delete"], admin["unkeep"]) == (True, None, "item")
+    # As the page sends it: with the keep the card showed.
+    read = {f"read_{name}": value or "" for name, value in admin["keep"].items()}
+    answer = client.post(f"/api/media/{FILM}/keep", data={"duration": "forever", **read})
+
+    assert answer.status_code == 200, answer.json()
+
+
+def test_stop_keeping_leaves_the_keep_of_a_show_that_may_be_another(client, conn):
+    _insert_tv_season(conn, S1, show_rating_key=SHOW)
+    _insert_tv_season(conn, OTHER, tvdb_id=2, show_rating_key=OTHER_SHOW)
+    # Two shows in one folder, the second's files not yet known.
+    conn.execute(
+        "UPDATE media_items SET tracked_files = NULL, show_title = 'Another Show', file_path ="
+        " (SELECT file_path FROM media_items WHERE id = ?) WHERE id = ?",
+        (S1, OTHER),
+    )
+    conn.commit()
+    _keep(conn, OTHER)
+    assert client.post(f"/api/media/{S1}/delete").json()["error"] == "kept"
+
+    _stop_keeping(client, f"show-{SHOW}", S1)
+
+    keeps = conn.execute("SELECT media_item_id FROM scheduled_actions").fetchall()
+    assert [r["media_item_id"] for r in keeps] == [OTHER]
+    assert client.post(f"/api/media/{S1}/delete").status_code == 200
+
+
+def test_a_show_keep_given_again_after_a_stop_holds_the_season(client, conn):
+    _season_kept_elsewhere(conn, "show")
+    _stop_keeping(client, f"show-{SHOW}", S1)
+    # A keep lengthened by a scan keeps its first date; only the history says it came again.
+    log_audit(conn, OTHER_SHOW, "kept_show", "Show kept again")
+    conn.commit()
+
+    answer = client.post(f"/api/media/{S1}/delete")
+
+    assert answer.json().get("error") == "kept"
