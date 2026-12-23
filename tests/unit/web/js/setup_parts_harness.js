@@ -260,6 +260,20 @@ const scenarios = {
     return { kept: t.value('tok') === token, invalid: t.invalid('tok'), saves: t.sent('PUT', '/api/settings').length, done: t.done };
   },
 
+  // One token pasted over a refused one, all of one length, told as a paste or as nothing at all.
+  async pastedOver() {
+    const t = await open('tmdb', { answers: { 'POST /api/settings/test/tmdb': refusal('auth_failed', 'The service rejected the credentials.') } });
+    const field = t.q('[name="tok"]');
+    const paste = async (letter, extra) => {
+      field.value = 'eyJ' + letter.repeat(100);
+      t.page.fire(t.page.doc, field, 'input', extra);
+      await t.tick();
+      return t.sent('POST', '/api/settings/test/tmdb').length;
+    };
+    return { first: await paste('b'), over: await paste('c', { inputType: 'insertFromPaste' }), untold: await paste('d'),
+      again: await paste('d', { inputType: 'insertFromPaste' }), typed: await paste('e', { inputType: 'insertText', data: 'e' }) };
+  },
+
   async typedToken() {
     const t = await open('tmdb', { answers: { 'POST /api/settings/test/tmdb': { ok: true }, 'PUT /api/settings': { ok: true } } });
     const token = 'eyJ' + 'c'.repeat(60);

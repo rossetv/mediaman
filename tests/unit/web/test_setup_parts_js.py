@@ -125,6 +125,10 @@ def test_a_token_tmdb_refuses_is_not_saved_and_stays_to_be_put_right():
     assert _out()["refusedToken"] == {"kept": True, "invalid": True, "saves": 0, "done": []}
 
 
+def test_every_paste_of_a_token_is_checked_however_long_the_one_before_it():
+    assert _out()["pastedOver"] == {"first": 1, "over": 2, "untold": 3, "again": 4, "typed": 4}
+
+
 def test_a_token_typed_by_hand_is_checked_only_once_entered():
     assert _out()["typedToken"] == {"typing": 0, "entered": 1}
 
