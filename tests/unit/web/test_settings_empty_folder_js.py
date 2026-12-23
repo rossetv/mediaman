@@ -16,8 +16,11 @@ def test_an_empty_folder_is_asked_about_and_the_yes_is_sent():
     seen = json.loads(result.stdout)
 
     assert "Is its disk connected?" in seen["asked"]
+    # On its own, for the page to put at its top, and open while it waits.
+    assert seen["before"] == {"shut": False, "inTheBlock": False}
     assert seen["calls"] == [["POST", "/api/engine/roots/4/connected"]]
-    assert not seen["stillAsks"]
-    # The yes is confirmed, and the keyboard stays by the folder.
+    # It folds away with its words still in it, so what is below does not jump.
+    assert seen["shut"] and "Is its disk connected?" in seen["left"]
+    # The yes is confirmed, and the keyboard stays where the question was.
     assert len(seen["told"]) == 1 and "/media/films" in seen["told"][0]
-    assert seen["focused"] == "stxf-pick"
+    assert seen["focused"]

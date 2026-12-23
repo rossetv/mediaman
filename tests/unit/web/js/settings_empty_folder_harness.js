@@ -15,8 +15,8 @@ function files(win) {
     libs: { rulesKind: (kind) => kind, folder: () => ({ path: root.path, root: F.data.roots[0] }), FULL: 0 },
     esc: (s) => s,
     ico: () => '',
-    foldHtml: (html) => '<div class="setg-fold">' + html + '</div>',
-    fold() {},
+    foldHtml: (html, open) => '<div class="setg-fold' + (open ? '' : ' is-shut') + '"><div class="setg-fold-inner">' + html + '</div></div>',
+    fold: (el, open) => el.classList.toggle('is-shut', !open),
     reload() {
       F.data = { roots: [{ ...root, asks: false }], found: [] };
       return Promise.resolve();
@@ -30,12 +30,13 @@ function files(win) {
 (async () => {
   const page = load([files, 'settings/files/folders.js'], { 'POST /api/engine/roots/4/connected': { ok: true } });
   const block = page.MM.settings.files.folderBlock('1', false);
+  page.doc.body.appendChild(block.ask);
   page.doc.body.appendChild(block.el);
-  const yes = () => block.el.querySelector('[data-yes]');
-  const asked = block.el.querySelector('[data-state]').textContent;
-  page.click(page.doc, yes());
+  const fold = () => block.ask.querySelector('.setg-fold').classList.contains('is-shut');
+  const asked = block.ask.textContent;
+  const before = { shut: fold(), inTheBlock: block.el.textContent.includes('Is its disk connected?') };
+  page.click(page.doc, block.ask.querySelector('[data-yes]'));
   await page.settle();
-  const at = page.doc.activeElement;
-  process.stdout.write(JSON.stringify({ asked, calls: page.calls, stillAsks: !!yes(),
-    told: page.win.told, focused: String((at && at.className) || '') }));
+  process.stdout.write(JSON.stringify({ asked, before, calls: page.calls, shut: fold(), left: block.ask.textContent,
+    told: page.win.told, focused: page.doc.activeElement === block.ask }));
 })();
