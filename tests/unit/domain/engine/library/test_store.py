@@ -206,6 +206,55 @@ def test_a_wanted_episode_moved_to_another_season_stays_wanted_and_nothing_else_
     assert _wanted_ids(conn) == {first, second}
 
 
+@pytest.mark.parametrize("asked_for", [(1, 2), (2,)])
+def test_an_episode_that_shifts_onto_a_wanted_ones_number_keeps_its_own_choice(conn, asked_for):
+    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, monitor_new="none")
+    store.add_season(conn, sid, 1)
+    ids = [
+        store.add_episode(conn, sid, 1, n, tmdb_episode_id=n, monitored=int(n in asked_for))
+        for n in (1, 2, 3)
+    ]
+    store.refresh_episodes(conn, sid, [_ep(1, 1, 1), _ep(3, 1, 2)], LATER)
+    assert _wanted_ids(conn) == {ids[0]} & {ids[n - 1] for n in asked_for}
+    # What was asked for is not lost: a person is asked about its number.
+    assert [r["id"] for r in store.episodes_for_review(conn, sid)] == [ids[1]]
+
+
+def test_a_wanted_episode_that_shifts_onto_another_wanted_ones_number_leaves_one_of_them(conn):
+    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW)
+    ids = [store.add_episode(conn, sid, 1, n, tmdb_episode_id=n) for n in (1, 2, 3)]
+    store.refresh_episodes(conn, sid, [_ep(1, 1, 1), _ep(3, 1, 2)], LATER)
+    assert [r["id"] for r in store.list_episodes(conn, sid)] == [ids[0], ids[2]]
+    assert _wanted_ids(conn) == {ids[0], ids[2]}
+
+
+def test_two_downloads_under_way_for_episodes_the_source_makes_one_stay_as_they_are(conn, series):
+    listed = [_ep(n, 1, n, title="The Tide", air_date_utc="2020-01-01") for n in (1, 2)]
+    store.refresh_episodes(conn, series, listed, NOW)
+    first, second = (r["id"] for r in store.list_episodes(conn, series))
+    _grab(conn, [first], tracking="t1")
+    _grab(conn, [second], tracking="t2")
+    store.refresh_episodes(conn, series, [{**listed[1], "episode_number": 1}], LATER)
+    assert store.held_episodes(conn, series) == {first, second}
+
+
+@pytest.mark.parametrize("alone", [True, False])
+def test_what_joins_a_season_an_episode_moved_to_is_wanted_only_where_the_old_one_was_whole(
+    conn, alone
+):
+    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, monitor_new="none")
+    store.add_season(conn, sid, 2)
+    store.add_season(conn, sid, 1)
+    asked = store.add_episode(conn, sid, 2, 2, tmdb_episode_id=2)
+    if alone:
+        store.add_episode(conn, sid, 2, 1, tmdb_episode_id=1, monitored=0)
+    base = [_ep(1, 2, 1)] if alone else [_ep(5, 1, 1)]
+    store.refresh_episodes(conn, sid, [*base, _ep(2, 3, 1)], NOW)
+    store.refresh_episodes(conn, sid, [*base, _ep(2, 3, 1), _ep(3, 3, 2)], LATER)
+    [added] = [r["id"] for r in store.list_episodes(conn, sid) if r["tmdb_episode_id"] == 3]
+    assert _wanted_ids(conn) == ({asked} if alone else {asked, added})
+
+
 def test_an_unmonitored_episode_the_source_lacks_is_kept_and_stays_unmonitored(conn, series):
     store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
     ep = store.list_episodes(conn, series)[0]["id"]
