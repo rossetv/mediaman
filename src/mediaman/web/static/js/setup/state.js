@@ -135,11 +135,10 @@
     var bad = problems(downloading, about, ['setup', 'stop']);
     if (!saved) return part('Downloads', 'Through NZBGet', '', false);
     /* Until NZBGet has answered, what it was last heard to fail at is not claimed and nothing is
-       ticked: it only holds the row's place. What is known without asking it is said. */
+       ticked: its row stands with the connected ones. What is known without asking it is said. */
     if (downloading.checking && downloading.nzbget.enabled !== false) {
-      var own = bad.filter(function (p) { return p.about !== 'nzbget'; });
-      if (!own.length) return part('Downloads', CHECKING.nzbget, 'now', !bad.length);
-      bad = own;
+      bad = bad.filter(function (p) { return p.about !== 'nzbget'; });
+      if (!bad.length) return part('Downloads', CHECKING.nzbget, 'now', true);
     }
     var away = bad.filter(function (p) { return p.what === 'away'; })[0];
     if (away) {

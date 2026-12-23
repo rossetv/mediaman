@@ -53,10 +53,10 @@ def test_once_nzbget_answers_the_row_is_ticked_where_it_stands():
     assert "nzbget" in seen["on"]
 
 
-def test_a_fault_the_server_knows_of_has_its_card_from_the_first_draw_and_is_not_claimed():
+def test_while_nzbget_is_asked_its_row_stands_under_connected_and_claims_no_old_fault():
     seen = _out()["knownFault"]
 
-    assert seen["left"] == ["nzbget"]
+    assert seen["left"] == [] and "nzbget" in seen["on"]
     assert (seen["answer"], seen["line"], seen["mark"]) == (
         "Checking NZBGet…",
         "Checking NZBGet",
@@ -71,19 +71,25 @@ def test_an_old_fault_is_not_claimed_beside_one_the_database_knows():
     assert "NZBGet isn’t answering" not in seen["answer"]
 
 
-def test_a_fault_still_there_is_said_in_the_card_it_stands_in():
+def test_a_fault_still_there_is_said_where_its_row_stands():
     seen = _out()["stillDown"]
 
-    assert seen["left"] == ["nzbget"] and seen["mark"] == "bad"
+    assert seen["left"] == [] and "nzbget" in seen["on"] and seen["mark"] == "bad"
     assert seen["answer"] == "Downloads wait: NZBGet isn’t answering"
 
 
-def test_a_fault_that_has_passed_leaves_the_row_where_it_stands():
+def test_a_fault_that_has_passed_leaves_the_row_ticked_under_connected():
     seen = _out()["recovered"]
 
-    # Its card does not go from under the reader: the row is ticked in it.
-    assert (seen["left"], seen["mark"]) == (["nzbget"], "ok")
+    assert seen["left"] == [] and "nzbget" in seen["on"] and seen["mark"] == "ok"
     assert seen["answer"] == "Ready. Ask for anything."
+
+
+def test_an_old_fault_is_not_claimed_where_downloading_cannot_be_read():
+    seen = _out()["knownFaultUnread"]
+
+    assert seen["answer"] == "Couldn’t check just now."
+    assert (seen["line"], seen["mark"], seen["left"]) == ("Through NZBGet", "wait", [])
 
 
 def test_a_fault_learned_while_open_is_said_in_place_and_has_its_card_at_the_next_opening():

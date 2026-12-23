@@ -222,6 +222,12 @@ async function knownFaultBesideFolders() {
   return said(t);
 }
 
+/* A fault kept from before, where downloading then cannot be read. */
+async function knownFaultUnread() {
+  const t = await open({}, { fail: { status: 500 } }, {}, { known: nzbgetDown() });
+  return said(t);
+}
+
 async function recovered() {
   const t = await open({}, nzbget([]), {}, { known: nzbgetDown() });
   return said(t);
@@ -256,7 +262,7 @@ async function downloadingUnread() {
   return { ...said(t), marked: t.q('.conn-dot').classList.contains('lost') };
 }
 
-const scenarios = { knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
+const scenarios = { knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

@@ -29,16 +29,13 @@
     if (bad('plex')) return ['warn', 'Plex isn’t answering, so nothing plays'];
     if (bad('nzbget')) return ['warn', 'Downloads wait: ' + parts.nzbget.line];
     if (bad('indexer')) return ['warn', 'Nothing can be found: ' + parts.indexer.line];
-    var asking = !!parts.nzbget && parts.nzbget.state === 'now';
-    /* What NZBGet is still to answer for is not yet missing. */
-    var missing = parts.missing.filter(function (name) { return !(asking && name === 'nzbget'); });
-    if (s.mode === 'off' || missing.length) {
+    if (s.mode === 'off' || parts.missing.length) {
       return ['off', parts.missing.indexOf('plex') > -1 ? 'Not ready yet' : 'You can watch what you have, but not download yet'];
     }
     if (bad('tmdb')) return ['warn', parts.tmdb.line];
     if (parts.library.fix) return ['warn', parts.library.fix];
     if (s.mode === 'shadow') return ['ok', 'On trial: mediaman searches but downloads nothing.'];
-    if (asking) return ['checking', 'Checking NZBGet…'];
+    if (parts.nzbget && parts.nzbget.state === 'now') return ['checking', 'Checking NZBGet…'];
     return ['ok', 'Ready. Ask for anything.'];
   }
 
@@ -189,8 +186,16 @@
 
     function draw() {
       var s = ctx.state, lost = !!ctx.lost, downloading = ctx.downloading;
-      /* Past asking: nothing says it is being checked. */
-      if (lost && downloading) downloading = Object.assign({}, downloading, { checking: false });
+      /* Past asking: nothing says it is being checked, and what NZBGet was only last heard to fail
+         at is not claimed. */
+      if (lost && downloading && downloading.checking) {
+        /* One switched off or not connected was never to be asked. */
+        var unasked = !downloading.nzbget || downloading.nzbget.enabled === false;
+        downloading = Object.assign({}, downloading, {
+          checking: false,
+          problems: (downloading.problems || []).filter(function (p) { return unasked || p.about !== 'nzbget'; }),
+        });
+      }
       var parts = setup.partsOf(s, downloading, ctx.job,
         { libraries: ctx.libraries || (lost ? {} : null), tmdb: ctx.tmdb, busy: ctx.busy });
       var said = lost ? ['warn lost', UNCHECKED] : answer(parts, s);
