@@ -388,7 +388,7 @@ def waiting(
             "arriving" in item
             and item.get("told") != titles.MISFILED
             and row.arrived_at is not None
-            and now - row.arrived_at <= titles._LISTED_WITHIN
+            and now - row.arrived_at <= titles.LISTED_WITHIN
         )
         if not (parts or just_in):
             if row.parts:

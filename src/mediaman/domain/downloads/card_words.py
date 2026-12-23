@@ -55,7 +55,7 @@ def _out(day: str | None) -> str:
 
 def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     item, state = row.item, row.item["state"]
-    if row.is_arrival:
+    if row.is_arrival and row.arrived_at and now_utc() - row.arrived_at <= titles.LISTED_WITHIN:
         return {"text": "Nearly there", "icon": "i-check", "arriving": True}
     if state == "needs_attention":
         # Held for a reason of its own, it is tried again, and then another copy is taken.

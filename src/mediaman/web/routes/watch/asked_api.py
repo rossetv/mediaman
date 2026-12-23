@@ -39,6 +39,7 @@ from mediaman.shared.title_states import (
     ACTION_NEEDS_ATTENTION,
     ACTION_QUEUED,
     ACTION_WAITING_FOR_SPACE,
+    unplayed_words,
 )
 from mediaman.web.repository import asked, seen_titles
 from mediaman.web.repository import watch_library as lib
@@ -549,7 +550,12 @@ class _Row:
         return self._releases.get(key)
 
     def _just_came(
-        self, view: catalog.EngineView, request: asked.Request, kind: str, tmdb_id: int
+        self,
+        view: catalog.EngineView,
+        request: asked.Request,
+        kind: str,
+        tmdb_id: int,
+        within: timedelta = _LISTED_WITHIN,
     ) -> bool:
         """Whether Plex may still be about to list what the engine has. A mail still owed is no
         sign of it: one of a title that was stopped stays open too."""
@@ -558,7 +564,7 @@ class _Row:
             files = view.engine.files_of(key, request.season if kind == "tv" else None)
         except (engine_api.EngineError, ValueError):
             files = ()
-        return bool(files) and self.now - max(f.imported_at for f in files) <= _LISTED_WITHIN
+        return bool(files) and self.now - max(f.imported_at for f in files) <= within
 
     def _requested_card(self, request: asked.Request, kind: asked.Kind) -> dict[str, Any]:
         """The card of a title asked for by its name alone, which the engine cannot look up:
@@ -657,6 +663,15 @@ class _Row:
         )
         ref = f"tmdb-{kind}-{tmdb_id}"
         says = self.view.says(kind, tmdb_id)
+        line = says["text"] if says else None
+        # Past the time Plex takes to list it, it is said as the title's own page says it.
+        engine_view = self.view if isinstance(self.view, catalog.EngineView) else None
+        if (
+            state == "arriving"
+            and engine_view
+            and not self._just_came(engine_view, request, kind, tmdb_id, titles.LISTED_WITHIN)
+        ):
+            line = unplayed_words("unlisted", kind)
         return {
             **catalog.discover_card(
                 ref=ref,
@@ -677,7 +692,7 @@ class _Row:
             "started": False,
             "arrived_at": None,
             "release_date": release_date.date().isoformat() if release_date else None,
-            "says": says["text"] if says else None,
+            "says": line,
         }
 
 

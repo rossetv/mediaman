@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
 
+from mediaman.domain.downloads import gone
 from mediaman.domain.downloads.queue import (
     DownloadsResponse,
     build_downloads_response,
@@ -58,7 +59,7 @@ READY_FOR = timedelta(hours=24)
 #: How far back a try for another copy is read.
 _TRIED_FOR = timedelta(hours=24)
 #: How long what is in its place counts as arriving while Plex does not list it.
-_LISTED_WITHIN = timedelta(minutes=10)
+LISTED_WITHIN = timedelta(minutes=10)
 #: The downloads of a show are one go, whose progress is told, while no longer than this passes
 #: between one landing and the next.
 _ONE_GO = timedelta(hours=6)
@@ -1113,7 +1114,15 @@ def _dress(
             keys={season: found for (show, season), found in keys.items() if show == own},
         )
 
-    return [dressed(row) for row in rows]
+    # What Plex has not listed in the time it takes is no longer on its way: the title's own page
+    # says why it does not play.
+    now = now_utc()
+    return [
+        made
+        for made in map(dressed, rows)
+        if not (made.is_arrival and not made.plays and made.item["group"] == "way")
+        or (made.arrived_at is not None and now - made.arrived_at <= LISTED_WITHIN)
+    ]
 
 
 def _labelled(conn: sqlite3.Connection, engine: Engine, rows: Sequence[Row]) -> list[Row]:
@@ -1402,6 +1411,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
         engine = current.engine()
         landed = engine.events(kinds={EventKind.IMPORTED}, since=now - _LANDED_FOR)
         arrived = [event for event in landed if event.at >= now - READY_FOR]
+        gone.let_go_lost(conn, engine, landed)
         short = _short(response)
         rows = gather(
             response,
@@ -1484,6 +1494,7 @@ def reset() -> None:
     """Drop the held build."""
     global _held
     _held = None
+    gone.reset()
 
 
 # --- what one person is told -------------------------------------------------------------------
@@ -1735,7 +1746,7 @@ def _arrival(row: Row, item: Item, now: datetime) -> Arrival | None:
         "arriving" in item
         and item.get("told") != MISFILED
         and row.arrived_at is not None
-        and now - row.arrived_at <= _LISTED_WITHIN
+        and now - row.arrived_at <= LISTED_WITHIN
     )
     if not (parts or just_in):
         return None
@@ -2016,8 +2027,8 @@ def season(
         engine = current.engine()
     except EngineError:
         return None
-    (cut,) = _dress(conn, secret_key, engine, [cut], now_utc().date(), ask_posters=False)
-    return cut.item
+    drawn = _dress(conn, secret_key, engine, [cut], now_utc().date(), ask_posters=False)
+    return drawn[0].item if drawn else None
 
 
 def parts(
