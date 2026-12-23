@@ -220,16 +220,21 @@ def _base(
         for a, ks in keys.items()
     }
     shared = {a: names for a, names in others.items() if names}
-    # Releases go by the scene's own names, and by the one the title had when its folder was made.
+    # Releases go by the scene's own names, the one the title had when its folder was made, and its
+    # original one.
     folder = normalise_alias(_ID_TAG.sub("", posixpath.basename(title["path"] or "")))
 
     def place(row: sqlite3.Row) -> int:
         name = normalise_alias(row["alias"])
         if row["source"] == "xem":
             return 0
-        return 1 if folder in (name, f"{name}{title['year']}") else 2
+        if row["source"] == "country":
+            return 3  # only to know a post by: never asked for
+        if folder in (name, f"{name}{title['year']}"):
+            return 1
+        return 2 if row["source"] == "original" else 3
 
-    likely = sorted((a for a in aliases if a["alias"] not in shared and place(a) < 2), key=place)
+    likely = sorted((a for a in aliases if a["alias"] not in shared and place(a) < 3), key=place)
     return TitleContext(
         unit=unit,
         names=(title["title"],),

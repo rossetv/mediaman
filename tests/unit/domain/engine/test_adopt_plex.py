@@ -450,6 +450,22 @@ def test_a_movie_gets_its_details_from_tmdb(conn, libs):
     assert conn.execute("SELECT alias FROM engine_title_aliases").fetchone()[0] == "Film Exemple"
 
 
+@pytest.mark.parametrize("kind", ["movie", "series"])
+def test_an_adopted_title_keeps_which_of_its_other_names_is_the_original(conn, libs, kind):
+    names = (AltTitle("Film Exemple", "original"),)
+    if kind == "movie":
+        libs()
+        plex = FakePlex(movies=[_movie()])
+        tmdb = FakeTmdb(movie=MovieInfo(50, "Example Film", alt_titles=names))
+    else:
+        _tv(conn, libs)
+        plex, tmdb = _show_plex(), FakeTmdb(replace(_info(), alt_titles=names))
+
+    adopt_from_plex(conn, plex, tmdb, now=NOW)
+
+    assert conn.execute("SELECT source FROM engine_title_aliases").fetchone()[0] == "original"
+
+
 def test_a_movie_tmdb_is_not_found_for_is_adopted_with_plex_data(conn, libs):
     libs()
     tmdb = FakeTmdb(fail=True, error=TmdbNotFoundError("gone"))
