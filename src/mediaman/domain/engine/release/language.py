@@ -119,6 +119,8 @@ _LIST_WORDS = frozenset(
         "slk", "ron",
     }
 )  # fmt: skip
+# Say that there are subtitles, not which: a language before one of these is heard.
+_MANY_SUBTITLES = frozenset({"multisub", "multisubs", "softsub", "softsubs"})
 # These say what is heard, wherever they stand.
 _AUDIO_TAGS = frozenset({"dualaudio", "multiaudio"})
 # Tags that are subtitles on their own, whatever the surrounding tokens.
@@ -273,8 +275,14 @@ def _is_title_word(tokens: list[str], i: int, title: tuple[int, int]) -> bool:
     return tokens[i - 1] == "the" or (tokens[i - 1] == "a" and tokens[i] in _TITLE_NATIONALITIES)
 
 
-def _listed_as_subtitles(tokens: list[str], tags: list[str | None]) -> set[int]:
-    """The tokens of the language lists that follow a word for subtitles, or lead up to one."""
+def _listed_as_subtitles(
+    tokens: list[str], tags: list[str | None], bracketed: list[bool]
+) -> set[int]:
+    """The tokens of the language lists that follow a word for subtitles, or lead up to one.
+
+    After a word for many subtitles a list is in brackets or names several: "MULTiSUBS.FRENCH"
+    says what is heard.
+    """
 
     def of_the_list(i: int) -> bool:
         return 0 <= i < len(tokens) and (tags[i] is not None or tokens[i] in _LIST_WORDS)
@@ -283,15 +291,19 @@ def _listed_as_subtitles(tokens: list[str], tags: list[str | None]) -> set[int]:
     for k, token in enumerate(tokens):
         if token not in _SUBTITLE_WORDS:
             continue
+        many = token in _MANY_SUBTITLES
         j = k + 1
+        after: list[int] = []
         # A language with "dub" behind it, and nothing after that, is heard ("Multi-Subs ENG DUB").
         while of_the_list(j) and not (
             tokens[j + 1 : j + 2] and tokens[j + 1] in _DUB_WORDS and not any(tags[j + 2 : j + 3])
         ):
-            listed.add(j)
+            after.append(j)
             j += 1
+        if not many or len(after) > 1 or (after and bracketed[after[0]]):
+            listed.update(after)
         # With a language behind it the word opens a list: "ITA.SPA.Sub.Ita.Eng" keeps ITA.SPA.
-        if k + 1 < len(tokens) and tags[k + 1] is not None:
+        if many or (k + 1 < len(tokens) and tags[k + 1] is not None):
             continue
         j = k - 1
         while of_the_list(j):
@@ -329,19 +341,28 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
         i
         for i, t in enumerate(raw)
         if (t != _DUAL or _is_dual_tag(raw, i) or _is_bare_dual(text, matches, i))
-        and not (t == "multi" and raw[i + 1 : i + 2] and raw[i + 1] in _SUBTITLE_WORDS)
+        and not (
+            t in ("multi", "multiple") and raw[i + 1 : i + 2] and raw[i + 1] in _SUBTITLE_WORDS
+        )
     ]
     # A bare "DUAL" says two languages; only "Dual Audio" is read as saying which.
     tokens = [
         raw[i] if raw[i] != _DUAL else "dualaudio" if _is_dual_tag(raw, i) else "multi"
         for i in keep
     ]
+    # "Multi-Subs" and "Multiple Subtitle" say the same as "MultiSubs".
+    tokens = [
+        "multisubs" if t in _SUBTITLE_WORDS and i and raw[i - 1] in ("multi", "multiple") else t
+        for i, t in zip(keep, tokens, strict=True)
+    ]
     # A token written after a hyphen is the release group, not a word of an episode title.
     after_hyphen = [matches[i].start() > 0 and text[matches[i].start() - 1] == "-" for i in keep]
     sxe_title, any_title = _episode_title_spans(tokens, [matches[i].start() for i in keep], text)
     written = [matches[i].group() for i in keep]
     tags = [_tag(tokens, written, i) for i in range(len(tokens))]
-    listed = _listed_as_subtitles(tokens, tags)
+    opened = [text[: matches[i].start()] for i in keep]
+    bracketed = [sum(map(p.count, "[(")) > sum(map(p.count, "])")) for p in opened]
+    listed = _listed_as_subtitles(tokens, tags, bracketed)
     found: list[str] = []
     i = 0
     while i < len(tokens):

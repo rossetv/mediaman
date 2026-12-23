@@ -354,7 +354,6 @@ def test_a_dub_tag_followed_by_a_word_after_a_loose_episode_marker_is_audio(
         ("[Grp] Moon Tide - 05 [MultiSub ENG FRE]", [UNKNOWN]),
         ("[Grp] Moon Tide - 05 [ENG][POR-BR][SPA-LA][Subs]", [UNKNOWN]),
         ("Fake.Movie.2020.1080p.HardSub.FRE-GRP", [UNKNOWN]),
-        ("Fake.Movie.2020.1080p.FRE.SoftSubs-GRP", [UNKNOWN]),
         # Sound named beside a list of subtitles stays sound.
         ("[Grp] Moon Tide - 05 [Dual Audio][ENG][JPN]", [MULTI, "en", "ja"]),
         ("[Grp] Moon Tide - 05 [Dual Audio][Multi-Subs]", [MULTI, "en"]),
@@ -366,4 +365,32 @@ def test_a_dub_tag_followed_by_a_word_after_a_loose_episode_marker_is_audio(
     ],
 )
 def test_a_list_of_subtitle_languages_is_not_sound(name: str, expected: list[str]) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Fake.Movie.2020.iTALiAN.MULTiSUB.1080p-GRP", ["it"]),
+        ("Fake.Movie.2020.GERMAN.MULTiSUBS.1080p-GRP", ["de"]),
+        ("Fake.Movie.2020.German.Multi.Subs.1080p-GRP", ["de"]),
+        ("Fake.Movie.2020.GERMAN.1080p.Multi-Subs-GRP", ["de"]),
+        ("Fake.Movie.2020.KOR.MultiSub.1080p-GRP", ["ko"]),
+        ("Fake.Movie.2020.iTA.ENG.MULTiSUB.1080p-GRP", ["it", "en"]),
+        ("Fake.Movie.2020.SPANiSH.SOFTSUBS.1080p-GRP", ["es"]),
+        ("Fake.Movie.2020.1080p.FRE.SoftSubs-GRP", ["fr"]),
+        ("[Grp] Moon Tide - 05 [JPN+ENG][Multi-Subs]", ["ja", "en"]),
+        ("[Grp] Moon Tide - 05 [ENG.JPN][MultiSub]", ["en", "ja"]),
+        ("Fake.Movie.2020.MULTiSUBS.FRENCH.1080p-GRP", ["fr"]),
+        # A list behind the word is one of subtitles when it is bracketed or holds several.
+        ("[Grp] Moon Tide - 05 [Multiple Subtitle] [ENG][POR-BR]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [Multi-Subs][FRE]", [UNKNOWN]),
+        ("Fake.Movie.2020.MULTiSUBS.FRENCH.GERMAN.1080p-GRP", [UNKNOWN]),
+        ("Fake.Movie.2020.ENG.SUBS.1080p-GRP", [UNKNOWN]),
+        ("Fake.Movie.2020.iTA.SUB.1080p-GRP", [UNKNOWN]),
+    ],
+)
+def test_a_language_before_a_word_for_many_subtitles_is_sound(
+    name: str, expected: list[str]
+) -> None:
     assert parse_languages(name) == expected
