@@ -137,7 +137,7 @@
     var sum = ctx.job.job.summary, library = ctx.state.library;
     /* With one app of the two still to bring, the offer of it is something to read. */
     var oneLeft = library.open && brings(library).length === 1;
-    return !!sum && !stayed(sum) && !unfound(library) && !library.unread && !oneLeft;
+    return !!sum && !!(sum.movies || sum.series) && !stayed(sum) && !unfound(library) && !library.unread && !oneLeft;
   }
 
   /* Why titles stayed behind, said only where every one of them stayed for the same reason. */
@@ -160,15 +160,20 @@
     return said.join(' ');
   }
 
-  /* What a move is told with where it goes on by itself. */
-  function broughtOver(ctx) {
-    var library = ctx.state.library, sum = ctx.job.job.summary;
-    return 'Your library is in mediaman' + (sum.wanted ? ', and ' + plural(sum.wanted, 'title is', 'titles are') + ' still wanted' : '') +
-      '. ' + switchOff(library);
+  /* Says only what this move brought: an earlier one may have left titles behind. */
+  function came(sum) {
+    return 'Your ' + (sum.movies && sum.series ? 'films and series' : sum.movies ? 'films' : 'series') + ' are in mediaman';
   }
 
-  function switchOff(library) {
-    return 'You can switch the other ' + (brings(library).length > 1 ? 'apps' : 'app') + ' off now.';
+  function switchOff(sum) {
+    return 'You can switch off the ' + (sum.movies && sum.series ? 'apps' : 'app') + ' they came from.';
+  }
+
+  /* What a move is told with where it goes on by itself. */
+  function broughtOver(ctx) {
+    var sum = ctx.job.job.summary;
+    return came(sum) + (sum.wanted ? ', and ' + plural(sum.wanted, 'title is', 'titles are') + ' still wanted' : '') +
+      '. ' + switchOff(sum);
   }
 
   /* The way on from what the library came to, on the setup page: it opens the next part. */
@@ -554,7 +559,7 @@
       submit: function (el, btn) { read(body, el, btn); },
     };
     if (!sum) {
-      view.lead = 'Your library is in mediaman.';
+      view.lead = 'mediaman has what your import brought.';
       view.html = notRead(library) + LINE;
       return view;
     }
@@ -562,9 +567,10 @@
     var wanted = !sum.wanted ? '' : plural(sum.wanted, 'title is', 'titles are') + ' still wanted. ' +
       (state.mode === 'off' ? 'Downloading is switched off, so mediaman doesn’t look for them yet. '
         : 'mediaman looks for ' + (sum.wanted === 1 ? 'it' : 'them') + ' once downloads are ' + (connected ? 'running' : 'connected') + '. ');
-    var left = stayed(sum), none = !!sum.skipped_total && !sum.movies && !sum.series;
+    var left = stayed(sum), none = !sum.movies && !sum.series;
     view.title = none ? 'Nothing came over' : 'Brought in';
-    view.lead = left ? (left + ' ' + wanted).trim() : wanted + switchOff(library);
+    view.lead = left ? (left + ' ' + wanted).trim()
+      : none ? 'There was nothing to bring in.' : came(sum) + '. ' + wanted + switchOff(sum);
     view.html = counts([[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows']]) + notRead(library) + LINE;
     return view;
   }

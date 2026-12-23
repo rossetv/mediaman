@@ -551,7 +551,7 @@ const scenarios = {
   async moveEnded() {
     const out = {};
     const summary = (more) => ({ series: 86, movies: 1240, wanted: 0, profiles: [], roots: [], notes: [], notes_total: 0, skipped: [], skipped_total: 0, partial: [], partial_total: 0, ...more });
-    for (const [name, more, apps] of [['clean', { wanted: 2 }], ['leftBehind', { skipped: [{ title: 'Shed Stories', reason: 'it has no folder' }], skipped_total: 1 }], ['partly', { partial_total: 1 }], ['oneApp', {}, ['radarr']]]) {
+    for (const [name, more, apps] of [['clean', { wanted: 2 }], ['leftBehind', { skipped: [{ title: 'Shed Stories', reason: 'it has no folder' }], skipped_total: 1 }], ['partly', { partial_total: 1 }], ['oneApp', {}, ['radarr']], ['filmsAfterSeries', { series: 0 }, ['radarr', 'sonarr']], ['nothingThere', { series: 0, movies: 0 }]]) {
       const job = { job: { id: 'j1', kind: 'arr', state: 'applying', phase: '', done: 0, total: 0, summary: null, error: null }, elsewhere: null };
       const library = { ...fixtures.state.library_moved.library, more: [], unfound: 0, unread: 0, open: true };
       if (apps) library.apps = apps;
@@ -561,7 +561,7 @@ const scenarios = {
       await t.tick();
       await t.tick();
       const focused = t.page.doc.activeElement.textContent;
-      out[name] = { done: t.done.slice(), stage: t.stage(), focused: t.done.length ? null : focused };
+      out[name] = { done: t.done.slice(), stage: t.stage(), words: t.words(), focused: t.done.length ? null : focused };
       if (!t.done.length) {
         await t.press('[data-continue]');
         out[name].then = t.done;
