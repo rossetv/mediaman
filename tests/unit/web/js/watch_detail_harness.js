@@ -1588,6 +1588,17 @@ const scenarios = {
     return p.events.map((e) => [e.download_state, e.download_says.text]);
   },
 
+  // A film not out yet: its cards name its day in the badge's few words, not the button's.
+  async aFilmNotOutTellsCards() {
+    const item = { state: 'coming', group: 'way', mine: true, can: [] };
+    const now = nowOf({ item, airs: '2031-01-15', at_home: true });
+    const p = load({ routes: { '/api/watch/title/rec-5': Object.assign({}, REC_DL, { now }) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('rec-5', {});
+    await settle();
+    return p.events.map((e) => e.download_says.text);
+  },
+
   // Titles there is nothing to press for: a film with no way to download it, and library titles
   // Plex cannot give.
   async nothingToPress() {

@@ -76,6 +76,8 @@
 
   /* A film's day to come, named: when it can be had at home, or only when the cinemas have it. */
   function comes(now) { return (now.at_home ? 'At home from ' : 'In cinemas from ') + day(now.airs); }
+  // The same on a poster, which has room for few words; the date never breaks.
+  function comesShort(now) { return (now.at_home ? 'Home ' : 'Cinema ') + day(now.airs, true).replace(/ /g, '\u00a0'); }
 
   function nameOf(d, number) {
     var all = (d.seasons || []).concat(d.more_seasons || []);
@@ -241,7 +243,7 @@
       return now.plex.request && W.takes(now) ? shown('get', AGAIN, 'i-download') : shown('none', '', null);
     }
     if (now.item) {
-      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', comes(now), 'i-clock');
+      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', comes(now), 'i-clock', { badge: comesShort(now) });
       return onItsWay(now.item, now);
     }
     var lead = leading(now.seasons);
