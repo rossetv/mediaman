@@ -8,23 +8,37 @@ cause is one entry, with a count and names.
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, NamedTuple
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import GOES_ON, ROOM_GOES_ON, EngineUnavailable, TitleKey
+from mediaman.domain.engine.api import (
+    GOES_ON,
+    ROOM_GOES_ON,
+    EngineError,
+    EngineUnavailable,
+    EpisodeRef,
+    TitleKey,
+)
+from mediaman.domain.engine.decide.whose import dated_name
 from mediaman.platform.db import is_scan_running
 from mediaman.shared.time import now_utc
 
 if TYPE_CHECKING:
     from mediaman.domain.downloads.space import DiskLine
-    from mediaman.domain.downloads.titles import Built, Row
+    from mediaman.domain.downloads.titles import Built, Item, Row
     from mediaman.domain.engine.problems import Problem
 
 logger = logging.getLogger(__name__)
 
 Entry = dict[str, Any]
+
+# The year a title is told from another of its name by.
+_YEAR = re.compile(r" \(\d{4}\)$")
 
 
 class _Read(NamedTuple):
@@ -282,6 +296,88 @@ def _line_entries(lines: Iterable[str], *, needs: bool) -> list[Entry]:
     return entries
 
 
+def _place(episodes: Sequence[EpisodeRef]) -> str:
+    """Which part of a show *episodes* are; "" of a film."""
+    seasons = {e.season for e in episodes}
+    if len(seasons) != 1:
+        return "Several seasons" if seasons else ""
+    season = seasons.pop()
+    if len(episodes) > 1:
+        return f"Season {season}" if season else "Specials"
+    number = episodes[0].number
+    return f"Season {season}, episode {number}" if season else f"Special {number}"
+
+
+def _why(row: Row) -> str:
+    """Why *row* is stuck, as a sentence that says of itself which episode it is about."""
+    why = row.item.get("why", "")
+    if not why:
+        return ""
+    stuck = next((p for p in row.parts if p.stuck and p.why == why), None)
+    episodes = stuck.episodes if stuck else ()
+    place = _place(episodes)
+    end = "" if why.endswith((".", "!", "?")) else "."
+    if why.startswith("it "):
+        # The reason of a video, whose name is told beside it elsewhere.
+        video = f"A video of {place[0].lower()}{place[1:]}" if place else "The video"
+        return f"{place if len(episodes) == 1 else video}{why[2:]}{end}"
+    return f"{place}: {why}{end}" if place else f"{why[0].upper()}{why[1:]}{end}"
+
+
+def _by_one_name(built: Built, read: _Read) -> tuple[Built, _Read]:
+    """*built* and *read* with one name for each title: where a sentence of theirs tells it from
+    another of its name by the year, its year is in all of them."""
+    from mediaman.domain.eviction.incoming import notice_key
+
+    said = "\n".join(
+        [*read.lines, *(d.line for d in read.disks)]
+        + [text for r in built.rows for text in (r.item["title"], r.item.get("why", ""))]
+    )
+    plain = {r.item["key"]: _YEAR.sub("", r.item["title"]) for r in built.rows}
+    media = {r.media: plain[r.item["key"]] for r in built.rows if r.media}
+    alone = {title for title, count in Counter(media.values()).items() if count == 1}
+    dated: dict[TitleKey, str] = {}
+    try:
+        for key, title in media.items():
+            if re.search(rf"\b{re.escape(title)} \(\d{{4}}", said):
+                known = current.engine().title_for(key.kind, tmdb_id=key.tmdb_id)
+                if known and known.year:
+                    dated[key] = dated_name(title, known.year)
+    except EngineError:
+        return built, read
+    if not dated:
+        return built, read
+
+    def of_disk(line: DiskLine) -> DiskLine:
+        keys = {line.key, *line.titles}
+        name = line.name.partition(" · Season ")[0]
+        for key, full in dated.items():
+            title = media[key]
+            mine = notice_key(key) in keys or (not line.key and name == title and title in alone)
+            if mine and full not in line.line:
+                return line._replace(
+                    line=line.line.replace(title, full, 1), name=line.name.replace(title, full, 1)
+                )
+        return line
+
+    def of_line(line: str) -> str:
+        for key in read.asks_of & dated.keys():
+            title = media[key]
+            if title in alone and line.startswith(f"{title}, season "):
+                return dated[key] + line.removeprefix(title)
+        return line
+
+    rows = tuple(
+        replace(r, item=cast("Item", {**r.item, "title": dated[r.media]}))
+        if r.media in dated
+        else r
+        for r in built.rows
+    )
+    return replace(built, rows=rows), read._replace(
+        lines=tuple(map(of_line, read.lines)), disks=tuple(map(of_disk, read.disks))
+    )
+
+
 def _is_stuck(row: Row) -> bool:
     """As the header counts what needs an admin."""
     return row.item["group"] == "needs" or "stuck" in row.item
@@ -338,6 +434,7 @@ def _stuck_entry(rows: Sequence[Row], read: _Read) -> list[Entry]:
 
 
 _SEARCHED = frozenset({"searching", "stuck", "given_up"})
+_MOVES = frozenset({"downloading", "almost_ready"})
 # The outages under which nothing comes, so Downloads says "On hold".
 _HOLDS = frozenset({"paused", "client", "news_server"})
 
@@ -374,18 +471,25 @@ def _on_the_way(
         and not (r.item["state"] == "waiting_for_space" and r.media and notice_key(r.media) in told)
     ]
     entries = []
+    # NZBGet's last word of a download stands while it cannot be asked: not that it moves.
+    held = built.outage in _HOLDS or sources.get("nzbget") == "down"
+    if not held:
+        # What moves is told of though a part of it is asked about, a disk's line names it, or it
+        # is only a better copy: the speed is of all of it.
+        way += [
+            r.item
+            for r in built.rows
+            if r.item["state"] in _MOVES and not any(r is x for x in rest)
+        ]
     if way:
-        # NZBGet's last word of a download stands while it cannot be asked: not that it moves.
-        held = (
-            built.outage in _HOLDS
-            or sources.get("nzbget") == "down"
-            or any(i.get("told") == "news_server" for i in way)
-        )
+        held = held or any(i.get("told") == "news_server" for i in way)
         moving = sorted(
-            (i for i in way if not held and i["state"] in ("downloading", "almost_ready")),
+            (i for i in way if not held and i["state"] in _MOVES),
             key=lambda i: (i["minutes"] is None, i["minutes"] or 0),
         )
-        names = [i["title"] for i in moving + [i for i in way if i not in moving]]
+        names = list(
+            dict.fromkeys(i["title"] for i in moving + [i for i in way if i not in moving])
+        )
         one, count = len(names) == 1, len(names)
         if held:
             kind = "on_hold"
@@ -495,6 +599,9 @@ def say(
         off = [_entry("off", "off", "Downloads are switched off", to="settings/downloading")]
     unread = built.outage == "engine"
     read = _read(conn, built) or _Read((), (), ())
+    built, read = _by_one_name(built, read)
+    rows = (replace(r, item=cast("Item", {**r.item, "why": _why(r)})) for r in built.rows)
+    built = replace(built, rows=tuple(rows))
 
     first = [p for p in read.problems if p.level in ("stop", "setup")]
     rest = [p for p in read.problems if p.level not in ("stop", "setup")]

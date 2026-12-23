@@ -558,7 +558,8 @@ def test_titles_whose_room_cannot_be_told_stand_in_that_line_alone(conn, fake):
 
     said = say(conn)
 
-    assert [e["kind"] for e in said["needs"] + said["now"]] == ["disk"]
+    # They go ahead all the same, and the speed is of them.
+    assert [e["kind"] for e in said["needs"] + said["now"]] == ["disk", "downloading"]
 
 
 def test_why_not_everything_came_over_leads_to_where_the_rest_is_brought_in(
@@ -569,3 +570,130 @@ def test_why_not_everything_came_over_leads_to_where_the_rest_is_brought_in(
     [entry] = say(conn)["needs"]
 
     assert (entry["button"]["label"], entry["to"]) == ("See why", "settings/overview")
+
+
+# ── One show, what comes of it, and its name ──
+
+
+def _episode(fake, number, *, show=SHOW, season=1):
+    name = f"{show.tmdb_id}.S{season}E{number}"
+    release = Release(
+        show, name, 1, "Indexer A", name, "WEBDL-1080p", 1_000, 2,
+        episodes=(EpisodeRef(season, number),),
+    )  # fmt: skip
+    fake.offer(release)
+    return fake.grab(release)
+
+
+def _two_shows_of_one_name(fake):
+    """Salt Road of 2005, and another of 2010."""
+    dates = {1: [PAST] * 12}
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons=dates, year=2005)
+    fake.know_show(602, "Salt Road", tvdb_id=9702, seasons=dates, year=2010)
+    fake.add_title(SHOW)
+
+
+def test_what_downloads_is_named_though_its_show_needs_an_answer_or_the_film_is_there(conn, fake):
+    _two_shows_of_one_name(fake)
+    for number in (1, 2, 3):
+        fake.progress(_episode(fake, number), 500, bytes_per_second=5)
+    fake.hold(_episode(fake, 11), "the file is damaged")
+    # A better copy of a film that is there.
+    fake.finish(grab(fake, FILM))
+    better = Release(FILM, "B", 1, "Indexer A", "B", "WEBDL-2160p", 1_000, 2)
+    fake.unpacking(fake._start(better, replace_existing=True))
+    for tmdb_id in (502, 503):
+        fake.add_title(TitleKey("movie", tmdb_id))
+
+    said = say(conn, rate=5.0)
+
+    assert [e["title"] for e in said["needs"]] == ["Salt Road is stuck"]
+    downloading, looking = said["now"]
+    assert downloading["title"] == "Downloading 2 titles"
+    assert sorted(downloading["names"]) == ["Paper Lanterns", "Salt Road"]
+    assert (downloading["rate"], downloading["live"]) == (5.0, True)
+    assert looking["title"] == "Looking for 2 titles"
+
+
+@pytest.mark.parametrize(
+    ("episodes", "reason", "said"),
+    [
+        (
+            [(1, 11)],
+            "it runs 54 minutes, so it may hold two episodes, or be Another Road (2010)",
+            "Season 1, episode 11 runs 54 minutes, so it may hold two episodes,"
+            " or be Another Road (2010).",
+        ),
+        (
+            [(1, 11), (1, 12)],
+            "it runs 54 minutes, so it may hold two episodes, or be Another Road (2010)",
+            "A video of season 1 runs 54 minutes, so it may hold two episodes,"
+            " or be Another Road (2010).",
+        ),
+        ([(1, 11)], "The copy is damaged", "Season 1, episode 11: The copy is damaged."),
+        ([(0, 2)], "The copy is damaged", "Special 2: The copy is damaged."),
+    ],
+    ids=["length", "pack", "sentence", "special"],
+)
+def test_what_is_stuck_of_a_show_says_which_episode_in_a_whole_sentence(
+    conn, fake, episodes, reason, said
+):
+    dates = {0: [PAST] * 2, 1: [PAST] * 12}
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons=dates, year=2005)
+    fake.add_title(SHOW, frozenset({0, 1}))
+    release = Release(
+        SHOW, "S", 1, "Indexer A", "S", "WEBDL-1080p", 1_000, 2,
+        episodes=tuple(EpisodeRef(*e) for e in episodes),
+    )  # fmt: skip
+    fake.offer(release)
+    fake.hold(fake.grab(release), reason)
+
+    [entry] = say(conn)["needs"]
+
+    assert (entry["title"], entry["why"]) == ("Salt Road is stuck", said)
+
+
+def test_a_film_that_is_stuck_says_why_in_a_whole_sentence(conn, fake):
+    fake.hold(grab(fake, FILM), "it runs 54 minutes, and may be another film")
+
+    [entry] = say(conn)["needs"]
+
+    assert entry["why"] == "The video runs 54 minutes, and may be another film."
+
+
+def test_a_show_told_from_another_of_its_name_has_its_year_in_every_line(conn, fake, monkeypatch):
+    _two_shows_of_one_name(fake)
+    fake.hold(_episode(fake, 11), "it runs 54 minutes, so it may be Salt Road (2010)")
+    fake.progress(_episode(fake, 1), 500, bytes_per_second=5)
+    fake.progress(grab(fake, FILM), 500, bytes_per_second=5)
+    _eviction(conn, "waiting", title="Salt Road · Season 2", key="tv:601")
+    line = "Files of Salt Road (2005) may be of another show of that name. Say what to do."
+    healthy(monkeypatch, fake, lines=(line,))
+
+    said = say(conn)
+
+    titles_said = [e["title"] for e in said["needs"]]
+    assert titles_said[0] == "Salt Road (2005) is stuck"
+    assert titles_said[-1].startswith("Files of Salt Road (2005) ")
+    assert not [t for t in titles_said if "Salt Road" in t and "Salt Road (2005)" not in t]
+    [way] = [e for e in said["now"] if e["kind"] == "downloading"]
+    # One no sentence tells from another keeps its plain name.
+    assert sorted(way["names"]) == ["Paper Lanterns", "Salt Road (2005)"]
+
+
+def test_a_sentence_about_a_show_looked_for_has_its_year_where_another_has_one(
+    conn, fake, monkeypatch
+):
+    _two_shows_of_one_name(fake)
+    said = Health(
+        (
+            "Files of Salt Road (2005) may be of another show of that name. Say what to do.",
+            "Salt Road, season 1: only packs were found. mediaman goes on looking for others.",
+        ),
+        asks_of=frozenset({SHOW}),
+    )
+    monkeypatch.setattr(fake, "health", lambda: said)
+
+    entries = say(conn)["needs"]
+
+    assert entries[1]["title"] == "Salt Road (2005), season 1: only packs were found"
