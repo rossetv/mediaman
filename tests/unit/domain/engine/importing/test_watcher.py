@@ -85,6 +85,8 @@ class _Client:
         #: When its log says it paused itself.
         self.paused_itself_at = None
         self.delay: float | None = 0.0
+        #: Paused with nothing in its queue to say so.
+        self.paused_empty = False
         self.free = True
 
     def queue(self):
@@ -92,6 +94,10 @@ class _Client:
         if self.down:
             raise DownloadClientError("no answer")
         return self.queued
+
+    @property
+    def queue_paused(self):
+        return self.paused_empty or any(j.client_paused for j in self.queued)
 
     def history(self):
         self.history_reads += 1

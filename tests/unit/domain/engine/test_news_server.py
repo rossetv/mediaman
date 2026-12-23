@@ -44,6 +44,10 @@ class _World:
     def queue(self):
         return [j for j in self.jobs.values() if not j.in_history]
 
+    @property
+    def queue_paused(self):
+        return any(j.client_paused for j in self.queue())
+
     def history(self):
         return [j for j in self.jobs.values() if j.in_history]
 

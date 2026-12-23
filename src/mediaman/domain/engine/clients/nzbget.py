@@ -250,6 +250,7 @@ class NzbgetClient:
     def __init__(self, config: NzbgetConfig) -> None:
         self._http = SafeHTTPClient(config.url.rstrip("/"))
         self._auth = (config.username, config.password)
+        self.queue_paused = False
 
     def call(
         self,
@@ -368,6 +369,7 @@ class NzbgetClient:
     def queue(self) -> list[DownloadJob]:
         status = self.call("status")
         globally_paused = isinstance(status, dict) and bool(status.get("DownloadPaused"))
+        self.queue_paused = globally_paused
         jobs = []
         for g in self.call_list("listgroups"):
             total = _int64(g.get("FileSizeHi"), g.get("FileSizeLo"))

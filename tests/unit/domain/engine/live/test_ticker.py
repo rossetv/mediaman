@@ -138,6 +138,7 @@ class _Runner:
         #: When the next search starts, as the real runner's clock would say.
         self.now = NOW
         self.started: list[datetime] = []
+        self.titles: list[int] = []
 
     def run_next(self):
         job = search_state.claim_next(self.conn, self.now.isoformat())
@@ -145,6 +146,7 @@ class _Runner:
             return None
         state.finish_search_job(self.conn, job["id"], "none_found", self.now.isoformat())
         self.started.append(self.now)
+        self.titles.append(job["title_id"])
         self.ran += 1
         return "none_found"
 
@@ -254,13 +256,17 @@ def test_while_nothing_can_be_filed_ten_titles_cost_the_searches_of_one(conn, mo
         if sum(map(planner.backoff, range(n)), timedelta()) >= timedelta(days=1)
     )
     assert 0 < in_a_day <= one_title
+    # Another title each time, until all had their turn.
+    for day in range(1, 6):
+        _a_day_of_searches(conn, runner, NOW + timedelta(days=day))
+    assert sorted(runner.titles[: len(ten)]) == sorted(ten)
 
     # A press goes all the same.
     search_state.enqueue(conn, Unit("movie", movies[0]), "press", runner.now.isoformat())
     assert ticker.search_tick(conn, runner, runner.now) == 1
 
     _filed_or_not(conn, 970, "completed", "importing", "imported")
-    ticker.queue_due(conn, NOW + timedelta(days=3))
+    ticker.queue_due(conn, NOW + timedelta(days=9))
     assert set(ten) <= set(_waiting_titles(conn))
 
 
