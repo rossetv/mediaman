@@ -21,7 +21,7 @@ def client():
 
 @pytest.fixture(scope="module")
 def version(client):
-    return client.app.state.templates.env.globals["static_v"]
+    return client.app.state.templates.env.globals["asset_v"]("css/_base.css")
 
 
 def test_a_file_at_the_running_version_is_kept_for_a_year(client, version):
@@ -35,10 +35,22 @@ def test_a_file_at_the_running_version_is_kept_for_a_year(client, version):
 
 @pytest.mark.parametrize(
     "query",
-    ["", "?v=", "?v=000000000000", "?v={v}0", "?v={v}&v=000000000000", "?x={v}"],
+    [
+        "",
+        "?v=",
+        "?v=000000000000",
+        "?v={v}0",
+        "?v={v}&v=000000000000",
+        "?x={v}",
+        # The digest of all the files together, and another file's.
+        "?v={whole}",
+        "?v={other}",
+    ],
 )
 def test_any_other_ask_is_checked_again_on_every_load(client, version, query):
-    resp = client.get(_FILE + query.format(v=version))
+    env = client.app.state.templates.env.globals
+    other = env["asset_v"]("css/_nav.css")
+    resp = client.get(_FILE + query.format(v=version, whole=env["static_v"], other=other))
 
     assert resp.status_code == 200
     assert resp.headers["Cache-Control"] == "no-cache"
@@ -73,7 +85,7 @@ def _serve(sheet):
     app = FastAPI()
     app.mount("/static", _RevalidatedStaticFiles(directory=str(sheet.parent), version=version))
     client = TestClient(app)
-    return lambda: client.get(f"/static/a.css?v={version.digest}").headers["Cache-Control"]
+    return lambda: client.get(f"/static/a.css?v={version.assets['a.css']}").headers["Cache-Control"]
 
 
 def test_a_file_changed_since_the_version_was_read_is_checked_again(sheet):
@@ -102,7 +114,7 @@ def test_a_file_that_appeared_since_the_version_was_read_is_checked_again(sheet)
     app = FastAPI()
     app.mount("/static", _RevalidatedStaticFiles(directory=str(sheet.parent), version=version))
 
-    resp = TestClient(app).get(f"/static/b.css?v={version.digest}")
+    resp = TestClient(app).get(f"/static/b.css?v={version.assets['a.css']}")
 
     assert resp.headers["Cache-Control"] == "no-cache"
 

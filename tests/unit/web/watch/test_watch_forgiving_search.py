@@ -50,6 +50,7 @@ def _titles(client, q: str) -> list[str]:
         ("the offices", "The Office"),
         ("greys anatomy", "Grey's Anatomy"),
         ("mission impossibel", "Mission: Impossible"),
+        ("slat and ember", "Salt and Ember"),
     ],
 )
 def test_a_title_is_found_through_a_plural_a_typo_or_an_accent(client, conn, typed, title):
@@ -57,6 +58,23 @@ def test_a_title_is_found_through_a_plural_a_typo_or_an_accent(client, conn, typ
     _show(conn, "2", "Something Else")
 
     assert _titles(client, typed) == [title]
+
+
+# A year typed last is looked for with and without it, and neither may bring the swapped word.
+@pytest.mark.parametrize("typed", ["form", "form 2022"])
+def test_two_letters_are_not_swapped_while_a_title_holds_the_words_as_typed(client, conn, typed):
+    _show(conn, "1", "A Form of Hope")
+    _show(conn, "2", "From Here On")
+    conn.execute("UPDATE media_items SET year = 2022 WHERE id = '2'")
+    conn.commit()
+
+    assert _titles(client, typed) == ["A Form of Hope"]
+
+
+def test_two_letters_swapped_are_forgiven_where_no_title_holds_the_words(client, conn):
+    _show(conn, "1", "Letters From Home")
+
+    assert _titles(client, "form") == ["Letters From Home"]
 
 
 def test_the_spin_offs_are_found_too(client, conn):
@@ -77,10 +95,13 @@ def test_a_title_holding_what_was_typed_ranks_before_a_forgiven_one(client, conn
     assert _titles(client, "bad hair days") == ["Bad Hair Days", "Bad Hair Day"]
 
 
-@pytest.mark.parametrize("typed", ["dune", "cars"])
+# Another letter, a swap of letters apart, and a swap in a word of three.
+@pytest.mark.parametrize("typed", ["dune", "cars", "tlas", "cta"])
 def test_a_short_word_is_not_stretched_to_another(client, conn, typed):
     _show(conn, "1", "June")
     _show(conn, "2", "Bars")
+    _show(conn, "3", "Salt")
+    _show(conn, "4", "Cat")
 
     assert _titles(client, typed) == []
 

@@ -140,6 +140,19 @@ const scenarios = {
     return out;
   },
 
+  // A library's disk that is full, alone and beside a problem that stops more than it.
+  async fullDisk() {
+    const libraries = [{ kind: 'movie', folder: '/media/films', state: 'ok', full: true }];
+    const out = {};
+    for (const [name, data] of [['alone', read('ready', [], { libraries })],
+      ['warned', read('care', [renames], { libraries })], ['stopped', read('stop', [down], { libraries })]]) {
+      const p = page(() => data);
+      await p.open('settings');
+      out[name] = p.entry();
+    }
+    return out;
+  },
+
   // When it reads: as the list or Overview is shown, once from another section, never for
   // Downloading, which reads for itself.
   async reads() {
@@ -212,6 +225,12 @@ const scenarios = {
     E.data = read('ready', []);
     q.ctx.MM.settings.downloadingSummary.paint();
     return { stale, warned, kept: q.kept() };
+  },
+
+  // What is said where TMDB alone is missing, the same to a home that never asked for a title.
+  async noTmdb() {
+    const data = read('stop', []);
+    return page(() => data).ctx.MM.settings.downloadingWords.problem(problem('no_tmdb', 'stop', 'tmdb'), data).text;
   },
 
   async unread() {

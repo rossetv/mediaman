@@ -906,17 +906,10 @@
 
   /* ── What you like ── */
 
-  /* The app's own files at the version of the page's own bundle. */
-  function versioned(url) {
-    var bundle = document.querySelector('script[src^="/static/bundle/watch.js"]');
-    var v = bundle && /[?&]v=([^&#]+)/.exec(bundle.getAttribute('src'));
-    return url + (v ? '?v=' + v[1] : '');
-  }
-
   var checkedIn = false; // once the check-in has been opened, by anyone, it is no longer due by itself
   function openCheckin(opts) {
     checkedIn = true;
-    return Promise.all([style(versioned('/static/css/_taste_checkin.css')), script(versioned('/static/js/profile-taste-checkin.js'))]).then(function () {
+    return Promise.all([style(root.getAttribute('data-taste-style')), script(root.getAttribute('data-taste-script'))]).then(function () {
       return window.MMTasteCheckin ? window.MMTasteCheckin.open(opts || {}) : false;
     }, function () {
       if (!opts || opts.from !== 'auto') window.UIFeedback.error(FAILED);

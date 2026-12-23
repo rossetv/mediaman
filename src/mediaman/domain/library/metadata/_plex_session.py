@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging as _logging
 import re as _re
 from typing import Any
@@ -193,17 +194,16 @@ class _SafePlexSession(http_requests.Session):
                     "plex._read_capped: non-integer Content-Length %r; streaming without pre-check",
                     declared,
                 )
-        buf = bytearray()
+        body = io.BytesIO()
         for chunk in response.iter_content(chunk_size=65536):
             if not chunk:
                 continue
-            # Check *before* extending so the buffer never exceeds the cap,
-            # even momentarily — the previous extend-then-check left a peak
-            # of ``max_bytes + chunk_size``.
-            if len(buf) + len(chunk) > max_bytes:
+            # Check *before* writing, so the buffer never exceeds the cap even momentarily.
+            if body.tell() + len(chunk) > max_bytes:
                 raise _PlexBodyTooLarge(f"Plex response body exceeded cap of {max_bytes} bytes")
-            buf.extend(chunk)
-        return bytes(buf)
+            body.write(chunk)
+        # CPython hands over the buffer itself here, not a copy of it.
+        return body.getvalue()
 
 
 class _PlexBodyTooLarge(Exception):

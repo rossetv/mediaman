@@ -22,7 +22,6 @@ from mediaman.domain.library.following import still_fetched
 from mediaman.domain.scheduled_actions import format_expiry
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.shared.audit import log_audit
 from mediaman.shared.format import days_ago, media_type_badge, normalise_media_type
 from mediaman.shared.format import format_bytes as _format_bytes
 from mediaman.shared.time import now_iso, now_utc, parse_iso_strict_utc
@@ -30,7 +29,6 @@ from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER
 from mediaman.web.repository.kept import (
     KeepRow,
-    delete_protections,
     fetch_keep,
     fetch_protected_items,
     fetch_seasons_for_show,
@@ -43,7 +41,7 @@ from mediaman.web.repository.kept import (
 )
 from mediaman.web.repository.library_query import protection_label
 from mediaman.web.responses import respond_err, respond_ok
-from mediaman.web.routes.kept_show import KeepRead, keep_changed
+from mediaman.web.routes.kept_show import KeepRead, end_keeps, keep_changed
 from mediaman.web.routes.kept_show import router as _kept_show_router
 
 _UNPROTECT_LIMITER = RateLimiter(
@@ -143,15 +141,7 @@ def api_unprotect(
         conn.execute("BEGIN IMMEDIATE")
         if read is not None and not same_keep(read.row(), fetch_keep(conn, media_item_id)):
             return keep_changed()
-        removed = delete_protections(conn, media_item_id)
-        if removed:
-            log_audit(
-                conn,
-                media_item_id,
-                "unprotected",
-                f"Protection removed by {username} ({removed} keep{'s' if removed != 1 else ''})",
-                actor=username,
-            )
+        removed = end_keeps(conn, media_item_id, username)
 
     if not removed:
         return respond_err("not_found", status=404, message="No active protection found")

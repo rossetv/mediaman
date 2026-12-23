@@ -28,7 +28,7 @@ from mediaman.web.mcp import confirm, registry
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared, library
 from mediaman.web.routes.library_api import _KEEP_LIMITER
-from tests.helpers.factories import insert_media_item
+from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.unit.web.mcp.conftest import BASE, connect
 from tests.unit.web.mcp.test_server import _app, _rpc
 
@@ -240,6 +240,27 @@ def test_an_admin_lists_the_library_with_filters_and_season_ids(conn, admin):
     shows = library.library_list(kind="tv").structured_content["items"]
     assert shows[0]["title"] == "The Show" and shows[0]["kind"] == "tv"
     assert [s["item"] for s in shows[0]["seasons"]] == ["s1"]
+
+
+def test_the_list_says_a_title_kept_under_another_key_is_kept(conn, admin):
+    for key, show in (("s1", "show1"), ("s2", "show2")):
+        insert_media_item(
+            conn,
+            id=key,
+            title="The Show",
+            show_title="The Show",
+            media_type="tv_season",
+            season_number=1,
+            show_rating_key=show,
+            plex_rating_key=f"rk-{key}",
+        )
+        conn.execute("UPDATE media_items SET tvdb_id = 7 WHERE id = ?", (key,))
+    insert_scheduled_action(conn, media_item_id="s2", action="protected_forever", token="t-s2")
+    conn.commit()
+
+    shows = library.library_list(kind="tv").structured_content["items"]
+
+    assert [(s["kept"], [n["kept"] for n in s["seasons"]]) for s in shows] == [(True, [True])] * 2
 
 
 def test_a_bad_filter_is_explained(conn, admin):

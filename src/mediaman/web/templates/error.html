@@ -4,8 +4,8 @@
 
 {% block title %}{{ title }} · mediaman{% endblock %}
 
-{% block head %}<link rel="stylesheet" href="/static/css/_error.css?v={{ static_v }}">
-{% if not in_app %}<link rel="stylesheet" href="/static/css/_share.css?v={{ static_v }}">{% endif %}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/_error.css?v={{ asset_v('css/_error.css') }}">
+{% if not in_app %}<link rel="stylesheet" href="/static/css/_share.css?v={{ asset_v('css/_share.css') }}">{% endif %}{% endblock %}
 
 {# A person who must change their password first reaches no other page: no nav, remote or Play on. #}
 {% set signed_out_page = shut_out|default(false) %}

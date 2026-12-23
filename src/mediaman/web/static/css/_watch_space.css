@@ -586,7 +586,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
    part's dot stands before it, and the dot of a part that starts a line falls in a clipped gutter, so
    no line starts or ends with one. */
 .space-heavy__row > small { --dot: 10px; grid-area: 3 / 2 / 4 / 4; display: flex; flex-wrap: wrap; min-width: 0; margin-left: calc(-1 * var(--dot)); clip-path: inset(0 0 0 var(--dot)); font-size: calc(12rem / 17); line-height: 1.35; color: var(--t3); }
-.space-heavy__row > small > span { white-space: nowrap; }
+.space-heavy__row > small > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space-heavy__row > small > span::before { content: "·"; display: inline-block; width: var(--dot); text-align: center; font-weight: 400; color: var(--t3); }
 .space-heavy__row > .space-line { grid-area: 4 / 2 / 5 / 4; }
 .space-heavy__size { grid-area: 2 / 3; align-self: baseline; text-align: right; font-size: calc(14rem / 17); line-height: 1.3; white-space: nowrap; font-variant-numeric: tabular-nums; }

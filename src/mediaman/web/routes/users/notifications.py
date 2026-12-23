@@ -17,6 +17,7 @@ from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.db import get_db
 from mediaman.web.cookies import require_session_token
 from mediaman.web.responses import not_found, respond_ok
+from mediaman.web.routes.watch.catalog_api import mail_of
 
 router = APIRouter()
 
@@ -35,9 +36,15 @@ def _answer(request: Request, username: str) -> Response:
     choices = user_choices(conn, username)
     if choices is None:
         return not_found()
-    mail_ready = load_mailer(conn, request.app.state.config.secret_key) is not None
+    secret = request.app.state.config.secret_key
+    email = get_user_email(conn, username)
     return respond_ok(
-        {**choices, "email": get_user_email(conn, username), "mail_ready": mail_ready}
+        {
+            **choices,
+            "email": email,
+            "mail_ready": load_mailer(conn, secret) is not None,
+            "mail": mail_of(conn, secret, username, email),
+        }
     )
 
 

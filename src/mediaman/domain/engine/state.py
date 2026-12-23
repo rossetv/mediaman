@@ -1420,6 +1420,8 @@ _WRONG_COPIES_SQL = (
     f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
     # Not one a person said is the show's.
     " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
+    # Nor one of a day yet to come, as a clock that was wrong left it.
+    " AND b.created_at <= strftime('%Y-%m-%dT%H:%M:%f', 'now')"
 )
 
 

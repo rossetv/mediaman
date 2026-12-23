@@ -58,6 +58,15 @@ function run(pictures) {
 run(Object.values(before));
 Object.values(events).forEach(([type, img]) => listeners[type] && listeners[type]({ target: img }));
 const marked = (img) => 'broken' in img.dataset;
+/* A picture inside a <picture>, in a box that draws its own stand-in. */
+function inPicture() {
+  let noart = false;
+  const box = { hasAttribute: (a) => a === 'data-tint', setAttribute: (a) => { if (a === 'data-noart') noart = true; } };
+  const img = image(['data-broken-on-error'], 0, 0);
+  img.parentNode = { tagName: 'PICTURE', hasAttribute: () => false, parentNode: box };
+  listeners.error({ target: img });
+  return noart;
+}
 /* A picture with one more to try: its mark, its address and whether it is between the two, at each step. */
 function retried(first, second, early) {
   const img = image(ART, ...first, early);
@@ -244,6 +253,6 @@ function crowd(n, answerMs, inView = []) {
 }
 const crowds = { quick: crowd(100, 2), slow: crowd(100, 5000) };
 const seenFirst = crowd(40, 5000, [37, 39]).firstAsked;
-process.stdout.write(JSON.stringify({ tries, crowds, seenFirst, fits, retries, copies, marks: Object.fromEntries(
+process.stdout.write(JSON.stringify({ inPicture: inPicture(), tries, crowds, seenFirst, fits, retries, copies, marks: Object.fromEntries(
   Object.entries(events).map(([k, [, img]]) => [k, marked(img)])
     .concat(Object.entries(before).map(([k, img]) => [k, marked(img)]))) }));

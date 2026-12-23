@@ -257,15 +257,28 @@ def test_a_newsletter_sent_in_the_background_is_followed_and_its_outcome_told_in
     for case in ("shapeless", "lost"):
         assert out[case]["said"]["ok"] == [] and len(out[case]["said"]["err"]) == 1, case
     # a send that was accepted and then lost track of is never put as one to try again
-    assert "History" in out["lost"]["said"]["err"][0]
-    # and it says when the send began, to find it in History by
-    assert re.search(r"A send started at \d{1,2}[:.]\d{2}", out["lost"]["said"]["err"][0])
+    for case in ("lost", "halfSent", "unanswered"):
+        words = out[case]["said"]["err"][0]
+        assert re.fullmatch(r"This started at \d\d:\d\d and may already have gone out\.", words), (
+            case
+        )
     # a send the server named is followed by its name, so a newer send's outcome is not taken
     assert out["named"]["urls"] == ["/api/newsletter/send/status?send_id=a%20b"] * 2
     assert out["sent"]["urls"] == ["/api/newsletter/send/status"] * 2
     for case, seen in out.items():
         assert seen["disabled"] is False, case
         assert "undefined" not in seen["shown"], case
+
+
+def test_the_line_beside_the_send_button_says_when_the_last_one_went_and_to_how_many() -> None:
+    out = _run("newsletterFollows")
+    latest = r"Last sent today at \d\d:\d\d to 2 people\."
+    assert out["line"]["before"] == "Last sent 6\u00a0Mar 2020 to 1 person."
+    assert re.fullmatch(latest, out["line"]["after"])
+    assert out["sent"]["before"] == out["sent"]["after"] == ""  # never sent
+    # after losing track, it is read again, also when mediaman does not answer at once
+    for case in ("halfSent", "unanswered"):
+        assert re.fullmatch(latest, out[case]["after"]), case
 
 
 def test_panels_say_whether_they_are_open_and_give_the_focus_back() -> None:
@@ -335,13 +348,13 @@ def test_a_refused_save_brings_the_refused_field_out_from_under_the_bar() -> Non
 
 def test_refused_field_is_named_by_its_label_in_a_sentence() -> None:
     text = _run("fieldError")["text"]
-    assert "Base URL must start with http:// or https://." in text
-    assert "must be between 1 and 365 days." in text
+    assert "Web address: enter an address that starts with http:// or https://." in text
+    assert "enter a number from 1 to 365 days." in text
     # a label that already names the unit does not have it said twice
-    assert "Minimum age must be between 1 and 365 days." in text
+    assert "Minimum age: enter a number from 1 to 365 days." in text
     assert "in days must" not in text
     # a field the page does not show falls back to its key in words
-    assert "Mystery key is not valid." in text
+    assert "Mystery key: that value can’t be saved." in text
     assert "base_url" not in text and "got" not in text
 
 
@@ -351,13 +364,13 @@ def test_each_refused_field_is_marked_with_its_reason_until_it_is_edited() -> No
     assert out["url"] == {
         "invalid": "true",
         "reasonClass": reason_class,
-        "reason": "Base URL needs a server name after http:// or https://.",
+        "reason": "Web address: add a server name after http:// or https://.",
         "describedBy": "base_url-refused",
     }
     assert out["age"] == {
         "invalid": "true",
         "reasonClass": reason_class,
-        "reason": "Minimum age must be between 1 and 365 days.",
+        "reason": "Minimum age: enter a number from 1 to 365 days.",
         "describedBy": "min_age_days-refused",
     }
     assert out["ageReasonEndsRow"] == "min_age_days-refused"
@@ -399,7 +412,7 @@ def test_a_refused_address_is_left_out_and_the_other_edits_are_saved() -> None:
 def test_a_number_outside_its_range_is_refused_before_it_is_sent() -> None:
     out = _run("rangeChecked")
     assert out["sentHigh"] == 0
-    assert out["status"] == "Grace period must be between 1 and 90 days."
+    assert out["status"] == "Grace period: enter a number from 1 to 90 days."
     assert (out["invalid"], out["focus"]) == ("true", True)
     assert out["sentLow"] == 0
     assert out["sentInRange"] == [90]
@@ -565,7 +578,7 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
     assert _run("libraryCount") == {
         "unreachable": "3 selected",
         "none": "3 selected",
-        "oneGone": "2 of 3 selected",
+        "oneGone": "3 of 4 selected",
     }
 
 
@@ -1606,7 +1619,8 @@ def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_t
     assert out["plexSaved"] == {"asked": 2, "pills": ["1", "2"], "rows": True}
     assert out["failed"]["asked"] == 3 and out["failed"]["retry"] is True
     assert "reload" not in out["failed"]["note"]
-    assert out["retried"] == {"asked": 4, "pills": ["3"]}
+    # the library still ticked and not on this server stays, to be unticked
+    assert out["retried"] == {"asked": 4, "pills": ["3", "1"]}
     # only the read made as the page opens takes one already on its way
     assert out["tookARecentRead"] == [True, False, False, False]
 
@@ -1762,7 +1776,7 @@ def test_a_refused_field_of_a_hidden_mail_provider_brings_that_provider_up() -> 
     # the row holds the reason under the field, so it is the row that is brought out from under the bar
     assert out["revealed"] == ["fld-row"]
     # the bar says why, as it does for a refusal over a field in view
-    assert out["status"].endswith("host must be a host name or an IP address.")
+    assert out["status"].endswith("host: enter a host name or an IP address.")
 
 
 def test_bringing_up_a_refused_mail_provider_keeps_what_was_typed_for_the_one_left() -> None:
@@ -1774,10 +1788,10 @@ def test_bringing_up_a_refused_mail_provider_keeps_what_was_typed_for_the_one_le
 
 def test_a_refused_field_is_given_the_servers_reason() -> None:
     out = _run("fieldReasons")
-    assert out["smtp_port"] == "SMTP port must be a number from 1 to 65535."
-    assert out["ses_region"] == "Amazon SES region must be an AWS region, such as eu-west-1."
-    assert out["smtp_host"] == "SMTP server must be a host name or an IP address."
-    assert out["smtp_from_address"] == "SMTP from address must be an email address."
+    assert out["smtp_port"] == "SMTP port: enter a number from 1 to 65535."
+    assert out["ses_region"] == "Amazon SES region: enter an AWS region, such as eu-west-1."
+    assert out["smtp_host"] == "SMTP server: enter a host name or an IP address."
+    assert out["smtp_from_address"] == "SMTP from address: enter an email address."
 
 
 def test_a_shorter_email_card_at_the_end_of_the_list_leaves_the_select_where_it_was() -> None:
@@ -1801,3 +1815,13 @@ def test_a_user_row_shows_the_address_and_which_emails_they_get() -> None:
         ["d@x.example", ["Emails off"], "Change email"],
         ["No email", [], "Add email"],
     ]
+
+
+def test_a_ticked_library_plex_no_longer_lists_can_be_unticked() -> None:
+    assert _run("goneLibrary") == {
+        "down": [],
+        "kept": ["1", "9"],
+        "up": [["Films", "true"], ["No longer in Plex", "true"]],
+        "unticked": [["Films", "true"], ["No longer in Plex", "false"]],
+        "sent": ["1"],
+    }

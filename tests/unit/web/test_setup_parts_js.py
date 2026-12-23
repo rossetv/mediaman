@@ -73,20 +73,9 @@ def test_a_folder_mediaman_cannot_see_is_asked_for_before_anything_is_saved():
     assert seen["done"] == [["plex", "Attic Box is connected"]]
 
 
-def test_a_folder_still_waiting_is_asked_about_again_in_the_plex_row():
-    seen = _out()["waitingFolder"]
-    assert "Is its disk connected?" in seen["before"] and "/media/films" in seen["before"]
-    assert "Plex still lists 3 titles in this folder." in seen["before"]
-    assert (seen["yes"], seen["still"]) == (1, False)
-
-
-def test_setup_asks_about_each_empty_folder_and_sends_only_the_yes():
-    seen = _out()["emptyFolders"]
-    question = "This folder is empty. Is its disk connected?"
-    # What Plex still lists there is said before the yes, of the folder it is said of.
-    assert seen["asked"] == [[question, "/media/films", True], [question, "/media/telly", False]]
-    assert seen["yes"] == ["/api/engine/roots/5/connected"]
-    assert seen["done"] == 1
+def test_what_there_is_to_know_of_a_chosen_folder_is_said_and_setup_goes_on():
+    seen = _out()["saidOfFolders"]
+    assert seen == {"told": ["/media/films is empty now."], "done": 1}
 
 
 def test_the_line_over_the_libraries_says_where_new_titles_will_go():
@@ -123,6 +112,10 @@ def test_a_pasted_tmdb_token_is_checked_then_saved_and_leaves_the_page():
 
 def test_a_token_tmdb_refuses_is_not_saved_and_stays_to_be_put_right():
     assert _out()["refusedToken"] == {"kept": True, "invalid": True, "saves": 0, "done": []}
+
+
+def test_every_paste_of_a_token_is_checked_however_long_the_one_before_it():
+    assert _out()["pastedOver"] == {"first": 1, "over": 2, "untold": 3, "again": 4, "typed": 4}
 
 
 def test_a_token_typed_by_hand_is_checked_only_once_entered():

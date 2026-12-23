@@ -15,10 +15,10 @@
 
 {% block head %}
 {# Not deferred: they mark a page opened straight after signing in before the first paint. #}
-<script src="/static/js/fade-in.js?v={{ static_v }}" data-on-request></script>
-<script src="/static/js/watch/arrive.js?v={{ static_v }}"></script>
-<link rel="stylesheet" href="/static/bundle/watch.css?v={{ static_v }}">
-{% if is_admin %}<link rel="stylesheet" href="/static/bundle/watch-admin.css?v={{ static_v }}">{% endif %}
+<script src="/static/js/fade-in.js?v={{ asset_v('js/fade-in.js') }}" data-on-request></script>
+<script src="/static/js/watch/arrive.js?v={{ asset_v('js/watch/arrive.js') }}"></script>
+<link rel="stylesheet" href="/static/bundle/watch.css?v={{ asset_v('bundle/watch.css') }}">
+{% if is_admin %}<link rel="stylesheet" href="/static/bundle/watch-admin.css?v={{ asset_v('bundle/watch-admin.css') }}">{% endif %}
 {% endblock %}
 
 {% macro row_section(row) -%}
@@ -52,19 +52,21 @@
 {%- endmacro %}
 
 {# Shown in place of the rows when the library has nothing; Discover rows, when there are any, load under it. #}
-{% macro empty_library(is_admin, tmdb_configured, library_total) -%}
+{% macro empty_library(is_admin, tmdb_configured, libraries_picked, library_total) -%}
 <section class="watch-empty">
   {{ icon("i-film", "watch-empty__icon") }}
   <h1 class="watch-empty__title">Nothing to watch yet</h1>
   {% if is_admin %}
   <p class="watch-empty__text">
     {% if library_total %}Watch can’t open what the scans found. Press Sync now in Settings, or see all titles below.
-    {% else %}Your library is empty.
-    {% if tmdb_configured %}Press Sync now in Settings, or search for something to download.
-    {% else %}Pick the libraries to scan in Settings, then press Sync now under General & Schedule. Connect TMDB there too to search for titles to download.{% endif %}{% endif %}
+    {% elif not libraries_picked %}Pick the libraries to scan{% if tmdb_configured %}, or search for something to download.{% else %}, and connect TMDB to search for titles to download.{% endif %}
+    {% elif tmdb_configured %}Nothing has been found in your libraries yet. Press Sync now in Settings, or search for something to download.
+    {% else %}Nothing has been found in your libraries yet. Connect TMDB to search for titles to download.{% endif %}
   </p>
   <div class="watch-actions">
-    <a class="btn btn--lg watch-btn--play" href="/settings#setg-general">Open Settings</a>
+    {% if not library_total and not libraries_picked %}<a class="btn btn--lg watch-btn--play" href="/settings/libraries">Choose libraries</a>{% endif %}
+    {% if not library_total and not tmdb_configured %}<a class="btn btn--lg {{ 'watch-btn--play' if libraries_picked else 'btn--secondary' }}" href="/settings/integrations/tmdb">Connect TMDB</a>{% endif %}
+    {% if library_total or (libraries_picked and tmdb_configured) %}<a class="btn btn--lg watch-btn--play" href="/settings#setg-general">Open Settings</a>{% endif %}
   </div>
   {% else %}
   <p class="watch-empty__text">The library is empty for now. Check back soon, or ask whoever runs mediaman.</p>
@@ -100,7 +102,7 @@
     {% set shelf = [] if watch_error else rows %}
     {% set doors = [] if watch_error else doors %}
     <div class="watch-rows">
-      {% if not shelf and not doors and not watch_error %}{{ empty_library(is_admin, tmdb_configured, library_total) }}{% endif %}
+      {% if not shelf and not doors and not watch_error %}{{ empty_library(is_admin, tmdb_configured, libraries_picked, library_total) }}{% endif %}
       {% if dl_open %}<noscript><section class="dl-noscript" aria-labelledby="dl-noscript-title">
         <h2 class="watch-row__title" id="dl-noscript-title">Downloading</h2>
         {% set dl_says = {'ready': 'Ready to watch', 'almost_ready': 'Almost ready', 'needs_attention': 'Needs attention',
@@ -176,9 +178,9 @@
 </div>
 
 <script type="application/json" id="watch-page-data">{{ page_data | tojson }}</script>
-<script src="/static/bundle/watch.js?v={{ static_v }}" defer></script>
-{% if is_admin %}<script src="/static/bundle/watch-admin.js?v={{ static_v }}" defer></script>{% endif %}
-<script src="/static/bundle/watch-start.js?v={{ static_v }}" defer></script>
+<script src="/static/bundle/watch.js?v={{ asset_v('bundle/watch.js') }}" defer></script>
+{% if is_admin %}<script src="/static/bundle/watch-admin.js?v={{ asset_v('bundle/watch-admin.js') }}" defer></script>{% endif %}
+<script src="/static/bundle/watch-start.js?v={{ asset_v('bundle/watch-start.js') }}" defer></script>
 {% endblock %}
 
 {% block overlays %}{# The sign-in page's two lights: the frame the two pages meet on, as one signs in or out. #}

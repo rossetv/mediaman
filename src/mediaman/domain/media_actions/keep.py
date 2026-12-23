@@ -44,6 +44,11 @@ class KeepResult:
     kept_at: str
 
 
+def kept_words(duration: str) -> str:
+    """What the record of a keep for *duration* starts with."""
+    return "Kept forever" if duration == "forever" else f"Kept for {duration}"
+
+
 def keep_item(
     conn: sqlite3.Connection,
     media_id: str,
@@ -71,7 +76,7 @@ def keep_item(
         )
     now = now_utc()
     decision = resolve_keep_decision(duration, days=VALID_KEEP_DURATIONS[duration], now=now)
-    detail = f"Kept for {duration} by admin ({user})"
+    detail = f"{kept_words(duration)} by admin ({user})"
     if via != "web":
         detail += f" via {via}"
     try:

@@ -61,9 +61,9 @@ def _password_changed(conn: sqlite3.Connection, username: str) -> dict[str, str]
     return {"at": at.isoformat(), "text": format_day_month(at, long_month=True)}
 
 
-def _notify_summary(email: str | None, choices: Choices) -> str:
+def _notify_summary(email: str | None, choices: Choices, *, no_address: bool) -> str:
     if not email:
-        return "Add an email"
+        return "No email" if no_address else "Add an email"
     on = choices["weekly"] + choices["ready"] + choices["updates"]
     return "All on" if on == 3 else "All off" if on == 0 else f"{on} of 3 on"
 
@@ -96,6 +96,8 @@ def account_page(request: Request) -> Response:
     email = get_user_email(conn, username)
     sender = link_sender(conn, request.app.state.config.secret_key)
     choices = user_choices(conn, username) or {"weekly": False, "ready": False, "updates": False}
+    # Mail is set up, but no link that confirms an address could be opened.
+    no_address = sender is not None and not sender[1]
     templates = cast(Jinja2Templates, request.app.state.templates)
     response = templates.TemplateResponse(
         request,
@@ -105,8 +107,9 @@ def account_page(request: Request) -> Response:
             "email": email,
             "pending_email": _pending_email(conn, username, sender),
             "choices": choices,
-            "notify_summary": _notify_summary(email, choices),
+            "notify_summary": _notify_summary(email, choices, no_address=no_address),
             "mail_ready": sender is not None,
+            "no_address": no_address,
             "password_changed": _password_changed(conn, username),
             "picture": _picture(conn, username),
             "auto_ask": assist_repo.asks_on_its_own(

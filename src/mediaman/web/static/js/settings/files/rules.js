@@ -487,7 +487,8 @@
       }
       select.value = lang;
       q('langnote').textContent = profile.preferred_language
-        ? 'Wins between equal copies, and is never traded for another language.' : 'Settles a tie between copies.';
+        ? 'Comes before picture quality, and a copy in it is never swapped for another language.'
+        : 'Takes copies in the original language, or naming none.';
       if (lang) {
         var name = (LANGUAGES.filter(function (l) { return l[0] === lang; })[0] || [lang, lang])[1];
         q('onlylbl').textContent = lang === 'orig' ? 'Only the original language' : 'Only ' + name;
@@ -615,7 +616,6 @@
       v.body.querySelector('[data-rules]').replaceWith(v.card.el);
       v.folder = F.folderBlock(id, bare);
       v.body.querySelector('[data-folder]').replaceWith(v.folder.el);
-      v.body.querySelector('.setg-block-hd').after(v.folder.ask);
       v.where = null;
       drawWhere(v);
       if (made) F.changed();
@@ -629,7 +629,7 @@
       }
       if (why === 'saved') v.mark = null;
       v.card.sync();
-      v.folder.sync();
+      v.folder.sync(why);
       drawWhere(v);
     },
     shown: flash,

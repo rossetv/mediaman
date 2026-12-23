@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import re
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -82,9 +83,9 @@ _PANE_ASSETS = re.compile(r'data-(?:styles|scripts)="([^"]*)"')
 
 @pytest.fixture
 def get_page(conn, secret_key, authed_client):
-    """``get_page(path, signed_in)``: the CSS and JS a page of the app loads, and the version."""
+    """``get_page(path, signed_in)``: the CSS and JS a page of the app loads, and ``asset_v``."""
 
-    def _get(path: str, signed_in: bool) -> tuple[list[str], str]:
+    def _get(path: str, signed_in: bool) -> tuple[list[str], Callable[[str], str]]:
         set_connection(conn)
         app = create_app()
         app.state.config = SimpleNamespace(secret_key=secret_key)
@@ -98,7 +99,7 @@ def get_page(conn, secret_key, authed_client):
         page = client.get(path, follow_redirects=False)
         assert "text/html" in page.headers["content-type"]
         panes = [u for a in _PANE_ASSETS.findall(page.text) for u in a.split()]
-        return _LOADED.findall(page.text) + panes, app.state.templates.env.globals["static_v"]
+        return _LOADED.findall(page.text) + panes, app.state.templates.env.globals["asset_v"]
 
     return _get
 
@@ -117,10 +118,13 @@ def get_page(conn, secret_key, authed_client):
         ("/unsubscribe", False),
     ],
 )
-def test_a_rendered_page_loads_its_css_and_js_with_the_version(get_page, path, signed_in):
-    loaded, version = get_page(path, signed_in)
+def test_a_rendered_page_names_each_css_and_js_by_its_own_digest(get_page, path, signed_in):
+    loaded, asset_v = get_page(path, signed_in)
     assert loaded
-    assert [u for u in loaded if not u.endswith(f"?v={version}")] == []
+    named = {u: urlsplit(u).path.removeprefix("/static/") for u in loaded}
+    assert [
+        u for u, p in named.items() if not asset_v(p) or not u.endswith(f"?v={asset_v(p)}")
+    ] == []
 
 
 def test_watch_with_downloading_open_loads_no_script_twice_for_an_admin(get_page):
@@ -130,19 +134,24 @@ def test_watch_with_downloading_open_loads_no_script_twice_for_an_admin(get_page
     assert sorted(files) == sorted(set(files))
 
 
-def test_static_version_changes_with_a_file_and_stays_put_otherwise(tmp_path):
+def test_a_changed_file_gets_a_new_digest_and_the_others_keep_theirs(tmp_path):
     (tmp_path / "a.css").write_text("a{}")
-    first = _static_version(tmp_path).digest
-    assert _static_version(tmp_path).digest == first
+    (tmp_path / "b.css").write_text("b{}")
+    first = _static_version(tmp_path)
+    assert _static_version(tmp_path).assets == first.assets
     (tmp_path / "a.css").write_text("a{color:red}")
-    assert _static_version(tmp_path).digest != first
+    later = _static_version(tmp_path)
+    assert later.assets["a.css"] != first.assets["a.css"]
+    assert later.assets["b.css"] == first.assets["b.css"]
+    # The TV's page loads itself anew on a change to any file.
+    assert later.digest != first.digest
 
 
-def test_pages_get_the_version_from_the_app(guarded_app):
+def test_pages_get_the_digests_from_the_app(guarded_app):
     app, _ = guarded_app
     env = app.state.templates.env
-    html = env.from_string('<link href="/static/css/x.css?v={{ static_v }}">').render()
-    assert re.search(r"x\.css\?v=[0-9a-f]{12}\"", html)
+    html = env.from_string("{{ asset_v('css/_base.css') }}").render()
+    assert re.fullmatch(r"[0-9a-f]{12}", html)
 
 
 def _bundle_answer(accept: str | None, if_none_match: str | None = None):

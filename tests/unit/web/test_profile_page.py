@@ -14,6 +14,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.avatars import drawn
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import avatars
+from mediaman.web.routes import account
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.users import email_change as email_change_route
@@ -462,6 +463,7 @@ def test_the_email_row_says_when_mail_is_not_set_up(
         return await call_next(request)
 
     if ready:
+        insert_settings(conn, base_url="https://watch.example.org")
         for key in ("mailgun_domain", "mailgun_api_key", "mailgun_from_address"):
             conn.execute(
                 "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, 'x', 0, 'x')",
@@ -554,6 +556,36 @@ def test_the_notification_switches_are_off_and_unavailable_until_there_is_an_ema
     assert _notify_switches(html) == dict.fromkeys(("weekly", "ready", "updates"), ("false", True))
     assert "Add an email to get these." in html
     assert re.search(r'id="account-row-email".*?Add an email', html, re.S)
+
+
+def test_no_email_is_asked_for_while_no_link_could_be_mailed(
+    app_factory, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(account, "link_sender", lambda conn, key: (object(), ""))
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    client = authed_client(app, conn)
+    conn.execute("UPDATE admin_users SET email = NULL")
+    conn.commit()
+
+    html = client.get("/account?pane=1").text
+
+    assert "Add an email" not in html
+    assert "web address" in html
+
+
+def test_someone_with_an_email_is_told_it_cannot_be_changed_without_a_web_address(
+    app_factory, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(account, "link_sender", lambda conn, key: (object(), ""))
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    client = authed_client(app, conn)
+    conn.execute("UPDATE admin_users SET email = 'amy@example.com'")
+    conn.commit()
+
+    html = client.get("/account?pane=1").text
+
+    assert "Your email can’t be changed until mediaman has a web address." in html
+    assert "No email can be saved" not in html
 
 
 def test_an_address_waiting_for_its_link_is_shown_beside_the_one_in_use(

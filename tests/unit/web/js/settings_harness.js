@@ -1337,7 +1337,7 @@ const scenarios = {
 
   // A send the server runs in the background is followed to its end, which a toast then tells.
   async newsletterFollows() {
-    const run = async (statuses, started = { ok: true, status: 'started' }) => {
+    const run = async (statuses, started = { ok: true, status: 'started' }, lasts = []) => {
       const h = build();
       h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
         const toggle = h.add('button', { id: 'btn-send-newsletter' });
@@ -1345,16 +1345,21 @@ const scenarios = {
       h.add('div', { id: 'newsletter-recipient-list' }, panel);
       const confirm = h.add('button', { id: 'btn-confirm-newsletter', textContent: 'Send weekly email' }, panel);
       const status = h.add('span', { id: 'newsletter-send-status' }, panel);
+      const line = h.add('span', { id: 'newsletter-last' }, panel);
       const said = { ok: [], err: [] };
       const reads = [];
       h.ctx.MM.api = { poll: (fn) => fn,
         get: (u) => {
           if (u === '/api/subscribers') return Promise.resolve(people(['a@x']));
+          if (u === '/api/newsletter/last') {
+            const last = lasts.length ? lasts.shift() : null;
+            return last instanceof Error ? Promise.reject(last) : Promise.resolve({ last });
+          }
           reads.push(u);
           const next = statuses.shift();
           return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
         },
-        post: () => Promise.resolve(started),
+        post: () => (started instanceof Error ? Promise.reject(started) : Promise.resolve(started)),
         messageOf: (e, words) => words,
       };
       Object.assign(h.ctx.UIFeedback, {
@@ -1363,10 +1368,12 @@ const scenarios = {
         error: (m) => said.err.push(m),
         toast: (m) => said.ok.push(m),
       });
+      h.ctx.MM.reach = { DOUBT: 'no answer' };
       h.ctx.MM.settings.newsletter.init();
       await h.flush();
       toggle.fire('click');
       await h.flush();
+      const before = line.textContent;
       confirm.fire('click');
       await h.flush();
       const sending = { disabled: confirm.disabled, told: said.ok.length + said.err.length };
@@ -1375,11 +1382,17 @@ const scenarios = {
         await h.flush();
       }
       return {
-        sending, said, reads: reads.length, urls: reads, disabled: confirm.disabled,
+        sending, said, before, after: line.textContent, reads: reads.length, urls: reads, disabled: confirm.disabled,
         shown: [status.textContent, confirm.textContent].concat(said.ok, said.err).join(' | '),
       };
     };
+    const now = () => ({ at: new Date().toISOString(), to: 2 });
+    const old = { at: '2020-03-06T18:02:00', to: 1 };
     return {
+      line: await run([{ status: 'done', result: { ok: true, sent_to: 2 } }], undefined, [old, now()]),
+      // the server restarted half way; the line is not answered at once
+      halfSent: await run([{ status: 'idle' }], undefined, [old, new Error('down'), now()]),
+      unanswered: await run([], Object.assign(new Error('no answer'), { status: 0 }), [old, now()]),
       sent: await run([{ status: 'running' }, { status: 'done', result: { ok: true, sent_to: 2 } }]),
       partly: await run([{ status: 'done', result: { ok: true, sent_to: 1, failed: 2 } }]),
       failed: await run([{ status: 'done', result: { ok: false, error: 'send_failed', message: 'Mail refused' } }]),
@@ -1468,7 +1481,7 @@ const scenarios = {
     const save = h.add('button', { id: 'btn-save' }, bar);
     const status = h.add('span', { id: 'save-status' }, bar);
     const url = h.add('input', { id: 'base_url', type: 'text' });
-    url.setAttribute('aria-label', 'Base URL');
+    url.setAttribute('aria-label', 'Web address');
     h.add('input', { id: 'min_age_days', type: 'number' }).setAttribute('aria-label', 'Minimum age in days');
     h.ctx.MM.api = { poll: (fn) => fn,
       put: () => Promise.reject({ status: 422, data: { detail: [
@@ -1496,7 +1509,7 @@ const scenarios = {
     h.add('span', { id: 'save-status' }, bar);
     const urlRow = h.add('div', { className: 'setg-row' }, page);
     const url = h.add('input', { id: 'base_url', type: 'text' }, urlRow);
-    url.setAttribute('aria-label', 'Base URL');
+    url.setAttribute('aria-label', 'Web address');
     const ageRow = h.add('div', { className: 'setg-row' }, page);
     const box = h.add('div', { className: 'thresh-field' }, ageRow);
     const age = h.add('input', { id: 'min_age_days', type: 'number', value: '30' }, box);
@@ -2081,6 +2094,27 @@ const scenarios = {
     };
     const libs = (...ids) => () => Promise.resolve({ libraries: ids.map((id) => ({ id, title: 'L' + id })) });
     return { unreachable: await count(() => Promise.reject({})), none: await count(libs()), oneGone: await count(libs(1, 2, 3)) };
+  },
+
+  // A ticked library Plex does not list is a pill that can be unticked; Plex unreachable, none is.
+  async goneLibrary() {
+    const open = async (answer) => {
+      const h = build();
+      h.load('settings/rows.js'); h.load('settings/disk_thresholds.js');
+      const pills = h.add('div', { id: 'plex-library-pills' });
+      h.add('div', { id: 'disk-threshold-rows' });
+      h.ctx.MM.api = { poll: (fn) => fn, get: answer };
+      const libs = h.ctx.MM.settings.diskThresholds;
+      libs.init({ selectedLibs: ['1', '9'] });
+      await h.flush();
+      return { pills, libs };
+    };
+    const read = (pills) => pills.querySelectorAll('.lib-pill').map((p) => [p.textContent, p.getAttribute('aria-pressed')]);
+    const down = await open(() => Promise.reject({}));
+    const up = await open(() => Promise.resolve({ libraries: [{ id: 1, title: 'Films' }] }));
+    const out = { down: read(down.pills), kept: down.libs.getSelectedLibs(), up: read(up.pills) };
+    up.pills.querySelector('[data-lib-id="9"]').fire('click');
+    return Object.assign(out, { unticked: read(up.pills), sent: up.libs.getSelectedLibs() });
   },
 
   // A test reads the saved settings, which its button says while its card holds other values.

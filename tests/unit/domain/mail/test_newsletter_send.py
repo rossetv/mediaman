@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -9,6 +10,7 @@ import pytest
 import requests
 
 from mediaman.domain.mail.newsletter import NewsletterConfigError, send_newsletter
+from mediaman.domain.mail.newsletter.sent import read_last
 from mediaman.platform.db import init_db
 from tests.helpers.factories import (
     insert_media_item,
@@ -262,6 +264,27 @@ class TestSendNewsletterWithNewTitles:
         assert "alice@example.com" not in logged
         assert "bob@example.com" not in logged
         assert "a***@example.com" in logged
+
+    @pytest.mark.parametrize(
+        ("second", "got_it"),
+        [(SystemExit(), 2), (ValueError("bad recipient"), 1)],
+        ids=["the server stops part way", "an address is refused"],
+    )
+    def test_the_last_send_counts_those_it_really_went_to(self, db_path, second, got_it):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        readers = ["alice@example.com", "bob@example.com", "carol@example.com"]
+        readers = readers[: 3 if isinstance(second, SystemExit) else 2]
+        for reader in readers:
+            _add_reader(conn, reader)
+        _add_new_title(conn)
+        mailgun = MagicMock()
+        mailgun.send.side_effect = [None, second]
+
+        with patch(_PATCH_MAILGUN, return_value=mailgun), contextlib.suppress(SystemExit):
+            send_newsletter(conn, _SECRET_KEY, recipients=readers, mark_notified=False)
+
+        assert read_last(conn)[1] == got_it
 
     def test_multiple_recipients_each_get_an_email(self, db_path):
         conn = init_db(str(db_path))

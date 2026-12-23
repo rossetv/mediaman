@@ -224,3 +224,12 @@ def test_a_swap_pressed_elsewhere_for_the_title_is_picked_up_by_the_card_offerin
     out = _run("pressElsewhere")
     assert out["before"] == "This file can’t play here"
     assert out["after"] == "Getting another copy" and out["buttons"] == ["Back"]
+
+
+def test_the_sheet_says_the_copy_is_in_as_the_ready_notice_does() -> None:
+    assert _run("noticed") == {
+        "asked": 1,
+        "title": "Another copy is ready",
+        "listening": 0,
+        "again": 1,
+    }

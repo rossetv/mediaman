@@ -139,32 +139,57 @@ def file_quality(file_row: Row) -> q.Quality:
     return quality_named(file_row["quality_name"])
 
 
-def _languages(file_row: Row, kind: q.Kind) -> list[str]:
+def _languages(file_row: Row, profile: QualityProfile, original: str | None) -> list[str]:
     """The file's languages as stored; where those do not say which they are, as the name of
     the release it came from reads now, if that says more."""
-    stored: list[str] = json.loads(file_row["languages"] or "[]")
+    stored: list[str] = json.loads(file_row["languages"] or "[]") or [UNKNOWN]
     name = file_row["release_title"]
     if name and (MULTI in stored or UNKNOWN in stored):
-        read = parse_release(name, kind).languages
+        parsed = parse_release(name, profile.kind)
+        read = parsed.languages
+        if parsed.bare_dub:
+            # A file already here is not fetched again for a bare "Dubbed": whichever suits it.
+            return min(stored, read, key=lambda held: profile.sound(held, original))
         if read != [UNKNOWN]:
             return read
     return stored
 
 
 def file_standing(
-    file_row: Row, profile: QualityProfile, original_language: str | None = None
+    file_row: Row,
+    profile: QualityProfile,
+    original_language: str | None = None,
+    *,
+    titled: bool = False,
 ) -> Standing:
-    """The file as ``is_upgrade`` compares it, scored with ``profile``'s language rules."""
-    languages = _languages(file_row, profile.kind)
+    """The file as ``is_upgrade`` compares it, scored with ``profile``'s language rules.
+
+    *titled* says that the title of an episode in it has the word of a language."""
+    languages = _languages(file_row, profile, original_language)
+    sound = profile.file_sound(languages, original_language)
+    language_open = profile.leaves_open(languages, original_language)
+    # A home that names no language gives a file up only where its release's very name says a
+    # foreign one: what is stored may be another program's guess.
+    if sound and not (profile.preferred_language or profile.prefer_original_language):
+        name = file_row["release_title"]
+        said = parse_release(name, profile.kind).languages if name else [UNKNOWN]
+        if not profile.is_foreign(said, original_language):
+            sound = 0
+        elif titled:
+            # The word may be of the title: copies named after it are read alike, so compare
+            # them by the picture only.
+            language_open = True
     return Standing(
         quality=file_quality(file_row),
         revision=q.Revision(
             real=int(file_row["revision_real"]), version=int(file_row["revision_version"])
         ),
         score=profile.language_score(languages, original_language),
+        sound=sound,
+        third=profile.is_third(languages, original_language),
         release_group=file_row["release_group"],
         release_name=file_row["release_title"],
-        language_open=profile.leaves_open(languages, original_language),
+        language_open=language_open,
     )
 
 

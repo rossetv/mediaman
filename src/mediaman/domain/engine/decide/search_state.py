@@ -55,6 +55,8 @@ UNSURE_NO_SPACE = "unsure_no_space"
 #: How a search ends that was made as there was room at last, and that an indexer which had the
 #: release did not answer.
 UNHEARD = "unheard"
+#: How a search ends that no indexer answered.
+UNAVAILABLE = "unavailable"
 #: How a search ends that brought nothing and showed that the release a person chose is gone.
 CHOSEN_GONE = "chosen_gone"
 #: The same of one that can be taken no more, as what it was for came another way, say.
@@ -86,6 +88,10 @@ class SearchProgress:
     no_space: bool = False
     #: The latest to finish found only packs left out for their videos' names.
     unnamed_packs: bool = False
+    #: The latest to finish got no answer: from any indexer, or for the release it found.
+    unanswered: bool = False
+    #: The latest grab or reset of failures, from when these searches count; None before any.
+    counted_from: datetime | None = None
 
 
 def _season_param(unit: Unit) -> int | None:
@@ -111,7 +117,7 @@ def enqueue(
     season = _season_param(unit)
     with own_transaction(conn):
         row = conn.execute(
-            "SELECT id, priority FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+            "SELECT id, priority, reason FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
             " AND season_number IS ? AND started_at IS NULL AND finished_at IS NULL"
             " ORDER BY id LIMIT 1",
             (unit.kind, unit.title_id, season),
@@ -124,6 +130,12 @@ def enqueue(
             )
             return int(cur.lastrowid or 0)
         if priority > row["priority"]:
+            # When it was last asked for is read from here. A press that waits keeps its place,
+            # and a retry the moment what has come or been stopped since is counted from.
+            if reason == "press" and row["reason"] != "retry":
+                conn.execute(
+                    "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?", (now, row["id"])
+                )
             conn.execute(
                 "UPDATE engine_search_jobs SET reason = ?, priority = ?,"
                 " requested_by = COALESCE(?, requested_by) WHERE id = ?",
@@ -620,4 +632,6 @@ def progress_of_jobs(
         outcome=max(ended)[1] if ended else "",
         no_space=last == NO_SPACE,
         unnamed_packs=last == UNNAMED_PACKS,
+        unanswered=last in (UNAVAILABLE, "not_fetched"),
+        counted_from=start,
     )

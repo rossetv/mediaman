@@ -21,7 +21,7 @@ from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
-_TEMPLATES.env.globals["static_v"] = "v1"
+_TEMPLATES.env.globals["asset_v"] = lambda path: "v1"
 _ENGINE = ("downloading", "files")
 # The addresses of the sections the two replaced.
 _OLD = ("indexers", "clients", "engine", "profiles", "media")

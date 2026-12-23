@@ -56,6 +56,13 @@ def test_the_groups_are_not_drawn_before_it_is_known_what_they_hold(seen) -> Non
     assert seen["first"] == {"groups": [], "card": True}
 
 
+def test_downloads_that_did_not_start_send_nobody_to_a_log(seen) -> None:
+    (problem,) = judge(Facts("on", datetime(2026, 6, 1, tzinfo=UTC), not_started=True))
+    for said in (" ".join(str(part) for part in seen["words"]["notStarted"]), problem.text):
+        assert "Restart mediaman" in said
+        assert " log " not in said
+
+
 def test_red_is_where_nothing_can_download_and_amber_where_something_still_works(seen) -> None:
     colours = seen["colours"]
     spent = colours["spentAndRunningOut"]
@@ -438,12 +445,11 @@ def test_with_no_folder_chosen_the_button_leads_to_the_step_that_is_next(plex, p
     assert ("Plex" in title) is not plex
 
 
-def test_an_empty_folder_that_waits_for_a_yes_leads_to_its_library_and_is_not_called_away(
+def test_a_folder_that_takes_no_writing_leads_to_its_library_and_is_not_called_away(
     seen,
 ) -> None:
-    empty = seen["emptyFolder"]
-    assert "The films folder is empty. Say whether its disk is connected." in empty["card"]
-    assert "can’t reach" not in empty["card"]
-    assert "can’t write to the films folder. Check its permissions." in empty["locked"]
-    assert empty["to"] == ["settings/files/library-1"]
-    assert empty["file"] == ["Empty. Say whether its disk is connected."]
+    shut = seen["shutFolder"]
+    assert "can’t write to the films folder. Check its permissions." in shut["card"]
+    assert "can’t reach" not in shut["card"]
+    assert shut["to"] == ["settings/files/library-1"]
+    assert shut["file"] == ["Can’t write to it. Check its permissions."]

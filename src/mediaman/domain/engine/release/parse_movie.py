@@ -184,8 +184,17 @@ class ParsedMovie:
     unparsed: bool = True
 
 
+#: Latin letters that carry no separable accent, as post names spell them.
+LATIN_SPELT = str.maketrans(
+    {"ß": "ss", "ẞ": "SS", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE"}
+    | {"ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "þ": "th", "Þ": "TH"}
+    | {"ı": "i", "ħ": "h", "Ħ": "H"}
+)
+
+
 def _strip_accents(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    plain = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in plain if not unicodedata.combining(c)).translate(LATIN_SPELT)
 
 
 def normalise_title(title: str) -> str:
@@ -196,7 +205,7 @@ def normalise_title(title: str) -> str:
     """
     if not title or title.strip().isdigit():
         return title
-    text = _strip_accents(title.lower().replace("ß", "ss"))
+    text = _strip_accents(title.lower())
     for src, dst in (("ä", "ae"), ("ö", "oe"), ("ü", "ue")):
         text = text.replace(src, dst)
     words = [w for w in re.split(r"[\W_]+", text) if w]
