@@ -650,9 +650,8 @@
     var address = window.MMWatch.address;
     var explore = window.MMWatch.explore;
     var data = readPageData();
-    // Results mix films and shows: offered for download only where both can be.
     var can = data.can_download || {};
-    var outTitle = can.movie === false || can.show === false ? 'Not in your library' : 'Available to download';
+    var outTitle = 'Not in your library';
 
     var view = results.hidden ? 'browse' : 'results'; // what stands under the bar: browse, results or page
     var timer = null;

@@ -198,8 +198,9 @@ def close_stopped(
     seasons: Collection[int] | None,
 ) -> None:
     """*user* has just stopped the title, or these *seasons* of it: close each ask of it that this
-    ended (``_ended``), so that no mail follows. An error is logged, never raised, as the stop
-    stands."""
+    ended (``_ended``), so that no mail follows. One of the whole show that stays open keeps in
+    ``gave_up_seasons`` what was stopped of it, for its mail to count. An error is logged, never
+    raised, as the stop stands."""
     try:
         title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
         found = engine.states([key]).get(key)
@@ -230,6 +231,13 @@ def close_stopped(
                         found, row["season_number"], user is not None and bool(row["mine"]), seasons
                     )
                 ],
+            )
+            conn.executemany(
+                "UPDATE download_notifications SET gave_up_seasons = (SELECT json_group_array(value)"
+                " FROM (SELECT value FROM json_each(COALESCE(gave_up_seasons, '[]'))"
+                " UNION SELECT value FROM json_each(?)))"
+                " WHERE id = ? AND notified != 1 AND season_number IS NULL",
+                [(json.dumps(sorted(seasons or [])), row["id"]) for row in rows],
             )
     except (EngineError, sqlite3.Error):
         logger.exception("The asks of %s could not be closed after a stop", key)
@@ -404,9 +412,17 @@ def _ready_news(
         _record_poll_attempt(row.id, now_dt)
         _release_claim(conn, row)
         return None
-    if kind == "tv" and season is None and not note:
-        # A season switched off with only some of it here is not all of the show.
-        here = [s for s in state.seasons if s.number and (s.wanted or s.with_file)]
+    if kind == "tv" and season is None and ";" not in note:
+        # What was stopped of the show since it was asked for is part of it, switched off or not.
+        (said,) = conn.execute(
+            "SELECT gave_up_seasons FROM download_notifications WHERE id = ?", (row.id,)
+        ).fetchone() or (None,)
+        stopped = json.loads(said or "[]")
+        here = [
+            s
+            for s in state.seasons
+            if s.number and (s.wanted or s.with_file or s.number in stopped)
+        ]
         there, out = sum(s.with_file for s in here), sum(s.aired for s in here)
         if 0 < there < out:
             note = f"{there} of {out} episodes {'is' if there == 1 else 'are'} ready"

@@ -328,12 +328,6 @@
   }
 
 
-  /* A person's titles are films and shows: offered for download only where both can be. */
-  function notHeld() {
-    var can = stage().data.can_download || {};
-    return can.movie === false || can.show === false ? 'Not in your library' : 'Available to download';
-  }
-
   /* Without TMDB there is nothing to list: a line says so, with the way on for an admin. */
   function notSetUp(f) {
     var data = stage().data;
@@ -937,7 +931,7 @@
           var owned = watch.search.isHeld(item);
           var held = owned && !heads.tmdb;
           if (held) cards = cards.concat(head('lib', 'In your library', reply.in_library));
-          else if (!owned) cards = cards.concat(head('tmdb', notHeld(), reply.total - reply.in_library));
+          else if (!owned) cards = cards.concat(head('tmdb', 'Not in your library', reply.total - reply.in_library));
           cards.push(function () { return watch.search.tmdbCard(item, held); });
           titles++;
         });
