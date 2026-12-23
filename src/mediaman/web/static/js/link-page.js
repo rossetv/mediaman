@@ -34,6 +34,8 @@
       part.replaceChildren.apply(part, Array.from(parts[i].childNodes).map(function (node) { return document.importNode(node, true); }));
     });
     page.querySelectorAll('[data-again]').forEach(function (link) { link.hidden = false; });
+    /* The answer came when it came: a finger still tapping presses nothing it brought. */
+    window.MM.dom.placed(page);
     document.title = told.title;
     page.classList.remove('is-new');
     void page.offsetWidth; // so that a second change comes in as the first did

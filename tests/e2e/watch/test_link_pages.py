@@ -43,6 +43,10 @@ def _choices(app: WatchApp) -> tuple[bool, bool, bool]:
     return held["weekly"], held["ready"], held["updates"]
 
 
+def _pause(page: Any) -> None:
+    page.wait_for_timeout(450)  # a person's next press, not the second of a double tap
+
+
 def _open(browser: Any, app: WatchApp, what: str = "weekly", *, scripts: bool = True) -> Any:
     context = capture.new_context(browser, app.url, viewport="390", scripts=scripts)
     page = context.new_page()
@@ -66,10 +70,37 @@ def test_opening_the_link_stops_nothing_a_press_does_and_the_next_turns_it_on(br
     assert _choices(app) == (False, True, True)
     assert page.url == opened  # the page stays, so the press can be taken back on it
 
+    _pause(page)
     page.click("text=Turn it back on")
     _heading(page, "The weekly mail is on")
     assert _choices(app) == (True, True, True)
     assert page.locator(".link-page button").count() == 0
+
+
+def test_a_tap_that_lands_as_the_answer_comes_turns_nothing_back_on(browser, app):
+    page = _open(browser, app)
+    page.clock.pause_at(page.evaluate("() => Date.now() + 1000"))  # the answer and the tap at once
+    page.click(".link-page button")
+    _heading(page, "The weekly mail is off")
+
+    page.click("text=Turn it back on")
+    page.clock.run_for(1000)
+
+    page.wait_for_load_state("networkidle")
+    assert page.locator("text=Turn it back on").is_visible()
+    assert _choices(app)[0] is False
+
+
+def test_a_link_opened_again_says_the_mail_is_off_and_turns_nothing_on(browser, app):
+    page = _open(browser, app)
+    page.click(".link-page button")
+    _heading(page, "The weekly mail is off")
+
+    page.reload()
+
+    _heading(page, "The weekly mail is already off")
+    assert page.locator(".link-page button").count() == 0
+    assert page.locator("a:has-text('Open notifications')").is_visible()
 
 
 def test_the_keyboard_keeps_its_place_through_the_press(browser, app):
@@ -93,6 +124,7 @@ def test_a_press_that_never_arrived_says_nothing_changed_and_offers_it_again(bro
     assert _choices(app)[0] is True
 
     page.unroute("**/unsubscribe")
+    _pause(page)
     page.click("text=Try again")
     _heading(page, "The weekly mail is off")
 
