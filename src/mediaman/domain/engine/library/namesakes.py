@@ -73,6 +73,8 @@ _FILM_KEY = "film_namesakes:"
 #: In engine_meta, the last file whose length a look read: the next goes on after it, so that files
 #: that cannot be read never keep the others waiting.
 _READ_UP_TO = "namesakes_read_up_to"
+#: Set while the files are to be judged again soon, without waiting for the hourly look.
+_DUE = "namesakes_due"
 #: Of what is kept of a series: all its lengths were read since a file of it seemed another show's.
 _READ_THROUGH = "read_through"
 #: The most files whose length one look reads; the rest wait for the next, but for those of a show
@@ -312,6 +314,8 @@ def learn(
     it, which a title just added may be the first of."""
     kept = _kept(conn, series_id)
     _keep(conn, series_id, {**kept, "asked": now, "others": list(others)})
+    if kept.get("others", []) != list(others):
+        judge_soon(conn)
     link(conn)
 
 
@@ -356,9 +360,26 @@ def link(conn: sqlite3.Connection) -> list[int]:
         library = sorted(set().union(*(named[n] for n in known[series_id])) - {series_id})
         if was.get("library", []) != library:
             _keep(conn, series_id, {**was, "library": library})
+            judge_soon(conn)
         if library or was.get("others"):
             found.append(series_id)
     return found
+
+
+def judge_soon(conn: sqlite3.Connection, series_id: int | None = None) -> None:
+    """Have the files judged again soon, as something that judges them has changed; with
+    *series_id*, only where that show shares its name with another."""
+    if series_id is not None:
+        kept = _kept(conn, series_id)
+        if not (kept.get("library") or kept.get("others")):
+            return
+    conn.execute("INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, '1')", (_DUE,))
+
+
+def take_due(conn: sqlite3.Connection) -> bool:
+    """Whether the files are to be judged again, which the caller then does."""
+    with own_transaction(conn):
+        return conn.execute("DELETE FROM engine_meta WHERE key = ?", (_DUE,)).rowcount > 0
 
 
 # --- Files of another show ------------------------------------------------
@@ -725,9 +746,12 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[File]:
     person has settled. One no length would tell anything of has its mark taken off."""
     found = []
     for file in files_of(conn, series_id):
-        if file.said:
-            continue
         row = file.row
+        if file.said:
+            chosen = row["picked"] and row["other_show_state"] in SURE
+            if chosen and not still_anothers(file, row["other_show"]):
+                _note(conn, row, None, None)
+            continue
         if (
             file.proved
             and file.named is None
@@ -928,12 +952,17 @@ def is_anothers(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
     """Whether the file of *row* is still known as the other show's by what the guides say now."""
     if row["other_show_state"] not in SURE:
         return False
-    for file in files_of(conn, row["series_id"], only=row["id"]):
-        other, how = _weigh(file, row["length_seconds"] or 0)
-        # What its season told beside its title was so when it was marked.
-        still = how in SURE or (file.sign and how in (LENGTH, UNSURE))
-        return still and other is not None and other.label == row["other_show"]
-    return False
+    files = files_of(conn, row["series_id"], only=row["id"])
+    return any(still_anothers(file, row["other_show"]) for file in files)
+
+
+def still_anothers(file: File, label: str | None) -> bool:
+    """Whether the names and length of a file marked as surely the show of *label*'s still say so,
+    by the guides as they are now: what a move asks of it, and no other file is moved."""
+    other, how = _weigh(file, file.row["length_seconds"] or 0)
+    # What its season told beside its title was so when it was marked.
+    still = how in SURE or (file.sign and how in (LENGTH, UNSURE))
+    return bool(still) and other is not None and other.label == label
 
 
 def _judge(conn: sqlite3.Connection, file: File, length: float) -> tuple[Show | None, str | None]:

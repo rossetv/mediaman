@@ -97,10 +97,12 @@
  * What is told to these two takes no press that was not meant for it, anywhere
  * on the page and with no more to do: neither within a moment of being drawn,
  * or of coming to a stop, unless it is 'mine', nor by the second tap of a
- * double tap that began before it came. The wait is over for good after that,
- * however quick the taps go on. A question takes no click of a double click that
- * began before it, however slow. Only the buttons that did move wait, not those
- * beside them, and none that only opens what is folded.
+ * double tap that began before it came. A tap refused so starts no wait of its
+ * own: a third quick tap is timed from the one before it that was heard, and
+ * the wait is over for good after that, however quick the taps go on. A question
+ * takes no click of a double click that began before it, however slow. Only the
+ * buttons that did move wait, not those beside them, and none that only opens
+ * what is folded.
  *
  * One press of Enter or Space acts once: held down, it does nothing more until
  * it is let go, wherever the focus has gone. What repeats on purpose is typing,
@@ -243,7 +245,10 @@
         brought(was.last.get(button), was.how);
       });
     }
-    return began < unread + UNREAD_MS || (began - before.at < DOUBLE_TAP_MS && came >= before.at);
+    var soon = began < unread + UNREAD_MS || (began - before.at < DOUBLE_TAP_MS && came >= before.at);
+    // The next tap is timed from the one heard: else a third would answer what the second could not.
+    if (soon && own) press.at = before.at;
+    return soon;
   }
 
   function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }

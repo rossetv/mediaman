@@ -139,6 +139,14 @@ const scenarios = {
     const second = (gap, detail) => { const p = page(); const b = p.button(0); p.tap(b); p.dom.placed(b.parentNode, 'question'); return p.tap(b, gap - 60, detail); };
     return { doubled: [407, 461, 600].map((gap) => second(gap, 2)), own: second(461, 1) };
   },
+  /* Three taps 190 ms apart and one more: the third is no sooner heard than the second. */
+  triple() {
+    const p = page();
+    const b = p.button(0);
+    p.tap(b);
+    p.dom.placed(b);
+    return [130, 130, 130].map((gap) => p.tap(b, gap));
+  },
   /* Taps every 350 ms on what the first of them opened. */
   steady() {
     const p = page();

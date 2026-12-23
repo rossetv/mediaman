@@ -69,8 +69,6 @@ _TRIES_BESIDE = 4
 GONE = "gone"
 #: Another file is at its place than the one whose length was read.
 CHANGED = "changed"
-#: A later look did not find it to be the other show's any more.
-CLEARED = "cleared"
 #: It would be another episode of the other show than a person was told.
 RENUMBERED = "renumbered"
 _EVICTED_NO_MORE = (
@@ -210,11 +208,13 @@ class Mover:
                 "UPDATE show_moves SET waiting = ?, updated_at = ? WHERE id = ?",
                 (why, self._clock(), move_id),
             )
-            conn.execute(
+            ended = conn.execute(
                 "UPDATE show_moves AS m SET state = ?, doubted_since = NULL WHERE id = ? AND state = ?"
                 f" AND NOT EXISTS ({_GOING})",
                 (DONE, move_id, moves.RUNNING),
-            )
+            ).rowcount
+            if ended:
+                namesakes.judge_soon(conn)  # what stayed, or came back, is judged as it lies now
 
     def _go_through(self, conn: sqlite3.Connection, move_id: int) -> None:
         """Move every file that can go now. Raises ``_Wait`` for what holds up all of them; a file
@@ -517,7 +517,7 @@ class Mover:
         ):
             raise _Leave(GONE)
         if not way.back and not namesakes.is_anothers(conn, row):
-            raise _Leave(CLEARED)
+            raise _Leave(mixed.CLEARED)
         _free(conn, there)
         marks = ", ".join("?" for _ in _OPEN)
         if conn.execute(
@@ -555,12 +555,13 @@ class Mover:
             with own_transaction(conn):
                 _leave(conn, file, GONE)
             return
+        if file["step"] == CLAIMED and os.path.lexists(way.at):
+            self._nobody_watches(conn, way, file)  # it may have been claimed before a restart
+        # The last thing before anything is written: asking who watches takes a while, and a disk
+        # that has gone meanwhile leaves a bare folder that takes what is written to it.
         self._mounts(conn, way)
-        if file["step"] == CLAIMED:
-            if os.path.lexists(way.at):
-                self._nobody_watches(conn, way, file)  # it may have been claimed before a restart
-            if not self._place(conn, way, file):
-                return
+        if file["step"] == CLAIMED and not self._place(conn, way, file):
+            return
         bare = self._bring_along(conn, way, file, patient=file["tries"] < _TRIES_BESIDE)
         self._announce(conn, way)
         with own_transaction(conn):
