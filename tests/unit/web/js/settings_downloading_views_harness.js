@@ -92,7 +92,8 @@ async function page(view, first, answer = () => undefined) {
       ['section', { class: 'stx-sec', 'data-sec': 'downloading', 'data-title': 'Downloading' }, ['div', { 'data-downloading': '' }]]]]));
   doc.body.appendChild(build(doc, ['div', { id: 'setg-downloading-bar' }, ['b', { class: 'sb-msg' }], ['span', { class: 'stx-save__note' }],
     ['button', { 'data-discard': '' }], ['button', { 'data-save': '' }]]));
-  const seen = { requests: [], toasts: [], steps: [], asked: [], confirms: [] };
+  const seen = { requests: [], toasts: [], steps: [], asked: [], confirms: [], outliving: [] };
+  const onWindow = {};
   const timers = [];
   let read = first;
   let at = view;
@@ -100,12 +101,13 @@ async function page(view, first, answer = () => undefined) {
     document: doc, console, URL, URLSearchParams, navigator: {},
     CustomEvent: class { constructor(type) { this.type = type; } },
     location: { pathname: '/', search: '', href: 'http://app.test/', origin: 'http://app.test' },
-    addEventListener() {}, removeEventListener() {},
+    addEventListener(type, fn) { (onWindow[type] = onWindow[type] || []).push(fn); }, removeEventListener() {},
     setTimeout: (fn) => timers.push(fn), clearTimeout: (id) => { if (id) timers[id - 1] = null; },
     matchMedia: () => ({ matches: false }), requestAnimationFrame: (fn) => fn(),
     fetch: (url, opts) => {
       const sent = opts.body ? JSON.parse(opts.body) : null;
       seen.requests.push([opts.method, url].concat(sent ? [sent] : []));
+      if (opts.keepalive) seen.outliving.push(sent);
       let got = answer(opts.method, url, sent);
       if (got === 'never') return new Promise(() => {});
       if (got === undefined) got = url === '/api/engine/downloading' ? read : url === '/api/engine/path-mappings' ? { mappings: [] } : { ok: true };
@@ -150,6 +152,8 @@ async function page(view, first, answer = () => undefined) {
   const bar = () => doc.getElementById('setg-downloading-bar');
   return {
     D, W: ctx.MM.settings.downloadingWords, doc, seen, $, field, top, ctx,
+    async leavePage() { (onWindow.pagehide || []).forEach((fn) => fn({})); await settle(); },
+    async hidePage() { doc.hidden = true; (doc.listeners.visibilitychange || []).slice().forEach((fn) => fn({})); await settle(); },
     title: () => (own() ? own().querySelector('.dlg-now__t').textContent : null),
     own: () => (own() ? own().textContent : ''),
     text: () => top().textContent,
@@ -323,6 +327,106 @@ const scenarios = {
     fire(p.doc, p.doc.body, 'pointercancel', { pointerId: 7 });
     await settle();
     return { sent, held, after: o.places(), writes: o.levels().length };
+  },
+
+  // The page reloaded, or put away, inside the wait that gathers quick steps.
+  async orderPageGoes() {
+    const out = {};
+    for (const how of ['leavePage', 'hidePage']) {
+      const o = await ordering([10, 25, 40]);
+      await o.step(3, 'first');
+      await o.p[how]();
+      const sent = o.p.seen.outliving.map((s) => s.levels);
+      await o.p.tick();
+      out[how] = { sent, writes: o.levels().length };
+    }
+    // One save still unanswered, with a newer order waiting behind it.
+    const o = await ordering([10, 25, 40], (levels, n) => (n === 1 ? 'never' : undefined));
+    await o.step(3, 'first');
+    await o.p.tick();
+    await o.step(2, 'first');
+    await o.p.leavePage();
+    out.behind = o.p.seen.outliving.map((s) => s.levels);
+    const idle = await ordering([10, 25, 40]);
+    await idle.p.leavePage();
+    out.idle = idle.levels().length;
+    return out;
+  },
+
+  async orderSaid() {
+    const o = await ordering([10, 25, 40]);
+    const answer = (rows) => o.p.D.order.answer({ indexers: rows });
+    const off = (rows, ...ids) => rows.map((r) => Object.assign({}, r, { enabled: !ids.includes(r.id) }));
+    const out = {
+      line: o.p.$('.sub').textContent,
+      topOff: answer(off(three(10, 25, 25), 1)),
+      topOffOfThree: answer(off(three(1, 2, 3), 1)),
+      oneOn: answer(off(three(1, 2, 3), 1, 2)),
+      noneOn: answer(off(three(1, 2, 3), 1, 2, 3)),
+    };
+    await o.p.press('[data-act="all"]');
+    await o.p.press('[data-act="undo"]');
+    out.undone = o.said();
+    return out;
+  },
+
+  // The page under a held row scrolled by a second finger: the row held still does not move.
+  async orderScrolledUnder() {
+    const o = await ordering([10, 25, 40]);
+    const { p } = o;
+    p.ctx.requestAnimationFrame = () => 1;
+    p.ctx.cancelAnimationFrame = () => {};
+    p.ctx.getComputedStyle = () => ({ overflowY: 'visible' });
+    const page = p.doc.scrollingElement = p.doc.createElement('div');
+    page.scrollTop = 0;
+    const row = p.$('[data-id="3"]');
+    fire(p.doc, row.querySelector('.dlgo-grip'), 'pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 7, clientY: 100 });
+    page.scrollTop = 30;
+    fire(p.doc, p.doc.body, 'scroll');
+    const under = row.style.transform;
+    fire(p.doc, p.doc.body, 'pointercancel', { pointerId: 7 });
+    page.scrollTop = 0;
+    fire(p.doc, p.doc.body, 'scroll');
+    return { under, after: p.$('[data-id="3"]').style.transform || '' };
+  },
+
+  // Left, and then neither the save nor the read that would say what is stored gets through.
+  async orderLostAltogether() {
+    let down = false;
+    const rows = three(10, 10, 25);
+    const p = await page('settings/downloading', body({ indexers: rows }), () => (down ? { status: 500 } : undefined));
+    p.ctx.MM.you.go(ORDER);
+    await settle();
+    await p.press('[data-act="row:3"]');
+    await p.press('[data-act="step:first:3"]');
+    down = true;
+    p.ctx.MM.you.up();
+    await settle();
+    return { sent: p.writes().length, after: p.doc.querySelector('[data-group="order"]').textContent };
+  },
+
+  // Discard on a phone, where a view's heading and its way back are not shown.
+  async discardOnAPhone() {
+    const p = await page(INDEXER_PAGE, body());
+    const rects = Node.prototype.getClientRects;
+    Node.prototype.getClientRects = function () {
+      return this.tagName === 'H2' || this.hasAttribute('data-view-up') ? [] : rects.call(this);
+    };
+    // The lower a button, the further down the screen; the second stands nearest the save bar.
+    p.ctx.innerHeight = 210;
+    const buttons = p.top().querySelectorAll('button');
+    buttons.forEach((b, i) => { b.getBoundingClientRect = () => ({ top: 100 * i + 56, bottom: 100 * (i + 1) }); });
+    let how;
+    buttons.forEach((b) => { b.focus = (options) => { how = options; p.doc.activeElement = b; }; });
+    await p.type('name', 'Renamed');
+    const discard = p.doc.getElementById('setg-downloading-bar').querySelector('[data-discard]');
+    click(p.doc, discard);
+    await settle();
+    const at = p.doc.activeElement;
+    const out = { inView: p.top().contains(at), shown: at.getClientRects().length > 0, tag: at.tagName, name: p.field('name').value,
+      nearest: at === buttons[1], stays: !!(how && how.preventScroll) };
+    Node.prototype.getClientRects = rects;
+    return out;
   },
 
   async limit() {
