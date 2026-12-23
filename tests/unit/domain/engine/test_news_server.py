@@ -162,6 +162,20 @@ def test_once_an_article_gets_through_nothing_is_blocked_or_counted_and_all_is_s
     assert waiting_units(world.conn) == {_unit(world, first), _unit(world, second)}
 
 
+def test_the_end_of_an_outage_forgives_no_failure_of_a_title_given_up(world):
+    first, _ = world.dies("Alpha"), world.dies("Beta")
+    film = _unit(world, first).title_id
+    for _ in range(state.FAILURE_CAP):
+        state.record_failure(world.conn, "movie", film, NOW)
+
+    world.gets_an_article()
+
+    failures, gave_up = world.conn.execute(
+        "SELECT failures, gave_up_at FROM engine_wanted_attempts WHERE title_id = ?", (film,)
+    ).fetchone()
+    assert (failures, gave_up) == (state.FAILURE_CAP, NOW)
+
+
 def test_a_search_whose_find_could_not_be_sent_meanwhile_runs_again_once_an_article_gets_through(
     world,
 ):

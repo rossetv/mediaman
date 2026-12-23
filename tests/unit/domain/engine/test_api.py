@@ -220,6 +220,9 @@ class _Client:
     def inter_dir(self) -> str:
         return ""
 
+    def spare_room(self) -> int | None:
+        return None
+
     def keep_history_days(self) -> int:
         return 7
 
@@ -233,7 +236,7 @@ class _Client:
 class _QueuedPresses(SearchRunner):
     """A press only queues its search, so searches run when the driver says, as in the fake."""
 
-    def press(self, unit, *, requested_by=None) -> int:
+    def press(self, unit, *, requested_by=None, first=frozenset()) -> int:
         return search_state.enqueue(self._connect(), unit, "press", self._clock().isoformat())
 
 
