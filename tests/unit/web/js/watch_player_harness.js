@@ -212,7 +212,7 @@ function load(opts) {
     fetch: (url) => {
       fetched.push(url);
       fetchedAt.push(clock.now());
-      // The answers are the stream's; what else is fetched, such as the health check, hangs.
+      // The answers are the stream's; what else is fetched hangs.
       const next = url.indexOf('/api/watch/stream/') === 0 ? fetchAnswers.shift() : null;
       if (!next || next === 'hang') return new Promise(() => {});
       if (next === 'down') return Promise.reject(new TypeError('Failed to fetch'));
@@ -230,6 +230,8 @@ function load(opts) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  // The health check hangs.
+  require('./fake_reach')(ctx, () => null);
   return { ctx, clock, video, root, asked, answers, fetched, fetchedAt, fetchAnswers, hlses, host: () => host,
     // In the order the page runs them: the player takes its words from another-copy.js.
     run() { ['watch/another-copy.js', 'player.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx)); } };
