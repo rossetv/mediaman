@@ -191,8 +191,6 @@
 .setg-pg .glyph { background-image: var(--g-chip-floor); }
 .setg-pg .glyph .logo { width: 58%; height: 58%; fill: currentColor; }
 .setg-pg .gy-plex    { background-color: var(--brand-plex-bg);    color: color-mix(in srgb, var(--brand-plex) 65%, var(--t1)); }
-.setg-pg .gy-sonarr  { background-color: var(--brand-sonarr-bg);  color: color-mix(in srgb, var(--brand-sonarr) 65%, var(--t1)); }
-.setg-pg .gy-radarr  { background-color: var(--brand-radarr-bg);  color: color-mix(in srgb, var(--brand-radarr) 65%, var(--t1)); }
 .setg-pg .gy-nzbget  { background-color: var(--brand-nzbget-bg);  color: color-mix(in srgb, var(--brand-nzbget) 65%, var(--t1)); }
 .setg-pg .gy-docker  { background-color: var(--brand-docker-bg);  color: color-mix(in srgb, var(--brand-docker) 65%, var(--t1)); }
 .setg-pg .gy-mailgun { background-color: var(--brand-mailgun-bg); color: color-mix(in srgb, var(--brand-mailgun) 65%, var(--t1)); }

@@ -108,7 +108,7 @@ def test_episodes_placed_apart_are_listed_under_their_series(conn):
     compare_numbering(conn, _data((series, sonarr)), report, tmdb, None)
 
     assert report.lines == [
-        "Example Anime: S01E03 2020-01-15: only Sonarr has it",
+        "Example Anime: S01E03 2020-01-15: only the series app has it",
         "Example Anime: S02E01 2020-01-15: only the engine's numbering has it",
     ]
 
@@ -123,7 +123,9 @@ def test_an_absolute_number_the_engine_gives_otherwise_is_listed(conn):
         conn, _data((series, sonarr)), report, FakeTmdb({1001: episodes}), FakeTvmaze(episodes)
     )
 
-    assert report.lines == ["Example Anime: S01E02 is absolute 5 in Sonarr, 2 in the engine"]
+    assert report.lines == [
+        "Example Anime: S01E02 is absolute 5 in the series app, 2 in the engine"
+    ]
 
 
 def test_a_plain_series_without_scene_numbers_of_its_own_is_not_compared(conn):
@@ -212,7 +214,7 @@ def test_the_work_is_bounded_in_time_and_in_lines_per_series(conn, monkeypatch):
 
     assert len(tmdb.asked) == 29
     assert report.lines[:2] == [
-        "Example 1: S01E01 2020-01-01: only Sonarr has it",
+        "Example 1: S01E01 2020-01-01: only the series app has it",
         "Example 1: ... and 2 more",
     ]
     assert len(report.notes) == 1 and "11 more series was not compared" in report.notes[0]

@@ -31,21 +31,21 @@ NZBGet sees another path? Give both under Settings → Quality & Files → Finis
 
 A download that says it waits for space is explained in [Storage](storage.md#make-room-by-hand).
 
-## Moving from Sonarr or Radarr
+## Coming from another app
 
-mediaman replaces them, and Prowlarr. It copies your titles, wanted list, folders, quality profiles and blocked releases. It moves no files and changes nothing in the apps.
+If another app looks after your films or series, mediaman can take over from it. It copies your titles, wanted list, folders, quality profiles and blocked releases. It moves no files and changes nothing in that app.
 
-1. Stop the apps searching, and let NZBGet's queue empty.
-2. On the setup page, open **Coming from Sonarr or Radarr?** and choose **Yes, bring it all over**.
+1. Stop the app searching, and let NZBGet's queue empty.
+2. During first-time setup, open **Coming from another app?** and choose **Bring your library from another app**. Give its address and API key; **Add another app** takes a second one.
 3. Add your indexers and NZBGet, and check the quality rules: custom formats do not come over.
 
-From the command line, once TMDB is connected:
+From the command line, once TMDB is connected, with one `--url` for each app:
 
 ```bash
-read -rs MEDIAMAN_MIGRATE_SONARR_KEY; export MEDIAMAN_MIGRATE_SONARR_KEY
-read -rs MEDIAMAN_MIGRATE_RADARR_KEY; export MEDIAMAN_MIGRATE_RADARR_KEY
-docker compose exec -e MEDIAMAN_MIGRATE_SONARR_KEY -e MEDIAMAN_MIGRATE_RADARR_KEY mediaman \
-  mediaman-migrate-arr --sonarr-url http://sonarr:8989 --radarr-url http://radarr:7878
+read -rs MEDIAMAN_IMPORT_KEY; export MEDIAMAN_IMPORT_KEY
+read -rs MEDIAMAN_IMPORT_KEY_2; export MEDIAMAN_IMPORT_KEY_2
+docker compose exec -e MEDIAMAN_IMPORT_KEY -e MEDIAMAN_IMPORT_KEY_2 mediaman \
+  mediaman-import --url http://192.168.1.20:8000 --url http://192.168.1.20:8001
 ```
 
 This only reports; add `--apply` to do it. If the apps see a folder elsewhere, add `--root-map /tv=/media/tv` for each.

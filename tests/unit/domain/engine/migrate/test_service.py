@@ -18,7 +18,6 @@ import requests
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.engine.migrate import service
-from mediaman.domain.engine.migrate.adopt_titles import want_left_out
 from mediaman.domain.engine.migrate.reroot import RootMapRefused
 from mediaman.domain.engine.migrate.service import ArrTarget
 from mediaman.domain.setup import adopt_run
@@ -163,7 +162,7 @@ def _apps(monkeypatch, sonarr=None, radarr=None) -> list[str]:
 
     def reader(label, url, key, **_):
         keys.append(key)
-        return {"Sonarr": sonarr, "Radarr": radarr}[label]
+        return {"The series app": sonarr, "The films app": radarr}[label]
 
     monkeypatch.setattr(service, "ArrReader", reader)
     return keys
@@ -302,7 +301,7 @@ def test_the_missing_tmdb_token_is_noted_only_when_a_series_was_skipped_for_it(
     summary = service.dry_run(_database(tmp_path), SECRET_KEY, SONARR, None, _no_progress)
 
     assert [n for n in summary["notes"] if "TMDB Read Token" in n] == [
-        "2 series in Sonarr have no TMDB id, and no TMDB Read Token is set to look them up,"
+        "2 series in the series app have no TMDB id, and no TMDB Read Token is set to look them up,"
         " so they were skipped."
     ]
 
@@ -463,7 +462,7 @@ def test_an_address_the_settings_would_refuse_stops_the_move_before_any_app_is_r
         service.dry_run(db, SECRET_KEY, target, None, _no_progress)
 
     assert given == []
-    assert "Sonarr" in str(refused.value) and "Nothing was changed" in str(refused.value)
+    assert "series app" in str(refused.value) and "Nothing was changed" in str(refused.value)
     assert "secret" not in str(refused.value) and SONARR_KEY not in str(refused.value)
 
 
@@ -784,7 +783,7 @@ def test_a_move_most_of_whose_files_are_missing_is_not_finished_until_they_are_b
     _only_there(monkeypatch, "Example Film 1")
 
     tried = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
-    with pytest.raises(service.MigrationError, match="9 of the 10 files Radarr lists"):
+    with pytest.raises(service.MigrationError, match="9 of the 10 files the films app lists"):
         _apply(db, None, RADARR)
     waiting = _still_to_bring_in(db)
 
@@ -941,7 +940,7 @@ def test_a_finished_move_that_left_files_out_brings_them_when_run_again(tmp_path
     _out(monkeypatch, "none")
     _apply(db, SONARR)
 
-    assert after == ([(1, 1, 0), (2, 0, 0), (3, 0, 0)], ["sonarr"])
+    assert after == ([(1, 1, 0), (2, 0, 0), (3, 0, 0)], [])
     assert _episodes_of(db) == [(1, 1, 0), (2, 1, 0), (3, 0, 0)]
     assert _more_from(db) == []
 
@@ -968,28 +967,36 @@ def test_what_the_move_stopped_wanting_for_a_disk_is_wanted_again_and_nothing_el
     assert _episodes_of(db) == [(1, 1, 0), (2, 1, 1), (3, 0, 1)]
 
 
-def test_an_episode_a_finished_move_did_not_find_is_not_fetched_unless_the_move_is_given_up(
-    tmp_path, monkeypatch
-):
+def test_a_whole_import_wants_again_the_episode_it_did_not_find(tmp_path, monkeypatch):
     tv, _ = _roots(tmp_path, "tv")
     _apps(monkeypatch, FakeSonarr(tv, 10))
     db = _database(tmp_path)
     _out(monkeypatch, "Example Show 1/Season 01/E02.mkv")
 
-    for _ in range(2):
-        _apply(db, SONARR)
-        assert (_episodes_of(db)[1], _more_from(db)) == ((2, 0, 0), ["sonarr"])
-    with contextlib.closing(open_thread_connection(db)) as conn:
-        want_left_out(conn)
-        conn.commit()
-    given_up = _episodes_of(db)[1], _more_from(db)
+    came = _apply(db, SONARR)
+
+    assert (_episodes_of(db)[1], _more_from(db)) == ((2, 0, 1), [])
+    assert came["wanted"] == 11  # the third episode of each show, and that one
     with contextlib.closing(open_thread_connection(db)) as conn:
         conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE episode_number = 2")
         conn.commit()
     _apply(db, SONARR)
-
-    assert given_up == ((2, 0, 1), [])
     assert _episodes_of(db)[1] == (2, 0, 0)  # the person wants it no more
+
+
+def test_an_import_of_films_does_not_want_what_a_stopped_import_of_series_left_out(
+    tmp_path, monkeypatch
+):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 2), FakeRadarr(movies, 1, with_files=1))
+    db = _database(tmp_path)
+    _out(monkeypatch, "E02.mkv")
+    with pytest.raises(service.MigrationError, match="not finished"):
+        _apply(db, SONARR)
+
+    _apply(db, None, RADARR)
+
+    assert _episodes_of(db)[1] == (2, 0, 0)
 
 
 def test_a_file_radarr_gives_no_size_of_waits_for_the_download_and_can_be_brought_later(

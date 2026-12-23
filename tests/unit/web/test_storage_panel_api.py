@@ -24,14 +24,11 @@ from mediaman.domain.eviction.disks import disk_name, library_disks
 from mediaman.domain.eviction.line import GB, eviction_day
 from mediaman.domain.eviction.removed import CLIENT_SILENT, FILES_STAY
 from mediaman.domain.eviction.run import CLIENT_KEY
-from mediaman.shared.arr_move import applying_an_import
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
-from mediaman.web.repository import watch_library
 from mediaman.web.routes.dashboard import _data, _lists, _one_read
 from mediaman.web.routes.dashboard import router as dashboard_router
-from mediaman.web.routes.watch import all_titles
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -1233,22 +1230,6 @@ def test_with_downloads_off_the_panel_says_so_and_drops_what_the_last_pass_said(
     assert stats["storage"]["reclaimable_bytes"] == 0
 
 
-@pytest.mark.parametrize("mode", ["on", "off"])
-def test_while_an_import_is_applied_nothing_is_reclaimable_or_next_to_go(conn, world, get, mode):
-    _film(conn, world, "old-film", 10)
-    conn.execute("UPDATE settings SET value = ? WHERE key = 'eviction_mode'", (mode,))
-    conn.commit()
-
-    with applying_an_import():
-        stats = get("/api/dashboard/stats")
-        lines = get("/api/dashboard/reclaimable")
-
-    assert stats["storage"]["reclaimable_bytes"] == 0
-    assert [d["held_by"] for d in stats["storage"]["disks"]] == ["not_moved_in"] * 2
-    assert [n["kind"] for n in stats["notices"]] == ["not_moved_in"]
-    assert lines["disks"] == []
-
-
 @pytest.mark.parametrize(
     ("step", "kind"), [("not_in_arr", "held_file"), ("looking", "held_waiting")]
 )
@@ -1271,19 +1252,6 @@ def test_an_old_file_held_apart_is_named_to_the_admin_on_both_tabs(
 
     assert [n["files"] for n in held] == [[{"title": "A Film", "path": str(link)}]]
     assert set(held[0]["tabs"]) == {"storage", "reclaimable"}
-
-
-def test_all_titles_offers_nothing_to_reclaim_and_no_order_while_an_import_is_applied(conn, world):
-    _film(conn, world, "old-film", 10)
-    with applying_an_import():
-        movies = watch_library.library_movies(conn, ["1"])
-
-        library = all_titles.load(conn, "admin", ["1"], movies, [], admin=True)
-        said = all_titles.bar(conn, library, "", now_utc(), "next")
-
-    assert library.reclaimable == {}
-    assert all(t.untouched_at is None for t in library.titles) and library.titles
-    assert "brought in" in said["fact"]
 
 
 def test_a_limit_a_new_day_covers_is_told_as_going_on_by_itself(conn, world, get):

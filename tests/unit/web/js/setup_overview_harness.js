@@ -23,7 +23,7 @@ function words() {
     nzbgetPaused: answer(made(), nzbget([down('nzbget_paused', 'nzbget')])),
     diskAway: answer(made(), nzbget([{ code: 'folder_missing', level: 'stop', about: 'folder', what: 'away', kinds: ['movie'], text: 'x' }])),
     trial: answer(made({ mode: 'shadow' }), nzbget([])),
-    lost: answer(made({ library: { state: 'reading', open: true, apps: [], came: 0, unfound: 2 } }), nzbget([])),
+    lost: answer(made({ library: { state: 'reading', open: true, apps: [], unfound: 2 } }), nzbget([])),
   };
 }
 
@@ -98,7 +98,7 @@ async function cards() {
   const of = (t) => ({ shown: t.shown(), left: t.card('left'), on: t.card('on'), more: t.card('more') });
   // A finished install that never read its library, and can no longer; and one with a library still to read.
   const closed = await open({ library: { state: 'ask', open: false, apps: [], came: 0 } });
-  const unread = await open({ library: { state: 'plex', open: true, apps: [], came: 0, held: true, unread: 1 } });
+  const unread = await open({ library: { state: 'plex', open: true, apps: [], held: true, unread: 1 } });
   return { warned: await warnedOf(), full: of(full), bare: of(bare), off: { ...of(off), says: off.q('[data-card="left"]').textContent },
     closed: of(closed), unread: { ...of(unread), line: unread.q('[aria-controls="fs-row-library"] .fs-item__s').textContent } };
 }

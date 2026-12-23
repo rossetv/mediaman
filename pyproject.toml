@@ -14,7 +14,7 @@ license = { text = "GPL-3.0-or-later" }
 authors = [
     { name = "Vilmar Rosset", email = "3482026+rossetv@users.noreply.github.com" },
 ]
-keywords = ["plex", "sonarr", "radarr", "nzbget", "media-management", "self-hosted"]
+keywords = ["plex", "nzbget", "media-management", "self-hosted"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
@@ -94,7 +94,7 @@ mediaman = "mediaman.main:cli_main"
 mediaman-create-user = "mediaman.cli.accounts:create_user_cli"
 mediaman-unlock-user = "mediaman.cli.accounts:unlock_user_cli"
 mediaman-rotate-key = "mediaman.cli.rotate_key:rotate_key_cli"
-mediaman-migrate-arr = "mediaman.cli.migrate_arr:migrate_arr_cli"
+mediaman-import = "mediaman.cli.migrate_arr:migrate_arr_cli"
 
 [tool.setuptools.packages.find]
 where = ["src"]
