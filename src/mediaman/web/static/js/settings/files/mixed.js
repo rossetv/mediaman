@@ -172,10 +172,12 @@
   /* What a replacement of *group* downloads and deletes, as the page says it before and on asking. */
   function replaceLines(q, group) {
     var down = group.downloads;
+    var rest = group.files - down; // not wanted: a replacement leaves them alone
     return [
-      one(down, 'A new copy', down + ' new copies') + ' of ' + q.title + one(down, ' is', ' are') + ' downloaded instead' + about(group.bytes) +
-        (down < group.files ? '. The other episodes aren’t wanted.' : '.'),
-      'Each file here is deleted once its new copy is in.',
+      one(down, 'A new copy', down + ' new copies') + ' of ' + q.title + one(down, ' is', ' are') + ' downloaded instead' + about(group.bytes) + '.',
+      !rest ? '' : 'The other ' + one(rest, 'one isn’t wanted, so it stays as it is and is still asked about.',
+        rest + ' aren’t wanted, so they stay as they are and are still asked about.'),
+      (rest ? 'Each file replaced' : 'Each file here') + ' is deleted once its new copy is in.',
       q.replace.may_remove ? 'Films and shows may be deleted to make room.' : '',
       'Keep takes this back until a new copy is in. A deleted file can’t be brought back.'
     ];
@@ -197,9 +199,8 @@
     var of = mainOf(q);
     if (!of) return '';
     var group = q.replace[of];
-    // Where each is fetched, the line that says so counts them.
-    return answerHtml('Replace them with ' + q.title, [group.downloads === group.files ? '' : files(group.files) + '.'].concat(replaceLines(q, group)),
-      button('data-answer="replace" data-of="' + of + '" data-k="replace"', 'Replace ' + files(group.files), 'secondary', busy), errorHtml(error, 'replace'));
+    return answerHtml('Replace them with ' + q.title, replaceLines(q, group),
+      button('data-answer="replace" data-of="' + of + '" data-k="replace"', 'Replace ' + files(group.downloads), 'secondary', busy), errorHtml(error, 'replace'));
   }
 
   function keepAnswer(q, busy, error) {
@@ -285,8 +286,11 @@
   function leftHtml(m) {
     var back = m.state === 'moved_back' || m.state === 'moving_back' || m.state === 'back_stopped';
     var stayed = back ? 'Not moved back' : (m.state === 'moving' ? 'Staying in ' : 'Stayed in ') + m.title;
+    // A video that is over there, whose subtitles or pictures are not, is not said to be unmoved.
+    function stuck(behind) { return m.stuck.filter(function (file) { return (file.reason === 'beside') === behind; }); }
     return listHtml(stayed, m.left_files) +
-      listHtml(back ? 'Can’t be moved back yet' : 'Can’t be moved yet', m.stuck) +
+      listHtml(back ? 'Moved back, not yet complete' : 'Moved, not yet complete', stuck(true)) +
+      listHtml(back ? 'Can’t be moved back yet' : 'Can’t be moved yet', stuck(false)) +
       listHtml('Left behind', m.bare.map(function (which) {
         return { which: which, text: 'Their subtitles and pictures could not be moved.' };
       }));
@@ -446,9 +450,9 @@
       // Where there are none of the other show's, all that is asked about is in doubt.
       var group = q.replace[of];
       window.UIFeedback.confirm({
-        title: 'Replace ' + files(group.files) + goes(q, of) + '?',
+        title: 'Replace ' + files(group.downloads) + goes(q, of) + '?',
         body: replaceLines(q, group).filter(Boolean).join(' '),
-        confirmLabel: 'Replace ' + files(group.files),
+        confirmLabel: 'Replace ' + files(group.downloads),
         confirmVariant: 'danger'
       }).then(function (yes) {
         if (yes) send(files(group.downloads) + goes(q, of) + ' will be replaced, ' + one(group.downloads, 'once its', 'each once its') + ' new copy is in.');

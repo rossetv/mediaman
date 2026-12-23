@@ -233,10 +233,11 @@ const scenarios = {
   async otherShows() {
     const file = (id, asks) => ({ file_id: id, series_title: 'Example Show', season_number: 1, episode_number: id, episodes: 1, title_id: 1, shown: 'digest-' + id,
       title: 'Pilot', reason: 'This is Example Show (2024), not Example Show.', asks });
+    let held = [file(1, false), file(2, true)]; // what the server has, which a read gives
     const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 1 } }, {
-      'GET /api/engine/numbering-review': { episodes: [], others: [file(1, false), file(2, true)] },
-      'POST /api/engine/other-shows/1': new APIError('not_found', 'This file was dealt with already.', 404),
-      'POST /api/engine/other-shows/2': { ok: true, reason: 'Looking for the right one.', looked_for: true, others: [file(1, false), file(2, false)] },
+      'GET /api/engine/numbering-review': () => ({ episodes: [], others: held }),
+      'POST /api/engine/other-shows/1': () => { held = held.filter((x) => x.file_id !== 1); return new APIError('not_found', 'This file was dealt with already.', 404); },
+      'POST /api/engine/other-shows/2': () => ({ ok: true, reason: 'Looking for the right one.', looked_for: true, others: (held = [file(1, false), file(2, false)]) }),
     });
     const buttons = () => p.top().querySelectorAll('.stxl-file').map((li) => li.querySelectorAll('button').map((b) => b.textContent));
     const before = { buttons: buttons(), nav: p.nav(), settled: p.count('.stxl-done') };
@@ -846,6 +847,43 @@ const scenarios = {
       stuck: ['Season 2: 7', 'Season 2: 8'].map((which) => ({ which, reason: 'room', text })), bare: ['Season 1: 11'],
     })] }), {});
     return { words: p.top().querySelector('[data-mix]').textContent, text };
+  },
+
+  /* A video that is over there, whose subtitles are not, has its own heading. */
+  async mixedTrailing() {
+    const beside = 'Subtitles or pictures can’t follow yet: permission denied. mediaman tries again.';
+    const room = 'It can’t be moved now: the other disk has too little room. mediaman tries again.';
+    const p = await mixedPage(() => ({ moves: [aMove('moving', {
+      stuck: [{ which: 'Season 7: 1', reason: 'beside', text: beside }, { which: 'Season 2: 7', reason: 'room', text: room }],
+    })] }), {});
+    return p.top().querySelectorAll('.stxl-left').map((n) => [n.querySelector('b').textContent, n.querySelector('small').textContent]);
+  },
+
+  /* Keep on the row of files being replaced takes that back: the card is read anew. */
+  async mixedTakenBack() {
+    let back = false;
+    const row = { file_id: 901, title_id: 31, series_title: 'Harbour Lights (2005)', season_number: null, episode_number: null, episodes: 24, shown: 's',
+      title: null, which: 'Season 1: 1–24', reason: 'Looking for the right ones.', asks: false };
+    const p = await mixedPage(() => (back ? { shows: [aQuestion()] } : { others: [row], shows: [aQuestion({ theirs: 0, replacing: 24 })] }), {
+      'POST /api/engine/other-shows/901': () => { back = true; return { ok: true, reason: '', looked_for: false, others: [] }; },
+    });
+    await p.press(p.top().querySelector('[data-settle="keep"]'));
+    return { card: p.top().querySelector('.stxl-count').textContent, said: p.toasts.map((t) => t.message) };
+  },
+
+  /* Only some of the other show's episodes are wanted. */
+  async mixedPartial() {
+    const p = await mixedPage(() => ({ shows: [aQuestion({
+      replace: { theirs: { files: 24, downloads: 14, bytes: 9e9 }, untold: { files: 0, downloads: 0, bytes: 0 }, all: { files: 24, downloads: 14, bytes: 9e9 }, may_remove: false },
+    })] }), {
+      'POST /api/engine/mixed-shows/812': { ok: true, others: [], shows: [], moves: [] },
+    });
+    const asked = [];
+    p.feedback.confirm = (how) => { asked.push(how); return Promise.resolve(true); };
+    const replace = p.top().querySelector('[data-k="replace"]');
+    const before = { button: replace.textContent, words: replace.closest('.stxl-ans').textContent };
+    await p.press(replace);
+    return Object.assign(before, { title: asked[0].title, said: asked[0].body, confirm: asked[0].confirmLabel, toast: p.toasts.map((t) => t.message) });
   },
 
   async mixedMoved() {

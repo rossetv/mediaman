@@ -430,3 +430,33 @@ def test_a_question_someone_else_answered_leaves_the_view_and_the_focus_in_place
         "left": 0,
         "toasts": ["Dealt with already."],
     }
+
+
+def test_keep_on_the_row_of_a_replacement_brings_the_question_back_and_says_so() -> None:
+    got = _run("mixedTakenBack")
+
+    assert "Being replaced" not in got["card"]
+    assert got["said"] == ["Not replaced. The question is back above."]
+
+
+def test_replacing_where_only_some_are_wanted_counts_what_is_really_replaced() -> None:
+    got = _run("mixedPartial")
+
+    assert got["button"] == got["confirm"] == "Replace 14 files"
+    assert got["title"] == "Replace 14 files of Harbour Lights (2024)?"
+    for words in (got["words"], got["said"]):
+        assert "14 new copies" in words
+        assert (
+            "The other 10 aren’t wanted, so they stay as they are and are still asked about."
+            in words
+        )
+    assert got["toast"] == [
+        "14 files of Harbour Lights (2024) will be replaced, each once its new copy is in."
+    ]
+
+
+def test_a_moved_video_whose_subtitles_wait_is_not_said_to_be_unmoved() -> None:
+    assert _run("mixedTrailing") == [
+        ["Moved, not yet complete", "Season 7: 1"],
+        ["Can’t be moved yet", "Season 2: 7"],
+    ]

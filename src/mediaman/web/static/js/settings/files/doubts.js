@@ -701,7 +701,7 @@
     MM.api.post('/api/engine/' + key, { replace: replace, shown: file.shown }).catch(function (err) {
       // Dealt with already is what was asked for.
       if (err.error !== 'not_found') throw err;
-      return { reason: wordsOf(err), looked_for: false, others: others.filter(function (x) { return keyOf(x) !== key; }) };
+      return { gone: true, reason: wordsOf(err), looked_for: false, others: others.filter(function (x) { return keyOf(x) !== key; }) };
     }).then(function (got) {
       var held = focused();
       var next = others[others.indexOf(file) + 1];
@@ -709,13 +709,16 @@
       reads += 1;
       others = got.others;
       recount();
-      window.UIFeedback.success(replace && !got.looked_for ? got.reason : file.episodes > 1
-        ? F.plural(file.episodes, 'episode') + ' of ' + fileName(file) + (replace ? ' will be replaced, each once its right one is in.' : ' are kept.')
-        : fileName(file) + (replace ? ' will be replaced once the right one is in.' : ' is kept.'));
+      // Of a show's files, Keep here only takes their replacement back: the show's card asks again.
+      var back = !replace && !file.film;
+      window.UIFeedback.success(got.gone || (replace && !got.looked_for) ? got.reason : back ? 'Not replaced. The question is back above.'
+        : file.episodes > 1 ? F.plural(file.episodes, 'episode') + ' of ' + fileName(file) + (replace ? ' will be replaced, each once its right one is in.' : ' are kept.')
+          : fileName(file) + (replace ? ' will be replaced once the right one is in.' : ' is kept.'));
       if (anyFiles()) paintFiles();
       else paint();
       lookAgain(); // the quiet read under way is dropped now
       if (held && view) focusOn(next ? keyOf(next) : '');
+      if (!file.film) reread(); // the show's card counts what this row answered
     }, function (err) {
       settling.delete(key);
       if (err.error === 'changed') {
