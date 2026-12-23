@@ -14,7 +14,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.ip_resolver import get_client_ip
 from mediaman.platform.rate_limit.limiters import RateLimiter
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
-from mediaman.web.mcp.threads import run_blocking
+from mediaman.web.mcp.threads import run_sign_in
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ class BearerWrapper:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
-        caller = await run_blocking(_admit, Request(scope))
+        caller = await run_sign_in(_admit, Request(scope))
         if isinstance(caller, Response):
             await caller(scope, receive, send)
             return

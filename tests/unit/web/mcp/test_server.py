@@ -354,3 +354,25 @@ def test_a_client_is_offered_no_stream_that_would_stay_open_with_nothing_to_say(
             },
         )
     assert response.json()["result"]["capabilities"]["tools"]["listChanged"] is False
+
+
+def test_tools_that_hang_do_not_hold_up_anyone_signing_in(conn, stubs):
+    running, done = threading.Semaphore(0), threading.Event()
+
+    @registry.tool(role="any", twin="GET /x", read_only=True)
+    def stuck() -> registry.CallToolResult:
+        """Waits."""
+        running.release()
+        done.wait(10)
+        return registry.ok("done", {})
+
+    token = connect(conn, "alice")
+    with TestClient(_app(), base_url=BASE) as client, ThreadPoolExecutor(5) as pool:
+        for _ in range(4):
+            pool.submit(_rpc, client, token, "tools/call", {"name": "stuck", "arguments": {}})
+        try:
+            assert all(running.acquire(timeout=5) for _ in range(4))
+            listed = pool.submit(_rpc, client, token, "tools/list").result(timeout=3)
+        finally:
+            done.set()
+    assert listed.status_code == 200
