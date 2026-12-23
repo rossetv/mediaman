@@ -122,13 +122,14 @@
     });
   }
 
-  /* A part that is connected. What Downloading warns of it takes its tick, and is said over the rows
-     of Overview: `mark` is 'bad', or 'wait' where it passes by itself and the line says it. */
+  /* A part that is connected. What Downloading warns of it takes its tick on Overview, where `mark` is
+     then 'bad' with `warns`, its name; or 'wait' where it passes by itself, as the line says. */
   function connected(title, line, downloading, about, waits) {
     var p = part(title, line, 'ok', true);
-    var warned = downloading.state !== 'trial' && problems(downloading, about, ['warn']).some(function (x) {
+    var warned = downloading.state !== 'trial' && problems(downloading, about, ['warn']).filter(function (x) {
       return x.code !== 'may_not_delete'; // has a row of its own
-    });
+    })[0];
+    if (warned) p.warns = MM.settings.downloadingWords.problem(warned, downloading).title;
     if (warned || waits) p.mark = warned ? 'bad' : 'wait';
     return p;
   }

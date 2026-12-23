@@ -72,6 +72,8 @@ def test_what_downloading_warns_of_has_no_tick():
     seen = _out()["warnedOf"]
 
     assert (seen["warn"]["mark"], seen["warn"]["ticks"]) == ("bad", 4)
+    # What is wrong is said beside the mark, in Downloading's own words.
+    assert seen["warn"]["line"] not in ("", "Through NZBGet")
     assert (seen["passes"]["line"], seen["passes"]["ticks"]) == ("NZBGet is busy", 4)
     # Deleting has a row of its own that says so.
     assert (seen["ownRow"]["mark"], seen["ownRow"]["ticks"]) == ("ok", 5)
