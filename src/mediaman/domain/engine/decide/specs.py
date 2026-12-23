@@ -65,8 +65,6 @@ _RAW_DISC = (
     re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BD[-_. ]?ISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
 )
 
-#: The mark a name from a show's country ends in.
-_COUNTRY_MARK = re.compile(r"\((US|UK|AU|NZ|CA)\)$")
 #: What numbers an episode, wherever it stands, and a season, after a year.
 _EPISODE = re.compile(r"(?<![a-z0-9])S\d{1,3}[-_. ]?E\d{1,4}(?!\d)", re.I)
 _SEASON = re.compile(
@@ -362,10 +360,12 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
 
 
 def _mark_unsaid(alias: str, titles: Iterable[str]) -> bool:
-    """Whether *alias* ends in a country's mark that none of *titles* writes in capitals: "Us" is
-    a word of another title."""
-    mark = _COUNTRY_MARK.search(alias)
-    return mark is not None and not any(re.search(rf"\b{mark[1]}\b", t) for t in titles)
+    """Whether *alias* ends in the American mark where one of *titles* writes it as the word
+    "Us": capital and small letter, in a name not all in lower case."""
+    if not alias.endswith("(US)"):
+        return False
+    rests = (re.subn(r"\bUs\b", "", t) for t in titles)
+    return any(said and rest != rest.lower() for rest, said in rests)
 
 
 def _names_the_film(parsed: ParsedMovie, ctx: TitleContext) -> bool:
