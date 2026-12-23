@@ -58,15 +58,14 @@
   /* ── One row ── */
 
   function makeRow(looked) {
+    var press = function (act, words) { return el('button', 'btn btn--sm dlp-cancel', words, { type: 'button', 'data-act': act }); };
     return el('li', 'dlp-row' + (looked ? ' is-looked' : ''), [
       el('div', 'dlp-row__main', [
         el('span', 'dlp-row__art', null, { 'aria-hidden': 'true' }),
-        el('div', 'dlp-row__text', [el('span', 'dlp-row__name'), el('span', 'dlp-row__when'), el('span', 'dlp-row__sub')])
+        el('div', 'dlp-row__text', [el('span', 'dlp-row__name'), el('span', 'dlp-row__when'), el('span', 'dlp-row__sub'),
+          looked ? el('div', 'dlp-row__acts', [press('look', 'Look now'), press('cancel', 'Stop looking')]) : null])
       ]),
-      looked ? el('div', 'dlp-row__acts', [
-        el('button', 'btn btn--sm dlp-cancel', 'Look now', { type: 'button', 'data-act': 'look' }),
-        el('button', 'btn btn--sm dlp-cancel', 'Stop looking', { type: 'button', 'data-act': 'cancel' })
-      ]) : el('button', 'btn btn--sm dlp-cancel', 'Cancel', { type: 'button', 'data-act': 'cancel' }),
+      looked ? null : press('cancel', 'Cancel'),
       el('p', 'dlp-error', null, { role: 'alert' })
     ]);
   }

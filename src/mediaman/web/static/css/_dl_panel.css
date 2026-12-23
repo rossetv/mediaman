@@ -75,7 +75,8 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp-still { padding: 18px 12px 4px; }
 .dlp-still:first-child { padding-top: 6px; }
 .dlp-still h3 { font-size: calc(14rem / 17); font-weight: 600; color: var(--t2); }
-.dlp-row__acts { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0 4px; margin: -4px 0 0; padding-left: 54px; }
+.is-looked .dlp-row__main { align-items: flex-start; }
+.dlp-row__acts { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 0 0 -12px; }
 .dlp-error { flex-basis: 100%; padding: 4px 0 4px 66px; font-size: calc(13rem / 17); color: var(--danger-text); }
 
 /* Out of order, nothing, and not read yet */

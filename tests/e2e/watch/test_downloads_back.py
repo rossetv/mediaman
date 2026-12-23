@@ -90,8 +90,8 @@ def test_a_link_that_came_with_the_first_answer_opens_at_the_first_press(
     late: list[Any] = []
     try:
         page.route("**/api/downloads/strip", late.append)
-        page.goto(f"{watch_state.url}/")
-        page.wait_for_function("() => !!window.MM && !!window.MM.downloads")
+        with page.expect_request("**/api/downloads/strip"):
+            page.goto(f"{watch_state.url}/")
         # With no rows yet it says that nothing is downloading, and has a button of its own.
         _show(page)
         page.locator(".dlp-empty").wait_for()
