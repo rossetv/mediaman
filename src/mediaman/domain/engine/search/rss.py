@@ -40,7 +40,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import Protocol, cast
 
-from mediaman.domain.engine import failures, shadow, state
+from mediaman.domain.engine import shadow, state
 from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
@@ -76,7 +76,7 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_WHERE,
 )
 from mediaman.domain.engine.release.parsed import parse_release
-from mediaman.domain.engine.search import turned_down
+from mediaman.domain.engine.search import refused, turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -603,11 +603,11 @@ class RssLoop:
         aired = aired_ids(conn, ctx.unit, now)
         accepted: list[Candidate] = []
         verdicts: list[Verdict] = []
-        bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
+        refusals = refused.of_title(conn, ctx.unit.kind, ctx.unit.title_id)
         for item, slot, _ in members:
             try:
                 candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
-                blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
+                blocklisted = refusals.hold(conn, ctx, candidate)
                 verdict = evaluate(
                     candidate, ctx, blocklisted=blocklisted, free_bytes=room(candidate)
                 )

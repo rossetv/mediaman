@@ -10,8 +10,9 @@ A swap's row names the title, its episodes and the file it replaces by the engin
 (``Engine.ids_of``). It is kept in ``title_swaps`` step by step, so that leaving the page, a
 restart and the daily look carry it on. A swap that found no copy, or found one but could not
 finish, is looked at again daily under the press already given, one title at a time, until it is
-done, the title has had the most replacements, the copies fetched since the press could not be
-used as often as mediaman tries, a different copy is in place or the title is gone.
+done, the copies fetched since the press could not be used as often as mediaman tries, a different
+copy is in place or the title is gone. The file each press is about is refused for good, so a title
+is replaced as often as a person asks, each time by a copy they have not had.
 """
 
 from __future__ import annotations
@@ -73,9 +74,7 @@ from mediaman.shared.time import now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
-Step = Literal[
-    "looking", "downloading", "replacing", "done", "waiting", "retry", "limit", "not_in_arr"
-]
+Step = Literal["looking", "downloading", "replacing", "done", "waiting", "retry", "not_in_arr"]
 #: Under way: carried on after a restart.
 UNDER_WAY: tuple[Step, ...] = ("looking", "downloading", "replacing")
 #: Looked at again every day.
@@ -83,8 +82,6 @@ AGAIN: tuple[Step, ...] = ("waiting", "retry")
 #: Not over: a press of the same file waits behind it.
 _NOT_OVER: tuple[Step, ...] = (*UNDER_WAY, *AGAIN)
 
-#: Completed replacements a title may have.
-MOST_REPLACEMENTS = 2
 #: The hidden folder at a library's root that holds the safety links: a hard link to a file
 #: a swap was about to have replaced.
 SAFETY_FOLDER = ".mediaman-swap"
@@ -105,8 +102,7 @@ _SAYS: dict[str, str] = {
     " The old copy stays until it is in.",
     "replacing": "Putting the new copy in place of the old one.",
     "done": "The new copy is in.",
-    "waiting": "No copy that plays was found yet. mediaman looks again every day.",
-    "limit": "This title has been replaced twice already, the most mediaman does.",
+    "waiting": "No other copy that plays was found yet. mediaman keeps looking.",
 }
 # Why a swap is tried again; ``_retry`` says whether the old copy is still there.
 _PLEX_UNREACHABLE = "mediaman couldn’t reach Plex."
@@ -164,6 +160,8 @@ def _ids(text: str | None) -> tuple[int, ...]:
 
 
 def _from_row(row: sqlite3.Row) -> Swap:
+    # Kept from when a file was replaced no more than twice: its last copy is in.
+    done = row["step"] == "limit"
     return Swap(
         rating_key=row["rating_key"],
         username=row["username"],
@@ -176,8 +174,8 @@ def _from_row(row: sqlite3.Row) -> Swap:
         episode_ids=_ids(row["episode_ids"]),
         height=row["height"],
         dolby_vision=bool(row["dolby_vision"]),
-        step=row["step"],
-        reason=row["reason"],
+        step="done" if done else row["step"],
+        reason=_SAYS["done"] if done else row["reason"],
         done_count=row["done_count"],
         grabbed=tuple(m for m in (row["grabbed"] or "").split(",") if m),
         release=row["release"],
@@ -379,41 +377,18 @@ def shown(conn: sqlite3.Connection, swap: Swap) -> Swap:
 
 
 def told(conn: sqlite3.Connection, swap: Swap) -> dict[str, object]:
-    """What a person is told of the swap *swap*, as ``shown`` gives it, before any press: its
-    state, and where the file has had the most replacements and none is under way, that it is at the
-    limit. A swap that is done stays ``done``, as the one just finished is, with ``spent`` set:
-    only the reader knows whether that done is new or the copy that did not play."""
-    said = state(swap)
-    if swap.step in (*UNDER_WAY, "limit"):
-        return said
-    if swap.done_count + sum(o.done_count for o in _others(conn, swap)) < MOST_REPLACEMENTS:
-        return said
-    if swap.step == "done":
-        return {**said, "spent": True}
-    return {**said, "step": "limit", "reason": _SAYS["limit"]}
+    """What a person is told of the swap *swap*, as ``shown`` gives it, before any press."""
+    return state(swap)
 
 
 def _stop(conn: sqlite3.Connection, swap: Swap, drop: Callable[[Swap], None]) -> Swap | None:
     """Where the swaps sharing the file stop this one now: done where one of them replaced the
-    file since this one was pressed, at the limit once the file has had the most replacements,
-    and held where it is behind one pressed before it that is not over; None where it goes on.
-    A swap stopped done or at the limit has its copy stopped by *drop*."""
+    file since this one was pressed, its copy stopped by *drop*, and held where it is behind one
+    pressed before it that is not over; None where it goes on."""
     others = _others(conn, swap)
     if any(o.step == "done" and o.updated_at > swap.pressed_at for o in others):
         drop(swap)
         return _close(conn, swap, "done", _SAYS["done"])
-    if swap.done_count + sum(o.done_count for o in others) >= MOST_REPLACEMENTS:
-        drop(swap)
-        return _save(
-            conn,
-            swap,
-            step="limit",
-            reason=_SAYS["limit"],
-            release=None,
-            download_id=None,
-            command_id=None,
-            **_hand_back(conn, swap),
-        )
     return swap if _ahead(swap, others) is not None else None
 
 
@@ -452,9 +427,9 @@ def copies_stopped(conn: sqlite3.Connection, kind: Kind, title: int, episodes: s
 
 def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
     """Start the swap the press asks for: the swap to tell of then, and whether it was started.
-    None is started once the file has had the most replacements, nor while a swap of the film,
-    or of a file holding the episode, is not over: the press waits behind that one, whose state
-    is told for it. A press on a swap whose copy is down goes on from that download."""
+    None is started while a swap of the film, or of a file holding the episode, is not over: the
+    press waits behind that one, whose state is told for it. A press on a swap whose copy is down
+    goes on from that download."""
     episodes = {asked.episode_id} if asked.episode_id else set()
     now = now_utc().isoformat()
     with write_transaction(conn):
@@ -470,9 +445,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         if mine is not None and mine.step in UNDER_WAY:
             return _ahead(mine, others) or mine, False
         ahead = min((s for s in others if s.step in _NOT_OVER), key=_order, default=None)
-        done = sum(s.done_count for s in sharing)
         kept = mine is not None and mine.step in AGAIN and mine.download_id is not None
-        step: Step = "limit" if done >= MOST_REPLACEMENTS else "downloading" if kept else "looking"
+        step: Step = "downloading" if kept else "looking"
         # The file the swap replaces is known still while its download is kept, or while the
         # swap holds a link to it or took it away.
         held = kept or (mine is not None and (mine.safety_link is not None or mine.sent == "lost"))
@@ -487,6 +461,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
             " episode_ids = CASE WHEN ? THEN title_swaps.episode_ids"
             " ELSE excluded.episode_ids END, height = excluded.height,"
             " dolby_vision = excluded.dolby_vision, step = excluded.step,"
+            # A new ask: what was tried before it may come, unless it was refused.
+            " grabbed = CASE WHEN ? THEN title_swaps.grabbed ELSE '' END,"
             " reason = excluded.reason, release = CASE WHEN ? THEN title_swaps.release END,"
             " download_id = CASE WHEN ? THEN title_swaps.download_id END,"
             " grabbed_at = CASE WHEN ? THEN title_swaps.grabbed_at END,"
@@ -513,6 +489,7 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
                 kept,
                 kept,
                 kept,
+                kept,
                 held,
                 held,
             ),
@@ -525,10 +502,7 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         )
     swap = load(conn, asked.rating_key)
     assert swap is not None  # written just now
-    started = step != "limit"
-    if started and ahead is not None:
-        return ahead, False
-    return swap, started
+    return (swap, True) if ahead is None else (ahead, False)
 
 
 # ── The swap's work, step by step ──
@@ -876,7 +850,6 @@ _NO_ROOM_CAME = (
     "In a week there was no room for the copy that was found, so mediaman stopped waiting."
 )
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
-_NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 # A sample or an extra is named for its title and is no copy of it.
 _NOT_THE_TITLE = re.compile(
     r"(?:^|[-.])(?:sample|trailer|other|behindthescenes|deleted|featurette|interview|scene|short)"
@@ -961,11 +934,6 @@ def _release_of(file: MediaFile) -> str:
     return file.release_name or posixpath.splitext(posixpath.basename(file.path))[0]
 
 
-def _same_release(a: str, b: str) -> bool:
-    """Whether two names are one release, spelt with other case or separators."""
-    return _NOT_ALNUM.sub("", a.lower()) == _NOT_ALNUM.sub("", b.lower())
-
-
 def _engine_file(
     engine: Engine, key: TitleKey, ids: TitleIds, episode: EpisodeRef | None, plays: _File | None
 ) -> _File | None:
@@ -1021,8 +989,12 @@ def _look_engine(
 ) -> Swap:
     """Search for a copy and grab it as a replacement, with the old file left as it is. The
     engine's file must be the one Plex plays: a press on a copy the engine does not keep
-    replaces nothing. One whose file is gone, or that Plex no longer has, is left as it is, as
-    is one whose file is not the one first seen."""
+    replaces nothing. That file is refused from then on. One whose file is gone, or that Plex no
+    longer has, is left as it is, as is one whose file is not the one first seen."""
+    # Imported here: the engine's modules are loaded only when a swap needs them.
+    from mediaman.domain.engine.decide.rank import name_key
+    from mediaman.domain.engine.search import refused
+
     episode = _episode(swap, ids)
     if key.kind == "tv" and episode is None:
         return _closed(conn, engine, swap, "not_in_arr", not_tracked_reason(key.kind))
@@ -1074,6 +1046,10 @@ def _look_engine(
         return stopped
     if _out_of_tries(conn, swap):
         return _give_up(conn, swap)
+    if file is not None and file.scene_name:
+        # First, so that no search of the engine's own brings it back meanwhile either.
+        refused.turn_down(conn, key.kind, ids.title, file.scene_name, now_utc().isoformat())
+    not_again = refused.names(conn, key.kind, ids.title)
     held = set(swap.episode_ids)
     covers = frozenset(e for e, row_id in ids.episodes.items() if row_id in held)
     try:
@@ -1086,13 +1062,11 @@ def _look_engine(
         logger.warning("swap: the download engine could not search", exc_info=True)
         return _retry(conn, swap, _LIMIT_USED if isinstance(exc, DailyLimitUsed) else _NO_SEARCH)
     # Of a show, only a release of just the file's episodes: any other would replace other files.
-    # Never the release of the file there now, which would bring the same copy back.
-    there = file.scene_name if file else None
     left = [
         r
         for r in found
         if _mark(r.guid) not in swap.grabbed
-        and not (there and _same_release(r.name, there))
+        and name_key(r.name) not in not_again
         and (key.kind == "movie" or (not r.season_pack and frozenset(r.episodes) == covers))
     ]
     chosen = engine_in_place_of(left, swap.height, refuse_dolby_vision=swap.dolby_vision)
@@ -1152,19 +1126,6 @@ def _why_not_grabbed(exc: EngineError) -> str:
     return _HELD_UP if str(exc) == news_server.PROBLEM else _NO_SEARCH
 
 
-def _old_release(engine: Engine, key: TitleKey, ids: TitleIds, swap: Swap) -> str | None:
-    """The release of the file the swap replaces; None where it is not the engine's."""
-    episode = _episode(swap, ids)
-    return next(
-        (
-            _release_of(f)
-            for f in engine.files_of(key, episode.season if episode else None)
-            if swap.old_file_id is not None and ids.files.get(f.path) == swap.old_file_id
-        ),
-        None,
-    )
-
-
 def _retry_of(engine: Engine, key: TitleKey, failed: Event) -> QueueItem | None:
     """The engine's own download in the place of the failed one; None where there is none."""
     return next(
@@ -1186,16 +1147,13 @@ def _engine_retry(
     engine: Engine,
     swap: Swap,
     key: TitleKey,
-    ids: TitleIds,
     failed: Event,
 ) -> Swap | None:
     """The engine's own download in the place of the swap's failed one, followed as the swap's
-    where the swap would have taken its release; None where there is none. One it would not
-    have taken (the release of the file there, or one its height or Dolby Vision rule passes
-    over) is stopped, and the swap looks for its own."""
+    where the swap would have taken its release; None where there is none. One its height or
+    Dolby Vision rule passes over is stopped, and the swap looks for its own."""
     try:
         item = _retry_of(engine, key, failed)
-        old = None if item is None else _old_release(engine, key, ids, swap)
     except EngineError:
         logger.warning("swap: the engine's retry could not be read", exc_info=True)
         return None
@@ -1204,9 +1162,7 @@ def _engine_retry(
     judged = Release(
         key, "", 0, "", item.release_name, item.quality, item.size_bytes, 0, item.episodes
     )
-    if not (old and _same_release(item.release_name, old)) and engine_in_place_of(
-        [judged], swap.height, refuse_dolby_vision=swap.dolby_vision
-    ):
+    if engine_in_place_of([judged], swap.height, refuse_dolby_vision=swap.dolby_vision):
         return _save(
             conn,
             swap,
@@ -1226,7 +1182,6 @@ def _follow_engine(
     engine: Engine,
     swap: Swap,
     key: TitleKey,
-    ids: TitleIds,
     secret_key: str,
 ) -> Swap:
     """Follow the download until the engine has put the copy in, it fails or is stopped, or a
@@ -1267,7 +1222,7 @@ def _follow_engine(
                 _cancel_retry(conn, engine, swap, key, end)
                 return _give_up(conn, swap)
             if end is not None and end.kind is EventKind.FAILED and end.retrying:
-                taken = _engine_retry(conn, engine, swap, key, ids, end)
+                taken = _engine_retry(conn, engine, swap, key, end)
                 if taken is not None and taken.step == "looking":
                     return taken
                 if taken is not None:
@@ -1383,7 +1338,7 @@ def _carry(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow
     swap = load(conn, rating_key)
     if swap is None:
         return
-    over = swap.step in ("done", "limit", "not_in_arr")
+    over = swap.step in ("done", "not_in_arr")
     if over and not swap.mark_pending:
         return
     try:
@@ -1419,7 +1374,7 @@ def _carry(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow
         if swap.step == "looking":
             after = _look_engine(conn, engine, swap, key, ids, secret_key)
         elif swap.step in ("downloading", "replacing"):
-            after = _follow_engine(conn, engine, swap, key, ids, secret_key)
+            after = _follow_engine(conn, engine, swap, key, secret_key)
         else:
             return
         if after.step == swap.step:

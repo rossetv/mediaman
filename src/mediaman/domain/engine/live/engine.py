@@ -67,7 +67,7 @@ from mediaman.domain.engine.library.wanted import (
 )
 from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
-from mediaman.domain.engine.search import wishes
+from mediaman.domain.engine.search import refused, wishes
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import (
     GRAB_STATES,
@@ -616,6 +616,12 @@ class LiveEngine:
             self._parts.runner.press(wish.unit, anew=False)
 
     def remove_kept(self, ref: str) -> bool:
+        _require_on(self._parts.mode)
+        conn = self._conn()
+        grab = actions._download(conn, ref, kept=True)
+        refused.turn_down(
+            conn, grab["kind"], grab["title_id"], grab["release_title"], self._clock().isoformat()
+        )
         return actions.remove_kept(
             self._conn(),
             self._parts.mode,

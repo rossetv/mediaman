@@ -62,6 +62,7 @@ from typing import Any
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
+    STOPPED,
     DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
@@ -125,7 +126,7 @@ from mediaman.domain.engine.indexers.search import (
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
-from mediaman.domain.engine.search import turned_down, wishes
+from mediaman.domain.engine.search import refused, turned_down, wishes
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -497,6 +498,10 @@ class SearchRunner:
                 conn, unit.kind, unit.title_id, unit.season, job["created_at"]
             )
             asked, chosen = asked or bool(theirs), chosen | theirs
+        if chosen:
+            # Another copy they stopped since is asked for no more.
+            stopped = _stopped_since(conn, unit, job["created_at"])
+            replacing, chosen = replacing - stopped, chosen - stopped
         if first is not None:
             try:
                 first(conn)
@@ -1084,9 +1089,9 @@ class SearchRunner:
         if unit.kind == "tv" and not replace_existing and empty:
             candidate = replace(candidate, episode_ids=empty)
         aired = aired_ids(conn, unit, now)
-        bad = failures.bad_uploads(conn, unit.kind, unit.title_id)
+        refusals = refused.of_title(conn, unit.kind, unit.title_id)
         free = free_bytes_for(conn, unit)
-        return self._verdict(conn, candidate, picked, aired, free, bad), ctx
+        return self._verdict(conn, candidate, picked, aired, free, refusals), ctx
 
     def _with_twins(
         self,
@@ -1104,10 +1109,10 @@ class SearchRunner:
             for h in hits.values()
             if name_key(h.item.title) == name
         ]
-        bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
-        posts.sort(key=lambda c: failures.is_blocked(conn, ctx, c, bad))
+        refusals = refused.of_title(conn, ctx.unit.kind, ctx.unit.title_id)
+        posts.sort(key=lambda c: refusals.hold(conn, ctx, c))
         lead = next(c for c in posts if _key(c) in wanted)
-        fit = [c for c in posts if c is not lead and not failures.is_blocked(conn, ctx, c, bad)]
+        fit = [c for c in posts if c is not lead and not refusals.hold(conn, ctx, c)]
         same = next(
             g for g in merge_twins([lead, *fit]) if _key(lead) in map(_key, (g, *g.fallbacks))
         )
@@ -1715,7 +1720,7 @@ class SearchRunner:
         free = None if any_size else free_bytes_for(conn, ctx.unit)
         spared = wishes.spared(conn, ctx.unit.kind, ctx.unit.title_id) if fills else frozenset()
         room = allowance.room_for(conn, ctx, free, spared)
-        bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
+        refusals = refused.of_title(conn, ctx.unit.kind, ctx.unit.title_id)
         verdicts: dict[tuple[int, str], Verdict] = {}
         for hit in hits:
             if not hit.item.guid:
@@ -1728,7 +1733,9 @@ class SearchRunner:
                     judged = ctx
                     if fills and empty and candidate.season_pack and chosen(candidate, ctx):
                         judged = replace(ctx, standings={})
-                    verdict = self._verdict(conn, candidate, judged, aired, room(candidate), bad)
+                    verdict = self._verdict(
+                        conn, candidate, judged, aired, room(candidate), refusals
+                    )
                     if judged is not ctx:
                         # Only now, as its size is that of the whole season.
                         filling = replace(candidate, episode_ids=empty)
@@ -1762,9 +1769,9 @@ class SearchRunner:
         ctx: TitleContext,
         aired: frozenset[int],
         free: int | None,
-        bad: failures.BadUploads,
+        refusals: refused.Refusals,
     ) -> Verdict:
-        blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
+        blocklisted = refusals.hold(conn, ctx, candidate)
         verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
         if holds_unaired(ctx.unit, candidate, aired):
             verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
@@ -2122,6 +2129,17 @@ def _file_sources(conn: sqlite3.Connection, unit: Unit) -> set[tuple[int, str]]:
         )
         params = (unit.title_id, unit.season or 0)
     return {(r[0], r[1]) for r in conn.execute(sql, params) if r[1] is not None}
+
+
+def _stopped_since(conn: sqlite3.Connection, unit: Unit, since: str) -> frozenset[int]:
+    """The title's episodes (or the movie) a person stopped a download of after *since*."""
+    rows = conn.execute(
+        "SELECT COALESCE(i.episode_id, i.movie_id) FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id WHERE g.kind = ? AND g.title_id = ?"
+        " AND g.state = 'cancelled' AND g.last_error = ? AND g.state_since >= ?",
+        (unit.kind, unit.title_id, STOPPED, since),
+    )
+    return frozenset(row[0] for row in rows)
 
 
 def _parsed(c: Candidate) -> dict[str, object]:

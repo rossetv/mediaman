@@ -159,13 +159,13 @@ def test_a_press_swaps_the_film_in_through_the_engine_and_shows_with_downloads(a
     assert _requests(conn) == [("alice", "movie", 603)]
 
 
-def test_a_press_with_no_copy_found_says_mediaman_looks_again_daily(alice, engine, monkeypatch):
+def test_a_press_with_no_copy_found_says_mediaman_keeps_looking(alice, engine, monkeypatch):
     monkeypatch.setattr(engine, "search_releases", lambda *a: ())
 
     _press(alice)
 
     step, reason, _ = _state(alice)
-    assert step == "waiting" and "every day" in reason
+    assert step == "waiting" and "keeps looking" in reason
 
 
 def test_a_title_the_engine_lacks_cannot_be_swapped_and_nothing_is_asked(alice, engine, started):
@@ -336,36 +336,25 @@ def _two_copies(engine) -> None:
     engine.offer(release(FILM, "Film.2020.2160p.HDR10.Other"))
 
 
-def test_a_title_whose_new_copy_fails_too_may_be_pressed_again_up_to_the_limit(
-    alice, engine, started
-):
+def test_a_title_whose_new_copies_do_not_play_either_may_be_pressed_again(alice, engine, started):
     _two_copies(engine)
     for _ in range(2):
         assert _press(alice).json()["step"] == "looking"
         assert _state(alice)[0] == "done"
 
-    assert _press(alice).json()["step"] == "limit"
-    assert started == ["401", "401"]
+    assert _press(alice).json()["step"] == "looking"
+    assert _state(alice)[0] == "waiting"
 
 
-def test_a_title_that_has_had_the_most_replacements_is_told_so_before_a_press(
+def test_a_swap_kept_from_when_a_title_had_a_limit_may_be_pressed_again(
     alice, conn, engine, started
 ):
-    _two_copies(engine)
-    assert _press(alice).json()["step"] == "looking"
-    assert "spent" not in alice.get("/api/watch/another-copy/401").json()
-    assert _press(alice).json()["step"] == "looking"
-
-    # The second swap is done: told as done, for the one that just ended, and as spent.
-    done = alice.get("/api/watch/another-copy/401").json()
-    assert (done["step"], done["spent"]) == ("done", True)
-
-    # A swap that waits or tries again, with nothing left to try, is at the limit.
-    conn.execute("UPDATE title_swaps SET step = 'waiting', reason = 'None yet.'")
+    _press(alice)
+    conn.execute("UPDATE title_swaps SET step = 'limit', reason = 'Replaced twice.'")
     conn.commit()
-    limit = alice.get("/api/watch/another-copy/401").json()
-    assert limit["step"] == "limit"
-    assert "twice" in limit["reason"]
+
+    assert _state(alice)[:2] == ("done", "The new copy is in.")
+    assert _press(alice).json()["step"] == "looking"
 
 
 def test_where_a_swap_is_is_limited_per_person(alice, monkeypatch):
