@@ -30,6 +30,7 @@ from fastapi.responses import RedirectResponse, Response
 from mediaman.config import Config
 from mediaman.domain.auth.middleware import get_optional_user
 from mediaman.domain.library.catalog import tmdb_image_url
+from mediaman.domain.library.pictures import stored_poster
 from mediaman.platform.crypto import (
     sign_poster_url,
     validate_poster_token,
@@ -239,11 +240,6 @@ def is_not_modified(request: Request | None, etag: str, mtime: float | None = No
     return int(mtime) <= since
 
 
-def _cache_path(cache_dir: Path, name: str) -> Path:
-    # Full SHA-256 cache filename — collision-free, filesystem-safe.
-    return cache_dir / f"{hashlib.sha256(name.encode()).hexdigest()}.jpg"
-
-
 def _read_cached(path: Path) -> tuple[bytes, os.stat_result] | None:
     """The cached picture at *path* and its stat, read whole now, since a refresh may replace
     the file, or a sweep delete it, before a response streamed from it is sent; None when it
@@ -406,7 +402,7 @@ def _serve_art(
     cache_dir = _get_cache_dir(config.data_dir)
     # The full-screen backdrop keeps the cache name it had before there were two widths.
     name = f"{rating_key}:art" if width == _ART_WIDTH else f"{rating_key}:art:w{width}"
-    cached_path = _cache_path(cache_dir, name)
+    cached_path = stored_poster(cache_dir, name)
     # The fetch time is read before the picture, which a refresh replaces before it.
     fetched = _fetched_at(cached_path)
     held = _read_cached(cached_path)
@@ -448,8 +444,8 @@ def _serve_poster(
     cache_dir = _get_cache_dir(config.data_dir)
     # The card-sized poster keeps the cache name it had before there were widths.
     name = rating_key if width == _POSTER_WIDTH else f"{rating_key}:w{width}"
-    cached_path = _cache_path(cache_dir, name)
-    original = _cache_path(cache_dir, f"{rating_key}:original")
+    cached_path = stored_poster(cache_dir, name)
+    original = stored_poster(cache_dir, f"{rating_key}:original")
     path = cached_path
     # The fetch time is read before the picture, which a refresh replaces before it.
     fetched = _fetched_at(cached_path)

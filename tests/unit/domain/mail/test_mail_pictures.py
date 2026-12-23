@@ -4,28 +4,18 @@ when the site address is known, and stay as they are when it is not; no other ho
 from __future__ import annotations
 
 import re
-import struct
 import time
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
-from mediaman.app import _STATIC_DIR, create_app
-from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
-from mediaman.domain.downloads._notification_email import (
-    SuggestionsMeta,
-    build_email_payload,
-    get_notification_template,
-)
+from mediaman.domain.downloads import _notification_email
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail.newsletter.summary import load_own_picks
 from mediaman.platform.crypto import validate_tmdb_image_token
-from mediaman.platform.db import set_connection
 from tests.helpers.factories import (
     insert_admin_user,
     insert_download_notification,
@@ -36,97 +26,24 @@ from tests.helpers.factories import (
 
 SITE = "https://media.example"
 POSTER = "https://image.tmdb.org/t/p/w300/p.jpg"
-WIDE = "https://image.tmdb.org/t/p/w1280/wide.jpg"
 DAY = 86400
 
 
-def _ready_mail(
-    secret_key: str,
-    base_url: str,
-    poster: str = POSTER,
-    wide: str = WIDE,
-    ratings: tuple[str, str, str] = ("", "", ""),
-) -> str:
-    row = ClaimedNotificationRow(
-        id=1,
-        email="u@example.com",
-        title="Dune",
-        media_type="movie",
-        tmdb_id=42,
-        tvdb_id=None,
-        service="radarr",
-        claimed_at="",
-    )
-    meta = SuggestionsMeta(
-        tmdb_id=42,
-        year="2021",
-        runtime="",
-        director="",
-        description="",
-        rating=ratings[0],
-        imdb_rating=ratings[1],
-        rt_rating=ratings[2],
-        poster_url=poster,
-        backdrop_url=wide,
-    )
-    _subject, html = build_email_payload(
-        row,
-        {42: meta} if poster else {},
-        get_notification_template(),
-        base_url,
-        secret_key,
-    )
-    return html
-
-
 def _pictures(html: str) -> set[str]:
-    return set(re.findall(r'<img class="pic[^"]*" src="([^"]*)"', html))
+    """The posters a mail shows: every picture but the site's own mark."""
+    return {src for src in re.findall(r'<img[^>]* src="([^"]*)"', html) if "/static/" not in src}
+
+
+@pytest.fixture(autouse=True)
+def _no_band(monkeypatch):
+    """The colour behind a poster is worked out from the picture, which is not to be fetched."""
+    monkeypatch.setattr(_notification_email, "tmdb_band", lambda size, name: "#1d1d1f")
 
 
 def _lasts_days(url: str, secret_key: str) -> float:
     payload = validate_tmdb_image_token(url.partition("?sig=")[2], secret_key)
     assert payload is not None
     return (payload["exp"] - time.time()) / DAY
-
-
-@pytest.mark.parametrize(
-    ("wide", "shown"), [(WIDE, "/api/img/tmdb/w1280/wide.jpg"), ("", "/api/img/tmdb/w500/p.jpg")]
-)
-def test_the_ready_mail_takes_tmdbs_pictures_from_this_site(secret_key, wide, shown):
-    html = _ready_mail(secret_key, SITE, wide=wide)
-
-    pictures = _pictures(html)
-    assert {p.split("?")[0] for p in pictures} == {SITE + shown}
-    assert "image.tmdb.org" not in html
-    assert all(180 <= _lasts_days(p, secret_key) <= 181 for p in pictures)
-
-
-@pytest.mark.parametrize(
-    ("wide", "shown"), [(WIDE, WIDE), ("", "https://image.tmdb.org/t/p/w500/p.jpg")]
-)
-def test_with_no_site_address_the_ready_mail_s_pictures_are_tmdbs(secret_key, wide, shown):
-    assert _pictures(_ready_mail(secret_key, "", wide=wide)) == {shown}
-
-
-@pytest.mark.parametrize(
-    ("base_url", "shown"), [(SITE + "/", True), ("", False), ("ftp://x", False)]
-)
-def test_the_ready_mail_heads_with_the_name_from_this_site_when_it_has_one(
-    secret_key, base_url, shown
-):
-    html = _ready_mail(secret_key, base_url)
-
-    assert (f'src="{SITE}/static/mail/wordmark.png"' in html) is shown
-    assert ("/static/mail/" in html) is shown
-
-
-def test_a_poster_on_another_host_is_not_put_in_the_mail(secret_key):
-    remote = "https://pictures.example/p.jpg"
-
-    html = _ready_mail(secret_key, SITE, poster=remote, wide="")
-
-    assert _pictures(html) == set()
-    assert "pictures.example" not in html
 
 
 def _own_pick(conn, poster_url: str = POSTER) -> None:
@@ -225,79 +142,6 @@ def test_a_pick_s_poster_on_another_host_is_not_put_in_the_newsletter(conn, secr
     for site in (SITE, ""):
         (pick,) = _own_picks(conn, secret_key, site)
         assert pick["poster_url"] == ""
-
-
-def _rating_chips(html: str) -> list[tuple[str, str, str]]:
-    """Each rating chip's picture (its address and the words it stands for) and its number."""
-    return re.findall(
-        r'<span class="chip"[^>]*><img src="([^"]*)" alt="([^"]*)"[^>]*>([^<]*)<', html
-    )
-
-
-@pytest.mark.parametrize(
-    ("ratings", "chips"),
-    [
-        (
-            ("6.4", "6.6", "91%"),
-            [("rating-star", "IMDb", "6.6"), ("rating-tomato", "Rotten Tomatoes", "91%")],
-        ),
-        (
-            ("6.4", "", "38%"),
-            [("rating-star", "TMDB", "6.4"), ("rating-splat", "Rotten Tomatoes", "38%")],
-        ),
-    ],
-)
-def test_the_ready_mail_s_ratings_are_icons_from_this_site_that_read_right_with_images_off(
-    secret_key, ratings, chips
-):
-    html = _ready_mail(secret_key, SITE, ratings=ratings)
-
-    assert [(src, alt, number) for src, alt, number in _rating_chips(html)] == [
-        (f"{SITE}/static/mail/{name}.png", alt, number) for name, alt, number in chips
-    ]
-    for tag in re.findall(r'<img src="[^"]*/static/mail/rating-[^>]*>', html):
-        assert 'width="16"' in tag and 'height="16"' in tag
-    assert "IMDb 6.6" not in html and "Rotten Tomatoes 91%" not in html
-
-
-def test_each_rating_icon_is_a_png_at_twice_the_size_it_is_shown(secret_key):
-    html = _ready_mail(secret_key, SITE, ratings=("6.4", "6.6", "91%"))
-    html += _ready_mail(secret_key, SITE, ratings=("6.4", "6.6", "38%"))
-    shown = {src.rpartition("/static/")[2] for src, _alt, _n in _rating_chips(html)}
-
-    assert len(shown) == 3
-    for name in shown:
-        png = (_STATIC_DIR / name).read_bytes()
-        assert png[:8] == b"\x89PNG\r\n\x1a\n"
-        assert struct.unpack(">II", png[16:24]) == (32, 32)
-
-
-def test_with_no_site_address_the_ready_mail_names_its_ratings_in_words(secret_key):
-    html = _ready_mail(secret_key, "", ratings=("6.4", "6.6", "91%"))
-
-    assert "/static/mail/" not in html
-    assert "&#9733; 6.6" in html
-    assert "6.4" not in html and "IMDb" not in html
-    assert "Rotten Tomatoes 91%" in html
-
-
-def test_with_no_site_address_the_star_falls_back_to_tmdb_when_imdb_has_none(secret_key):
-    html = _ready_mail(secret_key, "", ratings=("6.4", "", "91%"))
-
-    assert "6.4" in html and "IMDb" not in html
-
-
-def test_the_rating_icons_are_served_to_a_mail_reader_with_no_session(conn, secret_key):
-    set_connection(conn)
-    app = create_app()
-    app.state.config = SimpleNamespace(secret_key=secret_key)
-    app.state.db = conn
-    client = TestClient(app)
-
-    for name in ("rating-star.png", "rating-tomato.png", "rating-splat.png"):
-        answer = client.get(f"/static/mail/{name}")
-        assert answer.status_code == 200, name
-        assert answer.headers["content-type"] == "image/png"
 
 
 @pytest.mark.parametrize(

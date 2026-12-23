@@ -1,51 +1,24 @@
 {% extends "base.html" %}
 {% import "_share.html" as share %}
+{% import "_link.html" as link %}
 
-{% block title %}
-  {% if state == "retired" and item %}Keep · {{ item.heading }} · mediaman
-  {% elif state == "retired" %}Keep · mediaman
-  {% elif state == "limited" %}Too many requests · mediaman
-  {% else %}Link does not work · mediaman
-  {% endif %}
-{% endblock %}
+{# The title is still in the library where it has a poster or a page there. #}
+{% set held = state == "retired" and item and (poster_url or watch_href) %}
+{% set heading = "Too many tries" if state == "limited" else "This link no longer keeps anything" %}
 
-{% block head %}
-<link rel="stylesheet" href="/static/css/_watch_page.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_detail.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_share.css?v={{ static_v }}">
-{% endblock %}
+{% block title %}{{ heading }} · mediaman{% endblock %}
 
-{# Signed out, the title's own address asks for a sign-in and comes back to it. #}
-{% block nav %}{% if signed_in %}{{ share.bar() }}{% else %}{{ share.bar("Sign in", watch_href or "/login") }}{% endif %}{% endblock %}
+{% block head %}{{ link.head(static_v) }}{% endblock %}
+
+{% block nav %}{{ share.bar() }}{% endblock %}
 
 {% block content %}
-{% set retired_title = "This link no longer keeps anything" %}
-{% set retired_text = "Only an admin can keep a title now. Nothing is deleted on a date any more; if a title is ever evicted, anyone can download it again from its page." %}
-{% if state == "retired" and item %}
-<div class="watch-page watch-detail share-page is-only">
-  <section class="watch-banner share-hero">
-    {# The signature in the poster's address is for the title, so it covers its wide picture too. #}
-    {{ share.pictures(poster_url ~ '&kind=art' if poster_url, poster_url, item.heading, 'movie' if item.kind == 'movie' else 'show') }}
-    <div class="watch-banner__body"><div class="watch-hero__info share-info">
-      <span class="ttl__kind">{{ {"movie": "Movie", "tv": "TV series", "anime": "Anime"}[item.kind] }}</span>
-      {{ share.heading(item.heading) }}
-      {% if item.season_label %}<p class="share-season">{{ item.season_label }}</p>{% endif %}
-      <div class="share-act"><div class="share-stack share-stack--wide">
-        <div class="share-leave"><div><strong>{{ retired_title }}</strong><span>{{ retired_text }}</span></div></div>
-      </div></div>
-    </div></div>
-  </section>
-</div>
-
-{% elif state == "retired" %}
-{{ share.notice("clock", retired_title, retired_text) }}
-
-{% elif state == "limited" %}
-{{ share.limited() }}
-<script src="/static/js/share.js?v={{ static_v }}" defer></script>
-
+{% if state == "limited" %}
+{{ link.many(request.method == "GET") }}
 {% else %}
-{#- Only an old email held a Keep link, so one that ran out is told what changed too. -#}
-{{ share.notice("broken", "This link does not work any more", "It may have run out, or part of it may be missing. Nothing is deleted on a date any more; if a title is ever evicted, anyone can download it again from its page.") }}
+{% set text %}mediaman removes a title by itself only when a disk needs room.
+{%- if held %} If <b>{{ item.heading }}</b> ever goes, it can be asked for again, and an admin can keep it for good.
+{%- else %} One that goes can be asked for again, and an admin can keep a title for good.{% endif %}{% endset %}
+{% call link.page(heading, text, poster_url if held else "") %}{{ link.open("Open mediaman", (watch_href if held else "") or "/") }}{% endcall %}
 {% endif %}
 {% endblock %}

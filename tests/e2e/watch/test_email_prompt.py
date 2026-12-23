@@ -93,7 +93,7 @@ def test_save_stores_the_address_and_the_emails_chosen(browser, watch_state, red
     assert link
     page.goto(unescape(link.group(1)))
     page.click("button[type=submit]")
-    page.wait_for_selector("h1:has-text('Email changed')")
+    page.wait_for_selector("h1:has-text('Your address is changed')")
     assert watch_state.get_json("/api/users/me/notifications", who="bob") == {
         **chosen,
         "email": "bob@example.test",

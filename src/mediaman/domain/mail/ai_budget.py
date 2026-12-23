@@ -12,15 +12,17 @@ from mediaman.domain.ai.budget import (
     claim_mail,
     dollars,
     level,
-    mail_taken,
     month_of,
     monthly_budget,
     next_month,
+    settle_mail,
     spent,
+    unsettle_mail,
     until_text,
 )
 from mediaman.domain.mail.choices import admin_addresses
 from mediaman.domain.mail.email_change import mail_template, send_logged
+from mediaman.domain.mail.links import site_of
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc
@@ -33,11 +35,6 @@ _AI_SETTINGS = "/login?next=" + quote("/?you=settings/integrations/ai", safe="")
 #: The months and levels whose unusable mail settings were already warned of, so a check every
 #: few minutes does not repeat it.
 _unusable_told: set[tuple[str, str]] = set()
-
-_SUBJECTS = {
-    "warn": "mediaman’s AI spending is near this month’s limit",
-    "cap": "mediaman’s AI spending has reached this month’s limit",
-}
 
 
 def mail_budget_levels(
@@ -62,21 +59,35 @@ def mail_budget_levels(
     if not admins or not claim_mail(conn, at, now):
         return 0
     sent = 0
-    site = get_string_setting(conn, "base_url", secret_key=secret_key).strip().rstrip("/")
-    if not site.lower().startswith(("http://", "https://")):
-        site = ""
+    site = site_of(get_string_setting(conn, "base_url", secret_key=secret_key))
+    used, budget = spent(conn, now), monthly_budget(conn)
+    cap, until = dollars(budget), until_text(next_month(now))
+    if at == "cap":
+        subject = f"AI is paused until {until}"
+        preview = f"It has spent its {cap} for this month."
+        if site:
+            preview += " Raise the limit to turn it back on."
+    else:
+        subject = "AI is close to its monthly limit"
+        preview = (
+            f"{dollars(used)} of {cap} is used. New picks and answers in search pause at the limit."
+        )
     html = mail_template("ai_budget.html").render(
+        subject=subject,
+        preview=preview,
         level=at,
-        spent=dollars(spent(conn, now)),
-        cap=dollars(monthly_budget(conn)),
-        until=until_text(next_month(now)),
+        spent=dollars(used),
+        cap=cap,
+        percent=min(100, round(100 * used / budget)) if budget else 100,
+        until=until,
         url=f"{site}{_AI_SETTINGS}" if site else "",
         site=site,
     )
+    before = settle_mail(conn, at, now)
     for to in admins:
-        sent += send_logged(mailer, to, _SUBJECTS[at], html, f"ai_budget_{at}")
-    # A mail no admin took stays claimed: the next try is an hour on, and the last is the third.
-    if sent:
-        mail_taken(conn, at, now)
+        sent += send_logged(mailer, to, subject, html, f"ai_budget_{at}")
+    # One refused for every admin stays claimed: the next try is an hour on, the last the third.
+    if not sent:
+        unsettle_mail(conn, at, now, before)
     logger.info("mail.ai_budget level=%s admins=%d sent=%d", at, len(admins), sent)
     return sent

@@ -38,7 +38,6 @@ _BASE_CSS = (
     "css/_profile.css",
     "css/_profile_plex.css",
     "css/_profile_picture.css",
-    "css/_keep.css",
     "css/_ui_feedback.css",
     "css/_watch.css",
     "css/_dl_panel.css",

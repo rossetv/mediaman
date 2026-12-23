@@ -11,11 +11,11 @@ from types import SimpleNamespace
 import pytest
 from starlette.responses import Response
 
+from mediaman.domain.library import pictures
 from mediaman.domain.library.metadata.plex_watch import PlexUnavailable, PlexWatch
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage import disk_cache
 from mediaman.web.routes import tv as tv_routes
-from mediaman.web.routes.watch import image_api
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
 from tests.unit.web.test_tv_device_app import (  # noqa: F401
     _img,
@@ -52,7 +52,7 @@ def test_a_tvs_plex_picture_is_shared_for_a_day_at_most(tv, home, app, monkeypat
 def test_a_tvs_tmdb_picture_is_kept_a_month_by_its_browser_and_a_day_on_the_way(
     tv, home, app, monkeypatch, cache
 ):
-    monkeypatch.setattr(image_api, "_fetch_tmdb_image", lambda size, name: (b"jpeg", "image/jpeg"))
+    monkeypatch.setattr(pictures, "fetch_tmdb_image", lambda size, name: (b"jpeg", "image/jpeg"))
     resp = tv.client.get(_img(tv, app, "tmdb-w342", "abc.jpg"))
     assert resp.status_code == 200
     kept = _directives(resp)
@@ -74,7 +74,7 @@ def test_a_tmdb_picture_that_is_not_there_is_asked_for_again_only_after_some_min
     def gone(size, name):
         raise SafeHTTPError(404, "", "image.tmdb.org/t/p")
 
-    monkeypatch.setattr(image_api, "_fetch_tmdb_image", gone)
+    monkeypatch.setattr(pictures, "fetch_tmdb_image", gone)
     resp = tv.client.get(_img(tv, app, "tmdb-w342", "abc.jpg"))
     assert resp.status_code == 404
     assert _directives(resp) == {"public": "", "max-age": "300"}

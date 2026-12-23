@@ -103,6 +103,12 @@ class WatchApp:
         anything already playing; ``play("")`` stops everything."""
         self._call("/_watch/play", title=title, user=user)
 
+    def stop_link(self, email: str, what: str = "weekly") -> str:
+        """The address that a mail to *email* ends with, which stops the mails of *what*."""
+        params = urlencode({"site": self.url, "email": email, "what": what})
+        link: str = self.get_json(f"/_watch/stop_link?{params}")
+        return link
+
     def escaped(self) -> list[str]:
         """What tried to leave this machine, as the server saw it."""
         return (self.data / "escaped.log").read_text().splitlines()

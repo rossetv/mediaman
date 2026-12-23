@@ -142,7 +142,7 @@ class TestKeepSignatureEnforcement:
         # GET: a forged token names no title.
         r = client.get(f"/keep/{forged}")
         assert r.status_code == 200
-        assert "This link does not work any more" in r.text
+        assert "This link no longer keeps anything" in r.text
         assert "Forged" not in r.text
 
         # POST: nothing is flipped.
@@ -219,7 +219,7 @@ class TestKeepSignatureEnforcement:
         client = TestClient(app)
 
         page = client.get(f"/keep/{real_token}").text
-        assert "Test" in page and "This link no longer keeps anything" in page
+        assert "Test" in page and "ever goes" in page
         r = client.post(f"/keep/{real_token}", data={"duration": "30 days"}, follow_redirects=False)
         assert r.status_code == 410
         row = conn.execute(

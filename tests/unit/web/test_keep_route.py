@@ -80,11 +80,9 @@ def _make_keep_token(conn: sqlite3.Connection, media_id: str, action_id: int) ->
 
 
 def _pictures(html: str) -> list[str]:
-    """The addresses of the hero's wide picture, its fill and its poster."""
+    """The addresses of the page's pictures: the poster, blurred behind it and beside the words."""
     return re.findall(
-        r'<img class="watch-banner__[^"]*" src="([^"]+)"[^>]*referrerpolicy="no-referrer"'
-        r"[^>]*data-broken-on-error>",
-        html,
+        r'<img [^>]*?src="([^"]+)"[^>]*referrerpolicy="no-referrer"[^>]*data-broken-on-error>', html
     )
 
 
@@ -257,11 +255,20 @@ class TestKeepPage:
 
         assert resp.status_code == 200
         html = _shown(resp.text)
-        assert _RETIRED in html and "anyone can download it again" in html
-        assert "Test" in html
-        assert "<form" not in html and "Leaving" not in html
+        assert _RETIRED in html and "<form" not in html
+        assert "If <b>Test</b> ever goes, it can be asked for again" in html
+        assert "an admin can keep it for good" in html
 
-    def test_a_link_whose_title_was_since_removed_still_names_it(self, conn):
+    def test_a_title_that_can_still_be_removed_is_not_said_to_be_staying(self, conn):
+        _insert_media_item(conn)
+        token = _make_keep_token(conn, "mi1", _insert_action(conn))
+
+        html = _shown(_client(conn).get(f"/keep/{token}").text)
+
+        assert "only when a disk needs room" in html
+        assert "going anywhere" not in html and "othing to keep" not in html
+
+    def test_a_title_since_removed_is_not_said_to_be_staying(self, conn):
         token = _make_keep_token(conn, "gone", 1)
         audit_id = log_audit(conn, "gone", "evicted", "for:Quiet Engines")
         record_deleted_media(
@@ -277,7 +284,7 @@ class TestKeepPage:
 
         html = _shown(_client(conn).get(f"/keep/{token}").text)
 
-        assert _RETIRED in html and "The Long Coast" in html and "Season 2" in html
+        assert _RETIRED in html and "The Long Coast" not in html
 
     def test_a_link_of_a_title_nothing_is_known_of_says_it_keeps_nothing(self, conn):
         token = _make_keep_token(conn, "unknown", 1)
@@ -287,12 +294,11 @@ class TestKeepPage:
         assert _RETIRED in html
 
     @pytest.mark.parametrize("token", ["badtoken", "x" * 5000])
-    def test_a_forged_or_overlong_link_does_not_work(self, conn, token):
+    def test_a_forged_or_overlong_link_vouches_for_no_title(self, conn, token):
         resp = _client(conn).get(f"/keep/{token}")
 
         assert resp.status_code == 200
-        assert "This link does not work any more" in resp.text
-        assert _RETIRED not in resp.text
+        assert _RETIRED in resp.text and "ever goes" not in resp.text
 
     def test_a_link_past_its_time_says_nothing_leaves_on_a_date(self, conn):
         _insert_media_item(conn)
@@ -302,19 +308,18 @@ class TestKeepPage:
 
         html = _shown(_client(conn).get(f"/keep/{token}").text)
 
-        assert "Nothing is deleted on a date any more" in html
-        assert "anyone can download it again" in html
+        assert _RETIRED in html
         # Nothing on the page vouches for the link: it names no title.
         assert "Test" not in html
 
-    def test_logged_out_pictures_are_signed_and_the_poster_stands_in_for_the_wide_one(self, conn):
+    def test_logged_out_the_poster_is_signed(self, conn):
         _insert_media_item(conn)
         token = _make_keep_token(conn, "mi1", _insert_action(conn))
 
         html = _client(conn).get(f"/keep/{token}").text
 
-        wide, fill, poster = _pictures(html)
-        assert wide == f"{poster}&amp;kind=art" and fill == poster
+        behind, poster = _pictures(html)
+        assert behind == poster
         path, _, query = poster.partition("?sig=")
         assert path == "/api/poster/rk1"
         payload = validate_poster_token(query, SECRET)
@@ -352,28 +357,16 @@ class TestKeepPage:
                 },
                 "/show/harbour-lights-88",
             ),
-            ({"media_type": "movie", "plex_rating_key": "rk1"}, "/login"),
         ],
-        ids=["film", "season", "no usable key"],
+        ids=["film", "season"],
     )
-    def test_signing_in_from_the_page_leads_to_its_title(self, conn, fields, ref):
+    def test_the_page_opens_mediaman_at_its_title(self, conn, fields, ref):
         insert_media_item(conn, id="mi1", title="Test", file_path="/f", **fields)
         token = _make_keep_token(conn, "mi1", _insert_action(conn))
 
         html = _client(conn).get(f"/keep/{token}").text
 
-        assert re.findall(r'href="([^"]*)">Sign in', html) == [ref]
-
-    @pytest.mark.parametrize("role", ["admin", "viewer"])
-    def test_someone_signed_in_is_never_told_to_sign_in(self, conn, authed_client, role):
-        _insert_media_item(conn)
-        token = _make_keep_token(conn, "mi1", _insert_action(conn))
-        client = authed_client(_client(conn).app, conn)
-        conn.execute("UPDATE admin_users SET role=? WHERE username='admin'", (role,))
-        conn.commit()
-
-        for page in (client.get(f"/keep/{token}"), client.get("/keep/badtoken")):
-            assert "Sign in" not in page.text and "Open mediaman" in page.text
+        assert re.search(rf'<a class="share-pill[^>]*href="{ref}"', html)
 
     def test_too_many_opens_are_asked_to_wait(self, conn):
         client = _client(conn)

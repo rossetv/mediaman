@@ -398,6 +398,27 @@ class TestDownloadPageEmailPromise:
         assert "send you a mail" in page
         assert '"notify_by_email": true' in page
 
+    def test_someone_who_stopped_these_mails_is_promised_none(self, app_factory, conn, secret_key):
+        insert_admin_user(conn, username="ana", role="viewer")
+        with conn:
+            conn.execute(
+                "UPDATE admin_users SET email = 'a@example.com', notify_ready = 0"
+                " WHERE username = 'ana'"
+            )
+            record_download_notification(
+                conn,
+                email="a@example.com",
+                title="Dune",
+                media_type="movie",
+                tmdb_id=42,
+                service="radarr",
+            )
+
+        page = _render_queued_page(app_factory, conn, secret_key, email="a@example.com")
+
+        assert "send you a mail" not in page
+        assert '"notify_by_email": false' in page
+
     def test_a_queued_title_they_did_not_ask_for_promises_none(self, app_factory, conn, secret_key):
         with conn:
             record_download_notification(
