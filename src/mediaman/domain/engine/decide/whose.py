@@ -93,6 +93,8 @@ class Show:
     names: tuple[str, ...] = ()
     #: A film, which *minutes* is the length of, and which has no episodes.
     film: bool = False
+    #: No episode is still to be listed.
+    ended: bool = False
 
     @property
     def label(self) -> str:
@@ -160,6 +162,14 @@ class Show:
         aired = {p: at for p in self.on_day(day) if (at := _day(self.episodes[p].aired))}
         nearest = min(aired, key=lambda p: (abs((aired[p] - day).days), p), default=None)
         return frozenset() if nearest is None else frozenset({nearest})
+
+    def never_has(self, places: Collection[Place]) -> bool:
+        """Whether it surely has no episode at any of *places*: those listed so far may be some of
+        a season still going on, and nothing is said of a show with none."""
+        if not self.episodes or any(place in self.episodes for place in places):
+            return False
+        last = max(season for season, _ in self.episodes)
+        return self.ended or all(0 < season < last for season, _ in places)
 
     def may_have(
         self,
@@ -240,6 +250,12 @@ def going_by(names: Collection[str], ours: Show, others: Iterable[Show]) -> tupl
     by and another is not says that it is not the other's."""
     known = ours.goes_by(names)
     return tuple(o for o in others if not known or o.goes_by(names))
+
+
+def goes_by_own_name(title: str, ours: Show, other: Show) -> bool:
+    """Whether *title* is the show's own, and not the *other*'s, which only goes by it as well."""
+    own = forms_of(ours.title, ours.year)
+    return name_of(title) in own and own.isdisjoint(forms_of(other.title, other.year))
 
 
 def places_in(

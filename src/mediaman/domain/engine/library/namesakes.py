@@ -43,7 +43,6 @@ from mediaman.domain.engine.decide.whose import (
     fits,
     forms_of,
     going_by,
-    name_of,
     places_in,
     runs_as,
     twice,
@@ -51,6 +50,7 @@ from mediaman.domain.engine.decide.whose import (
 )
 from mediaman.domain.engine.importing.sample import NotAVideo, RuntimeReader, read_runtime
 from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.metadata.schedule import ENDED
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.state import (
     MAYBE_OTHER_SHOW,
@@ -74,9 +74,9 @@ _READ_THROUGH = "read_through"
 #: The most files whose length one look reads; the rest wait for the next, but for those of a show
 #: that has a file of another's.
 READS_PER_LOOK = 20
-#: How many files of a season are read to see how long it runs, and how far the lengths of two
-#: files of it may be apart.
-_BESIDE, _ALIKE = 4, 0.15
+#: How many files are looked at to see how long the show itself runs, and how far two lengths may
+#: be apart.
+_BESIDE, _ALIKE = 12, 0.15
 #: How long a disk rests after so many files of such a show.
 _REST_S = 15
 
@@ -170,6 +170,7 @@ def show_of(
         imdb_id=series["imdb_id"],
         series_id=series["id"],
         names=names,
+        ended=(series["status"] or "").lower() in ENDED,
     )
 
 
@@ -258,6 +259,7 @@ def _told(other: dict[str, Any]) -> Show:
         # One kept before its other names and films were has neither.
         names=tuple(other.get("names", ())),
         film=other.get("film", False),
+        ended=bool(other.get("ended")),
     )
 
 
@@ -361,8 +363,6 @@ class File:
     among: tuple[Show, ...]
     #: Whether its release name proves it this show's.
     proved: bool
-    #: The title it goes by.
-    title: str = ""
 
     @property
     def said(self) -> bool:
@@ -485,8 +485,13 @@ def _judge_all(
             series_id = file.row["series_id"]
             if whole[0] != series_id:
                 whole = series_id, files_of(conn, series_id)
-            if _runs_so_itself(conn, file, other, length, whole[1], read, should_stop):
+            show = (f for f in whole[1] if f.row["id"] != file.row["id"])
+            if runs_so_itself(
+                conn, show, file.places, other, length, read=read, should_stop=should_stop
+            ):
                 other = now = None
+            if should_stop():
+                break  # perhaps before all was read that speaks
         label = None if other is None else other.label
         if was == TAKEN and now not in AGAINST:
             continue  # as little tells of it as when it came
@@ -498,49 +503,38 @@ def _judge_all(
     return new
 
 
-def _runs_so_itself(
+def runs_so_itself(
     conn: sqlite3.Connection,
-    file: File,
+    show: Iterable[File],
+    places: Collection[Place],
     other: Show,
     length: float,
-    show: Sequence[File],
+    *,
     read: RuntimeReader,
-    should_stop: Callable[[], bool],
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> bool:
-    """Whether the *length* of the *file*, all that speaks for *other*, is one the show has itself,
-    whatever its guide says: most files of the season that are surely the show's run so too. Or
-    the file goes by the show's name, and none of the show's files runs as the guide says."""
-    [season, *more] = {season for season, _ in file.places}
-    beside = [
-        f
-        for f in show
-        if f.row["id"] != file.row["id"]
-        and f.named is None
-        and len(f.places) == 1
-        and not more
-        and {s for s, _ in f.places} == {season}
-    ]
-    # What the other show has no episode for is read for this alone; the rest a look reads.
-    lone = [f for f in beside if not other.may_have(f.places)]
-    unread = [f for f in lone if f.row["length_seconds"] is None and f.path.is_file()]
-    known = sum(f.row["length_seconds"] is not None for f in lone)
-    found = _read_lengths(conn, unread[: max(0, _BESIDE - known)], read, should_stop)
-
-    def runs(f: File) -> float | None:
-        return f.row["length_seconds"] or found.get(f.row["id"])
-
+    """Whether a file at *places* that runs *length*, which alone speaks for *other*, runs as the
+    show itself does, though its guide says otherwise: most of the files of its season nearest to
+    it that are surely the show's run so, and two at least. *show* is its other files."""
+    [(season, number), *_] = sorted(places)
+    beside = []
+    for file in show:
+        if file.named is None and len(file.places) == 1:
+            [(its, at)] = file.places
+            if its == season:
+                beside.append((abs(at - number), file))
+    near = [file for _, file in sorted(beside, key=lambda one: one[0])[:_BESIDE]]
+    unread = [f for f in near if f.row["length_seconds"] is None and f.path.is_file()]
+    found = _read_lengths(conn, unread, read, should_stop)
+    runs = [(f, f.row["length_seconds"] or found.get(f.row["id"])) for f in near]
+    # The guide is right about it, or the other show has no such episode, and will have none.
     sure = [
         seconds
-        for f in beside
-        if (seconds := runs(f)) and (f in lone or fits(seconds, f.ours, f.places))
+        for f, seconds in runs
+        if seconds and (fits(seconds, f.ours, f.places) or other.never_has(f.places))
     ]
-    alike = sum(abs(seconds - length) <= _ALIKE * length for seconds in sure)
-    if alike > 1 and alike * 2 > len(sure):
-        return True
-    ours = file.ours
-    own, others = forms_of(ours.title, ours.year), forms_of(other.title, other.year)
-    by_name = file.proved or (name_of(file.title) in own and own.isdisjoint(others))
-    return by_name and not any(fits(runs(f), f.ours, f.places) for f in show)
+    so = sum(abs(seconds - length) <= _ALIKE * length for seconds in sure)
+    return so > 1 and so * 2 > len(sure)
 
 
 def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[File]:
@@ -607,7 +601,7 @@ def files_of(conn: sqlite3.Connection, series_id: int) -> list[File]:
             named = said.other if said.says is Says.OTHER else None
         path = Path(folder, row["relative_path"])
         names = tuple(name for name in (release, own) if name is not None)
-        found.append(File(row, path, ours, places, names, named, among, proved, by))
+        found.append(File(row, path, ours, places, names, named, among, proved))
     return found
 
 

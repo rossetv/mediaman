@@ -5,13 +5,11 @@ nothing lost, whatever breaks on the way; and they can be brought back."""
 from __future__ import annotations
 
 import errno
-import json
 import os
 import random
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -21,15 +19,24 @@ from mediaman.domain.engine.decide.whose import Show, Told
 from mediaman.domain.engine.importing import mover as mover_module
 from mediaman.domain.engine.importing.cleanup import MIN_TEMP_AGE
 from mediaman.domain.engine.importing.mover import Mover
-from mediaman.domain.engine.importing.run import Importer
+from mediaman.domain.engine.importing.run import Folder, Importer, Result
 from mediaman.domain.engine.importing.transfer import Failed, Failure
+from mediaman.domain.engine.importing.watching import COMING_BACK
 from mediaman.domain.engine.library import mixed, moves, namesakes, store, wanted
+from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.shared.time import now_utc
-from tests.helpers.factories import insert_media_item
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NEW_S1, OLD_S1, World
 
 NEWER = "Harbour Lights (2024)"
-NOBODY = SimpleNamespace(readable=True, media_ids=frozenset(), show_keys=frozenset())
+NOBODY = PlayingNow(frozenset(), frozenset(), readable=True)
+
+
+def _plays(path, **more):
+    """Plex plays the file at *path*, under a key the library does not list yet."""
+    told = {"media": "episode", "rating_key": "new", "path": f"/data/tv/{path.name}", **more}
+    session = PlexSession("mia", "A TV", "tv", "", False, True, 0.0, **told)
+    return PlayingNow(frozenset(), frozenset(), readable=True, sessions=(session,))
 
 
 class Home(World):
@@ -88,8 +95,7 @@ class Home(World):
         self.add_newer()
 
     def mover(self, **parts) -> Mover:
-        self.now += timedelta(minutes=2)
-        return Mover(
+        mover = Mover(
             lambda: self.conn,
             add_show=self.add_show,
             playing=lambda _conn: self.playing,
@@ -97,6 +103,9 @@ class Home(World):
             clock=lambda: self.now.isoformat(),
             **parts,
         )
+        # Past the minutes in which a TV may come back after a start.
+        self.now += COMING_BACK + timedelta(minutes=1)
+        return mover
 
     def start(self) -> int:
         moves.begin(self.conn, self.question(), ISO)
@@ -235,6 +244,8 @@ def spin_off(home):
     )
     store.add_alias(home.conn, "series", home.spin, "Harbour Lights", "tmdb")
     home.conn.execute("UPDATE engine_series SET runtime_minutes = 43 WHERE id = ?", (home.old,))
+    # It is over: what it has no episode for it never will.
+    home.conn.execute("UPDATE engine_series SET status = 'Ended' WHERE id = ?", (home.spin,))
     namesakes.link(home.conn)
     home.conn.commit()
     return home
@@ -287,12 +298,108 @@ def test_a_question_asked_for_the_length_alone_goes_by_itself(spin_off, monkeypa
     assert _videos(spin_off.root) == before and spin_off.missing() == wanted_then
 
 
-def test_a_file_named_as_the_show_is_not_asked_about_where_no_file_runs_as_its_guide_says(spin_off):
-    # All it has of the season are episodes the spin-off has as well.
-    for n in range(1, 4):
+def test_with_no_file_that_is_surely_the_shows_to_go_by_it_is_asked(spin_off):
+    # All it has are episodes the spin-off has as well.
+    files = [
         spin_off.video("old", n, release=f"Harbour.Lights.S01E{n:02d}.1080p.WEB-GRP")
+        for n in range(1, 4)
+    ]
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == dict.fromkeys(files, namesakes.DOUBLE)
+
+
+def test_a_later_season_that_runs_long_does_not_vouch_for_this_one(spin_off):
+    file = spin_off.video("old", 1)
+    for n in (1, 2, 3):
+        store.add_episode(spin_off.conn, spin_off.old, 2, n, title=f"Ebb {n}", runtime_minutes=87)
+        spin_off.video("old", n, season=2)
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == {file: namesakes.DOUBLE}
+
+
+def test_one_file_that_is_surely_the_shows_does_not_vouch_for_the_season(spin_off):
+    file = spin_off.video("old", 1)
+    spin_off.video("old", 10)
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == {file: namesakes.DOUBLE}
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_a_season_of_the_others_files_named_as_the_show_is_asked_about(spin_off, asked):
+    """The spin-off's five files lie in the first season, named as the show; the show's own are in
+    the others, and run as its guide says."""
+    for season in (2, 3):
+        for n in range(1, 6):
+            store.add_episode(
+                spin_off.conn, spin_off.old, season, n, title=f"Ebb {season} {n}",
+                air_date_utc="2006-01-01",
+            )  # fmt: skip
+            spin_off.video("short", n, season=season)
+    wrong = [
+        spin_off.video("new", n, release=f"Harbour.Lights.S01E{n:02d}.1080p.WEB-GRP")
+        for n in range(1, 6)
+    ]
+    if asked:
+        for file in wrong:
+            spin_off.conn.execute(
+                "UPDATE engine_episode_files SET other_show = 'Harbour Nights (2012)',"
+                " other_show_state = 'double', length_seconds = 5100 WHERE id = ?",
+                (file,),
+            )
+        spin_off.conn.commit()
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == dict.fromkeys(wrong, namesakes.DOUBLE)
+
+
+def test_a_season_the_other_show_is_still_in_proves_nothing_by_the_episodes_it_lacks(spin_off):
+    """Of its ten episodes five are listed so far, and all ten files are its."""
+    spin_off.conn.execute(
+        "UPDATE engine_series SET title = 'Harbour Lights (2012)', status = 'Returning Series'"
+        " WHERE id = ?",
+        (spin_off.spin,),
+    )
+    spin_off.conn.commit()
+    files = [spin_off.video("new", n) for n in range(1, 11)]
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == dict.fromkeys(files[:5], namesakes.DOUBLE)
+
+
+def test_the_guide_vouches_for_the_season_where_it_is_right_about_other_episodes(spin_off):
+    """It lists the rest of the season at 87, which the spin-off, still running, has as well."""
+    for n in range(6, 11):
+        store.add_episode(spin_off.conn, spin_off.spin, 1, n, title=f"Night {n}")
+    spin_off.conn.execute(
+        "UPDATE engine_series SET status = 'Returning Series' WHERE id = ?", (spin_off.spin,)
+    )
+    spin_off.conn.execute(
+        "UPDATE engine_episodes SET runtime_minutes = 87 WHERE series_id = ? AND episode_number > 5",
+        (spin_off.old,),
+    )
+    spin_off.conn.commit()
+    for n in range(1, 11):
+        spin_off.video("old", n)
     namesakes.look_over(spin_off.conn, read=LONG)
     assert _marks(spin_off) == {}
+
+
+def test_a_look_that_is_stopped_takes_no_question_back(spin_off):
+    file = spin_off.video("old", 1)
+    for n in range(6, 11):
+        spin_off.video("old", n)
+    spin_off.conn.execute(
+        "UPDATE engine_episode_files SET other_show = 'Harbour Nights (2012)',"
+        " other_show_state = 'double', length_seconds = 5220 WHERE id = ?",
+        (file,),
+    )
+    spin_off.conn.commit()
+    read = []
+
+    def two(path):
+        read.append(path)
+        return LONG(path)
+
+    namesakes.look_over(spin_off.conn, read=two, should_stop=lambda: len(read) >= 2)
+    assert _marks(spin_off) == {file: namesakes.DOUBLE}
 
 
 def test_a_season_whose_lengths_split_in_two_is_still_asked_about(spin_off):
@@ -332,6 +439,84 @@ def test_a_long_file_or_two_do_not_make_a_double_episode_the_seasons_length(spin
         spin_off.video("old" if n < 6 + long else "short", n)
     namesakes.look_over(spin_off.conn, read=LONG)
     assert _marks(spin_off) == {double: namesakes.DOUBLE}
+
+
+# As long as two episodes by the guide, and as long as none.
+AS_LONG = pytest.mark.parametrize(
+    ("theirs", "minutes"), [(85, 87), (70, 70)], ids=["double", "longer"]
+)
+
+
+def _guide_is_wrong(home, theirs, *numbers, kind="old"):
+    """The spin-off runs *theirs*, and those episodes of the season are in the library."""
+    home.conn.execute(
+        "UPDATE engine_series SET runtime_minutes = ? WHERE id = ?", (theirs, home.spin)
+    )
+    home.conn.commit()
+    for n in numbers:
+        home.video(kind, n)
+
+
+NEXT = "Harbour.Lights.S01E01.1080p.WEB-GRP"
+
+
+@AS_LONG
+def test_a_download_as_long_as_the_rest_of_its_season_is_imported(spin_off, theirs, minutes):
+    _guide_is_wrong(spin_off, theirs, *range(2, 11))
+    done, _ = spin_off.download(NEXT, "a.mkv", minutes=minutes, there=minutes)
+    assert done.result is Result.IMPORTED
+    # Nor is it asked about since.
+    assert _marks(spin_off) == {}
+
+
+@AS_LONG
+def test_so_is_one_of_two_shows_of_one_title(spin_off, theirs, minutes):
+    spin_off.conn.execute(
+        "UPDATE engine_series SET title = 'Harbour Lights (2012)' WHERE id = ?", (spin_off.spin,)
+    )
+    _guide_is_wrong(spin_off, theirs, *range(6, 11))
+    done, _ = spin_off.download(NEXT, "a.mkv", minutes=minutes, there=minutes)
+    assert done.result is Result.IMPORTED
+
+
+def test_an_import_gone_on_with_after_a_restart_goes_by_the_season_too(spin_off):
+    def stops(*_args, **_kw):
+        raise KeyboardInterrupt
+
+    _guide_is_wrong(spin_off, 85, *range(2, 11))
+    with pytest.raises(KeyboardInterrupt):
+        spin_off.download(NEXT, "a.mkv", minutes=87, there=87, move=stops)
+    grab = spin_off.conn.execute("SELECT id FROM engine_grabs").fetchone()[0]
+    done = Importer(lambda: spin_off.conn, clock=lambda: ISO, read=lambda _p: 5220.0).resume(grab)
+    assert done.result is Result.IMPORTED
+
+
+def test_a_download_is_not_taken_for_the_shows_by_files_that_are_in_doubt_too(spin_off):
+    _guide_is_wrong(spin_off, 85, 2, 3, 4)
+    done, grab = spin_off.download(NEXT, "a.mkv", minutes=87, there=87)
+    assert (done.result, grab["state"]) == (Result.HELD, "held")
+
+
+@pytest.mark.parametrize("beside", ["none", "short"])
+def test_with_no_file_as_long_to_go_by_a_download_named_as_the_show_is_kept_for_a_person(
+    spin_off, beside
+):
+    """A season not in the library yet, or one that runs as the guide says: a show of another name."""
+    _guide_is_wrong(spin_off, 70, *(range(2, 11) if beside == "short" else ()), kind="short")
+    done, grab = spin_off.download(NEXT, "a.mkv", minutes=70, there=43)
+    assert (done.result, done.folder, grab["state"]) == (Result.FAILED, Folder.KEPT, "held")
+    assert grab["in_doubt"] and "70 minutes" in grab["last_error"]
+    assert (spin_off.job / "a.mkv").exists()
+    assert store.get_episode(spin_off.conn, spin_off.eps[0])["file_id"] is None
+
+
+def test_with_no_file_as_long_to_go_by_one_of_a_shared_title_is_refused_as_ever(home):
+    home.add_newer()
+    for n in (2, 3, 4):
+        home.video("old", n)
+    done, grab = home.download(NEXT, "a.mkv", minutes=55, there=23)
+    assert (done.result, done.folder, grab["state"]) == (Result.FAILED, Folder.MAY_GO, "failed")
+    assert store.get_episode(home.conn, home.eps[0])["file_id"] is None
 
 
 # --- What a person answers --------------------------------------------------
@@ -713,23 +898,66 @@ def _one_to_move(home):
     home.start()
 
 
-def test_a_move_waits_while_someone_watches_either_show(home):
-    _one_to_move(home)
-    insert_media_item(home.conn, id="77", media_type="tv", show_rating_key="70", file_path="/x")
-    playing = json.dumps([{"path": str(home.folder(home.old) / "Season 1" / "x.mkv")}])
-    home.conn.execute("UPDATE media_items SET tracked_files = ?", (playing,))
-    home.conn.commit()
-    home.playing = SimpleNamespace(
-        readable=True, media_ids=frozenset(), show_keys=frozenset({"70"})
-    )
+def _file_of(home, n):
+    [path] = (home.folder(home.old) / "Season 1").glob(f"*S01E{n:02d}*.mkv")
+    return path
+
+
+def test_a_file_that_is_watched_waits_and_the_others_go_on(home):
+    home.add_newer()
+    for n in (1, 2):
+        home.video("new", n)
+    home.look_over()
+    move = home.start()
+    home.playing = _plays(_file_of(home, 1))
     home.mover().run()
-    assert (_waiting(home), home.on_record(home.new)) == ("watched", {})
-    home.playing = SimpleNamespace(readable=False, media_ids=frozenset(), show_keys=frozenset())
+    assert (_waiting(home), home.on_record(home.new)) == ("watched", {(1, 2): "new"})
+    assert _stuck(home) == []
+    # What the library does not list yet is told by its file on the way back too.
+    [there] = home.folder(home.new).rglob("*.mkv")
+    moves.press(home.conn, move, moves.STOP, ISO)
+    moves.press(home.conn, move, moves.MOVE_BACK, ISO)
+    home.playing = _plays(there)
+    home.mover().run()
+    assert (_waiting(home), home.on_record(home.new)) == ("watched", {(1, 2): "new"})
+    home.playing = NOBODY
+    home.mover().run()
+    assert set(home.on_record(home.old)) == {(1, 1), (1, 2)}
+
+
+def test_nothing_is_moved_while_plex_cannot_say_who_watches(home):
+    _one_to_move(home)
+    home.playing = PlayingNow(frozenset(), frozenset(), readable=False)
     home.mover().run()
     assert (_waiting(home), home.on_record(home.new)) == ("plex", {})
     home.playing = NOBODY
     home.mover().run()
     assert (_waiting(home), home.on_record(home.new)) == (None, {(1, 1): "new"})
+
+
+def test_after_a_start_a_move_gives_a_tv_time_to_come_back(home):
+    _one_to_move(home)
+    mover = home.mover()
+    home.now -= timedelta(minutes=4)
+    mover.run()
+    assert (_waiting(home), home.on_record(home.new)) == ("watched", {})
+    home.now += timedelta(minutes=4)
+    mover.run()
+    assert home.on_record(home.new) == {(1, 1): "new"}
+
+
+def test_the_disk_is_not_read_while_everyone_else_waits_to_write(home, monkeypatch):
+    _one_to_move(home)
+    stamp_of, at = namesakes.stamp_of, []
+
+    def seen(path):
+        at.append(home.conn.in_transaction)
+        return stamp_of(path)
+
+    monkeypatch.setattr(namesakes, "stamp_of", seen)
+    home.mover().run()
+    assert home.on_record(home.new) == {(1, 1): "new"}
+    assert at and not any(at)
 
 
 def test_a_move_waits_for_an_import_that_replaces_the_file(home):
@@ -774,7 +1002,7 @@ def test_subtitles_that_cannot_be_moved_hold_up_no_other_file_and_not_their_own_
     assert _waiting(home) == "fault"
     # It is tried again less and less often.
     mover = home.mover(move=unreadable)
-    home.now -= timedelta(seconds=90)
+    home.now -= timedelta(minutes=5, seconds=30)
     assert not mover.due()
     # Going back leaves it out of nothing.
     moves.press(home.conn, move, moves.STOP, ISO)
@@ -838,20 +1066,13 @@ def test_a_copy_ended_as_mediaman_stops_is_made_again_at_its_next_start(home, mo
 
 def test_the_first_copy_stays_while_someone_watches_it(home, monkeypatch):
     weather = _far(home, monkeypatch, 1)
-    insert_media_item(
-        home.conn,
-        id="77",
-        media_type="tv",
-        show_rating_key="70",
-        file_path=str(home.folder(home.old)),
-    )
+    watched = _file_of(home, 1)
     place = Mover._place
 
     def then_watched(*args):
         done = place(*args)
-        home.playing = SimpleNamespace(
-            readable=True, media_ids=frozenset(), show_keys=frozenset({"70"})
-        )
+        home.playing = _plays(watched)
+        home.now += timedelta(minutes=1)  # it was a long copy
         return done
 
     with monkeypatch.context() as patched:

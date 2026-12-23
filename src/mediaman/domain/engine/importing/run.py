@@ -67,6 +67,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality, quality_named
 from mediaman.domain.engine.decide.reading import season_aside
 from mediaman.domain.engine.decide.whose import (
+    Place,
     Says,
     Show,
     film_name_of,
@@ -1008,7 +1009,14 @@ class Importer:
                 if held == ids and apart and length >= AGREES * (had or 0):
                     yield length
 
-        return Elsewhere(library, lengths, lambda: self._usual_length(conn, grab))
+        # Kept for the grab, as each file of a season's pack asks for the same.
+        show = functools.cache(lambda: namesakes.files_of(conn, grab.title_id))
+        read = functools.cache(self._read)
+
+        def itself(places: Collection[Place], other: Show, length: float) -> bool:
+            return namesakes.runs_so_itself(conn, show(), places, other, length, read=read)
+
+        return Elsewhere(library, lengths, lambda: self._usual_length(conn, grab), itself)
 
     def _library_length(
         self, conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ...]
@@ -1326,7 +1334,12 @@ class Importer:
         if not (named or grab.namesakes):
             return {}
         source, target = Path(step["source_path"]), Path(step["target_path"])
-        look = Videos([VideoFile(source, source.name, 0)], grab, lambda _path: self._read(target))
+        look = Videos(
+            [VideoFile(source, source.name, 0)],
+            grab,
+            lambda _path: self._read(target),
+            self._elsewhere(conn, grab),
+        )
         [file] = look.files
         marked = {"other_show_state": namesakes.TAKEN}
         if named and not _runs_like(grab, look.length(file), _listed(grab, ids)):
@@ -1510,7 +1523,7 @@ class Importer:
             for s in mains
         }
         files = {i: VideoFile(p, p.name, _size(str(p)) or 0) for i, p in at.items()}
-        look = Videos(list(files.values()), grab, self._read)
+        look = Videos(list(files.values()), grab, self._read, self._elsewhere(conn, grab))
         wrong = {}
         for step in mains:
             if step["step"] not in ("planned", "transferring"):
