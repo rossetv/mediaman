@@ -6,14 +6,13 @@
 
 /* The line under the poster says what the title's row in Downloads says. */
 .watch-card--asked .watch-card__sub { font-variant-numeric: tabular-nums; }
-.watch-card--asked[data-asked-state]:not([data-asked-state="ready"]) .watch-card__sub { color: var(--t1); }
 
 /* What that line already says. */
 .watch-card--asked .watch-badge--state { display: none; }
 
 /* The panel's bar, along the poster's foot. */
 .watch-card__poster > .asked-bar { border-radius: var(--r-pill); }
-.asked-bar::-webkit-progress-value { transition: width .5s linear; }
+.asked-bar::-webkit-progress-value { transition: width var(--dur-slow) var(--ease-out); }
 .asked-bar.is-still::-webkit-progress-value { background: var(--t3); }
 .asked-bar.is-still::-moz-progress-bar { background: var(--t3); }
 .asked-bar.is-placing { animation: loading-pulse 1.6s ease-in-out infinite; }

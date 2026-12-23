@@ -28,7 +28,8 @@ def test_each_card_says_what_the_panel_says_of_the_title_and_shows_its_bar() -> 
     out = _run("drawn")
     ready = ["Ready"] * 6
     # Before the strip has answered, nothing is claimed that the row's own answer cannot tell.
-    assert out["before"] == ready + [""] * 7
+    days = ["Out 14 December", "Out 1 March 2027"]
+    assert out["before"] == [*ready, "", "", "", *days, "", ""]
     assert out["lines"] == [
         *ready,
         "Almost ready",
@@ -68,6 +69,16 @@ def test_a_card_of_something_ready_plays_and_one_still_to_come_opens_downloads_a
     assert out["hrefs"][0] == "/watch/play/1?resume=1"
 
 
+def test_see_all_says_the_same_as_the_row_however_long_it_stands_open() -> None:
+    out = _run("grid_follows")
+    assert out["heard"]["grid"] == out["heard"]["row"] == ["3 ready · Still looking", "9 min"]
+    assert [went["key"] for went in out["went"]] == ["movie-2"]
+    after = out["after"]
+    # The grid keeps the order it was drawn in; the row puts what is there first.
+    assert sorted(after["grid"]) == sorted(after["row"]) == ["3 ready · Still looking", "Ready"]
+    assert after["plays"] == "/watch/play/3?resume=1"
+
+
 def test_a_season_says_how_many_play_and_is_ready_with_what_is_there_once_stopped() -> None:
     out = _run("partly")
     assert out["some"]["lines"] == ["3 ready · 25 min"]
@@ -76,14 +87,15 @@ def test_a_season_says_how_many_play_and_is_ready_with_what_is_there_once_stoppe
 
 
 def test_a_title_the_strip_does_not_list_is_never_guessed_to_be_on_its_way() -> None:
-    assert _run("unlisted") == ["Looking for a copy", "Not available yet", ""]
+    # The day one comes out is the server's own word, in the panel's words for it.
+    assert _run("unlisted") == ["Looking for a copy", "Not available yet", "", "Out 1 March 2027"]
 
 
 def test_what_cannot_move_says_it_is_on_hold_and_a_lost_strip_changes_nothing() -> None:
     out = _run("outage")
     assert out["held"] == {"lines": ["On hold"], "bars": [38], "still": True}
     # Still fetched where it is only the filing that stopped.
-    assert out["unfiled"] == out["lost"] == ["9 min"]
+    assert out["unfiled"] == out["lost"] == ["38%"]
 
 
 def test_a_title_and_what_the_server_says_are_never_markup() -> None:

@@ -166,6 +166,23 @@ const scenarios = {
     await t.pass(0);
     return { keys: t.keys(), gets: t.api.gets };
   },
+  // The row and its "See all" both on the page as the strip answers, and as the row's own answer does.
+  async grid_follows() {
+    const t = load({ items: [item(2, 'queued', { kind: 'show', says: 'Not available yet' }), item(3, 'downloading')] });
+    await settle();
+    const grid = t.doc.body.appendChild(build(t.doc, ['div', { class: 'watch-grid' }]));
+    t.source().cards.forEach((c) => grid.appendChild(c));
+    const lines = () => grid.querySelectorAll('.watch-card__sub').map((n) => n.children[0].textContent);
+    await t.strip([row(2, 'looking', { kind: 'show', season: 1, ready: 3, of: 4 }), coming(3, 38, 540)]);
+    const heard = { row: t.lines(), grid: lines() };
+    const link = grid.querySelectorAll('.watch-card__link')[0];
+    link.listeners.click.forEach((fn) => fn({ button: 0, preventDefault() {} }));
+    // The film comes: the strip drops it and the row's own answer says it is there.
+    await t.answer({ items: [ready(3, 0), item(2, 'queued', { kind: 'show' })] });
+    await t.strip([row(2, 'looking', { kind: 'show', season: 1, ready: 3, of: 4 })]);
+    await t.pass(6000);
+    return { heard, went: t.went, after: { row: t.lines(), grid: lines(), plays: grid.querySelectorAll('.watch-card__link')[1].getAttribute('href') } };
+  },
   async filling() {
     const t = load({ items: [item(2, 'downloading', { download_state: 'downloading' })] });
     await settle();
@@ -201,7 +218,7 @@ const scenarios = {
   },
   async unlisted() {
     const says = ['Looking for a copy', 'Not available yet', null];
-    const t = load({ items: says.map((words, i) => item(20 + i, 'queued', { says: words })) });
+    const t = load({ items: says.map((words, i) => item(20 + i, 'queued', { says: words })).concat(item(30, 'coming', { release_date: '2027-03-01' })) });
     await settle();
     await t.strip([]);
     return t.lines();

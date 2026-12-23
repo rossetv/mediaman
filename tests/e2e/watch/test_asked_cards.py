@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 # Titles not out yet: one this year, one in a later year.
 _DATES = ("2026-12-28", "2027-09-28")
 # What the card of each says.
-_LINES = '.asked-row [data-asked-state="coming"] .asked-state__text'
+_LINES = '.asked-row [data-asked-state="coming"] .watch-card__sub'
 
 
 def _coming(route: Any) -> None:
@@ -63,7 +63,7 @@ def test_asked_coming_title_is_a_card_that_says_its_day_whole(
         lines = page.locator(_LINES)
         # A card the row has not been scrolled to is not laid out, and has no width to be cut at.
         lines.nth(1).scroll_into_view_if_needed()
-        expect(lines).to_have_text(["Out 28 Dec", "Out 28 Sep 2027"])
+        expect(lines).to_have_text(["Out 28 December", "Out 28 September 2027"])
         page.wait_for_function(
             "sel => [...document.querySelectorAll(sel)].every((e) => e.clientWidth > 0)", arg=_LINES
         )

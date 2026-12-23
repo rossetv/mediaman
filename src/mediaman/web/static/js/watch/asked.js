@@ -55,6 +55,8 @@
       return { done: false, line: some + told.short, said: told.said && some + told.said, told: told, percent: row.percent };
     }
     if (item.state === 'ready') return { done: true, line: 'Ready', play: item.play };
+    // The day is the server's own word, in the panel's words for it.
+    if (item.state === 'coming' && item.release_date) return { done: false, line: window.MM.downloads.tell({ state: 'later', out: item.release_date }).short };
     return { done: false, line: item.says || '' };
   }
 
@@ -236,6 +238,15 @@
     return found;
   }
 
+  /* Every card of a title says the same, on the row and in its grid, however long that is open. */
+  function repaint() {
+    var by = byKey(items);
+    toArray(document.querySelectorAll('.watch-card--asked')).forEach(function (node) {
+      var item = by[node.getAttribute('data-asked')];
+      if (item) paint(node, item);
+    });
+  }
+
   /* Put *made* in *node*'s place, with the focus and the picture on the screen. */
   function replace(node, made) {
     var focused = node.contains(document.activeElement);
@@ -292,6 +303,7 @@
       if (focus && document.activeElement !== focus && section.contains(focus)) focus.focus({ preventScroll: true });
       play();
     }
+    repaint();
     arrivals();
     count();
     watch.expand.row(section);
@@ -354,11 +366,8 @@
     var of = Object.keys(waits).sort().join();
     var changed = heardOf !== null && of !== heardOf;
     heardOf = of;
-    if (section && section.isConnected) {
-      var by = byKey(items);
-      cardsShown().forEach(function (node) { paint(node, by[node.getAttribute('data-asked')]); });
-      arrivals();
-    }
+    repaint();
+    if (section && section.isConnected) arrivals();
     if (changed) soon(0);
   }
 
