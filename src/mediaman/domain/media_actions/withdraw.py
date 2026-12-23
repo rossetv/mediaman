@@ -21,7 +21,7 @@ def offered(conn: sqlite3.Connection, secret_key: str, username: str, key: str) 
 
     row = titles.find(conn, secret_key, key)
     # A title that is here or nearly offers no Stop, though jobs.cancel_request takes the request.
-    ifrow is None or row.media is None or row.item["group"] == "back" or "arriving" in row.item:
+    if row is None or row.media is None or row.item["group"] == "back" or "arriving" in row.item:
         return False
     if row.item["state"] in ("ready", "almost_ready"):
         return False
