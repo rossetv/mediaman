@@ -48,6 +48,10 @@ class _Phone:
             [{"name": "session_token", "value": app.token("amy"), "url": app.url}]
         )
         self.sent: list[str] = []
+        self.plan = _plan("a", "Windward", "Sundial", "Marrow")
+        #: The question is asked for and not answered yet, where a test holds it back.
+        self.asked: list[Any] = []
+        self.holds = False
         self.changed = _plan("b", "Tallow Hill")
         self.page = self.context.new_page()
         self.page.route(re.compile(r"/api/downloads$"), lambda route: route.fulfill(json=_STUCK))
@@ -60,7 +64,10 @@ class _Phone:
 
     def _room(self, route: Any) -> None:
         if route.request.method == "GET":
-            route.fulfill(json=_plan("a", "Windward", "Sundial", "Marrow"))
+            if self.holds:
+                self.asked.append(route)
+            else:
+                route.fulfill(json=self.plan)
             return
         self.sent.append(route.request.post_data_json["plan"])
         body = {"ok": False, "error": "changed", "message": "It changed.", "room": self.changed}
@@ -71,10 +78,15 @@ class _Phone:
         assert box is not None
         return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
+    def box(self, selector: str) -> dict[str, float]:
+        found = self.page.locator(selector).bounding_box()
+        assert found is not None
+        return found
+
     def at(self, x: float, y: float) -> str:
         """What a tap there would press."""
         found: str = self.page.evaluate(
-            "([x, y]) => { const b = document.elementFromPoint(x, y).closest('[data-act]');"
+            "([x, y]) => { const b = document.elementFromPoint(x, y)?.closest('[data-act]');"
             " return b ? b.dataset.act : ''; }",
             [x, y],
         )
@@ -127,5 +139,54 @@ def test_enter_on_make_room_brings_the_keyboard_to_the_question(
         page.keyboard.press("Tab")
         assert page.evaluate("() => document.activeElement.dataset.act") == "room-no"
         assert phone.sent == []
+    finally:
+        phone.context.close()
+
+
+_SHORT = _plan("a", "Marrow")
+_LONG = {
+    **_plan("a", *(f"A Rather Long Name of a Show {n}" for n in range(12))),
+    "stops": ["The Understudy"],
+}
+for _title in _LONG["titles"]:
+    _title["season"] = 1
+
+
+@pytest.mark.parametrize("width", [320, 360, 390, 600, 820, 1440])
+@pytest.mark.parametrize("question", ["short", "long"])
+def test_delete_is_nowhere_that_make_room_was(
+    browser: Any, watch_state: WatchApp, width: int, question: str
+) -> None:
+    phone = _Phone(browser, watch_state, width)
+    try:
+        page = phone.page
+        phone.plan = _SHORT if question == "short" else _LONG
+        phone.holds = True
+        was = phone.box(ROOM)
+        page.touchscreen.tap(*phone.middle(ROOM))
+        page.wait_for_selector(f'{ROOM}[aria-busy="true"]')
+        busy = phone.box(ROOM)
+        phone.asked.pop().fulfill(json=phone.plan)
+        phone.holds = False
+        page.wait_for_selector(MAKE)
+        capture.settle(page)
+        # Beside it, not only above or below: the row may move up or down by any amount.
+        right = max(was["x"] + was["width"], busy["x"] + busy["width"])
+        delete = phone.box(MAKE)
+        assert delete["x"] >= right + 4
+        assert delete["x"] + delete["width"] <= width
+
+        left, top = was["x"], was["y"]
+        far, low = left + was["width"], top + was["height"]
+        spots = [(left + 1, top + 1), (far - 1, top + 1), (left + 1, low - 1), (far - 1, low - 1)]
+        for spot in [*spots, ((left + far) / 2, (top + low) / 2)]:
+            if not page.locator(MAKE).count():
+                page.touchscreen.tap(*phone.middle(ROOM))
+                page.wait_for_selector(MAKE)
+            page.wait_for_timeout(700)
+            assert phone.at(*spot) != "make"
+            page.touchscreen.tap(*spot)
+            page.wait_for_timeout(50)
+            assert phone.sent == [], spot
     finally:
         phone.context.close()

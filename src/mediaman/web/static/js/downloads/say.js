@@ -332,7 +332,7 @@
       case 'queued':
         return outage ? [] : ['It starts when there’s a free place.'];
       case 'waiting_for_space':
-        return ['Older titles are being cleared. It carries on by itself.', sizeOf(item)];
+        return [(item.room || {}).waits ? '' : 'Older titles are being cleared. It carries on by itself.'];
       case 'paused':
         return [sizeOf(item)];
       case 'searching':

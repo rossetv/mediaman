@@ -23,7 +23,7 @@
     ['looking', 'Still looking', 4], ['coming', 'Coming up', 4]];
   var BUTTONS = {
     another: ['Try another copy', 'Asking…'], smaller: ['Smaller copy', 'Asking…'],
-    make: ['', 'Deleting…'], resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Working it out…'],
+    make: ['', 'Deleting…'], resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Asking…'],
     stop: ['Stop', ''], forget: ['Cancel request', ''], clear: ['Clear', ''], remove: ['Remove', 'Removing…'],
     reach: ['Try again', 'Trying…']
   };
@@ -63,8 +63,16 @@
   function button(act, look, busy, label) {
     var words = BUTTONS[act] || [];
     var b = el('button', 'btn btn--sm ' + look, null, { type: 'button', 'data-act': act, 'aria-busy': busy ? 'true' : null });
-    if (busy) b.appendChild(el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }));
-    b.appendChild(document.createTextNode(busy && words[1] ? words[1] : label || words[0]));
+    var on = b;
+    if (act === 'room' || act === 'room-no') {
+      // Not now is never narrower than the Make room it takes the place of, whatever the font.
+      b.setAttribute('data-as', BUTTONS.room[0]);
+      on = b.appendChild(el('span', 'dlp-as'));
+    }
+    if (busy) on.appendChild(el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }));
+    var said = document.createTextNode(busy && words[1] ? words[1] : label || words[0]);
+    // Make room keeps its width while it asks: the ring alone is seen turning.
+    on.appendChild(busy && act === 'room' ? el('span', 'sr-only', said) : said);
     return b;
   }
 
@@ -150,8 +158,9 @@
     var fix = fixOf(item);
     var error = alertLine(view.errors[item.key]);
     if (plan) {
-      // Not now stands where Make room stood, so that a second tap there deletes nothing.
-      var buttons = el('div', 'dlp-acts', [
+      // Not now stands where Make room stood, and Delete always beyond its right edge: however far
+      // the question moves the row up or down, no tap where Make room was can reach it.
+      var buttons = el('div', 'dlp-acts dlp-acts--ask', [
         button('room-no', 'btn--secondary', false, 'Not now'),
         button('make', 'btn--danger', busy === 'make', 'Delete ' + counted(plan.titles))
       ]);

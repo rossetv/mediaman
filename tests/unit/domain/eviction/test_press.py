@@ -60,7 +60,8 @@ def home(world, monkeypatch):  # noqa: F811
     """The disks with eviction switched off, and the queue as the engine itself tells it."""
     settings(world, eviction_mode="off")
     parts = RuntimeParts(
-        mode="on", connect=lambda: world.conn, runner=None, grabber=None, watcher=None,
+        mode="on", connect=lambda: world.conn,
+        runner=SimpleNamespace(waited_for=frozenset), grabber=None, watcher=None,
         workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     live = LiveEngine(parts, clock=lambda: world.now)
