@@ -187,9 +187,9 @@
           if (answer && answer.problems) ctx.downloading = answer;
         }));
 
-        function set(i, state, label) {
+        function set(i, state) {
           rows[i].className = 'is-' + state;
-          rows[i].innerHTML = ui.mark(state) + '<span>' + (label || CHECKS[i][1]) + '</span>';
+          rows[i].innerHTML = ui.mark(state) + '<span>' + CHECKS[i][1] + '</span>';
         }
 
         function told(note) {
@@ -202,7 +202,7 @@
             if (i === CHECKS.length) { finish(data, note); return; }
             var key = CHECKS[i][0];
             if (key === 'cats' && held) {
-              set(i, 'now', esc(words(aside(data), data).title) + '. NZBGet restarts once.');
+              set(i, 'now'); // the row's own line says what is being done
               follow(body, function (now) {
                 if (setting(now)) return false;
                 ctx.downloading = data = now;

@@ -195,6 +195,11 @@
       if (SIGN_IN.indexOf(code) < 0) p.lacks = MM.settings.downloadingWords.problem(bad[0], downloading).title;
       return p;
     }
+    /* What mediaman sets in NZBGet by itself is no tick before it is done. */
+    var going = problems(downloading, about, ['wait']).filter(function (p) {
+      return p.what && (p.code === 'category_missing' || p.code === 'nzbget_renames');
+    })[0];
+    if (going) return part('Downloads', going.text, going.what === 'setting' ? 'now' : '', true);
     var waits = problems(downloading, about, ['wait'])[0];
     return connected('Downloads', waits ? waits.text : 'Through NZBGet', downloading, about, waits);
   }

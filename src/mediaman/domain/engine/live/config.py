@@ -165,6 +165,8 @@ class DownloadSetup(NamedTuple):
     mapper: PathMapper
     #: The client's category for each kind of library.
     categories: Mapping[str, str]
+    #: False when the mapper may lack a folder, as a disk did not answer.
+    whole: bool = True
 
 
 def build_download_setup(conn: sqlite3.Connection, secret_key: str) -> DownloadSetup | None:
@@ -176,15 +178,17 @@ def build_download_setup(conn: sqlite3.Connection, secret_key: str) -> DownloadS
         row = config_store.get_client(conn, secret_key, listed["id"], with_secret=True)
         if row is None:
             continue
+        names = known_names(conn, row["id"])
         return DownloadSetup(
             client=NzbgetClient(
                 NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
             ),
             client_id=row["id"],
-            mapper=PathMapper(known_names(conn, row["id"])),
+            mapper=PathMapper(names.pairs),
             categories={
                 kind: row[f"category_{kind}"] or name for kind, name in DEFAULT_CATEGORIES.items()
             },
+            whole=names.whole,
         )
     return None
 
@@ -234,7 +238,8 @@ class SavedClient:
                 except (InvalidTag, CryptoInputError, ValueError):
                     logger.error("the download client cannot be used; enter its password again")
                     built = None
-                self._built = (rows, built)
+                # One that may lack a folder is made anew at the next use.
+                self._built = (rows if built is None or built.whole else [], built)
             return self._built[1]
 
     def send_to(self) -> DownloadSetup:

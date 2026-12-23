@@ -88,6 +88,10 @@ def test_finishing_names_only_what_would_be_lost():
     assert losses["moved"] == []
 
 
+def test_the_downloads_row_has_no_tick_while_nzbget_is_being_set_up():
+    assert _out("state")["losses"]["settingRow"] == ["now", "It is being set up.", True]
+
+
 def test_the_closing_question_calls_nzbget_unconnected_only_where_it_is():
     losses = _out("state")["losses"]
     assert losses["right"] == losses["setting"] == []

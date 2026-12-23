@@ -35,7 +35,7 @@ def test_the_categories_can_be_copied_to_add_them_by_hand():
 def test_the_part_waits_for_what_mediaman_sets_in_nzbget_and_goes_on_without_a_press():
     out = _out()["setItUp"]
     assert out["during"] == ["checking", ["ok", "ok", "ok", "now"], 0]
-    assert out["row"] == "Checkingtitle of category_missing. NZBGet restarts once."
+    assert out["row"] == "CheckingIt has a folder for each library"
     assert out["refused"] == [
         "result", ["ok", "ok", "ok", "bad"], ["Check again", "Change the login"],
     ]  # fmt: skip

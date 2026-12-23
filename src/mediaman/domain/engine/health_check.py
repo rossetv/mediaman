@@ -328,7 +328,7 @@ def find(
     answered_at, worked = proven("changed")
     _, login_worked = proven("login_changed")
     indexers = _indexers(conn, secret_key, now, today)
-    mappings = known_names(conn, client["id"]) if client else []
+    mappings = known_names(conn, client["id"]).pairs if client else []
     # Short of ``on`` nothing is downloaded, so no disk is missed.
     away = presence.disconnected(conn) if mode == "on" and probe else []
     libraries, may_not_delete = _libraries(
@@ -647,7 +647,7 @@ def client_check(
                 "Settings, under Quality & Files.",
             )
         )
-    mappings = known_names(conn, client_id)
+    mappings = known_names(conn, client_id).pairs
     config = nzbget.NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
 
     def check() -> list[CheckResult]:

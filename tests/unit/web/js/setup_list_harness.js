@@ -57,6 +57,8 @@ function state() {
       news: [problem('nzbget_no_news', 'stop', 'nzbget')],
       silent: [problem('nzbget_never', 'stop', 'nzbget')],
     }).map(([name, problems]) => [name, MM.setup.losses(of(ready, downloading(problems)), ready, null)])),
+    settingRow: (({ state, line, ok }) => [state, line, ok])(
+      of(ready, downloading([{ ...problem('category_missing', 'wait', 'library', 'It is being set up.'), what: 'setting' }])).nzbget),
     none: MM.setup.losses(of(ready, { ...downloading([problem('no_nzbget', 'setup', 'nzbget')]), nzbget: null }), ready, null),
   };
   // An empty folder that waits for a yes, after a reload.

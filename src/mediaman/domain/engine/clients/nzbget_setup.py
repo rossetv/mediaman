@@ -135,38 +135,51 @@ def _changed(message: str) -> SetupNotDone:
     return SetupNotDone("nzbget_changed", message)
 
 
-def known_names(conn: sqlite3.Connection, client_id: int) -> list[tuple[str, str]]:
-    """How NZBGet names our folders, as (NZBGet's, mediaman's) path prefixes: what a person told,
-    the newest first, and what follows from it for a library in the very folder a told one is in.
-    Worked out at each read, so that a name corrected or taken back leaves nothing behind."""
-    told = [
-        (m["remote_prefix"].rstrip("/"), m["local_prefix"].rstrip("/"))
-        for m in reversed(config_store.list_path_mappings(conn, client_id))
-    ]
+class Names(NamedTuple):
+    """How NZBGet names our folders."""
+
+    #: (NZBGet's, mediaman's) path prefixes.
+    pairs: list[tuple[str, str]]
+    #: False when a disk did not answer: a name that follows may be missing.
+    whole: bool = True
+
+
+def known_names(conn: sqlite3.Connection, client_id: int) -> Names:
+    """What a person told, the newest first and in the place of any older word on the same folder,
+    and what follows from it for a library in the very folder a told one is in. Worked out at each
+    read, so that a name corrected or taken back leaves nothing behind."""
+    told: list[tuple[str, str]] = []
+    libraries: dict[str, str] = {}
+    for m in reversed(config_store.list_path_mappings(conn, client_id)):
+        theirs, ours = m["remote_prefix"].rstrip("/"), m["local_prefix"].rstrip("/")
+        # Told of the incoming folder in a library, it is as good as told of the library.
+        library, incoming, rest = ours.partition(f"/{INCOMING}")
+        named = theirs.removesuffix(incoming + rest)
+        if library in libraries or named in libraries.values():
+            continue
+        told.append((theirs, ours))
+        libraries[library] = named
     if not told:
-        return []
+        return Names([])
     roots = [root["path"].rstrip("/") for root in list_root_folders(conn)]
     folders = [folder for folder in roots if not _covered(folder, told)]
-    libraries = []
-    for theirs, ours in told:
-        # Told of the incoming folder in a library, it is as good as told of the library.
-        ours, incoming, rest = ours.partition(f"/{INCOMING}")
-        above, _, name = theirs.removesuffix(incoming + rest).rpartition("/")
-        if above and name == os.path.basename(ours) and theirs.endswith(incoming + rest):
-            libraries.append((above, ours))
     # Without the links in them, which could lead to another disk.
-    real = _real.read_all([*folders, *(ours for _, ours in libraries)], os.path.realpath)
+    real = _real.read_all([*folders, *libraries], os.path.realpath) if folders else {}
     mapper = PathMapper(told)
     follows = []
     for folder in folders:
-        beside, name = os.path.split(real[folder] or folder)
-        for above, ours in libraries:
-            named = f"{above}/{name}"
+        at = real[folder]
+        for library, named in libraries.items():
+            above, _, called = named.rpartition("/")
+            beside = real[library]
+            if at is None or beside is None or not above or called != os.path.basename(library):
+                continue
+            mine = f"{above}/{os.path.basename(at)}"
             # Not where NZBGet's folder of that name is told to be another one.
-            if beside == os.path.dirname(real[ours] or ours) and mapper.map(named) == named:
-                follows.append((named, folder))
+            if os.path.dirname(at) == os.path.dirname(beside) and mapper.map(mine) == mine:
+                follows.append((mine, folder))
                 break
-    return told + follows
+    return Names(told + follows, None not in real.values())
 
 
 def _covered(path: str, names: Iterable[tuple[str, str]]) -> bool:
@@ -175,7 +188,7 @@ def _covered(path: str, names: Iterable[tuple[str, str]]) -> bool:
 
 def incoming_dest(folder: str, category: str, names: Sequence[tuple[str, str]]) -> str | None:
     """The folder for *category* inside the library *folder*, as NZBGet names it by *names*
-    (``known_names``). With none, NZBGet is taken to name every folder as mediaman does; with
+    (the pairs of ``known_names``). With none, NZBGet is taken to name every folder as mediaman does; with
     some it is known not to, and a folder they say nothing of gives None."""
     local = f"{folder.rstrip('/')}/{INCOMING}/{category}"
     if names and not _covered(local, names):
@@ -228,7 +241,7 @@ def _both(
     return _needs(file, wanted, move, by_itself=runs.renaming), runs
 
 
-def _joined(one: Needs, other: Needs) -> Needs:
+def joined(one: Needs, other: Needs) -> Needs:
     return Needs(
         tuple(dict.fromkeys(one.missing + other.missing)),
         tuple(dict.fromkeys(one.moved + other.moved)),
@@ -239,11 +252,10 @@ def _joined(one: Needs, other: Needs) -> Needs:
 def lacking(
     client: NzbgetClient, wanted: Mapping[str, str | None], move: bool
 ) -> tuple[Needs, Needs]:
-    """What NZBGet lacks as it runs, and that with what its settings file lacks. *wanted* gives
-    each category's folder as NZBGet names it, None where that is not known; for *move* see
+    """What NZBGet's settings file lacks, and what NZBGet does as it runs. *wanted* gives each
+    category's folder as NZBGet names it, None where that is not known; for *move* see
     ``_needs``."""
-    file, runs = _both(_load(client), _options(client, "config"), wanted, move)
-    return runs, _joined(runs, file)
+    return _both(_load(client), _options(client, "config"), wanted, move)
 
 
 def set_right(
@@ -274,7 +286,7 @@ def set_right(
             before = [option for option in read if option[0].strip() not in _LEFTOVERS]
             running = _options(client, "config")
             file, runs = _both(before, running, wanted, move)
-            lacked = _joined(runs, file)
+            lacked = joined(runs, file)
             if not any(lacked):
                 return lacked
             if any(value == "***" for _, value in read):

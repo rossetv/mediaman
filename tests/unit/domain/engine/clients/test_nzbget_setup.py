@@ -18,6 +18,7 @@ from mediaman.domain.engine.clients.nzbget_setup import (
     pause_again,
     set_right,
 )
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store
 from mediaman.platform.db import init_db, set_connection
 
@@ -1074,6 +1075,18 @@ def client_id(database):
         # The newest word counts, and takes the older one's place for what follows as well.
         ([("/dat/tv", "/media/tv"), ("/data/tv", "/media/tv")], "/data/tv"),
         ([("/dat/films", "/media/films"), ("/data/films", "/media/films")], "/data/tv"),
+        (
+            [(f"/dat/films/{DEEP}", f"/media/films/{DEEP}"), ("/data/films", "/media/films")],
+            "/data/tv",
+        ),
+        (
+            [
+                ("/dat/tv/.mediaman-incoming", "/media/tv/.mediaman-incoming"),
+                ("/data/tv", "/media/tv"),
+            ],
+            "/data/tv",
+        ),
+        ([("/data/tv", "/old/tv"), ("/data/tv", "/media/tv")], "/data/tv"),
     ],
 )
 def test_a_category_folder_is_named_as_nzbget_sees_it_or_not_at_all(
@@ -1083,17 +1096,27 @@ def test_a_category_folder_is_named_as_nzbget_sees_it_or_not_at_all(
     for remote, local in told:
         config_store.add_path_mapping(database, client_id, remote, local)
 
-    names = known_names(database, client_id)
+    names = known_names(database, client_id).pairs
 
     dest = incoming_dest("/media/tv", "mm-tv", names)
     assert dest == (None if named is None else f"{named}/.mediaman-incoming/mm-tv")
+
+
+def test_a_wider_name_told_later_leaves_a_narrower_one_as_it_is(database, client_id):
+    config_store.add_path_mapping(database, client_id, "/data/tv", "/disk2/tv")
+    config_store.add_path_mapping(database, client_id, "/data", "/media")
+
+    mapper = PathMapper(known_names(database, client_id).pairs)
+
+    assert mapper.map("/data/tv/x.mkv") == "/disk2/tv/x.mkv"
+    assert mapper.map("/data/films/x.mkv") == "/media/films/x.mkv"
 
 
 def test_a_library_further_down_is_not_named_after_a_told_one(database, client_id):
     store.add_root_folder(database, "movie", "/x/usb/films", now="2026-01-01T12:00:00+00:00")
     config_store.add_path_mapping(database, client_id, "/data/tv", "/x/tv")
 
-    names = known_names(database, client_id)
+    names = known_names(database, client_id).pairs
 
     assert incoming_dest("/x/usb/films", "mm-movies", names) is None
 
@@ -1109,6 +1132,6 @@ def test_a_library_that_is_a_link_to_another_disk_is_not_named_after_its_neighbo
     )
     config_store.add_path_mapping(database, client_id, "/data/films", f"{tmp_path}/media/films")
 
-    names = known_names(database, client_id)
+    names = known_names(database, client_id).pairs
 
     assert incoming_dest(f"{tmp_path}/media/tv", "mm-tv", names) is None

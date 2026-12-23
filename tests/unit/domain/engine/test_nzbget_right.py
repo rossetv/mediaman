@@ -50,7 +50,10 @@ def clock(monkeypatch):
 def conn(tmp_path, monkeypatch, clock):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(nzbget_setup, "_unsettled", None)
-    for name, value in (("_stand", None), ("_wait", (0.0, 0.0)), ("_done", ("", 0.0))):
+    for name, value in (
+        ("_stand", None), ("_wait", (0.0, 0.0)), ("_done", ("", 0.0)), ("_vain", (None, 0)),
+        ("_asked", False), ("_stale", False),
+    ):  # fmt: skip
         monkeypatch.setattr(nzbget_right, name, value)
     read_cache.forget_all()
     connection = init_db(str(tmp_path / "mediaman.db"))
@@ -69,6 +72,25 @@ def conn(tmp_path, monkeypatch, clock):
 @pytest.fixture
 def nzbget(conn, fake_http, fake_response):
     return StandInNzbget(fake_http, fake_response)
+
+
+def _library(conn, tmp_path, kind: str, at: str) -> None:
+    (tmp_path / at).mkdir(parents=True, exist_ok=True)
+    folder = store.add_root_folder(conn, kind, str(tmp_path / at), now=NOW)
+    config_store.set_library_settings(conn, f"p-{kind}", kind=kind, root_folder_id=folder)
+
+
+def _held_search(conn) -> Unit:
+    """A film pressed for, found and not sent."""
+    film = store.add_movie(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
+    enqueue(conn, Unit("movie", film, None), "press", NOW)
+    _ends_unsent(conn)
+    return Unit("movie", film, None)
+
+
+def _ends_unsent(conn) -> None:
+    job = claim_next(conn, NOW)
+    state.finish_search_job(conn, job["id"], "client_busy", NOW)
 
 
 def _look(**how) -> None:
@@ -282,6 +304,99 @@ def test_categories_added_by_hand_end_the_hold_and_send_what_was_held(conn, nzbg
 
     assert nzbget_right.holds() is None
     assert waiting_units(conn) == {Unit("movie", film, None)}
+
+
+def test_a_corrected_folder_is_written_though_another_library_cannot_be_named(
+    conn, nzbget, tmp_path
+):
+    wrong = config_store.add_path_mapping(conn, 1, "/dat/tv", str(tmp_path / "tv"))
+    _look()
+    config_store.remove_path_mapping(conn, wrong)
+    _library(conn, tmp_path, "movie", "usb/films")
+    config_store.add_path_mapping(conn, 1, "/data/tv", str(tmp_path / "tv"))
+
+    _look()
+
+    assert nzbget.file.count(b"DestDir=/data/tv/.mediaman-incoming/mm-tv\n") == 1
+    assert b"mm-movies" not in nzbget.file
+
+
+def test_a_disk_that_does_not_answer_has_nothing_written_or_kept_on_a_guess(
+    conn, nzbget, tmp_path, monkeypatch
+):
+    _library(conn, tmp_path, "movie", "films")
+    theirs = b"/films2/.mediaman-incoming/mm-movies"
+    nzbget.file = CONFIG + b"\nCategory2.Name=mm-movies\nCategory2.DestDir=" + theirs + b"\n"
+    nzbget._running = nzbget._start()
+    config_store.add_path_mapping(conn, 1, "/data/tv", str(tmp_path / "tv"))
+    saved = SavedClient(lambda: conn, KEY)
+    with monkeypatch.context() as silent:
+        silent.setattr(nzbget_setup._real, "read_all", lambda paths, _read: dict.fromkeys(paths))
+        _look()
+        assert saved.setup().mapper.map("/data/films/x.mkv") == "/data/films/x.mkv"
+
+    assert _changes(nzbget) == []
+    assert saved.setup().mapper.map("/data/films/x.mkv") == f"{tmp_path}/films/x.mkv"
+
+
+def test_two_libraries_whose_categories_differ_in_case_alone_share_one(conn, nzbget, tmp_path):
+    _library(conn, tmp_path, "anime", "anime")
+    config_store.update_client(conn, KEY, 1, category_tv="TV", category_anime="tv")
+    config_store.add_path_mapping(conn, 1, "/data/tv", str(tmp_path / "tv"))
+
+    for _ in range(4):
+        _look(asked=True)
+
+    assert _changes(nzbget) == ["saveconfig", "reload"]
+    assert b"DestDir=/data/tv/.mediaman-incoming/TV\n" in nzbget.file
+
+
+def test_what_nzbget_is_started_with_is_not_restarted_over_again_and_again(conn, nzbget, clock):
+    nzbget.file = CONFIG + b"\nCategory2.Name=mm-tv\nCategory2.DestDir=/srv/tv\n"
+    nzbget.start_options = {b"RenameAfterUnpack": b"yes"}
+    nzbget._running = nzbget._start()
+
+    for _ in range(5):
+        _look()
+        clock.sleep(10_000)
+
+    assert _changes(nzbget) == ["saveconfig", "reload"]
+    [told] = nzbget_right.told([RENAMES], "on")
+    assert (told.level, told.what) == ("warn", "nzbget_in_vain")
+    _look(asked=True)
+    assert _changes(nzbget)[2:] == ["reload"]
+
+
+def test_a_change_undone_each_time_is_not_made_a_third_time(conn, nzbget):
+    for _ in range(5):
+        _look()
+        nzbget.file = CONFIG
+        nzbget.restart()
+        found = health_check.find(conn, KEY, [], mode="on", now=now_utc())  # a page is opened
+        assert "category_missing" in {p.code for p in found.problems}
+
+    assert _changes(nzbget) == ["saveconfig", "reload"] * 2
+    assert _stood() == "nzbget_in_vain"
+
+
+def test_what_was_held_is_searched_for_once_however_often_the_page_is_read(conn, nzbget):
+    nzbget.read_only = True
+    _look()
+    unit = _held_search(conn)
+    health_check.find(conn, KEY, [], mode="on", now=now_utc())  # the read the page keeps
+    nzbget.file += b"\nCategory2.Name=mm-tv\nCategory2.DestDir=/srv/tv\n"
+    nzbget.restart()
+    nzbget_right.look(KEY)
+    nzbget_right._thread.join(20)
+    assert waiting_units(conn) == {unit}
+    _ends_unsent(conn)
+
+    for _ in range(3):
+        health_check.find(conn, KEY, [], mode="on", now=now_utc())
+        nzbget_right.look(KEY)
+        nzbget_right._thread.join(20)
+
+    assert waiting_units(conn) == set()
 
 
 def test_a_download_waits_until_nzbget_is_right_and_then_goes_on_with_no_press(conn, nzbget):
