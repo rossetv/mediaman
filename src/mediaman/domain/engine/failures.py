@@ -394,9 +394,7 @@ def is_blocked(
         title_id=ctx.unit.title_id,
     ):
         return True
-    if too_many_untold(conn, candidate) or state.is_refused(
-        conn, ctx.unit.kind, ctx.unit.title_id, candidate.name
-    ):
+    if too_many_untold(conn, candidate) or name_key(candidate.name) in ctx.refused:
         return True
     size = candidate.size_bytes
     if not bad or not size or not candidate.parsed.release_group:

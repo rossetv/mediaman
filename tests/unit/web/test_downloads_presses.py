@@ -63,6 +63,7 @@ def fake(monkeypatch):
         reset()
         reset_used_tokens()
         submit._DOWNLOAD_LIMITER_POST.reset()
+        downloads_act._done.clear()
         for limiter in (downloads_act._ITEM_ACTION_LIMITER, downloads_act._FORGET_LIMITER):
             limiter.reset()
 
@@ -139,13 +140,13 @@ def _seasons_still_to_come(engine: FakeEngine) -> set[int]:
 # --- Stop -----------------------------------------------------------------------------------
 
 
-def test_stop_stops_wanting_a_film_and_a_second_press_finds_it_gone(fake, admin):
+def test_stop_stops_wanting_a_film_and_a_second_press_is_done_already(fake, admin):
     fake.add_title(FILM)
 
     assert "movie-501" not in _keys(_press(admin, "movie-501", "stop"))
 
     assert fake.states([FILM])[FILM].status is TitleStatus.NOT_WANTED
-    assert _refused(_press(admin, "movie-501", "stop")) == (404, "gone")
+    assert _press(admin, "movie-501", "stop").status_code == 200
 
 
 def test_stop_of_one_season_leaves_the_others_wanted(fake, admin):
@@ -281,7 +282,7 @@ def test_stop_of_a_copy_of_what_a_show_has_drops_it_and_keeps_those_wanted(fake,
 
     assert fake.queue() == ()
     assert [(e.has_file, e.wanted) for e in fake.episodes(SHOW, 1)] == [(True, True)] * 2
-    assert [b.release_name for b in fake.blocklist(SHOW)] == ["again"]
+    assert fake.blocklist(SHOW) == ()
 
 
 def test_stop_of_a_show_with_a_copy_on_its_way_stops_only_what_is_not_here(fake, admin):
@@ -311,22 +312,6 @@ def test_stop_of_a_pack_that_also_brings_what_is_missing_refuses_no_release(fake
     assert fake.blocklist(SHOW) == ()
 
 
-def test_a_copy_of_a_film_stopped_is_offered_again_once_the_film_is_wanted_again(
-    fake, admin, conn, app_factory
-):
-    fake.add_title(FILM)
-    fake.finish(_downloading(fake, _release(FILM, "one")))
-    release = _release(FILM, "two")
-    fake.offer(release)
-    fake.grab(release, replace_existing=True)
-    _keys(_press(admin, "movie-501", "stop"))
-    assert [b.release_name for b in fake.blocklist(FILM)] == ["two"]
-
-    _want(app_factory, conn, "movie")
-
-    assert fake.blocklist(FILM) == ()
-
-
 def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
     fake.add_title(FILM)
     fake.finish(_downloading(fake, _release(FILM, "one")))
@@ -338,6 +323,7 @@ def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
 
     assert fake.queue() == ()
     assert _still_wanted(fake)
+    assert fake.blocklist(FILM) == ()
 
 
 def _still_wanted(engine: FakeEngine) -> bool:
@@ -397,7 +383,8 @@ def test_another_copy_takes_the_place_of_a_stuck_download_once(fake, admin):
     _keys(_press(admin, "movie-501", "another"))
 
     assert [name for name, _ in _queued(fake)] == ["two"]
-    assert _refused(_press(admin, "movie-501", "another")) == (409, "not_stuck")
+    _keys(_press(admin, "movie-501", "another"))
+    assert [name for name, _ in _queued(fake)] == ["two"]
 
 
 @pytest.mark.parametrize("media", [SHOW, FILM], ids=["show", "film"])
@@ -495,6 +482,26 @@ def others_file(fake, conn, tmp_path, monkeypatch) -> int:
     )  # fmt: skip
     monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
     return show
+
+
+def test_a_press_the_engine_refused_says_so_past_a_proxy_and_the_log_says_why(
+    fake, admin, monkeypatch, caplog
+):
+    fake.add_title(FILM)
+    fake.hold(_downloading(fake, _release(FILM, "one")), "The download is password protected")
+
+    def refuses(*_a, **_k):
+        raise EngineError("the shelf is wet")
+
+    monkeypatch.setattr(fake, "retry", refuses)
+
+    reply = _press(admin, "movie-501", "another")
+
+    # A proxy puts a page of its own in place of a 502 or a 504, and the reason is lost.
+    assert _refused(reply) == (503, "failed")
+    assert "the shelf is wet" in reply.json()["message"]
+    [line] = [r.getMessage() for r in caplog.records if "press_failed" in r.getMessage()]
+    assert "the shelf is wet" in line and "another" in line
 
 
 def _grabbed(conn, show: int, number: int, origin: str) -> int:

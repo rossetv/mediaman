@@ -373,7 +373,7 @@ def test_every_write_of_the_state_store_is_guarded():
         "titles_chosen_for",
         "silent_key",
         "grab_slots",
-        "is_refused",
+        "refused",
         "kept_lengths",
         "another_copy_of",
         "imported_since",
