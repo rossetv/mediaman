@@ -278,6 +278,26 @@ const SCENARIOS = {
     click(p.document, p.go.button, { detail: 1 });
     return { early, asked: p.state.asked.length };
   },
+  /* The line's Get and Try again, each tapped as it comes under the finger and a moment later. */
+  async underDrawn() {
+    const p = paged('ttl_mixed');
+    let at = performance.now() + 1000;
+    p.window.performance = { now: () => at };
+    p.state.now.item = null;
+    p.state.now.seasons = [p.state.now.seasons[2], Object.assign(p.state.now.seasons[15], { askable: true })];
+    p.go.draw();
+    const taps = [];
+    const tap = (sel) => { click(p.document, p.go.under.querySelector(sel), { detail: 1 }); taps.push(p.state.asked.length); };
+    tap('.ttl-link');
+    at += 500;
+    tap('.ttl-link');
+    p.state.reject({ text: 'No indexer answered.' });
+    await settle();
+    tap('.ttl__retry');
+    at += 500;
+    tap('.ttl__retry');
+    return taps;
+  },
   /* A show that plays with nothing to say, a season of it asked for, and back. */
   async roomKept() {
     const p = paged('ttl_here_show');

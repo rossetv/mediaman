@@ -128,7 +128,11 @@
         return el('a', 'ttl-link', link.text, { href: href, 'data-dl-open': link.act === 'downloads' ? '' : null });
       }
       var b = el('button', 'ttl-link', link.text, { type: 'button' });
-      b.addEventListener('click', function () {
+      // One made again as its line's words change is no news under the finger.
+      var had = under.querySelector('.ttl-link');
+      if (!had || had.textContent !== link.text) dom.placed(b);
+      b.addEventListener('click', function (e) {
+        if (dom.tooSoon(e)) return;
         if (link.act === 'get') ask(link.seasons, 'main');
         else page.refresh();
       });
@@ -149,7 +153,8 @@
       var again = null;
       if (!why.final) {
         again = el('button', 'ttl__retry', 'Try again', { type: 'button', 'data-ttl-act': 'retry' });
-        again.addEventListener('click', function () { ask(why.seasons, 'main'); });
+        dom.placed(again);
+        again.addEventListener('click', function (e) { if (!dom.tooSoon(e)) ask(why.seasons, 'main'); });
       }
       return el('p', 'ttl__error', [dom.icon('i-circle-exclamation'), el('span', '', why.text), again], { role: 'alert' });
     }

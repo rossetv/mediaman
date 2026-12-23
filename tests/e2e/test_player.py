@@ -252,6 +252,49 @@ def test_a_double_tap_on_a_copy_does_not_get_it_and_a_tap_on_get_this_copy_does(
         context.close()
 
 
+def test_get_this_copy_stands_still_as_a_long_list_of_copies_gives_way_to_it(browser, mediaman):
+    context = browser.new_context(
+        viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True
+    )
+    copies = [
+        {"languages": ["pl"], "quality": quality, "size_bytes": 4_000_000_000, "loses": []}
+        for quality in ("4K", "HD 1080p", "HD 720p", "SD")
+    ]
+
+    def answer(route):
+        polish = {"code": "pl", "name": "Polish", "native": "Polski"}
+        found = {"found": copies, "have": {}}
+        langs = {"languages": [polish], "recent": ["pl"], "have": {}, "copies": []}
+        route.fulfill(json={"ok": True, **(found if "/audio?" in route.request.url else langs)})
+
+    try:
+        amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
+        context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
+        page = context.new_page()
+        page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.route("**/api/watch/languages/**", answer)
+        page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
+        page.locator("[data-av-btn]:visible").first.tap()
+        page.locator("[data-lp-get]").tap()
+        page.locator('.lp-opt[data-code="pl"]').first.tap()
+        page.locator(".lp-ver").nth(3).wait_for()
+        page.wait_for_selector(".lp-view.is-out", state="detached")
+
+        foot = "[...document.querySelectorAll('.lp-confirm-view .lp-act')].pop().getBoundingClientRect().bottom"
+        # Read in the press itself, before a frame is drawn, and once the glass has shrunk to it.
+        first, pinned = page.evaluate(
+            f"""() => {{
+              document.querySelector('.lp-ver').click();
+              return [{foot}, !!document.querySelector('.lp-pin-foot')];
+            }}"""
+        )
+        assert pinned
+        page.wait_for_selector(".lp-pin-foot", state="detached")
+        assert first == pytest.approx(page.evaluate(f"() => {foot}"), abs=1)
+    finally:
+        context.close()
+
+
 def test_a_phone_held_sideways_shows_every_quality_at_once(browser, mediaman):
     context = browser.new_context(viewport={"width": 844, "height": 390})
     try:

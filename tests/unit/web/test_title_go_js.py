@@ -110,6 +110,10 @@ def test_a_title_that_opens_under_a_finger_is_not_asked_for_by_the_rest_of_the_p
     assert _run("justDrawn") == {"early": 0, "asked": 1}
 
 
+def test_the_line_s_get_and_try_again_wait_out_a_double_tap_as_they_come() -> None:
+    assert _run("underDrawn") == [0, 1, 1, 2]
+
+
 def test_a_stuck_title_leads_to_downloads_and_its_line_is_not_said_twice() -> None:
     out = _run("line")
     assert out["button"] == {"href": "/?dl=1", "label": "Needs you. See it in Downloads"}
