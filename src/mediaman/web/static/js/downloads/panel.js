@@ -12,8 +12,8 @@
  *   isOpen()
  *   returnTo(fn)         told once as the panel has gone, for what it was opened over
  *
- * Needs core/dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js, list.js and
- * act.js beside it.
+ * Needs core/reach.js and dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js,
+ * list.js and act.js beside it.
  */
 (function () {
   'use strict';
@@ -64,11 +64,13 @@
   function draw(quiet) {
     if (!isOpen()) return;
     var chipSays = (state && state.chip) || {};
-    var outage = !state ? '' : state.signedOut ? 'signedout' : state.lost ? 'unreached' : chipSays.outage || '';
+    var lost = window.MM.reach.lost();
+    // Lost while mediaman answers: it answers, but not this.
+    var outage = state && state.signedOut ? 'signedout' : lost ? 'unreached' : state && state.lost ? 'unavailable' : chipSays.outage || '';
     var shown = rows();
     var rate = admin && !outage && state && state.rate > 0 && shown.length ? window.MM.dom.rate(state.rate) : '';
     if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
-    list.draw({ rows: shown, admin: admin, outage: outage, stops: chipSays.stops || [], asOf: asOf, loading: !state, errors: errors }, quiet);
+    list.draw({ rows: shown, admin: admin, outage: outage, stops: chipSays.stops || [], asOf: asOf, loading: !state && !outage, errors: errors }, quiet);
   }
 
   var host = {
@@ -117,7 +119,11 @@
     if (!button) return;
     var act = button.getAttribute('data-act');
     if (act === 'search') search();
-    else if (act === 'reach') window.MM.downloading.now();
+    else if (act === 'reach') {
+      // The read that waits for mediaman is made as soon as this finds it.
+      if (window.MM.reach.lost()) window.MM.reach.ask(draw);
+      else window.MM.downloading.now();
+    }
     else if (row && act === 'cancel') {
       var key = row.getAttribute('data-k');
       var item = state.arriving.filter(function (one) { return one.key === key; })[0];
@@ -321,4 +327,5 @@
 
   D.panel = { open: open, close: close, isOpen: isOpen, returnTo: returnTo };
   if (window.MM.downloading) window.MM.downloading.subscribe(heard);
+  window.MM.reach.watch(function () { draw(); });
 })();

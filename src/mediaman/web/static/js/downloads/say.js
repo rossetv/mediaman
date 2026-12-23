@@ -513,9 +513,8 @@
   D.outage = function (code, admin, asOf) {
     var out = function (title, text, retry, link, tone) { return { title: title, line: text, retry: !!retry, link: link || null, tone: tone || 'bad' }; };
     if (code === 'unreached') {
-      var minutes = asOf ? Math.floor((Date.now() - asOf) / 60000) : 0;
-      return out('Can’t reach mediaman', !asOf ? 'It tries again by itself.'
-        : minutes < 1 ? 'As it was a moment ago.' : 'As it was ' + duration(minutes) + ' ago.', true, null, 'care');
+      var away = window.MM.reach.words(asOf);
+      return out(away.title, away.line, true, null, 'care');
     }
     if (code === 'signedout') return out('You’re signed out', 'Sign in to see downloads.', false, { href: '/login', text: 'Sign in' }, 'care');
     if (code === 'filing') {

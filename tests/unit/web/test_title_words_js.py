@@ -580,7 +580,7 @@ def test_a_title_that_cannot_be_asked_for_now_says_why() -> None:
     assert _line("ttl_starting") == ""
     assert "starting up" in _line("ttl_starting", stalled=True)
     assert _stand("ttl_starting", stalled=True)["text"] == "Get this film"
-    assert _line("ttl_coming", lost=True) == "Can’t reach mediaman. As it was a moment ago."
+    assert _line("ttl_coming", lost=True) == "Can’t reach mediaman. It tries again by itself."
     assert _line("ttl_setup") == TITLES["ttl_setup"]["now"]["setup"]
 
 

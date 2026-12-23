@@ -97,7 +97,7 @@
   }
 
   function unreachable(err) {
-    window.UIFeedback.error(ui.say(err, 'Couldn’t reach mediaman. Check your connection and try again.'));
+    window.UIFeedback.error(ui.say(err, 'Something went wrong. Try again.'));
   }
 
   /* The first title needs Plex and TMDB and nothing else: it can be picked before the rest. */

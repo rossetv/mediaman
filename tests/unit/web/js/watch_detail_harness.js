@@ -311,6 +311,7 @@ function load(opts = {}) {
   ctx.MMWatch = {};
   if (opts.adminApi) ctx.MMWatch.admin = opts.adminApi;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   /* A stand-in for Explore: the pages of a person and of a genre, in the address. */
   const explore = () => {
     const address = ctx.MMWatch.address;

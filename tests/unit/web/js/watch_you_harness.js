@@ -165,6 +165,7 @@ function open(url, opts = {}) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   // Each script added to the page loads a moment later; what was loaded by then is noted.
   const append = doc.head.appendChild.bind(doc.head);
   doc.head.appendChild = (el) => {

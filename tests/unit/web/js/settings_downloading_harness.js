@@ -131,6 +131,7 @@ async function page(first, answer = () => undefined) {
     settings: {},
   };
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   SCRIPTS.forEach((s) => vm.runInContext(fs.readFileSync(path.join(JS, s), 'utf8'), ctx, { filename: s }));
   const D = ctx.MM.settings.downloading;
   D.init();

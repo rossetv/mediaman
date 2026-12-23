@@ -136,6 +136,7 @@ const realApi = (server) => [
       return Promise.resolve({ ok: true, status: 200, redirected: false, json: () => Promise.resolve(body) });
     };
   },
+  (win) => require('./fake_reach')(win),
   'core/api.js',
 ];
 

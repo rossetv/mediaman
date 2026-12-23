@@ -98,16 +98,22 @@ def test_what_stops_downloads_stands_over_the_list_and_marks_the_chip() -> None:
     out = _run("outage")
     assert out["client"]["said"].startswith("Nothing is moving")
     assert (out["client"]["row"], out["client"]["chip"]["stopped"]) == ("On hold", True)
+    # mediaman answers and NZBGet is out: "Try again" asks it anew.
+    assert out["asked"] == 1
     # Not set up yet is nothing out of order, and "find something" would jar under it.
     assert out["unset"]["said"].startswith("Nothing new can be found")
     assert (out["unset"]["keys"], out["unset"]["stopped"]) == (["outage"], False)
 
 
-def test_one_lost_read_is_no_news_and_after_two_the_rows_stay_as_they_were() -> None:
+def test_one_failed_read_is_no_news_and_while_mediaman_is_lost_the_rows_stay_as_they_were() -> None:
     out = _run("outage")
     assert out["once"] == ""
+    # An error is an answer: mediaman is there.
+    assert out["broken"]["said"].startswith("Downloads aren’t available right now")
     assert out["lost"]["said"].startswith("Can’t reach mediaman")
-    assert (out["lost"]["keys"], out["lost"]["word"]) == (["outage", "movie-1"], "")
+    for one in (out["broken"], out["lost"]):
+        assert (one["keys"], one["word"]) == (["outage", "movie-1"], "")
+    assert out["back"] == {"said": "", "keys": ["movie-1"]}
 
 
 def test_the_keyboard_goes_from_a_cancelled_row_to_the_panel_and_reaches_undo() -> None:
@@ -116,5 +122,5 @@ def test_the_keyboard_goes_from_a_cancelled_row_to_the_panel_and_reaches_undo() 
     assert out["shut"] == {"open": False, "chip": True}
 
 
-def test_before_the_first_answer_it_is_loading() -> None:
-    assert _run("loading") == {"before": ["skel0", "skel1"]}
+def test_before_the_first_answer_it_is_loading_unless_mediaman_is_lost() -> None:
+    assert _run("loading") == {"before": ["skel0", "skel1"], "lost": ["outage"]}
