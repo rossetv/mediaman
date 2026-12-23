@@ -866,9 +866,37 @@
       start();
       startAiNeed();
 
+      // The errors are libraries left out, by name or gone from Plex, and single items.
+      function whatFailed(res) {
+        var names = res.unread || [], gone = res.gone || 0;
+        var rest = res.errors - names.length - gone, said = [];
+        if (names.length) {
+          var one = names.length === 1;
+          var list = one ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+          said.push('Couldn’t sync ' + list + (one ? ', so it stays as it was.' : ', so they stay as they were.'));
+        }
+        if (rest > 0) {
+          said.push(rest.toLocaleString('en-GB') + (rest === 1 ? ' item failed and stays as it was.' : ' items failed and stay as they were.'));
+        }
+        if (said.length) said.push('Press Sync now again.');
+        if (gone) {
+          said.push('Plex no longer lists ' + gone + ' of the libraries you ticked. If you made ' +
+            (gone === 1 ? 'it again in Plex, tick the new one' : 'them again in Plex, tick the new ones') +
+            ' under Libraries & Paths.');
+        }
+        return said.join(' ');
+      }
+
+      // A failed sync's words stay until closed; the next press takes them away.
+      var failure = null;
+      function sayFailed(message) {
+        failure = window.UIFeedback.toast(message, { variant: 'error', close: function () {} });
+      }
+
       var syncBtn = document.getElementById('btn-sync-library');
       if (syncBtn) syncBtn.addEventListener('click', function () {
         var orig = syncBtn.textContent;
+        if (failure) window.UIFeedback.dismiss(failure);
         // Build the in-flight label as a spinner + text node so the spinner
         // animates alongside the label. Avoid innerHTML for safety.
         while (syncBtn.firstChild) syncBtn.removeChild(syncBtn.firstChild);
@@ -884,10 +912,7 @@
             var items = synced.toLocaleString('en-GB') + (synced === 1 ? ' item' : ' items');
             if (failed) {
               syncBtn.textContent = failed.toLocaleString('en-GB') + ' failed';
-              window.UIFeedback.error((synced ? 'Synced ' + items : 'Nothing synced') + ', ' +
-                failed.toLocaleString('en-GB') + ' failed. Those stay as they were. ' +
-                'Check that Plex is running, then press Sync now again.',
-                { duration: 8000 });
+              sayFailed((synced ? 'Synced ' + items : 'Nothing synced') + '. ' + whatFailed(res));
             } else if (!synced) {
               syncBtn.textContent = '0 synced';
               // A person has to act on this, so it stays longer than a passing note.
@@ -900,7 +925,7 @@
           })
           .catch(function (err) {
             syncBtn.textContent = 'Failed';
-            window.UIFeedback.error(MM.api.messageOf(err, 'Library sync failed'), { duration: 8000 });
+            sayFailed(MM.api.messageOf(err, 'Library sync failed'));
           })
           .then(function () {
             setTimeout(function () {

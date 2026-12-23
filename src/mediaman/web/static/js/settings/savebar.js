@@ -493,7 +493,7 @@
   }
 
   function fieldError(key, msg) {
-    // "Space to keep free on each disk, in GB": the unit is said with the number, not the name.
+    // "Keep free on each disk, in GB": the unit is said with the number, not the name.
     var named = /^(.*?)(?:,? in (\w+))?$/.exec(fieldLabel(key));
     var label = named[1], unit = named[2];
     for (var i = 0; i < FIELD_ERROR_WORDS.length; i++) {
@@ -610,7 +610,7 @@
         var low = min !== null && min !== '' && !(n >= Number(min));
         var high = max !== null && max !== '' && !(n <= Number(max));
         if (!low && !high) return null;
-        // "Space to keep free on each disk, in GB" gives the unit the reason ends in.
+        // "Keep free on each disk, in GB" gives the unit the reason ends in.
         var unit = /\sin (\w+)$/.exec(fieldLabel(el.id));
         var range = min !== null && max !== null ? 'must be between ' + min + ' and ' + max
           : low ? 'must be at least ' + min : 'must be at most ' + max;

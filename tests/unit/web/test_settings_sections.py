@@ -408,3 +408,11 @@ def test_a_page_left_open_that_still_sends_the_docker_address_saves_the_rest(cli
     rows = dict(conn.execute("SELECT key, value FROM settings"))
     assert rows["base_url"] == body["base_url"]
     assert "docker_proxy_url" not in rows
+
+
+@pytest.mark.parametrize(
+    ("key", "label"),
+    [("keep_free_gb", "Keep free on each disk"), ("daily_limit_gb", "Most to evict in a day")],
+)
+def test_a_cleanup_number_is_named_as_its_row_is(key: str, label: str) -> None:
+    assert f'aria-label="{label}, in GB"' in _tag(_cleanup(), "input", id=key)

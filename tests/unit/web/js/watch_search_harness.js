@@ -101,7 +101,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     MM: {
       api: {
         get: (url) => (url === '/api/watch/explore' && ctx.categories ? Promise.resolve(ctx.categories)
-          : url === '/api/users/me/notifications' ? Promise.resolve(ctx.notifications || { email: 'a@example.com', ready: true, mail_ready: true })
+          : url === '/api/users/me/notifications' ? Promise.resolve(ctx.notifications || { mail: 'on' })
           : url === '/api/search/assist' && !assistWaits ? Promise.resolve({ ...assist })
           : new Promise((resolve, reject) => { calls.push({ url, resolve, reject }); })),
         post: (url, body, opts) => new Promise((resolve, reject) => { calls.push({ method: 'POST', url, body, opts, resolve, reject }); }),
