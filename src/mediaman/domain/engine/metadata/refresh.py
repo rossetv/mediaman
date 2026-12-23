@@ -53,6 +53,7 @@ from mediaman.domain.engine.metadata.tmdb import (
     TmdbError,
     TmdbMetadataClient,
     TmdbRateLimitedError,
+    TmdbUnreachableError,
 )
 from mediaman.domain.engine.metadata.tvmaze import (
     TvmazeClient,
@@ -77,6 +78,8 @@ RETRY_AFTER = timedelta(hours=1)
 MIN_GAP = timedelta(hours=1)
 _RATE_LIMIT_PAUSE = timedelta(minutes=15)
 _AUTH_PAUSE = timedelta(hours=1)
+#: One wait for an answer is enough for a pass, as searches wait for its thread.
+_UNREACHABLE_PAUSE = timedelta(minutes=4)
 #: Most per-episode TVDB id reads one frozen series' refresh makes; the rest wait for the next.
 _TVDB_LOOKUPS = 40
 #: An episode TMDB had no TVDB id for is asked about again after this long: it may have one by then.
@@ -124,7 +127,7 @@ class RefreshSources:
     tvmaze: TvmazeClient | None = None
     xem: XemClient | None = None
     anime: AnimeLists | None = None
-    #: No title is refreshed before this (TMDB refused us, or told us to slow down).
+    #: No title is refreshed before this (TMDB refused us, told us to slow down, or was silent).
     paused_until: datetime | None = None
     #: Titles whose last refresh failed, with when they may be tried again.
     retry_at: dict[tuple[str, int], datetime] = field(default_factory=dict)
@@ -190,6 +193,8 @@ def refresh_title(
         _failed(sources, key, at, "TMDB's request limit is reached")
         return None
     except (TmdbError, TvmazeError, ValueError) as exc:
+        if isinstance(exc, TmdbUnreachableError):
+            sources.paused_until = at + _UNREACHABLE_PAUSE
         _failed(sources, key, at, f"{type(exc).__name__}: {exc}")
         return None
     try:
