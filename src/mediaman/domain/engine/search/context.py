@@ -361,6 +361,7 @@ def _series(
     standings: dict[int, Standing] = {}
     stopped: set[int] = set()
     mistaken: set[int] = set()
+    dubbed: set[int] = set()
     sources: dict[int, tuple[str, int]] = {}
     listed = {
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
@@ -413,6 +414,8 @@ def _series(
             sources[row["id"]] = _source(file)
         if file is not None and file["other_show_state"] in namesakes.NOT_THERE:
             mistaken.add(row["id"])
+            if file["other_show_why"] == namesakes.DUBBED:
+                dubbed.add(row["id"])
         elif file is not None:
             standings[row["id"]] = _standing(file, base)
             if file["upgrades_stopped"]:
@@ -434,6 +437,7 @@ def _series(
         evicted=frozenset(evicted),
         standings=standings,
         mistaken=frozenset(mistaken),
+        dubbed=frozenset(dubbed),
         sources=sources,
         group_is_of=_group_is_of(conn, unit.title_id),
         wary=frozenset(s for _, s in failures.seasons_with_wrong_copies(conn, unit.title_id)),

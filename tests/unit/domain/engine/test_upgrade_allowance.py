@@ -327,12 +327,21 @@ def test_the_right_copy_goes_to_a_full_disk_where_asked_or_the_only_way_to_a_mis
     assert world.grabs() == 2
 
 
-def test_the_right_copy_a_person_wants_in_place_of_the_file_goes_to_a_full_disk(world):
+@pytest.mark.parametrize("why", ["dubbed", "lacks"])
+def test_no_title_goes_for_the_right_copy_of_a_file_a_person_has_replaced(world, why):
     _another_shows(world, 1, how="asked")
-    world.free["/media/movies"] = 40 * GB
-    ref = _take(world, _episode(world, 1, 30, on_disk=False))
+    world.conn.execute("UPDATE engine_episode_files SET other_show_why = ?", (why,))
+    world.conn.commit()
+    episode = _episode(world, 1, 30, on_disk=False)
+    world.free["/media/movies"] = (KEEP_GB + 29) * GB
+    with pytest.raises(HeldBack) as held:
+        _take(world, episode)
+    assert held.value.for_room
 
-    assert ref not in [held for _, held in unasked_upgrades(world.conn)]
+    # Nor once it is on its way, whatever fills the disk meanwhile.
+    world.free["/media/movies"] = (KEEP_GB + 30) * GB
+    ref = _take(world, episode)
+    assert ref in [held for _, held in unasked_upgrades(world.conn)]
 
 
 def test_an_upgrade_waits_while_its_size_or_the_free_space_is_not_known(world):

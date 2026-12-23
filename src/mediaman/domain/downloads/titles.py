@@ -88,7 +88,8 @@ State = Literal[
 ]
 #: What a button of a row does; a row's ``can`` names only what would work now.
 Press = Literal[
-    "stop", "another", "smaller", "resume", "look", "room", "use", "remove", "clear", "forget"
+    "stop", "another", "smaller", "resume", "look", "room", "use", "remove", "clear", "forget",
+    "give", "clear_others",
 ]  # fmt: skip
 Kind = Literal["film", "show"]
 Stuck = Literal["room", "disk", "doubt", "paused", "other", "admin"]
@@ -201,6 +202,22 @@ class Episode(TypedDict):
     play: str | None
 
 
+class Others(TypedDict):
+    """The kept downloads of a title that are of one other show, which has them already."""
+
+    show: str
+    downloads: list[str]
+    bytes: int
+
+
+class Give(TypedDict):
+    """The other show that a kept download is of, and that has no file of it."""
+
+    show: str
+    #: As of ``Kept``, on that show's disk.
+    evicts: bool
+
+
 class Kept(TypedDict):
     """A finished download, or a release found, that may be another title's: an admin says whether
     it is this one's."""
@@ -222,6 +239,9 @@ class Kept(TypedDict):
     found: bool
     #: A yes may have other titles deleted to make room for it, with no further press.
     evicts: bool
+    #: Where two or more of the title's are such, this one or not: one answer clears them.
+    others: NotRequired[Others]
+    give: NotRequired[Give]
 
 
 class Item(TypedDict):
@@ -787,12 +807,30 @@ def _with_year(engine: Engine, row: Row) -> str:
     return f"{title} ({known.year})"
 
 
-def _lacks_room(engine: Engine, kept: KeptCopy) -> bool:
-    """Whether room has to be made for *kept* once it is used. One only found waits for just that."""
+def _lacks_room(engine: Engine, kept: KeptCopy, *, given: bool = False) -> bool:
+    """Whether room has to be made for *kept* once it is used, or *given* to the other show it is
+    of. One only found waits for just that."""
     try:
-        return kept.found or engine.room_for_kept(kept.ref) != "enough"
+        return kept.found or engine.room_for_kept(kept.ref, given=given) != "enough"
     except UnknownDownload:
         return True  # gone since the list was read, and a press on it says so
+
+
+def _others(kept: Iterable[KeptCopy]) -> Others | None:
+    """Of the *kept* copies of a title those of one other show, which has them all: of the one that
+    the most are of. None where it is a single one, which is answered as any other."""
+    by: defaultdict[str, list[KeptCopy]] = defaultdict(list)
+    for copy in kept:
+        if copy.other and copy.other_has:
+            by[copy.other].append(copy)
+    show, copies = max(by.items(), key=lambda one: len(one[1]), default=("", []))
+    if len(copies) < 2:
+        return None
+    return {
+        "show": show,
+        "downloads": [copy.ref for copy in copies],
+        "bytes": sum(copy.size_bytes for copy in copies),
+    }
 
 
 def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: bool) -> Row:
@@ -842,6 +880,13 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
         "found": first.found,
         "evicts": evicts and _lacks_room(engine, first),
     }
+    if others := _others(qs[0].kept for qs in asked.values() if qs[0].kept):
+        item["kept"]["others"] = others
+        item["can"].append("clear_others")
+    if first.other and not first.other_has and first.videos:
+        lacks = evicts and _lacks_room(engine, first, given=True)
+        item["kept"]["give"] = {"show": first.other, "evicts": lacks}
+        item["can"].append("give")
     return replace(
         row,
         item=item,

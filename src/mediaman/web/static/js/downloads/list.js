@@ -32,7 +32,7 @@
     another: ['Try another copy', 'Asking…'], smaller: ['Smaller copy', 'Asking…'],
     make: ['', 'Deleting…'], resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Asking…'],
     use: ['Use it', 'Using it…'], stop: ['Stop', ''], forget: ['Cancel request', ''], clear: ['Clear', ''], remove: ['Remove', 'Removing…'],
-    reach: ['Try again', 'Trying…']
+    reach: ['Try again', 'Trying…'], give: ['Put it there', 'Putting it there…'], clear_others: ['', 'Removing…']
   };
   var COUNTS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 
@@ -176,6 +176,16 @@
   // What would go to make its room. A question about a copy takes its place where no room can be made.
   function planFor(item, view) { return item.kept && item.can.indexOf('room') < 0 ? null : view.plans[item.key]; }
 
+  /* The one answer for all the copies that are another show's which has them already. */
+  function othersOf(item, others, busy) {
+    var said = fact(D.othersSay(others));
+    said.id = partId(item, 'others');
+    var b = button('clear_others', 'btn--secondary', busy === 'clear_others', D.clears(others));
+    b.disabled = !!busy && busy !== 'clear_others';
+    b.setAttribute('aria-describedby', said.id);
+    return [said, el('div', 'dlp-acts', [b])];
+  }
+
   /* What stands under a stuck row without opening it. */
   function helpOf(item, view) {
     var plan = planFor(item, view);
@@ -193,13 +203,16 @@
         { role: 'group', tabindex: '-1', 'aria-label': 'Make room for ' + (item.kept ? D.roomFor(item) + ' of ' : '') + item.title })];
     }
     if (item.kept) {
-      return [error, el('div', 'dlp-acts', ['use', 'remove'].filter(function (a) { return item.can.indexOf(a) >= 0; }).map(function (a) {
+      var others = item.can.indexOf('clear_others') >= 0 && item.kept.others;
+      // What its name says goes first: the other show, where that lacks it.
+      var gives = item.can.indexOf('give') >= 0;
+      return [error, el('div', 'dlp-acts', ['give', 'use', 'remove'].filter(function (a) { return item.can.indexOf(a) >= 0; }).map(function (a) {
         var no = a === 'remove' && item.kept.found; // nothing is there to remove
-        var b = button(a, a === 'use' ? 'btn--primary' : 'btn--secondary', busy === a, no ? 'Not this one' : '', no ? 'One moment…' : '');
+        var b = button(a, a === (gives ? 'give' : 'use') ? 'btn--primary' : 'btn--secondary', busy === a, no ? 'Not this one' : '', no ? 'One moment…' : '');
         b.disabled = !!busy && busy !== a;
         b.setAttribute('aria-describedby', partId(item, 'file') + ' ' + partId(item, 'why'));
         return b;
-      }))];
+      }))].concat(others ? othersOf(item, others, busy) : []);
     }
     return [error, fix ? el('div', 'dlp-acts', [button(fix, 'btn--primary', busy === fix)]) : null];
   }

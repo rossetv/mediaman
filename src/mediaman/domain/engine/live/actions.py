@@ -9,6 +9,7 @@ search runner's calls. A download's ref is its tracking id.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import logging
@@ -53,7 +54,7 @@ from mediaman.domain.engine.importing.run import (
     kept_folders,
     waits_for_disk,
 )
-from mediaman.domain.engine.library import asking, store, wanted
+from mediaman.domain.engine.library import asking, namesakes, of_others, store, wanted
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
@@ -318,14 +319,66 @@ def use_kept(
         raise UnknownDownload(f"no download {ref}")
 
 
-def room_for_kept(conn: sqlite3.Connection, ref: str, now: datetime) -> RoomLeft:
+def _lacking(conn: sqlite3.Connection, grab: sqlite3.Row) -> of_others.Other:
+    """The show the kept download *grab* is of, which wants it and has no file of it."""
+    other = of_others.of_others(conn, [grab]).get(grab["id"])
+    if other is None or not other.lacks:
+        raise UnknownDownload(f"no show lacks {grab['tracking_id']}")
+    return other
+
+
+def give_kept(conn: sqlite3.Connection, mode: EngineMode, ref: str, *, now: datetime) -> None:
+    """Keep this download for the show it is of, which lacks it: to be used there next."""
+    _require_on(mode)
+    row = _download(conn, ref, kept=True)
+    other = _lacking(conn, row)
+    ours = namesakes.load_show(conn, row["title_id"])
+    head, stop, _why = str(row["last_error"]).partition("): ")
+    why = f"{head}{stop}it was kept for {ours.label}" if ours else row["last_error"]
+    episodes = of_others.episodes_at(conn, other)
+    if not state.hand_over(
+        conn, row["id"], other.show.series_id or 0, episodes, now.isoformat(), why=why
+    ):
+        raise UnknownDownload(f"no download {ref}")
+
+
+def remove_others(
+    conn: sqlite3.Connection, mode: EngineMode, refs: Collection[str], *, now: datetime
+) -> int:
+    """Let go those of these kept downloads that are of a show which has a file of each on its disk,
+    each looked at just before; how many. The watcher removes their folders, and one not come to
+    when mediaman stops is still kept, and asked about."""
+    _require_on(mode)
+    rows, gone = [], 0
+    for ref in refs:
+        with contextlib.suppress(UnknownDownload, AlreadyImporting):
+            rows.append(_download(conn, ref, kept=True))
+    others = of_others.of_others(conn, rows)
+    for row in rows:
+        other = others.get(row["id"])
+        file = json.loads(row["kept_file"] or "{}").get("file") or ""
+        if other is None or not of_others.still_has(conn, other, file):
+            continue
+        with contextlib.suppress(ValueError):  # a person said something else of it meanwhile
+            state.set_grab_state(
+                conn, row["id"], "cancelled", now.isoformat(), error="removed by request",
+                held_as=row["last_error"],
+            )  # fmt: skip
+            gone += 1
+    return gone
+
+
+def room_for_kept(
+    conn: sqlite3.Connection, ref: str, now: datetime, *, given: bool = False
+) -> RoomLeft:
     """``Engine.room_for_kept``. It reads the disks."""
     # Imported here: what they read leads back to this module.
     from mediaman.domain.engine.search import wishes
     from mediaman.domain.eviction.forecast import room_left
 
     grab = _download(conn, ref, kept=True)
-    unit = Unit(grab["kind"], grab["title_id"])
+    other = _lacking(conn, grab) if given else None
+    unit = Unit(grab["kind"], other.show.series_id or 0 if other else grab["title_id"])
     table = "engine_movies" if unit.kind == "movie" else "engine_series"
     title = conn.execute(
         f"SELECT t.tmdb_id, t.title, r.path AS root, t.path FROM {table} t"  # nosec B608
@@ -340,7 +393,7 @@ def room_for_kept(conn: sqlite3.Connection, ref: str, now: datetime) -> RoomLeft
         return "enough"
     size = json.loads(grab["kept_file"] or "{}").get("bytes") or grab["size_bytes"] or 0
     uses = (unwritten.to_copy(root, size),)
-    slots = state.grab_slots(conn, grab["id"])
+    slots = set(of_others.episodes_at(conn, other)) if other else state.grab_slots(conn, grab["id"])
     use = wishes.beside_old_files(conn, unit, slots, root, uses)[0]
     key = TitleKey(unit.kind, title["tmdb_id"])
     return room_left(conn, Landing(ref, key, title["title"], into, size), use, now)

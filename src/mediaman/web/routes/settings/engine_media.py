@@ -347,7 +347,7 @@ def _files_of_others(conn: sqlite3.Connection) -> dict[str, object]:
 
 
 def _others(conn: sqlite3.Connection, lines: Sequence[Line]) -> list[dict[str, object]]:
-    return [_line_shown(conn, line) for line in lines if line.film or not line.asks]
+    return [_line_shown(conn, line) for line in lines if line.film or line.dubbed or not line.asks]
 
 
 def _line_shown(conn: sqlite3.Connection, line: Line) -> dict[str, object]:
@@ -369,10 +369,11 @@ def _line_shown(conn: sqlite3.Connection, line: Line) -> dict[str, object]:
         "which": ""
         if line.film or one
         else engine_mixed.which((r["season_number"], r["episode_number"]) for r in line.rows),
-        "reason": _whose(
-            line, line.year, 0 if line.film else _signs(conn, line), _is_here(conn, line)
-        ),
+        "reason": engine_mixed.dubbed(conn, line, _put_right(line))
+        if line.dubbed
+        else _whose(line, line.year, 0 if line.film else _signs(conn, line), _is_here(conn, line)),
         "asks": line.asks,
+        "dubbed": engine_mixed.dubbed_files(line) if line.dubbed else None,
     }
 
 
@@ -507,8 +508,9 @@ def _settled(file_id: int, body: _Settle, admin: str, *, film: bool) -> JSONResp
     if refused is not None:
         return refused
     conn = get_db()
-    if not film and any(x.asks and file_id in x.files for x in namesakes.lines(conn)):
-        return _refusal("not_found")  # a question about a show is answered as a whole
+    asked = next((x for x in namesakes.lines(conn) if x.film == film and file_id in x.files), None)
+    if asked is not None and asked.asks and not film and not asked.dubbed:
+        return _refusal("not_found")  # whose a show's files are is answered as a whole
     try:
         namesakes.settle(conn, file_id, replace=body.replace, film=film, shown=body.shown)
     except LookupError:
@@ -516,7 +518,16 @@ def _settled(file_id: int, body: _Settle, admin: str, *, film: bool) -> JSONResp
     except namesakes.Changed:
         return _refusal("changed")
     lines = namesakes.lines(conn)
-    line = next((x for x in lines if x.film == film and file_id in x.files), None)
+    # Of a question only those that are wanted are replaced, and the rest are asked about still.
+    files = {file_id} if asked is None else set(asked.files)
+    line = next(
+        (
+            x
+            for x in lines
+            if x.film == film and x.asks is not body.replace and not files.isdisjoint(x.files)
+        ),
+        None,
+    )
     looked_for = line is not None and any(row["wanted"] for row in line.rows)
     said = "" if line is None else _put_right(line)
     # What is replaced now may be in one line with others that were already.

@@ -48,7 +48,7 @@ from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import namesakes, plex_paths, presence
+from mediaman.domain.engine.library import dubbed, namesakes, plex_paths, presence
 from mediaman.domain.engine.live import actions, events, ticker
 from mediaman.domain.engine.live.config import (
     DbStatusStore,
@@ -459,6 +459,10 @@ class Runtime:
                 namesakes.look_over(self._connect(), should_stop=lambda: tk.stopping)
             except Exception:
                 logger.exception("looking over the library's files failed")
+            try:
+                dubbed.look_over(self._connect())
+            except Exception:
+                logger.exception("looking for files in a language nobody asked for failed")
 
         def start_look_over() -> None:
             self._looking_over = threading.Thread(

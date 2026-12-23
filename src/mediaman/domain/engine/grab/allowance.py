@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES, unsure
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.library import presence
-from mediaman.domain.engine.library.namesakes import AGAIN
+from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.state import LET_GO_SQL, TRIED_ANOTHER, cancel_grab
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
@@ -108,14 +108,14 @@ def room_for(
 
 
 def with_another_shows_file(conn: sqlite3.Connection, episodes: Iterable[int]) -> frozenset[int]:
-    """Those of *episodes* whose file was taken in doubt and is to be replaced, as a person says:
-    the right copy waits for spare room all the same."""
+    """Those of *episodes* whose file is to be replaced, as a person says, be it another show's or
+    in a language nobody asked for: there still is one, so the right copy waits for spare room."""
     held = tuple(episodes)
     rows = conn.execute(
         # rationale: only "?" placeholders are interpolated; every value is bound
         "SELECT e.id FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"  # nosec B608
-        f" WHERE f.other_show_state = ? AND e.id IN ({', '.join('?' * len(held))})",
-        (AGAIN, *held),
+        f" WHERE f.id IN ({NOT_THERE_SQL}) AND e.id IN ({', '.join('?' * len(held))})",
+        held,
     )
     return frozenset(row[0] for row in rows)
 

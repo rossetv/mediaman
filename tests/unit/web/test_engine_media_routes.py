@@ -333,7 +333,7 @@ def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(
     ]
     assert [w["reason"] for s in asked["seasons"] for w in s["why"]] == ["unsure", "taken"]
     assert asked["move"] is None and asked["keep"] == {"files": 6}
-    assert {k: v["files"] for k, v in asked["replace"].items() if k != "may_remove"} == {
+    assert {k: v["files"] for k, v in asked["replace"].items()} == {
         "theirs": 4, "untold": 2,
     }  # fmt: skip
     # Not even a file the other show has itself is replaced before a person says so.
@@ -387,23 +387,6 @@ def test_a_part_of_a_show_is_replaced_and_the_rest_kept(api, conn):
     # What is being replaced can still be kept.
     assert _answer(api, sure, replace=False).status_code == 200
     assert api.get(REVIEW).json()["others"] == []
-
-
-@pytest.mark.parametrize(
-    ("year", "how", "may"),
-    [
-        (2005, "lacks", True),
-        # A file taken in doubt waits for spare room.
-        (2005, "taken", False),
-        # Where no year tells the two shows apart, every copy's name is in doubt.
-        (2024, "lacks", False),
-        (None, "lacks", False),
-    ],
-)
-def test_a_question_says_titles_may_be_removed_only_where_they_may(api, conn, year, how, may):
-    _files(conn, (1, 1, how), year=year)
-    [asked] = api.get(REVIEW).json()["shows"]
-    assert asked["replace"]["may_remove"] is may
 
 
 def test_each_card_of_a_show_with_two_others_of_its_name_adds_up_to_its_files(api, conn, tmp_path):
@@ -799,3 +782,84 @@ def test_adding_an_empty_root_folder_does_not_mark_it(api, tmp_path):
 
     assert resp.status_code == 201
     assert not (folder / ".mediaman-root").exists()
+
+
+def _dubs(conn, *languages, wanted=True):
+    """A show in English with a file marked for each of *languages*, and one that is not."""
+    profile = _profile(conn)
+    series = store.add_series(
+        conn, tmdb_id=1, title="Harbour Lights", now=NOW, year=2005, original_language="en",
+        profile_id=profile,
+    )  # fmt: skip
+    files = []
+    for n, code in enumerate(languages, 1):
+        episode = store.add_episode(conn, series, 1, n)
+        files.append(
+            store.add_episode_file(
+                conn,
+                [episode],
+                f"1-{n}.mkv",
+                NOW,
+                languages=f'["{code}"]',
+                size_bytes=n * 10**9,
+                other_show_state="dubbed" if code != "en" else None,
+                release_title=f"{n} {code}",
+            )
+        )
+    if not wanted:
+        conn.execute("UPDATE engine_episodes SET monitored = 0")
+        conn.commit()
+    return files
+
+
+def test_files_in_languages_nobody_asked_for_are_one_row_that_says_which(api, conn):
+    files = _dubs(conn, "da", "de", "en", "da")
+    got = api.get(REVIEW).json()
+    [row] = got["others"]
+    assert got["shows"] == []
+    assert (row["asks"], row["which"], row["episodes"]) == (True, "Season 1: 1–2 and 4", 3)
+    assert row["reason"] == (
+        "These 3 files are in Danish or German, going by their release names. The show’s own"
+        " language is English. Replace them, or keep them?"
+    )
+    assert row["dubbed"] == {"files": 3, "downloads": 3, "bytes": 7 * 10**9}
+    assert api.get("/api/engine/quality-files").json()["doubts"]["files_to_check"] == 1
+
+    # A yes for what was shown is of nothing that has changed since.
+    conn.execute("UPDATE engine_episode_files SET other_show_state = NULL WHERE id = ?", files[:1])
+    conn.commit()
+    url = f"/api/engine/other-shows/{files[1]}"
+    old = {"replace": True, "shown": row["shown"]}
+    assert api.post(url, json=old).json()["error"] == "changed"
+    [row] = api.get(REVIEW).json()["others"]
+    said = api.post(url, json={"replace": True, "shown": row["shown"]}).json()
+    assert said["looked_for"]
+    [row] = said["others"]
+    assert not row["asks"] and "Looking for the right ones" in row["reason"]
+    assert "Danish or German" in row["reason"]
+
+
+def test_files_kept_in_their_language_are_gone_from_the_page(api, conn):
+    files = _dubs(conn, "da", "da")
+    assert _answer(api, files[0], replace=False).json()["others"] == []
+    assert api.get(REVIEW).json()["others"] == []
+
+
+def test_a_question_says_how_many_of_the_files_no_replace_is_of(api, conn):
+    files = _dubs(conn, "da", "da", "de")
+    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE file_id = ?", files[:1])
+    conn.commit()
+    [row] = api.get(REVIEW).json()["others"]
+    assert row["dubbed"] == {"files": 3, "downloads": 2, "bytes": 5 * 10**9}
+    assert "1 of them isn’t wanted, and can only be kept." in row["reason"]
+    # The one nobody wants is asked about still.
+    said = _answer(api, files[0], replace=True).json()
+    assert [(r["asks"], r["episodes"]) for r in said["others"]] == [(True, 1), (False, 2)]
+    assert said["looked_for"] and "Looking for the right ones" in said["reason"]
+
+
+def test_dubs_of_episodes_nobody_wants_can_only_be_kept(api, conn):
+    files = _dubs(conn, "da", wanted=False)
+    [row] = api.get(REVIEW).json()["others"]
+    assert row["dubbed"]["downloads"] == 0 and "no other copy is looked for" in row["reason"]
+    assert _answer(api, files[0], replace=True).status_code == 404

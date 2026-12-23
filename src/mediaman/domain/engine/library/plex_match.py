@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from mediaman.domain.engine.decide.whose import dated_name
 from mediaman.domain.engine.library import plex_paths
+from mediaman.domain.engine.library.namesakes import OWN_SQL
 
 
 @dataclass(frozen=True)
@@ -141,7 +142,7 @@ def _files(conn: sqlite3.Connection, kind: str, where: str, value: int | None) -
             f" f.imported_from_grab_id IS NOT NULL AS fetched FROM {file} f"
             f" JOIN {title} t ON t.id = f.{link}"
             " JOIN engine_root_folders r ON r.id = t.root_folder_id"
-            f" WHERE t.path IS NOT NULL AND f.other_show_state IS NULL AND {where}",
+            f" WHERE t.path IS NOT NULL AND {OWN_SQL} AND {where}",
             (value,),
         )
     }

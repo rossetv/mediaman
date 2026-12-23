@@ -524,9 +524,11 @@ def _leftovers(conn) -> str:
     return key
 
 
-def _in_doubt(fake, *, key=FILM, name="one", episodes=(), videos=1) -> str:
+def _in_doubt(fake, *, key=FILM, name="one", episodes=(), videos=1, **more) -> str:
     ref = _downloading(fake, _release(key, name, *episodes))
-    fake.fail_in_doubt(ref, f"{name}.mkv", "its name says Ember Coast (1998)", videos=videos)
+    fake.fail_in_doubt(
+        ref, f"{name}.mkv", "its name says Ember Coast (1998)", videos=videos, **more
+    )
     return ref
 
 
@@ -586,6 +588,110 @@ def test_no_other_copy_is_asked_about_while_the_one_just_chosen_is_put_in_its_pl
     # The page's list may be older than the press: the engine keeps to the first as well.
     with pytest.raises(AlreadyImporting):
         fake.use_kept(second)
+
+
+def _listed(conn, key: str) -> dict:
+    items = titles.answer(conn, "0" * 64, "alex", admin=True)["items"]
+    return next(i for i in items if i["key"] == key)
+
+
+def _others(fake, *has, show="Ember Coast (1998)") -> list[str]:
+    """Kept copies of the show's episodes that are of *show*, which has those marked so."""
+    return [
+        _in_doubt(
+            fake, key=SHOW, name=f"{show}-{n}", episodes=(EpisodeRef(1, n),), other=show, has=there
+        )
+        for n, there in enumerate(has, 1)
+    ]
+
+
+def test_the_copies_another_show_has_already_are_cleared_in_one_press_and_no_other(
+    fake, admin, conn
+):
+    fake.add_title(SHOW)
+    one, lacked, two = _others(fake, True, False, True)
+    row = _listed(conn, "tv-601")
+    assert row["kept"]["others"] == {
+        "show": "Ember Coast (1998)", "downloads": [one, two], "bytes": 2 * row["kept"]["bytes"],
+    }  # fmt: skip
+    assert "clear_others" in row["can"] and row["kept"]["more"] == 2
+
+    # What was not shown as one of them stays, whatever is sent.
+    reply = _press(admin, "tv-601", "clear-others", downloads=[one, two, lacked])
+    assert (reply.json()["removed"], reply.json()["stay"]) == (2, 1)
+    row = _row(reply, "tv-601")
+    assert row["kept"]["download"] == lacked and "others" not in row["kept"]
+    assert _refused(_press(admin, "tv-601", "clear-others", downloads=[one, two])) == (
+        409, "changed",
+    )  # fmt: skip
+
+
+def test_a_copy_someone_else_removed_already_is_not_said_to_stay(fake, admin):
+    fake.add_title(SHOW)
+    refs = _others(fake, True, True, True)
+    fake.remove_kept(refs[0])
+    reply = _press(admin, "tv-601", "clear-others", downloads=refs)
+    assert (reply.json()["removed"], reply.json()["stay"]) == (2, 0)
+
+
+@pytest.mark.parametrize("press", ["clear-others", "give"])
+def test_only_an_admin_answers_for_the_copies_of_another_show(fake, client, press):
+    fake.add_title(SHOW)
+    refs = _others(fake, True, True)
+    body = {"downloads": refs} if press == "clear-others" else {"download": refs[0]}
+    assert _press(client("sam"), "tv-601", press, **body).status_code == 403
+    assert len(fake.kept_downloads()) == 2
+
+
+def test_a_copy_that_came_after_the_page_was_drawn_is_not_cleared_with_the_rest(fake, admin):
+    fake.add_title(SHOW)
+    first, second, later = _others(fake, True, True, True)
+    reply = _press(admin, "tv-601", "clear-others", downloads=[first, second])
+    assert reply.json()["removed"] == 2
+    assert [q.ref for q in fake.kept_downloads()] == [later]
+
+
+def test_where_none_can_be_cleared_that_is_said_and_all_stay(fake, admin, monkeypatch):
+    fake.add_title(SHOW)
+    refs = _others(fake, True, True)
+    monkeypatch.setattr(fake, "remove_others", lambda _refs: 0)
+    reply = _press(admin, "tv-601", "clear-others", downloads=refs)
+    assert _refused(reply) == (409, "changed") and "Nothing was removed" in reply.text
+
+
+def test_copies_of_two_other_shows_are_cleared_a_show_at_a_time_and_one_alone_by_itself(
+    fake, admin, conn
+):
+    fake.add_title(SHOW)
+    refs = [
+        _in_doubt(fake, key=SHOW, name=str(n), episodes=(EpisodeRef(1, n),), other=show, has=True)
+        for n, show in enumerate(("Ember", "Coast", "Coast"), 1)
+    ]
+    row = _listed(conn, "tv-601")
+    assert (row["kept"]["others"]["show"], row["kept"]["others"]["downloads"]) == (
+        "Coast",
+        refs[1:],
+    )
+    row = _row(_press(admin, "tv-601", "clear-others", downloads=refs), "tv-601")
+    assert row["kept"]["download"] == refs[0]
+    assert "others" not in row["kept"] and "clear_others" not in row["can"]
+    assert _press(admin, "tv-601", "remove", download=refs[0]).status_code == 200
+
+
+def test_a_copy_the_other_show_lacks_is_offered_to_it_alone(fake, admin, conn):
+    fake.add_title(SHOW)
+    [ref] = _others(fake, False)
+    row = _listed(conn, "tv-601")
+    assert row["kept"]["give"] == {"show": "Ember Coast (1998)", "evicts": False}
+    assert {"give", "use", "remove"} <= set(row["can"])
+
+    # Whoever was not told that titles may go for it is asked again.
+    fake.make_room(1)
+    insert_settings(conn, eviction_mode="on")
+    assert _refused(_press(admin, "tv-601", "give", download=ref)) == (409, "changed")
+    reply = _press(admin, "tv-601", "give", download=ref, evicts=True)
+    assert (reply.status_code, reply.json()["waits"]) == (200, True)
+    assert _refused(_press(admin, "tv-601", "give", download=ref, evicts=True)) == (409, "changed")
 
 
 @pytest.mark.parametrize("asks", ["found", "kept", "kept in place of a file"])

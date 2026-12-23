@@ -121,6 +121,8 @@ class TitleContext:
     wary: frozenset[int] = frozenset()
     #: Slots whose file counts as none, as it is another title's: the right copy takes its place.
     mistaken: frozenset[int] = frozenset()
+    #: Of those the ones whose file a person has replaced for its language.
+    dubbed: frozenset[int] = frozenset()
     #: How many downloads that may be another title's wait for a person, by slot.
     in_doubt: Mapping[int, int] = field(default_factory=dict)
     #: The (indexer id, guid) of each post of the releases a person said are the title's.

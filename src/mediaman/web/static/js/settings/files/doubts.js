@@ -498,13 +498,35 @@
 
   /* ── Files of another title ── */
 
+  /* How many files a Replace of the question about languages is of: those of what is wanted. */
+  function dubs(x) { return x.asks && x.dubbed ? x.dubbed.downloads : 0; }
+
+  /* What is asked before that, as each file replaced is deleted; null for any other row. */
+  function askFirst(x, replace) {
+    var n = replace ? dubs(x) : 0;
+    if (!n) return null;
+    var rest = x.dubbed.files - n;
+    return {
+      title: 'Replace ' + F.plural(n, 'file') + ' of ' + x.series_title + '?',
+      body: [
+        (n === 1 ? 'A new copy is' : n + ' new copies are') + ' downloaded instead' + (x.dubbed.bytes ? ', about ' + MM.settings.rows.bytes(x.dubbed.bytes) : '') + '.',
+        !rest ? '' : 'The other ' + (rest === 1 ? 'one isn’t wanted, so it stays as it is.' : rest + ' aren’t wanted, so they stay as they are.'),
+        'Each file replaced is deleted once its new copy is in.',
+        'Keep takes this back until a new copy is in. A deleted file can’t be brought back.'
+      ].filter(Boolean).join(' '),
+      confirmLabel: 'Replace ' + F.plural(n, 'file'),
+      confirmVariant: 'danger'
+    };
+  }
+
   function fileButton(x, replace, name) {
     var busy = settling.get(keyOf(x)) === replace;
+    var n = dubs(x);
     return '<button type="button" class="btn btn--' + (replace ? 'secondary' : 'ghost') + '" data-settle="' + (replace ? 'replace' : 'keep') +
       '" aria-label="' + F.esc(x.episodes > 1 ? (replace ? 'Replace the ' : 'Keep the ') + F.plural(x.episodes, 'episode') + ' of ' + name + (replace ? ' once the right ones are in' : '')
         : replace ? 'Replace the file of ' + name + ' once the right one is in' : 'Keep the file of ' + name) + '"' +
       (settling.has(keyOf(x)) ? ' aria-disabled="true"' : '') + '>' +
-      (busy ? '<span class="btn-spinner"></span>Saving…' : !replace ? 'Keep' : x.episodes > 1 ? 'Replace all ' + x.episodes : 'Replace') + '</button>';
+      (busy ? '<span class="btn-spinner"></span>Saving…' : !replace ? 'Keep' : n && x.dubbed.files > 1 ? 'Replace ' + F.plural(n, 'file') : x.episodes > 1 ? 'Replace all ' + x.episodes : 'Replace') + '</button>';
   }
 
   function fileName(x) { return x.film || x.episodes > 1 ? x.series_title : x.series_title + ' ' + code(x.season_number, x.episode_number); }
@@ -514,7 +536,7 @@
     var err = errors.get(keyOf(x));
     return '<li class="stxl-ep stxl-file" tabindex="-1" data-file="' + keyOf(x) + '"><div class="stxl-ep__t"><span class="stxl-ep__n">' +
       F.esc(name + (x.title ? ' · ' + x.title : '')) + '</span>' + (x.which ? '<small class="stxl-ep__why">' + F.esc(x.which) + '</small>' : '') + '<small class="stxl-ep__why">' + F.esc(x.reason) + '</small></div>' +
-      '<div class="stxl-file__acts">' + fileButton(x, false, name) + (x.asks ? fileButton(x, true, name) : '') + '</div>' +
+      '<div class="stxl-file__acts">' + fileButton(x, false, name) + (x.asks && (!x.dubbed || dubs(x)) ? fileButton(x, true, name) : '') + '</div>' +
       (err ? '<p class="stxl-err" role="alert">' + F.esc(err) + '</p>' : '') + '</li>';
   }
 
@@ -644,7 +666,10 @@
 
   /* What the block of files is headed. */
   function filesSay() {
-    if (mixed.length || others.some(function (x) { return x.asks; })) return 'Files that may be another title’s';
+    var asks = others.filter(function (x) { return x.asks; });
+    var dubbed = asks.filter(function (x) { return x.dubbed; });
+    if (mixed.length || asks.length > dubbed.length) return dubbed.length ? 'Files to check' : 'Files that may be another title’s';
+    if (dubbed.length) return 'Files in another language';
     return moves.length ? 'File moves' : REPLACING; // short enough for a phone's bar
   }
 
@@ -763,14 +788,19 @@
   }
 
   /* The right copy takes the file's place once it is in, or the file stays and is not asked about. */
-  function settleFile(key, replace) {
+  function settleFile(key, replace, agreed) {
     var file = others.filter(function (x) { return keyOf(x) === key; })[0];
     if (!file || settling.has(key)) return;
+    var first = agreed ? null : askFirst(file, replace);
+    if (first) {
+      window.UIFeedback.confirm(first).then(function (yes) { if (yes && view) settleFile(key, replace, file); });
+      return;
+    }
     settling.set(key, replace);
     errors.delete(key);
     paintFiles();
     var was = others;
-    MM.api.post('/api/engine/' + key, { replace: replace, shown: file.shown }).catch(function (err) {
+    MM.api.post('/api/engine/' + key, { replace: replace, shown: (agreed || file).shown }).catch(function (err) {
       // Dealt with already is what was asked for.
       if (err.error !== 'not_found') throw err;
       return { gone: true, reason: wordsOf(err), looked_for: false, others: others.filter(function (x) { return keyOf(x) !== key; }) };
@@ -782,9 +812,10 @@
       reads += 1;
       others = got.others;
       recount();
-      // Of a show's files, Keep here only takes their replacement back: the show's card asks again.
-      var back = !replace && !file.film;
-      window.UIFeedback.success(got.gone || (replace && !got.looked_for) ? got.reason : back ? 'Not replaced. The question is back above.'
+      // Of a show's files, Keep on a replacement only takes that back: they are asked about again.
+      var back = !replace && !file.film && !file.asks;
+      window.UIFeedback.success(got.gone || (replace && !got.looked_for) ? got.reason : back ? 'Not replaced. The question is back' + (file.dubbed ? '.' : ' above.')
+        : replace && dubs(file) ? F.plural(dubs(file), 'file') + ' of ' + file.series_title + ' will be replaced, ' + (dubs(file) > 1 ? 'each ' : '') + 'once its new copy is in.'
         : file.episodes > 1 ? F.plural(file.episodes, 'episode') + ' of ' + fileName(file) + (replace ? ' will be replaced, each once its right one is in.' : ' are kept.')
           : fileName(file) + (replace ? ' will be replaced once the right one is in.' : ' is kept.'));
       var to;
@@ -795,7 +826,7 @@
         to = view && beside(was, key);
         if (held && view) {
           if (to) focusOn(to);
-          else if (file.film || questionOf(series)) land(series);
+          else if (file.film || file.dubbed || questionOf(series)) land(series);
         }
       });
       lookAgain(); // the quiet read under way is dropped now

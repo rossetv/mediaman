@@ -310,10 +310,10 @@ def is_moving(conn: sqlite3.Connection, file_id: int) -> bool:
 
 
 def questions(conn: sqlite3.Connection) -> list[namesakes.Line]:
-    """The questions about shows: not of one whose files are being moved."""
+    """The questions about whose files a show has: not of one whose files are being moved."""
     busy = namesakes.moving(conn)
     return [
         line
         for line in namesakes.lines(conn)
-        if line.asks and not line.film and line.title_id not in busy
+        if line.asks and not line.film and not line.dubbed and line.title_id not in busy
     ]

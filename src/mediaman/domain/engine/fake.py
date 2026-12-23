@@ -153,6 +153,8 @@ class _Grab:
     unfetched: bool = False
     #: Of a kept one: the video a person has to say of, how many there are, and why.
     doubt: tuple[str, int, str] | None = None
+    #: Of such a one: the show it is of, and whether that has it already.
+    other: tuple[str, bool] = ("", False)
 
     @property
     def stoppable(self) -> bool:
@@ -324,10 +326,13 @@ class FakeEngine:
             grab, status=QueueStatus.NEEDS_ATTENTION, remaining=0, speed=0, attention=reason
         )
 
-    def fail_in_doubt(self, ref: str, file: str, why: str, *, videos: int = 1) -> None:
-        """The same, of a video that may be another title's."""
+    def fail_in_doubt(
+        self, ref: str, file: str, why: str, *, videos: int = 1, other: str = "", has: bool = False
+    ) -> None:
+        """The same, of a video that may be another title's: of the show *other*, which *has* it."""
         self.fail_unplaced(ref)
-        self._kept[ref] = replace(self._kept[ref], doubt=(file, videos, why))
+        doubt = (file, videos, why)
+        self._kept[ref] = replace(self._kept[ref], doubt=doubt, other=(other, has))
 
     def _kept_copy(self, grab: _Grab) -> KeptCopy | None:
         tracked = self._titles[grab.release.key]
@@ -342,6 +347,8 @@ class FakeEngine:
             grab.release.size_bytes,
             why,
             tuple(sorted({zlib.crc32(there[s].path.encode()) for s in grab.slots if s in there})),
+            other=grab.other[0],
+            other_has=grab.other[1],
         )
 
     def find_in_doubt(
@@ -530,7 +537,21 @@ class FakeEngine:
         )  # fmt: skip
         return short
 
-    def room_for_kept(self, ref: str) -> RoomLeft:
+    def give_kept(self, ref: str) -> bool:
+        grab = self._kept.get(ref)
+        if grab is None or not grab.other[0] or grab.other[1]:
+            raise UnknownDownload(f"no show lacks {ref}")
+        short = self.room_for_kept(ref) == "short"
+        del self._kept[ref]
+        return short
+
+    def remove_others(self, refs: Collection[str]) -> int:
+        gone = [ref for ref in refs if ref in self._kept and self._kept[ref].other[1]]
+        for ref in gone:
+            del self._kept[ref]
+        return len(gone)
+
+    def room_for_kept(self, ref: str, *, given: bool = False) -> RoomLeft:
         if ref not in self._kept:
             raise UnknownDownload(f"no download {ref}")
         size = self._kept[ref].release.size_bytes

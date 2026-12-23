@@ -329,6 +329,7 @@ _WRITES = {
     "name_kept_file": lambda c: state.name_kept_file(c, 1, "{}"),
     "drop_in_doubt": lambda c: state.drop_in_doubt(c, 1, NOW),
     "use_kept": lambda c: state.use_kept(c, 1, NOW, why="used", replace=[]),
+    "hand_over": lambda c: state.hand_over(c, 1, 2, [1], NOW, why="x"),
     "ask_again": lambda c: state.ask_again(c, 1, NOW),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
     "release_kept": lambda c: state.release_kept(c, 1, NOW),
