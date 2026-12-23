@@ -53,6 +53,10 @@ def test_the_list_holds_what_was_asked_for_and_is_one_press_from_either_side_of_
     assert (out["home"], out["tab"], out["reach"]) == ("home", "tva-search", ["", ""])
 
 
+def test_a_show_with_an_episode_to_watch_says_so_while_the_rest_comes():
+    assert _run("partly")["seen"][-1] == "Orchard [1 of 8 ready]"
+
+
 def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_it_has_not_come():
     out = _run("stands")
     assert out["usual"] == [

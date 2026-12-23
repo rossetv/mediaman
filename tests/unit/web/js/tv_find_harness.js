@@ -114,6 +114,12 @@ const scenarios = {
     await t.step(800);
     return { usual, off: read(), heads: t.seen().filter((x) => x[0] === '#'), errors: t.errors };
   },
+  // A show of which an episode can be watched while the rest is looked for.
+  async partly() {
+    const show = asked('Orchard', { kind: 'show', state: 'searching', looking: true, season: 1, ready: 1, of: 8, play: '4711' }, { kind: 'show' });
+    const t = await onFind({}, { asked: { way: [show] } });
+    return { seen: t.seen(), errors: t.errors };
+  },
   // The letters type: the library is asked at each key, what lies beyond once typing rests on three.
   async types() {
     const t = await onFind({

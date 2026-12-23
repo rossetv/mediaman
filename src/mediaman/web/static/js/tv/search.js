@@ -109,6 +109,12 @@
       }
       out.warn = Boolean(it.stuck || it.state === 'needs_attention') && it.stuck !== 'room';
       out.quiet = it.state !== 'downloading' && it.state !== 'almost_ready' && !it.arriving;
+      // Some can be watched while the rest comes: as the web's list says it.
+      var d = card.download;
+      if (d && d.play && d.kind === 'show') {
+        out.text = !known(d.season) ? 'Some ready' : d.ready > 0 && d.ready < d.of ? d.ready + ' of ' + d.of + ' ready' : 'Ready to watch';
+        out.warn = out.quiet = false;
+      }
       return out;
     }
     if (card.group === 'gone') { out.text = 'Couldn’t find it'; out.quiet = true; return out; }
