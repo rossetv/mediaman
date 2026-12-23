@@ -428,3 +428,18 @@ def test_an_anime_file_stored_as_a_tv_recording_from_an_untagged_name_counts_as_
     ctx = load_context(conn, Unit("tv", sid, 1), NOW)
 
     assert ctx.standings[ep[1, 1]].quality == quality
+
+
+@pytest.mark.parametrize(("grab", "gives_way"), [(1, True), (None, False)])
+def test_only_a_file_the_engine_fetched_gives_up_an_unknown_quality(conn, grab, gives_way):
+    sid, ep = _show(conn, profile_id=_profile(conn))
+    if grab:
+        state.begin_grab(
+            conn, tracking_id="track-1", kind="tv", title_id=sid, origin="backlog", now=ISO,
+            release_title="Example.Show.S01E01-GRP", episode_ids=[ep[1, 1]],
+        )  # fmt: skip
+    store.add_episode_file(conn, ep[1, 1], "01.mkv", ISO, imported_from_grab_id=grab)
+
+    ctx = load_context(conn, Unit("tv", sid, 1), NOW)
+
+    assert ctx.standings[ep[1, 1]].unknown_gives_way is gives_way

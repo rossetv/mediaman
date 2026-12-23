@@ -42,6 +42,8 @@ from mediaman.shared.time import parse_iso_utc
 #: A season pack is taken once every episode in it has aired, or airs within this. Only the
 #: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
 AIRS_SOON = timedelta(days=1)
+#: A film with no home date is surely out at home this long after its cinema date.
+_HOME_BY = timedelta(days=365)
 #: An id a title's folder may be tagged with: "{tvdb-77}", "[tmdbid-77]".
 _ID_TAG = re.compile(r"[\[{](?:tvdb|tmdb|imdb)(?:id)?[-=][^\]}]*[\]}]", re.I)
 
@@ -391,6 +393,7 @@ def _standing(file: sqlite3.Row, base: TitleContext, *, titled: bool = False) ->
             standing = replace(standing, quality=read)
     return replace(
         standing,
+        unknown_gives_way=file["imported_from_grab_id"] is not None,
         left_alone=mark == namesakes.KEPT,
         length=file["length_seconds"] if base.unit.kind == "tv" else None,
     )
@@ -444,9 +447,11 @@ def _movie(
     dated_home = conn.execute(
         "SELECT 1 FROM engine_meta WHERE key = ?", (f"{_HOME_DATE_KNOWN}{slot}",)
     ).fetchone()
+    released = parse_iso_utc(movie["release_date"])
     return replace(
         base,
-        home_at=parse_iso_utc(movie["release_date"]) if dated_home else None,
+        home_at=released if dated_home else None,
+        out_at=released if dated_home or not released else released + _HOME_BY,
         record_of=_record_of(conn, base, base.series_type, now),
         read_at=now,
         show=film,

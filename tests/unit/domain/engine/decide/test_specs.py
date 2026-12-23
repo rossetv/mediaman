@@ -11,7 +11,7 @@ import pytest
 from mediaman.domain.engine.api import Rejection, RejectionKind, Release, TitleKey
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.profiles import file_standing
-from mediaman.domain.engine.decide.specs import evaluate
+from mediaman.domain.engine.decide.specs import a_surer_may_come, evaluate
 from mediaman.domain.engine.decide.types import (
     Episode,
     GroupRecord,
@@ -1040,3 +1040,72 @@ def test_an_episode_titled_with_a_language_is_upgraded_by_a_copy_that_says_its_t
     show = Show("Example Show", 2001, episodes={(1, 2): Told("Learning German", None, None)})
     there = {102: Standing(q.HDTV_720P)}
     assert _judge(copy, _tv(show=show, standings=there, original_language="en")).accepted is taken
+
+
+_ANY = QualityProfile(
+    kind="tv", min_quality=q.SDTV, max_quality=q.BLURAY_1080P, cutoff=q.BLURAY_1080P
+)
+_BARE = "Example.Show.S01E02-GRP"
+
+
+def _old(days: int = 60, **changes) -> TitleContext:
+    """A home that says "Any", and an episode that aired *days* before it is judged."""
+    fields = {
+        "profile": _ANY,
+        "merged": _ANY,
+        "runtime_minutes": 40,
+        "read_at": POSTED,
+        "episodes": (Episode(102, 1, 2, aired_at=POSTED - timedelta(days=days)),),
+    }
+    return _tv(**{**fields, **changes})
+
+
+@pytest.mark.parametrize(
+    ("name", "mb", "changes", "reason"),
+    [
+        (_BARE, 400, {}, None),
+        (_BARE, 400, {"days": 30}, None),
+        (_BARE, 400, {"days": 29}, Reason.UNKNOWN_PICTURE),
+        (_BARE, 400, {"read_at": None}, Reason.UNKNOWN_PICTURE),
+        (_BARE, 400, {"profile": TV_PROFILE, "merged": TV_PROFILE}, Reason.UNKNOWN_PICTURE),
+        (_BARE, 100, {}, Reason.TOO_SMALL),
+        (_BARE, 6100, {}, Reason.SIZE),
+        (_BARE, 400, {"runtime_minutes": None}, Reason.UNKNOWN_PICTURE),
+        ("Example.Show.S01E02.PreDVD-GRP", 400, {}, Reason.CINEMA_RECORDING),
+        ("Example.Show.S01E02.TS-GRP", 400, {}, Reason.CINEMA_RECORDING),
+        ("Example.Show.S01E02.HQCAM-GRP", 400, {}, Reason.CINEMA_RECORDING),
+    ],
+)
+def test_a_name_that_states_no_quality_is_taken_only_as_a_home_saying_any_can_trust_it(
+    name, mb, changes, reason
+) -> None:
+    ctx = _old(**changes)
+    verdict = _judge(name, ctx, size=mb * MB)
+
+    assert _reasons(verdict) == ({reason} if reason else set())
+    picked = replace(ctx, chosen=frozenset({(3, "guid-1")}))
+    if reason and ctx.merged is _ANY:
+        assert _judge(name, picked, size=mb * MB).accepted
+
+
+@pytest.mark.parametrize(
+    ("home_at", "out_at", "taken"),
+    [(60, 60, True), (None, 60, True), (None, 20, False), (None, None, False)],
+)
+def test_a_film_of_no_stated_quality_waits_until_it_is_long_out(home_at, out_at, taken) -> None:
+    profile = QualityProfile(
+        kind="movie", min_quality=q.WORKPRINT, max_quality=q.REMUX_2160P, cutoff=q.BLURAY_1080P
+    )
+    ago = {days: POSTED - timedelta(days=days) for days in (20, 60)}
+    ctx = _movie(
+        profile=profile, merged=profile, runtime_minutes=100, read_at=POSTED,
+        home_at=ago.get(home_at), out_at=ago.get(out_at),
+    )  # fmt: skip
+
+    assert _judge("The.Lord.of.Things.2014-GRP", ctx, size=900 * MB).accepted is taken
+
+
+def test_a_name_of_no_stated_quality_is_left_to_a_search() -> None:
+    ctx = _old()
+    assert a_surer_may_come(_judge(_BARE, ctx, size=400 * MB).candidate, ctx)
+    assert not a_surer_may_come(_judge(EPISODE, ctx).candidate, ctx)

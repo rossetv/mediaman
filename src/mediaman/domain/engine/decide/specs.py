@@ -50,6 +50,7 @@ from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
 from mediaman.domain.engine.release.quality import (
     CINEMA_SOURCES,
+    SDTV,
     UNKNOWN,
     Modifier,
     Source,
@@ -105,6 +106,10 @@ _RULES = {
     "big": Reason.SIZE,
 }
 
+#: A name that states no quality is taken once what it is of has been out this long, as a new one
+#: is mostly a fake, and at a size a minute that an SD or HD copy can have.
+_UNNAMED_AFTER = timedelta(days=30)
+_UNNAMED_BOUNDS = (3, 150)
 #: MB a minute under or over which no copy of a picture so many lines high is what it says.
 _SIZE_BOUNDS = {720: (3, 150), 1080: (4, 300), 2160: (10, 500)}
 #: MB a minute under which a copy is taken only where there is no other.
@@ -142,6 +147,7 @@ def evaluate(
         *_raw_disc(candidate),
         *_unfit(candidate, ctx, every=every),
         *_profile(candidate, ctx, every=every),
+        *_unnamed_quality(candidate, ctx),
         *_size(candidate, ctx),
         *_language(candidate, ctx),
         *only_picked(candidate, ctx),
@@ -254,9 +260,11 @@ def _says_whose(candidate: Candidate, ctx: TitleContext) -> bool:
 
 
 def a_surer_may_come(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether another release may say what this one's name leaves open (``says_not``). None of a film
-    says more than its year."""
+    """Whether another release may say what this one's name leaves open: its quality, or whose it
+    is (``says_not``), of which none of a film says more than its year."""
     film = candidate.parsed.movie
+    if candidate.quality == UNKNOWN and not chosen(candidate, ctx):
+        return True  # one that states its quality
     return says_not(candidate, ctx) and not (film and film.year)
 
 
@@ -470,6 +478,8 @@ def _profile_refusals(
         size_mb=candidate.size_bytes / _MB if candidate.size_bytes else None,
         runtime_minutes=_runtime(candidate, ctx),
     ):
+        if rule == "lo" and quality == UNKNOWN and _takes_unnamed(profile):
+            continue  # ``_unnamed_quality`` says on what terms
         if rule not in ("lo", "hi"):
             yield _RULES[rule], why
         elif quality == UNKNOWN:
@@ -478,6 +488,37 @@ def _profile_refusals(
             yield Reason.CINEMA_RECORDING, why
         else:
             yield Reason.PICTURE, why
+
+
+def _takes_unnamed(profile: QualityProfile) -> bool:
+    """Whether the lowest the profile takes is so low that any quality will do."""
+    lowest = profile.rank(SDTV)
+    return lowest is not None and profile.min_rank <= lowest
+
+
+def _unnamed_quality(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    """What a home that takes any quality still asks of a name that states none."""
+    if candidate.quality != UNKNOWN or not _takes_unnamed(ctx.merged) or chosen(candidate, ctx):
+        return []
+    if names.hints_at_cinema(candidate.parsed):
+        text, reason = "its name hints at a cinema recording", Reason.CINEMA_RECORDING
+        return [Refusal(RejectionKind.GROUP, text, reason)]
+    held = [e.aired_at for e in ctx.episodes if e.id in candidate.episode_ids]
+    out = held if ctx.unit.kind == "tv" else [ctx.out_at]
+    per_minute = _mb_per_minute(candidate, ctx)
+    low, high = _UNNAMED_BOUNDS
+    why, reason = "its name does not say the quality, and ", Reason.UNKNOWN_PICTURE
+    if not ctx.read_at or not all(at and ctx.read_at - at >= _UNNAMED_AFTER for at in out):
+        why += "it is too new to take such a copy"
+    elif per_minute is None:
+        why += "its size cannot be checked"
+    elif per_minute < low:
+        why, reason = why + "it is too small a file", Reason.TOO_SMALL
+    elif per_minute > high:
+        why, reason = why + "it is too large a file", Reason.SIZE
+    else:
+        return []
+    return [Refusal(RejectionKind.GROUP, why, reason)]
 
 
 def _runtime(candidate: Candidate, ctx: TitleContext) -> float | None:

@@ -63,6 +63,10 @@ _EXTRAS = _tags(
     r"|special[-_. ]features"
 )
 # Posters put a media ending, ".nzb" or a stray dot or space behind it.
+# What a name of no stated quality may still tell of a cinema recording.
+_CINEMA_HINT = _tags(
+    r"ts|tsrip|hd-?ts|pdvd|pre-?dvd(?:rip)?|(?:hd|hq)?-?cam(?:-?rip)?|hd-?tc|workprint|korsubs?|hc"
+)
 _PROGRAM = re.compile(r"\.(?:exe|scr|lnk|bat|msi)(?:\.(?:nzb|mkv|mp4|m4v|avi)|[ .])*$", re.I)
 _WORD_BEFORE = re.compile(r"([a-z0-9]+)[-_. ]+$", re.I)
 _INCLUDED = re.compile(r"[-_. ]*incl", re.I)
@@ -216,6 +220,12 @@ def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> Iterator[str]:
         yield EXTRAS
     if series is not None and _PART_OF_SEASON.search(tail):
         yield PART_SEASON
+
+
+def hints_at_cinema(release: ParsedRelease) -> bool:
+    """Whether a word behind the title says a cinema recording, which the quality read may miss."""
+    end = _title_end(release.name, release.title)
+    return _CINEMA_HINT.search(_after_title(release.name, end, None)) is not None
 
 
 def unfits_after(release: ParsedRelease, title: str) -> Iterator[str]:

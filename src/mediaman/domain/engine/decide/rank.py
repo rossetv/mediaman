@@ -4,13 +4,14 @@ the most wanted episodes.
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 DecisionEngine/DownloadDecisionComparer.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 Order, first difference wins: language (the one asked for, then the original; where that is
-not known, a release that names another one last), a copy to take only where there is no other
-(``specs.awkward``), a release group whose downloads are not mostly dead, quality, a group that has
-not failed for the same episode or film, revision, which languages a tie holds,
-Dolby Vision (after the rest where nothing else shows it too), episode count (a season pack
-outranks any other release, then a standard show prefers fewer episodes and an anime more), lowest
-episode, indexer priority, age (under an hour, up to a day, up to a week, then logarithmic buckets,
-newer first) and size (in 200 MB steps per episode, larger first).
+not known, a release that names another one last), a name that states a quality, a copy to take
+only where there is no other (``specs.awkward``), a release group whose downloads are not mostly
+dead, quality, a group that has not failed for the same episode or film, revision, which languages
+a tie holds, Dolby Vision, then HDR (Dolby Vision that nothing else shows too goes after the rest),
+episode count (a season pack outranks any other release, then a standard show prefers fewer
+episodes and an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up
+to a week, then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger
+first).
 A release that may be another show's of the same name comes after all that are not, and of those
 one tagged with the title's id first; one known by that id alone, where no other title has the name,
 comes after those as good that say so themselves, a pack too.
@@ -28,7 +29,7 @@ from math import log10
 
 from mediaman.domain.engine.decide.types import Candidate, GroupRecord, TitleContext
 from mediaman.domain.engine.decide.whose import Says
-from mediaman.domain.engine.release.quality import Source
+from mediaman.domain.engine.release.quality import UNKNOWN, Source
 
 #: A group is behind once so many of its downloads are dead and more than came.
 _DEAD_PUTS_BEHIND = 2
@@ -254,6 +255,8 @@ def _key(
         # The language comes before the picture: a dub is not watched however sharp it is.
         ctx.merged.sound(languages, ctx.original_language),
         ctx.merged.is_third(languages, ctx.original_language),
+        # One that states no quality may be anything.
+        c.quality == UNKNOWN,
         # Wrong colours beat a dub, but not any other copy that replaces one.
         bool(awkward(c, ctx)) or (picture(c, ctx) < 0 and not ctx.dubbed.isdisjoint(c.episode_ids)),
         _mostly_dead(c, ctx),

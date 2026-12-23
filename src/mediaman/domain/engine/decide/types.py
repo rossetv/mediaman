@@ -103,6 +103,8 @@ class TitleContext:
     year: int | None = None
     #: For a film, when it can be had at home; None while only a cinema date is known.
     home_at: datetime | None = None
+    #: For a film, from when it has surely been out at home; None while not known.
+    out_at: datetime | None = None
     #: For a film, the years of its premiere and cinema dates in any country; empty while not
     #: known.
     release_years: frozenset[int] = frozenset()

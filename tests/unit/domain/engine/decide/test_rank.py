@@ -415,3 +415,12 @@ def test_hdr_counts_in_the_picture_without_dolby_vision() -> None:
     hdr = _cand("Example.Show.S01E02.MULTi.1080p.HDR.WEB-DL-GRP", priority=50)
     both = _cand("Example.Show.S01E02.1080p.DV.HDR.WEB-DL-GRP", priority=99)
     assert _order([plain, hdr, both]) == [both.name, hdr.name, plain.name]
+
+
+def test_a_name_of_no_stated_quality_goes_behind_every_known_one() -> None:
+    bare = _cand("Example.Show.S01E02-GRP", priority=1)
+    # Small enough to be taken only where there is no other.
+    thin = _cand("Example.Show.S01E02.720p.WEB-DL-GRP", priority=50, size=100 * MB)
+    ctx = _ctx(runtime_minutes=40)
+
+    assert _order([bare, thin], ctx) == [thin.name, bare.name]
