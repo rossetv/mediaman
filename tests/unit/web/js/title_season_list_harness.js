@@ -28,6 +28,7 @@ function setUp(name, { admin = false, facts = null } = {}) {
   const timers = [];
   let clock = 0;
   const window = {
+    performance,
     matchMedia: () => ({ matches: false }),
     getComputedStyle: () => ({}),
     location: { href: '' },
@@ -431,6 +432,13 @@ const scenarios = {
     t.click(t.head(3));
     await t.wait(1000);
     return { list, asked, more: t.calls.more.map((i) => [i.key, i.episode.number, i.file ? i.file.sub : null]), shut: t.episodes(3) };
+  },
+
+  /* Of episodes switched off, one that is here still says why it does not play. */
+  async heldOff() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    await t.open(3, answer([], [miss(1, 'unset', false), miss(2, 'looking', false)]));
+    return t.episodes(3).map((e) => e.said);
   },
 
   /* A long season comes 25 at a time, starting at the part that plays next. */

@@ -406,7 +406,9 @@
     kit().text(title, m.title || 'No name yet');
     title.classList.toggle('is-un', !m.title);
     // Just switched off, by itself or with its season, it says so before the server does.
-    var state = on === false || (stopping(s) && /^(looking|moving)$/.test(m.state)) ? 'stopped' : m.state;
+    // One that is here still says why it does not play.
+    var off = on === false || (stopping(s) && /^(looking|moving)$/.test(m.state));
+    var state = off && !MM.title.words.unplayed[m.state] ? 'stopped' : m.state;
     kit().text(li.querySelector('small'), MM.title.words.episode({ number: m.number, title: m.title, day: m.day, state: state }, s.now || {}, page().now()));
     var tog = li.querySelector('.tog');
     // Of a season that is not fetched there is nothing to switch.

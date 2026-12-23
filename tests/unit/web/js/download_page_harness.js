@@ -43,6 +43,7 @@ function page() {
     setTimeout: (fn) => { p.timers.push(fn); }, MM: {},
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   const heard = {};
   ctx.addEventListener = (type, fn) => { (heard[type] = heard[type] || []).push(fn); };
   p.hear = (type, e) => (heard[type] || []).forEach((fn) => fn(e));
@@ -245,6 +246,24 @@ const SCENARIOS = {
     await p.poll(READY);
     out.ready = { ...seen(p), polling: !!p.tick };
     return out;
+  },
+  // A title that is here and cannot be played, and the same once the library lists it.
+  async unplayable() {
+    const p = page();
+    p.start();
+    p.payload = { state: 'searching', looking: true };
+    await press(p);
+    const unplayable = { note: 'It’s here, but Plex isn’t set up yet.', badge: 'Can’t play yet' };
+    await p.poll({ state: 'almost_ready', progress: 100, arriving: true, unplayable });
+    const held = { ...seen(p), polling: !!p.tick };
+    await p.poll(READY);
+    // Get pressed on a page that was opened before the title came.
+    const late = page();
+    late.start();
+    late.refuse(409, { poll_token: 'p', download_state: 'in_library', unplayable });
+    late.payload = { state: 'almost_ready', progress: 100, arriving: true, unplayable };
+    await press(late);
+    return { held, then: seen(p).pill, pressed: seen(late) };
   },
   // How a title stands where the download cannot simply carry on, or has some of it here.
   async states() {
@@ -459,7 +478,7 @@ const SCENARIOS = {
   },
   // Each way to close the trailer, twice before the browser has gone back once.
   async twice() {
-    const key = (p, e) => p.doc.listeners.keydown.forEach((fn) => fn(e));
+    const key = (p, e) => p.doc.listeners.keydown.forEach((fn) => fn(Object.assign(e, { stopPropagation() {} })));
     const ends = (p, event, info) => p.hear('message', { source: p.one('iframe').contentWindow,
       origin: 'https://www.youtube-nocookie.com', data: JSON.stringify({ event, info }) });
     const WAYS = {

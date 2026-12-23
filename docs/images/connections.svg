@@ -1,99 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="830" height="560" viewBox="0 0 830 560" role="img" aria-labelledby="t d">
-<title id="t">What mediaman connects to</title>
-<desc id="d">mediaman runs in one container. It needs Plex. To download it also needs NZBGet, your Newznab indexers and TMDB, and it looks up episode lists and numbering at TVmaze and thexem.info, which need no key. Email (Mailgun, Amazon SES or SMTP), OMDb and an AI (OpenAI or Claude) are optional: each feature that uses one is skipped until it is set up. Keys are entered under Settings and stored encrypted. It keeps its database on the /data volume, and imports into and deletes from the media mount.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="390" viewBox="0 0 830 390" role="img" aria-labelledby="t d">
+<title id="t">What to have ready</title>
+<desc id="d">To watch you need Plex. To download, add NZBGet, a Newznab indexer and a free TMDB token. Email through Mailgun, Amazon SES or SMTP, an AI from OpenAI or Claude, and OMDb ratings are optional. mediaman keeps its database and key in /data, and sees your media at the same path as Plex does.</desc>
 <style>
-  .bg { fill: #fbfbfd; }
-  .card { fill: #ffffff; stroke: #d2d2d7; stroke-width: 1; }
-  .opt { fill: #ffffff; stroke: #aeaeb2; stroke-width: 1; stroke-dasharray: 5 4; }
-  .core { fill: #eef5fd; stroke: #0071e3; stroke-width: 1.5; }
-  .line { fill: none; stroke: #8e8e93; stroke-width: 1.25; }
-  .head { fill: none; stroke: #8e8e93; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
-  .h { font: 600 17px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1d1d1f; }
-  .n { font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1d1d1f; }
-  .s { font: 400 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #6e6e73; }
-  .c { font: 600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0058b0; }
-  .m { font: 400 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #1d1d1f; }
-  .ms { fill: #515154; }
-  .mb { font: 600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #1d1d1f; }
-  .icon { fill: none; stroke: #6e6e73; stroke-width: 1.2; stroke-linejoin: round; }
-  @media (prefers-color-scheme: dark) {
-    .bg { fill: #0d1117; }
-    .card, .opt { fill: #1d1d1f; stroke: #3a3a3f; }
-    .opt { stroke: #636366; }
-    .core { fill: #10243b; stroke: #2997ff; }
-    .line, .head { stroke: #8e8e93; }
-    .h, .n, .m, .mb { fill: #f5f5f7; }
-    .s, .ms { fill: #a1a1a6; }
-    .c { fill: #6cb6ff; }
-    .icon { stroke: #a1a1a6; }
-  }
+svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
+@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
+.h{font:700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.sub{font:400 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.n{font:600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s{font:400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.l{font:500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.m{font:500 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.mb{font:600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.big{font:700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.num{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.x{font:500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s,.x,.l{fill:var(--soft)}.q{fill:var(--soft)}.ink{fill:var(--ink)}.bt{fill:var(--bluet)}.gt{fill:var(--greent)}.at{fill:var(--ambert)}.rt{fill:var(--redt)}.on{fill:#fff}
+.bg{fill:var(--bg);stroke:var(--line)}.card{fill:var(--card);stroke:var(--line)}.plain{fill:var(--bg);stroke:var(--line)}.some{fill:var(--bg);stroke:var(--arrow);stroke-dasharray:5 4}.core{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}.good{fill:var(--gtint);stroke:var(--green)}.warn{fill:var(--atint);stroke:var(--amber)}.bad{fill:var(--rtint);stroke:var(--red)}.house{fill:none;stroke:var(--line);stroke-width:1.5}
+.tag{fill:var(--bg);stroke:var(--line)}.tagt{fill:var(--soft)}.tagb{fill:var(--tint);stroke:var(--blue)}.tagbt{fill:var(--bluet)}.tagg{fill:var(--gtint);stroke:var(--green)}.taggt{fill:var(--greent)}.taga{fill:var(--atint);stroke:var(--amber)}.tagat{fill:var(--ambert)}.tagr{fill:var(--rtint);stroke:var(--red)}.tagrt{fill:var(--redt)}.btn{fill:#0071e3}.btnt{fill:#fff}
+.line{fill:none;stroke:var(--arrow);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 5}
+.ic,.bdgi,.bdgbi,.bdggi,.bdgai,.icb,.icg,.ics,.icr{fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.bdg{fill:var(--bg);stroke:var(--line)}.bdgb{fill:var(--tint);stroke:var(--blue)}.bdgbi,.icb{stroke:var(--blue)}.bdgg{fill:var(--gtint);stroke:var(--green)}.bdggi,.icg{stroke:var(--green)}.bdga{fill:var(--atint);stroke:var(--amber)}.bdgai{stroke:var(--amber)}.icr{stroke:var(--red)}.ics{stroke:#fff}
+.rail{fill:var(--rail)}.fblue{fill:var(--blue)}.fgreen{fill:var(--green)}.famber{fill:var(--amber)}.screen{fill:#10131a;stroke:var(--line)}
+.dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2;opacity:0}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
-<rect class="bg" width="830" height="560" rx="12"/>
-<text class="h" x="32" y="40">What mediaman connects to</text>
-<text class="m ms" x="32" y="62" textLength="143" lengthAdjust="spacingAndGlyphs">MEDIAMAN_SECRET_KEY</text>
-<text class="s" x="181" y="62">encrypts the keys and passwords you enter for each service under Settings.</text>
-
-<!-- people -->
-<rect class="card" x="245" y="88" width="160" height="56" rx="10"/>
-<text class="n" x="325" y="111" text-anchor="middle">You, in a browser</text>
-<text class="s" x="325" y="130" text-anchor="middle">web UI on port 8282</text>
-<rect class="card" x="425" y="88" width="160" height="56" rx="10"/>
-<text class="n" x="505" y="111" text-anchor="middle">Newsletter reader</text>
-<text class="s" x="505" y="130" text-anchor="middle">opens Download again</text>
-<path class="line" d="M325 144 V180"/><path class="head" d="M320 174 L325 180 L330 174"/>
-<path class="line" d="M505 144 V180"/><path class="head" d="M500 174 L505 180 L510 174"/>
-
-<!-- core -->
-<rect class="core" x="290" y="182" width="250" height="266" rx="12"/>
-<text class="c" x="415" y="298" text-anchor="middle">mediaman</text>
-<text class="s" x="415" y="322" text-anchor="middle">one container, uid 1000</text>
-<text class="s" x="415" y="340" text-anchor="middle">downloads, scan, newsletter</text>
-
-<!-- left services -->
-<g>
-  <rect class="card" x="32" y="182" width="196" height="56" rx="10"/>
-  <text class="n" x="48" y="205">Plex</text><text class="s" x="48" y="224">library, video, history</text>
-  <rect class="card" x="32" y="252" width="196" height="56" rx="10"/>
-  <text class="n" x="48" y="275">NZBGet</text><text class="s" x="48" y="294">does the downloading</text>
-  <rect class="card" x="32" y="322" width="196" height="56" rx="10"/>
-  <text class="n" x="48" y="345">Your indexers</text><text class="s" x="48" y="364">Newznab: what there is</text>
-  <rect class="card" x="32" y="392" width="196" height="56" rx="10"/>
-  <text class="n" x="48" y="415">TVmaze and XEM</text><text class="s" x="48" y="434">episode lists, numbering</text>
-</g>
-<g>
-  <path class="line" d="M290 210 H230"/><path class="head" d="M236 205 L230 210 L236 215"/>
-  <path class="line" d="M290 280 H230"/><path class="head" d="M236 275 L230 280 L236 285"/>
-  <path class="line" d="M290 350 H230"/><path class="head" d="M236 345 L230 350 L236 355"/>
-  <path class="line" d="M290 420 H230"/><path class="head" d="M236 415 L230 420 L236 425"/>
-</g>
-
-<!-- right services -->
-<g>
-  <rect class="opt" x="602" y="182" width="196" height="56" rx="10"/>
-  <text class="n" x="618" y="205">Email</text><text class="s" x="782" y="205" text-anchor="end">optional</text><text class="s" x="618" y="224">Mailgun, SES or SMTP</text>
-  <rect class="card" x="602" y="252" width="196" height="56" rx="10"/>
-  <text class="n" x="618" y="275">TMDB</text><text class="s" x="618" y="294">titles; needed to download</text>
-  <rect class="opt" x="602" y="322" width="196" height="56" rx="10"/>
-  <text class="n" x="618" y="345">OMDb</text><text class="s" x="782" y="345" text-anchor="end">optional</text><text class="s" x="618" y="364">ratings</text>
-  <rect class="opt" x="602" y="392" width="196" height="56" rx="10"/>
-  <text class="n" x="618" y="415">AI</text><text class="s" x="782" y="415" text-anchor="end">optional</text><text class="s" x="618" y="434">OpenAI or Claude</text>
-</g>
-<g>
-  <path class="line" d="M540 210 H600"/><path class="head" d="M594 205 L600 210 L594 215"/>
-  <path class="line" d="M540 280 H600"/><path class="head" d="M594 275 L600 280 L594 285"/>
-  <path class="line" d="M540 350 H600"/><path class="head" d="M594 345 L600 350 L594 355"/>
-  <path class="line" d="M540 420 H600"/><path class="head" d="M594 415 L600 420 L594 425"/>
-</g>
-
-<!-- storage -->
-<path class="line" d="M350 448 V484"/><path class="head" d="M345 478 L350 484 L355 478"/>
-<path class="line" d="M480 448 V484"/><path class="head" d="M475 478 L480 484 L485 478"/>
-<rect class="card" x="100" y="486" width="300" height="50" rx="10"/>
-<path class="icon" d="M116 499 h6 l2 2 h9 v12 h-17 z"/>
-<text class="mb" x="142" y="508" textLength="40" lengthAdjust="spacingAndGlyphs">/data</text>
-<text class="s" x="116" y="527">database and encrypted settings</text>
-<rect class="card" x="430" y="486" width="300" height="50" rx="10"/>
-<path class="icon" d="M446 499 h6 l2 2 h9 v12 h-17 z"/>
-<text class="mb" x="472" y="508" textLength="48" lengthAdjust="spacingAndGlyphs">/media</text>
-<text class="s" x="446" y="527">same path as in Plex and NZBGet</text>
+<rect class="bg" x=".5" y=".5" width="829" height="389" rx="16"/>
+<text class="h " x="32" y="44" textLength="181.0" lengthAdjust="spacingAndGlyphs">What to have ready</text>
+<text class="sub q" x="32" y="68" textLength="555.7" lengthAdjust="spacingAndGlyphs">mediaman runs in one container and talks to these. You connect them in your browser.</text>
+<text class="n " x="32" y="113" textLength="64.2" lengthAdjust="spacingAndGlyphs">To watch</text>
+<rect class="tagb" x="210.9" y="98" width="63.1" height="22" rx="11"/>
+<text class="x tagbt" x="242.4" y="113.5" text-anchor="middle" textLength="43.1" lengthAdjust="spacingAndGlyphs">needed</text>
+<rect class="core" x="32" y="132" width="242" height="66" rx="12"/>
+<path class="icb" transform="translate(50 153) scale(1)" d="M8 5.5v13l10.5-6.5z"/>
+<text class="n " x="88" y="161" textLength="30.2" lengthAdjust="spacingAndGlyphs">Plex</text>
+<text class="s " x="88" y="181" textLength="131.3" lengthAdjust="spacingAndGlyphs">your films and shows</text>
+<text class="n " x="294" y="113" textLength="90.5" lengthAdjust="spacingAndGlyphs">To download</text>
+<rect class="tag" x="424.0" y="98" width="112.0" height="22" rx="11"/>
+<text class="x tagt" x="480" y="113.5" text-anchor="middle" textLength="92.0" lengthAdjust="spacingAndGlyphs">add when ready</text>
+<rect class="card" x="294" y="132" width="242" height="66" rx="12"/>
+<path class="ic" transform="translate(312 153) scale(1)" d="M12 4v11M7.5 10.8 12 15.2l4.5-4.4M5 19.5h14"/>
+<text class="n " x="350" y="161" textLength="56.4" lengthAdjust="spacingAndGlyphs">NZBGet</text>
+<text class="s " x="350" y="181" textLength="137.9" lengthAdjust="spacingAndGlyphs">does the downloading</text>
+<rect class="card" x="294" y="212" width="242" height="66" rx="12"/>
+<path class="ic" transform="translate(312 233) scale(1)" d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20"/>
+<text class="n " x="350" y="241" textLength="137.5" lengthAdjust="spacingAndGlyphs">A Newznab indexer</text>
+<text class="s " x="350" y="261" textLength="115.1" lengthAdjust="spacingAndGlyphs">finds what there is</text>
+<rect class="card" x="294" y="292" width="242" height="66" rx="12"/>
+<path class="ic" transform="translate(312 313) scale(1)" d="M4 5h16v14H4zM8 5v14M16 5v14M4 9.700h4M4 14.300h4M16 9.700h4M16 14.300h4"/>
+<text class="n " x="350" y="321" textLength="87.5" lengthAdjust="spacingAndGlyphs">TMDB token</text>
+<text class="s " x="350" y="341" textLength="117.7" lengthAdjust="spacingAndGlyphs">titles, posters; free</text>
+<text class="n " x="556" y="113" textLength="45.3" lengthAdjust="spacingAndGlyphs">Extras</text>
+<rect class="tag" x="731.3" y="98" width="66.7" height="22" rx="11"/>
+<text class="x tagt" x="764.6" y="113.5" text-anchor="middle" textLength="46.7" lengthAdjust="spacingAndGlyphs">optional</text>
+<rect class="some" x="556" y="132" width="242" height="66" rx="12"/>
+<path class="ic" transform="translate(574 153) scale(1)" d="M3.500 6h17v12h-17zM3.500 7l8.500 6 8.500-6"/>
+<text class="n " x="612" y="161" textLength="38.7" lengthAdjust="spacingAndGlyphs">Email</text>
+<text class="s " x="612" y="181" textLength="139.0" lengthAdjust="spacingAndGlyphs">Mailgun, SES or SMTP</text>
+<rect class="some" x="556" y="212" width="242" height="66" rx="12"/>
+<path class="ic" transform="translate(574 233) scale(1)" d="M12 4c.8 4.800 3.200 7.200 8 8-4.800.8-7.200 3.200-8 8-.8-4.800-3.200-7.200-8-8 4.800-.8 7.200-3.200 8-8z"/>
+<text class="n " x="612" y="241" textLength="14.7" lengthAdjust="spacingAndGlyphs">AI</text>
+<text class="s " x="612" y="261" textLength="110.3" lengthAdjust="spacingAndGlyphs">OpenAI or Claude</text>
+<rect class="some" x="556" y="292" width="242" height="66" rx="12"/>
+<path class="ic" transform="translate(574 313) scale(1)" d="M12 4l2.400 5 5.500.7-4 3.800 1 5.400-4.900-2.700-4.900 2.700 1-5.400-4-3.800 5.500-.7z"/>
+<text class="n " x="612" y="321" textLength="44.9" lengthAdjust="spacingAndGlyphs">OMDb</text>
+<text class="s " x="612" y="341" textLength="78.8" lengthAdjust="spacingAndGlyphs">more ratings</text>
+<rect class="plain" x="32" y="212" width="242" height="146" rx="12"/>
+<path class="ic" transform="translate(50 230) scale(0.9166666666666666)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.500 9.500v8A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z"/>
+<text class="mb " x="82" y="246" textLength="39.1" lengthAdjust="spacingAndGlyphs">/data</text>
+<text class="s " x="82" y="266" textLength="109.9" lengthAdjust="spacingAndGlyphs">database and key</text>
+<path class="ic" transform="translate(50 296) scale(0.9166666666666666)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.500 9.500v8A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z"/>
+<text class="mb " x="82" y="312" textLength="47.0" lengthAdjust="spacingAndGlyphs">/media</text>
+<text class="s " x="82" y="332" textLength="127.7" lengthAdjust="spacingAndGlyphs">same path as in Plex</text>
 </svg>

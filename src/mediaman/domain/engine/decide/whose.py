@@ -6,6 +6,13 @@ sends, a year in the name, the episode's title in the name, and, once there is a
 it runs. A name that proves nothing is still taken for the show it was looked for: old shows are
 mostly posted with no year and no title.
 
+The title of the very episode in the name is the surest: where one show of the name alone calls it
+so, it goes before a length (``Whose.titled``). Many titles say too little for that
+(``_is_telling``). Where the guide of the show it speaks against has none for the episode, it is a
+sign alone (``Whose.sign``), and with other words after it less (``Whose.loose``). One this show
+gives another of its episodes may be that one, numbered otherwise. Signs that contradict each other,
+as a title and a year of two shows, prove nothing (``Whose.torn``).
+
 A year after the episode's number is often the year it aired, or the year a disc of it came out, so
 only one that fits another show of the name speaks for that show; one that fits none makes the name
 doubtful, no more. A name that says two things at once says nothing. A name alone refuses a release,
@@ -25,6 +32,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from enum import Enum, auto
 from functools import cached_property
+from typing import NamedTuple
 
 from mediaman.domain.engine.release.language import is_release_word, names_a_language
 from mediaman.domain.engine.release.parse_movie import normalise_title
@@ -59,9 +67,26 @@ _GROUP_ONLY = re.compile(r"\s*-[^\W_]+\s*")
 _LEFT_OUT = frozenset({"a", "an", "the", "and", "of", "or"})
 #: Titles that many shows give an episode, which say nothing of whose it is.
 _COMMON_TITLE = re.compile(
-    r"(?:pilot|(?:season |series |grand |semi )?(?:finale?|premiere)|reunion|tb[ad]"
-    r"|(?:(?:episode|chapter|part|week|day) )?"
-    r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|[ivx]+))"
+    r"(?:(?:(?:season|series)(?: \d+)?|grand|semi|quarter|mid|live|christmas|holiday|halloween|easter"
+    r"|new years?(?: eve)?|summer|winter|reunion) )*"
+    r"(?:pilot|finale?s?|semi ?finals?|quarter ?finals?|premiere|reunion|specials?|auditions?|christmas"
+    r"|tell all|behind scenes|highlights?|recap|results?|tb[ad]|(?:episode|chapter|part|week|day)(?= ))?"
+    r"(?: ?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|[ivx]+))?"
+)
+#: What an episode is called.
+_EPISODE = frozenset(
+    {"part", "pt", "серия", "эпизод", "επεισοδιο", "第", "話", "话", "集", "回", "화", "회"}
+    | {"episode", "episodio", "episodi", "epizoda", "epizod", "episod", "ep", "folge", "aflevering"}
+    | {"capitulo", "chapitre", "avsnitt", "afsnit", "bolum", "odcinek", "jakso", "dil"}
+)
+#: What dates and other numbers are written with.
+_DATED = _EPISODE | frozenset(
+    {"january", "february", "march", "april", "may", "june", "july", "august", "september"}
+    | {"october", "november", "december", "season", "series", "week", "day", "part", "chapter"}
+)
+#: The number of a part, however it is written: "Part 2", "Pt. II" and "(2)" are one.
+_PART_NUMBER = re.compile(
+    r"(?:\b(?:part|pt)\b[\s.:-]*(\d{1,2}|[ivx]+|one|two|three|four)\b|\((\d{1,2}|[ivx]+)\))", re.I
 )
 
 
@@ -140,13 +165,40 @@ class Show:
             *(_title_keys(self.episodes[p].title) for p in places if p in self.episodes)
         )
 
+    def _long_keys(self, places: Iterable[Place]) -> frozenset[str]:
+        """Those of ``_keys`` that are long enough to be known with other words after them."""
+        titles = (self.episodes[p].title for p in places if p in self.episodes)
+        return frozenset().union(*(_title_keys(t) for t in titles if _is_long(t)))
+
     @cached_property
     def _all_keys(self) -> frozenset[str]:
         return self._keys(self.episodes)
 
     @cached_property
-    def _keys_of_each(self) -> dict[Place, frozenset[str]]:
-        return {place: self._keys([place]) for place in self.episodes}
+    def _all_long_keys(self) -> frozenset[str]:
+        return self._long_keys(self.episodes)
+
+    @cached_property
+    def _real_titles(self) -> dict[Place, set[str]]:
+        """The titles, as ``_titled`` compares them, that say anything of an episode."""
+        return {
+            place: _title_keys(told.title)
+            for place, told in self.episodes.items()
+            if not _common(told.title) and not _is_stand_in(told.title)
+        }
+
+    def _is_whole(self, said: str, places: Iterable[Place]) -> bool:
+        """Whether *said*, as ``_titled`` compares titles, is all of the title of one at *places*."""
+        titles = (self.episodes[p].title or "" for p in places if p in self.episodes)
+        return any(said == "".join(folded for _, folded in _words(t)) for t in titles)
+
+    def _lacks_title(self, places: Iterable[Place]) -> bool:
+        """Whether it is not known what it calls one of its episodes at *places*."""
+        return any(_is_stand_in(self.episodes[p].title) for p in places if p in self.episodes)
+
+    @cached_property
+    def _keys_of_each(self) -> dict[Place, tuple[frozenset[str], frozenset[str]]]:
+        return {place: (self._keys([place]), self._long_keys([place])) for place in self.episodes}
 
     def _years(self, seasons: Collection[int]) -> set[int]:
         dates = (told.aired for (season, _), told in self.episodes.items() if season in seasons)
@@ -207,6 +259,18 @@ class Whose:
     other: Show | None = None
     #: The other shows it may be of, where nothing is proved.
     among: tuple[Show, ...] = ()
+    #: The name has the title of that very episode of this one show, or of the *other*, alone.
+    titled: bool = False
+    #: The same title, though a guide it speaks against may only lack its own: a person says before
+    #: anything is done for it. Where it is this show's, *among* are those whose guides lack theirs.
+    sign: bool = False
+    #: A sign by a title that many shows use: it counts beside others alone.
+    common: bool = False
+    #: It starts with a title of the *other*, and other words follow: how long it runs goes first.
+    loose: bool = False
+    #: The other show that some of what is said is for, where the rest is against it. With *titled*
+    #: no length settles it.
+    torn: Show | None = None
 
 
 def plain_name(title: str) -> str:
@@ -271,13 +335,13 @@ def places_in(
     return places
 
 
-def places_titled(parsed: ParsedSeries, show: Show) -> frozenset[Place]:
-    """The episodes of *show* that have the title the name gives; none for a title many shows give
-    one."""
-    each = show._keys_of_each
-    found, _, _ = _by_title(_words(parsed.after), list(each.values()))
-    places = list(each)
-    return frozenset(places[i] for i in found)
+def places_titled(parsed: ParsedSeries, show: Show, *, loose: bool = False) -> frozenset[Place]:
+    """The episodes of *show* that have the title the name gives, or *loose* a long one with other
+    words after it; none for a title many shows give one."""
+    places, each = list(show._keys_of_each), show._keys_of_each.values()
+    long = [long for _, long in each] if loose else []
+    found = _by_title(_words(parsed.after), [keys for keys, _ in each], long)
+    return frozenset(places[i] for i in found.who)
 
 
 #: Who a year or a title in a name may be of: this show, the namesake at that place less one, or
@@ -317,18 +381,35 @@ def whose_name(
         and n.may_have(there(n) if single else (), seasons, day)
     )
     shows = [ours, *here]
-    keys = [ours._keys(places), *(n._keys(there(n)) for n in here)] if single else []
-    by_title, end, start = _by_title(words, keys)
-    if single and not by_title and not end and _mostly(words, ours, places):
-        by_title = {_OURS}
+    at = [places, *(there(n) for n in here)] if single else []
+    keys = [show._keys(its) for show, its in zip(shows, at, strict=False)]
+    long = [show._long_keys(its) for show, its in zip(shows, at, strict=False)]
+    found = _by_title(words, keys, long)
+    by_title, end = found.who, found.end
+    exact = not found.loose
+    tells = _is_telling(found.title(words), shows)
+    common = None
+    if exact and not tells and len(found.alike) == 1 and not _is_stand_in(found.title(words)):
+        [who] = found.alike
+        whole = "".join(folded for _, folded in words[found.begin : end])
+        if who != _OURS and ours._lacks_title(places) and shows[who]._is_whole(whole, at[who]):
+            common = who
+    if single and (not end or found.loose) and _mostly(words, ours, places):
+        # The words of both say nothing; of ours alone they do.
+        by_title, exact, tells = {*by_title, _OURS}, False, True
     leans = None
-    elsewhere = _at_any(words, start, ours._all_keys) if single and _OURS not in by_title else 0
-    if elsewhere and by_title and elsewhere >= end:
+    elsewhere = _Found()
+    if single and _OURS not in by_title:
+        elsewhere = _by_title(words, [ours._all_keys], [ours._all_long_keys] if found.loose else [])
+    if elsewhere.who and by_title and elsewhere.end >= end:
         # This show gives that title to another episode, and may have been numbered otherwise.
-        leans, by_title = shows[min(by_title)], set()
-    elif elsewhere and not end:
-        by_title, end = {_OURS}, elsewhere
-    year, sure = _year(words, end, start, frozenset().union(*keys), day)
+        leans, by_title = shows[min(by_title)] if tells else None, set()
+    elif elsewhere.who and not end:
+        by_title, end, exact = {_OURS}, elsewhere.end, False
+        tells = _is_telling(elsewhere.title(words), shows)
+    if not tells and _OURS not in by_title:
+        by_title = set()
+    year, sure = _year(words, end, found.tags, frozenset().union(*keys), day)
     if parsed.year:
         # The number a show's own name ends on is no year ("Example Show 2099").
         in_name = normalize_title(f"{parsed.title} {parsed.year}") == normalize_title(ours.title)
@@ -336,9 +417,40 @@ def whose_name(
     titled = not single or not any(_common(ours.episodes.get(p, Told()).title) for p in places)
     by_year = _by_year(year, sure, shows, seasons, titled=titled) if year else set()
 
+    # Those whose guides leave open that they call it so too.
+    lacking = tuple(
+        show
+        for who, show in enumerate(shows)
+        if single and who not in by_title and show._lacks_title(at[who])
+    )
+    known = by_year - {_NO_ONE}
+    if common is not None and not _share_titles(ours, shows[common]):
+        if known and common not in known:
+            return Whose(Says.NOTHING, among=here, torn=shows[common])
+        return Whose(Says.OTHER, shows[common], sign=True, common=True)
+    if by_title and known and not by_title & known:
+        if tells:
+            other = shows[min(by_title - {_OURS} or known - {_OURS})]
+            proof = exact and len(by_title) == 1 and not lacking
+            return Whose(Says.NOTHING, among=here, titled=proof, torn=other)
+        by_title = set()
+    if tells and len(by_title) == 1:
+        [who] = by_title
+        if who != _OURS:
+            # By the day it aired it may be one of several, which are not all known.
+            if exact and ours not in lacking and not shows[who]._lacks_title(at[who]):
+                return Whose(Says.OTHER, shows[who], titled=True)
+            if exact and not _share_titles(ours, shows[who]):
+                return Whose(Says.OTHER, shows[who], sign=True)
+            if who not in known:
+                return Whose(Says.OTHER, shows[who], here, loose=True)
+        elif exact and not lacking:
+            return Whose(titled=True)
+        elif _OURS not in known and (lacking or found.loose):
+            return Whose(among=lacking or here, sign=True)
     said = by_title & by_year
-    # A disc of a show may carry the year it came out; any other two that differ are a doubt.
-    if not said and (not by_title or by_year <= {_NO_ONE}):
+    # A disc of a show may carry the year it came out.
+    if not said:
         said = by_title or by_year
     if said == {_NO_ONE}:
         return Whose(Says.WRONG_YEAR, leans, here)
@@ -347,6 +459,27 @@ def whose_name(
     if said == {_OURS} or not here:
         return Whose()
     return Whose(Says.NOTHING, leans, here)
+
+
+def together(release: Whose, own: Whose) -> Whose:
+    """What the name of a release and that of a file of it say together of the file. The file's own
+    goes first, but where either has an episode's title the two must not contradict each other."""
+    if release.torn or own.torn:
+        return release if release.torn else own
+    said = [name for name in (own, release) if name.says in (Says.OURS, Says.OTHER)]
+    if len(said) == 2 and own.other != release.other:
+        exact = [name for name in said if name.titled or (name.sign and not name.common)]
+        if len(exact) == 1 and any(name.loose or name.common for name in said):
+            return exact[0]
+        if exact or any(name.loose or name.common for name in said):
+            other = own.other or release.other
+            among = release.among or own.among or ((other,) if other else ())
+            titled = own.titled or release.titled
+            return Whose(Says.NOTHING, among=among, titled=titled, torn=other)
+    if said:
+        # Of this show's, a year is worth more than a sign: it speaks against every other.
+        return max(said, key=lambda name: (name.titled, name.sign == (name.other is not None)))
+    return own if own.other and not release.other else release
 
 
 def whose_film(names: Collection[str], year: int, ours: Show, namesakes: Iterable[Show]) -> Whose:
@@ -456,31 +589,79 @@ def names_another(title: str, names: Iterable[str], *, dated: bool, foreign: boo
     return kin and not (dated and (longer or foreign))
 
 
+class _Found(NamedTuple):
+    """An episode's title in the words of a name."""
+
+    #: Which shows have it; none for a title many shows give one.
+    who: set[int] = set()
+    #: Which have it, whatever it is.
+    alike: set[int] = set()
+    begin: int = 0
+    end: int = 0
+    #: Where the tags before it end.
+    tags: int = 0
+    #: Other words follow it.
+    loose: bool = False
+
+    def title(self, words: Sequence[tuple[str, str]]) -> str:
+        return " ".join(raw for raw, _ in words[self.begin : self.end])
+
+
 def _by_title(
-    words: Sequence[tuple[str, str]], keys: Sequence[Collection[str]]
-) -> tuple[set[int], int, int]:
-    """Which shows, by the *keys* of their titles there, have an episode titled as the name says,
-    none for a title many shows give one, where that title ends in it, and where the tags before it
-    do."""
+    words: Sequence[tuple[str, str]],
+    keys: Sequence[Collection[str]],
+    long: Sequence[Collection[str]] = (),
+) -> _Found:
+    """The title in the name of an episode, by the *keys* of the titles each show has there, or else
+    one of the *long* ones with other words after it."""
     tags = 0
     while tags < len(words) and not _YEAR.fullmatch(words[tags][0]) and _tag(words[tags]):
         tags += 1
-    # A title may itself start with what reads as a tag.
-    for start in range(tags + 1) if keys else ():
-        ends = [_titled(words, start, them) for them in keys]
-        if end := max(ends):
-            common = _common(" ".join(raw for raw, _ in words[start:end]))
-            return set() if common else {i for i, at in enumerate(ends) if at == end}, end, tags
-    return set(), 0, tags
+    for loose, theirs in ((False, keys), (True, long)):
+        # A title may itself start with what reads as a tag.
+        for start in range(tags + 1) if theirs else ():
+            ends = [_titled(words, start, them, loose=loose) for them in theirs]
+            if end := max(ends):
+                who = {i for i, at in enumerate(ends) if at == end}
+                found = _Found(who, who, start, end, tags, loose)
+                return found._replace(who=set()) if _common(found.title(words)) else found
+    return _Found(tags=tags)
 
 
-def _at_any(words: Sequence[tuple[str, str]], tags: int, keys: Collection[str]) -> int:
-    """Where a title of *keys* ends in the name, as ``_by_title`` looks for one; 0 for none, or for
-    one many shows give an episode."""
-    for start in range(tags + 1):
-        if end := _titled(words, start, keys):
-            return 0 if _common(" ".join(raw for raw, _ in words[start:end])) else end
-    return 0
+def _share_titles(one: Show, other: Show) -> bool:
+    """Whether the two call many of the same episodes alike, as a show and its remake do."""
+    both = one._real_titles.keys() & other._real_titles.keys()
+    same = sum(not one._real_titles[p].isdisjoint(other._real_titles[p]) for p in both)
+    return same > 1 and same * 4 >= len(both)  # one may be by chance
+
+
+def _is_stand_in(title: str | None) -> bool:
+    """Whether the whole of *title* is only what a guide writes while it has none for an episode, in
+    any language: nothing, a number, or what an episode is called, with its number or without."""
+    parts = re.findall(r"\d+|[^\W\d_]+", _folded(title or ""))
+    words = {part for part in parts if not part.isdigit() and part not in _NUMBERS}
+    return len(parts) - len(words) < 2 and (words <= _EPISODE or words in ({"tba"}, {"tbd"}))
+
+
+def _is_telling(title: str, shows: Iterable[Show]) -> bool:
+    """Whether an episode's *title* tells whose it is: no number, date or word that many shows give
+    one, none very short, and none that beside the shows' name is no more than that."""
+    words = _words(title)
+    said = {folded for _, folded in words}
+    if sum(map(len, said)) < 4:
+        return False
+    if all(word.isdigit() or word in _DATED or word in _NUMBERS for word in said):
+        return False
+    names = {
+        frozenset(f for _, f in _words(n)) for show in shows for n in (show.title, *show.names)
+    }
+    return not any(_common(" ".join(raw for raw, f in words if f not in name)) for name in names)
+
+
+def _is_long(title: str | None) -> bool:
+    """Whether a title is known by its words though others follow it: three at least."""
+    words = _WORD.findall(re.sub(r"['’`]", "", _PART.sub("", title or "")))
+    return sum(not word.isdigit() for word in words) > 2 and not _common(title)
 
 
 def _year(
@@ -607,8 +788,14 @@ def _folded(text: str) -> str:
 
 def _words(text: str) -> list[tuple[str, str]]:
     """The words of *text* that count, each as it stands and folded."""
-    text = re.sub(r"['’`]", "", text)
+    text = re.sub(r"['’`]", "", text.replace("_", " "))
+    text = _PART_NUMBER.sub(_as_figure, text)
     return [(w, f) for w in _WORD.findall(text) if (f := _folded(w)) not in _LEFT_OUT]
+
+
+def _as_figure(part: re.Match[str]) -> str:
+    number = (part[1] or part[2]).lower()
+    return f" {_NUMBERS.get(number, '1' if number == 'i' else number)} "
 
 
 def _tag(word: tuple[str, str]) -> bool:
@@ -622,9 +809,11 @@ def _title_keys(title: str | None) -> set[str]:
     return {"".join(f for _, f in _words(t)) for t in (whole, _PART.sub("", whole))} - {""}
 
 
-def _titled(words: Sequence[tuple[str, str]], start: int, keys: Collection[str]) -> int:
+def _titled(
+    words: Sequence[tuple[str, str]], start: int, keys: Collection[str], *, loose: bool = False
+) -> int:
     """Where the longest title of *keys* ends that stands whole at *start* of *words*, with a year,
-    a tag or nothing after it; 0 for none."""
+    a tag or nothing after it, or *loose* any word; 0 for none."""
     best, so_far = 0, ""
     longest = max(map(len, keys), default=0)
     for at in range(start, len(words)):
@@ -632,7 +821,7 @@ def _titled(words: Sequence[tuple[str, str]], start: int, keys: Collection[str])
         if len(so_far) > longest:
             break
         after = words[at + 1] if at + 1 < len(words) else None
-        if so_far in keys and (after is None or _YEAR.fullmatch(after[0]) or _tag(after)):
+        if so_far in keys and (loose or after is None or _YEAR.fullmatch(after[0]) or _tag(after)):
             best = at + 1
     return best
 

@@ -1230,7 +1230,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_show_moves_open ON show_moves(series_id)
     WHERE state IN ('running', 'stopped');
 -- One file of a move. Its step goes from planned over moving and recorded to moved, and the same
 -- again with back = 1; or it is left, for the reason. Paths are relative to their show's folder.
--- from_episodes holds [id, monitored] pairs and to_episodes ids; marks is what was known of it.
+-- from_episodes holds [id, monitored] pairs and to_episodes ids; shown_at is the [season, number]
+-- of each episode it was to be in the other show, as a person was told; marks is what was known of it.
 -- waiting is why it alone cannot go on, as in show_moves, tried so often and again at retry_at.
 -- doubted_since is since when it waits for someone who may only be watching it.
 CREATE TABLE IF NOT EXISTS show_move_files (
@@ -1244,6 +1245,7 @@ CREATE TABLE IF NOT EXISTS show_move_files (
     size_bytes INTEGER,
     from_episodes TEXT NOT NULL,
     to_episodes TEXT,
+    shown_at TEXT NOT NULL,
     marks TEXT NOT NULL,
     reason TEXT,
     waiting TEXT,

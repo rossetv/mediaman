@@ -340,17 +340,17 @@ def _files_of_others(conn: sqlite3.Connection) -> dict[str, object]:
     from mediaman.domain.engine.library import namesakes
 
     return {
-        "others": _others(namesakes.lines(conn)),
+        "others": _others(conn, namesakes.lines(conn)),
         "shows": engine_mixed.shows(conn),
         "moves": engine_mixed.moves_shown(conn),
     }
 
 
-def _others(lines: Sequence[Line]) -> list[dict[str, object]]:
-    return [_line_shown(line) for line in lines if line.film or not line.asks]
+def _others(conn: sqlite3.Connection, lines: Sequence[Line]) -> list[dict[str, object]]:
+    return [_line_shown(conn, line) for line in lines if line.film or not line.asks]
 
 
-def _line_shown(line: Line) -> dict[str, object]:
+def _line_shown(conn: sqlite3.Connection, line: Line) -> dict[str, object]:
     """A question for an admin, or what is being done, in the words of the page."""
     from mediaman.domain.engine.decide.whose import dated_name
 
@@ -369,15 +369,32 @@ def _line_shown(line: Line) -> dict[str, object]:
         "which": ""
         if line.film or one
         else engine_mixed.which((r["season_number"], r["episode_number"]) for r in line.rows),
-        "reason": _whose(line, line.year),
+        "reason": _whose(line, line.year, 0 if line.film else _signs(conn, line)),
         "asks": line.asks,
     }
 
 
-def _whose(line: Line, year: int | None) -> str:
-    """What is known of the files of *line*, and what is asked or being done about them."""
+def _signs(conn: sqlite3.Connection, line: Line) -> int:
+    """How many files of a show's *line* are taken for the other's by the title they carry alone."""
+    from mediaman.domain.engine.library import namesakes
+
+    # That of a show outside the library is worded as no more than a sign already.
+    if not any(row["why"] in (namesakes.HAS_OWN, namesakes.LACKS) for row in line.rows):
+        return 0
+    of = set(line.files)
+    return sum(f.sign for f in namesakes.files_of(conn, line.title_id) if f.row["id"] in of)
+
+
+def _whose(line: Line, year: int | None, signs: int) -> str:
+    """What is known of the files of *line*, and what is asked or being done about them. *signs* of
+    them are only by a sign the other show's."""
     then = "Replace it, or keep it?" if line.asks else _put_right(line)
-    return f"{_known(line, year)} {then}".strip()
+    known = _known(line, year)
+    if signs:
+        one, why = len(line.files) == 1, engine_mixed.by_signs(len(line.files), signs)
+        those = "This seems" if one else f"These {len(line.rows)} episodes seem"
+        known = f"{those} to be {line.other}: {why}."
+    return f"{known} {then}".strip()
 
 
 def _known(line: Line, year: int | None) -> str:
@@ -404,6 +421,8 @@ def _known(line: Line, year: int | None) -> str:
         namesakes.OUTSIDE: f"{count} episodes seem to be {other}, which isn’t in the library.",
         namesakes.RUNS: f"The names of {count} episodes say {show}, but they run as long as those of {other} do.",
         namesakes.UNSURE: f"The names of {count} episodes say {other}, and their lengths don’t tell.",
+        namesakes.TORN: f"The names of {count} episodes have signs of {show} and of {other}.",
+        namesakes.BESIDE: f"Most of their season is {other}, and nothing shows that {count} episodes are {ours}.",
         namesakes.LACKS: f"{count} episodes are {other}, not {ours}. {other} has no files of them.",
     }.get(line.against, "")
 
@@ -440,6 +459,8 @@ def _one_file(row: sqlite3.Row, kind: str, ours: str) -> str:
         namesakes.OUTSIDE: f"This seems to be {other}, which isn’t in the library.",
         namesakes.RUNS: f"Its name says {show}, but it runs as long as {other} does.",
         namesakes.UNSURE: f"Its name says {other}, and its length doesn’t tell.",
+        namesakes.TORN: f"Its name has signs of {show} and of {other}.",
+        namesakes.BESIDE: f"Most of its season is {other}, and nothing shows that this is {ours}.",
         namesakes.DOUBLE: f"It runs as long as two episodes. It may hold two, or be {other}.",
         namesakes.LACKS: f"This is {other}, not {ours}. {other} has no file of this episode.",
     }.get(row["why"], "")
@@ -486,7 +507,7 @@ def _settled(file_id: int, body: _Settle, admin: str, *, film: bool) -> JSONResp
     looked_for = line is not None and any(row["wanted"] for row in line.rows)
     said = "" if line is None else _put_right(line)
     # What is replaced now may be in one line with others that were already.
-    return respond_ok({"reason": said, "looked_for": looked_for, "others": _others(lines)})
+    return respond_ok({"reason": said, "looked_for": looked_for, "others": _others(conn, lines)})
 
 
 _REFUSALS = {
@@ -543,8 +564,10 @@ def answer_mixed_show(
                 return _refusal("changed")
             moves.begin(conn, asked, now_iso())
         else:
-            sure = None if body.of == "all" else body.of == "theirs"
             replace = body.answer == "replace"
+            if replace and body.of == "all":
+                return _refusal("not_found")  # what cannot be told is answered by itself
+            sure = None if body.of == "all" else body.of == "theirs"
             namesakes.settle(conn, line.file_id, replace=replace, shown=shown, sure=sure)
     except EngineUnavailable as exc:
         return respond_err("engine_off", status=503, message=str(exc))

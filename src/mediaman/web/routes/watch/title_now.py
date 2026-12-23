@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine.api import Engine, EngineError, Title
+from mediaman.domain.engine.api import Engine, EngineError, Title, TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library import catalog
@@ -226,9 +226,9 @@ def _plex(
     arriving: bool,
     admin: bool,
 ) -> dict[str, str] | None:
-    """Why Plex keeps a file the engine holds from playing as this title, and what its cards
-    say then; for an admin also that a film's page plays a file of another. None where neither
-    is so. *arriving*: something of it is on its way, or has only just landed."""
+    """Why a file the engine holds does not play as this title, and what its cards say then;
+    for an admin also that a film's page plays a file of another. None where neither is so.
+    *arriving*: something of it is on its way, or has only just landed."""
     # A show that plays says nothing of one wrong episode among its right ones.
     if title.engine is None or (library_ref is not None and not (admin and title.kind == "movie")):
         return None
@@ -262,30 +262,114 @@ def _plex(
         if wrong.ours == wrong.theirs:
             note += f" Two {noun}s have that name: pick the one on this page."
         return {"note": note, "badge": "Needs you"}
-    if wrong is not None:
-        note = (
-            f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
-            " an admin puts it right."
-        )
-    elif arriving or not _awaits_listing(conn, files):
+    if wrong is None and arriving:
         return None
-    elif admin:
+    note = _why_unplayable(conn, *ours, files)
+    if not note and admin:
         note = "It’s in place, and waits for Plex to list it."
-    else:
+    elif not note:
         note = "It’s here, and can be played as soon as the library has listed it."
     return {"note": note, "badge": _CANT_PLAY}
 
 
-def _awaits_listing(conn: sqlite3.Connection, files: list[str]) -> bool:
-    """Whether Plex is set up and one of *files* is here to be listed. A disk that gives no
-    answer soon has none of them: its files are waited for by nobody."""
+def held_back(
+    conn: sqlite3.Connection, engine: Engine, key: TitleKey, season: int | None = None
+) -> dict[str, str] | None:
+    """What a page outside Watch says of a title, or one season, whose files the engine holds and
+    nobody can play: the ``note`` and ``badge`` the title's own page gives anyone. None where
+    nothing is held, or only Plex's listing is waited for."""
+    try:
+        files = [f.path for f in engine.files_of(key, season)]
+    except (EngineError, ValueError, sqlite3.Error):
+        return None
+    note = _why_unplayable(conn, key.kind, key.tmdb_id, files) if files else ""
+    return {"note": note, "badge": _CANT_PLAY} if note else None
+
+
+def _why_unplayable(
+    conn: sqlite3.Connection, kind: Literal["movie", "tv"], tmdb_id: int, files: list[str]
+) -> str:
+    """Why nobody can play *files*, those the engine holds of a title, in words for anyone; ""
+    where they only wait for Plex to list them."""
+    from mediaman.domain.engine.library import plex_match
+
+    if any((m.kind, m.tmdb_id) == (kind, tmdb_id) for m in plex_match.mismatches(conn)):
+        noun = "film" if kind == "movie" else "show"
+        return (
+            f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
+            " an admin puts it right."
+        )
+    if not plex_is_configured(conn):
+        return "It’s here, but Plex isn’t set up yet, so it can’t be played."
+    if _seen_on_disk(files):
+        return ""
+    if _disk_is_away(conn, kind, tmdb_id):
+        return "The disk this title is on isn’t connected, so it can’t be played."
+    return "Its file can’t be found, so it can’t be played just now."
+
+
+def _seen_on_disk(files: list[str]) -> set[str]:
+    """Those of *files*, one or more, that can be seen: none on a disk that gives no answer
+    soon."""
     from mediaman.domain.engine.library import on_disk
 
-    if not plex_is_configured(conn):
-        return False
     folder = os.path.dirname(files[0])
-    seen = on_disk.look_at_all([folder], lambda _: any(map(os.path.isfile, files)), seconds=2.0)
-    return bool(seen.get(folder))
+    seen = on_disk.look_at_all([folder], lambda _: set(filter(os.path.isfile, files)), seconds=2.0)
+    return seen.get(folder) or set()
+
+
+def _disk_is_away(conn: sqlite3.Connection, kind: Literal["movie", "tv"], tmdb_id: int) -> bool:
+    """Whether the disk of the title's library folder is away."""
+    from mediaman.domain.engine.library import presence
+
+    row = _engine_row(conn, kind, tmdb_id)
+    return row is not None and presence.library_away(conn, kind, row["id"]) is not None
+
+
+def _unplayed(
+    conn: sqlite3.Connection, title: _Title, number: int, numbers: Collection[int]
+) -> dict[int, str]:
+    """Why Plex does not play each of *numbers*, episodes of season *number* that the engine
+    holds: ``misfiled`` (under another show), ``unset`` (no Plex), ``away`` (its disk), ``lost``
+    (its file) or ``unlisted`` (not listed yet)."""
+    if not numbers or title.engine is None or title.tracked is None:
+        return {}
+    from mediaman.domain.engine.library import plex_match
+
+    key = title.tracked.key
+    try:
+        files = title.engine.files_of(key, number)
+    except (EngineError, ValueError, sqlite3.Error):
+        return {}
+    paths = {
+        e.number: f.path
+        for f in files
+        for e in f.episodes
+        if e.season == number and e.number in numbers
+    }
+    if not paths:
+        return {}
+    wrong = {
+        path
+        for m in plex_match.mismatches(conn)
+        if (m.kind, m.tmdb_id) == (title.kind, key.tmdb_id)
+        for path in m.files
+    }
+    set_up = plex_is_configured(conn)
+    seen = _seen_on_disk(list(paths.values())) if set_up else set()
+    unseen = "lost"
+    if set_up and len(seen) < len(paths) and _disk_is_away(conn, title.kind, key.tmdb_id):
+        unseen = "away"
+    return {
+        n: "misfiled"
+        if path in wrong
+        else "unset"
+        if not set_up
+        else "unlisted"
+        if path in seen
+        else unseen
+        for n, path in paths.items()
+    }
 
 
 def _rows(
@@ -544,7 +628,9 @@ def missing(
 ) -> list[dict[str, Any]]:
     """The episodes of season *number* that the engine lists and are not among *there*, by
     number: ``moving`` (a download or a file of it is on its way in), ``later`` (not aired),
-    ``stopped`` (not wanted), ``check`` (its number waits for a person's check) or ``looking``. An admin is told of each whether it is wanted."""
+    ``stopped`` (not wanted), ``check`` (its number waits for a person's check), ``looking``,
+    or, of one that is here and did not just come, why it does not play (``_unplayed``). An
+    admin is told of each whether it is wanted."""
     title = _title(conn, username, ref)
     if not isinstance(title, _Title) or title.engine is None or title.tracked is None:
         return []
@@ -554,22 +640,23 @@ def missing(
         return []
     admin = get_user_role(conn, username) == "admin"
     found = titles.built(conn, secret_key)
-    moving = {
-        e.number
-        for row in found.rows
-        if row.item["key"] == title.key
-        for p in row.parts
-        if p.download is not None
-        for e in p.episodes
-        if e.season == number
-    }
+    rows = [row for row in found.rows if row.item["key"] == title.key]
+    downloads = [p for row in rows for p in row.parts if p.download is not None]
+    moving = {e.number for p in downloads for e in p.episodes if e.season == number}
+    # One that is replacing a file brings nothing that was not here.
+    new = {e.number for p in downloads if not p.replaces for e in p.episodes if e.season == number}
+    new |= {e.number for row in rows for e in row.arrived if e.season == number}
+    held = {e.episode.number for e in listed if e.has_file}
+    unplayed = _unplayed(conn, title, number, held - new - set(there))
     today = now_utc().date()
     said = []
     for episode in listed:
         n = episode.episode.number
         if n in there:
             continue
-        if episode.has_file or n in moving:
+        if n in unplayed:
+            state = unplayed[n]
+        elif episode.has_file or n in moving:
             state = "moving"
         elif episode.air_date is None or episode.air_date > today:
             state = "later"

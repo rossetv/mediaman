@@ -188,7 +188,8 @@ def test_after_an_answer_the_focus_is_on_the_next_file_and_on_no_button_that_wou
     # The page says what the server does about it, not what it might have.
     assert got["said"] == ["This film isn’t wanted, so the right one isn’t looked for."] * 2
     assert got["more"][0] == "li"
-    assert got["last"] == ["h2", "Files to check"]
+    # The last one's answer goes back one, not to the top of the page.
+    assert got["last"] == ["li", "other-films/24"]
 
 
 def test_files_that_are_only_being_replaced_are_not_headed_as_something_to_check() -> None:
@@ -201,7 +202,11 @@ def test_files_that_are_only_being_replaced_are_not_headed_as_something_to_check
 def test_the_first_views_row_of_titles_opens_at_the_titles_and_marks_only_what_asks() -> None:
     got = _run("homeRows")
     assert got["asks"] == [["1 episode to check", True], ["1 title to check", True]]
-    assert got["replaced"] == [["1 episode to check", True], ["1 title being put right", False]]
+    # A move finished and not yet closed is among what does not ask: nothing is said to go on.
+    assert got["replaced"] == [
+        ["1 episode to check", True],
+        ["Files of another film or show", False],
+    ]
     assert got["opensAt"] == "Files that may be another title’s"
     # Back from there, the focus is for the row that opened it.
     assert got["backTo"] == ["1 title to check"]
@@ -291,7 +296,7 @@ def test_replacing_a_show_s_files_says_the_figures_first_and_may_be_backed_out()
         "24 new copies",
         "18 GB",
         "deleted once its new copy is in",
-        "removed to make room",
+        "may be deleted to make room",
     ):
         assert said in got["said"]
     assert got["sent"] == {"answer": "replace", "of": "theirs", "shown": "digest"}
@@ -302,11 +307,10 @@ def test_an_answer_that_has_nothing_to_act_on_is_left_out() -> None:
     got = _run("mixedLeftOut")
 
     nameless, doubtful, reading = got["offered"]
-    assert nameless == ["replace theirs"]
-    assert doubtful == ["replace all", "keep all"]
+    assert nameless == []
+    assert doubtful == ["keep all", "keep untold", "replace untold"]
     assert reading == []
     # Nothing is wanted, so nothing is downloaded, deleted or given a size.
-    assert "no new copy is downloaded" in got["words"][0]
     assert "deleted" not in got["words"][0]
     assert "0 B" not in "".join(got["words"])
     assert "4 of 9" in got["words"][2]
@@ -371,6 +375,135 @@ def test_stuck_files_say_why_once_and_what_was_left_behind_is_said() -> None:
         assert said in got["words"]
 
 
+def test_replace_is_not_offered_where_it_would_fetch_nothing() -> None:
+    assert _run("mixedUnwanted") == ["move ", "keep all", "keep untold", "replace untold"]
+
+
+def test_replacing_names_whose_files_go_and_whose_copies_come_instead() -> None:
+    got = _run("mixedReplace")
+
+    assert "Harbour Lights (2024)" in got["title"] and "(2005)" not in got["title"]
+    assert "copies of Harbour Lights (2005) are downloaded instead" in got["said"]
+    assert "Each file here is deleted once its new copy is in" in got["said"]
+
+
+def test_each_answer_says_whether_it_can_be_taken_back() -> None:
+    got = _run("mixedUndo")
+
+    move, replace, keep = got["answers"]
+    assert "move them back until you close" in move
+    assert "Keep takes this back until a new copy is in" in replace
+    assert "can’t be undone" in keep and "can’t be undone" in got["untold"]
+    # What Close takes with it is said beside it, and only where it takes something.
+    assert (
+        "After Close you can’t move the files back or get the missing episodes here."
+        in got["moved"]
+    )
+    assert "After Close you can’t go on or move the files back here." in got["stopped"]
+    assert "After Close" not in got["moving"]
+
+
+def test_the_missing_episodes_are_fetched_only_after_their_size_is_said_and_agreed() -> None:
+    got = _run("mixedGetMissing")
+
+    assert got["backedOut"] == 0
+    assert got["title"] == "Get 179 missing episodes of Harbour Lights (2005)?"
+    assert "154 GB" in got["said"] and "Films and shows may be deleted to make room" in got["said"]
+    assert got["sent"] == [["POST", "/api/engine/show-moves/4", {"press": "get_missing"}]]
+
+
+def test_the_files_nobody_can_tell_are_counted_once_and_specials_are_no_season() -> None:
+    got = _run("mixedNumbers")
+
+    assert "mediaman can’t tell which show these are from15 files" in got["counts"]
+    assert "7" not in got["untold"]
+    assert "15 mediaman can’t tell stay here" in got["move"]
+    assert got["fold"] == "Season by season (22 seasons and specials)"
+    assert "Titles" not in got["words"]
+
+
+def test_a_question_someone_else_answered_leaves_the_view_and_the_focus_in_place() -> None:
+    got = _run("mixedAnsweredElsewhere")
+
+    assert got == {
+        "drawnAnew": False,
+        "focusThere": True,
+        "left": 0,
+        "toasts": ["Dealt with already."],
+    }
+
+
+def test_keep_on_the_row_of_a_replacement_brings_the_question_back_and_says_so() -> None:
+    got = _run("mixedTakenBack")
+
+    # With no row left the focus is on the question, whether or not it was drawn before.
+    for seen in (got["there"], got["gone"]):
+        assert "Being replaced" not in seen["card"]
+        assert seen["said"] == ["Not replaced. The question is back above."]
+        assert seen["focus"].startswith("q|31|")
+
+
+def test_after_the_last_question_is_kept_the_focus_stays_by_where_it_was() -> None:
+    # The card above the one that went, brought into sight, not the heading at the page's top.
+    assert _run("mixedKeptLast") == {"on": "2", "inView": True}
+
+
+def test_after_the_last_film_the_focus_is_on_the_card_next_to_it() -> None:
+    # A film's number says nothing about a show's: the show of the same number is not picked.
+    assert _run("filmLanding").startswith("q|44|")
+
+
+def test_a_move_s_card_takes_the_place_on_screen_of_the_question_it_answers() -> None:
+    got = _run("mixedMoveSpot")
+
+    assert got["inSight"]["card"] == 120
+    # Too little lies under it to scroll that far, so the view is given the rest.
+    assert got["inSight"]["room"] == "180px"
+    # A question that began above the view leaves its move at the view's top.
+    assert got["beganAbove"]["card"] == 24
+    # A person who has gone on elsewhere is left there.
+    assert got["scrolledPast"]["scroll"] == 900
+
+
+def test_the_row_a_person_is_on_stays_put_when_the_card_above_it_grows() -> None:
+    # 1300 down the content in a view scrolled to 900: where the row answered was.
+    assert _run("rowStays") == {"on": "other-shows/902", "top": 400}
+
+
+def test_replacing_where_only_some_are_wanted_counts_what_is_really_replaced() -> None:
+    got = _run("mixedPartial")
+
+    assert got["button"] == got["confirm"] == "Replace 14 files"
+    assert got["title"] == "Replace 14 files of Harbour Lights (2024)?"
+    for words in (got["words"], got["said"]):
+        assert "14 new copies" in words
+        assert (
+            "The other 10 aren’t wanted, so they stay as they are and are still asked about."
+            in words
+        )
+    assert got["toast"] == [
+        "14 files of Harbour Lights (2024) will be replaced, each once its new copy is in."
+    ]
+
+
+def test_a_moved_video_whose_subtitles_wait_is_not_said_to_be_unmoved() -> None:
+    assert _run("mixedTrailing") == [
+        ["Moved, not yet complete", "Season 7: 1"],
+        ["Can’t be moved yet", "Season 2: 7"],
+    ]
+
+
+def test_an_episode_that_goes_in_under_another_number_is_said_before_the_move() -> None:
+    got = _run("mixedGoesIn")
+
+    new, same = got["renumbered"], got["plain"]
+    assert "another episode number" in new["move"] and "new numbers" in new["line"]
+    assert "Episode 10 goes in as episode 4" in new["season"]
+    assert "Episodes 11 and 12 go in as episodes 1 and 2 of Season 2" in new["season"]
+    for said in same.values():
+        assert "number" not in said and "goes in" not in said
+
+
 def test_an_empty_folder_that_waits_for_a_yes_is_said_in_the_list_and_not_as_undeletable() -> None:
     got = _run("emptyFolder")
     assert got["row"] == {"warn": "The films folder is empty. Say whether its disk is connected."}
@@ -379,3 +512,23 @@ def test_an_empty_folder_that_waits_for_a_yes_is_said_in_the_list_and_not_as_und
     assert got["unmarked"] == {
         "warn": "mediaman can’t write to the films folder. Check its permissions."
     }
+
+
+def test_one_replace_never_covers_files_nobody_can_tell() -> None:
+    got = _run("mixedDoubtfulOnly")
+
+    assert got["offered"] == ["keep all", "keep untold", "replace untold"]
+    assert got["title"] == "Replace 3 files that may be Harbour Lights (2024)?"
+    assert got["sent"] == {"answer": "replace", "of": "untold", "shown": "digest"}
+
+
+def test_a_second_tap_answers_nothing_that_the_first_brought_under_the_finger() -> None:
+    got = _run("secondTaps")
+
+    # One post for the first tap, none for the second, and a later tap is heard again.
+    # The focus is on no button that Enter, held or pressed again, would press.
+    assert got["row"] == {"on": "li", "atOnce": 1, "later": 2}
+    assert got["card"] == {"atOnce": 1, "later": 2}
+    assert got["question"] == {"atOnce": 1, "later": 2}
+    assert got["more"] == {"atOnce": 0, "later": 1}
+    assert got["changed"] == {"atOnce": 1, "later": 2}

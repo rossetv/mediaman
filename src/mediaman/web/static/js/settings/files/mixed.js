@@ -5,7 +5,9 @@
  *   F.mixed(host) -> {draw(box, shows, moves)}
  *     host.took(answer)  what a press answered: others, shows and moves as they are now
  *     host.reread()      reads them anew; resolves once they are drawn
- *     host.lost()        the focus was on a card that has gone
+ *     host.lost(still)   the focus was on a card that has gone; *still*: the view stays where it is
+ *     host.spot(el)      the screen height of *el*'s top while any of it is in sight, else null
+ *     host.stand(el, y)  scrolls *el* to the height *y*, or as near as keeps all of it in sight
  *
  * A card is built anew only when what it says changes, so that a read made while it is looked at
  * shuts no season and takes the focus from nothing.
@@ -78,7 +80,7 @@
     return [
       ['ours', q.title, of.ours, of.ours_which],
       ['theirs', other(q), of.theirs, of.theirs_which],
-      ['untold', 'Can’t be told', of.untold, of.untold_which],
+      ['untold', 'Can’t tell which show', of.untold, of.untold_which],
       ['kept', 'Kept as they are', of.kept, ''],
       ['replacing', 'Being replaced', of.replacing, '']
     ].filter(function (g) { return g[2] > 0; });
@@ -87,9 +89,13 @@
   function countsHtml(q) {
     return '<ul class="stxl-count">' + groups(q, q).map(function (g) {
       var away = g[0] === 'theirs' && q.other && !q.other_in_library;
-      return '<li><span>' + F.esc(capital(g[1])) + (away ? '<small>Not in your library</small>' : '') + '</span><b>' + files(g[2]) + '</b></li>';
+      var who = g[0] === 'untold' ? 'mediaman can’t tell which show these are from' : capital(g[1]);
+      return '<li><span>' + F.esc(who) + (away ? '<small>Not in your library</small>' : '') + '</span><b>' + files(g[2]) + '</b></li>';
     }).join('') + '</ul>';
   }
+
+  /* The files of *season* that are filed under another number where a move takes them. */
+  function renumbered(season) { return season.goes_in_as || []; }
 
   function seasonLine(q, season) {
     var of = groups(q, season);
@@ -99,15 +105,15 @@
       var kind = of[0][0];
       var all = season.files === 1 ? '' : 'all ';
       if (kind === 'ours' || kind === 'theirs') rest = files(season.files) + ', ' + all + inSeason(q, of[0]);
-      else if (kind === 'untold') rest = files(season.files) + ' that can’t be told';
+      else if (kind === 'untold') rest = files(season.files) + ', can’t tell which show';
       else rest = files(season.files) + (kind === 'kept' ? ', kept as ' + one(season.files, 'it is', 'they are') : ', being replaced');
     } else {
       rest = files(season.files) + ': ' + of.map(function (g) {
-        var words = { ours: say[0], theirs: say[1], untold: 'can’t be told', kept: 'kept', replacing: 'being replaced' }[g[0]];
+        var words = { ours: say[0], theirs: say[1], untold: 'unknown', kept: 'kept', replacing: 'being replaced' }[g[0]];
         return g[2] + ' ' + words;
       }).join(', ');
     }
-    return season.name + ' · ' + rest;
+    return season.name + ' · ' + rest + (renumbered(season).length ? ', some get new numbers' : '');
   }
 
   function episodes(which) { return (/[–,]| and /.test(which) ? 'Episodes ' : 'Episode ') + which; }
@@ -117,14 +123,20 @@
       return '<dt>' + F.esc(capital(inSeason(q, g))) + '</dt><dd>' + F.esc(g[3] ? episodes(g[3]) : files(g[2])) + '</dd>';
     }).join('');
     var why = season.why.map(function (w) { return '<p>' + F.esc(w.text) + '</p>'; }).join('');
-    return '<li>' + foldOf(card, 's' + season.season, seasonLine(q, season), '<div class="stxl-season"><dl>' + rows + '</dl>' + why + '</div>', open) + '</li>';
+    var goes = renumbered(season).map(function (file) {
+      var which = episodes(file.which);
+      return '<p>' + F.esc(which + (which.indexOf('Episodes ') === 0 ? ' go' : ' goes') + ' in as ' + file.as) + '</p>';
+    }).join('');
+    return '<li>' + foldOf(card, 's' + season.season, seasonLine(q, season), '<div class="stxl-season"><dl>' + rows + '</dl>' + goes + why + '</div>', open) + '</li>';
   }
 
   function seasonsHtml(card, q, open) {
     if (!q.seasons.length) return '';
     var list = '<ul class="stxl-seasons">' + q.seasons.map(function (s) { return seasonHtml(card, q, s, open); }).join('') + '</ul>';
+    var numbered = q.seasons.filter(function (s) { return s.season; }).length;
+    var count = F.plural(numbered, 'season') + (numbered < q.seasons.length ? ' and specials' : '');
     return q.seasons.length > MANY_SEASONS
-      ? '<div class="stxl-mix__seasons">' + foldOf(card, 'seasons', 'Season by season (' + q.seasons.length + ' seasons)', list, open) + '</div>'
+      ? '<div class="stxl-mix__seasons">' + foldOf(card, 'seasons', 'Season by season (' + count + ')', list, open) + '</div>'
       : '<div class="stxl-mix__seasons">' + list + '</div>';
   }
 
@@ -155,12 +167,14 @@
     var n = move.files;
     var lines = [
       files(n) + about(move.bytes) + '. Nothing is downloaded or deleted.',
+      'You can move them back until you close the move.',
+      q.seasons.some(function (s) { return renumbered(s).length; }) ? 'Some are filed there under another episode number: the seasons below say which.' : '',
       move.adds_show ? q.other + ' is added to your library. None of its other episodes is downloaded.' : '',
       !move.copies ? '' : (move.copies === n ? one(n, 'It goes', 'They go') : move.copies + ' of them go') + ' to another disk: ' +
         one(move.copies, 'it is copied and checked before it leaves', 'each is copied and checked before it leaves') + ' the first one.'
     ];
     lines = lines.concat(staysLines(move));
-    if (q.untold) lines.push('The ' + one(q.untold, 'one that can’t be told stays', q.untold + ' that can’t be told stay') + ' here too.');
+    if (q.untold) lines.push('The ' + one(q.untold, 'one mediaman can’t tell stays', q.untold + ' mediaman can’t tell stay') + ' here too.');
     return answerHtml('Move them to ' + q.other, lines,
       button('data-answer="move" data-k="move"', 'Move ' + files(n), 'primary', busy, 'Move ' + files(n) + ' to ' + q.other), errorHtml(error, 'move'));
   }
@@ -168,28 +182,26 @@
   /* What a replacement of *group* downloads and deletes, as the page says it before and on asking. */
   function replaceLines(q, group) {
     var down = group.downloads;
-    if (!down) return ['None of these episodes is wanted, so no new copy is downloaded.'];
+    var rest = group.files - down; // not wanted: a replacement leaves them alone
     return [
-      one(down, 'A new copy is', down + ' new copies are') + ' downloaded' + about(group.bytes) +
-        (down < group.files ? '. The other episodes aren’t wanted.' : '.'),
-      'Each old file is deleted once its new copy is in.',
-      q.replace.may_remove ? 'Titles may be removed to make room for ' + one(down, 'it', 'them') + '.' : ''
+      one(down, 'A new copy', down + ' new copies') + ' of ' + q.title + one(down, ' is', ' are') + ' downloaded instead' + about(group.bytes) + '.',
+      !rest ? '' : 'The other ' + one(rest, 'one isn’t wanted, so it stays as it is and is still asked about.',
+        rest + ' aren’t wanted, so they stay as they are and are still asked about.'),
+      (rest ? 'Each file replaced' : 'Each file here') + ' is deleted once its new copy is in.',
+      q.replace.may_remove ? 'Films and shows may be deleted to make room.' : '',
+      'Keep takes this back until a new copy is in. A deleted file can’t be brought back.'
     ];
   }
 
-  /* Which files the main Replace covers: the other show's, or the doubtful ones where there are none. */
-  function mainOf(q) {
-    if (!q.replace) return '';
-    return q.replace.theirs.files ? 'theirs' : q.replace.all.files ? 'all' : '';
-  }
+  /* Whose files a replacement of *of* deletes. */
+  function goes(q, of) { return (of === 'theirs' ? ' of ' : ' that may be ') + other(q); }
 
+  /* The main Replace: of the other show's files alone, and only where it would fetch something. */
   function replaceAnswer(q, busy, error) {
-    var of = mainOf(q);
-    if (!of) return '';
-    var group = q.replace[of];
-    // Where each is fetched, the line that says so counts them.
-    return answerHtml('Replace them with ' + q.title, [group.downloads === group.files ? '' : files(group.files) + '.'].concat(replaceLines(q, group)),
-      button('data-answer="replace" data-of="' + of + '" data-k="replace"', 'Replace ' + files(group.files), 'secondary', busy), errorHtml(error, 'replace'));
+    var group = q.replace && q.replace.theirs;
+    if (!group || !group.downloads) return '';
+    return answerHtml('Replace them with ' + q.title, replaceLines(q, group),
+      button('data-answer="replace" data-of="theirs" data-k="replace"', 'Replace ' + files(group.downloads), 'secondary', busy), errorHtml(error, 'replace'));
   }
 
   function keepAnswer(q, busy, error) {
@@ -197,19 +209,25 @@
     if (!n) return '';
     return answerHtml('Keep them as they are',
       [files(n) + ' ' + one(n, 'stays in ' + q.title + ', and you aren’t asked about it', 'stay in ' + q.title + ', and you aren’t asked about them') +
-        ' again. A file that comes later is asked about.'],
+        ' again. This can’t be undone.', 'A file that comes later is asked about.'],
       button('data-answer="keep" data-of="all" data-k="keep"', 'Keep ' + files(n), 'ghost', busy), errorHtml(error, 'keep'));
   }
 
-  /* The doubtful ones on their own, where the answers above cover the other show's too. */
+  /* The doubtful ones on their own: no other answer replaces them. Their number is not said
+     again: the counts have that of all that can't be told, which may be more. */
   function untoldHtml(q, waiting, error) {
-    var n = mainOf(q) === 'theirs' && q.replace.untold.files;
-    if (!n) return '';
+    var group = q.replace.untold;
+    if (!group.files) return '';
+    var n = group.files;
     var them = one(n, 'it', 'them');
-    var says = one(n, 'One file that can’t be told', n + ' files that can’t be told') + ' may be ' + other(q) + '.';
-    return '<div class="stxl-untold"><p>' + F.esc(says) + '</p><div>' +
-      button('data-answer="keep" data-of="untold" data-k="keep-untold"', 'Keep ' + them, 'ghost', waiting('keep-untold'), 'Keep ' + them + ', the ' + one(n, 'file that can’t be told', 'files that can’t be told')) +
-      button('data-answer="replace" data-of="untold" data-k="replace-untold"', 'Replace ' + them, 'ghost', waiting('replace-untold'), 'Replace ' + them + ', the ' + one(n, 'file that can’t be told', 'files that can’t be told')) +
+    var which = n === q.untold ? one(n, 'The file', 'The files') + ' mediaman can’t tell' : one(n, 'One', 'Some') + ' of the files mediaman can’t tell';
+    var named = one(n, 'the file mediaman can’t tell', 'the files mediaman can’t tell');
+    var answer = function (name, word) {
+      return button('data-answer="' + name + '" data-of="untold" data-k="' + name + '-untold"', word + ' ' + them, 'ghost',
+        waiting(name + '-untold'), word + ' ' + them + ', ' + named);
+    };
+    return '<div class="stxl-untold"><p>' + F.esc(which + ' may be ' + other(q) + '. Keep can’t be undone.') + '</p><div>' +
+      answer('keep', 'Keep') + (group.downloads ? answer('replace', 'Replace') : '') +
       '</div>' + errorHtml(error, 'keep-untold') + errorHtml(error, 'replace-untold') + '</div>';
   }
 
@@ -269,8 +287,11 @@
   function leftHtml(m) {
     var back = m.state === 'moved_back' || m.state === 'moving_back' || m.state === 'back_stopped';
     var stayed = back ? 'Not moved back' : (m.state === 'moving' ? 'Staying in ' : 'Stayed in ') + m.title;
+    // A video that is over there, whose subtitles or pictures are not, is not said to be unmoved.
+    function stuck(behind) { return m.stuck.filter(function (file) { return (file.reason === 'trailing') === behind; }); }
     return listHtml(stayed, m.left_files) +
-      listHtml(back ? 'Can’t be moved back yet' : 'Can’t be moved yet', m.stuck) +
+      listHtml(back ? 'Moved back, not yet complete' : 'Moved, not yet complete', stuck(true)) +
+      listHtml(back ? 'Can’t be moved back yet' : 'Can’t be moved yet', stuck(false)) +
       listHtml('Left behind', m.bare.map(function (which) {
         return { which: which, text: 'Their subtitles and pictures could not be moved.' };
       }));
@@ -290,6 +311,14 @@
       (parts.length > MANY_PARTS ? foldOf(card, 'lacks', 'Which episodes', which, open) : which) + '</div>';
   }
 
+  /* What is no longer offered once the card is closed. */
+  function closeNote(presses) {
+    var lost = [['go_on', 'go on'], ['move_back', 'move the files back'], ['get_missing', 'get the missing episodes']]
+      .filter(function (x) { return presses.indexOf(x[0]) !== -1; }).map(function (x) { return x[1]; });
+    return presses.indexOf('close') !== -1 && lost.length
+      ? '<p class="setg-row-sub">After Close you can’t ' + lost.join(' or ') + ' here.</p>' : '';
+  }
+
   function moveHtml(card, m, open, error, busy) {
     var going = m.state === 'moving' || m.state === 'moving_back';
     var count = m.moved + ' of ' + m.files + (m.state === 'moving_back' ? ' back' : ' moved') + (m.left && m.state === 'moving' ? ', ' + m.left + ' ' + one(m.left, 'stays', 'stay') : '');
@@ -302,7 +331,7 @@
       return button('data-press="' + p + '" data-k="' + p + '"', PRESSES[p], kind, busy && (busy === p ? true : 'other'));
     }).join('');
     return headHtml(m.title, statusOf(m)) + now + leftHtml(m) + lacksHtml(card, m, open) +
-      errorHtml(error) + (presses ? '<div class="stxl-ft">' + presses + '</div>' : '');
+      errorHtml(error) + (presses ? '<div class="stxl-ft">' + closeNote(m.presses) + presses + '</div>' : '');
   }
 
   /* ── The cards ── */
@@ -355,7 +384,14 @@
       have.forEach(function (el) { el.remove(); });
     }
 
-    function redraw() { if (box && box.isConnected) draw(box, lists.shows, lists.moves); }
+    /* What a press drew or scrolled takes no press at once, where it moved (core/dom.js). */
+    function shift(change) {
+      var still = MM.dom.moving();
+      change();
+      still();
+    }
+
+    function redraw() { if (box && box.isConnected) shift(function () { draw(box, lists.shows, lists.moves); }); }
 
     function seeError(key) {
       var node = box.isConnected && nodeOf(key);
@@ -363,14 +399,20 @@
       if (said) said.scrollIntoView({ block: 'nearest' });
     }
 
+    /* The card of the show's latest move. */
+    function moveOf(series) {
+      var move = lists.moves.filter(function (m) { return m.series_id === series; })
+        .sort(function (a, b) { return b.id - a.id; })[0];
+      return move && nodeOf('m|' + move.id);
+    }
+
     /* The card a press leaves, the move it began, or the one that took its place. */
-    function focusAfter(key, series, index) {
-      // With nothing left the view is drawn anew, without the cards.
-      if (!box.isConnected) { host.lost(); return; }
-      var move = lists.moves.filter(function (m) { return m.series_id === series; })[0];
-      var to = nodeOf(key) || (move && nodeOf('m|' + move.id)) || box.children[Math.min(index, box.children.length - 1)];
-      if (to) to.focus({ preventScroll: false });
-      else host.lost();
+    function focusAfter(key, series, index, still) {
+      // With nothing left the cards' box is gone.
+      if (!box.isConnected) { host.lost(still); return; }
+      var to = nodeOf(key) || moveOf(series) || box.children[Math.min(index, box.children.length - 1)];
+      if (to) to.focus({ preventScroll: still });
+      else host.lost(still);
     }
 
     /* *series*: of what the card asked or moved, which a read may have taken from it since. */
@@ -384,8 +426,16 @@
       redraw();
       MM.api.post(url, body).then(function (got) {
         busy.delete(key);
-        host.took(got);
-        if (held) focusAfter(key, series, index);
+        // A move's card takes the question's place on screen, wherever in the list it is drawn.
+        var spot = name === 'move' && box.isConnected ? host.spot(nodeOf(key)) : null;
+        shift(function () {
+          host.took(got);
+          var begun = name === 'move' && box.isConnected && moveOf(series);
+          if (begun) {
+            if (held) begun.focus({ preventScroll: true });
+            if (spot !== null) host.stand(begun, spot);
+          } else if (held) focusAfter(key, series, index);
+        });
         if (said) window.UIFeedback.success(said);
       }, function (err) {
         busy.delete(key);
@@ -398,6 +448,9 @@
           if (!box.isConnected || !nodeOf(key)) {
             errors.delete(key);
             window.UIFeedback.error(message);
+            // Someone else answered first: the view stays, and the focus goes no further than it must.
+            var at = document.activeElement;
+            if (held && (!at || at === document.body || !at.isConnected)) focusAfter(key, series, index, true);
           } else seeError(key);
         });
       });
@@ -418,13 +471,26 @@
       }
       var group = q.replace[of];
       window.UIFeedback.confirm({
-        title: 'Replace ' + files(group.files) + ' of ' + q.title + '?',
+        title: 'Replace ' + files(group.downloads) + goes(q, of) + '?',
         body: replaceLines(q, group).filter(Boolean).join(' '),
-        confirmLabel: 'Replace ' + files(group.files),
+        confirmLabel: 'Replace ' + files(group.downloads),
         confirmVariant: 'danger'
       }).then(function (yes) {
-        if (yes) send(files(group.files) + ' of ' + q.title + ' will be replaced' + (group.downloads ? ', each once its new copy is in.' : '.'));
+        if (yes) send(files(group.downloads) + goes(q, of) + ' will be replaced, ' + one(group.downloads, 'once its', 'each once its') + ' new copy is in.');
       });
+    }
+
+    function move(card, m, name) {
+      var send = function () { press(card, m.series_id, name, PRESSES[name], '/api/engine/show-moves/' + m.id, { press: name }, ''); };
+      if (name !== 'get_missing') return send();
+      var n = m.lacks.not_wanted;
+      window.UIFeedback.confirm({
+        title: 'Get ' + F.plural(n, 'missing episode') + ' of ' + m.title + '?',
+        body: (m.lacks.bytes ? one(n, 'It is', 'They are') + ' downloaded, about ' + bytes(m.lacks.bytes) + '. ' : '') +
+          'Films and shows may be deleted to make room.',
+        confirmLabel: 'Get ' + F.plural(n, 'episode'),
+        confirmVariant: 'danger'
+      }).then(function (yes) { if (yes) send(); });
     }
 
     function onClick(e) {
@@ -445,10 +511,7 @@
       var x = lists.shows.concat(lists.moves).filter(function (item) { return nodeKey(item) === card.getAttribute('data-mix'); })[0];
       if (!x) return;
       if (button.hasAttribute('data-answer')) answer(card, x, button);
-      else if (button.hasAttribute('data-press')) {
-        var name = button.getAttribute('data-press');
-        press(card, x.series_id, name, PRESSES[name], '/api/engine/show-moves/' + x.id, { press: name }, '');
-      }
+      else if (button.hasAttribute('data-press')) move(card, x, button.getAttribute('data-press'));
     }
 
     return { draw: draw, click: onClick };

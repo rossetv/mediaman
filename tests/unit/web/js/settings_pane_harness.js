@@ -85,10 +85,11 @@ function pane(opts) {
         insert: () => {},
       },
       reauth: { run: (f) => f() },
-      dom: { fold: () => {} },
+      dom: { placed() {}, moving: () => () => {}, fold: () => {} },
     },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   const load = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   load('core/api.js');

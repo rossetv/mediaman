@@ -28,6 +28,7 @@
 .stxl-ft { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 0 14px; border-top: 1px solid var(--hair); }
 .stxl-ft .btn { min-width: 92px; }
 .stxl-ft > .stxl-err { flex-basis: 100%; padding: 0; text-align: right; }
+.setg-pg .stxl-ft > .setg-row-sub { flex-basis: 100%; max-width: none; text-align: right; }
 .stxl-all { display: flex; justify-content: center; margin-top: 20px; }
 .setg-pg .tv-empty.stxl-done { display: grid; justify-items: center; gap: 2px; padding-block: 40px; }
 .stxl-done > .ico { margin-bottom: 10px; font-size: 32px; color: var(--success); }
@@ -68,8 +69,7 @@
 
 /* A show whose files are partly another's: the one question, and the moves. */
 .setg-pg .setg-card.stxl-mix { padding: 0 16px; }
-.stxl-mix:focus { outline: 0; }
-.stxl-mix:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -3px; }
+.stxl-mix:focus-visible { outline-offset: -3px; }
 [data-mixed]:not(:empty) + [data-filelist]:not(:empty) { margin-top: 22px; }
 .stxl-count { margin: 0; padding: 0; list-style: none; }
 .stxl-count li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--hair); font-size: 15px; line-height: 1.35; }
@@ -127,6 +127,7 @@
   .stxl-own { justify-content: flex-start; }
   .stxl-ep > .stxl-err { text-align: left; }
   .stxl-ft .btn { flex: 1; }
+  .setg-pg .stxl-ft > .setg-row-sub { text-align: left; }
   .stxl-all .btn, .stxl-mapf__a .btn { width: 100%; }
   .setg-pg .setg-row.stxl-ans { flex-direction: column; align-items: stretch; }
   .setg-pg .setg-row.stxl-ans > * { flex: none; }

@@ -49,6 +49,14 @@
     room: ['There’s no room for it.', 'There’s no room for any of them.']
   };
   var MAILED = 'You’ll get an email when it’s ready.';
+  // Why an episode that is here does not play.
+  var UNPLAYED = W.unplayed = {
+    unlisted: 'Not listed yet',
+    unset: 'Plex isn’t set up',
+    away: 'Disk isn’t connected',
+    lost: 'File can’t be found',
+    misfiled: 'Filed as another show'
+  };
   // Why a title the library holds has no Play, by what Plex answered.
   var PLEX_SAYS = {
     unreachable: 'Can’t reach Plex right now, so this can’t be played. Check back in a moment.',
@@ -201,8 +209,9 @@
 
   function standing(d, now, admin) {
     if (d.play && d.in_library) return shown('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
-    // Its files are here already: asking would fetch them a second time.
-    if (now.plex) return shown('none', '', null);
+    // Its files are here already: asking would fetch them a second time. A show's get asks
+    // only for the seasons that lack something.
+    if (now.plex && d.kind === 'movie') return shown('none', '', null);
     if (now.item) {
       if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', 'Out ' + day(now.airs, true), 'i-clock');
       return onItsWay(now.item, now, admin);
@@ -667,6 +676,7 @@
 
   W.episode = function (m, s, now) {
     now = now || {};
+    if (UNPLAYED[m.state]) return UNPLAYED[m.state];
     var p = s.part;
     var coming = s.coming || [];
     for (var i = 0; i < coming.length; i++) {

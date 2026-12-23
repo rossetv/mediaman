@@ -41,6 +41,7 @@ function load(opts = {}) {
     addEventListener() {}, removeEventListener() {},
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   doc.documentElement.clientWidth = 1400;
   vm.createContext(ctx);
   ['core/dom.js', 'downloads/say.js', 'title/words.js', 'watch/core.js', 'watch/spotlight.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));

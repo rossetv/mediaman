@@ -4,6 +4,7 @@ one read of it costs."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -505,6 +506,61 @@ def test_a_row_says_the_one_season_and_episode_or_how_many_of_each(
 
     item = row.item
     assert (item["season"], item["episode"], item.get("seasons")) == (season, episode, seasons)
+
+
+@pytest.mark.parametrize(
+    ("here", "coming", "season", "seasons"),
+    [
+        ([(1, 1), (1, 2), (2, 1)], [], None, [{"n": 1, "arrived": 2}, {"n": 2, "arrived": 1}]),
+        ([(1, 1), (1, 2)], [], 1, None),
+        ([(1, 1)], [(1, 2), (2, 1)], None, [{"n": 1, "missing": 1}, {"n": 2, "missing": 1}]),
+        ([(1, 1)], [(1, 2)], 1, None),
+    ],
+)
+def test_a_season_counts_as_missing_only_what_is_not_here(here, coming, season, seasons):
+    event = Event(
+        1, NOW, EventKind.IMPORTED, "", SHOW, "Small Hours",
+        episodes=tuple(EpisodeRef(*e) for e in here),
+    )  # fmt: skip
+
+    (row,) = _gathered(*(_queued("queued", s, n) for s, n in coming), arrived=[event])
+
+    assert (row.item["season"], row.item.get("seasons")) == (season, seasons)
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_a_season_a_copy_is_replacing_is_not_counted_as_missing(asked):
+    queued = [
+        _queued("queued", season, n, replaces_existing=True, asked=asked)
+        for season, n in ((1, 1), (2, 1), (2, 2))
+    ]
+
+    (row,) = _gathered(*queued)
+
+    assert row.item["seasons"] == [{"n": 1, "replacing": 1}, {"n": 2, "replacing": 2}]
+
+
+def test_of_several_seasons_only_those_that_lack_episodes_say_they_are_missing():
+    (row,) = _gathered(
+        _queued("queued", 1), _queued("queued", 2, replaces_existing=True, asked=True)
+    )
+
+    assert row.item["seasons"] == [{"n": 1, "missing": 1}, {"n": 2, "replacing": 1}]
+
+
+@pytest.mark.parametrize(("replaces", "counted"), [(True, "replacing"), (False, "missing")])
+def test_a_copy_that_waits_for_a_check_counts_what_it_would_replace_as_here(replaces, counted):
+    # Any kept copy puts its title to an admin.
+    q = _queued("needs_attention", 1, replaces_existing=replaces, kept=object())
+    q = replace(q, episodes=(EpisodeRef(1, 1), EpisodeRef(2, 1)))
+
+    rows = titles.gather(
+        {"hero": None, "queue": [], "upcoming": []},  # type: ignore[arg-type]
+        [{"title": q.title, "q": (q,)}],
+        (),
+    )
+
+    assert rows[0].item["seasons"] == [{"n": 1, counted: 1}, {"n": 2, counted: 1}]
 
 
 @pytest.mark.parametrize(

@@ -217,8 +217,8 @@
   function seasonsOf(item) {
     if (!item.seasons || item.seasons.length < 2) return null;
     return el('ul', 'dlp-seasons', item.seasons.map(function (s) {
-      var missing = s.missing === 1 ? '1 episode missing' : s.missing + ' episodes missing';
-      return el('li', '', [el('b', '', s.n === 0 ? 'Specials' : 'Season ' + s.n), el('span', '', missing)]);
+      var name = s.n === 0 ? 'Specials' : 'Season ' + s.n;
+      return el('li', '', [el('b', '', name), el('span', '', D.seasonCount(item, s))]);
     }));
   }
 
@@ -257,7 +257,7 @@
     // The question that takes another's place is not the one a finger already on its way meant.
     var asks = needs && item.kept ? item.kept.download : '';
     row._next = !!asks && row._asks !== undefined && row._asks !== asks;
-    if (row._next) row._moved = Date.now();
+    if (row._next) window.MM.dom.placed(row);
     row._asks = asks;
     part('main').setAttribute('aria-expanded', String(open));
     put(part('art'), [item.title, item.kind, item.poster_url], function () {
@@ -295,11 +295,9 @@
     var answer = answerOf(item);
     help.hidden = !needs && !error && !answer;
     var asked = needs && planFor(item, view) ? planFor(item, view).plan : '';
-    // From when a question stands there, or another list in it (panel.js).
-    if (asked && asked !== help._asked) help._askedAt = Date.now();
+    // The second tap of a double tap on Make room must not answer what it asked.
+    if (asked && asked !== help._asked) window.MM.dom.placed(help);
     help._ask = !!asked && asked !== help._asked;
-    // Where a plan stood, the buttons of a question come back under the same finger.
-    if (help._asked && !asked && needs && item.kept) row._moved = Date.now();
     help._asked = asked;
     var holds = [needs && item.can, needs && item.kept, needs && planFor(item, view), needs && view.busy[item.key], error, item.asks];
     put(help, holds, function () { return (needs ? helpOf(item, view) : [alertLine(error)]).concat(answer); });
@@ -453,8 +451,6 @@
       var dy = w.y - (r.top - top);
       var dx = w.x - r.left;
       if (Math.abs(dy) <= 0.5 && Math.abs(dx) <= 0.5) return;
-      // A row that has just slid under the finger was not the one meant (panel.js).
-      node._moved = Date.now();
       if (Math.abs(dy) > most) { most = Math.abs(dy); far = node; }
       node.animate({ transform: ['translate(' + dx + 'px,' + dy + 'px)', 'none'] }, { duration: 320, easing: push });
     });
@@ -469,6 +465,13 @@
 
   D.list = function (box, home) {
     return {
+      /* Which rows there are, which are open and what each is told under it: what else changes moves no other row. */
+      stands: function () {
+        return Array.prototype.filter.call(box.children, function (n) { return !n._gone; }).map(function (n) {
+          var help = n.querySelector('.dlp-row__help');
+          return [n.getAttribute('data-k'), n.className, help && !help.hidden ? help.childElementCount + help.textContent : ''].join();
+        }).join('\n');
+      },
       draw: function (view, quiet) {
         var active = document.activeElement;
         var had = active && box.contains(active) ? { node: active, row: active.closest('[data-k]'), act: active.getAttribute('data-act') } : null;

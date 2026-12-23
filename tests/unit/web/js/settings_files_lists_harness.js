@@ -88,6 +88,7 @@ async function page(view, data, answers, realHome) {
     return got instanceof Error ? Promise.reject(got) : Promise.resolve(JSON.parse(JSON.stringify(got)));
   };
   const ctx = {
+    performance,
     document: doc, console,
     setTimeout: (f, ms) => { if (!ms) setImmediate(f); else return timers.push({ f, ms }); },
     clearTimeout: (id) => { if (id) timers[id - 1] = null; },
@@ -127,7 +128,7 @@ async function page(view, data, answers, realHome) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  SCRIPTS.forEach((file) => {
+  ['core/dom.js', ...SCRIPTS].forEach((file) => {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });
   });
   // The password dialog is stood in for: what asks for it is what is looked at.
@@ -141,7 +142,7 @@ async function page(view, data, answers, realHome) {
   const top = () => doc.querySelectorAll('[data-files]').pop();
   const buttons = () => top().querySelectorAll('button');
   const seen = {
-    doc, F, MM: ctx.MM, calls, toasts, errors, dialogs, onWindow, opened: [], top, feedback: ctx.UIFeedback,
+    doc, F, MM: ctx.MM, ctx, calls, toasts, errors, dialogs, onWindow, opened: [], top, feedback: ctx.UIFeedback,
     waits: () => timers.filter(Boolean).map((t) => t.ms),
     waited: async () => { const last = timers.filter(Boolean).pop(); timers.fill(null); last.f(); await settle(); },
     go: async (to) => { ctx.MM.you.go(to); await settle(); },
@@ -205,7 +206,7 @@ function aQuestion(more) {
     state: 'asks', reading: null, reason: 'Some files here are Harbour Lights (2024).', files: 51, ours: 24, theirs: 24, untold: 3, kept: 0, replacing: 0,
     seasons: [{ season: 1, name: 'Season 1', files: 13, ours: 9, theirs: 3, untold: 1, kept: 0, replacing: 0, ours_which: '1–9', theirs_which: '10–12', untold_which: '13', why: [] }],
     move: { files: 22, bytes: 41e9, adds_show: true, copies: 0, stays: [{ reason: 'no_episode', files: 2, text: 'The other show has no such episode.' }] },
-    replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, all: { files: 25, downloads: 25, bytes: 18.8e9 }, may_remove: true },
+    replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, may_remove: true },
     keep: { files: 25 },
   }, more);
 }
@@ -233,10 +234,11 @@ const scenarios = {
   async otherShows() {
     const file = (id, asks) => ({ file_id: id, series_title: 'Example Show', season_number: 1, episode_number: id, episodes: 1, title_id: 1, shown: 'digest-' + id,
       title: 'Pilot', reason: 'This is Example Show (2024), not Example Show.', asks });
+    let held = [file(1, false), file(2, true)]; // what the server has, which a read gives
     const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 1 } }, {
-      'GET /api/engine/numbering-review': { episodes: [], others: [file(1, false), file(2, true)] },
-      'POST /api/engine/other-shows/1': new APIError('not_found', 'This file was dealt with already.', 404),
-      'POST /api/engine/other-shows/2': { ok: true, reason: 'Looking for the right one.', looked_for: true, others: [file(1, false), file(2, false)] },
+      'GET /api/engine/numbering-review': () => ({ episodes: [], others: held }),
+      'POST /api/engine/other-shows/1': () => { held = held.filter((x) => x.file_id !== 1); return new APIError('not_found', 'This file was dealt with already.', 404); },
+      'POST /api/engine/other-shows/2': () => ({ ok: true, reason: 'Looking for the right one.', looked_for: true, others: (held = [file(1, false), file(2, false)]) }),
     });
     const buttons = () => p.top().querySelectorAll('.stxl-file').map((li) => li.querySelectorAll('button').map((b) => b.textContent));
     const before = { buttons: buttons(), nav: p.nav(), settled: p.count('.stxl-done') };
@@ -699,19 +701,19 @@ const scenarios = {
     const backedOut = p.calls.length;
     yes = true;
     await p.press(p.top().querySelector('[data-k="replace"]'));
-    return { backedOut, said: asked[0].body, sent: p.calls[p.calls.length - 1][2], left: p.count('[data-mix]'), done: p.count('.stxl-done') };
+    return { backedOut, title: asked[0].title, said: asked[0].body, sent: p.calls[p.calls.length - 1][2], left: p.count('[data-mix]'), done: p.count('.stxl-done') };
   },
 
   async mixedLeftOut() {
     const none = aQuestion({
       other: null, move: null, untold: 0,
-      replace: { theirs: { files: 2, downloads: 0, bytes: 0 }, untold: { files: 0, downloads: 0, bytes: 0 }, all: { files: 2, downloads: 0, bytes: 0 }, may_remove: false },
+      replace: { theirs: { files: 2, downloads: 0, bytes: 0 }, untold: { files: 0, downloads: 0, bytes: 0 }, may_remove: false },
       keep: { files: 0 },
     });
     const doubtfulOnly = aQuestion({
       file_id: 813, series_id: 32, move: null,
       theirs: 0,
-      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 0 }, all: { files: 1, downloads: 1, bytes: 0 }, may_remove: false },
+      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 0 }, may_remove: false },
     });
     const reading = aQuestion({ file_id: 814, series_id: 33, state: 'reading', reading: { read: 4, of: 9 }, seasons: [], move: null, replace: null, keep: null });
     const p = await mixedPage(() => ({ shows: [none, doubtfulOnly, reading] }), {});
@@ -721,6 +723,74 @@ const scenarios = {
       words: cards.map((c) => c.textContent),
       waits: p.waits(),
     };
+  },
+
+  /* None of the other show's files is of a wanted episode; one doubtful file is. */
+  async mixedUnwanted() {
+    const p = await mixedPage(() => ({ shows: [aQuestion({
+      replace: { theirs: { files: 24, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, may_remove: true },
+    })] }), {});
+    return p.top().querySelectorAll('[data-answer]').map((b) => b.getAttribute('data-answer') + ' ' + (b.getAttribute('data-of') || ''));
+  },
+
+  /* What each answer, and Close, says of taking it back. */
+  async mixedUndo() {
+    const p = await mixedPage(() => ({
+      shows: [aQuestion()],
+      moves: [aMove('moved', { presses: ['move_back', 'get_missing', 'close'] }), aMove('stopped', { id: 5 }), aMove('moving', { id: 6 })],
+    }), {});
+    const [moved, stopped, moving, question] = p.top().querySelectorAll('[data-mix]');
+    return {
+      moved: moved.textContent, stopped: stopped.textContent, moving: moving.textContent,
+      answers: question.querySelectorAll('.stxl-ans').map((a) => a.textContent),
+      untold: question.querySelector('.stxl-untold').textContent,
+    };
+  },
+
+  async mixedGetMissing() {
+    const lacks = { episodes: 200, which: 'Season 1: 10–12', not_wanted: 179, bytes: 154e9 };
+    const p = await mixedPage(() => ({ moves: [aMove('moved', { lacks, presses: ['move_back', 'get_missing', 'close'] })] }), {
+      'POST /api/engine/show-moves/4': { ok: true, others: [], shows: [], moves: [] },
+    });
+    const asked = [];
+    let yes = false;
+    p.feedback.confirm = (how) => { asked.push(how); return Promise.resolve(yes); };
+    await p.press(p.top().querySelector('[data-press="get_missing"]'));
+    const backedOut = p.calls.length;
+    yes = true;
+    await p.press(p.top().querySelector('[data-press="get_missing"]'));
+    return { backedOut, title: asked[0].title, said: asked[0].body, sent: p.calls };
+  },
+
+  /* 15 files can't be told, of which something speaks against 7; 23 seasons, one of them the specials. */
+  async mixedNumbers() {
+    const season = (n) => ({ season: n, name: n ? 'Season ' + n : 'Specials', files: 2, ours: 1, theirs: 0, untold: 1, kept: 0, replacing: 0,
+      ours_which: '1', theirs_which: '', untold_which: '2', why: [] });
+    const p = await mixedPage(() => ({ shows: [aQuestion({
+      untold: 15, seasons: Array.from({ length: 23 }, (_, i) => season((i + 1) % 23)),
+      replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 7, downloads: 7, bytes: 8e8 }, may_remove: true },
+    })] }), {});
+    const card = p.top().querySelector('[data-mix]');
+    return {
+      counts: card.querySelector('.stxl-count').textContent, untold: card.querySelector('.stxl-untold').textContent,
+      move: card.querySelector('.stxl-ans').textContent, fold: card.querySelector('[data-open="seasons"]').textContent,
+      words: card.textContent,
+    };
+  },
+
+  /* Someone else answered first, and nothing else is asked about files: the episodes stay as they were. */
+  async mixedAnsweredElsewhere() {
+    let there = true;
+    const p = await page('settings/files/doubts', { doubts: { episodes: 1, shows: ['Tidewater'], show_count: 1, other_files: 1, files_to_check: 1 } }, {
+      'GET /api/engine/numbering-review': () => ({ episodes: [episode(2, 'Tidewater', 1, 4)], others: [], moves: [], shows: there ? [aQuestion()] : [] }),
+      'POST /api/engine/mixed-shows/812': () => { there = false; return new APIError('not_found', '', 404, null, { message: 'Dealt with already.' }); },
+    });
+    const before = p.top().querySelector('[data-show="2"]');
+    const keep = p.top().querySelector('[data-answer="keep"]');
+    keep.focus();
+    await p.press(keep);
+    const after = p.top().querySelector('[data-show="2"]');
+    return { drawnAnew: before !== after, focusThere: p.doc.activeElement === after, left: p.count('[data-mix]'), toasts: p.errors };
   },
 
   /* The two shows hold each other's same episodes: no file can move, and the server says why. */
@@ -789,6 +859,270 @@ const scenarios = {
       stuck: ['Season 2: 7', 'Season 2: 8'].map((which) => ({ which, reason: 'room', text })), bare: ['Season 1: 11'],
     })] }), {});
     return { words: p.top().querySelector('[data-mix]').textContent, text };
+  },
+
+  /* A video that is over there, whose subtitles are not, has its own heading. */
+  async mixedTrailing() {
+    const beside = 'Subtitles or pictures can’t follow yet: permission denied. mediaman tries again.';
+    const room = 'It can’t be moved now: the other disk has too little room. mediaman tries again.';
+    const p = await mixedPage(() => ({ moves: [aMove('moving', {
+      stuck: [{ which: 'Season 7: 1', reason: 'trailing', text: beside }, { which: 'Season 2: 7', reason: 'room', text: room }],
+    })] }), {});
+    return p.top().querySelectorAll('.stxl-left').map((n) => [n.querySelector('b').textContent, n.querySelector('small').textContent]);
+  },
+
+  /* Keep on the row of files being replaced takes that back: the card is read anew. */
+  async mixedTakenBack() {
+    const takeBack = async (cardBefore) => {
+      let back = false;
+      const row = { file_id: 901, title_id: 31, series_title: 'Harbour Lights (2005)', season_number: null, episode_number: null, episodes: 24, shown: 's',
+        title: null, which: 'Season 1: 1–24', reason: 'Looking for the right ones.', asks: false };
+      const p = await mixedPage(() => (back ? { shows: [aQuestion()] } : { others: [row], shows: cardBefore ? [aQuestion({ theirs: 0, replacing: 24 })] : [] }), {
+        'POST /api/engine/other-shows/901': () => { back = true; return { ok: true, reason: '', looked_for: false, others: [] }; },
+      });
+      const button = p.top().querySelector('[data-settle="keep"]');
+      button.focus();
+      await p.press(button);
+      return { card: p.top().querySelector('.stxl-count').textContent, said: p.toasts.map((t) => t.message), focus: p.doc.activeElement.getAttribute('data-mix') };
+    };
+    return { there: await takeBack(true), gone: await takeBack(false) };
+  },
+
+  /* Keep on the card of the only question, with a number in doubt above it. */
+  async mixedKeptLast() {
+    let kept = false;
+    const p = await mixedPage(() => ({ episodes: [episode(2, 'Tidewater', 1, 4)], shows: kept ? [] : [aQuestion()] }), {
+      'POST /api/engine/mixed-shows/812': () => { kept = true; return { ok: true, others: [], shows: [], moves: [] }; },
+    });
+    const button = p.top().querySelector('[data-k="keep"]');
+    button.focus();
+    const brought = [];
+    const usual = Node.prototype.scrollIntoView;
+    Node.prototype.scrollIntoView = function () { brought.push(this.getAttribute('data-show')); };
+    await p.press(button);
+    Node.prototype.scrollIntoView = usual;
+    const on = p.doc.activeElement.getAttribute('data-show');
+    return { on, inView: brought.includes(on) };
+  },
+
+  /* Keep on the only film's row, with a question about a show that has the film's number. */
+  async filmLanding() {
+    let rows = [{ file_id: 7, title_id: 31, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true }];
+    const other = aQuestion({ series_id: 44, file_id: 900 });
+    const p = await mixedPage(() => ({ others: rows, shows: [aQuestion(), other] }), {
+      'POST /api/engine/other-films/7': () => ({ ok: true, reason: '', looked_for: false, others: (rows = []) }),
+    });
+    const button = p.top().querySelector('[data-settle="keep"]');
+    button.focus();
+    await p.press(button);
+    return p.doc.activeElement.getAttribute('data-mix');
+  },
+
+  /* The second tap of a double tap, where the first brought another button under the finger. */
+  async secondTaps() {
+    // A tap as a browser tells of it: down, then the click that counts itself.
+    const tap = async (p, el) => { fire(p.doc, el, 'pointerdown'); click(p.doc, el, { detail: 1 }); await settle(); };
+    const usual = Node.prototype.getBoundingClientRect;
+    const rect = (top) => ({ top, bottom: top + 40, height: 40, left: 0, right: 20, width: 20 });
+    const clocked = (p) => { const clock = { now: 5000 }; p.ctx.performance = { now: () => clock.now }; return clock; };
+
+    // Keep on the first of three rows: the next slides up into its place.
+    const film = (id) => ({ file_id: id, title_id: id, film: true, series_title: 'Film ' + id, episodes: 1, shown: 's' + id, title: null, reason: 'May be another.', asks: true });
+    let rows = [film(1), film(2), film(3)];
+    const kept = (id) => () => ({ ok: true, reason: '', looked_for: false, others: (rows = rows.filter((x) => x.file_id !== id)) });
+    let p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 3, files_to_check: 3 } }, {
+      'GET /api/engine/numbering-review': { episodes: [], others: rows },
+      'POST /api/engine/other-films/1': kept(1), 'POST /api/engine/other-films/2': kept(2), 'POST /api/engine/other-films/3': kept(3),
+    });
+    let clock = clocked(p);
+    const lines = () => p.top().querySelectorAll('[data-file]');
+    Node.prototype.getBoundingClientRect = function () {
+      const li = this.closest('[data-file]');
+      return rect(li ? 100 + 80 * lines().indexOf(li) : 0);
+    };
+    const keep = (at) => lines()[at].querySelector('[data-settle="keep"]');
+    await tap(p, keep(0));
+    const on = p.doc.activeElement.tagName.toLowerCase();
+    clock.now += 150;
+    await tap(p, keep(0));
+    const atOnce = p.calls.length;
+    clock.now += 1000;
+    await tap(p, keep(0));
+    const row = { on, atOnce, later: p.calls.length };
+
+    // Move on the question: its move's card, with Stop, takes its place.
+    let moved = false;
+    p = await mixedPage(() => (moved ? { moves: [aMove('moving')] } : { shows: [aQuestion()] }), {
+      'POST /api/engine/mixed-shows/812': () => { moved = true; return { ok: true, others: [], shows: [], moves: [aMove('moving')] }; },
+      // The stand-in leaves each button where it is, to be tapped again.
+      'POST /api/engine/show-moves/4': { ok: true, others: [], shows: [], moves: [aMove('moving')] },
+    });
+    clock = clocked(p);
+    Node.prototype.getBoundingClientRect = () => rect(100);
+    await tap(p, p.top().querySelector('[data-answer="move"]'));
+    clock.now += 150;
+    await tap(p, p.top().querySelector('[data-press="stop"]'));
+    const card = { atOnce: p.calls.length };
+    clock.now += 1000;
+    await tap(p, p.top().querySelector('[data-press="stop"]'));
+    card.later = p.calls.length;
+
+    // Keep on the only row of a show's files: its question comes back under the finger.
+    let back = false;
+    const show = { file_id: 901, title_id: 31, series_title: 'Harbour Lights (2005)', season_number: null, episode_number: null, episodes: 24, shown: 's',
+      title: null, which: 'Season 1: 1–24', reason: 'Looking for the right ones.', asks: false };
+    p = await mixedPage(() => (back ? { shows: [aQuestion()] } : { others: [show] }), {
+      'POST /api/engine/other-shows/901': () => { back = true; return { ok: true, reason: '', looked_for: false, others: [] }; },
+      'POST /api/engine/mixed-shows/812': () => ({ ok: true, others: [], shows: [aQuestion()], moves: [] }),
+    });
+    clock = clocked(p);
+    await tap(p, p.top().querySelector('[data-settle="keep"]'));
+    clock.now += 150;
+    await tap(p, p.top().querySelector('[data-k="keep"]'));
+    const question = { atOnce: p.calls.length };
+    clock.now += 1000;
+    await tap(p, p.top().querySelector('[data-k="keep"]'));
+    question.later = p.calls.length;
+
+    // Show more: the first of the new rows comes where that button was.
+    const many = Array.from({ length: 14 }, (_, i) => film(i + 1));
+    p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 14, files_to_check: 14 } }, {
+      'GET /api/engine/numbering-review': { episodes: [], others: many },
+      'POST /api/engine/other-films/13': { ok: true, others: many },
+    });
+    clock = clocked(p);
+    Node.prototype.getBoundingClientRect = () => rect(100);
+    await tap(p, p.button('Show 2 more'));
+    clock.now += 150;
+    await tap(p, keep(12));
+    const more = { atOnce: p.calls.length };
+    clock.now += 1000;
+    await tap(p, keep(12));
+    more.later = p.calls.length;
+
+    // A press refused because the list had changed: it is drawn anew, another row in the first's place.
+    let held = [film(1), film(2)];
+    p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 2 } }, {
+      'GET /api/engine/numbering-review': () => ({ episodes: [], others: held }),
+      'POST /api/engine/other-films/1': () => { held = [film(2)]; return new APIError('changed', '', 409, null, { message: 'The list had changed.' }); },
+      'POST /api/engine/other-films/2': () => ({ ok: true, others: held }),
+    });
+    clock = clocked(p);
+    Node.prototype.getBoundingClientRect = function () {
+      const li = this.closest('[data-file]');
+      return rect(li ? 100 + 80 * lines().indexOf(li) : 0);
+    };
+    await tap(p, keep(0));
+    clock.now += 150;
+    await tap(p, keep(0));
+    const changed = { atOnce: p.calls.length };
+    clock.now += 1000;
+    await tap(p, keep(0));
+    changed.later = p.calls.length;
+
+    Node.prototype.getBoundingClientRect = usual;
+    return { row, card, question, more, changed };
+  },
+
+  /* After Move, where on the screen the move's card is, as the question stood in a view scrolled to 900. */
+  async mixedMoveSpot() {
+    const spot = async (questionTop) => {
+      let answered = false;
+      const p = await mixedPage(() => (answered ? { moves: [aMove('moving')] } : { shows: [aQuestion()] }), {
+        'POST /api/engine/mixed-shows/812': () => { answered = true; return { ok: true, others: [], shows: [], moves: [aMove('moving')] }; },
+      });
+      const scroller = p.top().closest('.stx__body');
+      const usual = Node.prototype.getBoundingClientRect;
+      const rect = (top, height) => ({ top, bottom: top + height, height, left: 0, right: 20, width: 20 });
+      scroller.scrollTop = 900;
+      // Once the question has gone there is only 100 left to scroll by.
+      Object.assign(scroller, { scrollHeight: 1800, clientHeight: 800 });
+      // The question is tall; the move's card is drawn at 1300 down the content, far from it.
+      Node.prototype.getBoundingClientRect = function () {
+        const key = this.getAttribute('data-mix') || '';
+        if (key === 'm|4') return rect(1300 - scroller.scrollTop, 200);
+        return key ? rect(questionTop, 900) : rect(0, 800);
+      };
+      // A tap on an iPhone leaves the focus where it was: not on the button.
+      await p.press(p.top().querySelector('[data-answer="move"]'));
+      Node.prototype.getBoundingClientRect = usual;
+      return { card: 1300 - scroller.scrollTop, scroll: scroller.scrollTop, room: p.top().querySelector('[data-others]').style.paddingBottom || '' };
+    };
+    return { inSight: await spot(120), beganAbove: await spot(-300), scrolledPast: await spot(-1000) };
+  },
+
+  /* The row a person is on stays put where the card above it grows as it is read anew. */
+  async rowStays() {
+    let kept = false;
+    const row = (id) => ({ file_id: id, title_id: 31, series_title: 'Harbour Lights (2005)', season_number: 1, episode_number: id - 900, episodes: 1, shown: 's' + id,
+      title: null, reason: 'Looking for the right one.', asks: false });
+    const p = await mixedPage(() => ({ others: kept ? [row(902), row(903)] : [row(901), row(902), row(903)], shows: [aQuestion(kept ? { replacing: 2 } : { replacing: 3 })] }), {
+      'POST /api/engine/other-shows/901': () => { kept = true; return { ok: true, reason: '', looked_for: false, others: [row(902), row(903)] }; },
+    });
+    const scroller = p.top().closest('.stx__body');
+    const usual = Node.prototype.getBoundingClientRect;
+    const rect = (top, height) => ({ top, bottom: top + height, height, left: 0, right: 20, width: 20 });
+    scroller.scrollTop = 900;
+    // The card is in sight above the rows, and 160 taller once it offers more.
+    const grown = () => (p.top().querySelector('.stxl-count').textContent.includes('Being replaced2') ? 160 : 0);
+    Node.prototype.getBoundingClientRect = function () {
+      if (this.getAttribute('data-mix')) return rect(1000 - scroller.scrollTop, 300 + grown());
+      const file = this.getAttribute('data-file');
+      if (file) return rect(1300 + grown() + (file.endsWith('903') ? 60 : 0) - scroller.scrollTop, 60);
+      return rect(0, 800);
+    };
+    const button = p.top().querySelector('[data-settle="keep"]');
+    button.focus();
+    await p.press(button);
+    const on = p.doc.activeElement;
+    const got = { on: on.getAttribute('data-file'), top: on.getBoundingClientRect().top };
+    Node.prototype.getBoundingClientRect = usual;
+    return got;
+  },
+
+  /* Only some of the other show's episodes are wanted. */
+  async mixedPartial() {
+    const p = await mixedPage(() => ({ shows: [aQuestion({
+      replace: { theirs: { files: 24, downloads: 14, bytes: 9e9 }, untold: { files: 0, downloads: 0, bytes: 0 }, may_remove: false },
+    })] }), {
+      'POST /api/engine/mixed-shows/812': { ok: true, others: [], shows: [], moves: [] },
+    });
+    const asked = [];
+    p.feedback.confirm = (how) => { asked.push(how); return Promise.resolve(true); };
+    const replace = p.top().querySelector('[data-k="replace"]');
+    const before = { button: replace.textContent, words: replace.closest('.stxl-ans').textContent };
+    await p.press(replace);
+    return Object.assign(before, { title: asked[0].title, said: asked[0].body, confirm: asked[0].confirmLabel, toast: p.toasts.map((t) => t.message) });
+  },
+
+  /* Files that are filed under another number where they go, said before Move is pressed. */
+  async mixedGoesIn() {
+    const q = aQuestion();
+    q.seasons[0].goes_in_as = [{ which: '10', as: 'episode 4' }, { which: '11 and 12', as: 'episodes 1 and 2 of Season 2' }];
+    const p = await mixedPage(() => ({ shows: [q, aQuestion({ series_id: 32, file_id: 813 })] }), {});
+    const [renumbered, plain] = p.top().querySelectorAll('[data-mix]');
+    const read = (card) => ({
+      move: card.querySelector('.stxl-ans').textContent,
+      line: card.querySelector('[data-open="s1"]').textContent,
+      season: card.querySelector('.stxl-season').textContent,
+    });
+    return { renumbered: read(renumbered), plain: read(plain) };
+  },
+
+  /* Nothing is surely the other show's: the doubtful files are answered by their own row alone. */
+  async mixedDoubtfulOnly() {
+    const p = await mixedPage(() => ({ shows: [aQuestion({
+      theirs: 0, move: null,
+      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 3, downloads: 3, bytes: 3e9 }, may_remove: false },
+      keep: { files: 3 },
+    })] }), {
+      'POST /api/engine/mixed-shows/812': { ok: true, others: [], shows: [], moves: [] },
+    });
+    const asked = [];
+    p.feedback.confirm = (how) => { asked.push(how); return Promise.resolve(true); };
+    const offered = p.top().querySelectorAll('[data-answer]').map((b) => b.getAttribute('data-answer') + ' ' + b.getAttribute('data-of'));
+    await p.press(p.top().querySelector('[data-k="replace-untold"]'));
+    return { offered, title: asked[0].title, sent: p.calls[p.calls.length - 1][2] };
   },
 
   async mixedMoved() {

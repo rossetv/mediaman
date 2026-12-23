@@ -1,53 +1,38 @@
-# Contributing to mediaman
+# Contributing
 
-Pull requests are welcome. For a non-trivial change, open a draft pull request that describes the approach first, so we can agree on it before you code.
+![Branch from main, run make check, open a pull request, and a merge to main publishes a new image. If CI is red, fix it and push again.](docs/images/contributing.svg)
 
-- Bugs: GitHub issues are off; send a pull request with a fix or a failing test, and say which commit or image (`sha-<commit>`) you ran, with logs minus secrets.
-- Security: report privately as [SECURITY.md](SECURITY.md) says, never in a public pull request.
+For anything big, open a draft pull request with your approach first. GitHub issues are off: report a bug with a pull request that fixes it, or one with a failing test. Security problems go [here](SECURITY.md) instead, in private.
 
-## Setup
+## Set up
 
-mediaman needs Python 3.12 and Node.js on `PATH` (one test runs `node --check` over the static JavaScript).
+You need Python 3.12 and Node.js.
 
 ```bash
 git clone https://github.com/rossetv/mediaman.git
 cd mediaman
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev]" "bandit[toml]" pip-audit
 ```
 
-To run it from source:
+## Run it
 
 ```bash
 mkdir -p data
-[ -f mediaman.key ] || openssl rand -hex 32 > mediaman.key   # reuse one key
+[ -f mediaman.key ] || openssl rand -hex 32 > mediaman.key
 export MEDIAMAN_SECRET_KEY="$(cat mediaman.key)" MEDIAMAN_DATA_DIR=./data MEDIAMAN_FORCE_SECURE_COOKIES=false
 mediaman-create-user   # once
-mediaman               # serves http://127.0.0.1:8282
+mediaman               # http://127.0.0.1:8282
 ```
 
-[docs/install.md](docs/install.md) covers running it for real.
+No Plex at hand? The [stand-in app](tests/e2e/watch/README.md) has a made-up library.
 
-## Checks
+## Check it
 
-CI requires every check below; `make check` runs them all. `bandit` and `pip-audit` come from `pip install "bandit[toml]" pip-audit`.
+`make check` runs what CI runs; `make help` lists the parts. After changing a dependency in `pyproject.toml`, run `bash scripts/pin-lock.sh` (needs Docker) and commit the result.
 
-```bash
-make check         # all of them
-make test          # pytest with coverage
-make lint          # ruff check
-make format-check  # ruff format --check
-make typecheck     # mypy src/mediaman
-make bandit        # bandit security scan
-make audit         # pip-audit on requirements.lock
-```
+## House style
 
-Changing a dependency in `pyproject.toml` needs `bash scripts/pin-lock.sh` (needs Docker; bumps every pin to the newest `pyproject.toml` allows), with the result committed, or CI fails.
-
-`pip install pre-commit && pre-commit install` runs ruff on staged files before each commit; mypy is CI's.
-
-## Standards
-
-Follow the conventions of the file you are editing. Prefer clear names over comments; comment only a why the code cannot show. New behaviour needs tests, and a bug fix a regression test. One logical change per commit and per pull request. Use [Conventional Commits](https://www.conventionalcommits.org/): imperative, lowercase, no trailing period.
-
-Branch from `main` (`fix/…`, `feat/…`), run `make check`, and keep the pull request description to what changed and why.
+- Follow the file you are in. Clear names over comments; comment only a why.
+- New behaviour comes with a test, and a fix with one that failed before it.
+- One change per commit and pull request, titled as a [Conventional Commit](https://www.conventionalcommits.org/): `fix(tv): keep the pointer hidden`.

@@ -446,6 +446,8 @@ def test_two_connected_apps_are_listed_and_each_is_revoked_with_the_list_ending_
     assert _connections_of(app, "sam") == ["Claude on the web"]
     assert _connections_of(app, "jo") == ["Claude on jo's laptop"]
 
+    # The row has only just come up there: a person's next press is later.
+    page.wait_for_timeout(450)
     _revoke_buttons(page).first.click()
     empty = page.locator(".yo-apps__empty")
     empty.wait_for(state="visible")

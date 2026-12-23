@@ -47,7 +47,7 @@ from mediaman.domain.engine.importing.transfer import (
     transfer,
 )
 from mediaman.domain.engine.importing.watching import Old, Playing, Watching
-from mediaman.domain.engine.library import mixed, moves, namesakes, store
+from mediaman.domain.engine.library import asking, mixed, moves, namesakes, store
 from mediaman.domain.engine.library.moves import CLAIMED, DONE, LEFT, MOVED, PLANNED, RECORDED
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.quality import Revision
@@ -71,6 +71,8 @@ GONE = "gone"
 CHANGED = "changed"
 #: A later look did not find it to be the other show's any more.
 CLEARED = "cleared"
+#: It would be another episode of the other show than a person was told.
+RENUMBERED = "renumbered"
 _EVICTED_NO_MORE = (
     "UPDATE engine_seasons SET evicted_at = NULL, evicted_by_audit_id = NULL"
     " WHERE evicted_at IS NOT NULL AND (series_id, season_number) IN"
@@ -209,7 +211,7 @@ class Mover:
                 (why, self._clock(), move_id),
             )
             conn.execute(
-                "UPDATE show_moves AS m SET state = ? WHERE id = ? AND state = ?"
+                "UPDATE show_moves AS m SET state = ?, doubted_since = NULL WHERE id = ? AND state = ?"
                 f" AND NOT EXISTS ({_GOING})",
                 (DONE, move_id, moves.RUNNING),
             )
@@ -361,6 +363,8 @@ class Mover:
                 places = plan.goes.get(file["file_id"])
                 if places is None:
                     _leave(conn, file, plan.stays.get(file["file_id"], GONE))
+                elif json.dumps(sorted(places)) != file["shown_at"]:
+                    _leave(conn, file, RENUMBERED)
                 else:
                     conn.execute(
                         "UPDATE show_move_files SET to_episodes = ? WHERE id = ?",
@@ -432,6 +436,9 @@ class Mover:
     def _mounts(conn: sqlite3.Connection, way: _Way) -> None:
         for side, path in ((way.here, way.at), (way.there, way.to)):
             if not _mounted(conn, side.root) or _dropped(conn, side, path):
+                if asks := asking.pages(conn).get(side.root):
+                    said = f"{asking.words(asks)} The move goes on after that."
+                    raise _Wait("asks", said, whole=True)
                 raise _Wait(
                     "disk",
                     f"The disk of {side.label} isn’t connected. The move goes on once it is.",
@@ -509,7 +516,7 @@ class Mover:
             or {e["id"] for e in was} != set(here)
         ):
             raise _Leave(GONE)
-        if not way.back and row["other_show_state"] not in namesakes.SURE:
+        if not way.back and not namesakes.is_anothers(conn, row):
             raise _Leave(CLEARED)
         _free(conn, there)
         marks = ", ".join("?" for _ in _OPEN)
@@ -626,7 +633,8 @@ class Mover:
             marks = json.loads(file["marks"])
         else:
             episodes = [(i, None) for i in json.loads(file["to_episodes"])]
-            marks = [None, None, None]
+            # A person's yes took the first show out of the question.
+            marks = [way.here.label, None, namesakes.MOVED]
         _free(conn, [i for i, _ in episodes])
         conn.execute(
             "UPDATE engine_episode_files SET series_id = ?, relative_path = ?, size_bytes = ?,"
@@ -686,9 +694,8 @@ class Mover:
         self._mounts(conn, way)  # a first copy that cannot be seen now is still there
         if stays and patient:
             raise _Wait(
-                "fault",
-                f"Its subtitles or pictures can’t be moved after it now: {stays}. mediaman tries"
-                " again.",
+                "trailing",
+                f"Subtitles or pictures can’t follow yet: {stays}. mediaman tries again.",
             )
         return bool(stays)
 

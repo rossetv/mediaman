@@ -103,14 +103,15 @@ def begin(conn: sqlite3.Connection, asked: Mixed, now: str) -> None:
             held.setdefault(row["id"], []).append((row["episode_id"], row["monitored"]))
         rows = {row["id"]: row for row in files}
         conn.executemany(
-            "INSERT INTO show_move_files (move_id, file_id, source_path, from_episodes, marks)"
-            " VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO show_move_files (move_id, file_id, source_path, from_episodes, shown_at,"
+            " marks) VALUES (?, ?, ?, ?, ?, ?)",
             [
                 (
                     move_id,
                     file_id,
                     rows[file_id]["relative_path"],
                     json.dumps(episodes),
+                    json.dumps(sorted(asked.plan.goes[file_id])),
                     json.dumps(
                         [
                             rows[file_id][mark]
@@ -154,13 +155,15 @@ def press(conn: sqlite3.Connection, move_id: int, what: str, now: str) -> None:
             raise Refused("not_now")
         if (to, back) != (state, row["back"]):
             conn.execute(
-                "UPDATE show_moves SET state = ?, back = ?, waiting = NULL, updated_at = ?"
+                "UPDATE show_moves SET state = ?, back = ?, waiting = NULL,"
+                " doubted_since = NULL, updated_at = ?"
                 " WHERE id = ?",
                 (to, back, now, move_id),
             )
             # What was stuck is tried again at once.
             conn.execute(
-                "UPDATE show_move_files SET waiting = NULL, tries = 0, retry_at = NULL"
+                "UPDATE show_move_files SET waiting = NULL, tries = 0, retry_at = NULL,"
+                " doubted_since = NULL"
                 " WHERE move_id = ?",
                 (move_id,),
             )

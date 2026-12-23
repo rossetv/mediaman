@@ -8,7 +8,7 @@ const vm = require('vm');
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/watch');
 // The rule of downloading.js the page shares, which a stand-in for its feed keeps.
 const realDownloading = (() => {
-  const c = { document: { getElementById: () => null }, window: {} };
+  const c = { document: { getElementById: () => null, addEventListener() {} }, window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(JS, '../core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, '../downloading.js'), 'utf8'), c);
   return c.window.MM.downloading;
@@ -52,7 +52,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
   };
   doc.dispatchEvent = (e) => { events.push({ type: e.type, q: e.detail.q }); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
   const ctx = {
-    document: doc, console, JSON, Array, Object, String, Math, Promise, Error, Infinity, URLSearchParams, parseFloat,
+    document: doc, performance, console, JSON, Array, Object, String, Math, Promise, Error, Infinity, URLSearchParams, parseFloat,
     setTimeout: (fn, ms) => { if (!ms) { setImmediate(fn); return -1; } timers.push({ fn, ms, on: true }); return timers.length; },
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].on = false; },
     setInterval: (fn) => every(fn),

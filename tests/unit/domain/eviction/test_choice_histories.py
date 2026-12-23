@@ -80,7 +80,7 @@ class _Shop:
     @property
     def tells(self) -> bool:
         """Whether it answers, and with all that it has."""
-        return self.shows and self.answer != "long" or self.answers == "empty"
+        return (self.shows and self.answer != "long") or self.answers == "empty"
 
     @property
     def shows(self) -> bool:

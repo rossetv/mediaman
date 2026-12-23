@@ -323,7 +323,9 @@ def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(
     [asked] = got["shows"]
     assert (asked["title"], asked["other"]) == ("Harbour Lights (2005)", "Harbour Lights (2024)")
     assert (asked["state"], asked["files"], asked["theirs"], asked["untold"]) == ("asks", 6, 4, 2)
-    assert asked["reason"] == "4 files here are Harbour Lights (2024), and 2 can’t be told."
+    assert asked["reason"] == (
+        "4 files here are Harbour Lights (2024), and mediaman can’t tell which show 2 are from."
+    )
     assert [(s["name"], s["theirs_which"], s["untold_which"]) for s in asked["seasons"]] == [
         ("Season 1", "1–2 and 4", "3"),
         ("Season 2", "", "1"),
@@ -332,13 +334,34 @@ def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(
     assert [w["reason"] for s in asked["seasons"] for w in s["why"]] == ["unsure", "taken"]
     assert asked["move"] is None and asked["keep"] == {"files": 6}
     assert {k: v["files"] for k, v in asked["replace"].items() if k != "may_remove"} == {
-        "theirs": 4, "untold": 2, "all": 6,
+        "theirs": 4, "untold": 2,
     }  # fmt: skip
     # Not even a file the other show has itself is replaced before a person says so.
     assert got["others"] == []
     [row] = _say(api, "replace", of="theirs").json()["others"][:1]
     assert "Looking for the right" in row["reason"] and not row["asks"]
     assert row["series_title"] == "Harbour Lights (2005)"
+
+
+def test_a_question_says_how_many_files_it_is_about_and_none_of_another_question(api, conn):
+    series, _ = _files(conn, (1, 1, "lacks"), (1, 2, "lacks"), (1, 3, "torn"), (1, 4, "beside"))
+    conn.execute(
+        "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2015)'"
+        " WHERE series_id = ? AND other_show_state = 'torn'",
+        (series,),
+    )
+    conn.commit()
+    asked = {q["other"]: q for q in api.get(REVIEW).json()["shows"]}
+    third, main = asked["Harbour Lights (2015)"], asked["Harbour Lights (2024)"]
+    assert third["reason"] == (
+        "1 file here may be Harbour Lights (2015), and mediaman can’t tell for sure."
+    )
+    assert (third["files"], third["untold"], third["keep"]["files"]) == (1, 1, 1)
+    assert (main["files"], main["theirs"], main["untold"]) == (3, 2, 1)
+    assert [w["text"] for q in (third, main) for s in q["seasons"] for w in s["why"]] == [
+        "The name has signs of Harbour Lights and of Harbour Lights (2015).",
+        "Most of this season is Harbour Lights (2024), and nothing shows this is Harbour Lights.",
+    ]
 
 
 def test_a_part_of_a_show_is_replaced_and_the_rest_kept(api, conn):
@@ -350,6 +373,8 @@ def test_a_part_of_a_show_is_replaced_and_the_rest_kept(api, conn):
     old = api.post(f"/api/engine/other-shows/{sure}", json={"replace": True, "shown": ""})
     assert old.status_code == 404
 
+    # No one press replaces what cannot be told with the rest.
+    assert _say(api, "replace").status_code == 404
     got = _say(api, "replace", of="theirs").json()
     assert [r["file_id"] for r in got["others"]] == [sure]
     assert [s["file_id"] for s in got["shows"]] == [unsure]
@@ -402,6 +427,87 @@ def two_shows(conn, tmp_path):
     return folder
 
 
+def test_a_question_says_what_a_title_is_a_sign_of_and_where_a_file_goes_under_another_number(
+    api, conn, two_shows
+):
+    def titles(older, newer):
+        for show, called in ((1, older), (2, newer)):
+            conn.executemany(
+                "UPDATE engine_episodes SET title = ? WHERE episode_number = ? AND series_id ="
+                " (SELECT id FROM engine_series WHERE tmdb_id = ?)",
+                [(title, n, show) for n, title in enumerate(called, 1)],
+            )
+
+    titles(["Episode 1", "Episode 2", "Lost Oar"], ["Salt Lantern", "Copper Tide", "Grey Anchor"])
+    for n, name in enumerate(
+        ("S01E01.Salt.Lantern", "S01E02.Copper.Tide", "S01E02.Grey.Anchor"), 1
+    ):
+        conn.execute(
+            "UPDATE engine_episode_files SET release_title = ? WHERE relative_path = ?",
+            (f"Harbour.Lights.{name}.1080p.WEB-GRP", f"{n}.mkv"),
+        )
+    conn.commit()
+    namesakes.look_over(conn, read=lambda _path: 3300.0)
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["reason"] == (
+        "3 files here seem to be Harbour Lights (2024): 2 names carry titles of its episodes."
+    )
+    assert asked["seasons"][0]["goes_in_as"] == []
+
+    titles(["Lost Oar"], ["Salt Lantern"])
+    conn.execute(
+        "UPDATE engine_episode_files SET release_title = 'Harbour.Lights.S01E03.Copper.Tide.WEB-GRP'"
+        " WHERE relative_path = '3.mkv'"
+    )
+    conn.execute(
+        "UPDATE engine_episode_files SET release_title = 'Harbour.Lights.S01E02.WEB-GRP'"
+        " WHERE relative_path = '2.mkv'"
+    )
+    conn.execute("UPDATE engine_episodes SET season_number = 2 WHERE title = 'Salt Lantern'")
+    conn.commit()
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["reason"] == "3 files here are Harbour Lights (2024)."
+    [season] = asked["seasons"]
+    assert season["goes_in_as"] == [{"which": "1", "as": "episode 1 of Season 2"}]
+
+
+@pytest.mark.parametrize("known", [(), (1,), (1, 2, 3)])
+def test_a_file_being_replaced_for_a_title_it_carries_is_not_said_to_be_the_other_shows(
+    api, conn, two_shows, known
+):
+    """The guide here has titles of its own for those that are *known*."""
+    names = ["Salt Lantern", "Copper Tide", "Grey Anchor"]
+    for n, name in enumerate(names, 1):
+        here = f"Lost Oar {n}00" if n in known else f"Episode {n}"
+        for tmdb, title in ((1, here), (2, name)):
+            conn.execute(
+                "UPDATE engine_episodes SET title = ? WHERE episode_number = ? AND series_id ="
+                " (SELECT id FROM engine_series WHERE tmdb_id = ?)",
+                (title, n, tmdb),
+            )
+        conn.execute(
+            "UPDATE engine_episode_files SET release_title = ? WHERE relative_path = ?",
+            (f"Harbour.Lights.S01E0{n}.{name.replace(' ', '.')}.1080p.WEB-GRP", f"{n}.mkv"),
+        )
+    conn.commit()
+    namesakes.look_over(conn, read=lambda _path: 3300.0)
+    [row] = _say(api, "replace", of="theirs").json()["others"]
+    told = {
+        0: "These 3 episodes seem to be Harbour Lights (2024): their names carry titles of its episodes.",
+        1: "These 3 episodes seem to be Harbour Lights (2024): 2 names carry titles of its episodes.",
+        3: "3 episodes are Harbour Lights (2024), not Harbour Lights (2005).",
+    }
+    assert row["reason"].startswith(told[len(known)])
+
+    # One alone.
+    conn.execute("UPDATE engine_episode_files SET other_show_state = NULL WHERE id > 1")
+    conn.commit()
+    [row] = api.get(REVIEW).json()["others"]
+    said = "seems to be Harbour Lights (2024): its name carries the title of one of its episodes."
+    fact = "is Harbour Lights (2024), not Harbour Lights (2005)."
+    assert row["reason"].startswith(f"This {fact if known else said}")
+
+
 def _moving(api):
     [move] = api.get(REVIEW).json()["moves"]
     return move
@@ -416,7 +522,7 @@ def test_the_files_of_the_other_show_are_moved_there_and_the_missing_ones_fetche
     assert asked["move"] == {
         "files": 3, "bytes": 16500, "adds_show": False, "copies": 0, "stays": [],
     }  # fmt: skip
-    assert asked["replace"]["all"] == {"files": 3, "downloads": 3, "bytes": 6900}
+    assert asked["replace"]["theirs"] == {"files": 3, "downloads": 3, "bytes": 6900}
     got = _say(api, "move").json()
     assert got["shows"] == []
     body = {"answer": "move", "shown": asked["shown"]}
@@ -521,9 +627,10 @@ def test_files_that_are_stuck_and_what_was_left_beside_one_are_said_and_the_miss
     now[0] += timedelta(minutes=6)
     mover.run()
     move = _moving(api)
-    assert (move["state"], move["moved"], move["to_go"]) == ("moving", 1, 2)
+    # Their videos are over there, so they count as moved; only what lies beside them waits.
+    assert (move["state"], move["moved"], move["to_go"]) == ("moving", 3, 0)
     assert [s["which"] for s in move["stuck"]] == ["Season 1: 1", "Season 1: 2"]
-    assert {s["reason"] for s in move["stuck"]} == {"fault"}
+    assert {s["reason"] for s in move["stuck"]} == {"trailing"}
     assert move["waiting"] == {k: move["stuck"][0][k] for k in ("reason", "text")}
 
     for _ in range(5):

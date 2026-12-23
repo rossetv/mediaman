@@ -8,7 +8,7 @@ const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const SCRIPTS = ['core/api.js', 'settings/views.js'].concat(
+const SCRIPTS = ['core/api.js', 'core/dom.js', 'settings/views.js'].concat(
   ['words', 'core', 'fix', 'run', 'home', 'connect', 'indexer'].map((n) => 'settings/downloading/' + n + '.js'),
 );
 
@@ -29,11 +29,21 @@ function parse(doc, into, html) {
         node.setAttribute(k, plain(v || ''));
       });
       open[open.length - 1].appendChild(node);
+      if (m[2] === 'input') node.value = node.getAttribute('value') || '';
       if (!m[4] && !/^(input|br|img)$/.test(m[2])) open.push(node);
     }
   }
 }
 Object.defineProperty(Node.prototype, 'innerHTML', { set(html) { this.textContent = ''; parse(this.ownerDocument, this, String(html)); } });
+const quoted = (text) => String(text).replace(/[&<>"]/g, (c) => Object.keys(ENTITIES).find((e) => ENTITIES[e] === c));
+function markup(node) {
+  if (node.nodeType === 3) return quoted(node.textContent);
+  const tag = node.tagName.toLowerCase();
+  const attrs = node.getAttributeNames().map((k) => ` ${k}="${quoted(node.getAttribute(k))}"`).join('');
+  return `<${tag}${attrs}>` + (tag === 'input' ? '' : node.childNodes.map(markup).join('') + `</${tag}>`);
+}
+Object.defineProperty(Node.prototype, 'outerHTML', { get() { return markup(this); } });
+Node.prototype.setSelectionRange = function (start, end) { this.selectionStart = start; this.selectionEnd = end; };
 
 const NOW = '2026-12-22T13:12:00+00:00';
 const INDEXER = {
@@ -97,12 +107,16 @@ async function page(first, answer = () => undefined) {
       if (got === 'never') return new Promise(() => {});
       if (got === undefined) got = url === '/api/engine/downloading' ? read : { ok: true };
       // Whatever answered with the whole page is what a later read gives.
-      if (got.problems) read = got;
-      const status = got.status || 200;
-      return Promise.resolve({ ok: status < 400, status, redirected: false, json: () => Promise.resolve(got) });
+      const respond = (body) => {
+        if (body.problems) read = body;
+        const status = body.status || 200;
+        return { ok: status < 400, status, redirected: false, json: () => Promise.resolve(body) };
+      };
+      return got.then ? got.then(respond) : Promise.resolve(respond(got));
     },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   doc.dispatchEvent = () => {};
   ctx.UIFeedback = {
     error: (m) => seen.toasts.push(m),
@@ -187,6 +201,81 @@ const scenarios = {
       problems: [problem('nzbget_off', { level: 'setup' })] }));
     return { groups: p.texts('.yo-group__head'), title: p.texts('.dlg-now__t')[0], rows: p.texts('.dlg-row'), marks,
       card: p.$('.dlg-now').textContent, held, off: { title: off.texts('.dlg-now__t')[0], card: off.$('.dlg-now').textContent } };
+  },
+
+  // What is typed into the early card's field while NZBGet is still being asked.
+  async typedEarly() {
+    const data = body([problem('indexer_key', { level: 'warn' })]);
+    const early = async (full) => {
+      let land;
+      const later = new Promise((resolve) => { land = resolve; });
+      const p = await page(data, (method, url) => (url === '/api/engine/downloading' ? later
+        : url.endsWith('?known=true') ? Object.assign({}, data, { checking: true }) : undefined));
+      const field = p.$('.dlg-fix .inp');
+      field.focus();
+      await p.type('half-a-ke');
+      field.setSelectionRange(2, 4);
+      return { p, land: async () => { land(full); await settle(); } };
+    };
+    const look = (p) => {
+      const i = p.$('.dlg-fix .inp');
+      return { value: i.value, focused: p.doc.activeElement === i, caret: [i.selectionStart, i.selectionEnd] };
+    };
+
+    const same = await early(data);
+    const sent = { type: 'submit', defaultPrevented: false };
+    fire(same.p.doc, same.p.$('.dlg-fix'), 'submit', { preventDefault() { sent.defaultPrevented = true; } });
+    await same.p.show('settings/general');
+    await same.p.show('settings/downloading');
+    const back = same.p.$('.dlg-fix .inp').value;
+    same.p.$('.dlg-fix .inp').focus();
+    same.p.$('.dlg-fix .inp').setSelectionRange(2, 4);
+    await same.land();
+
+    const other = await early(body([problem('nzbget_password_unreadable'), problem('indexer_key', { level: 'warn' })]));
+    await other.land();
+    const elsewhere = { value: other.p.$('.dlg-fix .inp').value, focused: other.p.doc.activeElement.getAttribute('class') };
+    other.p.D.data = data;
+    other.p.D.run.changed();
+
+    return { held: sent.defaultPrevented, back, landed: look(same.p), writes: same.p.writes(), elsewhere, returned: other.p.$('.dlg-fix .inp').value };
+  },
+
+  // The early card's address field, clicked and not typed into, as the full answer comes: with
+  // the address known from the start, and with it known only then.
+  async clickedAddress() {
+    const data = body([problem('indexer_address', { level: 'warn' })]);
+    const run = async (known) => {
+      let land;
+      const later = new Promise((resolve) => { land = resolve; });
+      const p = await page(data, (method, url) => (url === '/api/engine/downloading' ? later
+        : url.endsWith('?known=true') ? Object.assign({}, known, { checking: true }) : undefined));
+      const field = p.$('.dlg-fix .inp');
+      field.focus();
+      const early = field.value;
+      // Where a click in the field leaves the caret.
+      field.setSelectionRange(early.length ? 3 : 0, early.length ? 3 : 0);
+      land(data);
+      await settle();
+      const drawn = p.$('.dlg-fix .inp');
+      return { early, value: drawn.value, caret: [drawn.selectionStart, drawn.selectionEnd] };
+    };
+    const unaddressed = Object.assign({}, data, { indexers: [Object.assign({}, INDEXER, { base_url: '' })] });
+    return { known: await run(data), unknown: await run(unaddressed) };
+  },
+
+  // An address typed into the early card, and saved on the full one with no blur between.
+  async typedAddress() {
+    const data = body([problem('indexer_address', { level: 'warn' })]);
+    let land;
+    const later = new Promise((resolve) => { land = resolve; });
+    const p = await page(data, (method, url) => (url === '/api/engine/downloading' ? later
+      : url.endsWith('?known=true') ? Object.assign({}, data, { checking: true }) : undefined));
+    await p.type('other.example');
+    land(data);
+    await settle();
+    await p.submit();
+    return p.writes().slice(0, 1).map((write) => write[2]);
   },
 
   // What each place of the first view draws in which colour: the card's lead, the marks and the rows.

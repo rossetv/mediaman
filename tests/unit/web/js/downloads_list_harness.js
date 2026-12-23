@@ -60,6 +60,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
   const server = { answer, refuse: null, post: null, room: null };
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const win = {
+    performance: { now: () => clock },
     matchMedia: (q) => ({ matches: phone && q.includes('max-width'), addEventListener() {} }),
     setTimeout: (fn, ms) => { timers.push({ fn, at: clock + ms, ms }); return timers.length; },
     clearTimeout: (id) => { if (id) timers[id - 1] = null; },
@@ -128,6 +129,8 @@ function page({ phone = false, answer = answers.admin } = {}) {
     doc, win, chip, server, sent, panel, q, qa, row,
     async open(admin = true) { panel.open(chip, admin); await settle(); },
     async press(node) { click(doc, node); await settle(); },
+    // With a finger, where a click alone is a key's.
+    async tap(key, name) { const b = row(key).querySelector('[data-act="' + name + '"]'); fire(doc, b, 'pointerdown'); click(doc, b, { detail: 1 }); await settle(); },
     async act(key, name) { await p.press(row(key).querySelector('[data-act="' + name + '"]')); },
     async advance(ms) {
       const until = clock + ms;
@@ -539,10 +542,10 @@ const scenarios = {
     n.row('movie-502').querySelector('[data-act="use"]').focus();
     await n.act('movie-502', 'use');
     out.onFold = n.doc.activeElement.getAttribute('data-act');
-    await n.act('movie-502', 'use');
+    await n.tap('movie-502', 'use');
     out.soon = n.sent.posted.map((x) => x[1].download);
-    await n.advance(400);
-    await n.act('movie-502', 'use');
+    await n.advance(700);
+    await n.tap('movie-502', 'use');
     out.later = n.sent.posted.map((x) => x[1].download);
 
     const q = page({ answer: asks({ replaces: [12], more: 0 }) });
@@ -590,13 +593,22 @@ const scenarios = {
     await m.act('movie-502', 'room');
     out.both = { help, inside, got: m.sent.got.slice(-1)[0], plan: m.told('movie-502').help };
     out.both.words = m.row('movie-502').querySelector('.dlp-plan .dlp-fact').textContent;
-    await m.advance(600);
-    await m.act('movie-502', 'room-no');
-    await m.act('movie-502', 'use');
-    out.both.doubled = m.sent.posted.length;
-    await m.advance(400);
-    await m.act('movie-502', 'use');
-    out.both.meant = m.sent.posted.length;
+    const uses = () => m.sent.posted.filter((x) => x[0].endsWith('/use')).length;
+    out.both.taps = [];
+    for (const press of ['room-no', 'make']) {
+      if (!m.row('movie-502').querySelector('[data-act="' + press + '"]')) await m.act('movie-502', 'room');
+      await m.advance(1000);
+      m.row('movie-502').querySelector('[data-act="' + press + '"]').focus();
+      await m.tap('movie-502', press);
+      const before = uses();
+      const focus = m.doc.activeElement.getAttribute('data-act');
+      await m.tap('movie-502', 'use');
+      const doubled = uses() - before;
+      await m.advance(1000);
+      await m.tap('movie-502', 'use');
+      out.both.taps.push({ focus, doubled, meant: uses() - before });
+      await m.advance(1000);
+    }
 
     out.ends = [];
     for (const more of [{ found: true, evicts: true }, { found: true }, {}]) {
@@ -696,21 +708,21 @@ const scenarios = {
     const shown = p.row('movie-502').querySelector('.dlp-plan').textContent;
     const help = p.told('movie-502').help;
     const focus = p.doc.activeElement.className;
-    // A second tap, or a held Enter, just after the question comes answers it in no way.
-    await p.act('movie-502', 'make');
-    await p.act('movie-502', 'room-no');
-    await p.advance(599);
-    await p.act('movie-502', 'make');
+    // A tap just after the question comes answers it in no way.
+    await p.tap('movie-502', 'make');
+    await p.tap('movie-502', 'room-no');
+    await p.advance(299);
+    await p.tap('movie-502', 'make');
     const posted = p.sent.posted.length;
     const stands = p.told('movie-502').help;
-    await p.advance(1);
+    await p.advance(1000);
     p.server.post = () => Promise.reject(Object.assign(new Error('The list changed. Look again before removing.'), {
       error: 'changed', status: 409, data: { room: { ...plan, plan: 'bbbb', titles: plan.titles.slice(0, 1) } },
     }));
     await p.act('movie-502', 'make');
     const afterChange = { help: p.told('movie-502').help, errors: p.told('movie-502').errors };
     // The list changed under the finger: the same goes for the new one.
-    await p.act('movie-502', 'make');
+    await p.tap('movie-502', 'make');
     const postedAfterChange = p.sent.posted.length;
     await p.advance(600);
     p.server.post = () => Promise.resolve(changed(answers.admin, 'movie-502', { group: 'way', state: 'waiting_for_space', stuck: undefined, making: true, room: { disk: 'Films', need: 100, togo: 9663676416, share: 0 }, can: ['stop'] }));
@@ -920,6 +932,26 @@ const scenarios = {
       await settle();
     }
     return p.sent.later[0].what.body;
+  },
+
+  // What Stop's dialog says beside each season of one row, given as an argument.
+  async stopLines() {
+    const item = JSON.parse(process.argv[3]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    if (!p.row(item.key)) await p.press(p.q('[data-g="back"]'));
+    await p.act(item.key, 'fold');
+    await p.act(item.key, 'stop');
+    return p.sent.confirms[0].card.querySelectorAll('.keep-all-note').map((n) => n.textContent);
+  },
+
+  // What an opened row, given as an argument, says of each of its seasons.
+  async seasonLines() {
+    const item = JSON.parse(process.argv[3]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    await p.act(item.key, 'fold');
+    return p.row(item.key).querySelectorAll('.dlp-seasons li').map((li) => li.textContent);
   },
 
   async first() {

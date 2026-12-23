@@ -180,7 +180,7 @@
     }
     if (doubts.other_files) {
       var asks = doubts.files_to_check;
-      out += askRow(asks ? F.plural(asks, 'title') + ' to check' : F.plural(doubts.other_files, 'title') + ' being put right', asks ? 'Files that may be another title’s' : 'Files of another title', asks, opens('titles'));
+      out += askRow(asks ? F.plural(asks, 'title') + ' to check' : 'Files of another film or show', asks ? 'Files that may be another title’s' : 'Moves and replacements', asks, opens('titles'));
     }
     return out ? '<div class="yo-group stxf-top">' + out + '</div>' : '';
   }

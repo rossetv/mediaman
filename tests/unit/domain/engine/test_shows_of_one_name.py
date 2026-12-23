@@ -723,12 +723,13 @@ def test_a_file_put_in_the_place_of_one_a_person_had_replaced_is_not_deleted(wor
     ("release", "name", "how"),
     [
         (SILENT, "old.mkv", namesakes.HAS_OWN),
-        (None, f"{FILED}.mkv", namesakes.HAS_OWN),
+        # The title it was filed with is this show's, whatever it is: that leaves a doubt.
+        (None, f"{FILED}.mkv", namesakes.RUNS),
         (None, f"{YEAR_AFTER}.mkv", namesakes.HAS_OWN),
         # Read in from its files, which are named by the show they were filed under.
         (FILED, f"{FILED}.mkv", namesakes.RUNS),
-        # Its release and its length disagree.
-        (RIGHT, "old.mkv", namesakes.RUNS),
+        # Its release has the year of this show, and its length disagrees.
+        ("Harbour.Lights.2005.S01E01.1080p.WEB-DL.x264-GRP", "old.mkv", namesakes.RUNS),
     ],
 )
 def test_a_file_whose_name_does_not_give_it_away_is_found_by_its_length(world, release, name, how):
@@ -1151,7 +1152,7 @@ def test_an_admin_is_told_of_the_files_in_doubt_a_show_at_a_time(world):
         world.file(world.old, [world.eps[n]], name, name=f"{n}.mkv")
     world.look()
     told = namesakes.problems(world.conn)
-    assert len(told) == 1 and "3 files of Harbour Lights (2005) may" in told[0]
+    assert len(told) == 1 and told[0].startswith("Files of Harbour Lights (2005) may")
 
 
 def test_two_shows_of_one_title_get_a_folder_each_and_no_folder_is_renamed(world):
@@ -1382,8 +1383,9 @@ def test_an_answer_goes_by_what_is_known_of_a_file_whatever_is_done_about_it(
         assert world.state_of(file) in namesakes.NOT_THERE
         assert _line_of(world, file).against == line.against
     else:
-        assert world.state_of(file) == (None if known == namesakes.TAKEN else namesakes.KEPT)
-        assert _line_of(world, file) is None
+        # Keeping what is being replaced takes that back: it is asked about as before.
+        assert world.state_of(file) == known
+        assert _line_of(world, file).asks
 
 
 def test_an_answer_is_not_taken_for_a_file_of_which_more_is_known_than_was_shown(world):
