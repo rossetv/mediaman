@@ -20,7 +20,7 @@ from mediaman.domain.media_actions import jobs
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes import activity, downloads_act
+from mediaman.web.routes import activity, downloads_act, history
 from mediaman.web.routes.watch import manage_api
 from tests.unit.web.test_downloads_presses import (  # noqa: F401 - fixtures
     FILM,
@@ -48,6 +48,7 @@ def page(app_factory, conn):
         downloads_act.router,
         manage_api.router,
         activity.router,
+        history.router,
         conn=conn,
         state_extras={"templates": TEMPLATES},
     )
@@ -60,12 +61,22 @@ def page(app_factory, conn):
     return signed_in
 
 
-def _asked(conn, name: str, *, film: bool = True, seasons=None) -> None:
-    """What an ask of the pages writes: its line in the log, and the request."""
+def _asked(conn, name: str, *, film: bool = True, seasons=None, started: bool = True) -> None:
+    """What an ask of the pages writes: its line in the log, and the request, which *started*
+    what it asked for where nobody wanted that yet."""
     key, title = (FILM, "Ember Coast") if film else (SHOW, "Salt Road")
     with conn:
         log_audit(conn, title, "downloaded", f"Added '{title}' by {name}", actor=name)
-    requested.record(conn, name, key.kind, key.tmdb_id, now_utc(), asked_for=seasons)
+    requested.record(
+        conn,
+        name,
+        key.kind,
+        key.tmdb_id,
+        now_utc(),
+        started=started,
+        seasons=seasons,
+        asked_for=seasons,
+    )
 
 
 def _told(page, name: str) -> list[str]:
@@ -202,3 +213,35 @@ def test_an_undo_takes_the_cancelled_line_away_and_a_later_cancel_is_told(fake, 
     assert _told(page, "sam") == ["You asked for Ember Coast"]
     _switch_off(page, conn)
     assert "alex cancelled your request for Ember Coast" in _told(page, "sam")
+
+
+def test_a_take_back_that_leaves_the_title_coming_cancels_nothing(fake, page, conn):
+    fake.add_title(FILM)
+    _asked(conn, "sam")
+    _asked(conn, "maya", started=False)
+
+    assert _press(page("sam"), "movie-501", "forget").status_code == 200
+
+    assert _told(page, "alex") == ["maya asked for Ember Coast", "sam asked for Ember Coast"]
+
+
+def test_a_take_back_names_the_seasons_that_stopped_alone(fake, page, conn):
+    fake.add_title(SHOW)
+    _asked(conn, "sam", film=False, seasons=frozenset({1, 2}))
+    _asked(conn, "maya", film=False, seasons=frozenset({1}), started=False)
+
+    assert _press(page("sam"), "tv-601", "forget").status_code == 200
+
+    assert "sam cancelled Salt Road | Season 2" in _told(page, "alex")
+
+
+def test_history_holds_one_line_of_a_cancel_and_its_undo(fake, page, conn):
+    fake.add_title(FILM)
+    _asked(conn, "sam")
+    _stop(page, conn)
+    undone = page("alex").post("/api/watch/manage/tmdb-movie-501/wanted", json={"wanted": True})
+    assert undone.status_code == 200
+
+    said = page("alex").get("/api/history").json()["items"]
+
+    assert sorted(item["action"] for item in said) == ["download_cancelled", "downloaded"]

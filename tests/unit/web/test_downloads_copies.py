@@ -29,6 +29,7 @@ from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.library.catalog import clear_library_index
+from mediaman.domain.media_actions import jobs
 from mediaman.web import register_security_middleware
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import activity
@@ -96,7 +97,7 @@ def engine(home, conn, monkeypatch):
 
 @pytest.fixture
 def client(app_factory, conn, engine):
-    app = app_factory(downloads_copies.router, conn=conn)
+    app = app_factory(downloads_copies.router, downloads_act.router, conn=conn)
     register_security_middleware(app)
 
     def signed_in(name: str | None) -> TestClient:
@@ -489,3 +490,28 @@ def test_a_films_copy_says_whether_it_replaces_the_file_there(home, admin):
 
     assert (listed["takes"], listed["replaces"]) == ([], True)
     assert (chosen["takes"], chosen["replaces"]) == ([], True)
+
+
+@pytest.mark.parametrize("waits", [False, True], ids=["downloading", "waiting for room"])
+def test_a_stop_of_a_copy_chosen_by_hand_is_one_line_in_activity(
+    home, conn, engine, admin, monkeypatch, waits
+):
+    # The presses on a row hold the engine's getter by name.
+    monkeypatch.setattr(jobs, "running_engine", engine)
+    key = _film(home)
+    home.indexer(post(WEB))
+    if waits:
+        monkeypatch.setattr(unwritten, "free_on", lambda _folder: 0)
+        monkeypatch.setattr(allowance, "room_after_removals", lambda *_a: lambda _slots: 10**15)
+    (copy,) = _copies(_look(admin, key)).values()
+    took = _take(admin, key, copy["id"])
+    assert took.json()["chosen"]["waits_for_room"] is waits
+
+    stopped = admin.post(f"/api/downloads/{key}/stop", json={})
+
+    assert stopped.status_code == 200, stopped.text
+    days = activity.days(conn, viewer_for(conn, "alex"), datetime.now(UTC), UTC)
+    assert sorted(line.before for day in days for line in day.lines) == [
+        "You cancelled",
+        "You chose a copy of",
+    ]

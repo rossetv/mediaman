@@ -849,9 +849,12 @@ def cancel_request(
         again = {"search_seasons": sorted(named or {e.season for e in listed})}
     started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc(), every)
     forget_asked(key.kind, key.tmdb_id)
+    # What has stopped being fetched: of a film all of it where None.
+    ended: frozenset[int] | None = frozenset()
     if started != frozenset() and not too_late:
         try:
             _stop_started(conn, row, started)
+            ended = started
         except JobError as exc:
             # The request is gone, and the answer is the same: only an admin is told.
             logger.warning("downloads.cancelled_request_not_stopped key=%s: %s", key, exc.message)
@@ -865,9 +868,16 @@ def cancel_request(
             logger.warning("downloads.cancelled_request_not_read_again key=%s", key, exc_info=True)
         # It may have come in while it was pressed.
         too_late = bool(picked - before) and picked <= there
-    if not too_late:
-        of = again.get("search_seasons")
-        cancelled.note(conn, engine, key, user, of, copy="copy" in row.item, own=True)
+    # Cancelled is only what stopped: not what goes on for another, nor a copy, which never does.
+    if not too_late and ended != frozenset() and "copy" not in row.item:
+        if ended is None or key.kind == "movie":
+            cancelled.note(conn, engine, key, user, own=True)
+        else:
+            theirs = set(again.get("search_seasons") or {e.season for e in listed})
+            gone = theirs & ended
+            whole = "search_seasons" not in again and gone == theirs
+            if gone or (whole and requested.TO_COME in ended):
+                cancelled.note(conn, engine, key, user, None if whole else gone, own=True)
     return {
         "arrived": 0 if "copy" in row.item else sum(EpisodeRef(*e) in there for e in set(shown)),
         "all": too_late,
