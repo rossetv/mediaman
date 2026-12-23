@@ -391,5 +391,10 @@ def test_leaving_sends_what_waits_and_a_read_under_a_held_row_waits(seen) -> Non
 
 
 
+def test_the_keyboard_stays_in_the_page_when_the_button_pressed_goes(seen) -> None:
+    assert seen["orderFocus"] == {"all": "undo", "undone": "row:1"}
+
+
+
 def test_where_all_take_turns_the_line_says_who_hands_it_over(seen) -> None:
     assert "most of its day left" in seen["orderPlaces"]["level"]["line"]

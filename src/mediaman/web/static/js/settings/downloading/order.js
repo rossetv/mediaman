@@ -317,6 +317,7 @@
     var shared = levels.some(function (level) { return level.length > 1; });
     var ordered = levels.length > 1;
     var board = part('board');
+    var held = view.body.contains(document.activeElement) && document.activeElement.getAttribute('data-act');
     // Before anything is written: the foot's button moves with the cards.
     var before = from || (board.dlgHtml ? rects() : null);
     var all = ordered ? '<button type="button" class="btn btn--ghost btn--sm" data-act="all">Let all take turns</button>' : '';
@@ -325,14 +326,22 @@
     set(part('top'), shared ? '' : all);
     set(part('foot'), shared ? all : '');
     var undo = view.body.querySelector('[data-act="undo"]');
-    var had = document.activeElement === undo;
     undo.hidden = !view.history.length;
-    // What was focused has gone: the heading stands for the page.
-    if (had && undo.hidden) view.body.querySelector('h2').focus({ preventScroll: true });
     var html = boardHtml(data, levels, moved);
-    if (board.dlgHtml === html) return;
-    set(board, html);
-    if (before) glide(before, moved);
+    if (board.dlgHtml !== html) {
+      set(board, html);
+      if (before) glide(before, moved);
+    }
+    if (held) refocus(held, moved, undo);
+  }
+
+  /* Where the button pressed has gone or hidden, another in the view takes the keyboard. */
+  function refocus(act, moved, undo) {
+    var now = document.activeElement;
+    if (view.body.contains(now) && !now.hidden) return;
+    var next = act === 'all' ? view.body.querySelector('[data-act="all"]') || (!undo.hidden && undo)
+      : view.body.querySelector('[data-act="row:' + moved + '"]');
+    (next || view.body.querySelector('.dlgo-main')).focus({ preventScroll: true });
   }
 
   /* Writes *html* where it differs, keeping the focus on the same control, or on its row. */

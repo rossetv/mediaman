@@ -253,6 +253,20 @@ const scenarios = {
     return out;
   },
 
+  // Where the keyboard is after the pressed button has gone.
+  async orderFocus() {
+    const o = await ordering([10, 25, 40]);
+    const at = () => {
+      const el = o.p.doc.activeElement;
+      return o.p.top().contains(el) && !el.hidden ? el.getAttribute('data-act') : null;
+    };
+    const use = async (sel) => { o.p.$(sel).focus(); await o.p.press(sel); };
+    await use('[data-act="all"]');
+    const all = at();
+    await use('[data-act="undo"]');
+    return { all, undone: at() };
+  },
+
   // Left before the steps are sent, and read again while a row is held.
   async orderLeftAndHeld() {
     const left = await ordering([10, 25, 40]);
