@@ -11,15 +11,19 @@ as before, and one ffmpeg failed on is not tried again for a while.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import functools
 import logging
 import os
+import random
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
+from collections.abc import Iterator
 from typing import NoReturn
 from xml.etree.ElementTree import Element
 
@@ -35,8 +39,9 @@ WINDOW_S = 300
 UNREADABLE_S = 3600.0
 _TIMEOUT_S = 60.0
 _MAX_BYTES = 4 * 1024 * 1024
-# Each run reads the file from disk; more at once would slow the streams being played.
-_SLOTS = threading.BoundedSemaphore(2)
+# Each run reads the file from disk and can keep a core busy; two would slow the streams being
+# played and leave the pages none.
+_SLOTS = threading.BoundedSemaphore(1)
 # A window someone waits for waits a while for a slot; one made ready ahead waits longer.
 _WAIT_S = 20.0
 _AHEAD_WAIT_S = 60.0
@@ -181,18 +186,15 @@ def _extract(file: str, index: int, start_s: int, wait_s: float) -> str:
         *_copy(index, _NEVER_S, "/dev/null"),
     ]
     try:
-        done = subprocess.run(
-            [ffmpeg, *args],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            env=_ENV,
-            timeout=_TIMEOUT_S,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        # So little is read that only a slow disk takes this long; the file may be fine.
-        logger.warning("subtitles: reading a subtitle from its file took too long")
-        raise Busy("the disk is slow") from None
+        with _on_one_core():
+            done = subprocess.run(
+                [ffmpeg, *args],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                env=_ENV,
+                timeout=_TIMEOUT_S,
+                check=False,
+            )
     except (OSError, subprocess.SubprocessError) as exc:
         _failed(file, index, type(exc).__name__)
     finally:
@@ -200,6 +202,21 @@ def _extract(file: str, index: int, start_s: int, wait_s: float) -> str:
     if done.returncode not in (0, _READ_ENOUGH) or len(done.stdout) > _MAX_BYTES:
         _failed(file, index, f"ffmpeg exit {done.returncode}")
     return to_webvtt(done.stdout, (start_s, start_s + WINDOW_S))
+
+
+@contextlib.contextmanager
+def _on_one_core() -> Iterator[None]:
+    """Hold this thread, and so what it starts, to one core: ffmpeg's ``-threads`` limits only
+    its decoders, not the threads it reads and writes with."""
+    if sys.platform != "linux":
+        yield
+        return
+    cores = os.sched_getaffinity(0)
+    os.sched_setaffinity(0, {random.choice(sorted(cores))})
+    try:
+        yield
+    finally:
+        os.sched_setaffinity(0, cores)
 
 
 def _copy(index: int, from_s: int, to: str) -> tuple[str, ...]:

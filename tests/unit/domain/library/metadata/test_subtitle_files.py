@@ -4,6 +4,7 @@ tiny Matroska file made here for the real one, if present."""
 from __future__ import annotations
 
 import json
+import os
 import struct
 import sys
 import threading
@@ -200,17 +201,22 @@ def test_a_file_ffmpeg_fails_on_is_unreadable_and_not_tried_again(tmp_path, monk
     assert len(_calls(log)) == 1
 
 
-def test_a_read_that_takes_too_long_is_tried_again(tmp_path, monkeypatch, video):
+@pytest.mark.skipif(sys.platform != "linux", reason="cores are given out on Linux only")
+def test_ffmpeg_is_held_to_one_core_and_the_thread_that_ran_it_is_not(tmp_path, monkeypatch, video):
+    cores = os.sched_getaffinity(0)
+    out = tmp_path / "cores"
     script = tmp_path / "ffmpeg"
-    script.write_text("#!/bin/sh\nexec sleep 5\n")
+    script.write_text(
+        f"#!{sys.executable} -S\nimport os\n"
+        f"open({str(out)!r}, 'w').write(str(len(os.sched_getaffinity(0))))\n"
+    )
     script.chmod(0o755)
     monkeypatch.setattr(subtitle_files, "find_ffmpeg", lambda: str(script))
-    monkeypatch.setattr(subtitle_files, "_TIMEOUT_S", 0.05)
 
-    with pytest.raises(Busy):
-        subtitle_files.window(str(video), 3, 0)
+    subtitle_files.window(str(video), 3, 0)
 
-    assert subtitle_files.readable(str(video), 3) is True
+    assert out.read_text() == "1"
+    assert os.sched_getaffinity(0) == cores
 
 
 def test_a_file_that_is_not_there_or_not_named_whole_is_unreadable(tmp_path, monkeypatch):
