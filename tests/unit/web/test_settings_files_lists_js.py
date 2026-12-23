@@ -534,8 +534,9 @@ def test_a_second_tap_answers_nothing_that_the_first_brought_under_the_finger() 
     assert got["changed"] == {"atOnce": 1, "later": 2}
 
 
-def test_three_quick_taps_on_keep_settle_one_show_and_a_later_tap_is_heard() -> None:
-    assert _run("threeTaps") == {"atOnce": 1, "later": 2}
+def test_a_run_of_taps_on_keep_settles_one_show_and_a_later_tap_is_heard() -> None:
+    one = {"atOnce": 1, "later": 2}
+    assert _run("quickTaps") == {"three": one, "four": one, "slower": one}
 
 
 def test_a_card_has_one_line_for_the_files_of_another_question() -> None:
