@@ -295,11 +295,6 @@ def remove_jobs(
     return done
 
 
-def remove_job_file(path: str, *, category_root: str, mapper: PathMapper) -> Cleaned:
-    """Remove the one file at *path* from its job's folder, by remove_job_folder's guards."""
-    return _remove(path, category_root=category_root, mapper=mapper, folder=False)
-
-
 def remove_job_folder(path: str, *, category_root: str, mapper: PathMapper) -> Cleaned:
     """Remove the job folder at *path*, with everything in it.
 

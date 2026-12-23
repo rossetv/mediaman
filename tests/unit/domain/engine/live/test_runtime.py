@@ -28,10 +28,10 @@ from mediaman.domain.engine.clients.base import (
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.importing import watching, workers
+from mediaman.domain.engine.importing import workers
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.library import dubbed, mixed, moves, namesakes, presence, store
+from mediaman.domain.engine.library import dubbed, namesakes, presence, store
 from mediaman.domain.engine.live import config, runtime
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
@@ -39,7 +39,6 @@ from mediaman.domain.engine.metadata.tmdb import TmdbNotFoundError
 from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
-from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.platform.db import get_db
 from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_settings
@@ -1054,32 +1053,6 @@ def test_the_files_the_library_holds_are_looked_over_as_the_engine_starts(
 
     assert world.runtime.start() is not None
     world.wait_for(lambda: store.get_episode_file(conn, wrong)["other_show_state"] == "unsure")
-
-
-def test_an_on_engine_goes_on_with_a_move_between_two_shows(conn, monkeypatch, tmp_path, stopped):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-    nobody = PlayingNow(frozenset(), frozenset(), readable=True)
-    monkeypatch.setattr(runtime, "playing_now", lambda _conn, _sessions: nobody)
-    monkeypatch.setattr(watching, "COMING_BACK", timedelta(0))
-    root = store.add_root_folder(conn, "tv", str(tmp_path / "shows"), ISO)
-    episodes = []
-    for tmdb_id, year in ((71, 2005), (72, 2024)):
-        series = store.add_series(
-            conn, tmdb_id=tmdb_id, title="Harbour Lights", now=ISO, year=year,
-            runtime_minutes=year - 1980, root_folder_id=root, path=f"Harbour Lights ({year})",
-        )  # fmt: skip
-        episodes.append(store.add_episode(conn, series, 1, 1, title="Dawn"))
-    folder = tmp_path / "shows" / "Harbour Lights (2005)"
-    folder.mkdir(parents=True)
-    (folder / "a.mkv").write_bytes(b"video")
-    file = store.add_episode_file(conn, [episodes[0]], "a.mkv", ISO)
-    namesakes.look_over(conn, read=lambda _path: 44 * 60.0)
-    [line] = moves.questions(conn)
-    moves.begin(conn, mixed.look(conn, line), ISO)
-
-    assert world.runtime.start() is not None
-    world.wait_for(lambda: store.get_episode(conn, episodes[1])["file_id"] == file)
 
 
 @contextlib.contextmanager

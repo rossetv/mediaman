@@ -9,7 +9,7 @@ import pytest
 
 from mediaman.domain.engine.importing.run import Result, _tracking
 from mediaman.domain.engine.importing.select import find_grab
-from mediaman.domain.engine.library import dubbed, mixed, moves, namesakes, store
+from mediaman.domain.engine.library import dubbed, namesakes, store
 from tests.unit.domain.engine.test_mixed_shows import Home, _videos
 from tests.unit.domain.engine.test_shows_of_one_name import RIGHT
 
@@ -38,14 +38,6 @@ class _Dubs(Home):
         )
         self.conn.commit()
 
-    def asked(self) -> list[list[int]]:
-        """The files of each question."""
-        dubbed.look_over(self.conn)
-        return [line.files for line in namesakes.lines(self.conn) if line.asks]
-
-    def answer(self, file, *, replace) -> None:
-        namesakes.settle(self.conn, file, replace=replace)
-
 
 @pytest.fixture
 def show(conn, monkeypatch, tmp_path):
@@ -54,18 +46,6 @@ def show(conn, monkeypatch, tmp_path):
     yield w
     for runner in w.runners:
         runner.stop()
-
-
-def test_all_the_files_of_a_show_in_languages_nobody_asked_for_are_one_question(show):
-    dubs = [show.tagged(1), show.tagged(2, GERMAN, '["de"]')]
-    show.tagged(3, PLAIN, '["unknown"]')
-    assert show.asked() == [dubs]
-    [line] = namesakes.lines(show.conn)
-    assert line.dubbed and namesakes.asks(show.conn, line)
-    [said] = namesakes.problems(show.conn)
-    assert "Harbour Lights (2005)" in said and "language" in said
-    # It is no question of whose they are, which the files would be moved by.
-    assert moves.questions(show.conn) == []
 
 
 @pytest.mark.parametrize(
@@ -200,49 +180,6 @@ def test_a_file_replaced_for_its_language_counts_as_a_good_one_until_then(show):
     assert find_grab(show.conn, _tracking("later")).filled == {show.eps[0]}
     show.set(file, other_show_why=namesakes.LACKS)
     assert find_grab(show.conn, _tracking("later")).filled == frozenset()
-
-
-def test_a_yes_is_asked_again_where_another_file_is_wanted_since(show):
-    show.tagged(1)
-    show.tagged(2)
-    wanted = "UPDATE engine_episodes SET monitored = ? WHERE id = ?"
-    show.conn.execute(wanted, (0, show.eps[1]))
-    show.conn.commit()
-    [[first, second]] = show.asked()
-    [line] = namesakes.lines(show.conn)
-    show.conn.execute(wanted, (1, show.eps[1]))
-    show.conn.commit()
-    with pytest.raises(namesakes.Changed):
-        namesakes.settle(show.conn, first, replace=True, shown=line.shown)
-    assert show.state_of(first) == show.state_of(second) == namesakes.DUBBED
-    [line] = namesakes.lines(show.conn)
-    namesakes.settle(show.conn, first, replace=True, shown=line.shown)
-    assert show.state_of(second) == namesakes.ASKED
-
-
-def test_keep_takes_a_replacement_back_and_the_question_with_it(show):
-    show.tagged(1)
-    [[file]] = show.asked()
-    show.answer(file, replace=True)
-    [line] = namesakes.lines(show.conn)
-    assert line.dubbed and not line.asks
-    show.answer(file, replace=False)
-    assert show.asked() == [[file]]
-
-
-def test_a_file_that_is_another_shows_is_asked_about_as_that_alone(show):
-    show.add_newer()
-    theirs, dub = show.video("new", 1, release=DANISH.format(1)), show.tagged(2)
-    show.set(theirs, languages='["da"]')
-    # Whichever look comes first, how long it runs has the last word.
-    dubbed.look_over(show.conn)
-    show.look_over()
-    assert show.asked() == [[theirs], [dub]]
-    [about, language] = namesakes.lines(show.conn)
-    assert (about.dubbed, language.dubbed) == (False, True)
-    # On the card of whose the files are, the dub is this show's.
-    asked = mixed.look(show.conn, about)
-    assert (asked.count(mixed.THEIRS), asked.count(mixed.OURS)) == (1, 1)
 
 
 @pytest.mark.parametrize("newer", [55, 23], ids=["told by length", "runs alike"])

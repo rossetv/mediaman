@@ -132,17 +132,6 @@ def test_a_film_held_back_needs_attention(fake):
     assert catalog.download_view().state("movie", FILM.tmdb_id) == ("needs_attention", None)
 
 
-def test_a_film_a_copy_of_which_an_admin_has_to_say_of_needs_attention(fake):
-    fake.add_title(FILM)
-    ref = _grab(fake, _film())
-    fake.fail_in_doubt(ref, "a.mkv", "its name says another")
-    view = catalog.download_view()
-    assert view.state("movie", FILM.tmdb_id) == ("needs_attention", None)
-    # Another copy comes in meanwhile: that is what the title is at.
-    fake.progress(_grab(fake, _film("f2")), 1)
-    assert catalog.download_view().state("movie", FILM.tmdb_id)[0] == "downloading"
-
-
 def test_a_film_in_the_library_and_one_not_wanted(fake):
     fake.add_title(FILM)
     fake.finish(_grab(fake, _film()))

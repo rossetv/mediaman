@@ -14,9 +14,7 @@ between the watcher's last two reads.
 from __future__ import annotations
 
 import functools
-import json
 import logging
-import posixpath
 import sqlite3
 import threading
 from collections import defaultdict
@@ -29,7 +27,6 @@ from mediaman.domain.engine import api, config_store, failures
 from mediaman.domain.engine.api import (
     ANOTHERS,
     EVENTS_KEPT,
-    MAYBE_ANOTHER,
     NO_ROOM,
     STOPPED,
     UNNAMED_PACKS,
@@ -48,16 +45,10 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import LacksRoom
 from mediaman.domain.engine.importing.run import (
-    KEPT_SQL,
-    USED,
     disk_is_away,
-    is_not_placed,
-    let_go_past,
-    past_folders,
-    past_ref,
 )
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
-from mediaman.domain.engine.library import asking, of_others, presence, store
+from mediaman.domain.engine.library import asking, presence, store
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
@@ -72,11 +63,9 @@ from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import (
     GRAB_STATES,
     IMPORT_WAITS_SQL,
-    LET_GO_SQL,
     TRIED_ANOTHER,
     own_transaction,
 )
-from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 if TYPE_CHECKING:
@@ -84,9 +73,6 @@ if TYPE_CHECKING:
     from mediaman.domain.engine.live.runtime import RuntimeParts
 
 logger = logging.getLogger(__name__)
-
-# One for the process: a disk that hangs keeps a thread a download, and is waited for once.
-_room_reads: DiskReads[api.RoomLeft] = DiskReads(4, keeps=False)
 
 #: A read of the download client older than this is not shown: the client stopped answering.
 FRESH_S = 120.0
@@ -332,15 +318,6 @@ class LiveEngine:
             )
         return items
 
-    def kept_downloads(self) -> tuple[QueueItem, ...]:
-        conn = self._conn()
-        rows = conn.execute(
-            f"SELECT g.* FROM engine_grabs g WHERE {KEPT_SQL} ORDER BY g.id"
-        ).fetchall()
-        return tuple(
-            self._downloads(conn, rows, {}, {}, of_others.of_others(conn, rows, all_held=True))
-        )
-
     def events(
         self,
         after: int = 0,
@@ -399,7 +376,7 @@ class LiveEngine:
     def health(self) -> api.Health:
         from mediaman.domain.engine import health_check
         from mediaman.domain.engine.failures import held_problems
-        from mediaman.domain.engine.library import namesakes, plex_match
+        from mediaman.domain.engine.library import plex_match
         from mediaman.domain.library.scanner.repository.settings import (
             read_delete_allowed_roots_setting,
         )
@@ -437,7 +414,6 @@ class LiveEngine:
                 lines.append(api.NOT_REMOVED.format(title=title))
         lines += [
             *held_problems(conn),
-            *namesakes.problems(conn),
             *plex_match.problems(conn),
         ]
         packs = [
@@ -572,77 +548,6 @@ class LiveEngine:
             client=self._client(),
             mapper=self._parts.mapper,
         )
-
-    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> bool:
-        short = self.room_for_kept(ref) == "short"
-        actions.use_kept(
-            self._conn(),
-            self._parts.mode,
-            ref,
-            replace=replace,
-            now=self._clock(),
-            client=self._client(),
-            mapper=self._parts.mapper,
-            short=short,
-        )
-        if self._parts.watcher is not None:
-            self._parts.watcher.wake()  # its next round imports it
-        return short
-
-    def room_for_kept(self, ref: str, *, given: bool = False) -> api.RoomLeft:
-        actions._download(self._conn(), ref, kept=True)
-        # Apart, on a connection of its own: a page asks this, and a disk may hang.
-        look = _room_reads.read(
-            f"{ref} given" if given else ref,
-            lambda _: actions.room_for_kept(self._conn(), ref, self._clock(), given=given),
-        )
-        return look or "unknown"
-
-    def give_kept(self, ref: str) -> bool:
-        actions.give_kept(self._conn(), self._parts.mode, ref, now=self._clock())
-        return self.use_kept(ref)
-
-    def remove_others(self, refs: Collection[str]) -> int:
-        gone = actions.remove_others(self._conn(), self._parts.mode, refs, now=self._clock())
-        if gone and self._parts.watcher is not None:
-            self._parts.watcher.wake()  # it removes their folders
-        return gone
-
-    def answer_found(self, ref: str, *, use: bool) -> None:
-        _require_on(self._parts.mode)
-        wish = wishes.answer(self._conn(), ref, self._clock(), use=use)
-        if not use:
-            # A no is one wrong copy more, not a wish to try as many again.
-            self._parts.runner.press(wish.unit, anew=False)
-
-    def remove_kept(self, ref: str) -> bool:
-        return actions.remove_kept(
-            self._conn(),
-            self._parts.mode,
-            ref,
-            now=self._clock(),
-            client=self._client(),
-            mapper=self._parts.mapper,
-        )
-
-    def past_folders(self) -> api.PastFolders | None:
-        found = past_folders(self._conn())
-        if not found:
-            return None
-        largest = sorted(found, key=lambda folder: (-found[folder].get("bytes", 0), folder))
-        return api.PastFolders(
-            past_ref(found),
-            tuple(map(posixpath.basename, largest)),
-            sum(kept.get("bytes", 0) for kept in found.values()),
-            {posixpath.basename(at): found[at]["stays"] for at in largest if "stays" in found[at]},
-        )
-
-    def clear_past_folders(self, ref: str) -> None:
-        _require_on(self._parts.mode)
-        if not let_go_past(self._conn(), ref):
-            raise UnknownDownload("the folders of past downloads are others by now")
-        if self._parts.watcher is not None:
-            self._parts.watcher.wake()  # it deletes them
 
     def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         _require_on(self._parts.mode)
@@ -792,9 +697,7 @@ class LiveEngine:
         grabs: Sequence[sqlite3.Row],
         jobs: Mapping[str, DownloadJob],
         speeds: Mapping[str, int],
-        others: Mapping[int, of_others.Other] | None = None,
     ) -> list[QueueItem]:
-        """*others* are the shows of ``of_others`` that the kept ones are of."""
         if not grabs:
             return []
         episodes: dict[int, list[tuple[EpisodeRef, str]]] = defaultdict(list)
@@ -847,19 +750,14 @@ class LiveEngine:
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
                     asked=bool(g["asked"]),
-                    attention=NO_ROOM if _is_short(g) else attention,
+                    attention=attention,
                     disk_away=away,
                     asks=waiting.get(unit) if away else None,
-                    kept=reads.kept_copy(conn, g, (others or {}).get(g["id"]))
-                    if is_not_placed(g["state"], g["last_error"])
-                    else None,
                 )
             )
         return items
 
     def _status(self, grab: sqlite3.Row, job: DownloadJob | None) -> QueueStatus:
-        if grab["state"] == "held" and grab["last_error"] == USED and not _is_short(grab):
-            return QueueStatus.IMPORTING
         shown = _SHOWN[grab["state"]]
         if job is None or shown not in (QueueStatus.QUEUED, QueueStatus.DOWNLOADING):
             return shown
@@ -882,8 +780,6 @@ class LiveEngine:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
         progresses = _progress(conn, list(missing), self._parts.runner.waited_for())
-        doubted = _in_doubt(conn)
-        found_only = _in_question(conn, now)
         # One looked for with room for it says how that search ended.
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
@@ -900,7 +796,6 @@ class LiveEngine:
             progress = progresses[unit]
             slots = [None] if unit.kind == "movie" else [e for e, _ in held]
             asked = [(unit.kind, unit.title_id, slot) for slot in slots]
-            kept = next(filter(None, map(doubted.get, asked)), None)
             chosen = next(filter(None, map(said.get, asked)), None)
             no_space = progress.no_space or chosen is not None
             record = records.get(unit)
@@ -922,8 +817,6 @@ class LiveEngine:
                     if no_space
                     else ANOTHERS
                     if (unit.title_id, unit.season) in wary and unit.kind == "tv"
-                    else MAYBE_ANOTHER
-                    if kept is not None
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
@@ -948,52 +841,10 @@ class LiveEngine:
                         out_at=dates.get(unit) if unit.kind == "movie" else None,
                     ),
                     gave_up=gave_up_at is not None,
-                    kept=kept or next(filter(None, map(found_only.get, asked)), None),
                 )
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
         return items
-
-
-def _in_doubt(
-    conn: sqlite3.Connection,
-) -> dict[tuple[str, int, EpisodeRef | None], api.KeptCopy]:
-    """The films, and the episodes of shows, that a download kept in doubt is for, with the first
-    such download."""
-    rows = conn.execute(
-        "SELECT g.*, e.season_number AS season, e.episode_number AS number"
-        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
-        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        f" WHERE {KEPT_SQL} AND g.in_doubt = 1 ORDER BY g.id"
-    ).fetchall()
-    found: dict[tuple[str, int, EpisodeRef | None], api.KeptCopy] = {}
-    for r in rows:
-        episode = None if r["season"] is None else EpisodeRef(r["season"], r["number"])
-        kept = reads.kept_copy(conn, r)
-        if kept is not None:
-            found.setdefault((r["kind"], r["title_id"], episode), kept)
-    return found
-
-
-def _in_question(
-    conn: sqlite3.Connection, now: datetime
-) -> dict[tuple[str, int, EpisodeRef | None], api.KeptCopy]:
-    """The same with the first release found that waits for a person's word before room is made."""
-    found = _by_slot(conn, wishes.in_question(conn, now))
-    kept = {
-        wish.ref: api.KeptCopy(
-            wish.ref, wish.name, 1, wish.size, wish.doubt, found=True,
-            pick=wishes.pick_ended(conn, wish.unit.kind, wish.slots),
-        )
-        for wish in found.values()
-    }  # fmt: skip
-    return {slot: kept[wish.ref] for slot, wish in found.items()}
-
-
-def _is_short(grab: sqlite3.Row) -> bool:
-    """Whether there was no room for the kept download *grab* as a person said to use it, and no
-    import of it has begun since."""
-    return grab["last_error"] == USED and bool(json.loads(grab["kept_file"] or "{}").get("short"))
 
 
 def _by_slot(
@@ -1018,8 +869,7 @@ def _by_slot(
 
 
 def _turned_down(conn: sqlite3.Connection, units: Sequence[Unit]) -> set[Unit]:
-    """Those of *units* whose latest download, those kept unplaced aside, a person turned down for
-    another copy."""
+    """Those of *units* whose latest download a person turned down for another copy."""
     if not units:
         return set()
     wanted = set(units)
@@ -1030,7 +880,7 @@ def _turned_down(conn: sqlite3.Connection, units: Sequence[Unit]) -> set[Unit]:
             "SELECT g.kind, g.title_id, e.season_number, MAX(g.id), g.state, g.last_error"
             " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
             " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-            f" WHERE g.title_id IN ({_marks(chunk)}) AND NOT {KEPT_SQL} AND NOT {LET_GO_SQL}"
+            f" WHERE g.title_id IN ({_marks(chunk)})"
             " GROUP BY g.kind, g.title_id, e.season_number",
             chunk,
         ):

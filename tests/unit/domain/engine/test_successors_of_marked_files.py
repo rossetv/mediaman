@@ -4,18 +4,11 @@ the file goes in by itself."""
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import GrabRefused
-from mediaman.domain.engine.importing.run import (
-    KEPT_FOLDERS,
-    Importer,
-    Result,
-    not_placed_reason,
-)
+from mediaman.domain.engine.importing.run import Result
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import reads
 from tests.unit.domain.engine.test_dubbed_files import DANISH, _Dubs
@@ -106,58 +99,7 @@ def test_the_lengths_of_files_being_replaced_as_wrong_do_not_tell_how_long_the_s
     assert namesakes.runs_so_itself(*asked, read=lambda _p: None) is (mark is None)
 
 
-@pytest.mark.parametrize("mark", MARKS)
-def test_two_copies_that_run_alike_show_the_guide_wrong_whatever_a_wrong_file_there_runs(
-    show, mark
-):
-    """The guide says 58 minutes; two groups' copies run 30, and one alone would be too short."""
-    show.show_is(runtime_minutes=58)
-    old = _marked(show, mark)
-    first, second = (RIGHT.replace("-GRP", f"-{by}") for by in ("ONE", "TWO"))
-    done, _ = _comes(show, 30, there=58, release=first, tracking="one")
-    assert done.result is not Result.IMPORTED
-    with next(show.job.iterdir()).open("ab") as file:
-        file.write(b"no upload of the same bytes")
-    keep = show.job.with_name("one")
-    show.job.rename(keep)
-    show.job.mkdir()
-    show.conn.execute(
-        "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
-        (KEPT_FOLDERS, json.dumps({str(keep): {"by": ["one"]}})),
-    )
-    show.conn.commit()
-    real = Importer.__init__
-
-    def reads_both(self, *args, read, **parts):
-        def both(path):
-            return 30 * 60.0 if path.read_bytes().startswith(b"new video|one|") else read(path)
-
-        real(self, *args, read=both, **parts)
-
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(Importer, "__init__", reads_both)
-        done, _ = _comes(show, 30.5, there=58, release=second, tracking="two")
-    assert done.result is Result.IMPORTED and _file_of(show) != old
-
-
 # --- A copy that waits for a person ----------------------------------------
-
-
-def _held(conn, episodes, *, tracking="held", why="it runs 58 minutes, and the file there 43"):
-    series = conn.execute(
-        "SELECT series_id FROM engine_episodes WHERE id = ?", (episodes[0],)
-    ).fetchone()[0]
-    grab = state.begin_grab(
-        conn, tracking_id=tracking, kind="tv", title_id=series, release_title=f"Held.{tracking}",
-        origin="backlog", now=ISO, guid=tracking, episode_ids=episodes,
-    )  # fmt: skip
-    for step in ("completed", "importing", "failed"):
-        state.set_grab_state(conn, grab, step, ISO, our_fault=False)
-    kept = json.dumps({"file": "a.mkv", "videos": 1, "bytes": 5})
-    assert state.hold_failed_grab(
-        conn, grab, ISO, error=not_placed_reason(5, why), in_doubt=True, kept_file=kept
-    )
-    return grab
 
 
 def test_no_other_copy_is_looked_for_by_itself_while_one_waits_for_a_person(show):
@@ -167,22 +109,6 @@ def test_no_other_copy_is_looked_for_by_itself_while_one_waits_for_a_person(show
     _comes(show, 58, there=43, release="Harbour.Lights.S01E01.1080p.WEB-GRP")
     assert _asked(show) is not None
     assert show.next == [] and show.eps[0] not in show.missing()
-
-
-@pytest.mark.parametrize("origin", ["backlog", "retry", "rss"])
-def test_no_search_fetches_another_copy_while_one_waits_for_a_person(world, origin):  # noqa: F811
-    _held(world.conn, world.episodes[:1])
-    with pytest.raises(GrabRefused):
-        _take(world, _episode(world, 1, 1, on_disk=False), origin=origin)
-    # The other episode is fetched as ever, and so is this one for a person who asks for it now.
-    _take(world, _episode(world, 2, 1, on_disk=False), origin=origin)
-    _take(world, _episode(world, 1, 1, on_disk=False), origin="press")
-
-
-def test_another_is_fetched_once_the_one_that_waited_is_removed(world):  # noqa: F811
-    grab = _held(world.conn, world.episodes[:1])
-    state.set_grab_state(world.conn, grab, "cancelled", ISO, error="removed by request")
-    _take(world, _episode(world, 1, 1, on_disk=False))
 
 
 def test_a_download_stopped_for_others_like_it_is_not_fetched_again_at_once(world):  # noqa: F811
@@ -198,30 +124,6 @@ def test_a_download_stopped_for_others_like_it_is_not_fetched_again_at_once(worl
 
 
 # --- What counts as another show's ------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("why", "counts"),
-    [
-        ("it runs 58 minutes, and the file there 43", False),
-        (
-            "it runs 58 minutes, the source lists 44, and the length of the file there cannot"
-            " be read",
-            False,
-        ),
-        ("it runs 90 minutes, as Harbour Lights (2024) does", True),
-        ("its name says Harbour Lights (2024), and it runs 58 minutes", True),
-    ],
-)
-def test_a_copy_held_only_as_it_runs_unlike_the_file_there_is_not_counted_as_anothers(
-    show, monkeypatch, why, counts
-):
-    monkeypatch.setattr(failures, "WRONG_CAP", 1)
-    grab = _held(show.conn, show.eps[:1], why=why)
-    reason = f"{state.MAYBE_OTHER_SHOW}{why}"
-    state.add_blocklist(show.conn, "tv", show.old, "Held.held", ISO, guid="held", reason=reason)
-    assert bool(failures.seasons_with_wrong_copies(show.conn, show.old)) is counts
-    assert state.get_grab(show.conn, grab)["state"] == "held"
 
 
 # --- A copy held before -------------------------------------------------------

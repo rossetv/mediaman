@@ -44,7 +44,6 @@ from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.domain.engine.importing.run import (
     FINISH_AWAY,
     _old_file_at,
-    is_not_placed,
     waits_for_disk,
 )
 from mediaman.domain.engine.importing.select import _ARCHIVE
@@ -250,14 +249,10 @@ def still_to_write(
     libraries = library_disks(conn)
     roots = conn.execute("SELECT path FROM engine_root_folders").fetchall()
     unseen = frozenset(root for (root,) in roots if root not in libraries)
-    every = _looks(conn)
-    # All of it is here, and nothing imports it by itself.
-    stuck = {ref for ref, (g, _) in every.items() if is_not_placed(g["state"], g["last_error"])}
-    looks = {ref: look for ref, look in every.items() if ref not in stuck}
+    looks = _looks(conn)
     client = folders() if any(not steps for _, steps in looks.values()) else None
     olds = _old_files(conn)
     found: dict[str, tuple[DiskUse, ...] | None] = dict.fromkeys(looks)
-    found.update(dict.fromkeys(stuck, ()))
     # Those of one library and category are read together: a disk that hangs keeps one thread,
     # and the others' are read all the same.
     groups: dict[str, list[tuple[str, Callable[[], tuple[DiskUse, ...]]]]] = defaultdict(list)
@@ -290,7 +285,7 @@ def still_to_write(
         found.update(read.copy())
     _take_off_parts(looks, found, parts)
     after = _looks(conn)
-    return {ref: uses for ref, uses in found.items() if after.get(ref) == every[ref]}
+    return {ref: uses for ref, uses in found.items() if after.get(ref) == looks[ref]}
 
 
 def _none_on(unseen: Collection[str], folder: str) -> None:
@@ -613,17 +608,6 @@ def _in_sight(dest: str) -> bool:
         return True
     parts = Path(dest).parts
     return INCOMING in parts and Path(*parts[: parts.index(INCOMING)]).is_dir()
-
-
-def to_copy(root: str, size: int) -> DiskUse:
-    """What a finished download of *size* does to the disk of the library folder *root*, copied."""
-    return DiskUse(root, size, at_once=size + ROOM_MARGIN, fetched=True)
-
-
-def is_moved(folder: str, into: str) -> bool:
-    """Whether what is in *folder* only takes another name as it is put in the title's folder *into*;
-    False where a disk does not answer."""
-    return bool(_moves.read(f"{folder}\0{into}", lambda _: same_mount(folder, _nearest(into))))
 
 
 def _nearest(folder: str) -> str:

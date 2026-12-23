@@ -279,9 +279,6 @@ class EngineView(DownloadView):
             ]
             if live:
                 status = most_telling(live)
-        elif any(i.kept is not None and not i.kept.found for i in self._items(kind, tmdb_id)):
-            # Nothing comes, and what was found waits for an admin to say whether it is the title's.
-            return "needs_attention", None
         if status not in (ACTION_QUEUED, ACTION_DOWNLOADING):
             return status, None
         return status, found.progress or 0
@@ -373,7 +370,7 @@ class EngineView(DownloadView):
 
     def _told(self, item: QueueItem) -> Status:
         if item.status is QueueStatus.SEARCHING:
-            return "asked" if item.kept is None or item.kept.found else "needs_attention"
+            return "asked"
         # The pages this feeds have no word for paused.
         if item.status in (QueueStatus.QUEUED, QueueStatus.PAUSED):
             return "queued"

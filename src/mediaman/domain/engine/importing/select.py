@@ -18,7 +18,6 @@ MediaFiles/DiskScanService.cs, Copyright (c) Team Sonarr, GPL-3.0.
 from __future__ import annotations
 
 import functools
-import json
 import os
 import re
 import sqlite3
@@ -104,8 +103,8 @@ MAX_ENTRIES = 5000
 WHOLE = 0.65
 #: The share from which a video is the whole whatever its name says.
 SURE = 0.9
-#: How near each other the lengths of two videos of the same thing are.
-AGREES = 0.97
+#: How far apart, as a share of it, the lengths of two videos of the same thing are at most.
+AGREES = 0.1
 #: How many times its runtime a video runs that is not taken for it: a longer cut runs less.
 FAR_LONGER = 1.8
 #: How many times its runtime a video runs at most that fits it.
@@ -217,11 +216,6 @@ class GrabMatch:
     filled: frozenset[int] = frozenset()
     #: A person picked this very release, and so said that it is the title's.
     picked: bool = False
-    #: They said so of what it holds, which names and lengths left in doubt.
-    used: bool = False
-    #: The videos, by ``VideoFile.relative``, they said so of though told that each runs shorter than
-    #: is listed.
-    whole: frozenset[str] = frozenset()
     #: The show's own title, and every episode it has, which a season said by a name is read in.
     name: str = ""
     show_episodes: tuple[ShowEpisode, ...] = ()
@@ -260,8 +254,6 @@ class Reason(StrEnum):
     DUPLICATE = "duplicate"
     #: A disc's image or files, or a large file of no known type: a video mediaman cannot place.
     DISC = "disc"
-    #: Archives the client did not unpack.
-    PACKED = "packed"
     #: Shown by its length to be of another show of the same name: it goes with the folder.
     OTHER_SHOW = "other_show"
     #: It may be of another show of the same name.
@@ -288,8 +280,6 @@ class Left:
     reason: Reason
     #: What a person is told of it, as "it runs 50 of 100 minutes"; empty for none.
     detail: str = ""
-    #: It is left as it may be another title, or another episode, than what was asked for.
-    in_doubt: bool = False
 
 
 @dataclass(frozen=True)
@@ -312,9 +302,7 @@ class Selection:
 def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     """The grab *job* was added for, by its tracking id; None for a job mediaman did not add."""
     row = conn.execute(
-        "SELECT id, kind, title_id, release_title, state, picked, used,"
-        " CASE WHEN used THEN json_extract(kept_file, '$.by_length') END AS whole"
-        " FROM engine_grabs"
+        "SELECT id, kind, title_id, release_title, state, picked FROM engine_grabs"
         " WHERE tracking_id = ?",
         (job.tracking_id,),
     ).fetchone()
@@ -352,8 +340,6 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             years=frozenset([movie["year"]] if movie and movie["year"] else []),
             filled=frozenset([movie["id"]] if movie and there else []),
             picked=bool(row["picked"]),
-            used=bool(row["used"]),
-            whole=frozenset(json.loads(row["whole"] or "[]")),
         )
     episodes = conn.execute(
         "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
@@ -418,8 +404,6 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         years=frozenset(began | aired if began else ()),
         filled=frozenset(e["id"] for e in episodes if e["filled"]),
         picked=bool(row["picked"]),
-        used=bool(row["used"]),
-        whole=frozenset(json.loads(row["whole"] or "[]")),
         told=show.episodes if show else {},
         by_date=series is not None and posted_by_date(conn, series, daily=daily),
         daily=daily,
@@ -529,6 +513,11 @@ def has_program(root: Path) -> bool:
 
 
 # === Parts and copies ===
+
+
+def agree(one: float, other: float) -> bool:
+    """Whether two videos of the same name run so alike that the runtime listed is what is wrong."""
+    return abs(one - other) <= max(AGREES * max(one, other), 180)
 
 
 def copy_name(file: VideoFile) -> str:
@@ -693,19 +682,6 @@ class Videos:
             self._runs_as(file, ours, other) is Says.OURS for other in said.among
         )
 
-    def runs_as_named(self, file: VideoFile) -> bool:
-        """Whether *file* goes by the show's own name and runs as its season does, or its length
-        settles what its names contradict: enough to ask no person about one that takes no file's
-        place."""
-        ours, said = self._grab.show, self.whose(file)
-        if said.says is Says.OURS:
-            return True
-        if ours is not None and said.torn is not None:
-            return self._runs_as(file, ours, said.torn, named=True) is Says.OURS
-        return all(
-            self._by_own_name(other) and self._runs_itself(file, other) for other in said.among
-        )
-
     def _by_own_name(self, other: Show) -> bool:
         """Whether the release goes by the show's own name, and *other* only by it as well."""
         ours, release = self._grab.show, self._series(self._grab.release_title)
@@ -824,7 +800,7 @@ class Videos:
             or (said.named is Named.DOUBT and risk)
             or (said.named is Named.OTHER and (risk or not self._in_its_language(file, said)))
         ):
-            return Left(file, Reason.NOT_MAIN, f"its name says {said.title}", in_doubt=True)
+            return Left(file, Reason.NOT_MAIN, f"its name says {said.title}")
         ids, parsed = self.episodes(file), self._series(file.path.stem)
         titles = [e.title or "" for e in self._grab.episodes if e.id in ids]
         own = " ".join(filter(is_titled, titles))
@@ -849,7 +825,7 @@ class Videos:
             if e.id == named:
                 where = f"episode {e.number} of season {e.season}"
                 why = f"its name says {e.title}, which is {where}"
-                return Left(file, Reason.AMBIGUOUS, why, in_doubt=True)
+                return Left(file, Reason.AMBIGUOUS, why)
         return None
 
     def far_longer(self, file: VideoFile) -> Left | None:
@@ -864,9 +840,11 @@ class Videos:
         if length < FAR_LONGER * expected * max(1, len(told) / max(1, len(ids))):
             return None
         there = self._in_library(file)
+        if not there and self._runs_so_elsewhere(file):
+            return None
         than = f"and the file there {round(there / 60)}" if there else f"not the {listed} listed"
         why = f"it runs {round(length / 60)} minutes, {than}"
-        return Left(file, Reason.NOT_MAIN, why, in_doubt=True)
+        return Left(file, Reason.NOT_MAIN, why)
 
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
         """The grab's episodes the file's name gives (see _claim); None for a film's.
@@ -984,15 +962,15 @@ class Videos:
             return None
         if length >= SURE * expected:
             return True
-        ids = self.episodes(file)
         return self._may_be_whole(file) and (
-            length >= WHOLE * expected
-            or (file.relative in self._grab.whole and not self._beside_unmeasured(file))
-            or any(
-                min(length, other) >= AGREES * max(length, other)
-                for other in self._elsewhere.lengths(file, ids)
-            )
+            length >= WHOLE * expected or self._runs_so_elsewhere(file)
         )
+
+    def _runs_so_elsewhere(self, file: VideoFile) -> bool:
+        """Whether the same thing runs as long as *file* does in the library, or did in another
+        release: then the runtime listed is wrong."""
+        length = self.length(file) or 0
+        return any(agree(length, o) for o in self._elsewhere.lengths(file, self.episodes(file)))
 
     def _expected(self, file: VideoFile) -> float | None:
         """How long the whole of what *file* is taken to hold runs, in seconds: the longer of the
@@ -1038,17 +1016,13 @@ class Videos:
             and self._may_be_whole(file)
         )
 
-    def listed_wrong(self, file: VideoFile) -> bool:
-        """Whether the stored runtime alone speaks against *file*, and may be what is wrong: a
-        person can tell. A file in the library that is far longer, or of no known length, is not
-        given up for that."""
-        return (
-            self.lone_short(file)
-            and _named_aside(file) is None
-            and (self.length(file) or 0) >= WHOLE * self._in_library(file)
-            and not self._beside_unmeasured(file)
-            and self.other_title(file) is None
-        )
+    def by_length(self, file: VideoFile) -> bool:
+        """Whether nothing but how long it runs speaks against *file*."""
+        if (self._kind == "tv" and not self.episodes(file)) or self.other_show(file):
+            return False
+        if self.lone_short(file):
+            return self.other_title(file) is None
+        return self.other_title(file) is None and self.far_longer(file) is not None
 
     def short(self, file: VideoFile) -> str:
         """How *file* falls short of the whole, for a person; empty when nothing says it does."""
@@ -1383,8 +1357,6 @@ def select_files(
     Videos.choose takes one. One that could not be opened is chosen like any other where no
     runtime is known, but named in ``unchecked``.
 
-    Where a person said that what it holds is the title's, no name or length speaks against that.
-
     When nothing is chosen, the samples and extras are flagged too, so a job never ends
     with nothing imported and nothing to look at.
     """
@@ -1393,17 +1365,16 @@ def select_files(
     flagged: list[Left] = []
     kept: list[VideoFile] = []
     others: list[Left] = []
-    said = grab.used
     for file in files:
-        if other := None if said else videos.other_show(file):
+        if other := videos.other_show(file):
             flagged.append(other)
         elif aside := videos.aside(file):
             skipped.append(Left(file, aside))
         elif videos.check(file) is SampleResult.SAMPLE:
             skipped.append(Left(file, Reason.SAMPLE))
-        elif other := None if said else videos.other_title(file):
+        elif other := videos.other_title(file):
             others.append(other)
-        elif longer := None if said else videos.far_longer(file):
+        elif longer := videos.far_longer(file):
             flagged.append(longer)
         else:
             kept.append(file)

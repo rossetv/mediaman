@@ -3,7 +3,6 @@ and the numbering review."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -12,12 +11,9 @@ import pytest
 from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine import current
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.importing.mover import Mover
-from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
-from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.web.routes.settings import engine_media, router
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -591,52 +587,6 @@ def _moving(api):
     return move
 
 
-def test_the_files_of_the_other_show_are_moved_there_and_the_missing_ones_fetched_only_when_asked(
-    api, conn, two_shows, monkeypatch
-):
-    engine = MagicMock()
-    monkeypatch.setattr(current, "engine", lambda: engine)
-    [asked] = api.get(REVIEW).json()["shows"]
-    assert asked["move"] == {
-        "files": 3, "bytes": 16500, "adds_show": False, "copies": 0, "stays": [],
-    }  # fmt: skip
-    assert asked["replace"]["theirs"] == {"files": 3, "downloads": 3, "bytes": 6900}
-    got = _say(api, "move").json()
-    assert got["shows"] == []
-    body = {"answer": "move", "shown": asked["shown"]}
-    again = api.post(f"/api/engine/mixed-shows/{asked['file_id']}", json=body)
-    assert (again.status_code, len(again.json()["moves"])) == (200, 1)
-    move = _moving(api)
-    assert (move["state"], move["to_go"], move["presses"]) == ("moving", 3, ["stop"])
-    assert (move["stuck"], move["bare"], move["waiting"]) == ([], [], None)
-    closed = api.post(f"/api/engine/show-moves/{move['id']}", json={"press": "close"})
-    assert (closed.status_code, closed.json()["error"]) == (409, "not_now")
-
-    nobody = PlayingNow(frozenset(), frozenset(), readable=True)
-    now = [datetime(2026, 1, 1, 12, tzinfo=UTC)]
-    mover = Mover(
-        lambda: conn, add_show=MagicMock(), playing=lambda _c: nobody, request_scan=MagicMock(),
-        clock=lambda: now[0].isoformat(),
-    )  # fmt: skip
-    now[0] += timedelta(minutes=6)
-    mover.run()
-    move = _moving(api)
-    assert (move["state"], move["moved"], move["left_files"]) == ("moved", 3, [])
-    assert move["lacks"] == {
-        "episodes": 3, "which": "Season 1: 1–3", "not_wanted": 3, "bytes": 6900,
-    }  # fmt: skip
-    assert move["presses"] == ["move_back", "get_missing", "close"]
-    engine.set_episodes_wanted.assert_not_called()
-
-    url = f"/api/engine/show-moves/{move['id']}"
-    assert api.post(url, json={"press": "get_missing"}).status_code == 200
-    [key, episodes, wanted] = engine.set_episodes_wanted.call_args.args
-    assert (key.tmdb_id, len(episodes), wanted) == (1, 3, True)
-    assert api.post(url, json={"press": "stop"}).json()["error"] == "not_now"
-    assert api.post(url, json={"press": "close"}).json()["moves"] == []
-    assert api.post(url, json={"press": "move_back"}).status_code == 404
-
-
 def test_only_what_was_shown_is_moved(api, conn, two_shows, monkeypatch):
     monkeypatch.setattr(current, "engine", MagicMock)
     theirs = store.list_episodes(conn, 2)[0]["id"]
@@ -681,49 +631,6 @@ def _live(monkeypatch):
     )  # fmt: skip
     monkeypatch.setattr(current, "engine", lambda: LiveEngine(parts))
     return pressed
-
-
-def test_files_that_are_stuck_and_what_was_left_beside_one_are_said_and_the_missing_wanted(
-    api, conn, two_shows, monkeypatch
-):
-    pressed = _live(monkeypatch)
-    for n in (1, 2):
-        (two_shows / f"{n}.en.srt").write_text("words")
-    assert _say(api, "move").status_code == 200
-    nobody = PlayingNow(frozenset(), frozenset(), readable=True)
-    now = [datetime(2026, 1, 1, 12, tzinfo=UTC)]
-
-    def no_subtitles(src, dest, **kw):
-        if src.endswith(".srt"):
-            return Failed(Failure.PERMISSION_DENIED, "no")
-        return transfer(src, dest, **kw)
-
-    mover = Mover(
-        lambda: conn, add_show=MagicMock(), playing=lambda _c: nobody, request_scan=MagicMock(),
-        clock=lambda: now[0].isoformat(), move=no_subtitles,
-    )  # fmt: skip
-    now[0] += timedelta(minutes=6)
-    mover.run()
-    move = _moving(api)
-    # Their videos are over there, so they count as moved; only what lies beside them waits.
-    assert (move["state"], move["moved"], move["to_go"]) == ("moving", 3, 0)
-    assert [s["which"] for s in move["stuck"]] == ["Season 1: 1", "Season 1: 2"]
-    assert {s["reason"] for s in move["stuck"]} == {"trailing"}
-    assert move["waiting"] == {k: move["stuck"][0][k] for k in ("reason", "text")}
-
-    for _ in range(5):
-        now[0] += timedelta(hours=2)
-        mover.run()
-    move = _moving(api)
-    assert (move["state"], move["stuck"]) == ("moved", [])
-    assert move["bare"] == ["Season 1: 1", "Season 1: 2"]
-    assert (pressed, move["lacks"]["not_wanted"]) == ([], 3)
-
-    url = f"/api/engine/show-moves/{move['id']}"
-    [move] = api.post(url, json={"press": "get_missing"}).json()["moves"]
-    assert (move["lacks"]["episodes"], move["lacks"]["not_wanted"]) == (3, 0)
-    assert "get_missing" not in move["presses"]
-    assert [(u.kind, u.title_id, u.season) for u in pressed] == [("tv", 1, 1)]
 
 
 def test_nothing_is_moved_while_downloads_are_not_running_or_the_show_is_being_read(

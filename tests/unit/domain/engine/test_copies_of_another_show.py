@@ -5,17 +5,14 @@ rest."""
 from __future__ import annotations
 
 import os
-from datetime import timedelta
 
 import pytest
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import UnknownDownload
-from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.importing.run import KEPT_SQL, Folder, Result
-from mediaman.domain.engine.library import namesakes, of_others, store
-from mediaman.domain.engine.live import actions, reads
-from tests.unit.domain.engine.test_shows_of_one_name import ISO, NOW, World
+from mediaman.domain.engine.importing.run import Folder
+from mediaman.domain.engine.library import namesakes, store
+from tests.unit.domain.engine.test_shows_of_one_name import ISO, World
 
 NEWER = "Harbour Lights (2024)"
 THEIRS = "Harbour.Lights.2024.S01E{:02d}.1080p.WEB-GRP"
@@ -30,7 +27,7 @@ class _Held(World):
             release, *(files or (f"{release}.mkv",)), minutes=45, there=45,
             episodes=[self.eps[n - 1]], tracking=tracking,
         )  # fmt: skip
-        assert done.folder is Folder.KEPT
+        assert done.folder is Folder.MAY_GO
         for file in self.job.iterdir():
             file.unlink()
         return tracking
@@ -49,27 +46,10 @@ class _Held(World):
             )
             self.conn.commit()
 
-    def kept(self):
-        """Of each held download, the show it is of and whether that has it, as a page is told."""
-        rows = self.conn.execute(f"SELECT g.* FROM engine_grabs g WHERE {KEPT_SQL}").fetchall()
-        others = of_others.of_others(self.conn, rows, all_held=True)
-        copies = [reads.kept_copy(self.conn, row, others.get(row["id"])) for row in rows]
-        return {c.ref: (c.other, c.other_has) for c in copies if c is not None}
-
-    def clear(self, *refs):
-        return actions.remove_others(self.conn, "on", refs, now=NOW + timedelta(hours=1))
-
     def state_of_grab(self, ref):
         return self.conn.execute(
             "SELECT state FROM engine_grabs WHERE tracking_id = ?", (ref,)
         ).fetchone()[0]
-
-    def give(self, ref):
-        later = NOW + timedelta(hours=1)
-        actions.give_kept(self.conn, "on", ref, now=later)
-        actions.use_kept(
-            self.conn, "on", ref, replace=(), now=later, client=None, mapper=PathMapper([])
-        )
 
     def file_of(self, series, n):
         episodes = self.new_eps if series == self.new else self.eps
@@ -136,83 +116,12 @@ def test_a_copy_is_not_cleared_for_an_empty_file_whose_size_was_never_known(worl
     assert world.clear("held-1") == 0
 
 
-def test_a_copy_put_in_its_own_show_still_counts_as_a_wrong_one_of_the_season(world, monkeypatch):
-    monkeypatch.setattr(failures, "WRONG_CAP", 2)
-    world.hold(2)
-    name = f"{THEIRS.format(1)}.mkv"
-    world.download(
-        THEIRS.format(1), name, minutes=45, there=45, episodes=[world.eps[0]], tracking="held-1"
-    )
-    counted = {(world.old, 1)}
-    assert failures.seasons_with_wrong_copies(world.conn) == counted
-    world.give("held-1")
-    assert failures.seasons_with_wrong_copies(world.conn) == counted
-    assert world.again().result is Result.IMPORTED
-    assert failures.seasons_with_wrong_copies(world.conn) == counted
-    # It is no download of the first show's any more, for a person or for the client.
-    assert [row["title_id"] for row in state.kept_in_doubt(world.conn, "tv", world.old)] == [
-        world.old
-    ]
-
-
-def test_a_copy_a_person_said_is_the_shows_meanwhile_is_not_cleared(world):
-    world.theirs(1, 2)
-    world.hold(1)
-    world.hold(2)
-    actions.use_kept(
-        world.conn, "on", "held-1", replace=(), now=NOW, client=None, mapper=PathMapper([])
-    )
-    assert world.clear("held-1", "held-2") == 1
-    assert world.state_of_grab("held-1") == "held"
-
-
-@pytest.mark.parametrize("changes", ["said", "file"])
-def test_each_copy_is_looked_at_again_just_before_it_goes(world, monkeypatch, changes):
-    world.theirs(1, 2)
-    world.hold(1)
-    world.hold(2)
-    real = of_others.still_has
-
-    def then_changes(conn, other, file):
-        held = real(conn, other, file)
-        if "S01E01" in file and changes == "file":
-            (world.folder(world.new) / "n2.mkv").unlink()
-        elif "S01E02" in file and changes == "said":
-            actions.use_kept(
-                conn, "on", "held-2", replace=(), now=NOW, client=None, mapper=PathMapper([])
-            )
-        return held
-
-    monkeypatch.setattr(of_others, "still_has", then_changes)
-    assert world.clear("held-1", "held-2") == 1
-    assert world.state_of_grab("held-2") == "held"
-
-
 def test_a_download_held_for_another_reason_since_it_was_looked_at_is_not_let_go(world):
     world.hold(1)
     [grab] = world.conn.execute("SELECT id FROM engine_grabs").fetchone()
     with pytest.raises(ValueError, match="no longer held"):
         state.set_grab_state(world.conn, grab, "cancelled", ISO, held_as="another reason")
     assert world.state_of_grab("held-1") == "held"
-
-
-def test_a_clear_cut_short_leaves_the_rest_asked_about(world, monkeypatch):
-    world.theirs(1, 2)
-    world.hold(1)
-    world.hold(2)
-    real = of_others.still_has
-
-    def stops(conn, other, file):
-        if "S01E02" in file:
-            raise KeyboardInterrupt
-        return real(conn, other, file)
-
-    monkeypatch.setattr(of_others, "still_has", stops)
-    with pytest.raises(KeyboardInterrupt):
-        world.clear("held-1", "held-2")
-    assert world.kept() == {"held-2": (NEWER, True)}
-    monkeypatch.setattr(of_others, "still_has", real)
-    assert world.clear("held-1", "held-2") == 1
 
 
 def test_a_whole_season_counts_only_where_the_other_show_has_all_of_it(world):
@@ -260,51 +169,3 @@ def test_a_copy_is_offered_only_to_a_show_that_waits_for_it(world, why):
         world.give("held-1")
     [(title,)] = world.conn.execute("SELECT title_id FROM engine_grabs WHERE state = 'held'")
     assert title == world.old
-
-
-def test_a_copy_the_other_show_lacks_is_put_in_its_place_there_and_nothing_here_changes(world):
-    name = f"{THEIRS.format(1)}.mkv"
-    done, _ = world.download(
-        THEIRS.format(1), name, minutes=45, there=45, episodes=[world.eps[0]], tracking="held-1"
-    )
-    assert done.folder is Folder.KEPT
-    world.give("held-1")
-    assert world.kept() == {}  # nothing more is asked of it
-    assert world.again().result is Result.IMPORTED
-    assert world.file_of(world.new, 1) is not None and world.file_of(world.old, 1) is None
-    assert world.state_of_grab("held-1") == "imported"
-    # It is asked about neither here nor there.
-    world.look(minutes=45)
-    assert namesakes.lines(world.conn) == []
-
-
-def test_a_hand_over_cut_short_is_asked_about_at_the_show_it_went_to(world):
-    world.hold(1)
-    actions.give_kept(world.conn, "on", "held-1", now=NOW)
-    row = world.conn.execute("SELECT * FROM engine_grabs").fetchone()
-    asked = reads.kept_copy(world.conn, row)
-    assert row["title_id"] == world.new
-    assert "Harbour Lights (2005)" in asked.why and asked.videos == 1
-
-
-def test_the_names_are_read_once_while_nothing_changes(world, monkeypatch):
-    world.theirs(1)
-    world.hold(1)
-    read = []
-    real = of_others._read_anew
-    monkeypatch.setattr(of_others, "_read_anew", lambda *a: read.append(1) or real(*a))
-    of_others._known.clear()
-    assert world.kept() == world.kept() == {"held-1": (NEWER, True)}
-    assert len(read) == 1
-    # A look at one of them for a press, or for its room, leaves the others known.
-    world.hold(2)
-    world.kept()
-    [row] = world.conn.execute("SELECT * FROM engine_grabs WHERE tracking_id = 'held-1'")
-    of_others.of_others(world.conn, [row])
-    read.clear()
-    world.kept()
-    assert read == []
-    # What the other show has is asked anew each time.
-    world.set("engine_episodes", "id", world.new_eps[0], file_id=None)
-    assert world.kept()["held-1"] == (NEWER, False)
-    assert read == []

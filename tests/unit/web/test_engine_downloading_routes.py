@@ -17,7 +17,6 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import config_store, health_check, news_server, read_cache, state
 from mediaman.domain.engine.clients import checks, nzbget_setup
-from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers import search
 from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
@@ -406,16 +405,6 @@ def test_held_downloads_say_their_kind(api, working, conn):
     assert _read(api)["held"] == [
         {"kind": "tv", "title": "Harbour Lights", "episodes": ["S01E03"], "reason": "no room"}
     ]
-
-
-def test_a_kept_download_leaves_the_list_once_the_episode_is_here(api, working, conn):
-    _grab(conn, working["client"], held=not_placed_reason(1_500_000_000))
-    assert [h["title"] for h in _read(api)["held"]] == ["Harbour Lights"]
-
-    episodes = [r[0] for r in conn.execute("SELECT episode_id FROM engine_grab_items")]
-    store.record_episode_file(conn, episodes, "Harbour Lights S01E03.mkv", NOW)
-
-    assert _read(api)["held"] == []
 
 
 def test_an_engine_that_did_not_start_is_told(app_factory, authed_client, conn, working, net):

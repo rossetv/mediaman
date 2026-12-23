@@ -35,7 +35,7 @@ from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import namesakes, wanted
-from mediaman.domain.engine.state import GAVE_UP_SQL, waiting_for_a_person
+from mediaman.domain.engine.state import GAVE_UP_SQL
 from mediaman.shared.time import parse_iso_utc
 
 # Past the first day too: an evening show airs after its date has ended in UTC.
@@ -83,11 +83,9 @@ def _active_slots(conn: sqlite3.Connection) -> tuple[set[int], set[int]]:
     rows = conn.execute(
         "SELECT episode_id, movie_id FROM engine_grab_items WHERE active = 1"
     ).fetchall()
-    # One whose copy waits for a person's answer is not looked for beside it.
-    episodes, films = waiting_for_a_person(conn)
     return (
-        episodes | {r["episode_id"] for r in rows if r["episode_id"] is not None},
-        films | {r["movie_id"] for r in rows if r["movie_id"] is not None},
+        {r["episode_id"] for r in rows if r["episode_id"] is not None},
+        {r["movie_id"] for r in rows if r["movie_id"] is not None},
     )
 
 
@@ -130,7 +128,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
             continue
         unit = Unit("tv", row["series_id"], row["season_number"])
         if row["file_id"] is not None and marked.get(row["file_id"]) not in namesakes.NOT_THERE:
-            if marked.get(row["file_id"]) is None:
+            if marked.get(row["file_id"]) != namesakes.KEPT:
                 cutoff.setdefault(unit, []).append(row["id"])
             continue
         air = may_air_at(row["air_date_utc"])
@@ -147,7 +145,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
         mark = marked.get(row["file_id"])
         if row["file_id"] is None or mark in namesakes.NOT_THERE:
             missing.setdefault(unit, []).append(row["id"])
-        elif mark is None:
+        elif mark != namesakes.KEPT:
             cutoff.setdefault(unit, []).append(row["id"])
     return WantedLists(
         missing=tuple(

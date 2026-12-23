@@ -4,7 +4,6 @@ one's. The British one gets its own, and still gets what does not say whose it i
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Iterable
 from datetime import timedelta
@@ -13,16 +12,12 @@ import pytest
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import GrabRefused, RejectionKind, TitleKey
-from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber
-from mediaman.domain.engine.importing.run import Result, not_placed_reason
-from mediaman.domain.engine.library import namesakes, store, wanted
+from mediaman.domain.engine.importing.run import Result
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import actions
-from mediaman.domain.engine.live.engine import LiveEngine
-from mediaman.domain.engine.live.runtime import RuntimeParts
-from mediaman.domain.engine.search import wishes
 
 from .test_shows_of_one_name import ISO, NOW, world  # noqa: F401
 
@@ -259,26 +254,6 @@ def test_a_remake_gets_an_episode_its_guide_has_yet_to_name_as_the_old_show_did(
 # --- The release a person had replaced ---------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("size", "taken"),
-    [(0, False), (int(1.8 * 1024**3), False), (5 * 1024**3, True), (1024**3, True)],
-    ids=["size not known", "a post of the file", "too small to be of it", "far too large"],
-)
-def test_the_release_of_a_file_a_person_had_replaced_is_not_fetched_again(duel, size, taken):
-    # Nothing here fetched the file: it lay in the library.
-    wrong, other = _name(1), _name(1, what="1080p.WEB-DL.H.264-OTHER")
-    file = duel.file(duel.old, [duel.eps[0]], wrong)
-    duel.conn.execute(
-        "UPDATE engine_episode_files SET size_bytes = ?, other_show_state = 'unsure',"
-        " other_show = 'Cooking Duel (2010)' WHERE id = ?",
-        (size, file),
-    )
-    duel.conn.commit()
-    namesakes.settle(duel.conn, file, replace=True)
-    assert duel.search(wrong) == ([wrong] if taken else [])
-    assert duel.search(wrong, other) == [wrong if taken else other]
-
-
 def test_another_copy_a_person_asked_for_is_not_the_one_the_library_was_given(duel):
     there, other = _uk(1), _uk(1, "1080p.WEB-DL.H.264-OTHER")
     duel.file(duel.old, [duel.eps[0]], there, quality="WEBDL-1080p")
@@ -397,21 +372,6 @@ def test_what_says_by_its_title_that_it_is_the_shows_goes_on_downloading(duel):
     assert state.get_grab(duel.conn, grab)["state"] == "downloading"
 
 
-@pytest.mark.parametrize("theirs", ["the one held", "the one stopped"])
-def test_a_persons_request_stays_theirs_beside_a_download_nobody_asked_for(duel, theirs):
-    held = _held(duel, 1, 2)
-    next(held), next(held)
-    first = _under_way(duel, _name(3, what=BAD), duel.eps[2], asked=int(theirs == "the one held"))
-    _under_way(duel, _name(4, what=BAD), duel.eps[3], asked=int(theirs == "the one stopped"))
-    failures.release_failed(duel.conn, first, MAYBE, now=ISO, next_release=lambda _unit: None)
-    later = (NOW + timedelta(seconds=2)).isoformat()
-    state.hold_failed_grab(
-        duel.conn, first, later, error=not_placed_reason(1, "its name"), in_doubt=True
-    )
-    asked = duel.eps[2] if theirs == "the one held" else duel.eps[3]
-    assert state.asked_items(duel.conn, "tv", duel.old, 1) == {asked}
-
-
 def test_downloads_proved_to_be_another_shows_count_against_a_group_too(duel):
     # The show itself runs so much shorter that a length bears out the name inside.
     duel.conn.execute("UPDATE engine_series SET runtime_minutes = 23 WHERE id = ?", (duel.old,))
@@ -419,24 +379,6 @@ def test_downloads_proved_to_be_another_shows_count_against_a_group_too(duel):
     for _, grab in _held(duel, 1, 2, 3):
         assert grab["state"] == "failed" and grab["last_error"].startswith(state.OTHER_SHOW)
     assert duel.search(_name(4, what=BAD)) == []
-
-
-def test_one_a_person_says_is_the_shows_never_counts_against_its_group_again(duel):
-    held = _held(duel, 1, 2, 3)
-    next(held), next(held), next(held)
-    assert duel.search(_name(4, what=BAD)) == []
-    actions.use_kept(
-        duel.conn, "on", "held-3", replace=(), now=NOW, client=None, mapper=PathMapper([])
-    )
-    assert duel.search(_name(4, what=BAD)) != []
-    inside = "Cooking.Duel.2010.S01E03.mkv"
-    (duel.job / inside).write_bytes(f"new video|held-3|{inside}|".encode().ljust(90, b"x"))
-    assert duel.again().result is Result.IMPORTED
-
-    file = store.get_episode(duel.conn, duel.eps[2])["file_id"]
-    assert wanted.file_vanished(duel.conn, "episode", file) == 1
-    assert store.get_episode(duel.conn, duel.eps[2])["file_id"] is None
-    assert duel.search(_name(4, what=BAD)) != []
 
 
 def test_a_person_may_pick_a_release_of_such_a_group_and_it_is_left_alone(duel):
@@ -629,50 +571,6 @@ def test_a_person_who_asks_again_lifts_it(duel):
         time.sleep(0.01)
     assert grabber.names == [silent]
     assert duel.search(silent) == [silent]
-
-
-@pytest.mark.parametrize("wrong", [7, 8])
-def test_an_admin_who_says_no_to_copies_neither_lifts_it_nor_adds_to_it(duel, wrong):
-    for _ in _held(duel, 1, 2):
-        pass
-    for n in range(wrong - 2):
-        _fails(duel, n, MAYBE)
-    found = _name(3, what="720p.WEB-DL.H.264-FOUND")
-    job = search_state.enqueue(duel.conn, duel.unit, "backlog", ISO)
-    duel.conn.execute(
-        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?,"
-        " outcome = 'unsure_no_space'",
-        (ISO, ISO),
-    )
-    duel.conn.commit()
-    lacked = json.dumps([{"kind": "room", "reason": "no_space", "text": ""}])
-    parsed = {"unsure": True, "episode_ids": [duel.eps[2]]}
-    release = {"guid": f"guid-{found}", "release_title": found, "size_bytes": 5, "rank": 0}
-    later = (NOW + timedelta(days=1)).isoformat()
-    state.record_candidates(
-        duel.conn, job, [release | {"rejection": lacked, "parsed": parsed}], later
-    )
-    silent = _name(4, what=GOOD)
-    runner, grabber = duel.runner(silent)
-    parts = RuntimeParts(
-        mode="on", connect=lambda: duel.conn, runner=runner, grabber=None, watcher=None,
-        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
-    )  # fmt: skip
-    engine = LiveEngine(parts, clock=lambda: NOW + timedelta(minutes=1))
-    [asked] = wishes.in_question(duel.conn, NOW)
-
-    engine.answer_found(asked.ref, use=False)
-    for ref in ("held-1", "held-2"):
-        engine.remove_kept(ref)
-
-    until = time.monotonic() + 5
-    ended = "SELECT outcome FROM engine_search_jobs WHERE reason = 'press' AND finished_at NOTNULL"
-    while not (done := duel.conn.execute(ended).fetchall()) and time.monotonic() < until:
-        time.sleep(0.01)
-    assert done, "the search it starts has ended"
-    taken = [] if wrong == 8 else [silent]
-    assert grabber.names == taken
-    assert duel.search(silent) == taken
 
 
 def test_what_a_season_waits_for_in_doubt_is_stopped_with_its_eighth_wrong_copy(duel):

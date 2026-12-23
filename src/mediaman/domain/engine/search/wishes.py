@@ -32,7 +32,6 @@ from mediaman.domain.engine.api import (
     Landing,
     Release,
     TitleKey,
-    UnknownDownload,
 )
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Candidate, Unit
@@ -57,9 +56,6 @@ KEPT = timedelta(days=1)
 CHOSEN_KEPT = timedelta(days=7)
 #: What such a copy is kept under in place of the reason of a search.
 CHOSEN = "chosen"
-#: The blocklist's reason for one a person said is not the title's.
-REFUSED = f"{state.MAYBE_OTHER_SHOW}an admin said it isn’t this title"
-
 # That a release was kept out for want of room.
 _LACKED_ROOM = 'c.rejection LIKE \'%"reason": "no_space"%\''
 # How a search ends that was not made to its end, or could not send what it found.
@@ -384,21 +380,6 @@ def _is_over(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> str:
     return NO_ROOM_CAME if kept["until"] <= now.isoformat() else ""
 
 
-def pick_ended(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> str:
-    """The name of the copy a person picked whose wait for room a download of the episodes *slots*,
-    or of the film, would end, as that then has one on its way for a file it was to replace; "" for
-    none."""
-    for row in conn.execute(_CHOSEN).fetchall():
-        kept = json.loads(row["parsed"])
-        if (
-            row["kind"] == kind
-            and kept["picked"]
-            and not set(map(int, kept["files"])).isdisjoint(slots)
-        ):
-            return str(row["release_title"])
-    return ""
-
-
 def _files_there(
     conn: sqlite3.Connection, kind: str, title_id: int, episodes: Collection[int]
 ) -> dict[str, int]:
@@ -668,16 +649,6 @@ def _missing(conn: sqlite3.Connection, row: _Row, now: datetime) -> sqlite3.Row 
     return show
 
 
-def in_question(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
-    """Of those that wait, the ones only a person's word that they are the title's makes room for. Not
-    one that holds an episode with a file: a word on it would not have it take that file's place."""
-    return [
-        wish
-        for wish in waiting(conn, now)
-        if wish.unsure and (wish.unit.kind == "movie" or not _own_files(conn, wish.slots))
-    ]
-
-
 def _is_taken(
     conn: sqlite3.Connection,
     row: _Row,
@@ -732,25 +703,24 @@ def _is_taken(
     if json.loads(row["parsed"] or "{}").get("doubt"):
         return False  # none that may be another title's takes a file's place, chosen or not
     if theirs:
-        return allowance.kept_enough(conn, unit).isdisjoint(held)
+        return allowance.failed_enough(conn, unit).isdisjoint(held)
     return pressed or not allowance.held_back(
         conn, unit, tuple(held), row["size"], now, only_way=True
     )
 
 
 def _is_left_alone(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> bool:
-    """Whether a file of any of the film or episodes *slots* may be another title's, for a person
-    to say, or is one a person keeps."""
+    """Whether a file of any of the film or episodes *slots* is one a person keeps."""
     marks = ", ".join("?" for _ in slots)
-    titles, files, not_there = (
-        ("engine_movies", "engine_movie_files", FILMS_NOT_THERE_SQL)
+    titles, files = (
+        ("engine_movies", "engine_movie_files")
         if kind == "movie"
-        else ("engine_episodes", "engine_episode_files", NOT_THERE_SQL)
+        else ("engine_episodes", "engine_episode_files")
     )
     row = conn.execute(
         # rationale: only names of tables and "?" placeholders are interpolated
         f"SELECT 1 FROM {titles} t JOIN {files} f ON f.id = t.file_id WHERE t.id IN ({marks})"  # nosec B608
-        f" AND f.other_show_state IS NOT NULL AND f.id NOT IN ({not_there}) LIMIT 1",
+        " AND f.other_show_state = 'kept' LIMIT 1",
         (*slots,),
     ).fetchone()
     return row is not None
@@ -789,20 +759,6 @@ def _still_to_bring(conn: sqlite3.Connection, one: Mapping[str, Any]) -> list[in
     no file, and of any other, which may be one file of them all, nothing once one of them has."""
     came = _own_files(conn, one["episodes"])
     return [e for e in one["episodes"] if e not in came] if one.get("pack") or not came else []
-
-
-def answer(conn: sqlite3.Connection, ref: str, now: datetime, *, use: bool) -> Wish:
-    """A person says whether the release that waits as *ref* is its title's. With *use* room is made
-    for it as for any, and else it is blocklisted. Raises ``UnknownDownload`` where that is no
-    longer the question."""
-    wish = next((w for w in in_question(conn, now) if w.ref == ref), None)
-    if wish is None:
-        raise UnknownDownload(f"no release waits as {ref}")
-    if use:
-        state.choose_release(conn, wish.job, wish.rank, outcome=search_state.NO_SPACE)
-    else:
-        state.refuse_release(conn, wish.job, wish.rank, now.isoformat(), reason=REFUSED)
-    return wish
 
 
 def claims(

@@ -385,16 +385,6 @@ class Grabber:
         def look_again() -> None:
             if still_wanted is not None and not still_wanted(conn):
                 raise GrabRefused(f"{candidate.name}: what it holds is no longer wanted")
-            if picked or origin == "press":
-                return
-            # Asked here, where no search that began before can pass it by.
-            episodes, films = state.waiting_for_a_person(conn)
-            if not (films if unit.kind == "movie" else episodes).isdisjoint(slots):
-                raise GrabRefused(f"{candidate.name}: a copy of it waits for a person")
-            if state.was_just_stopped(
-                conn, unit.kind, unit.title_id, candidate.name, self._clock()
-            ):
-                raise GrabRefused(f"{candidate.name}: {state.LIKE_ANOTHERS}")
 
         quality, revision = candidate.quality, candidate.revision
         try:
