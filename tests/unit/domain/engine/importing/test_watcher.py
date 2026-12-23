@@ -708,9 +708,8 @@ def test_a_job_the_client_keeps_lacking_holds_its_grab_instead_of_grabbing_again
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
     assert _state(conn, gid) == "held"
-    assert failures.held_problems(conn) == (
-        "Example.Movie is held: The download disappeared from NZBGet and its files weren’t found",
-    )
+    why = plain_reason(state.get_grab(conn, gid)["last_error"])
+    assert why == "The download disappeared from NZBGet and its files weren’t found"
 
 
 def test_a_grab_held_for_a_missing_job_goes_on_when_the_client_lists_it_again(conn, client, make):
@@ -908,7 +907,7 @@ def test_an_import_left_without_its_job_or_its_import_is_held_once_the_job_is_go
     assert _state(conn, gid) == "importing"
     w.clock[0] += 1
     w.poll()
-    assert _state(conn, gid) == "held" and failures.held_problems(conn)
+    assert _state(conn, gid) == "held"
 
 
 # --- after the import -------------------------------------------------------------
@@ -2829,16 +2828,15 @@ def _two_lost(conn, lib, client, make):
     return w, bad, good
 
 
-def test_a_download_folder_that_cannot_be_read_is_shown_and_stops_no_other(
+def test_a_download_folder_that_cannot_be_read_holds_its_own_and_stops_no_other(
     conn, lib, client, imports, make, monkeypatch
 ):
     w, bad, good = _two_lost(conn, lib, client, make)
     readable = _unplugged(monkeypatch, lib[1].parent.parent / "mm-movies" / "Bad")
     w.poll()
     assert [job.tracking_id for job, _ in imports.calls] == ["trk-good"]
-    assert failures.held_problems(conn) == (
-        "Bad is held: mediaman can’t read the download’s folder",
-    )
+    why = plain_reason(state.get_grab(conn, bad)["last_error"])
+    assert why == "mediaman can’t read the download’s folder"
     readable()
     w.clock[0] += watcher.HISTORY_SECONDS
     w.poll()

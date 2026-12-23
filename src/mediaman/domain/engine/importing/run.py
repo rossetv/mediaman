@@ -128,7 +128,6 @@ from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.problems import CannotFile, CannotFileFor
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision
-from mediaman.domain.engine.release.same import release_key
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner._sync_library import mark_replaced
@@ -326,10 +325,6 @@ def cannot_file(conn: sqlite3.Connection) -> CannotFile | None:
             kinds = tuple(sorted({row["kind"] for row in rows}))
             return CannotFile(what, since, kinds, library_root(conn, rows[-1]["tracking_id"]))
     return None
-
-
-#: A row of ``engine_grabs`` named g that waits for a person to fix something.
-WAITS_FOR_A_FIX_SQL = "(g.state = 'held' AND g.our_fault = 1)"
 
 
 _GRAB_QUALITY = (
@@ -928,12 +923,11 @@ class Importer:
                 yield had
             elif not set(_old_files(conn, grab, ids)) <= replaced():
                 return
-            for ran in others():
-                # One file vouches for itself under no name. Two groups' copies of one source differ
-                # by little, a file posted anew by nothing.
+            own = (grab.release_title, file.size)
+            for release, ran in others():
                 if (
                     ran.items == ids
-                    and ran.size != file.size
+                    and failures.are_independent(grab.kind, own, (release, ran.size))
                     and ran.seconds >= (1 - AGREES) * (had or 0)
                 ):
                     yield ran.seconds
@@ -1938,16 +1932,14 @@ def _move_grab(
         state.set_grab_state(conn, grab_id, to, now, error=error)
 
 
-def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[state.Ran]:
-    """The videos of the title that were refused for their length alone, in other releases than the
-    one of *grab*. None where another title has the name, as it would not show which of them it
-    is."""
+def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[tuple[str, state.Ran]]:
+    """The videos of the title that were refused for their length alone, each with its release. None
+    where another title has the name, as it would not show which of them it is."""
     if grab.namesakes:
         return []
     return [
-        ran
+        (release, ran)
         for _, release, videos in state.kept_lengths(conn, grab.kind, grab.title_id)
-        if release_key(release) != release_key(grab.release_title)
         for ran in videos
     ]
 

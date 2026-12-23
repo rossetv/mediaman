@@ -122,6 +122,19 @@ def test_two_groups_copies_of_one_source_vouch_for_one_another_though_nearly_of_
     assert done.result is Result.IMPORTED
 
 
+def test_one_groups_two_qualities_of_an_episode_do_not_vouch_for_one_another(show):
+    _comes(show, 29, release="Harbour.Lights.S01E01.720p.WEB-DL.H.264-ONE", size=1)
+    assert _comes(show, 29, size=2)[0].result is Result.FAILED
+    assert failures.lift_refusals(show.conn, ISO) == 0
+
+
+@pytest.mark.parametrize("size", [5001, 9000], ids=["nearly of a size", "clearly another size"])
+def test_a_copy_that_names_no_group_vouches_only_by_a_clearly_different_size(show, size):
+    _comes(show, 29, size=5000)
+    done, _ = _comes(show, 29, release="Harbour.Lights.S01E01.720p.HDTV.x264", size=size)
+    assert done.result is (Result.IMPORTED if size == 9000 else Result.FAILED)
+
+
 def test_the_very_same_file_under_another_name_shows_nothing(show):
     _comes(show, 29)
     two = "Harbour.Lights.S01E01.720p.HDTV.x264-TWO"

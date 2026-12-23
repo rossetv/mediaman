@@ -235,11 +235,9 @@ def _free_for_their_length(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         own = next(ran for grab_id, _, ran in kept if grab_id == grab["id"])
         alike = any(
             mine.items == theirs.items
-            # The same number of bytes is the same file posted anew.
-            and mine.size != theirs.size
             and agree(mine.seconds, theirs.seconds)
+            and are_independent(kind, (grab["release_title"], mine.size), (release, theirs.size))
             for _, release, ran in kept
-            if release_key(release) != release_key(grab["release_title"])
             for theirs in ran
             for mine in own
         )
@@ -497,27 +495,6 @@ def deleted_by_hand(conn: sqlite3.Connection, kind: str, title_id: int, release:
     return False
 
 
-def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
-    """Each grab that waits for a fix (run.WAITS_FOR_A_FIX_SQL), in plain words for the admin,
-    as health reports."""
-    from mediaman.domain.engine.importing.run import WAITS_FOR_A_FIX_SQL
-
-    rows = conn.execute(
-        "SELECT release_title, last_error, kind, title_id FROM engine_grabs g"
-        f" WHERE {WAITS_FOR_A_FIX_SQL} ORDER BY state_since, id"
-    ).fetchall()
-    # Imported where used: it reads the importer, which imports this module.
-    from mediaman.domain.engine.library import asking
-
-    waiting = asking.titles(conn) if rows else {}
-    lines = []
-    for r in rows:
-        error = r["last_error"] or "no reason given"
-        why = asking.held_reason(waiting, r["kind"], r["title_id"], error)
-        lines.append(f"{r['release_title']} is held: {why}")
-    return tuple(lines)
-
-
 def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUploads:
     """The title's blocklisted releases proved bad, or another title's, read once for a whole pass of
     judging."""
@@ -764,6 +741,17 @@ def _packs_untold(conn: sqlite3.Connection, episode_ids: tuple[int, ...]) -> int
         (*CANNOT_TELL, *episode_ids),
     ).fetchone()
     return int(row[0])
+
+
+def are_independent(kind: str, one: tuple[str, int], other: tuple[str, int]) -> bool:
+    """Whether two videos, each its release and size, were made apart, so that one can vouch for the
+    other: by two groups, and no file of one posted anew under the other's name, which has the very
+    same size. Where one names no group its size has to be clearly another."""
+    (name, size), (others, theirs) = one, other
+    groups = [parse_release(n, kind).release_group for n in (name, others)]  # type: ignore[arg-type]
+    if groups[0] and groups[1]:
+        return size != theirs and groups[0].casefold() != groups[1].casefold()
+    return release_key(name) != release_key(others) and not is_same_upload(size, theirs)
 
 
 def is_same_upload(size: int, other: int) -> bool:

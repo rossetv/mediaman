@@ -1223,7 +1223,6 @@ def test_a_title_of_an_empty_library_waiting_for_a_yes_is_told_as_that_and_not_a
     assert grab and (by_tmdb[901].asks, by_tmdb[901].looking) == (asks, False)
     assert (by_tmdb[902].asks, by_tmdb[902].attention) == (asks, words)
     assert [p.asks for p in health.found if p.code == "library_away"] == [asks]
-    assert f"Rel.1 is held: {words}" in health.problems
 
     # Something is recorded there: now its disk is away, and a yes would not help.
     store.add_movie_file(conn, movie, "Example.mkv", NOW.isoformat())

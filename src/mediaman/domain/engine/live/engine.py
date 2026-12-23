@@ -392,7 +392,6 @@ class LiveEngine:
 
     def health(self) -> api.Health:
         from mediaman.domain.engine import health_check
-        from mediaman.domain.engine.failures import held_problems
         from mediaman.domain.engine.library import plex_match
         from mediaman.domain.library.scanner.repository.settings import (
             read_delete_allowed_roots_setting,
@@ -429,10 +428,7 @@ class LiveEngine:
         if self._parts.watcher is not None:
             for title in allowance.made_way(conn, self._parts.watcher.refused()):
                 lines.append(api.NOT_REMOVED.format(title=title))
-        lines += [
-            *held_problems(conn),
-            *plex_match.problems(conn),
-        ]
+        lines += plex_match.problems(conn)
         packs = [
             i
             for i in (self._searching(conn) if on and _found_unnamed_packs(conn) else ())

@@ -207,7 +207,6 @@ def test_a_fault_of_ours_holds_without_blocklist_or_count_and_tells_once(conn, s
     assert _blocklisted_guids(conn) == set()
     assert _failures(conn) == (0, None)
     assert len([r for r in caplog.records if "held" in r.getMessage()]) == 1
-    assert failures.held_problems(conn) == (f"{RELEASE} is held: the disk is full",)
 
 
 def _import_another_copy(conn, series, episodes):
@@ -229,7 +228,7 @@ def test_a_queued_grab_can_be_held(conn, show):
 
     assert failures.hold(conn, gid, "the script failed", now=NOW)
 
-    assert failures.held_problems(conn) == (f"{RELEASE} is held: the script failed",)
+    assert state.get_grab(conn, gid)["last_error"] == "the script failed"
 
 
 def test_a_job_deleted_by_hand_is_cancelled_with_no_blocklist_or_count(conn, show):
