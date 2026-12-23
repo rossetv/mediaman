@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import tracemalloc
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -222,3 +223,35 @@ def test_a_corrupt_file_is_parsed_once_until_it_changes(
     assert len(calls) == 1
     (tmp_path / "anime-list-master.xml").write_bytes(NEW_XML)
     assert lists.lookup().for_tvdb(600)
+
+
+@pytest.mark.parametrize(
+    "prolog",
+    [
+        # an entity declared but not used: only the refusal of declarations can stop it
+        b'<!DOCTYPE anime-list [<!ENTITY a "aaaa">]><anime-list>',
+        # an entity an unread external DTD would have to declare
+        b'<!DOCTYPE anime-list SYSTEM "https://example.invalid/list.dtd"><anime-list>&a;',
+    ],
+)
+def test_a_list_with_entities_maps_nothing(tmp_path: Path, prolog: bytes) -> None:
+    xml = prolog + b'<anime anidbid="1" tvdbid="2"/></anime-list>'
+    (tmp_path / "anime-list-master.xml").write_bytes(xml)
+    lists, _, _ = _lists(tmp_path)
+    assert lists.lookup().for_tvdb(2) == ()
+
+
+def test_reading_the_list_holds_neither_the_file_nor_its_tree(tmp_path: Path) -> None:
+    row = b'<anime anidbid="1" tvdbid="movie"><name>Made Up Show</name></anime>\n'
+    last = b'<anime anidbid="9" tvdbid="2"/>'
+    xml = b"<anime-list>" + row * 20_000 + last + b"</anime-list>"
+    (tmp_path / "anime-list-master.xml").write_bytes(xml)
+    lists, _, _ = _lists(tmp_path)
+    tracemalloc.start()
+    try:
+        lookup = lists.lookup()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < len(xml) / 2
+    assert lookup.for_tvdb(2)
