@@ -533,7 +533,7 @@ class TestSettingsPutSsrfGuard:
 
         resp = client.put(
             "/api/settings",
-            json={"docker_proxy_url": "http://metadata.google.internal/"},
+            json={"plex_url": "http://metadata.google.internal/"},
         )
 
         assert resp.status_code == 400
@@ -556,7 +556,7 @@ class TestSettingsPutSsrfGuard:
 
         resp = client.put(
             "/api/settings",
-            json={"docker_proxy_url": "http://192.168.1.50:2375"},
+            json={"plex_url": "http://192.168.1.50:32400"},
         )
 
         assert resp.status_code == 200

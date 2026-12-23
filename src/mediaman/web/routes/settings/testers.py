@@ -74,7 +74,6 @@ TESTERS: dict[str, Callable[[dict[str, object]], JSONResponse]] = {}
 #: triggering one tester does NOT decrypt every other secret in the DB.
 SERVICE_TESTER_KEYS: dict[str, set[str]] = {
     "plex": {"plex_url", "plex_token"},
-    "docker": {"docker_proxy_url"},
     "email": set(MAIL_SETTING_KEYS),
     "openai": {"openai_api_key"},
     "anthropic": {"anthropic_api_key"},
@@ -256,28 +255,6 @@ def is_not_plex_reply(exc: Exception) -> bool:
 def _not_plex(exc: Exception) -> JSONResponse:
     logger.warning("settings.test_plex not a Plex server: %s", type(exc).__name__)
     return _failure("not_plex", "No Plex server answered at this address.")
-
-
-@_register("docker")
-def test_docker(settings: dict[str, object]) -> JSONResponse:
-    from mediaman.domain.library.activity.sources import DockerProxy, DockerUnavailable
-
-    url = str(settings.get("docker_proxy_url") or "")
-    if not url:
-        return respond_failure("Docker proxy URL is required", status=200)
-    try:
-        DockerProxy(url).check_reachable()
-    except DockerUnavailable as exc:
-        cause = exc.__cause__
-        if isinstance(cause, SafeHTTPError):
-            return _safe_http_error_to_response(cause)
-        if isinstance(cause, _requests.Timeout):
-            return _failure("timeout", _TIMED_OUT)
-        # requests' JSONDecodeError is a RequestException too: a reply that is not JSON came.
-        if isinstance(cause, _requests.RequestException) and not isinstance(cause, ValueError):
-            return _failure("connection_refused", _UNREACHABLE)
-        return _failure("bad_reply", _BAD_REPLY)
-    return JSONResponse({"ok": True})
 
 
 _SES_PASSED = (
