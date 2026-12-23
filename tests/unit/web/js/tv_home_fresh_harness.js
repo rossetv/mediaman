@@ -142,6 +142,23 @@ const SCENARIOS = {
       films: t.find('.tvr-trk')[2].children.length, errors: t.errors,
     };
   },
+  // Home read again while mediaman cannot say all that is ready: the tab keeps its count.
+  async countKept() {
+    const t = await opened({ answer: { ...HOME(), ready: 2, ready_complete: true } });
+    const count = () => t.find('.tva-n').map((n) => n.textContent).join();
+    const out = { first: count() };
+    const again = async (more) => {
+      t.answers['app/home'] = { ...HOME(), ...more };
+      t.now = film();
+      await t.step(3000);
+      t.now = null;
+      await t.step(8000);
+      return count();
+    };
+    out.unwhole = await again({ ready: 1, ready_complete: false });
+    out.whole = await again({ ready: 1, ready_complete: true });
+    return { ...out, homes: t.homes(), errors: t.errors };
+  },
   // A row a pointer paged along stays where it was paged to as Home is read again.
   async paged() {
     const t = await opened();

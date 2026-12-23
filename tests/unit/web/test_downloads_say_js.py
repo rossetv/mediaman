@@ -74,6 +74,40 @@ def test_a_row_with_play_says_in_its_line_that_the_other_copy_waits() -> None:
     ]
 
 
+def test_a_show_with_many_downloads_says_when_all_are_in_and_when_the_next_one_is() -> None:
+    busy = _run("busy")
+    assert busy["way"] == ["3 h", "2 seasons · 45% · next in 4 min", 45]
+    assert busy["pill"] == "45% · 3 h left"
+    assert busy["plays"][1] == "2 seasons · 45% · next in 4 min"
+    assert "84 episodes are on their way" in busy["facts"]
+    # Each comes by itself, though all of the season are on their way.
+    assert busy["apart"] == "The next one in 4 min."
+    # How far all of them are is not said of the one episode that is left.
+    assert busy["last"][1] == "Season 1 · 45%"
+
+
+def test_a_question_says_beside_it_how_much_else_of_the_show_is_on_its_way() -> None:
+    assert _run("busy")["asks"][1] == "2 seasons · 45% · 84 on the way"
+
+
+def test_a_row_with_play_still_says_how_it_stands() -> None:
+    busy = _run("busy")
+    assert [sub.split(" · ")[-1] for _, sub, _ in busy["nearly"]] == [
+        "nearly there",
+        "up next",
+        "paused",
+    ]
+    assert [pct for _, _, pct in busy["nearly"]] == [45, 45, 45]
+    assert busy["held"][1].endswith("on hold")
+
+
+def test_the_leftovers_of_a_title_are_counted_and_no_size_is_made_up() -> None:
+    unknown, known = _run("leftovers")
+    assert unknown[:2] == ["", "7 leftover downloads"]
+    assert known[0] == "3 GB"
+    assert "these videos" in known[2]
+
+
 def test_the_question_about_a_copy_names_what_a_yes_ends() -> None:
     asked = "Is this Example? mediaman isn’t sure: x."
     assert _run("yesEnds") == [

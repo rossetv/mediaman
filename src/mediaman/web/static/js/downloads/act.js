@@ -254,9 +254,11 @@
         // Nothing is deleted with a release that was only found.
         if (item.kept && item.kept.found) { send(act, item, '/remove', { download: item.kept.download }, host); return; }
         var bytes = item.kept ? item.kept.bytes : item.size && item.size.total;
+        var many = item.leftovers;
         window.UIFeedback.confirm({
-          title: 'Remove this download?',
-          body: item.kept
+          title: many ? 'Remove these ' + many + ' downloads?' : 'Remove this download?',
+          body: many ? 'It deletes the ' + many + ' videos that were kept for ' + item.title + '. You can’t get them back.'
+            : item.kept
             ? 'It deletes ' + wraps(item.kept.file) + (bytes ? ' (' + D.gb(bytes) + ')' : '') + ', kept for ' + item.title + '. You can’t get it back.'
             : 'It deletes the ' + (bytes ? D.gb(bytes) + ' ' : '') + 'video that was kept for ' + item.title + '. You can’t get it back.',
           confirmLabel: 'Remove',

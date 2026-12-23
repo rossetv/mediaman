@@ -174,3 +174,9 @@ def test_the_hero_never_shows_one_cards_picture_under_anothers_words(order: str)
     assert not any("/art/f2" in look for look in out["looks"][1:])
     assert out["looks"][-1] == "Title f3 /art/f3"
     assert out["layers"] == 1 and out["errors"] == []
+
+
+def test_home_read_again_lowers_no_count_it_cannot_tell_whole() -> None:
+    out = _run("countKept")
+    assert out["homes"] >= 3 and out["errors"] == []
+    assert (out["first"], out["unwhole"], out["whole"]) == ("2", "2", "1")

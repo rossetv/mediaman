@@ -37,7 +37,8 @@
     var under = {};
     var seen = {};
     items.forEach(function (item) {
-      var title = item.state !== 'ready' && item.listed && item.listed.key;
+      // Without its row of the list, the title it is of says as much.
+      var title = item.state !== 'ready' && (item.listed ? item.listed.key : item.tmdb_ref);
       if (title && seen[title]) return;
       if (title) seen[title] = true;
       var key = group(item);

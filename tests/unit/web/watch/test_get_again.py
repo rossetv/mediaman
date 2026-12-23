@@ -687,7 +687,7 @@ def plex(client, home, monkeypatch):
     said = SimpleNamespace(episodes=[1, 2, 3, 4, 5], dropped=False, meanwhile=lambda: None)
     season = PlexSeason("701", 1, "Season 1")
 
-    def show(_key):
+    def show(_key, **_how):
         if said.episodes is None:
             raise PlexUnavailable("no answer")
         said.meanwhile()

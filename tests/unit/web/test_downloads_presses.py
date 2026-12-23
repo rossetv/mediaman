@@ -454,6 +454,28 @@ def test_remove_drops_a_kept_download_with_its_folder(fake, admin):
     assert fake.kept_downloads() == ()
 
 
+def test_remove_drops_every_leftover_the_row_counts_and_none_that_came_since(fake, admin):
+    fake.add_title(FILM)
+
+    def leave(name: str) -> str:
+        ref = _downloading(fake, _release(FILM, name))
+        fake.fail_unplaced(ref)
+        titles.forget_built()
+        return ref
+
+    leave("one")
+    # As the page has it: the newest, and how many more there are.
+    shown = f"kept:{leave('two')}+1"
+    third = leave("three")
+    gone = _press(admin, shown, "remove")
+    assert gone.json()["error"] == "gone"
+    assert len(fake.kept_downloads()) == 3
+
+    _press(admin, f"kept:{third}+2", "remove")
+
+    assert fake.kept_downloads() == ()
+
+
 def _in_doubt(fake, *, key=FILM, name="one", episodes=(), videos=1) -> str:
     ref = _downloading(fake, _release(key, name, *episodes))
     fake.fail_in_doubt(ref, f"{name}.mkv", "its name says Ember Coast (1998)", videos=videos)

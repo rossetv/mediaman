@@ -66,6 +66,26 @@ const scenarios = {
   // What a yes to a copy in doubt ends.
   yesEnds: () => [[[], false], [[1], false], [[], true], [[1], true]].map(([replaces, stopsPick]) => D.why(
     { title: 'Example', group: 'needs', stuck: 'doubt', kept: { why: 'x', videos: 1, replaces, stops_pick: stopsPick } })),
+  // A show of several seasons, many episodes of which come one after another.
+  busy: () => {
+    const show = { ...find('admin', 'tv-601'), season: null, episode: null, ready: 0, of: 0, play: null, episodes: undefined, size: undefined,
+      seasons: [{ n: 1, missing: 5 }, { n: 2, missing: 8 }], percent: 45, minutes: 4, left: 180, coming: 84, who: undefined };
+    const kept = { download: 'a', file: 'a.mkv', videos: 1, bytes: 1, why: 'x', replaces: [], more: 99, found: false, evicts: false, pick: '' };
+    const asks = { ...show, group: 'needs', stuck: 'doubt', kept };
+    const says = (item, outage) => { const s = D.say(item, outage); return [s.when, s.sub, s.pct]; };
+    return {
+      way: says(show), plays: says({ ...show, play: '/p' }), asks: says(asks), facts: D.facts(asks), pill: D.pill(show, null, { percent: true }).text,
+      // Where Play stands, the word it takes the place of is in the line.
+      nearly: ['almost_ready', 'queued', 'paused'].map((state) => says({ ...show, state, play: '/p' })),
+      held: says({ ...show, play: '/p' }, 'client'),
+      apart: D.episodes({ ...show, season: 1, episodes: [1, 2].map((n) => ({ n, name: '', state: 'moving', play: null })) }).note,
+      last: says({ ...show, season: 1, episode: 5, left: undefined, coming: 1, seasons: undefined }),
+    };
+  },
+  leftovers: () => [{ total: 0 }, { total: 3 * 1073741824 }].map((size) => {
+    const item = { ...find('admin', 'kept:ab12'), size, leftovers: 7 };
+    return [D.say(item).when, D.say(item).sub, D.facts(item)];
+  }),
   filing: () => {
     const moving = { ...find('admin', 'movie-512'), minutes: null };
     return {
