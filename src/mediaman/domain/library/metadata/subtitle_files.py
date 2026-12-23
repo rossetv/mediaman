@@ -2,7 +2,7 @@
 
 A subtitle stored inside a video file is taken out by ffmpeg from the file as mediaman sees it,
 at the path Plex reports, a window of ``WINDOW_S`` at a time: a whole file is many gigabytes to
-read. ffmpeg seeks into the file, reads only that stream, and keeps the cues' own times. Each
+read. ffmpeg seeks into the file, reads on to the window's end, and keeps the cues' own times. Each
 window is kept in the disk cache, and the one after it is made ready in the background.
 
 A file mediaman cannot see, or one ffmpeg fails on, is unreadable: its subtitles are burned in
@@ -11,6 +11,7 @@ as before, and one ffmpeg failed on is not tried again for a while.
 
 from __future__ import annotations
 
+import errno
 import functools
 import logging
 import os
@@ -42,8 +43,14 @@ _AHEAD_WAIT_S = 60.0
 _KEEP_S = 30 * 86400.0
 # The image installs its own ffmpeg in /usr/local/bin.
 _ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
+# How long after a window's end the read goes on, for a cue stored a little late in the file.
+_LATE_S = 5
+# Later than any title lasts.
+_NEVER_S = 10_000_000
+# What ffmpeg ends with once it has written to /dev/full.
+_READ_ENOUGH = 256 - errno.ENOSPC
 # What reading text subtitles out of Matroska and MP4 needs of an ffmpeg.
-_NEEDS = {"-demuxers": ("matroska", "mov"), "-encoders": ("subrip",), "-muxers": ("srt",)}
+_NEEDS = {"-demuxers": ("matroska", "mov"), "-encoders": ("subrip",), "-muxers": ("srt", "mpegts")}
 
 #: (file, stream index) -> until when ffmpeg is not run on it again.
 _unreadable: dict[tuple[str, int], float] = {}
@@ -152,16 +159,26 @@ def _extract(file: str, index: int, start_s: int, wait_s: float) -> str:
         raise Busy("every slot is taken")
     # The seek comes before the input, so only the window is read; -copyts keeps the cues'
     # times as they are in the title. The first window is not sought: a seek to 0 in a
-    # Matroska file without a seek index skips the cues at its start.
-    seek = ("-ss", str(start_s)) if start_s else ()
+    # Matroska file without a seek index skips the cues at its start. The time sought is the
+    # cues' own, also in a file that does not start at 0.
+    seek = ("-seek_timestamp", "1", "-ss", str(start_s)) if start_s else ()
     args = [
         *("-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1"),
+        # How often ffmpeg looks whether an output failed, and -y lets it write to a device.
+        *("-y", "-stats_period", "0.01"),
+        # Of the picture, key pictures do; from an MP4 file no others are taken.
+        *("-discard:V:0", "nokey"),
         *seek,
         *("-copyts", "-i", f"file:{file}"),
-        # The end is the output's: an input's own does not stop at it beside -copyts, and the
-        # whole rest of the file would be read.
+        # The end is the output's: an input's own does not stop at it beside -copyts.
         *("-to", str(start_s + WINDOW_S)),
         *("-map", f"0:{index}", "-c:s", "subrip", "-f", "srt", "pipe:1"),
+        # That end is seen only at the next cue, which may be hours on. So the picture, which never
+        # pauses, ends the run: its first packet after the window cannot be written.
+        *_copy(index, start_s + WINDOW_S + _LATE_S, "/dev/full"),
+        # ffmpeg sees the failure only between packets it wants, so an output that never starts
+        # goes on wanting the picture.
+        *_copy(index, _NEVER_S, "/dev/null"),
     ]
     try:
         done = subprocess.run(
@@ -172,13 +189,26 @@ def _extract(file: str, index: int, start_s: int, wait_s: float) -> str:
             timeout=_TIMEOUT_S,
             check=False,
         )
+    except subprocess.TimeoutExpired:
+        # So little is read that only a slow disk takes this long; the file may be fine.
+        logger.warning("subtitles: reading a subtitle from its file took too long")
+        raise Busy("the disk is slow") from None
     except (OSError, subprocess.SubprocessError) as exc:
         _failed(file, index, type(exc).__name__)
     finally:
         _SLOTS.release()
-    if done.returncode != 0 or len(done.stdout) > _MAX_BYTES:
+    if done.returncode not in (0, _READ_ENOUGH) or len(done.stdout) > _MAX_BYTES:
         _failed(file, index, f"ffmpeg exit {done.returncode}")
     return to_webvtt(done.stdout, (start_s, start_s + WINDOW_S))
+
+
+def _copy(index: int, from_s: int, to: str) -> tuple[str, ...]:
+    """An ffmpeg output that copies the picture and the subtitle, undecoded, from *from_s* on
+    to the device *to*, each packet at once."""
+    return (
+        *("-ss", str(from_s), "-map", "0:V:0?", "-map", f"0:{index}", "-c", "copy"),
+        *("-max_interleave_delta", "1", "-flush_packets", "1", "-f", "mpegts", f"file:{to}"),
+    )
 
 
 def _failed(file: str, index: int, why: str) -> NoReturn:

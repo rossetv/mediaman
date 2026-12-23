@@ -42,8 +42,9 @@ def _uint(id_: bytes, value: int) -> bytes:
     return _element(id_, value.to_bytes(max(1, (value.bit_length() + 7) // 8), "big"))
 
 
-def tiny_mkv(cues: list[tuple[int, int, str]]) -> bytes:
-    """A Matroska file with one SubRip track and these ``(start ms, end ms, text)`` cues."""
+def _start(length_ms: int, *others: bytes) -> tuple[bytes, bytes]:
+    """The header of a Matroska file with SubRip track 1 and *others*, and what its segment
+    starts with."""
     header = _element(
         b"\x1a\x45\xdf\xa3",
         _uint(b"\x42\x86", 1),
@@ -57,7 +58,7 @@ def tiny_mkv(cues: list[tuple[int, int, str]]) -> bytes:
     info = _element(
         b"\x15\x49\xa9\x66",
         _uint(b"\x2a\xd7\xb1", 1_000_000),
-        _element(b"\x44\x89", struct.pack(">d", float(cues[-1][1]))),
+        _element(b"\x44\x89", struct.pack(">d", float(length_ms))),
         _element(b"\x4d\x80", b"test"),
         _element(b"\x57\x41", b"test"),
     )
@@ -72,20 +73,66 @@ def tiny_mkv(cues: list[tuple[int, int, str]]) -> bytes:
             _element(b"\x86", b"S_TEXT/UTF8"),
             _element(b"\x22\xb5\x9c", b"eng"),
         ),
+        *others,
     )
-    clusters = [
+    return header, info + tracks
+
+
+def _cue(start: int, end: int, text: str) -> bytes:
+    return _element(
+        b"\x1f\x43\xb6\x75",
+        _uint(b"\xe7", start),
         _element(
-            b"\x1f\x43\xb6\x75",
-            _uint(b"\xe7", start),
-            _element(
-                b"\xa0",
-                _element(b"\xa1", b"\x81\x00\x00\x00" + text.encode()),
-                _uint(b"\x9b", end - start),
-            ),
-        )
-        for start, end, text in cues
-    ]
-    return header + _element(b"\x18\x53\x80\x67", info, tracks, *clusters)
+            b"\xa0",
+            _element(b"\xa1", b"\x81\x00\x00\x00" + text.encode()),
+            _uint(b"\x9b", end - start),
+        ),
+    )
+
+
+def tiny_mkv(cues: list[tuple[int, int, str]]) -> bytes:
+    """A Matroska file with one SubRip track and these ``(start ms, end ms, text)`` cues."""
+    header, start = _start(cues[-1][1])
+    return header + _element(b"\x18\x53\x80\x67", start, *(_cue(*cue) for cue in cues))
+
+
+def _track(number: int, kind: int, codec: bytes, details: bytes) -> bytes:
+    return _element(
+        b"\xae",
+        _uint(b"\xd7", number),
+        _uint(b"\x73\xc5", number),
+        _uint(b"\x83", kind),
+        _uint(b"\x9c", 0),
+        _element(b"\x86", codec),
+        details,
+    )
+
+
+def write_film(path: Path, cues: list[tuple[int, int, str]], first_s: int = 0) -> None:
+    """An hour of film from *first_s* on, and ``(second it is stored at, start ms,
+    text)`` cues: over a gigabyte to read, nearly all of it holes that take no disk."""
+    header, start = _start(
+        3_600_000,
+        _track(
+            2,
+            1,
+            b"V_MPEG4/ISO/ASP",
+            _element(b"\xe0", _uint(b"\xb0", 640), _uint(b"\xba", 360)),
+        ),
+    )
+    picture = 2_000_000
+    with path.open("wb") as out:
+        # The segment's length is left unknown, so it lasts to the end of the file.
+        out.write(header + b"\x18\x53\x80\x67\x01" + b"\xff" * 7 + start)
+        for second in range(first_s, 3600, 5):
+            body = _uint(b"\xe7", second * 1000)
+            body += b"\xa3\x01" + (picture + 4).to_bytes(7, "big") + b"\x82\x00\x00\x80"
+            out.write(b"\x1f\x43\xb6\x75\x01" + (len(body) + picture).to_bytes(7, "big") + body)
+            out.seek(picture, 1)
+            for stored, start_ms, text in cues:
+                if second <= stored < second + 5:
+                    out.write(_cue(start_ms, start_ms + 500, text))
+        out.truncate()
 
 
 @pytest.fixture
@@ -138,7 +185,7 @@ def test_the_first_window_is_read_from_the_start_without_a_seek(tmp_path, monkey
     subtitle_files.window(str(video), 3, 120)
 
     asked = _calls(log)[0]
-    assert "-ss" not in asked
+    assert "-ss" not in asked[: asked.index("-i")]
     assert asked[asked.index("-to") + 1] == "300"
 
 
@@ -151,6 +198,19 @@ def test_a_file_ffmpeg_fails_on_is_unreadable_and_not_tried_again(tmp_path, monk
     assert subtitle_files.readable(str(video), 3) is False
     assert subtitle_files.readable(str(video), 4) is True
     assert len(_calls(log)) == 1
+
+
+def test_a_read_that_takes_too_long_is_tried_again(tmp_path, monkeypatch, video):
+    script = tmp_path / "ffmpeg"
+    script.write_text("#!/bin/sh\nexec sleep 5\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(subtitle_files, "find_ffmpeg", lambda: str(script))
+    monkeypatch.setattr(subtitle_files, "_TIMEOUT_S", 0.05)
+
+    with pytest.raises(Busy):
+        subtitle_files.window(str(video), 3, 0)
+
+    assert subtitle_files.readable(str(video), 3) is True
 
 
 def test_a_file_that_is_not_there_or_not_named_whole_is_unreadable(tmp_path, monkeypatch):
@@ -192,7 +252,7 @@ def test_sources_say_where_each_text_subtitle_is_read_from(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize(
-    ("listed", "found"), [("matroska,webm mov,mp4 subrip srt", True), ("mov,mp4", False)]
+    ("listed", "found"), [("matroska,webm mov,mp4 subrip srt mpegts", True), ("mov,mp4", False)]
 )
 def test_an_ffmpeg_is_used_only_where_it_reads_subtitles_out_of_files(
     tmp_path, monkeypatch, listed, found
@@ -208,7 +268,12 @@ def test_an_ffmpeg_is_used_only_where_it_reads_subtitles_out_of_files(
         subtitle_files.find_ffmpeg.cache_clear()
 
 
-@pytest.mark.skipif(subtitle_files.find_ffmpeg() is None, reason="no ffmpeg that reads subtitles")
+real_ffmpeg = pytest.mark.skipif(
+    subtitle_files.find_ffmpeg() is None, reason="no ffmpeg that reads subtitles"
+)
+
+
+@real_ffmpeg
 def test_the_real_ffmpeg_reads_a_window_of_a_matroska_file_at_its_own_times(video):
     assert subtitle_files.window(str(video), 0, 0) == (
         "WEBVTT\n\n00:00:02.499 --> 00:00:06.416\nSigns.\n\n"
@@ -216,3 +281,32 @@ def test_the_real_ffmpeg_reads_a_window_of_a_matroska_file_at_its_own_times(vide
     assert subtitle_files.window(str(video), 0, 3700) == (
         "WEBVTT\n\n01:00:00.000 --> 01:00:01.000\nEnd.\n\n"
     )
+
+
+def _told(vtt: str) -> list[str]:
+    return [line for line in vtt.splitlines() if line.startswith("Cue ")]
+
+
+@real_ffmpeg
+@pytest.mark.parametrize("start_s", [0, 300])
+def test_a_window_with_few_cues_does_not_read_the_rest_of_the_file(tmp_path, start_s):
+    path = tmp_path / "film.mkv"
+    at = start_s + 10
+    # Only a read that goes on to near the file's end meets the second.
+    write_film(path, [(at, at * 1000, "Cue 1"), (3500, at * 1000 + 2000, "Cue 2")])
+
+    assert _told(subtitle_files.window(str(path), 0, start_s)) == ["Cue 1"]
+
+
+@real_ffmpeg
+def test_a_file_that_does_not_start_at_zero_has_each_cue_in_one_window(tmp_path):
+    path = tmp_path / "film.mkv"
+    write_film(
+        path,
+        [(s, s * 1000, f"Cue {s}") for s in (12, 298, 301, 306, 598, 603)],
+        first_s=7,
+    )
+
+    windows = [_told(subtitle_files.window(str(path), 0, start)) for start in (0, 300, 600)]
+
+    assert windows == [["Cue 12", "Cue 298"], ["Cue 301", "Cue 306", "Cue 598"], ["Cue 603"]]
