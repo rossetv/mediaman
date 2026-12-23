@@ -62,6 +62,13 @@ def test_a_show_with_one_season_here_is_asked_about_at_once_with_nothing_to_choo
     assert out["sent"] == [[DELETE, one]]
 
 
+def test_a_kept_season_that_is_all_there_is_of_a_show_is_not_offered_for_a_delete() -> None:
+    out = _run("oneKeptSeason")
+    assert "Kept. Stop keeping it first" in out["row"]
+    assert out["title"] == "Keep Season 1"
+    assert (out["question"], out["sent"]) == (None, [])
+
+
 def test_a_size_is_written_as_the_server_writes_it() -> None:
     assert _run("sizes") == ["350 MB", "1 GB", "2.6 GB", "26 GB", "124 GB", "1.3 TB"]
 

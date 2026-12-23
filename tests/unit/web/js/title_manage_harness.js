@@ -162,6 +162,15 @@ const scenarios = {
     await p.answer(true);
     return { kept: kept.hasAttribute('disabled'), all, go, question, focus, before, sent: p.writes(), toasts: p.toasts(), open: !!p.sheet(), refreshed: p.page.refreshed };
   },
+  async oneKeptSeason() {
+    const p = show();
+    p.page.f = showFacts([season(1, FOREVER)]);
+    p.page.f.engine.stays = [];
+    p.page.changed();
+    const row = p.row('delete').textContent;
+    await p.press(p.row('delete'));
+    return { row, title: p.sheet().querySelector('.tl-sheet__name').textContent, question: p.question(), sent: p.writes() };
+  },
   async oneSeason() {
     const p = show();
     p.page.f = showFacts([season(1)]);

@@ -48,6 +48,11 @@
   function many(n, one, more) { return n.toLocaleString('en-GB') + ' ' + (n === 1 ? one : more || one + 's'); }
 
   function season(number) { return heldSeasons().filter(function (s) { return s.number === number; })[0] || null; }
+  /* The one season a show has here, or null. */
+  function onlySeason() {
+    var held = heldSeasons();
+    return held.length === 1 ? held[0] : null;
+  }
   function seasonName(number) {
     var d = T.page.data();
     var said = d.seasons.concat(d.more_seasons).filter(function (s) { return s.number === number; })[0];
@@ -208,7 +213,8 @@
 
   /* A deletion is the download engine's work: without it the server refuses one. */
   function deleteRow(show, e, now) {
-    var kept = isKept();
+    var one = show && onlySeason();
+    var kept = isKept() || !!(one && one.keep);
     var off = !kept && !e;
     var choose = show && heldSeasons().length > 1;
     var b = row('delete', choose ? 'Delete…' : 'Delete', '',
@@ -216,9 +222,10 @@
       function (b) {
         if (isKept()) keep(null, b);
         else if (isShow()) {
-          var held = heldSeasons();
+          var only = onlySeason();
           forgetWhy();
-          if (held.length === 1) deleteOnly(held[0], b);
+          if (only && only.keep) keep(only.number, b);
+          else if (only) deleteOnly(only, b);
           else {
             mine().picks = {};
             open(deleteView(), b);
