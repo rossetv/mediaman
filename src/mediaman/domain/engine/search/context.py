@@ -180,6 +180,10 @@ def _known_elsewhere(
     return known
 
 
+def _source(file: sqlite3.Row) -> tuple[str, int]:
+    return file["release_title"] or "", file["size_bytes"]
+
+
 def _base(
     conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row, library: _Known | None
 ) -> TitleContext:
@@ -266,10 +270,13 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
     standings: dict[int, Standing] = {}
     stopped: set[int] = set()
     mistaken: frozenset[int] = frozenset()
+    sources: dict[int, tuple[str, int]] = {}
     if movie["file_id"] is not None:
         file = conn.execute(
             "SELECT * FROM engine_movie_files WHERE id = ?", (movie["file_id"],)
         ).fetchone()
+        if file is not None:
+            sources[slot] = _source(file)
         if file is not None and file["other_show_state"] in namesakes.NOT_THERE:
             mistaken = frozenset({slot})
         elif file is not None:
@@ -296,6 +303,7 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
         evicted=frozenset({slot}) if evicted else frozenset(),
         standings=standings,
         mistaken=mistaken,
+        sources=sources,
         active=frozenset({slot}) if active else frozenset(),
         stopped=frozenset(stopped),
     )
@@ -339,6 +347,7 @@ def _series(
     standings: dict[int, Standing] = {}
     stopped: set[int] = set()
     mistaken: set[int] = set()
+    sources: dict[int, tuple[str, int]] = {}
     listed = {
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
     }
@@ -386,6 +395,8 @@ def _series(
         elif asked:
             wanted.add(row["id"])
         file = files.get(row["file_id"])
+        if file is not None:
+            sources[row["id"]] = _source(file)
         if file is not None and file["other_show_state"] in namesakes.NOT_THERE:
             mistaken.add(row["id"])
         elif file is not None:
@@ -409,6 +420,7 @@ def _series(
         evicted=frozenset(evicted),
         standings=standings,
         mistaken=frozenset(mistaken),
+        sources=sources,
         active=frozenset(active),
         stopped=frozenset(stopped),
     )

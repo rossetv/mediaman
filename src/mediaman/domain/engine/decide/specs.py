@@ -48,6 +48,7 @@ from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, Qua
 from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.engine.state import MOST_IN_DOUBT
+from mediaman.domain.tv.cast.tracks import LANGUAGES
 
 _MB = 1024 * 1024
 #: A release named "sample" and smaller than this is a sample, not the episode or film.
@@ -55,6 +56,8 @@ SAMPLE_MAX_BYTES = 70 * _MB
 #: What must stay free on the disk once the release has landed.
 MIN_FREE_AFTER_BYTES = 100 * _MB
 EARLIEST_YEAR = 1800
+#: How large a post is against the one file it holds.
+_POST_LEAST, _POST_MOST = 0.95, 1.5
 # Sonarr's and Radarr's raw disc names, and the disc tags their TV quality parser does not read.
 _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
@@ -88,6 +91,7 @@ def evaluate(
         *_raw_disc(candidate),
         *_unfit(candidate, ctx),
         *_profile(candidate, ctx),
+        *_language(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
         *_wanted(candidate, ctx),
@@ -137,7 +141,9 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     if not ids:
         return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
     # How long it runs may show that one that only starts with the other's title is this one.
-    if (other := candidate.whose.other) and ctx.show and not candidate.whose.loose:
+    whose = candidate.whose
+    said = whose.sign and chosen(candidate, ctx)  # a person knows better than a guide
+    if (other := whose.other) and ctx.show and not whose.loose and not said:
         return Refusal(_PROFILE, f"it is {other.label}, not {ctx.show.label}", Reason.WRONG_TITLE)
     if ctx.unit.kind == "movie":
         return None
@@ -172,6 +178,13 @@ def unsure(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release's name leaves open that it is another title's, and no person said that it
     is not."""
     return bool(doubt_of(candidate, ctx)) and not chosen(candidate, ctx)
+
+
+def says_not(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the release's name does not say which of the titles of that name it is of, whatever
+    id it is tagged with, and no person did."""
+    whose = candidate.whose
+    return bool(whose.among) and not whose.sign and not chosen(candidate, ctx)
 
 
 def doubt_of(candidate: Candidate, ctx: TitleContext) -> str:
@@ -370,6 +383,21 @@ def _profile_rejection(
     )
 
 
+def _language(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    """Where another title has the name, a dub into a language nobody asked for is most often of
+    that one, and no use where it is not."""
+    languages = list(candidate.languages)
+    foreign = ctx.namesakes and ctx.merged.is_foreign(languages, ctx.original_language)
+    if not foreign or chosen(candidate, ctx):
+        return []
+    held = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
+    if ctx.show is not None and ctx.show.names_a_language(held):
+        return []  # the word may be of the episode's title
+    spoken = " and ".join(LANGUAGES.get(code, code) for code in languages)
+    text = f"it is in {spoken} alone, and another title has the same name"
+    return [Refusal(_PROFILE, text, Reason.PROFILE)]
+
+
 def _raw_disc(candidate: Candidate) -> list[Refusal]:
     series = candidate.parsed.series
     # A disc holds several episodes, so one that is named alone is a file, however it is tagged.
@@ -437,6 +465,9 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     for slot in _slots(candidate, ctx):
         current = ctx.standings.get(slot)
         if current is None:
+            if _is_of_the_file(candidate, ctx, slot):
+                text = "it is the release of the very file that is to be replaced"
+                return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
             continue
         if current.left_alone:
             text = "whether the file there is this show's is a person's to say"
@@ -466,6 +497,19 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "a repack from another group than the file already there"
         return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
     return []
+
+
+def _is_of_the_file(candidate: Candidate, ctx: TitleContext, slot: int) -> bool:
+    """Whether the file at *slot*, which counts as none, came from the release: by its name and,
+    where both sizes are known, one that can be of it. A post is a little larger than what it holds,
+    and a pack much."""
+    name, size = ctx.sources.get(slot, ("", 0))
+    if not name or name_key(name) != name_key(candidate.name):
+        return False
+    if not size or not candidate.size_bytes:
+        return True
+    ratio = candidate.size_bytes / size
+    return ratio >= _POST_LEAST and (candidate.season_pack or ratio <= _POST_MOST)
 
 
 def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
