@@ -759,6 +759,7 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
     if held is None:
         return _refused(request)
     key = hash_token(x_tv_token)
+    get_players().heard(key)
     # A pick-up is asked again on every poll until it starts: it has a budget of its own.
     limiter = _RESUME_LIMITER if body.what == "resume" else _ASK_LIMITER
     if not limiter.check(key):
@@ -2651,6 +2652,7 @@ def device_play(request: Request, viewer: _DeviceViewer, body: _DevicePlayBody) 
     limited = tv_viewer.limited(tv_viewer.PLAYS, viewer.key)
     if limited is not None:
         return limited
+    get_players().heard(viewer.key)
     theirs = _others_play(viewer.tv, viewer.username)
     if theirs is not None and not body.confirm:
         return respond_err("in_use", status=409, playing=True, **theirs)
@@ -2707,6 +2709,7 @@ def device_tracks(request: Request, viewer: _DeviceViewer, body: _TracksBody) ->
     limited = tv_viewer.limited(tv_viewer.PLAYS, viewer.key)
     if limited is not None:
         return limited
+    get_players().heard(viewer.key)
     try:
         play = get_players().current(viewer.key, body.play_id)
     except (NotPlaying, Stale) as exc:
