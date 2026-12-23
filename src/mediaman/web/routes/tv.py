@@ -644,11 +644,13 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         waits = "watching"
     kept = body.held
     answer: dict[str, Any] = {}
+    viewer = _viewer_of(held)
     me = {
         "name": held.name,
         "people": repo.people(get_db(), held.id),
         "avatars": _avatars(held, device=True),
-        "viewer": _viewer_of(held),
+        "viewer": viewer,
+        "admin": viewer is not None and get_user_role(get_db(), viewer["name"]) == "admin",
         "hdr_surround": rich,
     }
     marks = {

@@ -5,16 +5,17 @@ from __future__ import annotations
 import posixpath
 import re
 import sqlite3
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import cast
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import Kind, TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.types import Candidate, Episode, KnownName, TitleContext, Unit
-from mediaman.domain.engine.decide.whose import plain_name
+from mediaman.domain.engine.decide.whose import bare_name
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.dated import airs_daily, asked_days, posted_by_date
 from mediaman.domain.engine.library.store import NOT_PLACED, normalise_alias
@@ -119,24 +120,15 @@ def name_keys(kind: Kind, text: str) -> set[str]:
     return {k for k in (normalise_alias(text), own) if k}
 
 
-def _bare_name(name: str, year: int | None) -> str:
-    """*name* without the country and the title's own *year* it may end in. Another year at its
-    end is a word of it."""
-    if name[-1:].isalpha():
-        return name  # as most are, and a library has thousands
-    bare = plain_name(name)
-    return plain_name(re.sub(rf"\W+{year}\W*$", "", bare)) if year else bare
-
-
 def titles_known_by(
-    conn: sqlite3.Connection, kind: Kind, keys: Collection[str]
+    conn: sqlite3.Connection, kind: Kind, keys: Collection[str] | None = None
 ) -> dict[str, set[KnownName]]:
-    """The names, by each of *keys* (see ``name_keys``), of the library's titles of the *kind*
-    that are known by it, wanted or not, with or without their year or country."""
+    """The names, by each of *keys* (see ``name_keys``), or by all, of the library's titles of the
+    *kind* that are known by it, wanted or not, with or without their year or country."""
     found: dict[str, set[KnownName]] = {}
-    if not keys:
+    if keys is not None and not keys:
         return found
-    looked_for = frozenset(keys)
+    looked_for = None if keys is None else frozenset(keys)
     table = "engine_movies" if kind == "movie" else "engine_series"
     for title_id, year, name, alias, season in conn.execute(
         f"SELECT id, year, title, NULL, NULL FROM {table}"  # nosec B608
@@ -145,11 +137,28 @@ def titles_known_by(
         ("movie" if kind == "movie" else "series",),
     ):
         forms = name_keys(kind, name)
-        if (bare := _bare_name(name, year)) != name:
+        if (bare := bare_name(name, year)) != name:
             forms |= name_keys(kind, bare)
-        for key in looked_for & {*forms, *(f"{form}{year}" for form in forms)}:
+        forms |= {f"{form}{year}" for form in forms}
+        for key in forms if looked_for is None else looked_for & forms:
             found.setdefault(key, set()).add(KnownName(kind, title_id, year, alias, season))
     return found
+
+
+def _known_elsewhere(
+    conn: sqlite3.Connection, unit: Unit
+) -> Callable[[Collection[str]], set[KnownName]]:
+    """Finds the names other titles of the library have that are one of those asked about. Every
+    title is read at the first question."""
+    library: dict[str, set[KnownName]] = {}
+
+    def known(names: Collection[str]) -> set[KnownName]:
+        if not library:
+            library.update(titles_known_by(conn, unit.kind))
+        found = (library.get(key, ()) for name in names for key in name_keys(unit.kind, name))
+        return {n for them in found for n in them if n.title_id != unit.title_id}
+
+    return known
 
 
 def _base(
@@ -197,6 +206,17 @@ def _base(
         imdb_id=title["imdb_id"],
         original_language=title["original_language"],
         runtime_minutes=title["runtime_minutes"],
+        in_doubt=state.in_doubt_by_slot(conn, unit.kind, unit.title_id),
+        known_elsewhere=_known_elsewhere(conn, unit),
+    )
+
+
+def _standing(file: sqlite3.Row, base: TitleContext) -> Standing:
+    mark = file["other_show_state"]
+    return replace(
+        file_standing(file, base.merged, base.original_language),
+        left_alone=mark not in (None, namesakes.TAKEN),
+        doubtful=mark == namesakes.TAKEN,
     )
 
 
@@ -214,25 +234,6 @@ def release_years(stored: str | None) -> frozenset[int]:
     return frozenset(int(year) for year in (stored or "").split(",") if year)
 
 
-def _namesake_years(
-    conn: sqlite3.Connection, movie: sqlite3.Row, ctx: TitleContext
-) -> frozenset[int] | None:
-    """The years of the other films known by a name of *movie*, of those near enough to be
-    meant by a release a year off; None when the film, or one of them, has no year."""
-    if not movie["year"]:
-        return None
-    ours = {normalise_title(n) for n in (*ctx.names, *ctx.aliases)} - {""}
-    near = "m.id != :id AND (m.year IS NULL OR m.year BETWEEN :year - 2 AND :year + 2)"
-    rows = conn.execute(
-        f"SELECT m.year, m.title AS name FROM engine_movies m WHERE {near}"  # nosec B608
-        " UNION ALL SELECT m.year, a.alias FROM engine_movies m JOIN engine_title_aliases a"
-        f" ON a.kind = 'movie' AND a.title_id = m.id WHERE {near}",
-        {"id": movie["id"], "year": movie["year"]},
-    )
-    years = {r["year"] for r in rows if normalise_title(r["name"]) in ours}
-    return None if None in years else frozenset(years)
-
-
 def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> TitleContext:
     movie = _title(conn, "engine_movies", unit)
     base = _base(conn, unit, movie, library)
@@ -240,28 +241,37 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
     evicted = movie["evicted_at"] is not None
     standings: dict[int, Standing] = {}
     stopped: set[int] = set()
+    mistaken: frozenset[int] = frozenset()
     if movie["file_id"] is not None:
         file = conn.execute(
             "SELECT * FROM engine_movie_files WHERE id = ?", (movie["file_id"],)
         ).fetchone()
-        if file is not None:
-            standings[slot] = file_standing(file, base.merged, base.original_language)
+        if file is not None and file["other_show_state"] in namesakes.NOT_THERE:
+            mistaken = frozenset({slot})
+        elif file is not None:
+            standings[slot] = _standing(file, base)
             if file["upgrades_stopped"]:
                 stopped.add(slot)
     active = conn.execute(
         "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)
     ).fetchone()
+    film, *others = namesakes.films(conn, slot)
+    years = {movie["year"], *(o.year for o in others)}
     return replace(
         base,
+        show=film,
+        namesakes=tuple(others),
         # A release a year off can be another film of the name that the library does not
         # hold: no file is worth replacing on that.
         release_years=release_years(movie["release_years"])
         if movie["file_id"] is None
         else frozenset(),
-        namesake_years=_namesake_years(conn, movie, base),
+        # The film's own is among them where another of its year is known.
+        namesake_years=None if None in years else frozenset(o.year for o in others if o.year),
         wanted=frozenset({slot}) if movie["monitored"] and not evicted else frozenset(),
         evicted=frozenset({slot}) if evicted else frozenset(),
         standings=standings,
+        mistaken=mistaken,
         active=frozenset({slot}) if active else frozenset(),
         stopped=frozenset(stopped),
     )
@@ -304,6 +314,7 @@ def _series(
     evicted: set[int] = set()
     standings: dict[int, Standing] = {}
     stopped: set[int] = set()
+    mistaken: set[int] = set()
     listed = {
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
     }
@@ -351,17 +362,16 @@ def _series(
         elif asked:
             wanted.add(row["id"])
         file = files.get(row["file_id"])
-        if file is not None and file["other_show_state"] not in namesakes.NOT_THERE:
-            standings[row["id"]] = replace(
-                file_standing(file, base.merged, base.original_language),
-                left_alone=file["other_show_state"] is not None,
-            )
+        if file is not None and file["other_show_state"] in namesakes.NOT_THERE:
+            mistaken.add(row["id"])
+        elif file is not None:
+            standings[row["id"]] = _standing(file, base)
             if file["upgrades_stopped"]:
                 stopped.add(row["id"])
     return replace(
         base,
         tvdb_id=series["tvdb_id"],
-        show=namesakes.show_of(series, rows),
+        show=namesakes.show_of(series, rows, base.aliases),
         daily=daily,
         namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),
@@ -374,6 +384,7 @@ def _series(
         wanted=frozenset(wanted),
         evicted=frozenset(evicted),
         standings=standings,
+        mistaken=frozenset(mistaken),
         active=frozenset(active),
         stopped=frozenset(stopped),
     )

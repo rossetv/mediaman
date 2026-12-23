@@ -253,3 +253,11 @@ def test_a_pick_kept_before_setup_is_finished_is_not_said_to_have_failed() -> No
     [said] = _run("kept")
     assert "asked for already" in said and "searched for yet" in said
     assert "Couldn’t" not in said
+
+
+def test_a_pick_follows_its_own_title_and_not_a_namesake_of_another_id() -> None:
+    assert _run("namesakes") == {"otherRef": False, "otherPick": False, "same": True, "noId": True}
+
+
+def test_a_pick_it_queues_is_told_with_its_tmdb_title() -> None:
+    assert _run("tellsOfItsTitle") == ["tmdb-movie-1"]

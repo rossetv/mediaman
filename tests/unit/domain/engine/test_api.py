@@ -128,6 +128,9 @@ class _Catalog:
     def named(self, _name: str) -> tuple:
         return ()
 
+    def named_films(self, _name: str, _year: int) -> tuple:
+        return ()
+
     def series(self, tmdb_id: int) -> SeriesInfo:
         if tmdb_id not in self.shows:
             raise TmdbNotFoundError(f"no series {tmdb_id}")

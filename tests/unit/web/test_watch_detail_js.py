@@ -1151,3 +1151,7 @@ def test_at_ready_the_same_cast_keeps_its_pictures_and_another_waits_for_its_own
             "after": "BTBen TarnSelf",
         },
     }
+
+
+def test_a_pick_on_its_way_is_told_with_its_tmdb_title() -> None:
+    assert _run("eventOfAPickNamesItsTitle") == [["rec-5", "tmdb-movie-78"]]

@@ -136,6 +136,12 @@ def read_series(
     return Reading(series, ids, unsure, season)
 
 
+def season_aside(title: str) -> str:
+    """The title of an anime without the later season it says and what follows that."""
+    said = _LATER_SEASON.search(title)
+    return title[: said.start()].strip(" -([") if said else title
+
+
 def _later_season(
     series: ParsedSeries, own: set[str], aliases: set[str], episodes: tuple[Episode, ...]
 ) -> re.Match[str] | None:

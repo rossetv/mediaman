@@ -263,7 +263,7 @@
         if (!r.asked) return;
         if (!r.setup) {
           document.dispatchEvent(new CustomEvent('mm:title-changed', {
-            detail: { ref: item.pick_ref, download_state: 'queued', download_pct: null, title: item.title, kind: item.kind, year: item.year }
+            detail: { ref: item.pick_ref, download_state: 'queued', download_pct: null, title: item.title, kind: item.kind, year: item.year, tmdb_ref: item.tmdb_ref }
           }));
         }
         return readNow(data).then(show, function () { b.setAttribute('aria-disabled', 'true'); });
@@ -326,6 +326,8 @@
   }
 
   function sameTitle(d, item) {
+    var byId = core.sameById(d, item);
+    if (byId !== null) return byId;
     return !!d.title && d.title === item.title && d.kind === item.kind && (d.year || null) === (item.year || null);
   }
 

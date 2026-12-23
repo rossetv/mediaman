@@ -67,6 +67,8 @@ _FILE_FIELDS = (
     "release_group",
     "release_title",
     "imported_from_grab_id",
+    "other_show",
+    "other_show_state",
 )
 
 
@@ -221,6 +223,11 @@ def set_title_path(
             raise LookupError(f"no {kind} {title_id}")
 
 
+def _letters(folder: str) -> str:
+    """The letters and figures alone of a folder's name."""
+    return re.sub(r"[\W_]+", "", folded(folder))
+
+
 def free_folder(
     conn: sqlite3.Connection,
     kind: str,
@@ -233,7 +240,8 @@ def free_folder(
 ) -> str:
     """*folder*, which a new title is to get, with the title's year and then its id where another
     title, tracked or only in the library, has that folder already: two shows of one name would
-    share their files' names too, and one's could take the place of the other's."""
+    share their files' names too, and one's could take the place of the other's. A title the
+    library has in a folder of its name, however its marks are written, stays in it."""
     taken = [
         posixpath.join(row["root"], row["rel"])
         for table in ("engine_series", "engine_movies")
@@ -242,12 +250,13 @@ def free_folder(
             " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.path IS NOT NULL"
         )
     ]
+    mine: list[str] = []
     for row in conn.execute("SELECT file_path, tmdb_id, tvdb_id, media_type FROM media_items"):
         own = (row["media_type"] == "movie") == (kind == "movie") and (
             row["tmdb_id"] == tmdb_id or (tvdb_id is not None and row["tvdb_id"] == tvdb_id)
         )
-        if row["file_path"] and not own:
-            taken.append(row["file_path"])
+        if row["file_path"]:
+            (mine if own else taken).append(row["file_path"])
     # A disk may tell neither letter cases nor accents' spellings apart.
     held = [folded(posixpath.normpath(path)) + "/" for path in taken]
     root = conn.execute(
@@ -256,7 +265,16 @@ def free_folder(
     # Room for what is added, in a name a disk takes.
     base = folder.encode()[:200].decode(errors="ignore").rstrip(" .")
     dated = [f"{base} ({year})"] if year and not folder.endswith(f"({year})") else []
-    for choice in (folder, *dated):
+    named = folder.removesuffix(f" {{tmdb-{tmdb_id}}}")
+    names = {_letters(named), _letters(named.removesuffix(f" ({year})"))} - {""}
+    above = posixpath.normpath(root) + "/"
+    has = (
+        posixpath.normpath(p).removeprefix(above).split("/") for p in mine if p.startswith(above)
+    )
+    # What a film lies in, or what a show's episodes do, which may be the show's own folder.
+    least = 2 if kind == "movie" else 1
+    before = sorted({path[0] for path in has if len(path) >= least and _letters(path[0]) in names})
+    for choice in (*before, folder, *dated):
         at = folded(posixpath.normpath(posixpath.join(root, choice))) + "/"
         if not any(path.startswith(at) for path in held):
             return choice

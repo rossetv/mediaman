@@ -1075,16 +1075,17 @@ def _look_engine(
         # Marked first, so that no pick of the engine's own takes Dolby Vision meanwhile, as one
         # after a failed download would; ``_finish_engine`` marks it again where this failed.
         _mark_engine(conn, engine, key)
-    # A person pressed for a copy, so a resting indexer is asked for it all the same.
-    picked = True
+    # A person pressed for a copy, so a resting indexer is asked for it all the same. They never
+    # saw which, so it is no pick of theirs.
+    pressed = True
     for release in chosen:
         conn.commit()
         try:
-            ref = engine.grab(release, replace_existing=True, picked=picked)
+            ref = engine.grab(release, replace_existing=True, pressed=pressed)
         except (GrabRefused, ReleaseGone) as exc:
             logger.info("swap: %s was not taken; the next copy is tried", release.name)
             # Once an indexer says a copy is gone, the ones after it keep to the usual limits.
-            picked = picked and isinstance(exc, GrabRefused)
+            pressed = pressed and isinstance(exc, GrabRefused)
             continue
         except Evicted:
             return _close(conn, swap, "not_in_arr", _REMOVED)
