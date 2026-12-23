@@ -30,9 +30,10 @@ def test_the_panels_bar_keeps_to_the_width_of_the_text_and_the_cards() -> None:
 
 def test_on_a_phone_the_posters_give_way_to_a_kinds_name_and_count() -> None:
     phone = "(max-width: 479.98px)"
-    columns = style(".space-cat", "_watch_space.css", phone)["grid-template-columns"]
+    up_to_480 = "(max-width: 480px)"
+    columns = style(".space-cat", "_watch_space.css", up_to_480)["grid-template-columns"]
     # the words are sized before the posters, which have the rest and clip what does not fit
     assert "minmax(0, max-content) minmax(0, 1fr)" in columns
     assert int(style(".space-cat", "_watch_space.css", phone)["gap"].removesuffix("px")) >= 8
-    peek = style(".space-peek", "_watch_space.css", phone)
+    peek = style(".space-peek", "_watch_space.css", up_to_480)
     assert (peek["flex-wrap"], peek["overflow"]) == ("wrap", "hidden")

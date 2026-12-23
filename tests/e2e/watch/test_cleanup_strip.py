@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -114,6 +115,24 @@ def test_cleanup_strip_bar_is_round_at_both_ends_and_every_part_shows_at_full_he
             assert drawn, (x, w)
             top, bottom = drawn[0] - 2 * int(scale), drawn[-1] - 2 * int(scale)
             assert abs(top) <= scale and abs(bottom - (bh - 1)) <= scale, (x, top, bottom, bh)
+    finally:
+        capture.close(page)
+
+
+def test_tabbing_to_cleanups_strip_shows_a_ring(browser: Any, watch_state: WatchApp) -> None:
+    page = _open(browser, watch_state, "1280", "/?you=settings/cleanup")
+    try:
+        page.wait_for_selector("#set-now:not(.is-loading) .set-now__open")
+        # Safari on a Mac skips buttons with plain Tab.
+        mac_safari = sys.platform == "darwin" and browser.browser_type.name == "webkit"
+        for _ in range(60):
+            page.keyboard.press("Alt+Tab" if mac_safari else "Tab")
+            if page.evaluate("() => document.activeElement.classList.contains('set-now__open')"):
+                break
+        ring = page.evaluate(
+            "() => getComputedStyle(document.activeElement, '::before').outlineStyle"
+        )
+        assert ring == "solid"
     finally:
         capture.close(page)
 

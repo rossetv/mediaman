@@ -2340,6 +2340,7 @@ const scenarios = {
         fields[id] = h.add('input', { id, value, type }, parent);
         fields[id].setAttribute('min', id === 'keep_free_gb' ? '1' : '10');
         fields[id].setAttribute('max', id === 'keep_free_gb' ? '1000' : '10000');
+        if (type === 'number') fields[id].setAttribute('data-say-range', 'range of ' + id);
       };
       const words = [];
       const toggle = (target, parent, on, off) => {
@@ -2351,7 +2352,7 @@ const scenarios = {
         ['while', 'unless'].forEach((when) => {
           const said = h.add('span', { textContent: target + ' ' + when }, parent);
           said.setAttribute('data-' + when, target);
-          said.hidden = when === 'unless';
+          if (when === 'unless') said.setAttribute('data-away', '');
           words.push(said);
         });
         return node;
@@ -2372,8 +2373,9 @@ const scenarios = {
         togs,
         edit: (id, v) => { fields[id].value = v; fields[id].fire('input'); },
         value: (id) => fields[id].value,
+        reason: (id) => { const node = h.doc.getElementById(id + '-refused'); return node && node.textContent; },
         shown: () => Object.keys(rows).filter((k) => !rows[k].hidden),
-        said: () => words.filter((w) => !w.hidden).map((w) => w.textContent),
+        said: () => words.filter((w) => w.getAttribute('data-away') === null).map((w) => w.textContent),
         press: async () => { save.fire('click'); await h.flush(); h.drain(); return sent.length ? sent[sent.length - 1] : null; },
       };
     };
@@ -2400,6 +2402,11 @@ const scenarios = {
     p.edit('keep_free_gb', '5000');
     p.togs.mode.fire('click');
     out.wrong = p.shown();
+    p = open();
+    p.edit('keep_free_gb', '5000');
+    p.edit('daily_limit_gb', '5');
+    await p.press();
+    out.ranges = [p.reason('keep_free_gb'), p.reason('daily_limit_gb')];
     return out;
   },
 
@@ -2432,6 +2439,7 @@ const scenarios = {
   // The one line of Cleanup's strip, for each state of the disks.
   async cleanupLines() {
     const G = 1 << 30;
+    const least = Number(process.argv[3]);
     const disk = (n, over) => Object.assign({ key: 'd' + n, path: 'Disk ' + n, readable: true, state: 'ok', free_bytes: 45 * G, keep_free_bytes: 20 * G }, over);
     const draw = async ({ disks, notices, on = true, off = false, readable = true }) => {
       const h = build();
@@ -2463,7 +2471,7 @@ const scenarios = {
       return { first: look(), turn: () => { tog.fire('click'); return look(); } };
     };
     const state = async (s) => (await draw(s)).first;
-    const switched = await draw({ disks: [disk(2, { state: 'waiting', free_bytes: 5 * G })] });
+    const switched = await draw({ disks: [disk(2, { state: 'waiting' })] });
     return {
       well: await state({}),
       short: await state({ disks: [disk(1), disk(2, { state: 'waiting' })] }),
@@ -2472,8 +2480,12 @@ const scenarios = {
       limitIdle: await state({ disks: [disk(2, { state: 'limit' })], notices: [{ kind: 'limit', disk: 'd2', need_bytes: null }] }),
       limitWaits: await state({ disks: [disk(2, { state: 'limit' })], notices: [{ kind: 'limit', disk: 'd2', need_bytes: G }] }),
       // eviction off notes no wait: the disk under its reserve is the short one
-      offShort: await state({ on: false, disks: [disk(2, { free_bytes: 5 * G })] }),
-      offWell: await state({ on: false }),
+      offShort: await state({ on: false, disks: [disk(2, { free_bytes: least - 1 })] }),
+      // eviction off: short only where a download waits, or under what downloads always leave
+      offWell: await state({ on: false, disks: [disk(2, { free_bytes: 5 * G })] }),
+      offWaits: await state({ on: false, disks: [disk(2, { state: 'stopped' })], notices: [{ kind: 'stopped', disk: 'd2', waiting: ['A film'] }] }),
+      offStopped: await state({ on: false, disks: [disk(2, { state: 'stopped' })], notices: [{ kind: 'stopped', disk: 'd2', waiting: [] }] }),
+      offAtLeast: await state({ on: false, disks: [disk(2, { free_bytes: least })] }),
       downloadsOff: await state({ off: true, disks: [disk(2, { state: 'waiting' })] }),
       unread: await state({ off: true, disks: [disk(1, { state: 'waiting' }), disk(2, { readable: false })] }),
       none: await state({ readable: false, disks: [disk(2, { readable: false })] }),
