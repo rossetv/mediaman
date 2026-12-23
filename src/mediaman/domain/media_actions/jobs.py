@@ -839,7 +839,7 @@ def cancel_request(
         # It may have come in while it was pressed.
         too_late = bool(picked - before) and picked <= there
     return {
-        "arrived": sum(e in there for e in {EpisodeRef(*e) for e in shown}),
+        "arrived": 0 if "copy" in row.item else sum(EpisodeRef(*e) in there for e in set(shown)),
         "all": too_late,
         "again": [] if too_late else [again],
     }

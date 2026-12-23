@@ -713,6 +713,21 @@ def test_a_season_s_request_cancelled_as_part_is_filed_says_what_arrived(fake, c
     assert fake.queue() == ()
 
 
+def test_a_request_cancelled_as_a_copy_comes_counts_no_file_that_was_here_as_arrived(
+    fake, client, conn
+):
+    _add(conn, "sam", seasons=[1], show=True)
+    fake.finish(_downloading(fake, _release(SHOW, "one", EpisodeRef(1, 1))))
+    copy = _release(SHOW, "again", EpisodeRef(1, 1))
+    fake.offer(copy)
+    fake.grab(copy, replace_existing=True)
+
+    reply = _press(client("sam"), "tv-601", "forget", episodes=[[1, 1]])
+
+    _keys(reply)
+    assert (reply.json()["arrived"], reply.json()["all"]) == (0, False)
+
+
 def test_an_admin_s_want_of_one_season_takes_over_that_season_alone(
     fake, client, conn, app_factory
 ):
