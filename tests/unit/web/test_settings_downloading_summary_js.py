@@ -134,3 +134,13 @@ def test_a_full_disk_is_called_full_in_the_list() -> None:
         "warned": ["The disk is full", True, "1 to look at"],
         "stopped": ["NZBGet isn’t answering", True, "1 to look at"],
     }
+
+
+def test_the_list_does_not_call_the_disk_of_a_library_that_is_away_full() -> None:
+    assert _run("awayOnAFullDisk")[0] != "The disk is full"
+
+
+def test_overviews_line_says_of_a_full_disk_what_the_list_says() -> None:
+    got = _run("fullDiskLine")
+    assert got["warned"] == "The disk is full"
+    assert "The disk is full" not in got["stopped"]
