@@ -221,6 +221,119 @@ def test_shows_that_run_alike_are_told_apart_by_name_alone_and_the_rest_is_said(
     assert asked.plan is None
 
 
+# --- A guide that is wrong about the lengths ---------------------------------
+
+
+@pytest.fixture
+def spin_off(home):
+    """The older show's guide says 43 minutes, and its season of ten runs 87. A spin-off that runs
+    85, known by the show's name too, has the first five episodes of a season."""
+    for n in range(5, 11):
+        store.add_episode(home.conn, home.old, 1, n, title=f"Tide {n}", air_date_utc="2005-03-01")
+    home.spin, _ = home.show(
+        "Harbour Nights", 903, 2012, 85, [f"Night {n}" for n in range(1, 6)], "2012-02-22"
+    )
+    store.add_alias(home.conn, "series", home.spin, "Harbour Lights", "tmdb")
+    home.conn.execute("UPDATE engine_series SET runtime_minutes = 43 WHERE id = ?", (home.old,))
+    namesakes.link(home.conn)
+    home.conn.commit()
+    return home
+
+
+def _length_of(minutes):
+    """Reads a video as long as *minutes* says of what its first word is."""
+    return lambda path: minutes[path.read_bytes().split(b"|")[0].decode()] * 60.0
+
+
+LONG = _length_of({"old": 87, "short": 43, "new": 85})
+
+
+def _marks(home):
+    return namesakes.marked(home.conn)
+
+
+def test_episodes_that_run_as_long_as_the_rest_of_their_season_are_not_asked_about(spin_off):
+    for n in range(1, 11):
+        spin_off.video("old", n, release=f"Harbour.Lights.S01E{n:02d}.1080p.WEB-GRP")
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == {} and namesakes.problems(spin_off.conn) == []
+
+
+def test_so_it_is_where_the_two_shows_have_one_title(spin_off):
+    spin_off.conn.execute(
+        "UPDATE engine_series SET title = 'Harbour Lights (2012)' WHERE id = ?", (spin_off.spin,)
+    )
+    spin_off.conn.commit()
+    for n in range(1, 11):
+        spin_off.video("old", n)
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == {}
+
+
+def test_a_question_asked_for_the_length_alone_goes_by_itself(spin_off, monkeypatch):
+    files = [spin_off.video("old", n) for n in range(1, 11)]
+    for file in files[:5]:
+        spin_off.conn.execute(
+            "UPDATE engine_episode_files SET other_show = 'Harbour Nights (2012)',"
+            " other_show_state = 'double', length_seconds = 5220 WHERE id = ?",
+            (file,),
+        )
+    spin_off.conn.commit()
+    assert len(moves.questions(spin_off.conn)) == 1
+    before = _videos(spin_off.root)
+    wanted_then = spin_off.missing()
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == {} and moves.questions(spin_off.conn) == []
+    assert _videos(spin_off.root) == before and spin_off.missing() == wanted_then
+
+
+def test_a_file_named_as_the_show_is_not_asked_about_where_no_file_runs_as_its_guide_says(spin_off):
+    # All it has of the season are episodes the spin-off has as well.
+    for n in range(1, 4):
+        spin_off.video("old", n, release=f"Harbour.Lights.S01E{n:02d}.1080p.WEB-GRP")
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == {}
+
+
+def test_a_season_whose_lengths_split_in_two_is_still_asked_about(spin_off):
+    wrong = [spin_off.video("new", n) for n in (1, 2, 3)]
+    for n in range(4, 11):
+        spin_off.video("short", n)
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert set(_marks(spin_off)) == set(wrong)
+
+
+def test_a_file_with_the_other_shows_title_is_still_found_in_a_season_as_long(spin_off):
+    named = spin_off.video("new", 1, release="Harbour.Nights.S01E01.Night.1.1080p.WEB-GRP")
+    titled = spin_off.video("new", 2, release="Harbour.Lights.S01E02.2012.1080p.WEB-GRP")
+    for n in range(3, 11):
+        spin_off.video("old", n)
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert set(_marks(spin_off)) >= {titled}
+    assert named in _marks(spin_off)
+
+
+def test_a_whole_season_of_the_other_shows_is_still_found(home):
+    home.add_newer()
+    for n in range(1, 5):
+        store.add_episode(home.conn, home.old, 2, n, title=f"Tide {n}", air_date_utc="2006-01-01")
+        store.add_episode(home.conn, home.new, 2, n, title=f"Wave {n}", air_date_utc="2025-01-01")
+        home.video("old", n)
+    wrong = [home.video("new", n, season=2) for n in range(1, 5)]
+    home.look_over()
+    assert set(_marks(home)) == set(wrong)
+
+
+@pytest.mark.parametrize("long", [1, 2])
+def test_a_long_file_or_two_do_not_make_a_double_episode_the_seasons_length(spin_off, long):
+    """A file that holds two episodes, beside others that do: the rest run as the guide says."""
+    double = spin_off.video("old", 1)
+    for n in range(6, 11):
+        spin_off.video("old" if n < 6 + long else "short", n)
+    namesakes.look_over(spin_off.conn, read=LONG)
+    assert _marks(spin_off) == {double: namesakes.DOUBLE}
+
+
 # --- What a person answers --------------------------------------------------
 
 

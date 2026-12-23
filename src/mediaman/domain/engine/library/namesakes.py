@@ -10,7 +10,8 @@ is asked for.
 ``look_over`` finds the files that are another show's (``decide.whose``), or may be, however they
 came in. Each is left as it is, neither searched for nor replaced, until a person says; only then
 does it count as no file, for the right copy to replace it. A name proves nothing by itself, since
-a disc may carry any year.
+a disc may carry any year. A length alone proves nothing either where the show itself runs so, for
+the guide may be wrong about it.
 
 A show that has one file of another's may have many: the rest of its lengths are read at once, and
 a person is asked about the show only then.
@@ -42,6 +43,7 @@ from mediaman.domain.engine.decide.whose import (
     fits,
     forms_of,
     going_by,
+    name_of,
     places_in,
     runs_as,
     twice,
@@ -72,6 +74,9 @@ _READ_THROUGH = "read_through"
 #: The most files whose length one look reads; the rest wait for the next, but for those of a show
 #: that has a file of another's.
 READS_PER_LOOK = 20
+#: How many files of a season are read to see how long it runs, and how far the lengths of two
+#: files of it may be apart.
+_BESIDE, _ALIKE = 4, 0.15
 #: How long a disk rests after so many files of such a show.
 _REST_S = 15
 
@@ -356,6 +361,8 @@ class File:
     among: tuple[Show, ...]
     #: Whether its release name proves it this show's.
     proved: bool
+    #: The title it goes by.
+    title: str = ""
 
     @property
     def said(self) -> bool:
@@ -399,7 +406,8 @@ def look_over(
             return 0
         if series_id not in away:
             files += _files_in_question(conn, series_id)
-    new = _judge_all(conn, files, _read_a_few(conn, files, read, should_stop), away, should_stop)
+    lengths = _read_a_few(conn, files, read, should_stop)
+    new = _judge_all(conn, files, lengths, away, read, should_stop)
     del files
     for series_id in _suspects(conn) & set(shows) - away:
         new += _read_through(conn, series_id, away, read, should_stop)
@@ -437,7 +445,7 @@ def _read_through(
         lengths |= _read_lengths(conn, unread[start : start + READS_PER_LOOK], read, should_stop)
         if should_stop():
             return 0
-    new = _judge_all(conn, files, lengths, away, should_stop)
+    new = _judge_all(conn, files, lengths, away, read, should_stop)
     if not should_stop():
         with own_transaction(conn):
             _keep(conn, series_id, {**_kept(conn, series_id), _READ_THROUGH: True})
@@ -458,9 +466,12 @@ def _judge_all(
     files: Iterable[File],
     lengths: Mapping[int, float],
     away: Collection[int],
+    read: RuntimeReader,
     should_stop: Callable[[], bool],
 ) -> int:
     new = 0
+    #: Of the show last asked for, every file: its files are judged one after another.
+    whole: tuple[int, list[File]] = (0, [])
     for file in files:
         if should_stop():
             break
@@ -470,6 +481,12 @@ def _judge_all(
         if length is None or any(other.series_id in away for other in rivals):
             continue
         other, now = _judge(conn, file, length)
+        if other is not None and file.named is None:
+            series_id = file.row["series_id"]
+            if whole[0] != series_id:
+                whole = series_id, files_of(conn, series_id)
+            if _runs_so_itself(conn, file, other, length, whole[1], read, should_stop):
+                other = now = None
         label = None if other is None else other.label
         if was == TAKEN and now not in AGAINST:
             continue  # as little tells of it as when it came
@@ -479,6 +496,51 @@ def _judge_all(
                 new += 1
                 logger.info("%s may be of %s: %s", file.row["release_title"], label, now)
     return new
+
+
+def _runs_so_itself(
+    conn: sqlite3.Connection,
+    file: File,
+    other: Show,
+    length: float,
+    show: Sequence[File],
+    read: RuntimeReader,
+    should_stop: Callable[[], bool],
+) -> bool:
+    """Whether the *length* of the *file*, all that speaks for *other*, is one the show has itself,
+    whatever its guide says: most files of the season that are surely the show's run so too. Or
+    the file goes by the show's name, and none of the show's files runs as the guide says."""
+    [season, *more] = {season for season, _ in file.places}
+    beside = [
+        f
+        for f in show
+        if f.row["id"] != file.row["id"]
+        and f.named is None
+        and len(f.places) == 1
+        and not more
+        and {s for s, _ in f.places} == {season}
+    ]
+    # What the other show has no episode for is read for this alone; the rest a look reads.
+    lone = [f for f in beside if not other.may_have(f.places)]
+    unread = [f for f in lone if f.row["length_seconds"] is None and f.path.is_file()]
+    known = sum(f.row["length_seconds"] is not None for f in lone)
+    found = _read_lengths(conn, unread[: max(0, _BESIDE - known)], read, should_stop)
+
+    def runs(f: File) -> float | None:
+        return f.row["length_seconds"] or found.get(f.row["id"])
+
+    sure = [
+        seconds
+        for f in beside
+        if (seconds := runs(f)) and (f in lone or fits(seconds, f.ours, f.places))
+    ]
+    alike = sum(abs(seconds - length) <= _ALIKE * length for seconds in sure)
+    if alike > 1 and alike * 2 > len(sure):
+        return True
+    ours = file.ours
+    own, others = forms_of(ours.title, ours.year), forms_of(other.title, other.year)
+    by_name = file.proved or (name_of(file.title) in own and own.isdisjoint(others))
+    return by_name and not any(fits(runs(f), f.ours, f.places) for f in show)
 
 
 def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[File]:
@@ -545,7 +607,7 @@ def files_of(conn: sqlite3.Connection, series_id: int) -> list[File]:
             named = said.other if said.says is Says.OTHER else None
         path = Path(folder, row["relative_path"])
         names = tuple(name for name in (release, own) if name is not None)
-        found.append(File(row, path, ours, places, names, named, among, proved))
+        found.append(File(row, path, ours, places, names, named, among, proved, by))
     return found
 
 
@@ -574,7 +636,15 @@ def _read_a_few(
     row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_READ_UP_TO,)).fetchone()
     last = int(row[0]) if row else 0
     few = sorted(unread, key=lambda f: f.row["id"] <= last)[:READS_PER_LOOK]
-    return _read_lengths(conn, few, read, should_stop)
+    found = _read_lengths(conn, few, read, should_stop)
+    if not should_stop():
+        with own_transaction(conn):
+            conn.execute(
+                "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+                " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (_READ_UP_TO, str(few[-1].row["id"])),
+            )
+    return found
 
 
 def _read_lengths(
@@ -584,31 +654,25 @@ def _read_lengths(
     should_stop: Callable[[], bool],
 ) -> dict[int, float]:
     """How long the *files* run, kept for good."""
-    last = None
     found: dict[int, float] = {}
     stamps: dict[int, str | None] = {}
     for file in files:
         if should_stop():
             break
-        last = file.row["id"]
+        file_id = file.row["id"]
         stamp = stamp_of(file.path)
         try:
             length = read(file.path)
         except NotAVideo:
             length = None
         if length:
-            found[last], stamps[last] = length, stamp
-    if last is None:
+            found[file_id], stamps[file_id] = length, stamp
+    if not found:
         return found
     with own_transaction(conn):
         conn.executemany(
             "UPDATE engine_episode_files SET length_seconds = ?, length_stamp = ? WHERE id = ?",
             [(length, stamps[file_id], file_id) for file_id, length in found.items()],
-        )
-        conn.execute(
-            "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
-            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            (_READ_UP_TO, str(last)),
         )
     return found
 

@@ -735,7 +735,13 @@ def test_a_file_whose_name_does_not_give_it_away_is_found_by_its_length(world, r
     world.add_newer()
     world.file(world.new, [world.new_eps[0]], None)
     file = world.file(world.old, [world.eps[0]], release, name=name)
-    assert world.look() == 1
+    # Another runs as the guide says of this show, so the guide is not what is wrong.
+    world.file(world.old, [world.eps[1]], None, name="right.mkv")
+
+    def read(path):
+        return (23 if path.name == "right.mkv" else 60) * 60.0
+
+    assert namesakes.look_over(world.conn, read=read) == 1
     assert world.state_of(file) == how
 
 
