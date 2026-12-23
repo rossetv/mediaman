@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 import struct
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -39,6 +39,7 @@ def _title(name: str = "Paper Lanterns", site: str = SITE, **more: object) -> di
         "kind": "movie",
         "season_label": "",
         "note": "",
+        "waits": "",
         "facts": "Film · 2024 · 1 h 48 min",
         "score": "IMDb 7.4 · Rotten Tomatoes 91%",
         "description": "A lamp maker’s daughter sets out to light the valley.",
@@ -52,7 +53,13 @@ def _title(name: str = "Paper Lanterns", site: str = SITE, **more: object) -> di
     }
 
 
-def _request(name: str, *titles: dict[str, object], site: str = SITE, more: int = 0) -> str:
+def _request(
+    name: str,
+    *titles: dict[str, object],
+    site: str = SITE,
+    more: int = 0,
+    ready_mail: bool = True,
+) -> str:
     return _ENV.get_template(name).render(
         subject="Ready: Paper Lanterns",
         preview="Play it any time.",
@@ -60,6 +67,7 @@ def _request(name: str, *titles: dict[str, object], site: str = SITE, more: int 
         titles=titles or [_title(site=site)],
         count=(len(titles) or 1) + more,
         more=more,
+        ready_mail=ready_mail,
         home_url=f"{site}/" if site else "",
         settings_url=f"{site}/settings" if site else "",
         stop_url=f"{site}/stop" if site else "",
@@ -375,6 +383,30 @@ def test_a_part_of_a_season_leads_with_how_much_of_it_is_here() -> None:
     ]
 
 
+def test_what_waits_beside_the_ready_part_is_in_the_small_line() -> None:
+    wait = "1 episode is still missing and waits for a check"
+    part = _title("Salt Road", note="6 of 8 episodes are ready", waits=wait, facts="Season 2")
+
+    assert _lines(_request("download_ready.html", part))[:3] == [
+        "6 of 8 episodes are ready",
+        "Salt Road",
+        f"Season 2 · {wait}",
+    ]
+    wall = _request("download_ready.html", {**part, "season_label": "Season 2"}, _title("B"))
+    assert f"Season 2 · 6 of 8 episodes are ready · {wait}" in _lines(wall)
+
+
+@pytest.mark.parametrize("titles", [("A",), ("A", "B")])
+def test_a_mail_when_it_is_here_is_promised_only_to_who_gets_one(titles: tuple[str, ...]) -> None:
+    told, untold = (
+        html_to_text(_request("still_looking.html", *(_title(t) for t in titles), ready_mail=gets))
+        for gets in (True, False)
+    )
+
+    assert "you get a mail when" in told
+    assert "mail when" not in untold and "mediaman keeps looking by itself." in untold
+
+
 def test_what_cannot_start_straight_away_is_opened_not_played() -> None:
     html = _request("download_ready.html", _title(play_url=""))
 
@@ -415,6 +447,44 @@ def test_many_at_once_are_a_wall_of_three_to_a_row_with_the_last_one_in_the_midd
 
     assert rows == [["T0", "T1", "T2"], ["T3", "T4", "T5"], ["", "T6", ""]]
     assert _lines(html)[0] == "10 titles are ready" and "and 3 more" in _lines(html)
+
+
+def _wall(html: str) -> tuple[str, list[str]]:
+    """The tag of the table of posters, and the widths of its first row's cells."""
+    table, row = re.findall(r'(<table [^>]*>)<tr>(<td width="\d+%".*?)</tr>', html, re.S)[0]
+    return table, re.findall(r'<td width="(\d+)%"', row)
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        lambda: _request("download_ready.html", _title("A"), _title("B")),
+        lambda: _weekly(up_next=[], new=[_arrival("A"), _arrival("B")]),
+        lambda: _weekly(
+            new=[],
+            new_more=0,
+            waiting=0,
+            up_next=[{**_arrival(n), "caption": "S1 E6"} for n in "AB"],
+        ),
+    ],
+    ids=["ready", "weekly", "up next"],
+)
+def test_two_posters_stand_in_the_middle_as_wide_as_in_a_row_of_three(
+    html: Callable[[], str],
+) -> None:
+    table, cells = _wall(html())
+
+    # Outlook goes by the attributes alone, a program that drops the head by the inline style.
+    assert 'width="67%"' in table and 'align="center"' in table
+    assert "width:67%" in table and "margin:0 auto" in table
+    assert cells == ["50", "50"]
+
+
+def test_one_poster_alone_under_its_heading_stands_in_the_middle() -> None:
+    table, cells = _wall(_weekly(up_next=[], new=[_arrival("A")]))
+
+    assert 'width="34%"' in table and 'align="center"' in table
+    assert cells == ["100"]
 
 
 def test_the_most_titles_one_mail_draws_stay_under_the_size_gmail_cuts_at() -> None:

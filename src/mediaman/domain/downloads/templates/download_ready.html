@@ -9,8 +9,9 @@
 {%- if t.note %}{{ m.h1(t.note) }}{{ m.name(t.title) }}
 {%- elif long %}{{ m.h1("Ready to watch") }}{{ m.name(t.title) }}
 {%- else %}{{ m.h1(t.title ~ " is ready") }}{% endif %}
-{%- if t.facts %}{{ m.line(t.facts) }}{% endif %}
-{%- if t.score %}{{ m.line(t.score,"t3",2 if t.facts else 8) }}{% endif %}
+{%- set small=(t.facts,t.waits)|select|join(" · ") -%}
+{%- if small %}{{ m.line(small) }}{% endif %}
+{%- if t.score %}{{ m.line(t.score,"t3",2 if small else 8) }}{% endif %}
 {%- if t.play_url %}{{ m.go(t.play_url,"Play","Play " ~ t.title) }}
 {%- elif t.title_url %}{{ m.go(t.title_url,"Open","Open " ~ t.title) }}
 {%- else %}{{ m.line("Open mediaman to play it.","t2",16) }}{% endif %}

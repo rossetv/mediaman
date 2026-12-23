@@ -20,9 +20,11 @@ from urllib.parse import quote
 
 from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
 from mediaman.domain.library.pictures import PLAIN_BAND, tmdb_band
+from mediaman.domain.mail.choices import user_choices
 from mediaman.domain.mail.links import settings_url, site_of, stop_url
 from mediaman.domain.mail.sending import one_line
 from mediaman.platform.crypto import mail_tmdb_image_url
+from mediaman.shared.format import length_text
 from mediaman.shared.title_path import title_path
 
 if TYPE_CHECKING:
@@ -79,7 +81,8 @@ class MailTitle:
     title: str
     kind: str  # "movie" or "tv"
     season_label: str
-    note: str
+    note: str  # of a part that is ready: how much of it; "" where that is all of it
+    waits: str  # what is still missing beside it, ""
     facts: str
     score: str
     description: str
@@ -232,12 +235,6 @@ def seasons_label(seasons: Iterable[int]) -> str:
     return said[0] if len(said) == 1 else f"{', '.join(said[:-1])} and {said[-1]}"
 
 
-def length_text(minutes: int) -> str:
-    """A running time as a mail says it: "1 h 48 min", "2 h", "48 min"."""
-    hours, rest = divmod(minutes, 60)
-    return " ".join(filter(None, (f"{hours} h" if hours else "", f"{rest} min" if rest else "")))
-
-
 def cut_text(text: str, most: int) -> str:
     return text if len(text) <= most else text[: most - 1].rstrip() + "…"
 
@@ -313,7 +310,8 @@ def _mail_title(
     if meta is None:
         meta = SuggestionsMeta(row.tmdb_id or 0, "", "", "", "", "", "", "")
     label = seasons_label(news.seasons)
-    brief = bool(news.note) or len(row.title) > LONG_TITLE
+    part, waits = _parted(news.note)
+    brief = bool(part) or len(row.title) > LONG_TITLE
     facts = (
         label or ("" if brief else "Film" if movie else "Show"),
         f"{news.episodes} episode{'' if news.episodes == 1 else 's'}"
@@ -333,7 +331,8 @@ def _mail_title(
         title=row.title,
         kind="movie" if movie else "tv",
         season_label=label,
-        note=news.note,
+        note=part,
+        waits=waits,
         facts=" · ".join(filter(None, facts)),
         score=_score(meta),
         description=cut_text(meta.description, _DESCRIPTION_MOST),
@@ -359,6 +358,12 @@ _NEWS: dict[MailKind, str] = {
     "not_found": "Couldn’t find",
 }
 _IS_READY = re.compile(r"^(\d+ of \d+ episodes) (?:is|are) ready")
+
+
+def _parted(note: str) -> tuple[str, str]:
+    """*note* as the headline, which is only how much is ready, and what waits beside it."""
+    part, _, waits = note.partition("; ")
+    return (part, waits) if _IS_READY.match(part) else ("", note)
 
 
 def subject_of(mail: MailKind, titles: Sequence[News]) -> str:
@@ -405,6 +410,7 @@ def build_request_mail(
     ]
     subject = subject_of(mail, titles)
     site = site_of(desk.base_url)
+    choices = user_choices(desk.conn, username) if username else None
     stop = stop_url(email, "asked", desk.base_url, desk.secret_key) if username else ""
     html = get_notification_template(_TEMPLATES[mail]).render(
         subject=subject,
@@ -413,6 +419,7 @@ def build_request_mail(
         titles=drawn,
         count=count,
         more=count - len(drawn),
+        ready_mail=choices is None or choices["ready"],
         home_url=f"{site}/" if site else "",
         settings_url=settings_url(desk.base_url) if username else "",
         stop_url=stop,

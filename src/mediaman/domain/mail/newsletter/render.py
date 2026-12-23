@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
 from mediaman.domain.mail.sending import one_line
+from mediaman.shared.format import length_text
 
 from ._types import Arrived, Pick, Trending, UpNext, Week
 
@@ -91,9 +92,8 @@ _MONTHS = (
 # How much of each section the mail draws, and what it gives up, in turn, to stay under the
 # cut: (other shows up next, picks, posters of what is new, trending names).
 _FITS = (
-    (3, 6, 9, 4),
-    (3, 6, 9, 0),
-    (3, 6, 6, 0),
+    (3, 3, 9, 4),
+    (3, 3, 9, 0),
     (3, 3, 6, 0),
     (3, 3, 3, 0),
     (0, 3, 3, 0),
@@ -188,7 +188,10 @@ def _kind(item: Pick | Arrived) -> str:
 
 
 def _facts(item: Pick | Arrived) -> str:
-    return " · ".join(filter(None, (_kind(item), str(item.year or ""))))
+    # A show's running time is of one episode, which says little of the show.
+    minutes = item.runtime if isinstance(item, Pick) and item.media_type == "movie" else None
+    length = length_text(minutes) if minutes else ""
+    return " · ".join(filter(None, (_kind(item), str(item.year or ""), length)))
 
 
 def cover_of(week: Week) -> UpNext | Arrived | None:

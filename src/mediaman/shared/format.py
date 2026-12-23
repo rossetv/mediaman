@@ -331,3 +331,9 @@ def clamp_progress(size: int, sizeleft: int) -> int:
         return 0
     done = max(0, min(100, round((1 - sizeleft / size) * 100)))
     return min(done, 99) if sizeleft > 0 else done
+
+
+def length_text(minutes: int) -> str:
+    """A running time as a mail says it: "1 h 48 min", "2 h", "48 min"."""
+    hours, rest = divmod(minutes, 60)
+    return " ".join(filter(None, (f"{hours} h" if hours else "", f"{rest} min" if rest else "")))

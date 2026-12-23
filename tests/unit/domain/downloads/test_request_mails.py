@@ -243,7 +243,43 @@ class TestPictures:
         assert no_picture_is_fetched.call_count == 0
 
 
+@pytest.mark.parametrize(
+    ("choice", "username", "promised"),
+    [(1, "mia", True), (0, "mia", False), (0, None, True), (0, "gone", True)],
+    ids=["ready mails on", "ready mails off", "no account's address", "an account since deleted"],
+)
+def test_still_looking_promises_a_mail_only_where_one_will_come(conn, choice, username, promised):
+    insert_admin_user(conn, username="mia", role="viewer")
+    with conn:
+        conn.execute("UPDATE admin_users SET notify_ready = ? WHERE username = 'mia'", (choice,))
+
+    html = _mail(conn, "looking", News(_film()), username=username)[1]
+
+    assert ("you get a mail when" in html) is promised
+
+
 class TestFacts:
+    @pytest.mark.parametrize(
+        ("note", "ready", "waits"),
+        [
+            ("6 of 8 episodes are ready", "6 of 8 episodes are ready", ""),
+            (
+                "6 of 8 episodes are ready; 2 episodes are still missing and wait for a check",
+                "6 of 8 episodes are ready",
+                "2 episodes are still missing and wait for a check",
+            ),
+            (
+                "1 episode is still missing and waits for a check",
+                "",
+                "1 episode is still missing and waits for a check",
+            ),
+        ],
+    )
+    def test_the_headline_is_the_ready_part_alone(self, conn, monkeypatch, note, ready, waits):
+        news = News(_show(), (2,), note)
+        (title,) = _titles(monkeypatch, conn, "ready", news)["titles"]
+        assert (title.note, title.waits) == (ready, waits)
+
     @pytest.mark.parametrize(
         ("news", "facts"),
         [

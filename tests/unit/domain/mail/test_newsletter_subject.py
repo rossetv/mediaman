@@ -198,6 +198,32 @@ def test_a_pick_offers_what_can_be_done_with_it(pick, action):
     assert (drawn["action"], drawn["action_url"]) == action
 
 
+def test_three_picks_and_nine_new_titles_are_drawn_and_the_rest_counted():
+    drawn = _drawn(
+        _week(
+            up_next=(_next(),),
+            new=tuple(_arrived(f"T{n}") for n in range(12)),
+            picks=tuple(_pick(f"P{n}") for n in range(12)),
+        )
+    )
+
+    assert (len(drawn["picks"]), drawn["picks_more"]) == (3, 9)
+    assert (len(drawn["new"]), drawn["new_more"]) == (9, 3)
+
+
+@pytest.mark.parametrize(
+    ("pick", "facts"),
+    [
+        (_pick(runtime=117), "Film · 2023 · 1 h 57 min"),
+        (_pick(runtime=None), "Film · 2023"),
+        # A show's is of one episode.
+        (_pick(runtime=45, media_type="tv"), "Show · 2023"),
+    ],
+)
+def test_a_pick_s_line_says_how_long_a_film_is(pick, facts):
+    assert _drawn(_week(picks=(pick,)))["picks"][0]["facts"] == facts
+
+
 def test_a_reason_is_kept_to_its_first_whole_sentences():
     first, second = "A slow film about a ship.", "Best watched late."
     (drawn,) = _drawn(_week(picks=(_pick(reason=f"{first} {second} {'And more. ' * 30}"),)))[

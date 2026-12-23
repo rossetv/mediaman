@@ -92,14 +92,17 @@
 {%- macro line(text,c="t2",top=8) -%}<p {{ tx(c,15,"padding-top:" ~ top ~ "px;line-height:1.5;") }}>{{ text }}</p>{%- endmacro -%}
 {%- macro go(href,label,aria="") -%}<div style="padding-top:22px;">{{ button(href,label,aria,300) }}</div>{%- endmacro -%}
 {#- Posters three to a row at any width, with the names as text under them, so it holds with the
-    pictures blocked. One left over stands in the middle. Each of *items* has a title, its poster
+    pictures blocked. One left over stands in the middle, and so do one or two alone, as wide as in a
+    full row: the table is narrower, by its attributes too, as Outlook goes by nothing else. Each of *items* has a title, its poster
     (*poster_src*), an address (*href*) and a *caption*, any of them "". -#}
 {%- macro wall(items) -%}
+{%- set n=items|length -%}
+{%- set table,share,cell={1:("34%","100%","100%"),2:("67%","50%","50%")}.get(n,("100%","33%","33.33%")) -%}
 {%- set gapcell -%}<td width="33%" style="width:33.33%;"></td>{%- endset -%}
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;table-layout:fixed;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="{{ table }}"{% if n < 3 %} align="center"{% endif %} style="width:{{ table }};{% if n < 3 %}margin:0 auto;{% endif %}table-layout:fixed;">
 {%- for row in items|batch(3) %}{% set alone=row|length == 1 and not loop.first %}{% set last=loop.last %}<tr>{% if alone %}{{ gapcell }}{% endif %}
-{%- for i in row %}<td width="33%" valign="top" align="left" style="width:33.33%;padding:0 6px {{ 0 if last else 18 }}px;">{{ poster(i.poster_src,i.title,142,i.href,true) }}<p {{ tx("t1",13,"padding-top:8px;line-height:1.35;font-weight:600;") }}>{% set short=i.title|truncate(53,false,"…",7) %}{% if i.href %}{{ link(i.href,short,"t1") }}{% else %}{{ short }}{% endif %}</p>{% if i.caption %}<p {{ tx("t3",12,"padding-top:2px;line-height:1.4;") }}>{{ i.caption }}</p>{% endif %}</td>{% endfor -%}
-{%- for _ in range(1 if alone else 3 - row|length) %}{{ gapcell }}{% endfor %}</tr>{% endfor -%}
+{%- for i in row %}<td width="{{ share }}" valign="top" align="left" style="width:{{ cell }};padding:0 6px {{ 0 if last else 18 }}px;">{{ poster(i.poster_src,i.title,142,i.href,true) }}<p {{ tx("t1",13,"padding-top:8px;line-height:1.35;font-weight:600;") }}>{% set short=i.title|truncate(53,false,"…",7) %}{% if i.href %}{{ link(i.href,short,"t1") }}{% else %}{{ short }}{% endif %}</p>{% if i.caption %}<p {{ tx("t3",12,"padding-top:2px;line-height:1.4;") }}>{{ i.caption }}</p>{% endif %}</td>{% endfor -%}
+{%- for _ in range(0 if n < 3 else 1 if alone else 3 - row|length) %}{{ gapcell }}{% endfor %}</tr>{% endfor -%}
 </table>
 {%- endmacro -%}
 {#- The line that ends every mail: why it came, then its links, each (address, words) and drawn only
@@ -113,7 +116,7 @@
     many are not drawn, and why the mail came. -#}
 {%- macro request_wall(titles,grey=false) -%}
 {%- set items=[] -%}
-{%- for t in titles -%}{%- set _=items.append({"title":t.title,"caption":(t.season_label,t.note)|select|join(" · "),"poster_src":(t.grey_url if grey else "") or t.poster_url,"href":t.play_url or t.title_url}) -%}{%- endfor -%}
+{%- for t in titles -%}{%- set _=items.append({"title":t.title,"caption":(t.season_label,t.note,t.waits)|select|join(" · "),"poster_src":(t.grey_url if grey else "") or t.poster_url,"href":t.play_url or t.title_url}) -%}{%- endfor -%}
 {{ wall(items) }}
 {%- endmacro -%}
 {%- macro and_more(n) -%}{% if n %}{{ line("and " ~ n ~ " more","t3",16) }}{% endif %}{%- endmacro -%}
