@@ -164,6 +164,7 @@ def video(tmp_path) -> Path:
 @pytest.fixture(autouse=True)
 def _forget(monkeypatch):
     monkeypatch.setattr(subtitle_files, "_unreadable", {})
+    monkeypatch.setattr(subtitle_files, "_slow", {}, raising=False)
 
 
 def _fake(tmp_path, monkeypatch, *, fail: bool = False) -> Path:
@@ -217,6 +218,46 @@ def test_a_file_ffmpeg_fails_on_is_unreadable_and_not_tried_again(tmp_path, monk
     assert subtitle_files.readable(str(video), 3) is False
     assert subtitle_files.readable(str(video), 4) is True
     assert len(_calls(log)) == 1
+
+
+def _slow_at(tmp_path, monkeypatch, *ends: int) -> None:
+    """An ffmpeg that runs past its time on a window that ends at one of *ends* seconds."""
+    script = tmp_path / "ffmpeg"
+    script.write_text(
+        f"#!{sys.executable} -S\nimport sys, time\n"
+        f"if int(sys.argv[sys.argv.index('-to') + 1]) in {ends}:\n    time.sleep(30)\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(subtitle_files, "find_ffmpeg", lambda: str(script))
+    # Long enough for the fake to start and end on a loaded machine.
+    monkeypatch.setattr(subtitle_files, "_TIMEOUT_S", 3.0)
+
+
+def test_only_a_second_slow_read_in_a_row_marks_a_track_unreadable(tmp_path, monkeypatch, video):
+    _slow_at(tmp_path, monkeypatch, 300, 900, 1200)
+
+    with pytest.raises(Busy):
+        subtitle_files.window(str(video), 3, 0)
+    assert subtitle_files.readable(str(video), 3) is True
+    subtitle_files.window(str(video), 3, 300)
+    with pytest.raises(Busy):
+        subtitle_files.window(str(video), 3, 600)
+    with pytest.raises(Unreadable):
+        subtitle_files.window(str(video), 3, 900)
+
+    assert subtitle_files.readable(str(video), 3) is False
+
+
+def test_a_slow_read_made_ahead_never_counts_against_the_track(tmp_path, monkeypatch, video):
+    disk_cache.init(tmp_path / "cache")
+    monkeypatch.setattr(disk_cache, "sync", True)
+    _slow_at(tmp_path, monkeypatch, 600, 1500)
+
+    # The window after this one is made ready, and that read runs out of time.
+    subtitle_files.window(str(video), 3, 0)
+    assert subtitle_files.readable(str(video), 3) is True
+    with pytest.raises(Busy):
+        subtitle_files.window(str(video), 3, 1200)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="cores are given out on Linux only")

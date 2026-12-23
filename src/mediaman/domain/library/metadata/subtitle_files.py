@@ -6,7 +6,8 @@ read. ffmpeg seeks into the file, reads on to the window's end, and keeps the cu
 window is kept in the disk cache, and the one after it is made ready in the background.
 
 A file mediaman cannot see, or one ffmpeg fails on, is unreadable: its subtitles are burned in
-as before, and one ffmpeg failed on is not tried again for a while.
+as before, and one ffmpeg failed on is not tried again for a while. A read that only runs out of
+time counts so the second time in a row.
 """
 
 from __future__ import annotations
@@ -58,6 +59,8 @@ _NEEDS = {"-demuxers": ("matroska", "mov"), "-encoders": ("subrip",), "-muxers":
 
 #: (file, stream index) -> until when ffmpeg is not run on it again.
 _unreadable: dict[tuple[str, int], float] = {}
+#: (file, stream index) -> until when another slow read of it is the second in a row.
+_slow: dict[tuple[str, int], float] = {}
 _lock = threading.Lock()
 
 
@@ -198,12 +201,20 @@ def _extract(file: str, index: int, start_s: int, wait_s: float | None) -> str:
                 timeout=_TIMEOUT_S,
                 check=False,
             )
+    except subprocess.TimeoutExpired:
+        # A busy disk alone can take this long, so one slow read says nothing against the file.
+        if wait_s is not None and _slow_again(file, index):
+            _failed(file, index, "too slow twice")
+        logger.warning("subtitles: reading a subtitle from its file took too long")
+        raise Busy("the disk is slow") from None
     except (OSError, subprocess.SubprocessError) as exc:
         _failed(file, index, type(exc).__name__)
     finally:
         _SLOTS.release()
     if done.returncode not in (0, _READ_ENOUGH) or len(done.stdout) > _MAX_BYTES:
         _failed(file, index, f"ffmpeg exit {done.returncode}")
+    with _lock:
+        _slow.pop((file, index), None)
     return to_webvtt(done.stdout, (start_s, start_s + WINDOW_S))
 
 
@@ -238,6 +249,16 @@ def _copy(index: int, from_s: int, to: str) -> tuple[str, ...]:
         *("-ss", str(from_s), "-map", "0:V:0?", "-map", f"0:{index}", "-c", "copy"),
         *("-max_interleave_delta", "1", "-flush_packets", "1", "-f", "mpegts", f"file:{to}"),
     )
+
+
+def _slow_again(file: str, index: int) -> bool:
+    """Note a slow read somebody waited for; whether the one before it was slow too."""
+    with _lock:
+        now = time.monotonic()
+        if _slow.pop((file, index), 0.0) > now:
+            return True
+        _slow[(file, index)] = now + UNREADABLE_S
+        return False
 
 
 def _failed(file: str, index: int, why: str) -> NoReturn:
