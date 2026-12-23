@@ -317,6 +317,13 @@ def test_a_press_with_nowhere_to_go_nudges_the_focus_that_way_and_back_over_its_
     assert out["errors"] == []
 
 
+def test_presses_at_a_rows_end_faster_than_the_glide_back_never_walk_the_item_away() -> None:
+    out = _run("nudgeGliding")
+
+    assert set(out["looks"]) == {"translate(-12px,0px) matrix(1.06, 0, 0, 1.06, 0, 0)"}
+    assert out["later"] == "translate(-12px,0px) matrix(1.1, 0, 0, 1.1, 0, 0)"
+
+
 def test_a_direction_held_at_a_rows_end_nudges_once_and_settles_back() -> None:
     out = _run("nudgeHeld")
     assert out["held"] == "translate(-12px,0px) matrix(1.06, 0, 0, 1.06, 0, 0)"
