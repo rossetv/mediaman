@@ -1165,3 +1165,10 @@ def test_an_unnamed_film_of_no_date_is_not_called_too_new() -> None:
     ((rejection,),) = [_judge("The.Lord.of.Things.2014-GRP", ctx, size=900 * MB).rejections]
 
     assert "not known" in rejection.text and "too new" not in rejection.text
+
+
+@pytest.mark.parametrize("ending", ["-HC", "-TS"])
+def test_a_cinema_word_where_a_group_stands_still_hints_in_an_unnamed_copy(ending) -> None:
+    verdict = _judge(f"Example.Show.S01E02{ending}", _old(), size=400 * MB)
+
+    assert _reasons(verdict) == {Reason.CINEMA_RECORDING}
