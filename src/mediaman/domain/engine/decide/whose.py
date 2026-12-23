@@ -37,6 +37,7 @@ from typing import NamedTuple
 from mediaman.domain.engine.release.language import is_release_word, names_a_language
 from mediaman.domain.engine.release.parse_movie import LATIN_SPELT, normalise_title
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_title
+from mediaman.domain.engine.release.parsed import after_show, extra_beside, is_only_extra
 from mediaman.domain.engine.release.quality_parse import is_release_tag
 
 #: A season and the number of an episode in it.
@@ -363,8 +364,12 @@ def places_in(
 
 def titled(text: str, titles: Sequence[str | None]) -> int | None:
     """Which of *titles* the words *text*, after an episode's numbers, give; None where none or
-    several do."""
-    found = _by_title(_words(text), [_title_keys(t) for t in titles])
+    several do, as where the words name an extra of it."""
+    keys = [
+        set() if not t or is_only_extra(t) or extra_beside(text, t) else _title_keys(t)
+        for t in titles
+    ]
+    found = _by_title(_words(text), keys)
     return next(iter(found.who)) if len(found.who) == 1 else None
 
 
@@ -399,8 +404,12 @@ def named_by_title(
                 common = _common(" ".join(raw for raw, _ in words[start:end]))
                 if titles[at][1] in said if said else not common:
                     found[common].add(at)
-        if len(which := found[0] or found[1]) == 1:
-            return " ".join(raw for raw, _ in words[: len(lead)]), which.pop()
+        posted = " ".join(raw for raw, _ in words[: len(lead)])
+        rest = after_show(name, posted)
+        if len(which := found[0] or found[1]) == 1 and not extra_beside(
+            rest, titles[min(which)][0] or ""
+        ):
+            return posted, min(which)
     return None
 
 
