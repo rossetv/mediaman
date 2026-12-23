@@ -3,6 +3,7 @@ passes over real files, with free space read from what those files take up."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import random
@@ -328,8 +329,9 @@ def test_what_a_stopped_download_still_has_there_is_counted_as_on_its_way(home, 
     home.to("Birch", "cancelled")
     home.run_pass()
 
-    # 8 and the 1 that stays free, for the 1 that is free and the 5 of Birch.
-    assert names(show(home, key, "Amber")) == ["old1"]
+    # 8 and the 1 that stays free, for the 1 that is free. One title is enough once the 5 of
+    # Birch are there, and none is shown before.
+    assert refused(home, key, "Amber") == "busy"
     home.taken_out["Birch"] = "refused"
     home.run_pass()
     assert names(show(home, key, "Amber")) == ["old1", "old2"]
@@ -681,7 +683,7 @@ def test_nothing_more_goes_where_the_space_never_comes(home, monkeypatch):
         home.run_pass()
         home.now += timedelta(minutes=1)
 
-    assert len(gone(home)) == 2
+    assert len(gone(home)) == 1
     assert told(home).said == "stayed"
     assert home.notice(str(home.library))[0] == "stopped"
 
@@ -1061,6 +1063,75 @@ def test_what_became_of_both_disks_is_told_together(both, monkeypatch):
     assert (said["said"], len(said["gone"]), said["freed"]) == ("stayed", 1, 6 * UNIT)
     # The one is short of 3 more, and the other of the 10 it was.
     assert said["need"] == 13 * UNIT
+
+
+# --- space that is late, or is back and still counted as on its way ------------------------------
+
+
+@pytest.mark.parametrize("cut", ["a restart", "Plex silent once"])
+def test_space_that_is_back_is_not_counted_twice_for_a_disk_beside_another(both, monkeypatch, cut):
+    order(both, FOUND, searched=True)
+    evict = run._Pass.evict
+    with monkeypatch.context() as patch:
+
+        def then(self, candidate, detail):
+            freed = evict(self, candidate, detail)
+            if cut == "a restart":
+                raise KeyboardInterrupt
+            silent = PlayingNow(frozenset(), frozenset(), False)
+            patch.setattr(run, "playing_now", lambda conn, read: silent)
+            return freed
+
+        patch.setattr(run._Pass, "evict", then)
+        with contextlib.suppress(KeyboardInterrupt):
+            both.run_pass()
+    both.conn.rollback()
+    assert gone(both) == {"old1"}
+    keep_forever(both.conn, "old2")
+    for _ in range(15):
+        both.now += timedelta(minutes=1)
+        both.run_pass()
+
+    assert gone(both) == {"old1"}
+    assert [one.said for one in read_orders(both.conn)] == ["stayed", "stayed"]
+
+
+def test_no_title_goes_on_one_disk_until_the_space_is_there_on_the_other(both, monkeypatch):
+    order(both, FOUND, searched=True)
+    evict = run._Pass.evict
+
+    def late(self, candidate, detail):
+        freed = evict(self, candidate, detail)
+        if candidate.media_item_id in ("old1", "old2"):
+            both.ghosts[both.library] += freed or 0
+        return freed
+
+    monkeypatch.setattr(run._Pass, "evict", late)
+    for _ in range(3):
+        both.run_pass()
+        both.now += timedelta(minutes=1)
+    assert gone(both) == {"old1"}
+    for _ in range(25):
+        both.ghosts[both.library] = 0
+        both.run_pass()
+        both.now += timedelta(minutes=1)
+    assert gone(both) == {"old1", "old2", "old3", "old4"}
+
+
+@pytest.mark.parametrize("minutes", [0, 4, 11])
+def test_nothing_is_shown_that_is_enough_only_with_space_that_may_be_back(home, minutes):
+    for _ in range(12):
+        home.title(4)
+    home.set_free(1)
+    birch, amber = held(home, "Birch", 20), held(home)
+    order(home, amber, "Amber")
+    home.run_pass()
+    home.now += timedelta(minutes=minutes)
+    # 21 are needed and 9 are free, 8 of them of what has just gone.
+    if minutes < 10:
+        assert refused(home, birch, "Birch") == "busy"
+    else:
+        assert len(names(show(home, birch, "Birch"))) == 3
 
 
 # --- whose room it is ----------------------------------------------------------------------------

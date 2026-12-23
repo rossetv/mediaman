@@ -230,6 +230,12 @@ def _all_seen(run: _Pass, refs: Collection[str]) -> bool:
     return True
 
 
+def _by_now(look: _Look, real: _Look) -> _Look:
+    """*look*, the disk as it would be, by the space that is free there now. What went lately, or
+    is still to be removed, of the *real* disk may be on its way, or be free already."""
+    return replace(look, coming=0, stopped=max(look.stopped - real.stopped, 0))
+
+
 # --- what a person is shown ------------------------------------------------------------------
 
 
@@ -385,7 +391,8 @@ def _share(
 ) -> Share | None:
     """The titles that would go from *disk* for *refs*; None where none need."""
     plan = _needs(run, disk, look, refs, held)
-    need = plan.short(_take_back(run, look, plan.short, looks_only=True))
+    would_be = _take_back(run, look, plan.short, looks_only=True)
+    need = plan.short(would_be)
     if not need:
         return None
     while chosen := room.choose(need, whole=True):
@@ -404,6 +411,12 @@ def _share(
                 room.stay(candidate)
         whole = [(candidate, ordered) for candidate, ordered in titles if ordered is not None]
         if len(whole) == len(titles):
+            if sum(map(room.size, chosen)) < plan.short(_by_now(would_be, look)):
+                raise Refused(
+                    "busy",
+                    f"What was removed from {disk.name} lately may not all be free yet."
+                    " Try again in a few minutes.",
+                )
             ours = [one for one in look.incoming.landings if one.download_id in refs]
             room_for = sum(max(one.at_once, one.bytes) for one in ours)
             return Share(disk, need, room_for, tuple(whole))
@@ -526,6 +539,13 @@ class _Work:
         """The bytes short of what is free by now, whatever is on its way."""
         return self.plan.short(self.look.unanswered.as_it_is) if self.covers else 0
 
+    @property
+    def is_late(self) -> bool:
+        """Whether the titles that may go are enough only with space that may be on its way, or
+        be counted twice."""
+        have = sum(map(self.room.size, self.ready or ())) if self.need else 0
+        return self.covers and have < self.plan.short(_by_now(self.look, self.real))
+
     def see(self, look: _Look | None) -> None:
         if look is None:
             raise _Waits("disk")
@@ -576,7 +596,9 @@ def _carry_out(run: _Pass, orders: list[Order]) -> None:
             return
     except _Waits as waits:
         now = {work.order.disk: work.order for work in works}
-        if waits.why:
+        if not waits.why:
+            save_orders(conn, [replace(work.order, need=work.left, held=None) for work in works])
+        else:
             hold(conn, [now.get(order.disk, order) for order in orders], waits.why, run.now)
         return
     done = [replace(work.order, need=work.left, held=None) for work in works]
@@ -662,6 +684,10 @@ def _remove(run: _Pass, works: Sequence[_Work]) -> bool:
             continue  # one may have been past stopping
         if not short:
             return True
+        if any(work.is_late for work in works):
+            # Until it is there, or no longer waited for: it may never come, and then what goes
+            # now, be it from another disk, goes for nothing.
+            raise _Waits("")
         _remove_next(run, short[0])
 
 

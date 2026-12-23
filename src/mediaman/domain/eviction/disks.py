@@ -54,8 +54,10 @@ _reads: DiskReads[_Reading | str] = DiskReads(16)
 _links: dict[str, tuple[object, bool]] = {}
 _link_reads: DiskReads[bool] = DiskReads(4)
 # With each, the paths it is of: another caller may be given the read under way.
-_now_reads: DiskReads[tuple[tuple[str, ...], int]] = DiskReads(16, keeps=False)
-_stamp_reads: DiskReads[tuple[tuple[str, ...], list[Stamp | None]]] = DiskReads(16, keeps=False)
+_now_reads: DiskReads[tuple[tuple[str, ...], int | None]] = DiskReads(16, keeps=False)
+_stamp_reads: DiskReads[tuple[tuple[str, ...], list[Stamp | None] | None]] = DiskReads(
+    16, keeps=False
+)
 #: How many reads of a disk's files are waited for before one's own are not read in time.
 _TURNS = 5
 _root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
@@ -102,16 +104,24 @@ def linked_titles(
 
 
 def _read_of[T](
-    reads: DiskReads[tuple[tuple[str, ...], T]],
+    reads: DiskReads[tuple[tuple[str, ...], T | None]],
     disk_key: str,
     paths: Sequence[str],
     reader: Callable[[Sequence[str]], T],
 ) -> T | None:
     """What *reader* finds of *paths*, by one read of the disk at a time. One already under way may
-    be of another caller's files, and says nothing of these: they are then read after it."""
+    be of another caller's files, and says nothing of these, whatever came of it: they are then
+    read after it. None when these cannot be read, or not in time."""
     asked = tuple(paths)
+
+    def read(_: str) -> tuple[tuple[str, ...], T | None]:
+        try:
+            return asked, reader(asked)
+        except OSError:
+            return asked, None  # told as of these paths
+
     for _ in range(_TURNS):
-        found = reads.read(disk_key, lambda _: (asked, reader(asked)))
+        found = reads.read(disk_key, read)
         if found is None or found[0] == asked:
             return None if found is None else found[1]
     return None
