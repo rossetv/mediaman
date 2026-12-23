@@ -1411,23 +1411,40 @@ def count_anew(conn: sqlite3.Connection, series_id: int, season: int, now: str) 
     conn.execute(_COUNT_ANEW_SQL, (series_id, season, now))
 
 
+#: The downloads for a show that were another show's, or may be, since a person last asked for the
+#: season: grabs g for episodes e, by entries b of the blocklist.
+_WRONG_COPIES_SQL = (
+    f"{_BLOCKED_SQL} LEFT JOIN engine_meta m"
+    " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
+    f" WHERE b.kind = 'tv' AND b.title_id = ? AND {_WRONG_SQL}"
+    f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
+    # Not one a person said is the show's.
+    " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
+)
+
+
 def wrong_copies(conn: sqlite3.Connection, series_id: int) -> dict[int, list[str]]:
     """When each download for an episode of the show that was another show's, or may be, was refused,
     by the episode's id: those since a person last asked for its season, oldest first."""
     found: dict[int, list[str]] = {}
     for episode, at in conn.execute(
-        f"SELECT i.episode_id, MIN(b.created_at) AS at{_BLOCKED_SQL}"
-        " LEFT JOIN engine_meta m"
-        " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
-        f" WHERE b.kind = 'tv' AND b.title_id = ? AND {_WRONG_SQL}"
-        f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
-        # Not one a person said is the show's.
-        " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
+        f"SELECT i.episode_id, MIN(b.created_at) AS at{_WRONG_COPIES_SQL}"
         " GROUP BY i.episode_id, g.id ORDER BY at",
         (series_id,),
     ):
         found.setdefault(episode, []).append(at)
     return found
+
+
+def wrong_releases(conn: sqlite3.Connection, series_id: int) -> list[tuple[int, str, str]]:
+    """Each of those downloads once for each season it was for: the season, the release and when it
+    was refused, oldest first."""
+    rows = conn.execute(
+        f"SELECT e.season_number, g.release_title, MIN(b.created_at) AS at{_WRONG_COPIES_SQL}"
+        " GROUP BY e.season_number, g.id ORDER BY at",
+        (series_id,),
+    )
+    return [tuple(row) for row in rows]
 
 
 def asked_anew(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
