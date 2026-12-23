@@ -50,7 +50,7 @@ function page({ gets, noTracks = false }) {
     create: (opts) => {
       host = opts;
       made += 1;
-      return { set: (state) => { given = state; }, close() { closed += 1; }, openLanguages: (by) => log.push(by === opener ? 'chooser by the opener' : 'chooser') };
+      return { set: (state) => { given = state; }, close() { closed += 1; }, openLanguages: (by) => log.push(by === opener ? 'chooser by the opener' : 'chooser'), isOpen: () => true };
     },
   };
   let stack = [];
@@ -67,6 +67,7 @@ function page({ gets, noTracks = false }) {
       push: (v) => { stack.push(v); render(); },
       render,
       close,
+      holdBack() {}, letBack() {},
     },
   };
   ['watch/another-copy.js', 'watch/languages.js', 'title/more.js']
