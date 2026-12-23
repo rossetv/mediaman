@@ -113,7 +113,7 @@
 @media (pointer: fine) { .dlgo-board .dlgo-main { cursor: grab; } }
 .dlgo-row { transition: background-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
 /* Solid: in the sheet the grey steps are thin veils, and what lies under would show through. */
-.dlgo-row.is-lifted, .dlgo-row.is-settling { z-index: 5; background: linear-gradient(var(--s4), var(--s4)) var(--g-tip); }
+.dlgo-row.is-lifted, .dlgo-row.is-settling { z-index: 7; background: linear-gradient(var(--s4), var(--s4)) var(--g-tip); }
 .dlgo-row.is-lifted, .dlgo-row.is-settling { transition: none; }
 .dlgo-row.is-lifted { box-shadow: var(--shadow-card), 0 0 0 1px var(--hair-strong); }
 .dlgo-row.is-lifted::before, .dlgo-row.is-lifted + .dlgo-row::before { display: none; }
