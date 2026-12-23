@@ -24,7 +24,7 @@ from mediaman.domain.engine.indexers.newznab import (
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import engine, ticker
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.search.runner import SearchRunner
@@ -331,6 +331,57 @@ def test_a_post_that_carries_no_id_is_found_without_a_press(world):
     world.run(days=0.1)
 
     assert world.missing() == 0
+
+
+def _shares_its_name(world, episodes: int = 3) -> None:
+    """Another show of the season's name, whose posts an indexer gives for this one's id too."""
+    now, aired = START.isoformat(), (START - timedelta(days=400)).isoformat()
+    other = store.add_series(
+        world.conn, tmdb_id=902, title="Example Show (2019)", now=now, year=2019
+    )
+    for n in range(1, episodes + 1):
+        store.add_episode(world.conn, other, 1, n, air_date_utc=aired, title=f"The Part of {n}")
+    # Nothing of it is wanted, or missing.
+    world.conn.execute("UPDATE engine_series SET monitored = 0 WHERE id = ?", (other,))
+    show = world.conn.execute("SELECT id FROM engine_series WHERE tmdb_id = 901").fetchone()[0]
+    store.add_alias(world.conn, "series", show, "Example Show UK", "tmdb")
+    namesakes.link(world.conn)
+    world.conn.commit()
+
+
+@pytest.mark.parametrize("pressed", [True, False])
+def test_posts_that_may_be_another_shows_do_not_end_the_look_for_those_that_say(world, pressed):
+    unit = world.season(3)
+    _shares_its_name(world)
+    says = [f"Example.Show.UK.S01E{n:02d}.720p.WEB-DL.x264-GRP" for n in (1, 2)]
+    silent = [EPISODE.format(n=n, g=1) for n in (1, 2, 3)]
+    # The first is seen at once, by its id, and must not end the look for the second either.
+    world.start(_Indexer(*silent, says[0], untagged=(says[1],)))
+
+    if pressed:
+        world.press(unit)
+    else:
+        search_state.enqueue(world.conn, unit, "new_episode", START.isoformat())
+        world.runner.run_next()
+        world.conn.execute("UPDATE engine_episodes SET file_id = NULL")
+        world.conn.commit()
+        world.grabber.names.clear()
+        search_state.enqueue(world.conn, unit, "new_episode", START.isoformat())
+        world.runner.run_next()
+
+    # What nothing surer brings is taken all the same.
+    assert sorted(world.grabber.names) == sorted([*says, silent[2]])
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_posts_that_may_be_another_shows_cost_no_other_episode_its_own_question(world, shared):
+    unit = world.season(16)
+    if shared:
+        _shares_its_name(world, 16)
+    # More posts than any search reads: what they leave out is asked for an episode at a time.
+    world.start(_Indexer(*_posts(16, 60)))
+    world.press(unit)
+    assert len(world.grabber.names) == 9
 
 
 def test_a_post_that_carries_no_id_is_in_the_list_a_person_picks_from(world):

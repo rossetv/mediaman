@@ -13,6 +13,7 @@ from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import config_store, current, failures, state
 from mediaman.domain.engine.api import (
+    ANOTHERS,
     MAYBE_ANOTHER,
     UNNAMED_PACKS,
     Asks,
@@ -53,7 +54,7 @@ class _Runner:
     def waited_for(self) -> frozenset[int]:
         return frozenset(self.waited)
 
-    def press(self, unit, *, requested_by=None) -> int:
+    def press(self, unit, *, requested_by=None, anew=True) -> int:
         self.pressed.append(unit)
         return 1
 
@@ -836,6 +837,26 @@ def _film(conn, tmdb_id: int = 900, released: str | None = None) -> int:
     conn.execute("UPDATE engine_movies SET release_date = ? WHERE id = ?", (released, movie))
     conn.commit()
     return movie
+
+
+def test_a_season_that_takes_only_what_says_whose_it_is_says_so(conn):
+    show = store.add_series(conn, tmdb_id=801, title="Example Show", now=_at(9))
+    for season in (1, 2):
+        store.add_episode(conn, show, season, 1, air_date_utc=_at(2000))
+    episode = store.list_episodes(conn, show)[0]["id"]
+    for n in range(8):
+        grab = state.begin_grab(
+            conn, tracking_id=f"t{n}", kind="tv", title_id=show, release_title=f"Show.S01E01-{n}",
+            guid=f"g{n}", origin="backlog", now=_at(5), episode_ids=[episode],
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "downloading", _at(5))
+        why = f"{state.OTHER_SHOW}Example Show (2010), not Example Show"
+        assert failures.release_failed(conn, grab, why, now=_at(4), next_release=str) == []
+    engine = _on_engine(conn)
+    waiting = {q.episodes[0].season: q.attention for q in engine.queue()}
+    assert waiting == {1: ANOTHERS, 2: ""}
+    [card] = engine_queue(engine, NOW)[0]
+    assert card["search_hint"].startswith(ANOTHERS)
 
 
 def _attempted(conn, movie: int, **columns: object) -> None:

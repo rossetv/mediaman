@@ -321,6 +321,7 @@ class Grabber:
             r
             for r in verdict.rejections
             if not (replace_existing and r.kind is RejectionKind.EXISTING_FILE)
+            and not (picked and r.kind is RejectionKind.GROUP)
         ]
         if any(r.kind is not RejectionKind.ROOM for r in refused):
             if found_gone(conn, unit.kind, candidate.guid):

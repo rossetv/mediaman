@@ -5,7 +5,9 @@ has more posts than those pages hold, some of its missing episodes each by itsel
 title by its name alone, since an indexer asked by an id leaves out the posts that carry none, and
 then by the other name releases likely carry.
 An indexer gets at most ``MAX_MORE`` of these a search, and no more once one of them fails, is
-refused or, for pages, brings nothing new.
+refused or, for pages, brings nothing new. What has a release that may be another title's of the name
+is asked for by the name at once, which finds the posts that say more: one query beyond the most, so
+that it costs the episodes without a release none of theirs.
 """
 
 from __future__ import annotations
@@ -77,29 +79,36 @@ class Further:
             for slot_id, lines in self._lines.items()
         }
 
-    def calls(self, needed: Sequence[Episode]) -> list[SearchCall]:
-        """What to ask now for *needed*, the episodes still without a release (none for a film);
-        empty once there is nothing more to ask."""
+    def calls(
+        self, needed: Sequence[Episode], in_doubt: Sequence[Episode] = ()
+    ) -> list[SearchCall]:
+        """What to ask now for *needed*, the episodes still without a release (none for a film), and
+        those with only one *in_doubt*; empty once there is nothing more to ask."""
         found: list[SearchCall] = []
         for slot_id, lines in self._lines.items():
             sent = sum(asked == slot_id for asked, _ in self._asked[self._first :])
-            for request in self._next(slot_id, lines, needed)[: self._most - sent]:
+            left = max(0, self._most + bool(in_doubt) - sent)
+            for request in self._next(slot_id, lines, needed, in_doubt)[:left]:
                 found.append((request, self._slots[slot_id]))
         return found
 
     def _next(
-        self, slot_id: int, lines: list[_Line], needed: Sequence[Episode]
+        self,
+        slot_id: int,
+        lines: list[_Line],
+        needed: Sequence[Episode],
+        in_doubt: Sequence[Episode],
     ) -> list[SearchRequest]:
         more = [n for n in lines if n.next_offset is not None and is_for(n.request, needed)]
         pages = [replace(n.request, offset=n.next_offset or 0) for n in more if n.pages < MAX_PAGES]
         if pages:
             return pages
+        by_name = self._by_name.get(slot_id)
+        named = by_name[0](self._ctx, [*needed, *in_doubt]) if by_name else []
         seasons = {n.request.season for n in more if n.request.episode is None}
         singles = single_queries(self._ctx, needed, self._turn, seasons)
-        if singles := [r for r in singles if (slot_id, r) not in self._asked]:
-            return singles
-        by_name = self._by_name.get(slot_id)
-        return by_name[0](self._ctx, needed) if by_name else []
+        singles = [r for r in singles if (slot_id, r) not in self._asked]
+        return [*named, *singles] if in_doubt else singles or named
 
     def heard(self, calls: Sequence[SearchCall], result: SearchResult) -> None:
         """Take in how the indexers answered *calls*, the latest ``calls`` gave."""

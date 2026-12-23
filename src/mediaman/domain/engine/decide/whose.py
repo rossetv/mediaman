@@ -84,6 +84,9 @@ _DATED = _EPISODE | frozenset(
     {"january", "february", "march", "april", "may", "june", "july", "august", "september"}
     | {"october", "november", "december", "season", "series", "week", "day", "part", "chapter"}
 )
+_WEEKDAYS = frozenset(
+    {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+)
 #: The number of a part, however it is written: "Part 2", "Pt. II" and "(2)" are one.
 _PART_NUMBER = re.compile(
     r"(?:\b(?:part|pt)\b[\s.:-]*(\d{1,2}|[ivx]+|one|two|three|four)\b|\((\d{1,2}|[ivx]+)\))", re.I
@@ -191,6 +194,11 @@ class Show:
         """Whether *said*, as ``_titled`` compares titles, is all of the title of one at *places*."""
         titles = (self.episodes[p].title or "" for p in places if p in self.episodes)
         return any(said == "".join(folded for _, folded in _words(t)) for t in titles)
+
+    def names_a_language(self, places: Iterable[Place]) -> bool:
+        """Whether the title of one of its episodes at *places* has the word of a language in it."""
+        titles = (self.episodes[p].title for p in places if p in self.episodes)
+        return any(names_a_language(f) for title in titles for _, f in _words(title or ""))
 
     def _lacks_title(self, places: Iterable[Place]) -> bool:
         """Whether it is not known what it calls one of its episodes at *places*."""
@@ -344,6 +352,41 @@ def places_titled(parsed: ParsedSeries, show: Show, *, loose: bool = False) -> f
     return frozenset(places[i] for i in found.who)
 
 
+def partly_titled(
+    parsed: ParsedSeries, ours: Show, places: Collection[Place], others: Iterable[Show]
+) -> Show | None:
+    """The one of *others* whose title for the very episode the name has much of, where this show's
+    guide has none for what it holds at *places*: "Nine Cooks Compete Part 1" of "Nine Cooks
+    Compete". The whole title counts, of two words or more, or two at least of the words that tell
+    it and half of them."""
+    told = [ours.episodes.get(place, Told()).title for place in places]
+    words = _words(parsed.after)
+    if parsed.is_full_season or not told or not all(map(_names_no_episode, told)):
+        return None
+    tags = (at for at, word in enumerate(words) if _tag(word))
+    said = [f for _, f in words[: next(tags, len(words))]]
+    if _GROUP_ONLY.fullmatch(parsed.after) or not said:
+        return None
+    others = list(others)
+    named = {f for s in (ours, *others) for n in (s.title, *s.names) for _, f in _words(n)}
+    has = _telling(said, named)
+    for other in others:
+        if _share_titles(ours, other):
+            continue  # a remake's own episode is called so too
+        for place in places_in(other, (parsed,), places):
+            title = other.episodes.get(place, Told()).title or ""
+            whole = [f for _, f in _words(_PART.sub("", title))]
+            tells = _telling(whole, named)
+            shared = tells & has
+            if not shared or _names_no_episode(title):
+                continue
+            if len(shared) > 1 and len(shared) * 2 >= len(tells):
+                return other
+            if shared == tells and len(whole) > 1 and _stands_in(whole, said):
+                return other
+    return None
+
+
 #: Who a year or a title in a name may be of: this show, the namesake at that place less one, or
 #: no show known by the name.
 _OURS, _NO_ONE = 0, -1
@@ -495,6 +538,12 @@ _SMALL = frozenset(
     {"for", "with", "from", "der", "die", "das", "den", "des", "und", "les", "los"}
     | {"las", "una", "uno", "del", "von", "que"}
 )
+#: The same of an episode's title.
+_LITTLE = _SMALL | frozenset(
+    {"this", "that", "these", "those", "what", "when", "where", "who", "why", "how", "you", "your"}
+    | {"our", "his", "her", "its", "their", "they", "them", "she", "was", "are", "were", "has"}
+    | {"have", "not", "all", "but", "into", "onto", "over", "out", "off", "too", "very"}
+)
 _COUNTRIES = frozenset({"us", "usa", "uk", "au", "nz", "ca"})
 #: Who a title is posted with the name of before it, and no other title by itself.
 _MAKERS = frozenset(
@@ -641,6 +690,32 @@ def _is_stand_in(title: str | None) -> bool:
     parts = re.findall(r"\d+|[^\W\d_]+", _folded(title or ""))
     words = {part for part in parts if not part.isdigit() and part not in _NUMBERS}
     return len(parts) - len(words) < 2 and (words <= _EPISODE or words in ({"tba"}, {"tbd"}))
+
+
+def _names_no_episode(title: str | None) -> bool:
+    """Whether a guide's *title* only stands for one: a number, a date or a word like "TBA"."""
+    return _is_stand_in(title) or all(
+        f in _DATED or f in _NUMBERS or f in _WEEKDAYS or re.fullmatch(r"\d+(?:st|nd|rd|th)?", f)
+        for _, f in _words(title or "")
+    )
+
+
+def _telling(words: Iterable[str], names: Collection[str]) -> frozenset[str]:
+    """Those of *words* that tell one episode from another, however they are spelled: no number or
+    small word, none many shows call one by, and none of the shows' own *names*."""
+    return _spelled(
+        w
+        for w in words
+        if len(w) > 2
+        and not (w[0].isdigit() or w in _LITTLE or w in _DATED or w in _NUMBERS or w in names)
+        and not (_COMMON_TITLE.fullmatch(w) or _COMMON_TITLE.fullmatch(f"{w} final"))
+    )
+
+
+def _stands_in(title: Sequence[str], said: Sequence[str]) -> bool:
+    """Whether the words of *title* stand one after another in *said*."""
+    size = len(title)
+    return any(list(said[at : at + size]) == list(title) for at in range(len(said) - size + 1))
 
 
 def _is_telling(title: str, shows: Iterable[Show]) -> bool:

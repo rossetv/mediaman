@@ -40,6 +40,7 @@
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
+    anothers: 'Eight copies were another show’s. Only one that says it’s this show is taken now, until someone looks for it again.',
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
@@ -61,6 +62,7 @@
   // Where a viewer is told other words than an admin.
   var VIEWERS = {
     none_taken: 'No good copy is out there yet.',
+    anothers: 'No good copy is out there yet.',
     unnamed_packs: 'No good copy is out there yet.',
     maybe_another: 'A copy was found that may be another title’s. An admin has to look at it first.',
     library_away: 'An admin has to look at the library’s disk first. This one then goes on by itself.',

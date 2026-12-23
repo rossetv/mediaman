@@ -28,6 +28,7 @@ from mediaman.domain.engine.library.store import (
 from mediaman.domain.engine.state import (
     RESET_ATTEMPTS_SQL,
     TRIED_ANOTHER,
+    count_anew,
     end_asks,
     own_transaction,
 )
@@ -463,6 +464,7 @@ def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, no
         (series_id, season),
     )
     conn.execute(RESET_ATTEMPTS_SQL, ("tv", series_id, season, now))
+    count_anew(conn, series_id, season, now)
     conn.execute(_EPISODE_FILES + "series_id = ? AND season_number = ?)", (0, series_id, season))
 
 
