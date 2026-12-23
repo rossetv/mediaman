@@ -40,6 +40,10 @@ def test_available_is_free_above_keep_free_plus_reclaimable_everywhere():
     ]
 
 
+def test_removed_files_still_on_the_disk_are_said_beside_free():
+    assert _plain("leaving")["stats"][2] == "Free45 GB12 GB more on its way"
+
+
 def test_with_plex_not_set_up_the_pane_sends_an_admin_to_set_it_up():
     assert _run("plexNotSetUp") == {
         "words": "Then this shows how full your disks are.",

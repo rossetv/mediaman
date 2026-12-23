@@ -346,7 +346,7 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 /* 60px tall to a pointer (the script hands a press above or below the track to the part under it);
    the parts are drawn in a 22px track whose own round ends clip them, so both ends are round however
    thin the part at either end is, and a part grown past the track keeps its height. */
-.space-bar { position: relative; flex: none; display: flex; align-items: center; height: 60px; margin: 0 -2px; }
+.space-bar { position: relative; flex: none; display: flex; align-items: center; height: 60px; }
 .space-bar__track { flex: 1; min-width: 0; display: flex; gap: 3px; height: 22px; border-radius: 11px; overflow: hidden; }
 .space-seg { position: relative; flex: var(--v) 1 0; min-width: 12px; height: 100%; border-radius: 1px; transition: flex-grow var(--dur-draw) var(--ease-out); }
 .space-seg--first { border-start-start-radius: var(--rr, 11px); border-end-start-radius: var(--rr, 11px); }
@@ -844,6 +844,13 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-heavy { --row-pad: 8px; }
   .space-cat__size { min-width: 0; width: 124px; }
   .space-cat__size > small { white-space: normal; text-wrap: balance; }
+  /* Words win: the posters have what the words leave, a gap away, and one that does not fit whole
+     wraps out of sight. */
+  .space-cat { grid-template-columns: 12px minmax(0, max-content) minmax(0, 1fr) minmax(66px, auto) 14px; }
+  .space-cat > span:nth-child(2) { white-space: normal; }
+  .space-peek { flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; height: 44px; padding: 1px; overflow: hidden; }
+  .space-peek .space-mini { flex: none; }
+  .space-peek .space-mini:first-child { margin-left: 0; }
 }
 @media (max-width: 359.98px) {
   .space-cat { grid-template-columns: 12px minmax(0, 1fr) minmax(66px, auto) 14px; }

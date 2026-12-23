@@ -2651,7 +2651,8 @@
     if (noFree && pinned === 'free') { pinned = ''; lightPart(''); }
     st.free.box.classList.toggle('is-none', !!k || noFree);
     setStat(st.free, k ? null : s.free_bytes, swap);
-    put(st.free.cap, k ? 'not part of it' : 'empty now', swap);
+    // What was removed and is still on the disk is in none of the three.
+    put(st.free.cap, k ? 'not part of it' : s.leaving_bytes ? size(s.leaving_bytes) + ' more on its way' : 'empty now', swap);
     // The bar: each kind's share, its hatched part what is reclaimable.
     var total = s.total_bytes || 1;
     Z.segs.forEach(function (b) {

@@ -217,6 +217,7 @@ def _disk_figures(d: DiskFigures, state: str) -> dict[str, Any]:
         "available_bytes": d.available_bytes,
         "stays_bytes": d.stays_bytes,
         "other_bytes": d.other_bytes,
+        "leaving_bytes": d.leaving_bytes,
     }
 
 
@@ -265,6 +266,7 @@ def _figures_of(st: Storage, titles: list[_Title], states: dict[str, str]) -> di
         "stays_bytes": st.stays_bytes,
         "stays": format_bytes(st.stays_bytes),
         "other_bytes": st.other_bytes,
+        "leaving_bytes": st.leaving_bytes,
         "disks": disks,
         "kinds": _kind_figures(st, titles, states),
     }
