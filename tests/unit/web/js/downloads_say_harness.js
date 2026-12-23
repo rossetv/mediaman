@@ -8,7 +8,7 @@ const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const answers = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_fixtures.json'), 'utf8'));
-const NOW = Date.UTC(2026, 2, 5, 18);
+let NOW = Date.UTC(2026, 2, 5, 18);
 
 class Clocked extends Date {
   constructor(...a) { if (a.length) super(...a); else super(NOW); }
@@ -27,7 +27,48 @@ const all = (who, outage, setup) => Object.fromEntries(answers[who].items.map((i
   say: D.say(i, outage, setup), facts: D.facts(i, outage, setup), why: D.why(i), episodes: D.episodes(i), pill: D.pill(i, outage),
 }]));
 
+// What of the chip is over each moment that has something over it.
+const CHIPS = {
+  disk: { outage: 'paused', stops: ['nzbget_full'] },
+  quota: { outage: '', stops: ['used_up 2026-01-06T02:00:00+00:00'] },
+  away: { outage: 'unreached' },
+  out: { outage: 'signedout' },
+};
+
+/* Every moment of downloads_rows.json as it is told, a line a row. */
+function rows(who) {
+  const made = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_rows.json'), 'utf8'));
+  NOW = Date.parse(made.now);
+  return Object.fromEntries(Object.entries(made.moments).map(([name, moment]) => {
+    const over = D.over(CHIPS[name]);
+    return [name, moment[who].rows.map((row) => {
+      const t = D.tell(row, over);
+      return [t.big, t.short, t.said, t.line, t.time ? 'time' : '', t.bar ? (t.still ? 'still' : 'bar') : '', D.part(row), D.ready(row),
+        row.state === 'looking' || row.state === 'later' ? D.why(row, who === 'admin') : ''].join('|');
+    })];
+  }));
+}
+
 const scenarios = {
+  rowsAdmin: () => rows('admin'),
+  rowsViewer: () => rows('member'),
+  rowsEdge: () => {
+    const made = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_rows.json'), 'utf8'));
+    NOW = Date.parse(made.now);
+    const film = made.moments.one.admin.rows[0];
+    const tell = (more, over) => { const t = D.tell(Object.assign({}, film, more), over); return [t.big, t.line, t.done]; };
+    return {
+      getting: tell({ state: 'getting' }),
+      hold: tell({ state: 'hold', percent: 0 }),
+      finished: tell({ state: 'ready' }),
+      noTime: tell({ left: null }),
+      long: tell({ left: 3599 }),
+      filing: tell({ state: 'placing' }, D.over({ outage: 'filing' })),
+      spentWhenOver: D.over({ stops: ['used_up 2026-01-05T02:00:00+00:00'] }),
+      days: ['2026-01-09T09:00:00Z', '2026-01-20T09:00:00Z', '2026-01-05T18:00:00Z', null].map(D.when),
+      numbers: [[1, 2, 3, 5], [7, 8], [4]].map(D.numbers),
+    };
+  },
   // node's own copy of acorn reads it as ES5.
   es5: () => {
     const acorn = require('internal/deps/acorn/acorn/dist/acorn');

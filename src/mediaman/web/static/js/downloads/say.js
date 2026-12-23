@@ -21,6 +21,21 @@
  * *outage* is the answer's, or "unreached" where mediaman itself does not answer and
  * "signedout" where it wants a sign-in.
  *
+ * What a person waits for, *row* one of GET /api/downloads/strip's `rows`; the header, the home
+ * row and the panel say the same of it:
+ *
+ *   tell(row, over)           {big, short, line, time, said, bar, still, done}: when it can be
+ *                             watched (big in the panel, short elsewhere, *time* where it is a
+ *                             time and *said* is it read out), one more fact, and its bar. The
+ *                             panel's own state "ready" is one that finished while it was open
+ *   over(chip)                {stopped, unknown, filing, quota}: what is over all of them, from
+ *                             chip.outage and chip.stops; *quota* is when searches go on, or ''
+ *   part(row)                 "Season 2", "3 seasons", "Specials", "" for a film
+ *   ready(row)                "3 of 9 ready", "All 9 ready", ""
+ *   why(row, admin)           why one that is looked for, or not out, is not here
+ *   when(iso)                 "at 18:30", "tomorrow at 02:00", "on Friday"; "" for a time gone by
+ *   numbers([1, 2, 3, 5])     "1–3 and 5"
+ *
  * The TV app loads it too: ES5, no locale formats, and no other script of the pages.
  */
 (function () {
@@ -332,6 +347,136 @@
     }
   };
 
+  /* ── What a person waits for ── */
+
+  var MOVES = { finding: true, waiting: true, getting: true, room: true, downloading: true, placing: true };
+
+  D.over = function (chip) {
+    var outage = (chip && chip.outage) || '';
+    var spent = ((chip && chip.stops) || []).filter(function (s) { return /^used_up /.test(s); })[0];
+    var quota = spent ? spent.slice(8) : '';
+    return {
+      stopped: !!outage && outage !== 'filing',
+      unknown: outage === 'unreached' || outage === 'signedout',
+      filing: outage === 'filing',
+      quota: new Date(quota) > Date.now() ? quota : ''
+    };
+  };
+
+  D.when = function (iso) {
+    var at = new Date(iso);
+    if (!iso || !(at > Date.now())) return '';
+    // To ten minutes: a search is not made to the minute.
+    var round = new Date(Math.round(at.getTime() / 600000) * 600000);
+    var days = -daysAgo(round);
+    if (days <= 0) return 'at ' + clock(round);
+    if (days === 1) return 'tomorrow at ' + clock(round);
+    return 'on ' + (days < 7 ? weekday(round) : longDay(round));
+  };
+
+  function longDay(date) {
+    var d = new Date(date);
+    var year = d.getFullYear() === new Date(Date.now()).getFullYear() ? '' : ' ' + d.getFullYear();
+    return d.getDate() + ' ' + MONTHS[d.getMonth()] + year;
+  }
+
+  function waitedSince(iso) {
+    var days = daysAgo(iso);
+    return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 7 ? weekday(iso) : longDay(iso);
+  }
+
+  D.numbers = function (a) {
+    var out = [];
+    for (var i = 0, j; i < a.length; i = j + 1) {
+      for (j = i; a[j + 1] === a[j] + 1; j++);
+      if (j - i > 1) out.push(a[i] + '–' + a[j]);
+      else {
+        out.push(a[i]);
+        if (j > i) out.push(a[j]);
+      }
+    }
+    return out.length > 1 ? out.slice(0, -1).join(', ') + ' and ' + out[out.length - 1] : String(out[0]);
+  };
+
+  // Of seconds, to the minute that is not yet over.
+  function countdown(s) {
+    if (s < 20) return 'A few seconds';
+    if (s < 60) return '<1 min';
+    var m = Math.ceil(s / 60);
+    return s < 3600 && m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + two(m % 60);
+  }
+
+  function aloud(s) {
+    if (s < 20) return 'a few seconds';
+    if (s < 60) return 'under a minute';
+    var m = Math.ceil(s / 60);
+    var count = function (n, unit) { return n + ' ' + unit + (n === 1 ? '' : 's'); };
+    if (m < 60) return count(m, 'minute');
+    return count(Math.floor(m / 60), 'hour') + (m % 60 ? ' ' + count(m % 60, 'minute') : '');
+  }
+
+  function told(big, more) {
+    var out = { big: big, short: big, line: '', time: false, said: '', bar: false, still: false, done: false };
+    for (var key in more) out[key] = more[key];
+    return out;
+  }
+
+  function held(row) {
+    var percent = Math.round(row.percent);
+    return told('On hold', { line: percent > 0 ? percent + '% is here already' : 'Carries on by itself', bar: percent > 0, still: true });
+  }
+
+  D.tell = function (row, over) {
+    var state = row.state;
+    if (over && over.stopped && !over.unknown && MOVES[state]) return held(row);
+    var percent = Math.round(row.percent);
+    switch (state) {
+      case 'finding': return told('Finding it…', { short: 'Finding…' });
+      case 'waiting': return told('Waiting its turn', { short: 'Waiting' });
+      case 'getting': return told('Getting it', { bar: percent > 0, still: true });
+      case 'hold': return held(row);
+      case 'room': return told('Making room', { line: known(row.room_bytes) ? D.gb(row.room_bytes) + ' still to free' : '' });
+      case 'downloading': {
+        var left = row.left;
+        if (!known(left)) return told(percent + '%', { bar: true });
+        var time = countdown(left);
+        return told(time, { time: true, said: aloud(left), line: left > 100 ? 'Ready around ' + clock(Date.now() + left * 1000) : '', bar: true });
+      }
+      case 'placing': return told(over && over.filing ? UNFILED : 'Almost ready', { bar: true, still: !!(over && over.filing) });
+      case 'ready': return told('Ready', { done: true });
+      case 'later': {
+        var day = dayOf(row.out);
+        return told(day ? 'Out ' + longDay(day) : 'Not out yet');
+      }
+      default: {
+        var next = D.when((over && over.quota) || row.next_look);
+        return told('Still looking', { line: next ? 'Looks again ' + next : '' });
+      }
+    }
+  };
+
+  D.part = function (row) {
+    if (row.kind !== 'show') return '';
+    if (known(row.season)) return seasonName(row.season);
+    var seasons = row.seasons || [];
+    return seasons.length > 1 ? seasons.length + ' seasons' : seasons.length ? seasonName(seasons[0]) : '';
+  };
+
+  D.ready = function (row) {
+    if (!row.ready) return '';
+    return row.ready >= row.of ? 'All ' + row.ready + ' ready' : row.ready + ' of ' + row.of + ' ready';
+  };
+
+  D.why = function (row, admin) {
+    // Also asked of one of the list's items, which has no press.
+    if (row.press === undefined) return whyHeld(row);
+    if (row.state === 'later') return 'Not out to watch at home yet. mediaman gets it when it is.';
+    if (row.hand_broken && admin) return 'The copy you chose was broken, so it was thrown away. mediaman is looking for another.';
+    if (!admin || !row.none) return 'mediaman keeps looking by itself.';
+    return (row.none === 'rules' ? 'There are copies, but none fits your rules.' : 'Nobody offers a copy yet.') +
+      (row.since ? ' Looking since ' + waitedSince(row.since) + '.' : '');
+  };
+
   /* Why one waits for room, how much of which disk where that is told, and that it goes on. */
   D.waitsWhy = function (item) {
     var room = item.room || {};
@@ -344,7 +489,7 @@
     return text + ' It goes on by itself once there is room.';
   };
 
-  D.why = function (item) {
+  function whyHeld(item) {
     if (!D.holds(item)) return '';
     var room = item.room || {};
     var disk = room.disk || 'the disk';

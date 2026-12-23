@@ -468,3 +468,90 @@ def test_a_title_of_an_empty_folder_waits_for_a_yes_and_not_for_an_absent_disk()
     assert told["viewers"] == "The anime folder is empty. It waits for an admin."
     assert told["unwritable"] == "mediaman can’t write to the films folder. Check its permissions."
     assert told["notes"] == ["A library folder is empty. Say whether its disk is connected."]
+
+
+# A row is: big|short|read out|line|time|bar|part|ready|why.
+_ROWS = {
+    "one": [
+        "12 min|12 min|12 minutes|Ready around 18:22|time|bar|||",
+    ],
+    "quick": [
+        "Finding it…|Finding…|||||||",
+    ],
+    "fix": [],
+    "season": [
+        "40 min|40 min|40 minutes|Ready around 18:50|time|bar|Season 1|3 of 9 ready|",
+    ],
+    "three": [
+        "Almost ready|Almost ready||||bar|||",
+        "25 min|25 min|25 minutes|Ready around 18:35|time|bar|Season 1|2 of 6 ready|",
+        "Waiting its turn|Waiting|||||||",
+    ],
+    "looking": [
+        "Still looking|Still looking||Looks again tomorrow at 16:10|||||There are copies, but none fits your rules. Looking since Friday.",
+        "Still looking|Still looking||Looks again tomorrow at 03:30|||||There are copies, but none fits your rules. Looking since 2 December 2025.",
+        "Still looking|Still looking||Looks again tomorrow at 06:30|||||Nobody offers a copy yet. Looking since yesterday.",
+        "Out 14 January|Out 14 January|||||||Not out to watch at home yet. mediaman gets it when it is.",
+    ],
+    "mixed": [
+        "12 min|12 min|12 minutes|Ready around 18:22|time|bar|||",
+        "25 min|25 min|25 minutes|Ready around 18:35|time|bar|Season 1|2 of 6 ready|",
+        "Still looking|Still looking||Looks again tomorrow at 16:10|||||There are copies, but none fits your rules. Looking since Friday.",
+    ],
+    "broken": [
+        "Still looking|Still looking||Looks again tomorrow at 16:10|||||The copy you chose was broken, so it was thrown away. mediaman is looking for another.",
+    ],
+    "mend": [
+        "4 min|4 min|4 minutes|Ready around 18:14|time|bar|||",
+        "Making room|Making room||11 GB still to free|||||",
+    ],
+    "empty": [],
+    "disk": [
+        "On hold|On hold||34% is here already||still|||",
+        "On hold|On hold||8% is here already||still|Season 1|3 of 9 ready|",
+    ],
+    "quota": [
+        "12 min|12 min|12 minutes|Ready around 18:22|time|bar|||",
+        "Still looking|Still looking||Looks again tomorrow at 02:00|||||There are copies, but none fits your rules. Looking since Friday.",
+    ],
+    "away": [
+        "12 min|12 min|12 minutes|Ready around 18:22|time|bar|||",
+    ],
+    "first": [
+        "12 min|12 min|12 minutes|Ready around 18:22|time|bar|||",
+    ],
+    "out": [],
+}
+
+
+def test_every_moment_is_told_to_an_admin() -> None:
+    told = _run("rowsAdmin")
+    busy = told.pop("busy")
+    assert told == _ROWS
+    assert len(busy) == 20
+    assert set(busy[4:]) >= {"Waiting its turn|Waiting|||||||"}
+
+
+def test_a_viewer_is_told_the_same_time_and_no_more_of_why() -> None:
+    told = _run("rowsViewer")
+    assert told["one"] == _ROWS["one"]
+    assert [row.split("|")[-1] for row in told["looking"]] == [
+        "mediaman keeps looking by itself.",
+        "mediaman keeps looking by itself.",
+        "Not out to watch at home yet. mediaman gets it when it is.",
+    ]
+    assert told["mend"] == [_ROWS["mend"][0]]
+
+
+def test_the_states_the_moments_do_not_have_and_the_little_words() -> None:
+    assert _run("rowsEdge") == {
+        "getting": ["Getting it", "", False],
+        "hold": ["On hold", "Carries on by itself", False],
+        "finished": ["Ready", "", True],
+        "noTime": ["34%", "", False],
+        "long": ["1 h 00", "Ready around 19:09", False],
+        "filing": ["Can’t be filed yet", "", False],
+        "spentWhenOver": {"stopped": False, "unknown": False, "filing": False, "quota": ""},
+        "days": ["on Friday", "on 20 January", "", ""],
+        "numbers": ["1–3 and 5", "7 and 8", "4"],
+    }
