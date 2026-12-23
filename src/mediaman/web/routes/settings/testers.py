@@ -33,6 +33,7 @@ from mediaman.domain.mail.provider import (
 )
 from mediaman.domain.mail.sending import MailTransportError
 from mediaman.domain.mail.ses import SesCheckError
+from mediaman.domain.setup import plex_server
 from mediaman.platform.db import note_in_passing
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -200,7 +201,21 @@ def test_plex(settings: dict[str, object]) -> JSONResponse:
         failure = plex_failure(exc)
         if failure is None:
             raise
+        return _unless_a_stranger(failure, url)
+
+
+def _unless_a_stranger(failure: JSONResponse, url: str) -> JSONResponse:
+    """*failure*, unless it blames Plex for what something else answered: any program may refuse
+    a token or fail, while Plex says who it is without one."""
+    code = json.loads(bytes(failure.body))["error"]
+    if code not in ("auth_failed", "plex_error") or plex_server.server_at(url):
         return failure
+    if code == "auth_failed":
+        return _failure("not_plex", "No Plex server answered at this address.")
+    return _failure(
+        "server_error",
+        "Check the address, or try again in a moment: what answers there has trouble of its own.",
+    )
 
 
 def plex_failure(exc: Exception) -> JSONResponse | None:

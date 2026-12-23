@@ -9,11 +9,12 @@ the engine is off.
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import threading
 from dataclasses import replace
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request
@@ -40,7 +41,7 @@ from mediaman.web.routes.settings.engine_common import (
     require_engine,
     throttled,
 )
-from mediaman.web.routes.settings.engine_downloading import _ask_all, _record
+from mediaman.web.routes.settings.engine_downloading import _INDEXER_S, _ask_all, _record
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.indexers.search import IndexerOutcome
@@ -207,7 +208,38 @@ def _ask(row: dict[str, Any], key: str) -> IndexerOutcome | None:
     return outcomes[0] if outcomes else None
 
 
-def _refusal(outcome: IndexerOutcome | None, base_url: str, new: bool) -> JSONResponse | None:
+def _who_answers(row: dict[str, Any]) -> Literal["indexer", "other", "unsure"]:
+    """What is at the address, asked for its capabilities without a key: an indexer mostly
+    gives them, or refuses in its own XML."""
+    from mediaman.domain.engine.indexers import newznab
+    from mediaman.platform.http.client import SafeHTTPRateLimited
+
+    config = newznab.NewznabConfig(
+        base_url=row["base_url"],
+        api_key="",
+        name=row["name"],
+        id=row["id"],
+        api_path=row["api_path"],
+        inside_address=row["inside_address"],
+    )
+    try:
+        caps = newznab.NewznabClient(config).caps(timeout=_INDEXER_S)
+    except newznab.NewznabCredentialsError:
+        return "indexer"
+    except newznab.NewznabIndexerError as exc:
+        if "indexer error" in str(exc):
+            return "indexer"
+        status = exc.code
+        unsure = status is not None and (status in (0, 401, 403) or status >= 500)
+        return "unsure" if unsure else "other"
+    except (newznab.NewznabError, SafeHTTPRateLimited):
+        return "unsure"
+    # Any page that reads as XML parses, to capabilities that hold nothing.
+    held = caps.search or caps.tv_search or caps.movie_search or caps.categories
+    return "indexer" if held else "other"
+
+
+def _refusal(outcome: IndexerOutcome | None, row: dict[str, Any], new: bool) -> JSONResponse | None:
     """Why what was checked is not to be saved; None for one that works, or would but for a
     limit."""
     from mediaman.domain.engine.indexers.newznab import failure_code, plain_failure
@@ -220,11 +252,20 @@ def _refusal(outcome: IndexerOutcome | None, base_url: str, new: bool) -> JSONRe
         reason = "credentials refused"
     else:
         reason = outcome.error or outcome.status
-    site = urlsplit(base_url).hostname
+    site = urlsplit(row["base_url"]).hostname
+    stranger = f"Check the address: what answers at {site} isn’t an indexer"
     match failure_code(reason):
         case "limited":
             return None
         case "key":
+            # A bare 401 or 403 is what anything may answer, an indexer or not.
+            refused = outcome is not None and outcome.status == "credentials"
+            match "indexer" if refused else _who_answers(row):
+                case "other":
+                    return not_working("address", stranger, new)
+                case "unsure":
+                    either = f"Check the address and the key: {site} turns mediaman away"
+                    return not_working("key", either, new)
             return not_working("key", f"{site} refuses your key", new)
         case "name":
             return not_working("address", f"There is no site called {site}", new)
@@ -233,7 +274,14 @@ def _refusal(outcome: IndexerOutcome | None, base_url: str, new: bool) -> JSONRe
         case "path":
             return not_working("path", f"{site} has nothing at that path", new)
         case "silent":
+            if status := re.search(r"HTTP (5\d\d) from", reason):
+                trouble = f"Try again later: {site} answers, but has trouble of its own right now"
+                return not_working("address", f"{trouble} (HTTP {status[1]})", new)
             return not_working("address", f"{site} isn’t answering right now", new)
+    if "unreadable response" in reason:
+        return not_working("address", stranger, new)
+    if re.search(r"indexer error 10[12]\b", reason):
+        return not_working("key", f"{site} can’t be used: {plain_failure(reason)}", new)
     return not_working("address", f"{site} can’t be used: {plain_failure(reason)}", new)
 
 
@@ -276,7 +324,7 @@ def _save(
         if key is None:
             return not_working("key", "The saved key cannot be read; type it again", new)
         outcome = _ask(row, key)
-        if (refused := _refusal(outcome, row["base_url"], new)) is not None:
+        if (refused := _refusal(outcome, row, new)) is not None:
             return refused
     # Only when sent: a request without the field keeps the date.
     dated = "expires_on" in fields
