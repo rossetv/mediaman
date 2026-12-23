@@ -48,6 +48,11 @@ MAX_INTERRUPTIONS = 3
 #: How a search ends that the indexers' daily limits stopped. It was never made: it counts as no
 #: search.
 DAILY_LIMIT = "daily_limit"
+#: How a search ends whose finds all wait their turn behind others of the title: no try. A search
+#: still waiting is marked so while it waits for that turn.
+IN_LINE = "in_line"
+#: So many downloads of one title are on their way at a time.
+AT_ONCE = 4
 #: How a search ends that found a release only want of room kept out.
 NO_SPACE = "no_space"
 #: The same of one that may be another title's, which no title goes to make room for.
@@ -92,6 +97,8 @@ class SearchProgress:
     unanswered: bool = False
     #: The latest grab or reset of failures, from when these searches count; None before any.
     counted_from: datetime | None = None
+    #: What is missing waits its turn behind the title's downloads under way: nothing looks.
+    in_line: bool = False
 
 
 def _season_param(unit: Unit) -> int | None:
@@ -117,7 +124,7 @@ def enqueue(
     season = _season_param(unit)
     with own_transaction(conn):
         row = conn.execute(
-            "SELECT id, priority FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+            "SELECT id, priority, outcome FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
             " AND season_number IS ? AND started_at IS NULL AND finished_at IS NULL"
             " ORDER BY id LIMIT 1",
             (unit.kind, unit.title_id, season),
@@ -129,11 +136,14 @@ def enqueue(
                 (unit.kind, unit.title_id, season, reason, priority, requested_by, now),
             )
             return int(cur.lastrowid or 0)
-        if reason == "press":
-            # When it was last asked for is read from here.
+        if reason == "press" or (reason == "retry" and row["outcome"] == IN_LINE):
+            # When it was last asked for is read from here, and so is what was imported since.
             conn.execute(
-                "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?", (now, row["id"])
+                "UPDATE engine_search_jobs SET created_at = MAX(created_at, ?) WHERE id = ?",
+                (now, row["id"]),
             )
+        if reason == "retry":  # what it is for waits for nothing
+            conn.execute("UPDATE engine_search_jobs SET outcome = NULL WHERE id = ?", (row["id"],))
         if priority > row["priority"]:
             conn.execute(
                 "UPDATE engine_search_jobs SET reason = ?, priority = ?,"
@@ -141,6 +151,16 @@ def enqueue(
                 (reason, priority, requested_by, row["id"]),
             )
         return int(row["id"])
+
+
+def mark_in_line(conn: sqlite3.Connection, job_ids: Collection[int]) -> None:
+    """Keep that the waiting searches *job_ids* wait their turn."""
+    with own_transaction(conn):
+        conn.executemany(
+            "UPDATE engine_search_jobs SET outcome = ? WHERE id = ? AND started_at IS NULL"
+            " AND finished_at IS NULL",
+            [(IN_LINE, job_id) for job_id in job_ids],
+        )
 
 
 def end_wait(conn: sqlite3.Connection, unit: Unit, outcome: str) -> None:
@@ -224,8 +244,48 @@ def held_for_library(conn: sqlite3.Connection) -> list[int]:
     return [job["id"] for job in waiting if (job["kind"], job["title_id"]) in away]
 
 
+def full_titles(conn: sqlite3.Connection) -> set[tuple[str, int]]:
+    """The titles so many of whose downloads are on their way, or not yet judged, that the rest
+    waits. Not one held: a disk or a viewer it waits for must not stop the others."""
+    return {
+        (row[0], row[1])
+        for row in conn.execute(
+            "SELECT kind, title_id FROM engine_grabs"
+            " WHERE state IN ('sending', 'queued', 'downloading', 'completed', 'importing')"
+            " GROUP BY kind, title_id HAVING COUNT(*) >= ?",
+            (AT_ONCE,),
+        )
+    }
+
+
+def held(conn: sqlite3.Connection, ahead: Collection[int] = ()) -> list[int]:
+    """The waiting searches not to run yet: ``held_for_library``, and those of titles enough of
+    which is on its way, which are marked as in line. Not those for a next or another copy, nor
+    those of *ahead*. The sweep's is closed unrun by ``claim_next``."""
+    full = full_titles(conn)
+    in_line = []
+    if full:
+        in_line = [
+            job
+            for job in conn.execute(
+                "SELECT id, kind, title_id, outcome FROM engine_search_jobs WHERE started_at IS NULL"
+                " AND finished_at IS NULL AND reason NOT IN ('cutoff', 'retry')"
+            ).fetchall()
+            if (job["kind"], job["title_id"]) in full and job["id"] not in ahead
+        ]
+    if unmarked := [job["id"] for job in in_line if job["outcome"] != IN_LINE]:
+        mark_in_line(conn, unmarked)
+    return [*held_for_library(conn), *(job["id"] for job in in_line)]
+
+
 def claim_next(
-    conn: sqlite3.Connection, now: str, *, backlog: bool = True, first: Unit | None = None
+    conn: sqlite3.Connection,
+    now: str,
+    *,
+    backlog: bool = True,
+    first: Unit | None = None,
+    ahead: Collection[int] = (),
+    unpaced: Collection[int] = (),
 ) -> sqlite3.Row | None:
     """Start the waiting search that ranks first and return its job row; None when none waits.
 
@@ -233,16 +293,18 @@ def claim_next(
     the sweep's for a title no upgrade would be sent for now: one closed unrun does not count
     as a search, so the sweep comes back to it.
 
-    Without *backlog* the searches of its rank wait, as the day has yet to come to their turn.
-    With it, one left waiting from before today (UTC) goes next after each search of a higher
-    rank, a person's aside: new episodes would else keep it waiting day after day. Of those of
-    its rank a sweep's search that has waited ``SWEEP_BEHIND_AT_MOST`` goes ahead, then the
-    search for the unit *first*. One for a library whose disk is away waits.
+    Without *backlog* the searches of its rank wait, as the day has yet to come to their turn,
+    but for those of *unpaced*, which ask no indexer. With it, one left waiting from before
+    today (UTC) goes next after each search of a higher rank, a person's aside: new episodes
+    would else keep it waiting day after day. Of those of its rank a sweep's search that has
+    waited ``SWEEP_BEHIND_AT_MOST`` goes ahead, then the search for the unit *first*. One for a library whose disk is away waits, and one of a title
+    enough of which is on its way (``held``).
     """
     at = datetime.fromisoformat(now)
     # Before the transaction: they read disks.
     passed_over = _passed_over(conn, at)
-    held = held_for_library(conn)
+    waits = held(conn, ahead)
+    full = full_titles(conn)
     with own_transaction(conn):
         while True:
             job: sqlite3.Row | None = conn.execute(
@@ -250,7 +312,8 @@ def claim_next(
                 " FROM engine_search_jobs WHERE started_at IS NOT NULL"
                 " ORDER BY started_at DESC, id DESC LIMIT 1) > :backlog) AS left_behind"
                 " FROM engine_search_jobs WHERE started_at IS NULL AND finished_at IS NULL"
-                " AND (:open OR priority > :backlog)"
+                " AND (:open OR priority > :backlog"
+                " OR id IN (SELECT value FROM json_each(:unpaced)))"
                 " AND id NOT IN (SELECT value FROM json_each(:held))"
                 " ORDER BY priority >= :press DESC, left_behind DESC, priority DESC,"
                 " (reason = 'cutoff' AND created_at < :overdue) DESC,"
@@ -261,7 +324,8 @@ def claim_next(
                     "title": first and first.title_id,
                     "season": first and _season_param(first),
                     "open": backlog,
-                    "held": json.dumps(held),
+                    "held": json.dumps(waits),
+                    "unpaced": json.dumps(list(unpaced)),
                     "today": now[: len("YYYY-MM-DD")],
                     "overdue": (at - SWEEP_BEHIND_AT_MOST).isoformat(),
                     "press": PRIORITIES["press"],
@@ -271,7 +335,10 @@ def claim_next(
             if job is None:
                 return None
             why = _unwanted(conn, job)
-            if job["reason"] == "cutoff" and _unit(job) in passed_over:
+            # A better copy never stands in line: it would stop the sweep for every title.
+            if job["reason"] == "cutoff" and (
+                _unit(job) in passed_over or (job["kind"], job["title_id"]) in full
+            ):
                 why = why or HELD_BACK
             if why is None:
                 conn.execute(
@@ -546,6 +613,21 @@ def backlog_waits(conn: sqlite3.Connection, indexer_id: int) -> bool:
     return bool(titles and titles - presence.titles_away(conn))
 
 
+def failed_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
+    """The episodes (or the film) of the unit's title whose last download failed, by a fault of
+    its own."""
+    return frozenset(
+        row[0]
+        for row in conn.execute(
+            "SELECT COALESCE(i.episode_id, i.movie_id) AS slot FROM engine_grab_items i"
+            " JOIN engine_grabs g ON g.id = i.grab_id WHERE g.kind = ? AND g.title_id = ?"
+            " GROUP BY slot"
+            " HAVING MAX(g.id) = MAX(CASE WHEN g.state = 'failed' AND NOT g.our_fault THEN g.id END)",
+            (unit.kind, unit.title_id),
+        )
+    )
+
+
 def _latest(values: list[str | None]) -> datetime | None:
     times = [t for t in map(parse_iso_utc, values) if t is not None]
     return max(times) if times else None
@@ -585,7 +667,7 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
         " WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
         " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)"
-        " AND (? IS NULL OR created_at > ?)",
+        " AND (? IS NULL OR created_at > ? OR started_at IS NULL)",
         (unit.kind, unit.title_id, season, *(2 * [None if start is None else start.isoformat()])),
     ).fetchall()
     return progress_of_jobs(jobs, start)
@@ -595,25 +677,31 @@ def progress_of_jobs(
     jobs: Iterable[sqlite3.Row], start: datetime | None, waited: Collection[int] = ()
 ) -> SearchProgress:
     """``SearchProgress`` of a unit's search jobs, those closed unstarted left out, counting
-    those created after *start*. One the daily limits stopped counts as no search, but is told
-    as how the latest ended. One still waiting looks only where a person waits for it: a press,
-    or a job of *waited*."""
+    those created after *start* and those not yet started, which are for what the latest grab
+    did not bring. One the daily limits stopped counts as no search, but is told as how the
+    latest ended. One still waiting looks only where a person waits for it: a press, or a job of
+    *waited*; none does while it is in line."""
     asked, started = [], []
     ended: list[tuple[str, str]] = []
     finished: list[tuple[str, str]] = []
-    looking = retrying = False
+    looking = retrying = in_line = False
     for job in jobs:
         created = parse_iso_utc(job["created_at"])
-        if created is None or (start is not None and created <= start):
+        waits = job["started_at"] is None and job["finished_at"] is None
+        if created is None or (start is not None and created <= start and not waits):
             continue
         if job["outcome"] == DAILY_LIMIT:
             ended.append((job["finished_at"], DAILY_LIMIT))
             continue
+        if job["outcome"] == IN_LINE and job["finished_at"] is not None:
+            continue  # what it found waits: the search for that is the one that counts
         asked.append(created)
         ran = parse_iso_utc(job["started_at"])
         if ran is not None:
             started.append(ran)
-        if job["finished_at"] is None:
+        if waits and job["outcome"] == IN_LINE:
+            in_line = True
+        elif job["finished_at"] is None:
             # Else it may wait hours for its turn, or for the daily limit to start again.
             looking = looking or ran is not None or job["reason"] == "press" or job["id"] in waited
             retrying = retrying or job["reason"] == "retry"
@@ -622,15 +710,17 @@ def progress_of_jobs(
             if job["outcome"] != INTERRUPTED:
                 ended.append(finished[-1])
     last = max(finished, default=("", ""))[1]
+    in_line = in_line and not looking
     return SearchProgress(
         searching_since=min(asked) if asked else None,
         searches=len(started),
         last_searched_at=max(started) if started else None,
         looking=looking,
         retrying=retrying,
-        outcome=max(ended)[1] if ended else "",
+        outcome=IN_LINE if in_line else max(ended)[1] if ended else "",
         no_space=last == NO_SPACE,
         unnamed_packs=last == UNNAMED_PACKS,
         unanswered=last == UNAVAILABLE,
         counted_from=start,
+        in_line=in_line,
     )

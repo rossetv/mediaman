@@ -128,7 +128,7 @@ from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
-from mediaman.domain.engine.search import turned_down, wishes
+from mediaman.domain.engine.search import few, turned_down, wishes
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -289,6 +289,8 @@ class SearchRunner:
         #: Those that are the rest of a press, which follow no failed download.
         self._rest_jobs: set[int] = set()
         self._kept_first: set[int] = set()
+        #: Those for the next copy of one that failed, or another a person asked for.
+        self._next_jobs: set[int] = set()
         self._first: dict[int, Callable[[sqlite3.Connection], object]] = {}
         self._replacing_jobs: dict[int, frozenset[int]] = {}
         #: The episodes a press is to send ahead of the rest of its season.
@@ -418,7 +420,12 @@ class SearchRunner:
                 missing = {w.unit for w in planner.wanted_lists(conn, now).missing}
                 first = search_state.queue_owed(conn, spare, missing)
             tried = bool(spare) or not self._searching()
-            job = search_state.claim_next(conn, now.isoformat(), backlog=tried, first=first)
+            with self._asked_lock:
+                unpaced = frozenset(self._kept_first)  # they try what was found before
+            job = search_state.claim_next(
+                conn, now.isoformat(), backlog=tried, first=first,
+                ahead=self._ahead(), unpaced=unpaced,
+            )  # fmt: skip
             if first and job and first == Unit(job["kind"], job["title_id"], job["season_number"]):
                 # Before it runs: however it ends, it is not to come first again.
                 search_state.note_turns(conn, first, now.isoformat(), asked=spare, missed=())
@@ -427,31 +434,46 @@ class SearchRunner:
     def run_job(self, job_id: int) -> str | None:
         """Run the search *job_id* and return how it ended; None when it no longer waits,
         because another thread took it or it was closed, or while its library's disk is away:
-        it then goes on waiting."""
+        it then goes on waiting. So it does while enough of its title is on its way."""
         conn = self._connect()
-        if job_id in search_state.held_for_library(conn):
+        if job_id in search_state.held(conn, self._ahead()):
             return None
         now = self._clock()
         job = _claim(conn, job_id, now.isoformat())
         return None if job is None else self._execute(conn, job, now)
 
+    def _ahead(self) -> frozenset[int]:
+        """The jobs that wait for no other of their title: those with an episode a person pressed
+        for, and those for a next or another copy."""
+        with self._asked_lock:
+            return frozenset(self._sooner) | self._next_jobs
+
     def _claim_asked(self, conn: sqlite3.Connection, now: datetime) -> sqlite3.Row | None:
-        """Start the first waiting search that a person waits for, if there is one; not one for a
-        library whose disk is away."""
-        held = search_state.held_for_library(conn)
+        """Start the first waiting search that a person waits for, or that can be run from what
+        was found, if there is one; not one for a library whose disk is away."""
+        held = search_state.held(conn, self._ahead())
+        with self._asked_lock:
+            lined = frozenset(self._kept_first)
         for job in conn.execute(
             "SELECT * FROM engine_search_jobs WHERE started_at IS NULL AND finished_at IS NULL"
-            " AND reason IN ('press', 'retry') ORDER BY priority DESC, created_at, id"
+            " AND (reason IN ('press', 'retry') OR id IN (SELECT value FROM json_each(?)))"
+            " ORDER BY priority DESC, created_at, id",
+            (json.dumps(list(lined)),),
         ).fetchall():
             if job["id"] in held:
                 continue
+            unit = Unit(job["kind"], job["title_id"], job["season_number"])
             with self._asked_lock:
                 asked = job["reason"] == "press" or job["id"] in self._asked_jobs
                 rest = job["id"] in self._rest_jobs
-            if asked or (
-                not rest
-                and state.asked_items(
-                    conn, job["kind"], job["title_id"], job["season_number"], job["created_at"]
+            if (
+                (job["id"] in lined and self._kept_hits(unit, now))
+                or asked
+                or (
+                    not rest
+                    and state.asked_items(
+                        conn, job["kind"], job["title_id"], job["season_number"], job["created_at"]
+                    )
                 )
             ):
                 return _claim(conn, job["id"], now.isoformat())
@@ -499,6 +521,8 @@ class SearchRunner:
             asked = job["id"] in self._asked_jobs or job["reason"] == "press"
             replacing = self._replacing_jobs.pop(job["id"], frozenset())
             kept_first = job["id"] in self._kept_first
+            next_copy = job["id"] in self._next_jobs
+            self._next_jobs.discard(job["id"])
             self._asked_jobs.discard(job["id"])
             rest = job["id"] in self._rest_jobs
             self._rest_jobs.discard(job["id"])
@@ -508,6 +532,7 @@ class SearchRunner:
         if replacing:
             replacing -= state.imported_since(conn, unit.kind, unit.title_id, job["created_at"])
         chosen = replacing
+        next_copy = (next_copy or job["reason"] == "retry") and not rest
         if job["reason"] == "retry" and not rest:
             # A restart forgets what went with a queued job; the download it follows does not.
             theirs = state.asked_items(
@@ -528,8 +553,10 @@ class SearchRunner:
             outcome = self._retry(
                 conn, unit, hits, now,
                 replacing=replacing, asked=asked, chosen=chosen, sooner=sooner,
+                reason=job["reason"], requested_by=job["requested_by"], since=job["created_at"],
+                next_copy=next_copy,
             )  # fmt: skip
-            if outcome == "grabbed":
+            if outcome in ("grabbed", search_state.IN_LINE):
                 return outcome
         try:
             ctx = load_context(conn, unit, now)
@@ -593,6 +620,7 @@ class SearchRunner:
             outcome = self._take(
                 conn, job, found, ctx, aired, now,
                 replacing=replacing, asked=asked, chosen=chosen, follows=not rest, sooner=sooner,
+                next_copy=next_copy,
             )  # fmt: skip
         finally:
             self._settle(found.rests)
@@ -623,6 +651,7 @@ class SearchRunner:
         chosen: frozenset[int],
         follows: bool,
         sooner: frozenset[EpisodeRef],
+        next_copy: bool,
     ) -> str:
         """Judge what a search found, keep it and grab the best of it; how the search ended.
         *follows* says a retry is for a download that failed."""
@@ -671,7 +700,8 @@ class SearchRunner:
             return ended
         ended = self._grab(
             ranked, ctx, job["reason"], job["requested_by"],
-            asked=asked, chosen=chosen, sooner=sooner,
+            asked=asked, chosen=chosen, sooner=sooner, since=job["created_at"],
+            next_copy=next_copy,
         )  # fmt: skip
         if ended == search_state.NO_SPACE:
             wishes.keep_found(conn, job["id"], now)
@@ -723,10 +753,16 @@ class SearchRunner:
         asked: bool,
         chosen: frozenset[int],
         sooner: frozenset[EpisodeRef] = frozenset(),
+        since: str | None = None,
+        next_copy: bool = False,
     ) -> str:
         """Grab the best set; a pick that is gone, refused or cannot be fetched now gives way to
         the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``.
         A pick takes the place of any file there is for what it holds.
+
+        While enough of the title is on its way, only what a person asked for goes: a pressed
+        episode, another copy, or the *next_copy* of one that failed. The rest is queued to
+        wait its turn, in the place of the search made at *since*.
 
         When *asked*, a pick is the person's only if it brings something missing or something of
         *chosen*, what they want another copy of: not the upgrades found beside those."""
@@ -736,7 +772,10 @@ class SearchRunner:
         unavailable = no_room = False
         free = free_bytes_for(self._connect(), ctx.unit)
         covered: set[int] = set()
-        soon = {e.id for e in ctx.episodes if EpisodeRef(e.season, e.number) in sooner}
+        soon = {e.id for e in ctx.episodes if EpisodeRef(e.season, e.number) in sooner} | chosen
+        if next_copy:
+            soon |= search_state.failed_items(self._connect(), ctx.unit)
+        full = queued = False
         # The right copy of another show's file only takes what room is left.
         others = allowance.with_another_shows_file(
             self._connect(), {i for c in ranked for i in c.episode_ids}
@@ -749,7 +788,15 @@ class SearchRunner:
         waiting: list[Candidate] = []
         only_way = False
         while True:
-            picks = best_set([c for c in left if not covered & set(_slots(c, ctx))], ctx)
+            picks = best_set(
+                [
+                    c
+                    for c in left
+                    if not covered & set(_slots(c, ctx))
+                    and (not queued or _goes_ahead(c, ctx, soon))
+                ],
+                ctx,
+            )
             if not picks:
                 if not held:
                     break
@@ -763,6 +810,8 @@ class SearchRunner:
                 picks,
                 key=lambda c: (others.issuperset(_slots(c, ctx)), soon.isdisjoint(_slots(c, ctx))),
             ):
+                if queued and not _goes_ahead(pick, ctx, soon):
+                    continue
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
                     job_id = self._queue_retry(
@@ -801,7 +850,11 @@ class SearchRunner:
                         asked=theirs,
                         only_way=only_way and missing,
                         spared=any(_key(c) in spared for c in (pick, *pick.fallbacks)),
-                        still_wanted=partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
+                        still_wanted=few.gate(
+                            ctx.unit,
+                            partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
+                            ahead=_goes_ahead(pick, ctx, soon),
+                        ),
                     )
                 except HeldBack as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)
@@ -822,6 +875,17 @@ class SearchRunner:
                         return "library_away"
                     self._queue_rest(ctx.unit, reason, requested_by, asked=asked)
                     return "grabbed"
+                except few.FewFirst:
+                    if reason == "cutoff":  # a better copy never stands in line
+                        return "grabbed" if grabbed else search_state.HELD_BACK
+                    full = True
+                    # Only what is missing is waited for: a better copy, by the sweep's turn.
+                    if missing:
+                        self._queue_in_line(
+                            ctx.unit, reason, requested_by, asked=person, since=since
+                        )
+                        queued = True
+                    continue
                 except WaitingFull as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
                     if not grabbed:
@@ -841,7 +905,12 @@ class SearchRunner:
             return "grabbed"
         if unavailable:
             return "not_fetched"
-        return search_state.NO_SPACE if no_room else "grab_failed"
+        if no_room:
+            return search_state.NO_SPACE
+        if queued:
+            # With something asked for among it and none of that sent, a search for it follows.
+            return "none_taken" if soon else search_state.IN_LINE
+        return search_state.HELD_BACK if full else "grab_failed"
 
     def retry_next(
         self, unit: Unit, replacing: frozenset[int] = frozenset(), *, asked: bool = True
@@ -863,8 +932,9 @@ class SearchRunner:
         outcome = "none_kept"
         if hits:
             outcome = self._retry(
-                conn, unit, hits, now, replacing=replacing, asked=asked, chosen=chosen
-            )
+                conn, unit, hits, now,
+                replacing=replacing, asked=asked, chosen=chosen, next_copy=True,
+            )  # fmt: skip
             if outcome == "grabbed":
                 return outcome
         job_id = self._queue_retry(unit, now, replacing, asked=asked)
@@ -910,6 +980,8 @@ class SearchRunner:
                 self._kept_first.add(job_id)
             if rest:
                 self._rest_jobs.add(job_id)
+            else:
+                self._next_jobs.add(job_id)
             if first is not None:
                 self._first[job_id] = first
             if replacing:
@@ -929,6 +1001,29 @@ class SearchRunner:
             if asked:
                 self._asked_jobs.add(job_id)
 
+    def _queue_in_line(
+        self,
+        unit: Unit,
+        reason: str,
+        requested_by: int | None,
+        *,
+        asked: bool,
+        since: str | None,
+    ) -> None:
+        """Queue what a title's downloads under way keep waiting, to be tried from what was
+        found before the indexers are asked again."""
+        # A person's is stored as a press, so that a restart leaves it theirs. In the place of the
+        # search that found it, so that the first season comes whole before the next.
+        if asked:
+            reason = "press"
+        elif reason != "new_episode":
+            reason = "backlog"
+        conn, at = self._connect(), since or self._clock().isoformat()
+        with self._asked_lock:
+            job_id = search_state.enqueue(conn, unit, reason, at, requested_by=requested_by)
+            self._kept_first.add(job_id)
+        search_state.mark_in_line(conn, [job_id])
+
     def _retry(
         self,
         conn: sqlite3.Connection,
@@ -940,6 +1035,10 @@ class SearchRunner:
         asked: bool,
         chosen: frozenset[int],
         sooner: frozenset[EpisodeRef] = frozenset(),
+        reason: str = "retry",
+        requested_by: int | None = None,
+        since: str | None = None,
+        next_copy: bool = False,
     ) -> str:
         try:
             ctx = load_context(conn, unit, now)
@@ -965,7 +1064,10 @@ class SearchRunner:
         )
         if not ranked:
             return _none_taken(conn, ctx, verdicts, tried)
-        ended = self._grab(ranked, ctx, "retry", None, asked=asked, chosen=chosen, sooner=sooner)
+        ended = self._grab(
+            ranked, ctx, reason, requested_by,
+            asked=asked, chosen=chosen, sooner=sooner, since=since, next_copy=next_copy,
+        )  # fmt: skip
         if ended == "grabbed":  # else a search follows, which may find one that fits
             self._keep_another(conn, tried, ctx, aired, replacing, now)
         return ended
@@ -2130,6 +2232,12 @@ def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:
     return all(
         replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
     )
+
+
+def _goes_ahead(c: Candidate, ctx: TitleContext, soon: Collection[int]) -> bool:
+    """Whether *c* waits for no other of its title: it holds some of *soon*, which a person
+    asked for, or they picked it."""
+    return chosen(c, ctx) or any(slot in soon for slot in _slots(c, ctx))
 
 
 def _slots(c: Candidate, ctx: TitleContext) -> tuple[int, ...]:
