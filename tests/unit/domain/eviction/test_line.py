@@ -44,8 +44,8 @@ def _ago(days: float) -> str:
 class _HoldsEveryTitle:
     """A running engine that holds every title and downloads nothing."""
 
-    def title_for(self, kind, **_ids):
-        return SimpleNamespace(key=TitleKey(kind, 999_999))
+    def title_for(self, kind, *, tmdb_id=None, tvdb_id=None, path=None):
+        return SimpleNamespace(key=TitleKey(kind, tmdb_id or 999_999), tvdb_id=tvdb_id)
 
     def states(self, keys):
         return dict.fromkeys(keys)
@@ -72,6 +72,13 @@ def _disk(free: int = 100 * GB, total: int = 1000 * GB, trusted: bool = True) ->
     return LibraryDisk("/media", ("1",), (FOLDER,), total, free, trusted)
 
 
+def _give_id(conn, media_id):
+    """Plex's id for the title, each its own: with none, only a file on record makes it
+    the engine's."""
+    conn.execute("UPDATE media_items SET tmdb_id = 1000 + rowid WHERE id = ?", (media_id,))
+    conn.commit()
+
+
 def _movie(conn, root, key, *, added=100, watched=None, size=10 * GB, **extra):
     insert_media_item(
         conn,
@@ -84,6 +91,7 @@ def _movie(conn, root, key, *, added=100, watched=None, size=10 * GB, **extra):
         file_size_bytes=size,
         **extra,
     )
+    _give_id(conn, key)
 
 
 def _season(conn, root, show, number, *, added=100, watched=None, size=10 * GB, **extra):
@@ -103,6 +111,7 @@ def _season(conn, root, show, number, *, added=100, watched=None, size=10 * GB, 
         file_size_bytes=size,
         **extra,
     )
+    _give_id(conn, key)
 
 
 def _line(conn, *, playing=NOBODY, queue=(), cfg=ON):

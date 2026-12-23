@@ -47,8 +47,8 @@ PATHS = [
 class _HoldsEveryTitle:
     """A running engine that holds every title and downloads nothing."""
 
-    def title_for(self, kind, **_ids):
-        return SimpleNamespace(key=TitleKey(kind, 999_999))
+    def title_for(self, kind, *, tmdb_id=None, tvdb_id=None, path=None):
+        return SimpleNamespace(key=TitleKey(kind, tmdb_id or 999_999), tvdb_id=tvdb_id)
 
     def states(self, keys):
         return dict.fromkeys(keys)
@@ -127,6 +127,13 @@ def _ago(days: float) -> datetime:
     return now_utc() - timedelta(days=days)
 
 
+def _give_id(conn, media_id):
+    """Plex's id for the title, each its own: with none, only a file on record makes it
+    the engine's."""
+    conn.execute("UPDATE media_items SET tmdb_id = 1000 + rowid WHERE id = ?", (media_id,))
+    conn.commit()
+
+
 def _film(conn, world, key, gb, *, added=400, watched=None, **extra):
     insert_media_item(
         conn,
@@ -140,6 +147,7 @@ def _film(conn, world, key, gb, *, added=400, watched=None, **extra):
         file_size_bytes=gb * GB,
         **extra,
     )
+    _give_id(conn, key)
 
 
 def _season(conn, world, show, number, gb, *, kind="tv_season", added=400, watched=None):
@@ -158,6 +166,7 @@ def _season(conn, world, show, number, gb, *, kind="tv_season", added=400, watch
         file_path=f"{world.tv}/{show}/S{number}",
         file_size_bytes=gb * GB,
     )
+    _give_id(conn, f"{show}-s{number}")
 
 
 def _keep(conn, media_id):

@@ -12,6 +12,7 @@ asked again at the moment it is evicted.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import threading
 import time
@@ -29,6 +30,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.library.scanner.repository.rekeyed import title_files
 from mediaman.domain.media_actions.swap import UNDER_WAY
 from mediaman.shared.time import now_utc, parse_iso_utc
 
@@ -68,16 +70,12 @@ class _Title:
     tmdb_id: int | None = None
     tvdb_id: int | None = None
     file_path: str | None = None
+    #: The files Plex lists for it.
+    files: frozenset[str] = frozenset()
 
 
-def _title(conn: sqlite3.Connection, media_item_id: str) -> _Title | None:
-    row = conn.execute(
-        "SELECT id, media_type, season_number, tmdb_id, tvdb_id, file_path"
-        " FROM media_items WHERE id = ?",
-        (media_item_id,),
-    ).fetchone()
-    if row is None:
-        return None
+def as_title(row: sqlite3.Row) -> _Title:
+    """A library row as the engine is asked about it."""
     return _Title(
         row["id"],
         row["media_type"] == "movie",
@@ -85,20 +83,52 @@ def _title(conn: sqlite3.Connection, media_item_id: str) -> _Title | None:
         row["tmdb_id"],
         row["tvdb_id"],
         row["file_path"],
+        frozenset(title_files({"tracked_files": row["tracked_files"], "episode_keys": None})),
     )
 
 
-def _engine_key(engine: Engine, title: _Title) -> TitleKey | None:
-    """The engine's key of *title*; None when the engine does not track it."""
-    if not title.movie and title.season_number is None:
-        return None
+def _title(conn: sqlite3.Connection, media_item_id: str) -> _Title | None:
+    row = conn.execute(
+        "SELECT id, media_type, season_number, tmdb_id, tvdb_id, file_path, tracked_files"
+        " FROM media_items WHERE id = ?",
+        (media_item_id,),
+    ).fetchone()
+    return None if row is None else as_title(row)
+
+
+def engine_match(engine: Engine, title: _Title) -> tuple[TitleKey | None, bool]:
+    """The key of the title the engine finds by the ids and folder of *title*, and whether it
+    is that title: they share a TMDB or TVDB id, or, where there is none to compare, a file.
+    A folder alone proves nothing, and what is taken for the title may be deleted."""
     found = engine.title_for(
         "movie" if title.movie else "tv",
         tmdb_id=title.tmdb_id,
         tvdb_id=title.tvdb_id,
         path=title.file_path,
     )
-    return found.key if found is not None else None
+    if found is None:
+        return None, False
+    pairs: list[tuple[int | None, int | None]] = [(title.tmdb_id, found.key.tmdb_id)]
+    if not title.movie:
+        pairs.append((title.tvdb_id, found.tvdb_id))
+    known = [mine == theirs for mine, theirs in pairs if mine is not None and theirs is not None]
+    if known:
+        return found.key, any(known)
+    try:
+        recorded = engine.files_of(found.key)
+    except UnknownTitle:
+        return found.key, False
+    # By spelling alone: looking on the disk could hang the page that asks.
+    mine = {os.path.normpath(path) for path in title.files}
+    return found.key, any(os.path.normpath(f.path) in mine for f in recorded)
+
+
+def _engine_key(engine: Engine, title: _Title) -> TitleKey | None:
+    """The engine's key of *title*; None when the engine does not track it."""
+    if not title.movie and title.season_number is None:
+        return None
+    key, is_it = engine_match(engine, title)
+    return key if is_it else None
 
 
 def hand_picked_ids(conn: sqlite3.Connection) -> set[str]:
