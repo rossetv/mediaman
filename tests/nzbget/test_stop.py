@@ -45,6 +45,24 @@ def test_a_stopped_film_leaves_nzbget_and_the_disk_and_does_not_come_back(
     assert not [at for at in rig.library(rig.films) if at.startswith(title)]
 
 
+@pytest.mark.xfail(reason="it is taken for almost here, though it is only unpacked", strict=True)
+def test_a_request_cancelled_as_the_film_is_unpacked_ends_it(rig: Rig):
+    ids = rig.usenet.film(115, "Knitted Drum", 2014, 90)
+    name = "Knitted.Drum.2014.1080p.BluRay.x264-MADEUP"
+    rig.usenet.post(Post(name, ids, {f"{name}.7z": packed({f"{name}.mkv": video(90, "tan")})}))
+    rig.nzbget.hold.touch()
+    rig.get_film(115, "Knitted Drum")
+    wait_until("it to unpack", lambda: (rig.nzbget.queue(name) or {}).get("Status") == "UNPACKING")
+    rig.shows("Knitted Drum", "almost_ready")
+
+    rig.ok(rig.press("Knitted Drum", "forget"))
+    rig.nzbget.hold.unlink()
+
+    rig.nothing_left(name)
+    assert rig.row("Knitted Drum") is None
+    assert not [at for at in rig.library(rig.films) if at.startswith("Knitted Drum")]
+
+
 def test_another_copy_of_a_film_takes_its_place_and_the_first_does_not_come_back(rig: Rig):
     ids = rig.usenet.film(113, "Blue Thimble", 2013, 90)
     first, other = video(90, "purple"), video(90, "orange")
@@ -67,7 +85,6 @@ def test_another_copy_of_a_film_takes_its_place_and_the_first_does_not_come_back
     rig.nothing_left(names[1])
 
 
-@pytest.mark.xfail(reason="the first copy comes back once the second is refused", strict=True)
 def test_two_copies_refused_one_after_the_other_never_come_back(rig: Rig):
     ids = rig.usenet.film(114, "Cedar Whistle", 2013, 90)
     copies = {}

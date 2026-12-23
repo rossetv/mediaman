@@ -265,7 +265,10 @@ jobs:
           sudo timeout 240 apt-get install -y --no-install-recommends ffmpeg p7zip-full par2 strace
 
       - name: Run tests
-        run: pytest tests/nzbget -m nzbget -v --durations=10
+        # Nightly runs the rest: what NZBGet does of itself, and full disks.
+        run: >-
+          pytest -m nzbget -v --durations=10
+          tests/nzbget/test_journey.py tests/nzbget/test_stop.py tests/nzbget/test_killed.py
 
   lint:
     name: Lint (ruff)

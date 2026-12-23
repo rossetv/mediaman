@@ -46,7 +46,7 @@ def _stay_here(stand_in: str) -> None:
 
 def _hurry() -> None:
     from mediaman.domain.engine.decide import planner
-    from mediaman.domain.engine.importing import watcher
+    from mediaman.domain.engine.importing import watcher, watching
     from mediaman.domain.engine.live import runtime
     from mediaman.domain.engine.search import rss
     from mediaman.domain.library.scanner import scheduler
@@ -54,7 +54,11 @@ def _hurry() -> None:
 
     runtime.SEARCH_EVERY_S = 2.0
     runtime.QUEUE_EVERY_S = 5.0
-    watcher.SENDING_GRACE = 10.0
+    watcher.IDLE_SECONDS = watcher.HISTORY_SECONDS = 5.0
+    watcher.SENDING_GRACE = watcher.VANISHED_SECONDS = 10.0
+    watcher.PATIENCE_SECONDS = 20.0
+    watcher.WATCHED_SECONDS = watcher.REPAIR_SECONDS = 2.0
+    watching.COMING_BACK = timedelta(0)
     rss.clamp_interval = lambda _minutes: 5 / 60
     planner.CUTOFF_PER_HOUR = 1000
     # Plex is read again at once, not a minute after an import.

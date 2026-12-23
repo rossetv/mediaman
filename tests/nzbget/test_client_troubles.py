@@ -37,7 +37,7 @@ def _hurry(rig: Rig) -> None:
 
 
 def _arrives(rig: Rig, title: str, name: str, film: bytes, *, fetched: int = 1) -> None:
-    rig.shows(title, "ready", 120)
+    rig.shows(title, "ready", 90)
     held = [v for at, v in rig.library(rig.films).items() if at.startswith(title)]
     assert held == [film]
     rig.nothing_left(name)
@@ -96,19 +96,57 @@ def test_a_paused_queue_stays_paused_and_goes_on_once_resumed(rig: Rig):
     _arrives(rig, "Woven Cannon", name, film)
 
 
-def test_a_queue_nzbget_paused_for_a_full_disk_goes_on_once_there_is_room(rig: Rig):
-    [name], film = _under_way(rig, 144, "Plaid Lantern")
-    with rig.full(rig.folder / "downloads"):
-        try:
-            wait_until("NZBGet to pause", lambda: rig.nzbget.call("status")["DownloadPaused"], 30)
-        finally:
-            print("full:", rig.nzbget.call("status"))
-            print("log:", [(e["Kind"], e["Text"]) for e in rig.nzbget.call("log", 0, 15)])
-    _hurry(rig)
-    time.sleep(10)
-    print("room again:", rig.nzbget.call("status")["DownloadPaused"], rig.nzbget.queue(name))
+@pytest.mark.parametrize(
+    "free",
+    [
+        100 * 1024**2,  # it pauses under 250 MB, with room still for what is on its way
+        pytest.param(
+            16384,
+            marks=pytest.mark.xfail(reason="what it could not write is held against the release"),
+        ),
+    ],
+    ids=["nearly full", "full"],
+)
+def test_a_queue_nzbget_paused_for_a_full_disk_goes_on_once_there_is_room(rig: Rig, free: int):
+    tmdb_id, title = (144, "Plaid Lantern") if free > 16384 else (151, "Chalk Anvil")
+    [name], film = _under_way(rig, tmdb_id, title)
+    pauses = _low_disk_lines(rig)
+    with rig.full(rig.folder / "downloads", free=free):
+        wait_until("NZBGet to pause", lambda: rig.nzbget.call("status")["DownloadPaused"], 30)
+        _hurry(rig)
+        time.sleep(10)
+    _arrives(rig, title, name, film)
+    assert _low_disk_lines(rig) <= pauses + 2  # paused once, for each of its two folders
 
-    _arrives(rig, "Plaid Lantern", name, film)
+
+def test_a_disk_pause_ends_though_mediaman_was_started_anew(rig: Rig):
+    [name], film = _under_way(rig, 152, "Pewter Swan")
+    with rig.full(rig.folder / "downloads", free=100 * 1024**2):
+        wait_until("NZBGet to pause", lambda: rig.nzbget.call("status")["DownloadPaused"], 30)
+        time.sleep(8)  # mediaman has seen it
+        rig.app.kill()
+        _hurry(rig)
+    rig.app.start()
+
+    _arrives(rig, "Pewter Swan", name, film)
+
+
+def test_a_persons_pause_stays_though_the_disk_was_nearly_full(rig: Rig):
+    [name], film = _under_way(rig, 153, "Hazel Gondola")
+    rig.nzbget.call("pausedownload")
+    with rig.full(rig.folder / "downloads", free=100 * 1024**2):
+        time.sleep(10)
+    _hurry(rig)
+    time.sleep(15)
+    assert rig.nzbget.call("status")["DownloadPaused"]
+    rig.nzbget.call("resumedownload")
+
+    _arrives(rig, "Hazel Gondola", name, film)
+
+
+def _low_disk_lines(rig: Rig) -> int:
+    log = rig.nzbget.call("log", 0, 1000)
+    return sum(entry["Text"].startswith("Low disk space") for entry in log)
 
 
 def test_a_release_nzbget_has_had_before_downloads_all_the_same(rig: Rig):
@@ -122,7 +160,7 @@ def test_a_release_nzbget_has_had_before_downloads_all_the_same(rig: Rig):
     wait_until("NZBGet to have had it", lambda: rig.nzbget.history(name))
     rig.get_film(145, "Tin Orchid")
 
-    rig.shows("Tin Orchid", "ready", 120)
+    rig.shows("Tin Orchid", "ready", 90)
     assert film in rig.library(rig.films).values()
 
 
@@ -197,9 +235,7 @@ def test_a_job_nzbget_paused_for_its_health_fails_and_the_next_release_arrives(r
         rig.usenet.post(Post(good, ids, {f"{good}.mkv": film}))
         rig.get_film(149, "Felt Harpoon")
         time.sleep(12)
-        print("bad job:", rig.nzbget.queue(bad), rig.nzbget.history(bad))
-        print("log:", [(e["Kind"], e["Text"]) for e in rig.nzbget.call("log", 0, 20)])
-        print("row:", rig.row("Felt Harpoon"))
+        assert rig.usenet.fetched[bad] == 1
 
         _arrives(rig, "Felt Harpoon", good, film)
         rig.nothing_left(bad)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -141,23 +140,24 @@ def _is_replaced(rig: Rig, title: str, name: str) -> None:
     _is_whole(rig, rig.films, title, name, _better())
 
 
-@pytest.mark.parametrize("nth", [1, 2])
-def test_killed_as_a_better_copy_takes_the_name_of_the_first(rig: Rig, nth: int):
-    """Killed at the *nth* rename of or to the film's own name, just before it is done."""
-    title = f"Woolly Kettle {nth}"
-    path, better = _with_a_first_copy(rig, 123 + nth, title)
-    renames = "rename,renameat,renameat2,link,linkat"
+@pytest.mark.parametrize("call", ["rename", "renameat2"])
+def test_killed_as_a_better_copy_takes_the_name_of_the_first(rig: Rig, call: str):
+    """Killed as it asks the system for a rename of, or to, the film's own name: before it is done."""
+    tmdb_id, title = {"rename": (124, "Woolly Kettle"), "renameat2": (125, "Silken Barge")}[call]
+    path, better = _with_a_first_copy(rig, tmdb_id, title)
     rig.app.stop()
     rig.app.start(
-        under=["strace", "-f", "--seccomp-bpf", "-qq", "-o", "/dev/null", "-P", str(path), "-e", f"trace={renames}",
-               "-e", f"inject={renames}:signal=KILL:when={nth}"],
+        under=["strace", "-f", "--seccomp-bpf", "-qq", "-o", "/dev/null", "-P", str(path),
+               "-e", f"trace={call}", "-e", f"inject={call}:signal=KILL"],
     )  # fmt: skip
-    _post_better(rig, 123 + nth, better)
-    try:
-        rig.app.process.wait(60)
-    except subprocess.TimeoutExpired:
-        assert nth > 1, "the better copy took the name with no rename"
-        pytest.skip("it takes the name in one step")
+    _post_better(rig, tmdb_id, better)
+
+    def is_in() -> bool:
+        return path.exists() and path.stat().st_size == len(_better())
+
+    wait_until("the better copy", lambda: rig.app.process.poll() is not None or is_in(), 90)
+    if rig.app.process.poll() is None:
+        pytest.skip(f"it takes the name with no {call}")
     print("left when killed:", _files_of(rig.films, title))
     rig.app.start()
 

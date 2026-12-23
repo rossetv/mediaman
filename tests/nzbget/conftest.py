@@ -18,3 +18,14 @@ def rig(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Rig]:
     finally:
         made.close()
         print(made.app.log.read_text())
+
+
+@pytest.fixture(autouse=True)
+def _as_new(rig: Rig) -> None:
+    """Put right what a test that failed may have left."""
+    rig.nzbget.hold.unlink(missing_ok=True)
+    for post in rig.usenet.posts.values():
+        post.slow = 0.0
+    rig.nzbget.call("resumedownload")
+    if rig.app.process.poll() is not None:
+        rig.app.start()

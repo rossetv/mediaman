@@ -28,7 +28,8 @@ from tests.nzbget.usenet import API_KEY, Usenet
 IMAGE = (
     "nzbgetcom/nzbget:v26.3@sha256:f451d98066cbc0c108146420a61a60f7638de50e067738951461e0105eeaa56d"
 )
-DISK_BYTES = 1024**3
+#: Of memory, taken only as it is written to: room for what mediaman keeps free of a disk.
+DISK_BYTES = 60 * 1024**3
 USER, PASSWORD = "made-up", "made-up-password"
 
 #: Unpacks as 7z does, once the file ``hold`` beside it is gone.
@@ -53,6 +54,10 @@ def _docker(*args: str, check: bool = True) -> str:
     if check and done.returncode:
         raise RuntimeError(f"docker {args[0]} failed: {done.stderr}")
     return done.stdout
+
+
+def _resize(disk: Path, size: int) -> None:
+    subprocess.run(["sudo", "mount", "-o", f"remount,size={size}", str(disk)], check=True)
 
 
 def _free_port() -> int:
@@ -196,6 +201,7 @@ class Mediaman:
             "MEDIAMAN_PORT": str(self.port),
             "MEDIAMAN_BIND_HOST": "127.0.0.1",
             "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1",
+            "MEDIAMAN_REAUTH_WINDOW_SECONDS": "3600",
             "MEDIAMAN_FORCE_SECURE_COOKIES": "false",
             "MEDIAMAN_DELETE_ROOTS": f"{folder}/films:{folder}/tv",
         }
@@ -363,7 +369,8 @@ class Rig:
     def row(self, title: str) -> dict[str, Any] | None:
         """The title's row of Downloads."""
         items = self.ok(self.app.get("/api/downloads"))["items"]
-        return next((i for i in items if i["title"] == title), None)
+        # A title may be told from another of its name by its year.
+        return next((i for i in items if i["title"].partition(" (")[0] == title), None)
 
     def press(self, title: str, action: str, **body: object) -> tuple[int, dict[str, Any]]:
         row = self.row(title)
@@ -386,15 +393,13 @@ class Rig:
     # --- what is on disk ---
 
     @contextlib.contextmanager
-    def full(self, disk: Path) -> Iterator[None]:
-        """That disk with nothing free but a few pages."""
-        ballast = disk / "ballast"
-        with ballast.open("wb") as file:
-            os.posix_fallocate(file.fileno(), 0, shutil.disk_usage(disk).free - 16384)
+    def full(self, disk: Path, free: int = 16384) -> Iterator[None]:
+        """That disk with only so many bytes free."""
+        _resize(disk, shutil.disk_usage(disk).used + free)
         try:
             yield
         finally:
-            ballast.unlink(missing_ok=True)
+            _resize(disk, DISK_BYTES)
 
     def library(self, folder: Path) -> dict[str, bytes]:
         """Each video in a library, the downloads in it left out, by its path there."""
