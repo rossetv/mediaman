@@ -311,14 +311,15 @@
   function doubtOf(item) {
     var kept = item.kept;
     var text = 'Is this ' + item.title + '? mediaman isn’t sure: ' + (kept.why || 'it may be another title’s') + '.';
-    // With eviction off a yes removes nothing by itself.
+    var room = ' There’s no room for it, so using it may remove titles.';
+    // A release only found always waits for room, and with eviction off nothing goes by itself.
     if (kept.found) {
-      return text + ' There’s no room for it, so using it ' + (kept.evicts === false
-        ? 'makes it wait. Make room then removes only the titles it lists.' : 'may remove titles.');
+      return text + (kept.evicts ? room : ' There’s no room for it, so using it makes it wait. Make room then removes only the titles it lists.')
+        + (kept.stops_pick ? ' Using it also stops the copy someone picked.' : '');
     }
     if (!kept.videos) return text + ' Nothing in it can be put in its place, so it can only be removed.';
     var ends = [kept.replaces.length ? 'replaces the copy you have' : '', kept.stops_pick ? 'stops the copy someone picked' : ''].filter(Boolean);
-    return text + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
+    return text + (kept.evicts ? room : '') + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
   }
 
   /* The very copy a row asks about; *answered* is how many of the title's were just answered for. */
@@ -336,8 +337,11 @@
 
   D.why = function (item) {
     if (!D.holds(item)) return '';
-    if (item.stuck === 'doubt') return doubtOf(item);
     var room = item.room || {};
+    // Beside a question, only the copy someone picked can have had room made for it.
+    if (item.stuck === 'doubt') {
+      return doubtOf(item) + (room.said ? ' Making room for the picked copy fell short. ' + shortfall(room) : '');
+    }
     var disk = room.disk || 'the disk';
     var text;
     if (item.stuck === 'paused') text = 'Paused in the download program.';

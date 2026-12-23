@@ -67,7 +67,7 @@
     var on = b;
     if (act === 'room' || act === 'room-no') {
       // Not now is never narrower than the Make room it takes the place of, whatever the font.
-      b.setAttribute('data-as', BUTTONS.room[0]);
+      b.setAttribute('data-as', act === 'room' && label ? label : BUTTONS.room[0]);
       on = b.appendChild(el('span', 'dlp-as'));
     }
     if (busy) on.appendChild(el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }));
@@ -102,7 +102,8 @@
     if (can('remove') && !item.kept) {
       add('remove', 'btn--danger', item.size && item.size.total ? 'Remove ' + D.gb(item.size.total) : '');
     }
-    if (can('room')) add('room', 'btn--secondary');
+    // Beside a question, the room is for the other copy: the one that was picked.
+    if (can('room')) add('room', 'btn--secondary', item.kept ? 'Make room for the picked copy' : '');
     if (can('look')) add('look', 'btn--secondary', '', item.looking);
     if (can('smaller')) add('smaller', 'btn--secondary');
     if (can('another')) add('another', 'btn--secondary');
@@ -133,7 +134,7 @@
     var n = plan.titles.length;
     var what = n === 1 ? 'this ' + counted(plan.titles).slice(2) : 'these ' + counted(plan.titles);
     var words = 'This deletes ' + what + ' for good (' + D.gb(plan.frees) + '). ' +
-      item.title + ' needs ' + D.gb(plan.need) + ' more, then carries on.';
+      (item.kept ? 'The copy someone picked' : item.title) + ' needs ' + D.gb(plan.need) + ' more, then carries on.';
     if (plan.titles.some(function (t) { return t.copy === 'unchecked'; })) {
       words += ' Not checked whether ' + (n === 1 ? 'it' : 'they') + ' can be downloaded again.';
     }
@@ -172,7 +173,7 @@
         button('make', 'btn--danger', busy === 'make', 'Delete ' + counted(plan.titles))
       ]);
       return [error, el('div', 'dlp-ask', [planOf(item, plan), buttons],
-        { role: 'group', tabindex: '-1', 'aria-label': 'Make room for ' + item.title })];
+        { role: 'group', tabindex: '-1', 'aria-label': 'Make room for ' + (item.kept ? 'the picked copy of ' : '') + item.title })];
     }
     if (item.kept) {
       return [error, el('div', 'dlp-acts', ['use', 'remove'].filter(function (a) { return item.can.indexOf(a) >= 0; }).map(function (a) {
@@ -255,8 +256,9 @@
     text(part('name'), item.title);
     text(part('sub'), s.sub);
     var error = view.errors[item.key];
-    // What the last press came to is no news once another has been refused.
-    var why = error && (item.room || {}).said ? '' : D.why(item);
+    // What the last press came to is no news once another has been refused: a question stays.
+    var stale = error && (item.room || {}).said;
+    var why = !stale ? D.why(item) : item.kept ? D.why(Object.assign({}, item, { room: {} })) : '';
     [['file', needs ? D.copyOf(item, view.answered[item.key] || 0) : ''], ['why', why]].forEach(function (said) {
       var node = part(said[0]);
       node.id = partId(item, said[0]);

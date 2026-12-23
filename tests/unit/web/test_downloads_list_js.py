@@ -222,9 +222,9 @@ def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid()
     assert asked["inside"] == ["Look now", "Open title", "Stop"]
     use, remove = "/api/downloads/movie-502/use", "/api/downloads/movie-502/remove"
     assert out["meanwhile"] == [False, True]
-    assert out["used"] == [[use, {"download": "ref-1", "replaces": []}]]
+    assert out["used"] == [[use, {"download": "ref-1", "replaces": [], "evicts": False}]]
     assert out["said"] == "A Winter Post (2021) is being put in its place."
-    assert out["remove"].startswith(
+    assert _unbroken(out["remove"]).startswith(
         "It deletes A.Winter.Post.mkv (3 GB), kept for A Winter Post (2021)"
     )
     assert out["removed"] == [remove, {"download": "ref-1"}]
@@ -244,15 +244,21 @@ def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid()
         "the copy of A Winter Post (2021) in your library, which is deleted"
         in out["confirm"]["body"]
     )
-    assert out["replaced"] == [use, {"download": "ref-1", "replaces": [12]}]
+    assert out["replaced"] == [use, {"download": "ref-1", "replaces": [12], "evicts": False}]
 
     assert out["unplaced"]["help"] == ["Remove"]
     assert "can only be removed" in out["unplaced"]["why"]
 
 
+def _unbroken(words: str) -> str:
+    return words.replace("\u200b", "")
+
+
 def test_the_yes_for_a_copy_in_doubt_names_the_picked_copy_it_stops() -> None:
     out = _run("kept")
-    assert out["stopsPick"].endswith(" It also stops the copy someone picked.")
+    assert _unbroken(out["stopsPick"]).endswith(
+        " It also stops the copy someone picked: A.Winter.Post.2160p-GRP."
+    )
     assert "picked" not in out["confirm"]["body"]
 
 
@@ -272,14 +278,15 @@ def test_a_copy_only_found_says_and_asks_first_that_titles_may_go_and_refusing_i
     assert "Titles nobody has kept may be removed" in out["room"]["body"]
     assert out["picked"] == [
         "/api/downloads/movie-502/use",
-        {"download": "ref-1", "replaces": []},
+        {"download": "ref-1", "replaces": [], "evicts": True},
     ]
 
 
 def test_a_row_that_asks_about_a_copy_can_make_room_for_the_one_that_waits() -> None:
     out = _run("kept")["both"]
     assert out["help"] == ["Use it", "Remove"]
-    assert out["inside"] == ["Make room", "Look now", "Open title", "Stop"]
+    assert out["inside"] == ["Make room for the picked copy", "Look now", "Open title", "Stop"]
+    assert "The copy someone picked needs 8 GB more" in out["words"]
     assert out["got"] == "/api/downloads/movie-502/room"
     assert out["plan"] == ["Not now", "Delete 1 film"]
     # The rest of a double press on Not now is no answer to the question that comes back.
@@ -293,9 +300,56 @@ def test_with_eviction_off_a_yes_promises_to_remove_nothing() -> None:
     )
     assert out["asked"] == 0
     assert out["posted"] == [
-        ["/api/downloads/movie-502/use", {"download": "ref-1", "replaces": []}]
+        ["/api/downloads/movie-502/use", {"download": "ref-1", "replaces": [], "evicts": False}]
     ]
     assert out["said"] == "A Winter Post (2021) waits for room."
+
+
+def test_a_yes_that_stops_a_picked_copy_says_so_and_asks_first() -> None:
+    found, off, downloaded = _run("kept")["ends"]
+    for one in (found, off, downloaded):
+        assert "stops the copy someone picked." in one["why"]
+        assert _unbroken(one["body"]).endswith(
+            "stops the copy someone picked: A.Winter.Post.2160p-GRP."
+        )
+        assert "A.\u200bWinter.\u200bPost" in one["body"], "a long name runs out of the dialog"
+        assert one["posted"] == 0
+    assert found["title"] == "Make room and use it?"
+    # Nothing is removed with eviction off, and nothing is there to replace.
+    assert off["title"] == downloaded["title"] == "Stop the picked copy?"
+
+
+def test_a_row_with_a_question_also_says_why_making_room_fell_short() -> None:
+    out = _run("kept")["short"]
+    assert out["why"].startswith("Is this A Winter Post (2021)?")
+    assert out["why"].endswith(
+        " Making room for the picked copy fell short. Nothing was removed: Plex didn’t answer."
+    )
+    # A later refusal takes the old reason away, never the question.
+    assert out["refused"].startswith("Is this A Winter Post (2021)?")
+    assert "fell short" not in out["refused"]
+
+
+def test_a_yes_to_a_downloaded_copy_that_may_remove_titles_says_so_and_asks_first() -> None:
+    alone, over = out = _run("kept")["costs"]
+    for one in out:
+        assert " There’s no room for it, so using it may remove titles." in one["why"]
+        assert "Titles nobody has kept may be removed to make room for" in one["body"]
+        assert (one["before"], one["posted"]["evicts"]) == (0, True)
+        assert one["said"] == "Room is made for A Winter Post (2021)."
+    assert alone["title"] == "Make room and use it?"
+    # The copy that is replaced is told of too.
+    assert over["title"] == "Replace the copy you have?"
+    assert "in your library, which is deleted." in over["body"]
+
+
+def test_a_yes_refused_as_it_now_removes_titles_is_asked_again_in_the_new_words() -> None:
+    out = _run("kept")["changed"]
+    assert out["first"]["evicts"] is False
+    assert out["why"].endswith(" There’s no room for it, so using it may remove titles.")
+    assert out["asked"] == ["Make room and use it?"]
+    # Nothing is sent again before the new question has its own yes.
+    assert out["sent"] == 1
 
 
 def test_make_room_shows_the_titles_first_and_removes_only_what_was_shown() -> None:
