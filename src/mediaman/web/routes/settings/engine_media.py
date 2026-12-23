@@ -221,7 +221,7 @@ def add_mapping(
         return respond_err("not_absolute", message="Give the full local path, starting with /.")
     if any(ord(c) < 32 for c in body.remote_prefix + body.local_prefix):
         return respond_err("invalid_mapping", message="A path cannot hold control characters.")
-    from mediaman.domain.engine import quality_files
+    from mediaman.domain.engine import nzbget_right, quality_files
     from mediaman.domain.engine.clients.nzbget_setup import make_incoming
 
     here, made = make_incoming(conn, body.local_prefix)
@@ -235,6 +235,7 @@ def add_mapping(
     mapping_id = config_store.add_path_mapping(
         conn, body.client_id, body.remote_prefix, body.local_prefix
     )
+    nzbget_right.look(secret_key, asked=True)
     mapping = next(m for m in config_store.list_path_mappings(conn) if m["id"] == mapping_id)
     return respond_ok({"mapping": mapping, **({"note": note} if note else {})}, status=201)
 

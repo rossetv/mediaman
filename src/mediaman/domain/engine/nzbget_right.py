@@ -86,6 +86,7 @@ class _Stand(NamedTuple):
 
 _lock = threading.Lock()
 _thread: threading.Thread | None = None
+_running = False
 #: An admin has asked: a refused save is tried again now.
 _asked = False
 #: What NZBGet was found right in has been changed there since.
@@ -107,17 +108,19 @@ _done: tuple[str, float] = ("", 0.0)
 
 def look(secret_key: str, *, asked: bool = False) -> None:
     """Look at NZBGet, and set right what is not, on a thread of its own: a change takes half a
-    minute. While one look goes on another is not begun. *asked*: by an admin just now."""
-    global _thread, _asked
+    minute. While one look goes on another is not begun: one that is *asked* for, by an admin just
+    now, follows on it."""
+    global _thread, _asked, _running
     if engine_mode() != "on":
         return  # nothing is downloaded
     with _lock:
         _asked = _asked or asked
-        if _thread is None or not _thread.is_alive():
+        if not _running:
             _thread = threading.Thread(
                 target=_run, args=(secret_key,), name="nzbget-right", daemon=True
             )
             _thread.start()
+            _running = True
 
 
 def holds() -> str | None:
@@ -166,10 +169,22 @@ def told(problems: Iterable[Problem], mode: str, *, read: bool = True) -> list[P
 
 
 def _run(secret_key: str) -> None:
-    global _stand
+    global _running
+    while True:
+        _look_through(secret_key)
+        with _lock:
+            if not _asked:
+                _running = False
+                return
+
+
+def _look_through(secret_key: str) -> None:
+    global _asked, _stand
+    with _lock:
+        asked, _asked = _asked, False
     try:
-        if _look(get_db(), secret_key):
-            _look(get_db(), secret_key)  # changed: what it lacks now is read anew
+        if _look(get_db(), secret_key, asked):
+            _look(get_db(), secret_key, False)  # changed: what it lacks now is read anew
     except (DownloadClientError, SSRFRefused, requests.RequestException, ValueError) as exc:
         # Its kind only: what NZBGet replied can hold passwords.
         logger.info("could not look at NZBGet's settings: %s", type(exc).__name__)
@@ -213,12 +228,11 @@ def _asks(
     return said
 
 
-def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
+def _look(conn: sqlite3.Connection, secret_key: str, asked: bool) -> bool:
     """Whether NZBGet was changed."""
-    global _asked, _stale, _stand, _key, _wait, _vain, _done
+    global _stale, _stand, _key, _wait, _vain, _done
     from mediaman.domain.engine import health_check
 
-    asked, _asked = _asked, False
     stale, _stale = _stale, False
 
     def find(*, probe: bool) -> health_check.Found:
