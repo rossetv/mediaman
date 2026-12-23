@@ -65,7 +65,10 @@ def test_a_top_pick_with_no_poster_to_load_keeps_its_title_beside_a_stand_in(
         assert poster.bounding_box()["width"] >= 84
 
         title = shown.locator(".rec-spot__title")
-        assert title.evaluate("t => t.scrollHeight <= t.clientHeight + 1")
+        # A font's letters may reach past their line; a line cut off is a whole one more.
+        assert title.evaluate(
+            "t => t.scrollHeight - t.clientHeight < parseFloat(getComputedStyle(t).lineHeight) / 2"
+        )
         assert title.bounding_box()["width"] > 150
         expect(page.locator(".ask .rec-spot__thumb img").first).to_be_hidden()
         _shot(page, browser, frames, f"top-pick-{viewport}")
@@ -89,6 +92,22 @@ def test_a_check_in_poster_that_does_not_load_says_its_title(
         expect(large.locator(".ck-pp__name")).to_be_visible()
         assert large.locator(".ck-pp__name").inner_text() == large.get_attribute("title")
         _shot(page, browser, frames, f"check-in-{viewport}")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_check_in_poster_that_loads_keeps_its_title_out_of_sight(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "amy", "390")
+    try:
+        page.goto(f"{watch_state.url}/profile/taste")
+        dialog = page.locator("dialog.ck")
+        dialog.locator(".ck-tile").first.click()
+        large = dialog.locator(".ck-art > .ck-pp:has(img)").first
+        expect(large.locator("img")).to_be_visible()
+        expect(large.locator(".ck-pp__name")).to_be_hidden()
     finally:
         capture.close(page)
 
