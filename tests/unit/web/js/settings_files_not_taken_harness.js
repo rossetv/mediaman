@@ -45,7 +45,7 @@ Object.defineProperty(Node.prototype, 'value', {
 function titles(count) {
   return Array.from({ length: count }, (_, n) => ({
     ref: 'tmdb-movie-' + (n + 1), title: 'Film ' + (n + 1), year: 2001, kind: 'movie', what: '', rule: 'hi',
-    quality: 'WEBDL-2160p', word: null, library: '1', profile_id: null, looked: 5, next: 15, poster: null,
+    quality: 'WEBDL-2160p', words: [], library: '1', profile_id: null, looked: 5, next: 15, poster: null,
   }));
 }
 
@@ -146,6 +146,32 @@ const scenarios = {
     p.toasts[0].action.onClick();
     await settle();
     return { spoken, allowed, back: { button: button().textContent, line: shown(p).line, posts: posted(p).slice(1), counted: p.refreshed() } };
+  },
+
+  async own() {
+    const items = titles(10).map((t, n) => (n < 9 ? t : Object.assign(t, { rule: 'dv', library: null })));
+    const p = await open(items, {});
+    const several = items.map((t, n) => (n < 8 ? t : Object.assign({}, t, { rule: 'dv', library: null })));
+    const q = await open(several, {});
+    const rows = (page) => page.all('.dlg-row').map((row) => [row.querySelector('.yo-row__sub').textContent, row.getAttribute('data-you-go')]);
+    return { one: rows(p)[1], several: rows(q)[1] };
+  },
+
+  async words() {
+    const items = titles(1).map((t) => Object.assign(t, { rule: 'terms', words: ['hindi', 'dubbed'] }));
+    const p = await open(items, { allow: KEPT });
+    const button = () => p.all('[data-allow]')[0];
+    const label = button().textContent;
+    await p.press(button());
+    return { label, sent: posted(p)[0][1].words };
+  },
+
+  async undone(coming) {
+    const p = await open(titles(1), { allow: KEPT, undo: { coming: coming === 'true' } });
+    const button = () => p.all('[data-allow]')[0];
+    await p.press(button());
+    await p.press(button());
+    return p.toasts.slice(1).map((t) => t.message);
   },
 
   async refused() {

@@ -37,6 +37,11 @@ _TABLES = {"movie": "movie", "tv": "series"}
 _Ref = Annotated[str, Field(pattern=r"^tmdb-(movie|tv)-[0-9]{1,12}$")]
 _Overrides = Annotated[str, Field(max_length=20_000)] | None
 _NOT_OURS = ("id", "name", "kind", "for_titles", "page_made")
+#: Each rule by the name the view gives its setting.
+_SETTING = {
+    "lo": "Lowest", "hi": "Highest", "dv": "Dolby Vision", "terms": "Refused words",
+    "language": "Language", "big": "Largest file", "small": "Smallest file",
+}  # fmt: skip
 
 
 class _Allow(BaseModel):
@@ -47,7 +52,7 @@ class _Allow(BaseModel):
     ref: _Ref
     rule: Literal["lo", "hi", "dv", "terms", "language", "small", "big"]
     quality: Annotated[str, Field(max_length=40)]
-    word: Annotated[str, Field(max_length=100)] | None = None
+    words: Annotated[list[Annotated[str, Field(max_length=100)]], Field(max_length=100)] = []
 
 
 class _Undo(BaseModel):
@@ -60,6 +65,8 @@ class _Undo(BaseModel):
     after: _Overrides = None
     before: int | None = None
     overrides: _Overrides = None
+    #: The last download there was at the press, so that a later one is known.
+    grab: int
 
 
 class _Refused(Exception):
@@ -87,7 +94,23 @@ def _why_not(conn: sqlite3.Connection, kind: str, title: sqlite3.Row) -> _Refuse
     places = turned_down._places(conn, now_utc()).get((kind, title["id"]), {})
     if places and not any(lacking for lacking, _ in places.values()):
         return _Refused("arrived", f"{title['title']} isn’t missing any more.")
+    rules = turned_down.keeping(conn, now_utc(), kind, title["id"])
+    if rules:
+        names = " and ".join(_SETTING[r] for r in rules)
+        keep = "keeps" if len(rules) == 1 else "keep"
+        return _Refused("kept", f"{names} {keep} {title['title']} out now.")
     return _Refused("allowed", f"{title['title']} is allowed already.")
+
+
+def _coming(conn: sqlite3.Connection, kind: str, title_id: int, after: int) -> bool:
+    """Whether a download of the title begun after the grab *after* is on its way or here."""
+    found = conn.execute(
+        "SELECT 1 FROM engine_grabs g WHERE g.id > ? AND g.kind = ? AND g.title_id = ?"
+        " AND (g.state = 'imported' OR EXISTS"
+        " (SELECT 1 FROM engine_grab_items i WHERE i.grab_id = g.id AND i.active = 1))",
+        (after, kind, title_id),
+    ).fetchone()
+    return found is not None
 
 
 def _wider(kind: str, quality: str) -> str:
@@ -108,17 +131,13 @@ def _moved(
     if rule == "terms":
         for held in (rules, overrides):
             if "refused_terms" in held:
-                held["refused_terms"] = [t for t in held["refused_terms"] if t != item["word"]]
+                held["refused_terms"] = [t for t in held["refused_terms"] if t not in item["words"]]
         return
-    field, value = {
-        "lo": ("min_quality", item["quality"]),
-        "hi": ("max_quality", None),
-        "dv": ("dolby_vision_allowed", True),
-        "language": ("refuse_without_preferred", False),
-        "small": ("min_mb_per_min", None),
-        "big": ("max_mb_per_min", None),
-    }[rule]
-    rules[field] = _wider(kind, item["quality"]) if rule == "hi" else value
+    field = turned_down.FIELD[rule]
+    if rule == "hi":
+        rules[field] = _wider(kind, item["quality"])
+    else:
+        rules[field] = {"lo": item["quality"], "dv": True, "language": False}.get(rule)
     # An override wins over the rules, so it must not hold the old value.
     overrides.pop(field, None)
 
@@ -142,7 +161,7 @@ def _allow(conn: sqlite3.Connection, body: _Allow) -> tuple[str, dict[str, Any]]
     item = next((i for i in items if i["ref"] == body.ref), None)
     if item is None:
         raise _why_not(conn, kind, title)
-    if (item["rule"], item["quality"], item["word"]) != (body.rule, body.quality, body.word):
+    if (item["rule"], item["quality"], item["words"]) != (body.rule, body.quality, body.words):
         raise _Refused("changed", f"Something else keeps {title['title']} out now.")
     own = title["profile_id"]
     if own is None:
@@ -167,6 +186,7 @@ def _allow(conn: sqlite3.Connection, body: _Allow) -> tuple[str, dict[str, Any]]
         "after": after,
         "before": title["profile_id"],
         "overrides": before,
+        "grab": conn.execute("SELECT COALESCE(MAX(id), 0) FROM engine_grabs").fetchone()[0],
     }
     return title["title"], undo
 
@@ -233,7 +253,8 @@ def undo_allow(body: _Undo, admin: str = Depends(get_current_admin)) -> JSONResp
                 raise _Refused("gone", "The settings from before are gone.") from None
             if not config_store.profile_used(conn, body.made):
                 config_store.delete_profile(conn, body.made)
+            coming = _coming(conn, kind, title["id"], body.grab)
     except _Refused as exc:
         return exc.answer
     titles.forget_built()
-    return respond_ok()
+    return respond_ok({"coming": coming})

@@ -35,6 +35,8 @@
     return lines ? lines[0] : /^DVD/.test(quality) ? 'DVD quality' : 'SD';
   }
 
+  function quoted(item) { return F.join(item.words.map(function (w) { return '“' + w + '”'; })); }
+
   /* What is said of a title, by the setting that keeps it out. */
   function words(item) {
     var pic = picture(item.quality);
@@ -46,7 +48,7 @@
       };
     }
     if (item.rule === 'terms') {
-      var word = '“' + item.word + '”';
+      var word = quoted(item);
       return { only: 'Only ' + word + ' copies', allow: 'Allow ' + word, done: word + ' allowed' };
     }
     return {
@@ -112,7 +114,7 @@
   function setting(item) {
     var entry = item.library === null ? null : F.library(item.library);
     var rules = entry && F.profile(entry.profile_id);
-    var value = item.rule === 'terms' ? '“' + item.word + '”'
+    var value = item.rule === 'terms' ? quoted(item)
       : !rules ? '' : item.rule === 'lo' ? picture(rules.min_quality) : item.rule === 'hi' ? picture(rules.max_quality)
       : item.rule === 'dv' ? 'off' : '';
     return SETTINGS[item.rule] + (value ? ': ' + value : '');
@@ -121,20 +123,23 @@
   function groupsHtml(list) {
     var by = {};
     list.forEach(function (i) {
-      var key = [i.rule, i.library, i.word, words(i).only].join('|');
+      var key = [i.rule, i.library, i.words, words(i).only].join('|');
       (by[key] = by[key] || []).push(i);
     });
     var rows = Object.keys(by).map(function (key) { return by[key]; })
       .sort(function (a, b) { return b.length - a.length; }).map(function (held) {
         var one = held[0];
         var own = one.library === null;
+        var single = own && held.length === 1;
+        var whose = !own ? F.libraryName(one.library) : single ? one.title + '’s own quality' : 'Titles with their own quality';
+        // Several titles with their own quality have no one ladder to change them on.
+        var to = !own ? 'library-' + one.library : single ? 'title-' + one.ref.replace(/^tmdb-/, '') : '';
         var inside = '<span class="yo-row__label"><span class="dlg-row__n">' + F.esc(setting(one)) + '</span>' +
-          '<span class="yo-row__sub">' + F.esc((own ? 'Titles with their own quality' : F.libraryName(one.library)) + ' · ' + words(one).only) +
+          '<span class="yo-row__sub">' + F.esc(whose + ' · ' + words(one).only) +
           '</span></span><span class="space-peek" aria-hidden="true">' + held.slice(0, 3).map(mini).join('') + '</span>' +
           '<span class="yo-row__value">' + F.plural(held.length, 'title') + '</span>';
-        // A title with rules of its own has no library's ladder to change them on.
-        return own ? '<div class="yo-row dlg-row">' + inside + '</div>'
-          : '<button type="button" class="yo-row dlg-row" data-you-go="settings/files/library-' + F.esc(one.library) + '">' +
+        return !to ? '<div class="yo-row dlg-row">' + inside + '</div>'
+          : '<button type="button" class="yo-row dlg-row" data-you-go="settings/files/' + F.esc(to) + '">' +
             inside + F.ico('i-chevron-right', 'yo-row__chev') + '</button>';
       }).join('');
     return '<h3 class="yo-group__head">What keeps them out</h3><div class="yo-group">' + rows + '</div>';
@@ -231,7 +236,8 @@
     if (press.undone || busy[ref]) return;
     busy[ref] = true;
     refresh(ref);
-    MM.api.post(API + '/undo', press.undo).then(function () {
+    MM.api.post(API + '/undo', press.undo).then(function (got) {
+      if (got.coming) window.UIFeedback.toast(press.title + ' is as before. The copy already found still arrives.');
       press.undone = true;
       delete busy[ref];
       delete allowed[ref];
@@ -246,9 +252,9 @@
     if (!item || busy[ref]) return;
     busy[ref] = true;
     refresh(ref);
-    MM.api.post(API + '/allow', { ref: ref, rule: item.rule, quality: item.quality, word: item.word }).then(function (got) {
+    MM.api.post(API + '/allow', { ref: ref, rule: item.rule, quality: item.quality, words: item.words }).then(function (got) {
       delete busy[ref];
-      var press = allowed[ref] = { undo: got.undo, looking: got.looking };
+      var press = allowed[ref] = { undo: got.undo, looking: got.looking, title: item.title };
       refresh(ref);
       window.UIFeedback.toast(words(item).done + ' for ' + item.title + '. ' +
         (got.looking ? 'Looking for it now.' : 'mediaman looks for it soon.'),

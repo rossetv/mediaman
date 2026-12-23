@@ -53,7 +53,7 @@ def test_a_press_sends_once_names_the_title_and_is_taken_back_by_undo() -> None:
     assert got["spoken"] == "Allow 4K for Film 1"
     allowed = got["allowed"]
     assert allowed["posts"] == [
-        ["allow", {"ref": "tmdb-movie-1", "rule": "hi", "quality": "WEBDL-2160p", "word": None}]
+        ["allow", {"ref": "tmdb-movie-1", "rule": "hi", "quality": "WEBDL-2160p", "words": []}]
     ]
     assert allowed["said"] == "4K allowed for Film 1. Looking for it now."
     assert (allowed["button"], allowed["line"][:8]) == ("Undo", "1 title ")
@@ -61,6 +61,30 @@ def test_a_press_sends_once_names_the_title_and_is_taken_back_by_undo() -> None:
     assert (got["back"]["button"], got["back"]["line"][:8]) == ("Allow 4K", "2 titles")
     # The first view counts again, wherever the Undo was pressed.
     assert got["back"]["counted"] == 1
+
+
+def test_titles_kept_out_by_their_own_quality_are_counted_apart_from_the_library() -> None:
+    got = _run("own")
+
+    assert got["one"] == [
+        "Film 10’s own quality · Only in Dolby Vision",
+        "settings/files/title-movie-10",
+    ]
+    assert got["several"] == ["Titles with their own quality · Only in Dolby Vision", None]
+
+
+def test_the_button_names_every_word_it_allows() -> None:
+    got = _run("words")
+
+    assert got == {"label": "Allow “hindi” and “dubbed”", "sent": ["hindi", "dubbed"]}
+
+
+@pytest.mark.parametrize(
+    ("coming", "said"),
+    [("true", ["Film 1 is as before. The copy already found still arrives."]), ("false", [])],
+)
+def test_undo_says_so_only_where_a_copy_already_found_still_arrives(coming, said) -> None:
+    assert _run("undone", coming) == said
 
 
 def test_a_refused_press_says_why_and_reads_the_list_again() -> None:

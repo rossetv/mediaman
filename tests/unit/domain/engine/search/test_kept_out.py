@@ -101,7 +101,7 @@ def test_a_title_is_told_by_the_rule_that_alone_keeps_its_copy_out(library, rule
         "",
     )
     assert (item["rule"], item["quality"]) == (rule, copy["quality"])
-    assert item["word"] == ("x265" if rule == "terms" else None)
+    assert item["words"] == (["x265"] if rule == "terms" else [])
     assert (item["library"], item["profile_id"] is not None) == (None, True)
 
 
@@ -219,7 +219,7 @@ def test_a_show_with_400_copies_is_one_item(library):
 
     [item] = _out(library)["items"]
 
-    assert (item["quality"], item["rule"]) == ("Remux-2160p", "hi")
+    assert (item["quality"], item["rule"]) == ("Bluray-2160p", "hi")
 
 
 @pytest.mark.parametrize("titles", [0, 12, 300])

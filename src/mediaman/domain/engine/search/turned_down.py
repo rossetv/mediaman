@@ -30,7 +30,8 @@ from mediaman.shared.time import parse_iso_utc
 logger = logging.getLogger(__name__)
 
 KEPT_FOR = timedelta(days=14)
-KEPT_AT_MOST = 500
+#: Rows of one title, so that no title's copies push another's out.
+KEPT_A_TITLE = 30
 #: A look can hear of hundreds of releases; this many of them are enough to say why.
 AT_MOST_A_LOOK = 10
 _MB = 1024 * 1024
@@ -47,6 +48,15 @@ _LIFTED: dict[str, dict[str, Any]] = {
     "language": {"refuse_without_preferred_language": False},
     "small": {"min_mb_per_minute": None},
     "big": {"max_mb_per_minute": None},
+}
+#: The stored setting behind each rule, but for the refused words, which only add up.
+FIELD = {
+    "lo": "min_quality",
+    "hi": "max_quality",
+    "dv": "dolby_vision_allowed",
+    "language": "refuse_without_preferred",
+    "small": "min_mb_per_min",
+    "big": "max_mb_per_min",
 }
 _MOVIE_PLACE = (-1, -1)
 #: The season and episode of each thing of a title, and whether it is missing or here.
@@ -76,8 +86,9 @@ def note(
             conn.execute("DELETE FROM turned_down WHERE at < ?", ((now - KEPT_FOR).isoformat(),))
             conn.execute(
                 "DELETE FROM turned_down WHERE rowid IN"
-                " (SELECT rowid FROM turned_down ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?)",
-                (KEPT_AT_MOST,),
+                " (SELECT rowid FROM turned_down WHERE kind = ? AND title_id = ?"
+                " ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+                (ctx.unit.kind, ctx.unit.title_id, KEPT_A_TITLE),
             )
     except Exception as exc:
         # The type alone: an error's words may hold a download link with its key.
@@ -167,7 +178,7 @@ def recent(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
                 "library": None if own is not None else title["plex_library_id"],
                 "profile_id": own,
                 "rule": rule,
-                "word": _word(profile, release) if rule == "terms" else None,
+                "word": _words(profile, release)[0] if rule == "terms" else None,
             }
         )
     return items
@@ -235,13 +246,51 @@ def _titles(conn: sqlite3.Connection) -> dict[tuple[str, int], tuple[sqlite3.Row
     return found
 
 
-def _word(profile: QualityProfile, release: dict[str, Any]) -> str | None:
-    """The first of the refused words that alone would refuse the release."""
+def _words(profile: QualityProfile, release: dict[str, Any]) -> list[str]:
+    """Each of the refused words that alone would refuse the release."""
+    found = []
     for term in profile.refused_terms:
         refused = replace(profile, refused_terms=(term,)).refusal(**release)
         if refused is not None and refused[0] == "terms":
-            return term
-    return None
+            found.append(term)
+    return found
+
+
+def _set_by_title(title: sqlite3.Row, rule: str, words: list[str]) -> bool:
+    """Whether the title's overrides, not its library, set what keeps the release out."""
+    overrides = json.loads(title["profile_overrides"] or "{}")
+    if rule == "terms":
+        return not set(words).isdisjoint(overrides.get("refused_terms", ()))
+    return FIELD[rule] in overrides
+
+
+def _covered(places: _Places, row: sqlite3.Row) -> list[tuple[bool, bool]]:
+    """Whether each thing a kept release would bring is missing and whether it is here."""
+    season, episode = row["season"], row["episode"]
+    if row["kind"] == "tv" and episode < 0:
+        return [state for place, state in places.items() if place[0] == season]
+    return [places.get((season, episode), (False, False))]
+
+
+def keeping(conn: sqlite3.Connection, now: datetime, kind: str, title_id: int) -> list[str]:
+    """Every rule that refuses the newest kept copy of something of the title still missing."""
+    places = _places(conn, now).get((kind, title_id), {})
+    for row, _, profile, release, rule in _still_refused(conn, now):
+        if (row["kind"], row["title_id"]) != (kind, title_id):
+            continue
+        if not any(lacking for lacking, _ in _covered(places, row)):
+            continue
+        rules: list[str] = []
+        refused: tuple[str, str] | None = (rule, "")
+        while refused is not None and refused[0] != _NO_SETTING:
+            rules.append(refused[0])
+            # A quality on no ladder cannot be let in, so nothing past it can be told.
+            if profile.rank(release["quality"]) is None:
+                break
+            profile = _lifted(profile, refused[0], release["quality"])
+            refused = profile.refusal(**release)
+        return rules
+    return []
 
 
 def kept_out(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
@@ -257,12 +306,7 @@ def kept_out(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
         places = states.get(key, {})
         missing, here = [], False
         for copy in copies:
-            season, episode = copy[0]["season"], copy[0]["episode"]
-            covered = (
-                [v for place, v in places.items() if place[0] == season]
-                if key[0] == "tv" and episode < 0
-                else [places.get((season, episode), (False, False))]
-            )
+            covered = _covered(places, copy[0])
             if any(lacking for lacking, _ in covered):
                 missing.append(copy)
             here = here or any(there for _, there in covered)
@@ -274,10 +318,15 @@ def kept_out(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
         if not alone:
             continue
         keeps = Counter(c[4] for c in alone)
-        row, title, profile, release, rule = max(
-            alone, key=lambda c: (c[2].rank(c[3]["quality"]), keeps[c[4]])
-        )
+        best = max(alone, key=lambda c: (c[2].rank(c[3]["quality"]), keeps[c[4]]))
+        if best[4] == "hi":
+            # The smallest step up that lets a copy in; a step down is the highest one already.
+            higher = [c for c in alone if c[4] == "hi"]
+            best = min(higher, key=lambda c: c[2].rank(c[3]["quality"]))
+        row, title, profile, release, rule = best
+        words = _words(profile, release) if rule == "terms" else []
         own = title["profile_id"]
+        theirs = own is not None or _set_by_title(title, rule, words)
         items.append(
             {
                 "ref": f"tmdb-{key[0]}-{title['tmdb_id']}",
@@ -287,8 +336,8 @@ def kept_out(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
                 "what": _what(places) if key[0] == "tv" else "",
                 "rule": rule,
                 "quality": row["quality"],
-                "word": _word(profile, release) if rule == "terms" else None,
-                "library": None if own is not None else title["plex_library_id"],
+                "words": words,
+                "library": None if theirs else title["plex_library_id"],
                 "profile_id": own,
             }
         )
@@ -301,8 +350,13 @@ def _alone(profile: QualityProfile, release: dict[str, Any], rule: str) -> bool:
     quality = release["quality"]
     if quality == q.UNKNOWN or quality.name in _CINEMA or profile.rank(quality) is None:
         return False
+    return _lifted(profile, rule, quality).refusal(**release) is None
+
+
+def _lifted(profile: QualityProfile, rule: str, quality: q.Quality) -> QualityProfile:
+    """*profile* with the one rule switched off that keeps *quality* out."""
     change = _LIFTED.get(rule) or {"max_quality" if rule == "hi" else "min_quality": quality}
-    return replace(profile, **change).refusal(**release) is None
+    return replace(profile, **change)
 
 
 def _places(conn: sqlite3.Connection, now: datetime) -> dict[tuple[str, int], _Places]:

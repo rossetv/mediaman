@@ -94,8 +94,17 @@ def _stored(conn):
     )
 
 
-def _press(api, rule="hi", quality="WEBDL-2160p", ref="tmdb-movie-1", word=None):
-    return api.post(ALLOW, json={"ref": ref, "rule": rule, "quality": quality, "word": word})
+def _press(api, rule="hi", quality="WEBDL-2160p", ref="tmdb-movie-1", words=()):
+    body = {"ref": ref, "rule": rule, "quality": quality, "words": list(words)}
+    return api.post(ALLOW, json=body)
+
+
+def _copy(conn, film, quality, *, season=-1):
+    conn.execute(
+        "INSERT INTO turned_down VALUES ('movie', ?, ?, -1, ?, ?, 1, 100, 0, '[]', ?)",
+        (film, season, quality, f"Example.{quality}-GRP", now_utc().isoformat()),
+    )
+    conn.commit()
 
 
 def _own(conn, film) -> dict:
@@ -127,6 +136,15 @@ def test_the_press_moves_one_bound_for_that_title_alone_and_looks_at_once(
         is None
     )
     assert [u.title_id for u in searched] == [film]
+
+
+def test_of_two_copies_too_high_the_smallest_step_up_is_offered(api, conn, library):
+    film = _film(conn)
+    _copy(conn, film, "Remux-2160p")
+
+    assert _press(api).json()["ok"] is True
+
+    assert _own(conn, film)["max_quality"] == "Bluray-2160p"
 
 
 def test_a_second_press_changes_nothing_and_says_so(api, conn, library, searched):
@@ -173,13 +191,60 @@ def test_a_title_s_own_refusal_of_dolby_vision_is_lifted_and_comes_back(api, con
     assert _stored(conn) == before
 
 
-def test_only_the_refused_word_shown_is_let_through(api, conn, library):
-    conn.execute("""UPDATE engine_quality_profiles SET refused_terms = '["dubbed", "x265"]'""")
-    film = _film(conn, "WEBDL-1080p", name="Example.dubbed-GRP")
+def test_every_refused_word_in_the_copy_s_name_is_let_through_and_no_other(api, conn, library):
+    conn.execute(
+        """UPDATE engine_quality_profiles SET refused_terms = '["hindi", "x265", "dubbed"]'"""
+    )
+    film = _film(conn, "WEBDL-1080p", name="Example.hindi.dubbed-GRP")
 
-    _press(api, "terms", "WEBDL-1080p", word="dubbed")
+    answer = _press(api, "terms", "WEBDL-1080p", words=["hindi", "dubbed"]).json()
 
+    assert answer["ok"] is True
     assert _own(conn, film)["refused_terms"] == ["x265"]
+
+
+@pytest.mark.parametrize(
+    ("quality", "dv", "words"),
+    [
+        ("CAM", False, "Lowest keeps Film 1 out now."),
+        ("WEBDL-2160p", True, "Highest and Dolby Vision keep Film 1 out now."),
+    ],
+)
+def test_a_title_no_one_setting_lets_in_is_told_what_keeps_it_out(
+    api, conn, library, quality, dv, words
+):
+    _film(conn, quality, dv=dv)
+    conn.execute("UPDATE engine_quality_profiles SET dolby_vision_allowed = 0")
+    conn.commit()
+
+    answer = _press(api, quality=quality)
+
+    assert (answer.status_code, answer.json()["message"]) == (409, words)
+
+
+@pytest.mark.parametrize(("state", "coming"), [("downloading", True), (None, False)])
+def test_undo_says_whether_a_copy_started_meanwhile(api, conn, library, state, coming):
+    film = _film(conn)
+    _grab(conn, film, "imported")  # one from before the press
+    undo = _press(api).json()["undo"]
+    if state:
+        _grab(conn, film, state)
+
+    assert api.post(UNDO, json=undo).json() == {"ok": True, "coming": coming}
+
+
+def _grab(conn, film, state):
+    now = now_utc().isoformat()
+    grab = conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+        " state_since, created_at, updated_at) VALUES (?, 'movie', ?, 'r', 'wanted', ?, ?, ?, ?)",
+        (f"t{conn.total_changes}", film, state, now, now, now),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO engine_grab_items (grab_id, movie_id, active) VALUES (?, ?, ?)",
+        (grab, film, int(state != "imported")),
+    )
+    conn.commit()
 
 
 def test_undo_is_refused_once_the_title_was_changed_again(api, conn, library):
