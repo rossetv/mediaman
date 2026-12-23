@@ -12,8 +12,9 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.engine.search import rss
 
-from .everyday_home import NOW, Home, Indexer
+from .everyday_home import NOW, Home, Indexer, post
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -25,6 +26,20 @@ def home(conn, monkeypatch, tmp_path):
     made = Home(conn, monkeypatch, tmp_path)
     yield made
     made.close()
+
+
+def _engine(home, monkeypatch) -> LiveEngine:
+    runner, _, grabber = home.parts
+    engine = LiveEngine(
+        RuntimeParts(
+            mode="on", connect=lambda: home.conn, runner=runner, grabber=grabber,
+            watcher=None, workers=None, client_for=lambda: None,
+            mapper=PathMapper([]), slots=home.slots, indexer_status=home.status,
+        ),
+        clock=home.clock,
+    )  # fmt: skip
+    monkeypatch.setattr(current, "engine", lambda: engine)
+    return engine
 
 
 def _searched(home, days: int) -> list[timedelta]:
@@ -64,16 +79,7 @@ def test_a_missing_film_is_searched_daily_for_a_week_then_weekly_and_a_press_sta
 def test_the_page_shows_the_time_a_weekly_search_really_comes(home, monkeypatch):
     home.film()
     home.indexer()
-    runner, _, grabber = home.parts
-    engine = LiveEngine(
-        RuntimeParts(
-            mode="on", connect=lambda: home.conn, runner=runner, grabber=grabber,
-            watcher=None, workers=None, client_for=lambda: None,
-            mapper=PathMapper([]), slots=home.slots, indexer_status=home.status,
-        ),
-        clock=home.clock,
-    )  # fmt: skip
-    monkeypatch.setattr(current, "engine", lambda: engine)
+    engine = _engine(home, monkeypatch)
     # The last search of the first week is the one whose next is a week off, not a day.
     for days in (6, 7):
         _searched(home, days - (home.now - NOW).days)
@@ -98,3 +104,34 @@ def test_a_long_missing_film_with_one_name_is_still_asked_for_by_it(home):
     _searched(home, 100)
 
     assert [t for t in named if t > 40 * DAY]
+
+
+def _old_film(home):
+    """A film asked for long ago, so on the weekly rhythm."""
+    film = home.film()
+    home.conn.execute("UPDATE engine_movies SET added_at = ?", ((NOW - 400 * DAY).isoformat(),))
+    home.conn.commit()
+    return film
+
+
+@pytest.mark.parametrize(
+    ("old", "hours", "searches"),
+    [(True, 25, 0), (False, 25, 1), (True, 50, 1)],
+    ids=["old film", "film asked for this week", "old film after a day without the feed"],
+)
+def test_a_gap_in_the_feed_searches_only_what_it_may_have_missed(
+    home, monkeypatch, old, hours, searches
+):
+    monkeypatch.setattr(rss, "PAGE_SIZE", 2)
+    noise = [post(f"Noise.{n}.2001.1080p", hours=1 - hours) for n in range(40)]
+    indexer = home.indexer(post("Noise.First.2001.1080p", hours=-22), *noise)
+    _old_film(home) if old else home.film()
+    home.search_due()
+    home.now = NOW + 23 * HOUR
+    home.poll()
+    indexer.searched = 0
+
+    home.now = NOW + hours * HOUR
+    home.poll()
+
+    assert min(indexer.searched, 1) == searches
