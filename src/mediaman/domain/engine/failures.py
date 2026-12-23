@@ -75,7 +75,7 @@ UNREAD_RUNTIME = "no file's runtime could be read"
 #: a takedown or a password say nothing against a repost. An unread runtime counts only once a
 #: person asks for another copy, which is when such a grab is blocklisted at all.
 PROVED_BAD = (NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME)
-#: From so many downloads of a title in a row that ended with nothing blamed, as lost ones do, the next
+#: From so many downloads of a film or an episode in a row that ended with nothing blamed, as lost ones do, the next
 #: waits: a day, then twice as long each time, up to a week.
 BLAMELESS_IN_A_ROW = 3
 BLAMELESS_WAIT = timedelta(days=1)
@@ -291,22 +291,32 @@ def skipped(
 
 
 def next_waits(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
-    """Whether the grab is to end later, as too many of its title in a row that the client had ended
-    with nothing blamed (``blameless``) and the wait since the last is not over. A success of the
-    title, or a person asking for it again, begins the count anew."""
-    ended, last = conn.execute(
-        "SELECT COUNT(*), MAX(g.state_since) FROM engine_grabs g JOIN engine_grabs own ON own.id = ?"
-        " WHERE g.kind = own.kind AND g.title_id = own.title_id AND g.state = 'failed'"
-        " AND g.our_fault = 1 AND g.client_job_id IS NOT NULL AND g.last_error NOT IN (?, ?)"
-        " AND g.state_since > COALESCE((SELECT MAX(a.reset_at) FROM engine_wanted_attempts a"
-        " WHERE a.kind = own.kind AND a.title_id = own.title_id), '')",
+    """Whether the grab is to end later, as too many in a row that the client had of the film, or of
+    an episode it is for, ended with nothing blamed (``blameless``) and the wait since the last is
+    not over. One of it that is imported, or a person asking for it again, begins the count anew."""
+    row = conn.execute(
+        "SELECT COUNT(*), MAX(g.state_since) FROM engine_grab_items own"
+        " JOIN engine_grab_items i ON i.episode_id = own.episode_id OR i.movie_id = own.movie_id"
+        " JOIN engine_grabs g ON g.id = i.grab_id"
+        " LEFT JOIN engine_episodes e ON e.id = own.episode_id"
+        " LEFT JOIN engine_meta m ON m.key = 'wrong_from:' || e.series_id || ':' || e.season_number"
+        " LEFT JOIN engine_wanted_attempts a ON a.kind = 'movie' AND a.title_id = own.movie_id"
+        " WHERE own.grab_id = ? AND g.state = 'failed' AND g.our_fault = 1"
+        " AND g.client_job_id IS NOT NULL AND g.last_error NOT IN (?, ?)"
+        " AND g.state_since > COALESCE(m.value, a.reset_at, '')"
+        " AND NOT EXISTS (SELECT 1 FROM engine_grab_items o JOIN engine_grabs d ON d.id = o.grab_id"
+        " WHERE (o.episode_id = own.episode_id OR o.movie_id = own.movie_id)"
+        " AND d.state = 'imported' AND d.state_since >= g.state_since)"
+        " GROUP BY own.rowid ORDER BY 1 DESC, 2 DESC LIMIT 1",
         (grab_id, SKIPPED, SET_ASIDE),
     ).fetchone()
-    over = ended + 1 - BLAMELESS_IN_A_ROW
+    over = -1 if row is None else row[0] + 1 - BLAMELESS_IN_A_ROW
     if over < 0:
         return False
     wait = min(BLAMELESS_WAIT * 2 ** min(over, 10), BLAMELESS_WAIT_MAX)
-    return datetime.fromisoformat(now) - datetime.fromisoformat(last) < wait
+    # One that ended in what is the future now was taken before the clock was set back.
+    since = datetime.fromisoformat(now) - datetime.fromisoformat(row[1])
+    return timedelta(0) <= since < wait
 
 
 def grab_next(

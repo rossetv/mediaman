@@ -122,6 +122,10 @@ class ClientCategory:
 
 
 class DownloadClient(Protocol):
+    #: Whether the whole client was paused as ``queue`` last read it, which no job of an empty queue
+    #: can say.
+    queue_paused: bool
+
     def add_nzb(
         self, content: bytes, name: str, category: str, priority: int, tracking_id: str
     ) -> str:

@@ -134,7 +134,7 @@ def queue_due(conn: sqlite3.Connection, now: datetime) -> int:
     due = planner.due_searches(conn, now)
     if due and (stopped := run.cannot_file(conn)):
         since = None if stopped.since is None else stopped.since.isoformat()
-        due = due[:1] if _next_may_try(conn, since or "", now) else []
+        due = [_least_searched(conn, due)] if _next_may_try(conn, since or "", now) else []
     for item in due:
         search_state.enqueue(conn, item.unit, item.reason, now.isoformat())
     return len(due)
@@ -155,6 +155,20 @@ def _next_may_try(conn: sqlite3.Connection, since: str, now: datetime) -> bool:
         (since,),
     ).fetchone()
     return last is None or datetime.fromisoformat(last) + planner.backoff(searches) <= now
+
+
+def _least_searched(
+    conn: sqlite3.Connection, due: Sequence[planner.DueSearch]
+) -> planner.DueSearch:
+    """The one of *due* whose title was searched for longest ago, or never: another title each time,
+    should one itself be why nothing comes in."""
+    last = {
+        (kind, title_id): at
+        for kind, title_id, at in conn.execute(
+            "SELECT kind, title_id, MAX(created_at) FROM engine_search_jobs GROUP BY kind, title_id"
+        )
+    }
+    return min(due, key=lambda d: last.get((d.unit.kind, d.unit.title_id), ""))
 
 
 def search_tick(

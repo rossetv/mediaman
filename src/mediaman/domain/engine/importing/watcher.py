@@ -21,9 +21,9 @@ there, and tries its import again. How it ends says its reason (run.ending): one
 fails after ``PATIENCE_SECONDS`` in which the client and the disk answered, and the next release is
 grabbed; one whose cause is ours is tried on and blames nothing; one that waits for room or a disk
 goes on once that is there. While several titles in a row stop for one cause (run.cannot_file) none
-of them fails for it. Where the reason says nothing of the release, as for a job that was lost, the
-same one may be fetched again, after a wait that grows once several of a title in a row ended so
-(failures.next_waits).
+of them fails for it, but that the oldest is let go once a day, should its own files be bad. Where
+the reason says nothing of the release, as for a job that was lost, the same one may be fetched
+again, after a wait that grows once several for it in a row ended so (failures.next_waits).
 
 A job of ours found paused by itself is resumed, unless too much of it is missing, and then it has
 failed. One of which only repair files are left that the client never began to unpack is resumed
@@ -177,6 +177,8 @@ TIDY_SECONDS = 3600.0
 #: How long a held grab that may come right is tried again, counted only while the client and the
 #: disk answer, before it fails.
 PATIENCE_SECONDS = 1800.0
+#: While nothing can be put in the library, one held for that this long is let go, and no more often.
+ANEW_SECONDS = 86400.0
 #: How long a download may stand with only repair files left before it is resumed: each does for a
 #: moment before the client unpacks it.
 REPAIR_SECONDS = 10.0
@@ -194,6 +196,7 @@ _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
 _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
 _LOST = (MISSING, REMOVED_BEFORE_IMPORT)
+_ENDS = (Ending.RETRIES, Ending.AGAIN)
 #: The key in engine_meta: when the client's queue was last known to run, as a pause or the end of one
 #: was first seen, so that who paused it can be told after a restart too.
 _RAN_KEY = "client_queue_ran"
@@ -704,7 +707,7 @@ class Watcher:
             return None
         at = self._clock()
         self._watch_news_server(client, jobs, at)
-        self._watch_pause(client, jobs, at)
+        self._watch_pause(client, at)
         self._watch_standing(jobs, at)
         self._speeds = _speeds(self._last_queue, jobs, at)
         self._last_queue = (jobs, at)
@@ -723,17 +726,16 @@ class Watcher:
             self._history_at = self._clock()
         return queue, history
 
-    def _watch_pause(self, client: DownloadClient, jobs: Sequence[DownloadJob], at: float) -> None:
+    def _watch_pause(self, client: DownloadClient, at: float) -> None:
         """Resume the whole client once there is room, where its log says that it paused itself
         since it last ran, which it never ends itself. Any other pause is a person's, and stays: a
         full disk alone proves nothing, as it may be why they paused."""
         conn = self._connect()
         database = _database(conn)
-        if not (jobs and jobs[0].client_paused):
-            if jobs:  # it says so only with a job
-                if self._open_at is None:
-                    _keep_ran(conn, at)
-                self._open_at = at
+        if not client.queue_paused:
+            if self._open_at is None:
+                _keep_ran(conn, at)
+            self._open_at = at
             _PAUSED_ITSELF.pop(database, None)
             return
         if self._open_at is not None:
@@ -1310,8 +1312,8 @@ class Watcher:
         return [
             grab
             for grab in conn.execute(
-                "SELECT id, tracking_id, state, kind, release_title, last_error FROM engine_grabs"
-                " WHERE state = 'held' ORDER BY id"
+                "SELECT id, tracking_id, state, kind, release_title, last_error, created_at"
+                " FROM engine_grabs WHERE state = 'held' ORDER BY id"
             ).fetchall()
             if not (
                 str(grab["last_error"]).startswith(_FOR_ROOM)
@@ -1330,6 +1332,7 @@ class Watcher:
         kept = {grab["tracking_id"] for grab in held} | self._pending.keys()
         self._patience = {t: had for t, had in self._patience.items() if t in kept}
         stops_all = cannot_file(conn) if held else None
+        anew = None if stops_all is None else self._fetched_anew(conn, held, stops_all.what)
         for grab in held:
             tracking = grab["tracking_id"]
             if tracking in self._pending:
@@ -1344,10 +1347,29 @@ class Watcher:
                 logger.warning("%s was not tried again: %s", grab["release_title"], exc)
             except Exception:
                 logger.exception("%s could not be tried again", grab["release_title"])
-            if stops_all is not None and cause(str(grab["last_error"])) == stops_all.what:
+            stopped = stops_all is not None and cause(str(grab["last_error"])) == stops_all.what
+            if stopped and tracking != anew:
                 self._patience.pop(tracking, None)  # its time begins once that is over
             elif answered is not None:
                 self._spend(conn, grab, answered)
+
+    def _fetched_anew(
+        self, conn: sqlite3.Connection, held: Sequence[sqlite3.Row], what: str
+    ) -> str | None:
+        """Of the *held* downloads that *what* stops the oldest that may end, if none ended for a day:
+        its own files may be bad by now, and then it would never show that the cause is gone."""
+        day_ago = _iso(self._clock() - ANEW_SECONDS)
+        if conn.execute(
+            "SELECT 1 FROM engine_grabs WHERE state = 'failed' AND our_fault = 1"
+            " AND state_since > ? LIMIT 1",
+            (day_ago,),
+        ).fetchone():
+            return None
+        for grab in held:
+            why = str(grab["last_error"])
+            if cause(why) == what and ending(why) in _ENDS and grab["created_at"] <= day_ago:
+                return str(grab["tracking_id"])
+        return None
 
     def _spend(self, conn: sqlite3.Connection, grab: sqlite3.Row, answered: bool) -> None:
         """Count the time since the round before for a held *grab*, if the client and the disk
@@ -1356,7 +1378,7 @@ class Watcher:
         if row is None:
             return
         tracking, reason, now = grab["tracking_id"], str(row["last_error"]), self._clock()
-        counts = answered and ending(reason) in (Ending.RETRIES, Ending.AGAIN)
+        counts = answered and ending(reason) in _ENDS
         had, last = self._patience.get(tracking, (0.0, None))
         if counts and last is not None:
             # No more than a long wait between two rounds: the machine may have slept.
@@ -1369,11 +1391,13 @@ class Watcher:
         self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, job: DownloadJob | None
     ) -> None:
         """Fail the held *grab*, whose *job* goes with its folder, and have the next one grabbed.
-        One of a title too many of whose downloads ended with nothing blamed stays held until its
-        wait is over."""
+        One of a film or an episode too many of whose downloads ended with nothing blamed stays held
+        until its wait is over."""
         now = _iso(self._clock())
         skipped = job is not None and job.duplicate and reason not in _LOST
-        blamed = ending(reason) is Ending.RETRIES
+        stops_all = cannot_file(conn)
+        ours = stops_all is not None and cause(reason) == stops_all.what
+        blamed = ending(reason) is Ending.RETRIES and not ours
         if not (blamed or skipped) and failures.next_waits(conn, grab["id"], now=now):
             return
         if self._move(conn, grab, "importing") != "importing":

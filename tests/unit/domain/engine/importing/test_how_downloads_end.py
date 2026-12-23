@@ -574,6 +574,22 @@ def test_the_wait_begins_anew_with(home, begins, at_once):
     assert len(_end_and_fetch(home, home.clock[0] + 4 * HALF_AN_HOUR, first=fetched)) == at_once
 
 
+def test_ten_lost_episodes_of_one_show_are_all_looked_for_again_on_the_first_day(home):
+    show = store.add_series(home.conn, tmdb_id=70, title="Example Show", now=NOW)
+    grabs = []
+    for number in range(1, 11):
+        episode = store.add_episode(home.conn, show, 1, number)
+        grabs.append(state.begin_grab(
+            home.conn, tracking_id=f"ep-{number}", kind="tv", title_id=show,
+            release_title=f"Example.Show.S01E{number:02}", origin="press", now=NOW,
+            episode_ids=[episode], client_job_id=str(number),
+        ))  # fmt: skip
+        _at(home.conn, grabs[-1], "downloading")
+    home.rounds(100)
+    assert {_state(home.conn, gid) for gid in grabs} == {"failed"}
+    assert len([unit for unit in home.searched if unit.kind == "tv"]) == 10
+
+
 def test_a_lasting_fault_of_ours_is_told_once_three_titles_met_it(home):
     _begin_faulty(home, watcher.IMPORT_RAISES)
     _end_and_fetch(home, home.clock[0] + DAY)
@@ -632,6 +648,28 @@ def test_a_cause_that_stops_three_titles_blames_none_and_is_over_with_the_first_
     home.fault = None
     home.until_over(watcher.MAX_RETRY_SECONDS)
     assert _state(home.conn, home.gid) == "imported" and run.cannot_file(home.conn) is None
+
+
+def test_while_a_cause_stops_them_all_one_download_a_day_is_let_go_and_none_blamed(home):
+    home.fault = run.NOT_UNPACKED
+    _stop_two_others(home)
+    for number, job in enumerate(home.client.finished[1:]):
+        shutil.copytree(home.folder, home.folder.with_name(f"Other.{number}"))
+        own = home.job.output_path.replace("Film.2020", f"Other.{number}")
+        home.client.finished[number + 1] = replace(job, name=f"Other.{number}", output_path=own)
+    home.rounds(3)
+
+    def ended() -> int:
+        sql = "SELECT COUNT(*) FROM engine_grabs WHERE state = 'failed'"
+        return home.conn.execute(sql).fetchone()[0]
+
+    counts = []
+    for _day in range(3):
+        home.clock[0] += DAY
+        home.rounds(200)
+        counts.append(ended())
+    assert counts == [1, 2, 3]
+    assert home.blocked() == 0 and home.searched == []
 
 
 def test_one_title_that_stops_three_times_is_blamed_as_any(home):
@@ -711,6 +749,23 @@ def test_a_pause_of_nzbgets_own_that_is_over_does_not_make_the_next_one_its_own(
     client.spare = 10**12
     home.watcher = home.restart()
     home.rounds(2)
+    assert client.resumed == []
+
+
+def test_a_queue_that_ran_while_it_was_empty_is_no_longer_paused_by_nzbget_itself(home):
+    client: _Client = home.client
+    client.finished, client.queued = [], [_job("trk-f")]
+    home.rounds(1)
+    client.queued = [_job("trk-f", client_paused=True)]
+    client.spare, client.paused_itself_at = -1, home.clock[0] + 1
+    home.rounds(1)
+    client.queued = []  # a person empties it, lets it run and pauses it later
+    home.rounds(1)
+    client.paused_empty = True
+    client.spare = 10**12
+    home.rounds(2)
+    client.queued = [_job("trk-f", client_paused=True)]
+    home.rounds(3)
     assert client.resumed == []
 
 

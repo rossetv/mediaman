@@ -476,6 +476,12 @@ class TestIsFree:
         assert client.is_free(0) is False
 
 
+def test_an_empty_queue_still_says_whether_nzbget_is_paused(client, rpc):
+    for paused in (True, False):
+        rpc.results |= {"status": {"DownloadPaused": paused}, "listgroups": []}
+        assert client.queue() == [] and client.queue_paused is paused
+
+
 class TestPropagationDelay:
     def test_it_is_given_in_seconds(self, client, rpc):
         rpc.results["config"] = [{"Name": "PropagationDelay", "Value": "45"}]
