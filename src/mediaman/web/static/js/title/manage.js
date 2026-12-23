@@ -70,7 +70,7 @@
 
   function button(cls, kids, key, press) {
     var b = el('button', cls, kids, { type: 'button', 'data-k': key });
-    b.addEventListener('click', function () { if (b.getAttribute('aria-disabled') !== 'true') press(b); });
+    b.addEventListener('click', function (e) { if (b.getAttribute('aria-disabled') !== 'true' && !MM.dom.tooSoon(e)) press(b); });
     return b;
   }
 
@@ -229,7 +229,7 @@
     var tog = el('button', 'tog' + (on ? ' on' : ''), null, {
       type: 'button', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Keep looking for ' + T.page.data().title, 'data-k': 'fetch'
     });
-    tog.addEventListener('click', function () { if (on && !mine().stopping) stop(key); });
+    tog.addEventListener('click', function (e) { if (on && !mine().stopping && !MM.dom.tooSoon(e)) stop(key); });
     return el('div', 'yo-row adm-row', [label('Keep looking', 'Until a copy is here'), tog]);
   }
 

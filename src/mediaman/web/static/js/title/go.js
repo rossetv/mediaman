@@ -53,12 +53,12 @@
     function press() {
       if (stand.mode === 'get') ask(stand.seasons, 'main');
     }
-    button.addEventListener('click', press);
+    button.addEventListener('click', function (e) { if (!dom.tooSoon(e)) press(); });
     // Without an href the browser presses it for neither key.
     button.addEventListener('keydown', function (e) {
       if (button.hasAttribute('href') || (e.key !== 'Enter' && e.key !== ' ')) return;
       e.preventDefault();
-      press();
+      if (!e.repeat) press();
     });
     more.addEventListener('click', function () { window.MM.title.more.open(film, more); });
 
@@ -77,6 +77,7 @@
       var fresh = mode === 'play' && !!drawn.mode && drawn.mode !== 'play';
       var was = button.classList.contains('is-fresh');
       button.className = 'btn btn--lg ttl-go is-' + mode + ' ' + LOOKS[mode] + (fresh || (was && mode === 'play') ? ' is-fresh' : '');
+      if (mode !== drawn.mode) dom.placed(button);
       drawn.mode = mode;
       attr(button, 'href', mode === 'play' ? safePath(stand.href) || '#' : downloads ? DOWNLOADS : null);
       attr(button, 'data-dl-open', downloads ? '' : null);

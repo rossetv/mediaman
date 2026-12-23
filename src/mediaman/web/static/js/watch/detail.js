@@ -417,6 +417,7 @@
     unveil();
     MM.inertPage.hold(root, cardHolders);
     isOpen = true;
+    MM.dom.placed(root);
     growFrom(origin);
     root.classList.add('is-entering');
     if (box) grow(box);
@@ -570,6 +571,7 @@
     var c = cur;
     drawn = null;
     isOpen = true;
+    MM.dom.placed(root);
     notePickOpened(c);
     address.push('title', titleUrl(c.ref));
     keepPick();
@@ -655,6 +657,7 @@
     dropPicture();
     var wasOpen = isOpen;
     isOpen = true;
+    MM.dom.placed(root);
     afterClose = false;
     if (leaving) leaving(); // it turns round from where it is
     closeDialogs();

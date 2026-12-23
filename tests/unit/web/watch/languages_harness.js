@@ -15,7 +15,7 @@ function page(gets) {
   const doc = makeDocument();
   const host = doc.body.appendChild(doc.createElement('div'));
   const ctx = {
-    document: doc, Promise, Array, Object, String, Math, encodeURIComponent,
+    document: doc, performance, Promise, Array, Object, String, Math, encodeURIComponent,
     setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
   };
   ctx.window = ctx;
@@ -41,7 +41,7 @@ function page(gets) {
   return { doc, host, langs, views };
 }
 
-const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {} }));
+const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, target: b, detail: 1 }));
 
 /* What the language list shows: the skeleton, the failure with its buttons, or the languages. */
 function listShows(p) {
@@ -77,7 +77,7 @@ function titlePage({ info = HOUSE, found = {}, asked = {}, season = null } = {})
   const told = [];
   doc.dispatchEvent = (e) => told.push(e.type);
   const ctx = {
-    document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, encodeURIComponent,
+    document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, performance: { now: () => clock }, encodeURIComponent,
     setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
   };
@@ -105,13 +105,13 @@ function titlePage({ info = HOUSE, found = {}, asked = {}, season = null } = {})
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/languages.js'), 'utf8'), ctx);
   const stack = [];
   let changed = 0;
-  const show = () => { host.textContent = ''; host.appendChild(stack[stack.length - 1].el); };
+  const show = () => { host.textContent = ''; host.appendChild(stack[stack.length - 1].el); ctx.MM.dom.placed(host); };
   const langs = ctx.MM.languages.create({
     key: '42',
     state: () => ({ series: !!season, wholeSeason: season, audio_tracks: [{ language: 'en' }, { language: 'fr' }], subtitle_tracks: [{ language: 'en', id: '1' }] }),
     push: (v) => { stack.push(v); show(); },
     back: () => { stack.pop(); const v = stack[stack.length - 1]; stack[stack.length - 1] = v.remake ? v.remake() : v; show(); },
-    settle: (fn) => fn(), fit() {}, isOpen: () => true, busy: () => false, home() {}, close() {},
+    settle: (fn) => { fn(); ctx.MM.dom.placed(host); }, fit() {}, isOpen: () => true, busy: () => false, home() {}, close() {},
     changed: () => { changed++; },
   });
   const p = {
@@ -185,6 +185,7 @@ const scenarios = {
     await settle();
     const added = { said: p.said('pl'), row: p.rows().find((r) => r[0] === 'pl'), changes: p.changes(), sent: p.sent.slice() };
     press(p.host.querySelectorAll('.lp-link').find((b) => !b.hidden));
+    p.wait();
     press(p.host.querySelectorAll('.lp-opt')[1]);
     await settle();
     return { added, sent: p.sent, searches: p.searched.filter((u) => u.includes('/subtitles?')).length };

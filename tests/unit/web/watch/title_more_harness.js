@@ -27,7 +27,7 @@ function page({ gets, noTracks = false }) {
   doc.dispatchEvent = () => {};
   const ctx = {
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
-    document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, encodeURIComponent,
+    document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, performance: { now: () => clock }, encodeURIComponent,
     setTimeout: (fn) => timers.push(fn), clearTimeout: (id) => { timers[id - 1] = null; },
     addEventListener() {},
   };
@@ -63,8 +63,8 @@ function page({ gets, noTracks = false }) {
   };
   ctx.MM.title = {
     sheet: {
-      show: (v) => { stack = [v]; render(); },
-      push: (v) => { stack.push(v); render(); },
+      show: (v) => { stack = [v]; render(); ctx.MM.dom.placed(pane); },
+      push: (v) => { stack.push(v); render(); ctx.MM.dom.placed(pane); },
       render,
       close,
     },
@@ -72,7 +72,7 @@ function page({ gets, noTracks = false }) {
   ['watch/another-copy.js', 'watch/languages.js', 'title/more.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const rows = () => pane.querySelectorAll('.play-on__row');
-  const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, detail: 1 }));
+  const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, target: b, detail: 1 }));
   return {
     log, press, rows, pane,
     openOne: async (key) => { ctx.MM.title.more.langs({ key, title: 'Quarry', episode: null }, opener); await settle(); },

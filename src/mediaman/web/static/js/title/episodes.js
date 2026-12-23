@@ -402,7 +402,7 @@
 
   /* A control that stays through every redraw: what a press of it does is set by each. */
   function pressable(node) {
-    node.addEventListener('click', function () { node.press(); });
+    node.addEventListener('click', function (e) { if (!MM.dom.tooSoon(e)) node.press(); });
     return node;
   }
 
@@ -411,7 +411,7 @@
     tog.addEventListener('keydown', function (e) {
       if (e.key !== ' ' && e.key !== 'Enter') return;
       e.preventDefault();
-      tog.press();
+      if (!e.repeat) tog.press();
     });
     return tog;
   }

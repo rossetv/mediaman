@@ -12,7 +12,7 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 async function run(inSheet) {
   const document = makeDocument();
   const context = {
-    document, Array, Object, Math, WeakMap, Map, Set,
+    document, performance, Array, Object, Math, WeakMap, Map, Set,
     setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
     addEventListener() {}, removeEventListener() {}, innerWidth: 1440, innerHeight: 900,
     matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ visibility: 'visible' }),

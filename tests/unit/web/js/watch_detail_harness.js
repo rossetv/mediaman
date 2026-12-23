@@ -235,6 +235,7 @@ function load(opts = {}) {
   const clock = { now: Date.UTC(2026, 10, 24, 12) };
   class FakeDate extends Date { static now() { return clock.now; } }
   const ctx = {
+    performance,
     document: doc, console, JSON, Array, Object, String, Number, Math, Promise, WeakMap, Error, isNaN,
     Date: opts.clock ? FakeDate : Date,
     parseInt, parseFloat, encodeURIComponent, decodeURIComponent,

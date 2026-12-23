@@ -619,6 +619,7 @@
       view.el.inert = false;
       if (view.el.style) view.el.style.top = '';
       view.el.classList.add('lp-view');
+      MM.dom.placed(view.el);
       if (!old || dir === 'none' || !moving()) {
         if (old) old.remove();
         box.appendChild(view.el);
@@ -660,6 +661,7 @@
 
     /* What changes inside a view, such as a search's answer, grows the glass by the same clip. */
     function settle(change) {
+      if (box) MM.dom.placed(box);
       if (!box || !moving()) { change(); return; }
       var h0 = box.offsetHeight;
       change();

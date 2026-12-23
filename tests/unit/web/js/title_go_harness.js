@@ -19,6 +19,7 @@ function world() {
   const clock = { at: START, timers: [], next: 1 };
   const reads = [];
   const window = {
+    performance,
     MMWatch: { core: { safePath: (p) => p, settingsUrl: '/settings#notifications' } },
     MM: {
       api: {
@@ -265,6 +266,17 @@ const SCENARIOS = {
     const p = paged('ttl_none');
     fire(p.document, p.go.button, 'keydown', { key: 'Enter' });
     return { asked: p.state.asked, tab: p.go.button.getAttribute('tabindex') };
+  },
+  /* A tap as the button comes under the finger, a key held down on it, and a tap a moment later. */
+  async justDrawn() {
+    const p = paged('ttl_none');
+    const drawn = performance.now();
+    click(p.document, p.go.button, { detail: 1 });
+    fire(p.document, p.go.button, 'keydown', { key: 'Enter', repeat: true });
+    const early = p.state.asked.length;
+    p.window.performance = { now: () => drawn + 1000 };
+    click(p.document, p.go.button, { detail: 1 });
+    return { early, asked: p.state.asked.length };
   },
   /* A show that plays with nothing to say, a season of it asked for, and back. */
   async roomKept() {
