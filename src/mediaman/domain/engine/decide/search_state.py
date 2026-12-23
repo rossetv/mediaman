@@ -127,6 +127,11 @@ def enqueue(
                 (unit.kind, unit.title_id, season, reason, priority, requested_by, now),
             )
             return int(cur.lastrowid or 0)
+        if reason == "press":
+            # When it was last asked for is read from here.
+            conn.execute(
+                "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?", (now, row["id"])
+            )
         if priority > row["priority"]:
             conn.execute(
                 "UPDATE engine_search_jobs SET reason = ?, priority = ?,"

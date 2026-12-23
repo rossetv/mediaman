@@ -9,7 +9,7 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide import planner
+from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -148,3 +148,14 @@ def test_a_search_no_indexer_answered_is_tried_again_soon_and_the_page_says_so(h
 
     assert item.next_search_at == NOW + timedelta(minutes=15)
     assert planner.due_searches(home.conn, item.next_search_at) != []
+
+
+def test_a_press_that_takes_over_a_waiting_search_starts_a_new_daily_week(home):
+    film = _old_film(home)
+    home.indexer()
+    search_state.enqueue(home.conn, film, "backlog", home.now.isoformat())
+    home.now += 10 * DAY
+
+    home.press(film)
+
+    assert planner.due_searches(home.conn, home.now + DAY) != []
