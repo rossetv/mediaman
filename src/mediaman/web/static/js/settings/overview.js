@@ -282,11 +282,20 @@
     return line;
   }
 
-  // With eviction off no download is noted as waiting, so a disk under what it would keep is short.
+  // What downloads always leave free on a disk, whatever eviction is set to.
+  var LEAST_FREE = 100 * (1 << 20);
+
+  // With eviction off nothing is kept free, so only a download that waits, or that last room, tells.
   function isShort(data, disk, on) {
-    var held = disk.state === 'waiting' || disk.state === 'stopped' || (disk.state === 'limit' &&
-      (data.notices || []).some(function (n) { return n.kind === 'limit' && n.disk === disk.key && n.need_bytes; }));
-    return held || (!on && disk.free_bytes < disk.keep_free_bytes);
+    function noted(kind, has) {
+      return (data.notices || []).some(function (n) { return n.kind === kind && n.disk === disk.key && has(n); });
+    }
+    if (disk.state === 'waiting') return true;
+    if (!on) {
+      return disk.free_bytes < LEAST_FREE ||
+        (disk.state === 'stopped' && noted('stopped', function (n) { return (n.waiting || []).length; }));
+    }
+    return disk.state === 'stopped' || (disk.state === 'limit' && noted('limit', function (n) { return n.need_bytes; }));
   }
 
   // The strip's one line: a disk that can't be read, then downloads off, then a disk short of room.
@@ -350,8 +359,7 @@
     parts.forEach(function (p) {
       var item = el('span');
       item.appendChild(el('i', p.sw));
-      var label = p.key === 'reclaimable_bytes' && f.configured && f.would_be ? 'Would be reclaimable' : p.label;
-      item.appendChild(document.createTextNode(label + ' '));
+      item.appendChild(document.createTextNode(p.label + ' '));
       item.appendChild(el('b', '', nb(size(f[p.key]))));
       key.appendChild(item);
     });
@@ -477,7 +485,8 @@
     });
     ['while', 'unless'].forEach(function (when) {
       Array.prototype.forEach.call(document.querySelectorAll('[data-' + when + ']'), function (node) {
-        node.hidden = switchOn(node.getAttribute('data-' + when)) !== (when === 'while');
+        if (switchOn(node.getAttribute('data-' + when)) === (when === 'while')) node.removeAttribute('data-away');
+        else node.setAttribute('data-away', '');
       });
     });
   }

@@ -23,11 +23,11 @@
 
   {# overview.js shows the rows and the words of each switch's position as the switches are turned. #}
   {% macro words(switch, is_on, when_on, when_off) -%}
-    <span data-while="{{ switch }}"{% if not is_on %} hidden{% endif %}>{{ when_on }}</span><span data-unless="{{ switch }}"{% if is_on %} hidden{% endif %}>{{ when_off }}</span>
+    <span class="set-words"><span data-while="{{ switch }}"{% if not is_on %} data-away{% endif %}>{{ when_on }}</span><span data-unless="{{ switch }}"{% if is_on %} data-away{% endif %}>{{ when_off }}</span></span>
   {%- endmacro %}
 
   {% call c.setg_card() %}
-    {% call c.setg_row("Automatic eviction", words("eviction_mode", on, "Evicts the longest untouched titles when a disk runs short.", "Nothing is evicted. Downloads wait when their disk is full.")) %}
+    {% call c.setg_row("Automatic eviction", words("eviction_mode", on, "Deletes the longest untouched titles when a disk runs short.", "Nothing is deleted. Downloads wait when their disk is full.")) %}
       <span class="tog {% if on %}on{% endif %}" role="switch" tabindex="0" aria-label="Automatic eviction"
             data-toggle data-target="eviction_mode" data-on-value="on" data-off-value="off"
             aria-checked="{{ 'true' if on else 'false' }}"></span>
@@ -37,7 +37,7 @@
     {% call c.setg_row("Keep free on each disk") %}
       <div class="thresh-field">
         <input class="inp inp--num" type="number" id="keep_free_gb" aria-label="Keep free on each disk, in GB"
-               value="{{ settings.get('keep_free_gb', 20) }}" min="1" max="1000">
+               value="{{ settings.get('keep_free_gb', 20) }}" min="1" max="1000" data-say-range="Enter 1 to 1,000 GB.">
         <span class="unit">GB</span>
       </div>
     {% endcall %}
@@ -51,7 +51,7 @@
     {% endcall %}
     </div>
     <div data-row="daily_limit_on"{% if not on %} hidden{% endif %}>
-    {% call c.setg_row("Limit evictions per day", words("daily_limit_on", limit_on, "A download that needs more waits until the next day.", "A disk evicts as much as it needs.")) %}
+    {% call c.setg_row("Limit evictions per day", words("daily_limit_on", limit_on, "A download that needs more waits.", "A disk evicts as much as it needs.")) %}
       <span class="tog {% if limit_on %}on{% endif %}" role="switch" tabindex="0" aria-label="Limit evictions per day"
             data-toggle data-target="daily_limit_on"
             aria-checked="{{ 'true' if limit_on else 'false' }}"></span>
@@ -62,7 +62,7 @@
     {% call c.setg_row("Most per disk each day") %}
       <div class="thresh-field">
         <input class="inp inp--num" type="number" id="daily_limit_gb" aria-label="Most per disk each day, in GB"
-               value="{{ settings.get('daily_limit_gb', 250) }}" min="10" max="10000">
+               value="{{ settings.get('daily_limit_gb', 250) }}" min="10" max="10000" data-say-range="Enter 10 to 10,000 GB.">
         <span class="unit">GB</span>
       </div>
     {% endcall %}

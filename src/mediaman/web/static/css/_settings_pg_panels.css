@@ -108,6 +108,12 @@
 .setg-pg .set-now.is-loading { opacity: .6; }
 .setg-pg :is(.ov-storage, .set-now).is-outdated { opacity: .5; }
 .setg-pg .set-now.is-loading .set-now__key { visibility: hidden; }
+/* A switch's two wordings hold one place, so its row is as tall in either position. */
+.setg-pg .set-words { display: grid; }
+.setg-pg .set-words > * { grid-area: 1 / 1; }
+.setg-pg .set-words > [data-away] { visibility: hidden; }
+/* Where the line can take two, it holds two, so the switch under it stays put. */
+@media (max-width: 559.98px) { .setg-pg #set-now-words { min-height: 2lh; } }
 /* Columns set by the card's width alone, so the figures arriving never re-wrap the legend. */
 .setg-pg .ov-storage .chips {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 8px 20px;
