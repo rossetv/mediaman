@@ -21,6 +21,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.config_store import add_client, add_indexer
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions import requests as svc
 from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.shared.audit import log_audit
@@ -42,6 +43,7 @@ def _fresh(monkeypatch):
         limiter.reset()
     svc._reset_download_dedup_for_tests()
     monkeypatch.setattr(current, "_published", [None])
+    monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
 
 
 @pytest.fixture
