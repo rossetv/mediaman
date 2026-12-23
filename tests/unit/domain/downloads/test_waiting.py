@@ -340,6 +340,29 @@ def test_a_viewer_is_told_of_the_seasons_they_asked_for_and_of_no_other(conn, pe
     assert _answer(conn)["rows"][0]["seasons"] == [1, 2]
 
 
+def test_an_open_panel_gets_the_numbers_of_a_season_that_has_landed(conn, people, fake):
+    for name, season in (("mia", 1), ("jo", 2)):
+        requested.record(
+            conn, name, "tv", SHOW.tmdb_id, NOW - timedelta(hours=1), asked_for=frozenset({season})
+        )
+    fake.add_title(SHOW, frozenset({1, 2}))
+    for season, episodes in ((1, 4), (2, 1)):
+        held = [EpisodeRef(season, n + 1) for n in range(episodes)]
+        release = _release(SHOW, f"Season.{season}", episodes=held)
+        fake.offer(release)
+        fake.finish(fake.grab(release))
+
+    def listed(panel: bool) -> dict:
+        titles.forget_built()
+        told = titles.glance(conn, KEY, "mia", admin=False, of={"tv-701"}, panel=panel)
+        return told["listed"]["tv-701"]
+
+    drawn = listed(panel=True)["episodes"]
+    assert [(e["season"], e["n"]) for e in drawn] == [(1, n) for n in (1, 2, 3, 4)]
+    assert set(drawn[0]) == {"season", "n", "name", "state", "play"}
+    assert "episodes" not in listed(panel=False)
+
+
 def test_what_is_not_out_yet_is_listed_only_where_somebody_asked(conn, people, fake):
     fake.know_movie(
         FILM.tmdb_id, "Ember Coast", year=2027, release_date=NOW.date() + timedelta(days=30)

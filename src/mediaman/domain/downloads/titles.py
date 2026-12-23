@@ -1785,7 +1785,7 @@ def glance(
     the rows of the list with the keys *of*, without their episodes. *row* is the keys of the cards
     of their home page's row, in its order: those come first."""
     # Imported here: what that module reads imports this one.
-    from mediaman.domain.downloads.waiting import waiting
+    from mediaman.domain.downloads.waiting import episodes_of, waiting
 
     place = {key: n for n, key in enumerate(row)}
     found = built(conn, secret_key)
@@ -1799,6 +1799,13 @@ def glance(
         key=lambda i: place.get(i["key"], len(place)),
     )
     outage, stops = stopped(found, admin=admin)
+    of_listed = _listed_rows(conn, found, listed, of, admin=admin)
+    # A title that lands under an open panel is no row any more, and its numbers are pressed there.
+    if panel:
+        rows = {row.item["key"]: row for row in found.rows}
+        for key, drawn in of_listed.items():
+            if numbers := episodes_of(rows[key], found.outage):
+                cast("dict[str, object]", drawn)["episodes"] = numbers
     told_own: list[dict[str, object]] = []
     for i in own[:20]:
         entry: dict[str, object] = {
@@ -1840,7 +1847,7 @@ def glance(
     return {
         "rows": waited.rows,
         **({"quiet": waited.quiet} if admin else {}),
-        "listed": _listed_rows(conn, found, listed, of, admin=admin),
+        "listed": of_listed,
         "setup": setup_note(conn, "admin" if admin else "viewer") or "",
         "rate": found.response.get("rate", 0) if admin else 0,
         "chip": {

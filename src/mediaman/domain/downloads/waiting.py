@@ -262,6 +262,15 @@ def _episodes(
     return found
 
 
+def episodes_of(row: Row, outage: str) -> list[WaitEpisode]:
+    """The episodes of the seasons of *row* that something comes or has landed of, as a waited
+    row has them; none of a film."""
+    if row.item["kind"] != "show":
+        return []
+    seasons = {e.season for p in row.parts for e in p.episodes} | {e.season for e in row.arrived}
+    return _episodes(row, row.parts, sorted(seasons), outage)
+
+
 def _why(
     row: Row, parts: Sequence[Part], since: datetime | None
 ) -> Literal["asked", "new_ep", "person_copy"]:
