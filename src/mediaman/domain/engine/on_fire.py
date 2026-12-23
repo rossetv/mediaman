@@ -103,6 +103,13 @@ def worst(found: Iterable[Problem], silent: set[str]) -> Call | None:
             "NZBGet has not answered for hours, so nothing downloads. Check that it is running.",
             _NZBGET_AT,
         )
+    # With `what` it is NZBGet refusing to be set up, not the health check's own, older finding.
+    if any(p.code == "category_missing" and p.level == "stop" and p.what for p in found):
+        return Call(
+            "NZBGet doesn’t let mediaman set it up, so nothing downloads. Settings says how to"
+            " mend it.",
+            _DOWNLOADING_AT,
+        )
     if "nzbget_news_server" in first:
         return Call(
             "NZBGet gets nothing from its news server, so nothing downloads. Check that the account"
