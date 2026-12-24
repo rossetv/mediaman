@@ -12,9 +12,9 @@ import functools
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import (
@@ -521,11 +521,9 @@ def _create(
     now: datetime,
     sources: RefreshSources,
     refresh_title: RefreshTitle,
-    beside: sqlite3.Row | None = None,
 ) -> tuple[sqlite3.Row, bool]:
     """Look the title up, track it and read its episodes; the flag says this call added it
-    (not another call meanwhile). It goes to the library and folder of the title *beside*, where
-    that is given. Nothing is left behind when it fails."""
+    (not another call meanwhile). Nothing is left behind when it fails."""
     if sources.tmdb is None:
         raise EngineUnavailable("no TMDB key is set, so a title cannot be looked up")
     try:
@@ -538,22 +536,17 @@ def _create(
         raise UnknownTitle(f"TMDB has no {key}") from None
     except TmdbError as exc:
         raise EngineUnavailable(f"TMDB did not answer: {exc}") from exc
-    library: Mapping[str, Any] | sqlite3.Row | None = beside
-    settings: Mapping[str, Any] | None
-    if beside is not None:
-        settings = config_store.get_library_settings(conn, beside["plex_library_id"] or "")
-    else:
-        # An anime with no anime library to go to lies with TV, and is searched for as one.
-        kind_of = "anime" if isinstance(info, SeriesInfo) and info.anime else key.kind
-        wants = config_store.download_kind(conn, kind_of)
-        library = settings = next(
-            (
-                lib
-                for lib in config_store.list_library_settings(conn)
-                if lib["kind"] == wants and lib["root_folder_id"] is not None
-            ),
-            None,
-        )
+    # An anime with no anime library to go to lies with TV, and is searched for as one.
+    kind_of = "anime" if isinstance(info, SeriesInfo) and info.anime else key.kind
+    wants = config_store.download_kind(conn, kind_of)
+    library = settings = next(
+        (
+            lib
+            for lib in config_store.list_library_settings(conn)
+            if lib["kind"] == wants and lib["root_folder_id"] is not None
+        ),
+        None,
+    )
     if library is None:
         raise EngineUnavailable(f"no {wants} library with a root folder is set up")
     stamp = now.isoformat()
