@@ -95,6 +95,8 @@
 .pv__whole { inset: 14px 0; height: calc(100% - 28px); object-fit: contain; }
 .pv__frame { opacity: 0; pointer-events: none; background: var(--scrim); transition: opacity .1s linear; }
 .pv.is-playing .pv__frame { opacity: 1; transition: opacity var(--dur-slow) var(--ease-out); }
+/* A title's own picture fills the box as its still does; a trailer's is YouTube's to frame. */
+video.pv__frame { object-fit: cover; }
 
 /* Words */
 .pv__body {
