@@ -1524,7 +1524,7 @@ class StreamManager:
 
     def copies_video(self, rating_key: str, file: str, user: str = "") -> bool:
         """Whether Plex would send this item's video as it is to *user*, remembered per *file*
-        for a while.
+        for a while. Asked on the way to a real start: the hovers give way before Plex is.
 
         A restart of *user*'s viewing keeps the answer it has, however old. Only asks Plex for
         its decision, and stops the session the question named. When Plex cannot say, its
@@ -1540,9 +1540,9 @@ class StreamManager:
             restart = viewing is not None and now - viewing.touched <= IDLE_TIMEOUT_SECONDS
             if now <= held.until or (held.known and restart):
                 return held.copied
-        session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
-        try:
-            base, token = self._creds()
+
+        def decide() -> tuple[str, bytes]:
+            session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
             body = self._get(
                 base,
                 token,
@@ -1553,6 +1553,18 @@ class StreamManager:
                 max_bytes=_PLAYLIST_MAX_BYTES,
                 timeout=_QUIET_TIMEOUT,
             )
+            return session_id, body
+
+        try:
+            base, token = self._creds()
+            with self.giving_way(rating_key) as hovered:
+                try:
+                    session_id, body = decide()
+                except PlexError:
+                    if not hovered:
+                        raise
+                    # Plex may refuse only because of the hover: it is asked once more.
+                    session_id, body = decide()
         except PlexError:
             known = held is not None and held.known
             until = self._clock() + COPY_FAILURE_KEEP_SECONDS
