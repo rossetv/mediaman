@@ -56,7 +56,7 @@ def _picture(data: bytes) -> Image.Image:
 
 
 def test_a_person_who_set_nothing_has_their_default(viewer, conn):
-    body = viewer.get(_MINE).json()
+    body = viewer.delete(_MINE).json()
     default = drawn.default_choice(_id(conn))
 
     assert (body["kind"], body["choice"], body["default"]) == ("default", None, default)
@@ -76,15 +76,15 @@ def test_a_chosen_drawing_is_shown_until_it_is_removed(viewer, conn):
 
 
 @pytest.mark.parametrize("body", [{"choice": 0}, {"choice": 11}, {"choice": True}, {}])
-def test_only_one_of_the_ten_can_be_chosen(viewer, body):
+def test_only_one_of_the_ten_can_be_chosen(viewer, conn, body):
     assert viewer.put(_MINE, json=body).status_code == 422
-    assert viewer.get(_MINE).json()["kind"] == "default"
+    assert avatars.avatar_url(conn, "viewer") == drawn.url(drawn.default_choice(_id(conn)))
 
 
 def test_a_choice_this_version_has_no_drawing_for_shows_the_default(viewer, conn):
     avatars.set_drawn(conn, _id(conn), 11)
 
-    assert viewer.get(_MINE).json()["url"] == drawn.url(drawn.default_choice(_id(conn)))
+    assert avatars.avatar_url(conn, "viewer") == drawn.url(drawn.default_choice(_id(conn)))
 
 
 @pytest.mark.parametrize(
@@ -262,13 +262,13 @@ def test_each_change_removes_the_photo_it_replaces(viewer, stored):
         (photos.png(5000, 5000), 400, "too_large"),
     ],
 )
-def test_a_refused_photo_changes_nothing(viewer, stored, data, status, error):
+def test_a_refused_photo_changes_nothing(viewer, conn, stored, data, status, error):
     viewer.put(_MINE, json={"choice": 3})
 
     refused = viewer.put(_PHOTO, content=data)
 
     assert (refused.status_code, refused.json()["error"]) == (status, error)
-    assert viewer.get(_MINE).json()["choice"] == 3
+    assert avatars.avatar_url(conn, "viewer") == drawn.url(3)
     assert stored() == set()
 
 
@@ -364,16 +364,16 @@ def test_a_photo_whose_row_cannot_be_written_leaves_no_file(viewer, conn, stored
     assert stored() == set()
 
 
-def test_a_photo_that_cannot_be_kept_leaves_the_avatar_as_it_was(viewer, stored, monkeypatch):
+def test_a_photo_that_cannot_be_kept_leaves_the_avatar_as_it_was(viewer, conn, stored, monkeypatch):
     def full(*_args):
         raise OSError(28, "No space left on device")
 
     viewer.put(_PHOTO, content=photos.png())
-    before = stored(), viewer.get(_MINE).json()
+    before = stored(), avatars.avatar_url(conn, "viewer")
     monkeypatch.setattr(files.os, "replace", full)
 
     assert viewer.put(_PHOTO, content=photos.png()).status_code == 500
-    assert (stored(), viewer.get(_MINE).json()) == before
+    assert (stored(), avatars.avatar_url(conn, "viewer")) == before
 
 
 def test_a_photo_gone_from_the_disk_falls_back_to_the_default(viewer, conn, stored):
@@ -453,7 +453,6 @@ def test_nothing_is_answered_without_a_session(viewer):
 
     answers = [
         viewer.get(url),
-        viewer.get(_MINE),
         viewer.put(_MINE, json={"choice": 1}),
         viewer.put(_PHOTO, content=photos.png()),
         viewer.delete(_MINE),
