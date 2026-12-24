@@ -20,7 +20,6 @@
   ];
   var SET = 6; // outlines while the first set comes: the server says how many a set holds
   var COUNTS = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'];
-  var HIDDEN = 'mm.watch.no-tonight'; // where a device once kept, with the account's mark, that Tonight was hidden
 
   var dur = window.MM.dom.minutes;
 
@@ -38,8 +37,7 @@
 
   /* *opts*: option(node, key) makes a node one of the panel's options, pick(node) highlights one,
      say(text) reads out, open(item) opens a title, gone() follows options that were taken away,
-     hidden is whether the person keeps it hidden, as their account says, and who is the
-     account's mark, under which a device once kept that. */
+     hidden is whether the person keeps it hidden, as their account says. */
   function make(opts) {
     var search = window.MMWatch.search;
     var node = el('section', 'tn');
@@ -98,25 +96,15 @@
     undo.setAttribute('aria-label', 'Undo: show Tonight again');
     undo.addEventListener('click', show);
     var noteBox = folding(note);
-    var key = HIDDEN + (opts.who ? ':' + opts.who : '');
     var known = !!opts.hidden; // what the account last said, or was told
     var saving = 0; // saves not yet answered: what the account says till then is from before
     var hidden = known;
     var noted = false; // hidden while the sheet is open: Undo stands in its place till it closes
-    if (!hidden && stored()) {
-      hidden = true;
-      remember(true);
-    }
-    try { window.localStorage.removeItem(key); } catch (e) { /* storage blocked */ }
 
     function folding(inner) {
       var outer = el('div', 'tn-box');
       outer.appendChild(el('div')).appendChild(inner);
       return outer;
-    }
-
-    function stored() {
-      try { return !!window.localStorage.getItem(key); } catch (e) { return false; }
     }
 
     function remember(on) {
