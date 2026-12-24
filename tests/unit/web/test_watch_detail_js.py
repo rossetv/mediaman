@@ -1135,6 +1135,19 @@ def test_an_up_next_card_pressed_while_a_title_moves_plays_with_a_mouse() -> Non
     }
 
 
+def test_a_click_for_a_new_tab_while_a_title_moves_opens_one_and_leaves_this_page() -> None:
+    asked = {
+        "opened": [["/watch/play/1", "_blank", "noopener"]],
+        "followed": 0,
+        "title": "Brightwater",
+    }
+    assert _run("modifiedPressWhileGrowing") == {
+        "metaKey": asked,
+        "ctrlKey": asked,
+        "shiftKey": asked,
+    }
+
+
 def test_a_title_opened_from_a_suggestion_row_fades_in() -> None:
     assert _run("growNotFromARow") == {"moved": 0, "entering": True}
 

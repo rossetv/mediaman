@@ -213,6 +213,7 @@ function load(opts = {}) {
   /* The small player (watch/hover-play.js), as far as the preview knows it. */
   const streams = [];
   ctx.MMWatch.hoverPlay = {
+    can: () => !opts.noPlayer && !h.lacks,
     start(media, o) {
       const video = media.appendChild(doc.createElement('video'));
       video.className = o.cls;
@@ -319,6 +320,15 @@ const soundButton = (h) => h.pv().querySelector('.pv__trailerbtn');
 const footLook = (h) => [h.pv().classList.contains('is-playing'), soundButton(h).getAttribute('aria-label')];
 
 const scenarios = {
+  async footNoPlayer() {
+    const look = (h) => [h.title(), !!soundButton(h), h.streams.length, !!h.frame()];
+    const h = await foot('resume', { noPlayer: true });
+    /* Learnt only from the player that was asked. */
+    const late = await foot('resume');
+    late.lacks = true;
+    late.streams[0].gone();
+    return { at: look(h), late: look(late) };
+  },
   async footPlays() {
     const h = await foot('resume');
     const first = h.pv().querySelector('.pv__first');
@@ -468,6 +478,27 @@ const scenarios = {
     h.winFire('pagehide');
     return [folding, h.streams[0].stopped];
   },
+  /* A card on its way out has its stream a moment longer: leaving, or a full play, ends it too. */
+  async footGoingOut() {
+    const run = async (out, then) => {
+      const h = await foot('resume');
+      h.streams[0].playing();
+      out(h);
+      const early = h.streams[0].stopped;
+      then(h);
+      return [early, h.streams[0].stopped];
+    };
+    const fade = (h) => h.winFire('resize');
+    const hand = (h) => { h.pv().querySelector('[data-preview-more]').click(); h.doc.querySelector('.pv-menu [data-act="details"]').click(); };
+    const leave = (h) => h.winFire('pagehide');
+    const play = (h) => h.link('resume').click();
+    return {
+      fadingLeft: await run(fade, leave),
+      handedLeft: await run(hand, leave),
+      fadingPlayed: await run(fade, play),
+      handedPlayed: await run(hand, play),
+    };
+  },
   async footPlayPressedEarly() {
     const h = load();
     await h.rest('resume', 500);
@@ -512,12 +543,36 @@ const scenarios = {
   async footDismiss() {
     const h = await foot('resume');
     const pressed = [];
-    h.doc.body.addEventListener('click', (e) => { const b = e.target.closest('[data-watch-dismiss]'); if (b) pressed.push([b.getAttribute('data-watch-dismiss'), b.getAttribute('data-mark-name')]); });
+    h.doc.body.addEventListener('click', (e) => { const b = e.target.closest('[data-watch-dismiss]'); if (b) pressed.push([b.getAttribute('data-watch-dismiss'), b.getAttribute('data-mark-name'), b.hasAttribute('data-up-next')]); });
     h.pv().querySelector('[data-preview-more]').click();
     const items = h.doc.querySelectorAll('.pv-menu [data-act]').map((b) => b.getAttribute('data-act'));
+    const node = h.pv();
     h.doc.querySelector('.pv-menu [data-act="dismiss"]').click();
+    /* Where it stands: its card is about to go, so there is none to fold into. */
+    const faded = ['is-fading', 'is-open'].map((c) => node.classList.contains(c));
     await h.pass(500);
-    return { items: items.filter((i) => i !== 'trailers'), pressed, stopped: h.streams[0].stopped };
+    return { items: items.filter((i) => i !== 'trailers'), pressed, faded, stopped: h.streams[0].stopped };
+  },
+  async footBusy() {
+    const busy = (h) => soundButton(h).getAttribute('aria-busy') === 'true';
+    const h = await foot('resume', { reduced: true });
+    const out = { before: busy(h) };
+    soundButton(h).click();
+    out.pressed = busy(h);
+    h.streams[0].playing();
+    out.playing = busy(h);
+    const failed = await foot('resume', { reduced: true });
+    soundButton(failed).click();
+    failed.streams[0].gone();
+    out.failed = busy(failed);
+    const own = await foot('resume');
+    out.byItself = busy(own);
+    soundButton(own).click();
+    out.pressedWhileLoading = busy(own);
+    const film = await trailer();
+    soundButton(film).click();
+    out.trailer = busy(film);
+    return out;
   },
   /* Scrolled open: its stream goes along, and ends once the page has its own picture. */
   async footScrolled() {

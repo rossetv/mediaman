@@ -338,8 +338,11 @@ const scenarios = {
     h.video().buffered = ranges([[600, 612]]);
     await h.fire('playing', 600);
     await h.tick(1500);
+    /* A hair past where it was stepped to (600.1) is still the step. */
+    await h.fire('timeupdate', 600.13);
+    const hair = h.said.playing;
     await h.fire('timeupdate', 600.4);
-    return h.said.playing;
+    return [hair, h.said.playing];
   },
   async keepsMoving() {
     const h = load();
@@ -433,6 +436,17 @@ const scenarios = {
     h.start();
     await h.answer();
     return { scripts: h.scripts().length, hls: h.hlses.length };
+  },
+  async can() {
+    const of = (h) => h.ctx.MMWatch.hoverPlay.can();
+    const managed = load();
+    managed.ctx.ManagedMediaSource = function () {};
+    const media = load();
+    media.ctx.MediaSource = function () {};
+    /* Once hls.js has come it says, whatever the browser holds. */
+    const said = load({ loaded: true, unsupported: true });
+    said.ctx.MediaSource = function () {};
+    return { neither: of(load()), managed: of(managed), media: of(media), hlsSaysNo: of(said) };
   },
 };
 

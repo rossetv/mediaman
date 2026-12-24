@@ -962,9 +962,34 @@ def test_a_title_plays_by_its_button_alone_where_nothing_should_start_by_itself(
 def test_dismiss_in_an_up_next_preview_takes_that_title_out_of_up_next() -> None:
     assert _run("footDismiss") == {
         "items": ["dismiss", "details"],
-        "pressed": [["movie-1", "Fieldwork"]],
+        "pressed": [["movie-1", "Fieldwork", True]],
+        "faded": [True, True],
         "stopped": True,
     }
+
+
+def test_a_pressed_play_preview_is_busy_until_the_stream_plays_or_fails() -> None:
+    assert _run("footBusy") == {
+        "before": False,
+        "pressed": True,
+        "playing": False,
+        "failed": False,
+        "byItself": False,
+        "pressedWhileLoading": True,
+        "trailer": False,
+    }
+
+
+def test_up_next_offers_no_preview_button_where_no_stream_can_play() -> None:
+    assert _run("footNoPlayer") == {
+        "at": ["Fieldwork", False, 0, False],
+        "late": ["Fieldwork", False, 1, False],
+    }
+
+
+def test_a_preview_fading_or_handed_over_ends_its_stream_as_the_page_is_left_or_played() -> None:
+    ways = ("fadingLeft", "handedLeft", "fadingPlayed", "handedPlayed")
+    assert _run("footGoingOut") == {how: [False, True] for how in ways}
 
 
 def test_a_preview_scrolled_open_keeps_its_stream_until_the_page_has_its_picture() -> None:
