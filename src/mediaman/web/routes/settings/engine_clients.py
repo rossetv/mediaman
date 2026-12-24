@@ -2,7 +2,8 @@
 
 NZBGet is the one kind. An address or a login is saved only once NZBGet answers to it; a
 press that fails saves nothing. A client's password is never sent back: a save answers
-with the row's id. A change that leaves it out, or sends it empty, keeps the stored one. Every route is absent while the engine is off.
+with the row's id. A change that leaves the password out, or sends it empty, keeps the stored
+one. Every route is absent while the engine is off.
 """
 
 from __future__ import annotations
