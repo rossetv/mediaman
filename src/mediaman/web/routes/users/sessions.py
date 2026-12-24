@@ -133,7 +133,7 @@ def api_revoke_other_sessions(
             "message": "Other sessions revoked. You are now logged in with a fresh token.",
         }
     )
-    set_session_cookie(response, new_token, secure=is_request_secure(request), ends_at=ends)
+    set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=ends)
     logger.info("session.revoke_all user=%s revoked=%d", _sanitise_log_field(username), ended)
     security_event(
         conn,

@@ -237,6 +237,6 @@ def force_change_submit(
         return refuse(_Refusal("Current password is incorrect.", "old_password"))
 
     response = RedirectResponse(safe_return_path(next_page) or LANDING_PATH, status_code=302)
-    set_session_cookie(response, new_token, secure=is_request_secure(request), ends_at=ends)
+    set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=ends)
     logger.info("force_password_change.ok user=%s ip=%s", _sanitise_log_field(username), client_ip)
     return response

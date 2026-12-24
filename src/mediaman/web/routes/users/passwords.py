@@ -163,7 +163,7 @@ def api_change_password(
                 "unpaired": unpaired,
             }
         )
-        set_session_cookie(response, new_token, secure=is_request_secure(request), ends_at=ends)
+        set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=ends)
         return response
     logger.warning(
         "password.change_rejected user=%s reason=wrong_old_password", _sanitise_log_field(username)

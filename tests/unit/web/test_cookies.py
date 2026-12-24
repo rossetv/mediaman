@@ -119,7 +119,7 @@ def _app() -> FastAPI:
     @app.post("/out")
     def out(request: Request) -> Response:
         resp = Response(status_code=204)
-        clear_session_cookie(resp, secure=is_request_secure(request))
+        clear_session_cookie(resp, secure=is_request_secure())
         return resp
 
     return app
