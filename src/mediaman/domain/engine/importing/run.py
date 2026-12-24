@@ -1546,7 +1546,13 @@ class Importer:
         if not _mounted(conn, title.root) or unavailable_folder(path, [title.root]) is not None:
             logger.warning("old file %s kept for now: its root folder is not mounted", path)
             return
-        if new is not None and target and _size(target) != new["size_bytes"]:
+        size = _size(target) if target else None
+        whole = new is None or size == new["size_bytes"]
+        if new and target and size and not whole and _still_current(conn, kind, new["id"]):
+            # One remuxed since is whole again where all of it can be read.
+            with contextlib.suppress(NotAVideo):
+                whole = bool(self._read(Path(target)))
+        if not whole:
             logger.warning("old file %s kept for now: the new one is not whole", path)
             return
         if _is_being_placed(conn, path):
