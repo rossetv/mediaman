@@ -114,6 +114,18 @@ def test_where_no_copy_can_be_chosen_the_line_says_so_and_all_of_them_stand_belo
     }  # fmt: skip
 
 
+def test_search_again_has_the_sources_asked_anew_and_opening_the_list_does_not() -> None:
+    told = _run("again")
+    assert told["opened"] == ["season=1"]
+    assert told["pressed"] == {
+        "got": ["season=1&again=1"], "sum": ["2 copies, 2 fit your rules."], "focus": "cp-title",
+    }  # fmt: skip
+    assert told["reopened"] == ["season=1"]
+    # A copy listed is gone: no list found before is shown again.
+    assert told["gone"] == ["season=2"]
+    assert told["empty"] == ["season=2&again=1"]
+
+
 def test_a_pack_that_brings_nothing_new_stands_with_what_cannot_be_chosen() -> None:
     assert _run("nothingNew") == {
         "first": 1,

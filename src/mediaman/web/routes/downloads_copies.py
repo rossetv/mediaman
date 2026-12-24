@@ -36,11 +36,12 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.tv.cast.tracks import LANGUAGES
 from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.downloads_act import _ITEM_ACTION_LIMITER
-from mediaman.web.routes.watch.languages_api import _COPY_SEARCH_LIMITER, _engine_or_refusal
+from mediaman.web.routes.watch.languages_api import _engine_or_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,9 @@ router = APIRouter()
 _KEY = re.compile(r"(movie|tv)-([1-9][0-9]{0,9})")
 #: The most copies a look lists.
 _MOST = 200
+#: Only looks that ask the indexers count: enough to go through every season of a long show, and
+#: an end to a page that asks by itself.
+_LOOK_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, max_per_day=600, key="actor")
 
 _Number = Annotated[int | None, Query(ge=0, le=100_000)]
 
@@ -65,21 +69,24 @@ def copies(
     key: str,
     season: _Number = None,
     episode: _Number = None,
+    again: bool = False,
     admin: str = Depends(get_current_admin),
 ) -> Response:
-    """Every copy on offer for the film, season or episode, with why each is not taken. Changes
-    nothing."""
-    if not _COPY_SEARCH_LIMITER.check(admin):
-        return _throttled(
-            _COPY_SEARCH_LIMITER.retry_after(admin), refusal(_COPY_SEARCH_LIMITER, admin)
-        )
+    """Every copy on offer for the film, season or episode, with why each is not taken: what was
+    found a moment ago as it stands now, or with *again* a new search. Changes nothing."""
     found = _asked(key, season, episode)
     if isinstance(found, Response):
         return found
     engine, title_key, title = found
     try:
-        offers = engine.offers(title_key, season, episode)
         queue = [q for q in engine.queue() if q.key == title_key and _is_of(q, season, episode)]
+        coming = [q for q in queue if q.status is not QueueStatus.SEARCHING]
+        offers = None if again else engine.known_offers(title_key, season, episode)
+        # That there is none is no longer so once one is on its way.
+        if offers is None or (coming and not offers.releases):
+            if not _LOOK_LIMITER.check(admin):
+                return _throttled(_LOOK_LIMITER.retry_after(admin), refusal(_LOOK_LIMITER, admin))
+            offers = engine.offers(title_key, season, episode)
     except DailyLimitUsed as exc:
         midnight = now_utc().replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         return respond_err("day_used", status=503, message=str(exc), again_at=midnight.isoformat())
@@ -90,7 +97,6 @@ def copies(
         logger.warning("downloads.copies_failed key=%r error=%s", key, type(exc).__name__)
         said = "No search source answered. Try again in a few minutes."
         return respond_err("no_answer", status=503, message=said)
-    coming = [q for q in queue if q.status is not QueueStatus.SEARCHING]
     looks = [q.next_search_at for q in queue if q.next_search_at is not None]
     # Those that fit first, and those that can't be chosen last, so that they are what is left
     # out of a long list; each part keeps the engine's order, best first.

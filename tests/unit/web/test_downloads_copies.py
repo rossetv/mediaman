@@ -23,6 +23,7 @@ from mediaman.domain.engine.api import (
     PickNotServed,
     TitleKey,
 )
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.indexers.newznab import NewznabError
 from mediaman.domain.engine.library import store
@@ -35,7 +36,6 @@ from mediaman.web.repository import activity
 from mediaman.web.repository.history import Filters, Viewer, history_page, viewer_for
 from mediaman.web.routes import downloads_act, downloads_copies
 from mediaman.web.routes.history import _build_item
-from mediaman.web.routes.watch import languages_api
 from tests.unit.domain.engine.search.everyday_home import NOW, post
 from tests.unit.domain.engine.search.test_by_hand import (  # noqa: F401 - fixtures
     LARGE,
@@ -48,7 +48,7 @@ from tests.unit.domain.engine.search.test_by_hand import (  # noqa: F401 - fixtu
     home,
 )
 
-_LIMITERS = (languages_api._COPY_SEARCH_LIMITER, downloads_act._ITEM_ACTION_LIMITER)
+_LIMITERS = (downloads_copies._LOOK_LIMITER, downloads_act._ITEM_ACTION_LIMITER)
 
 
 @pytest.fixture(autouse=True)
@@ -122,6 +122,7 @@ def _show(home, episodes=((1, 1), (1, 2))) -> str:
 
 
 def _look(who: TestClient, key: str, **scope: int):
+    """The copies, as "See the copies" asks for them; with ``again=1`` as "Search again" does."""
     return who.get(f"/api/downloads/{key}/copies", params=scope)
 
 
@@ -393,18 +394,160 @@ def test_a_press_from_another_site_is_refused(home, admin):
 @pytest.mark.parametrize(
     ("limiter", "press"),
     [
-        (languages_api._COPY_SEARCH_LIMITER, lambda who: _look(who, "movie-4040")),
-        (downloads_act._ITEM_ACTION_LIMITER, lambda who: _take(who, "movie-4040", "0" * 16)),
+        (downloads_copies._LOOK_LIMITER, _look),
+        (downloads_act._ITEM_ACTION_LIMITER, lambda who, key: _take(who, key, "0" * 16)),
     ],
 )
-def test_presses_sent_too_often_are_refused_with_how_long_to_wait(admin, limiter, press):
+def test_presses_sent_too_often_are_refused_with_how_long_to_wait(home, admin, limiter, press):
+    key = _film(home)
+    indexer = home.indexer(post(WEB))
     for _ in range(limiter._max_attempts):
         limiter.check("alex")
 
-    reply = press(admin)
+    reply = press(admin, key)
 
     assert _refused(reply) == (429, "too_many_requests")
     assert reply.json()["retry_after"] > 0
+    assert indexer.searched == 0
+
+
+@pytest.mark.parametrize("posts", [(WEB, LARGE), ()], ids=["copies", "none"])
+def test_a_list_opened_again_soon_asks_no_source_and_search_again_does(home, admin, posts):
+    key = _film(home)
+    indexer = home.indexer(*map(post, posts))
+    first = _copies(_look(admin, key))
+    asked = indexer.searched
+    home.now += timedelta(minutes=9)
+
+    again = _copies(_look(admin, key))
+
+    assert (again, indexer.searched) == (first, asked)
+    assert asked > 0
+
+    indexer.posts.append(post(OTHER))
+    found = _copies(_look(admin, key, again=1))
+
+    assert set(found) == {*posts, OTHER}
+    assert indexer.searched > asked
+    # What the new look found is what the next opening shows.
+    asked = indexer.searched
+    assert (_copies(_look(admin, key)), indexer.searched) == (found, asked)
+
+
+def test_a_list_opened_again_later_is_looked_for_anew(home, admin):
+    key = _film(home)
+    indexer = home.indexer(post(WEB))
+    _look(admin, key)
+    indexer.posts.append(post(OTHER))
+    home.now += timedelta(minutes=10)
+
+    assert set(_copies(_look(admin, key))) == {WEB, OTHER}
+
+
+def test_a_list_opened_again_is_judged_by_the_rules_the_room_and_the_files_of_now(
+    home, admin, conn, monkeypatch
+):
+    key = _film(home)
+    indexer = home.indexer(post(WEB), post(OTHER))
+    before = _copies(_look(admin, key))
+    asked = indexer.searched
+    film = conn.execute("SELECT id FROM engine_movies").fetchone()[0]
+    store.add_movie_file(conn, film, "x.mkv", NOW.isoformat(), quality_name="HDTV-720p")
+    conn.execute("UPDATE engine_quality_profiles SET max_quality = 'WEBDL-1080p'")
+    conn.commit()
+    monkeypatch.setattr(unwritten, "free_on", lambda _folder: 0)
+    monkeypatch.setattr(allowance, "room_after_removals", lambda *_args: lambda _slots: 10**15)
+
+    after = _copies(_look(admin, key))
+
+    def told(of):
+        return {n: (c["fits"], c["waits_for_room"], c["replaces"]) for n, c in of.items()}
+
+    assert told(before) == {WEB: (True, False, False), OTHER: (True, False, False)}
+    assert told(after) == {WEB: (True, True, True), OTHER: (False, True, True)}
+    assert indexer.searched == asked
+
+
+def test_twenty_seasons_opened_one_after_the_other_and_again_meet_no_limit(home, admin):
+    key = _show(home, tuple((season, 1) for season in range(1, 21)))
+    indexer = home.indexer(post(PACK, gb=3))
+
+    first = [_look(admin, key, season=n) for n in range(1, 21)]
+    asked = indexer.searched
+    second = [_look(admin, key, season=n) for n in range(1, 21)]
+
+    assert {r.status_code for r in first + second} == {200}
+    assert [r.json() for r in first] == [r.json() for r in second]
+    assert [bool(r.json()["copies"]) for r in first] == [True] + [False] * 19
+    assert indexer.searched == asked
+
+
+def test_a_look_a_source_did_not_answer_is_made_anew(home, admin):
+    key = _film(home)
+    home.indexer(post(WEB))
+    silent = home.indexer(post(OTHER))
+    silent.error = OSError("down")
+    assert _look(admin, key).json()["unheard"] == [{"name": "Indexer 2", "why": "no_answer"}]
+    silent.error = None
+    # Past the rest a failed indexer is given.
+    home.now += timedelta(minutes=9)
+
+    body = _look(admin, key)
+
+    assert set(_copies(body)) == {WEB, OTHER}
+    assert body.json()["unheard"] == []
+
+
+def test_a_look_that_lacks_only_a_source_used_up_for_the_day_is_shown_again(home, admin):
+    key = _film(home)
+    indexer = home.indexer(post(WEB))
+    spent = home.indexer(post(OTHER), daily_query_limit=1)
+    home.status.begin_query(spent.id, query_limit=1, grab_limit=None)
+    first = _look(admin, key).json()
+    asked = indexer.searched
+
+    assert first["unheard"] == [{"name": "Indexer 2", "why": "day_used"}]
+    assert (_look(admin, key).json(), indexer.searched) == (first, asked)
+
+
+def test_an_indexer_taken_away_takes_its_copies_from_the_list(home, admin):
+    key = _film(home)
+    stays, goes = home.indexer(post(WEB)), home.indexer(post(OTHER))
+    before = _copies(_look(admin, key))
+    asked = stays.searched
+    # They are read again every few minutes, mostly unchanged.
+    home.parts[0].set_indexers(list(home.slots.values()))
+    assert (_copies(_look(admin, key)), stays.searched) == (before, asked)
+
+    home.parts[0].set_indexers([home.slots[stays.id]])
+
+    assert (set(before), set(_copies(_look(admin, key)))) == ({WEB, OTHER}, {WEB})
+    assert goes.searched == asked
+
+
+def test_that_there_was_no_copy_is_not_said_again_once_one_is_on_its_way(home, admin, conn):
+    key = _film(home)
+    indexer = home.indexer()
+    assert _copies(_look(admin, key)) == {}
+    indexer.posts.append(post(WEB))
+    home.press(Unit("movie", conn.execute("SELECT id FROM engine_movies").fetchone()[0]))
+    assert home.client.sent == [WEB]
+
+    body = _look(admin, key).json()
+
+    assert [c["release"] for c in body["copies"]] == [c["release"] for c in body["coming"]] == [WEB]
+
+
+def test_once_a_copy_turns_out_to_be_gone_the_next_look_asks_anew(home, admin):
+    key = _film(home)
+    indexer = home.indexer(post(WEB))
+    _look(admin, key)
+    asked = indexer.searched
+
+    assert _refused(_take(admin, key, "0" * 16)) == (409, "search_again")
+
+    _look(admin, key)
+    assert indexer.searched > asked
 
 
 def test_the_copies_left_out_of_a_long_list_are_first_those_that_cannot_be_chosen(

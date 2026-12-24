@@ -519,6 +519,11 @@ class LiveEngine:
     ) -> api.Offers:
         return self._parts.runner.offers(key, season, episode)
 
+    def known_offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> api.Offers | None:
+        return self._parts.runner.known_offers(key, season, episode)
+
     def last_choice(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> api.LastChoice | None:
@@ -539,7 +544,7 @@ class LiveEngine:
             raise EngineUnavailable("no download client is set up")
         runner = self._parts.runner
         # Presses take turns, so that a second sees what the first set going.
-        with self._choosing:
+        with self._choosing, runner.forgets_a_look_past(key):
             conn = self._conn()
             take = runner.chosen_copy(key, copy_id, season, episode)
             if here := self._on_its_way(conn, take):

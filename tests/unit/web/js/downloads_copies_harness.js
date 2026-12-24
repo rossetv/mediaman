@@ -117,6 +117,34 @@ const scenarios = {
       mixed: await of([not(1, [BIG]), dead(2)]) };
   },
 
+  // "Search again" beside the sum, and a list whose copy turned out to be gone.
+  async again() {
+    const p = page();
+    const row = { key: 'tv-9', kind: 'show', title: 'Small Hours', season: null, seasons: [1, 2], copies: true, eps: [] };
+    const got = () => p.sent.got.splice(0).map((g) => g.url.split('?')[1]);
+    await p.open(row);
+    const out = { opened: got() };
+    p.server.get = () => found([copy(1), copy(2)]);
+    await p.press(p.all('.cp-again')[0]);
+    out.pressed = { got: got(), sum: p.words('.cp-sum'), focus: p.doc.activeElement.className };
+    p.pane.close();
+    await p.open(row);
+    out.reopened = got();
+    await p.press(p.byWords('.cp-seasons .fpill', 'Season 2'));
+    await p.press(p.byWords('.cp-seasons .fpill', 'Season 1'));
+    got();
+    p.server.post = () => { throw new APIError('gone', 'Said of gone.', 409); };
+    await p.press(p.all('.cp__get')[0]);
+    await p.press(p.byWords('.cp-seasons .fpill', 'Season 2'));
+    out.gone = got();
+    p.server.get = () => found([]);
+    await p.press(p.all('.cp-again')[0]);
+    got();
+    await p.press(p.all('.cp-none .btn')[0]);
+    out.empty = got();
+    return out;
+  },
+
   // A season pack that would bring nothing.
   async nothingNew() {
     const p = page();

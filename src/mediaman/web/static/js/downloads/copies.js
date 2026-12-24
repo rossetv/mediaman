@@ -156,7 +156,7 @@
       function () { choose(pane, c); }, { 'aria-disabled': busy ? 'true' : null, 'data-f': 'get-' + c.id });
     return el('div', 'cp__acts', [
       err ? el('p', 'cp__err', err.words, { role: 'alert', tabindex: '-1' }) : null,
-      err && err.again ? button('btn btn--secondary', 'Search again', function () { search(pane); }, { 'data-f': 'again-' + c.id }) : null,
+      err && err.again ? button('btn btn--secondary', 'Search again', function () { again(pane); }, { 'data-f': 'again-' + c.id }) : null,
       err && err.back ? button('btn btn--secondary', 'Back to Downloads', function () { pane.host.back(); }) : null,
       err && (err.again || err.back) ? null : get
     ]);
@@ -311,11 +311,11 @@
     window.setTimeout(function () { pane.status.textContent = words; }, 60);
   }
 
-  function none(pane, title, lines, again) {
+  function none(pane, title, lines, press) {
     pane.body.textContent = '';
     pane.body.appendChild(el('div', 'cp-none', [el('h3', '', title)].concat(
       lines.filter(Boolean).map(function (words) { return el('p', '', words); }),
-      again ? button('btn btn--secondary', again, function () { search(pane); }) : null
+      press ? button('btn btn--secondary', press, function () { again(pane); }) : null
     )));
     say(pane, [title].concat(lines.filter(Boolean)).join('. '));
   }
@@ -333,7 +333,10 @@
     }
     var words = summary(copies);
     pane.results = el('div', 'cp-results');
-    pane.body.appendChild(el('p', 'cp-sum', words));
+    pane.body.appendChild(el('div', 'cp-top', [
+      el('p', 'cp-sum', words),
+      button('cp-again', 'Search again', function () { again(pane); })
+    ]));
     notes(answer).forEach(function (note) { pane.body.appendChild(note); });
     var some = copies.some(canChoose);
     var others = copies.filter(function (c) { return !c.fits && (c.can_choose || !some); });
@@ -362,14 +365,17 @@
     }
   }
 
-  /* Looks again, whatever is known. */
-  function search(pane) {
+  /* Has the sources asked anew. The button pressed goes, so the keyboard is taken to the title, as
+     when the list was opened. */
+  function again(pane) {
     delete pane.found[pane.season];
-    look(pane);
+    pane.title.focus({ preventScroll: true });
+    look(pane, true);
   }
 
-  /* Shows the copies of the season that is chosen: those known, else it asks for them. */
-  function look(pane) {
+  /* Shows the copies of the season that is chosen: those known, else it asks for them; *anew*, not
+     for those the server found a moment ago. */
+  function look(pane, anew) {
     var season = pane.season;
     window.clearTimeout(pane.slow);
     pane.answer = pane.results = pane.failed = pane.open = null;
@@ -377,7 +383,7 @@
     pane.max = FIRST;
     pane.dead = false;
     if (pane.found[season]) return show(pane, pane.found[season]);
-    if (!pane.sent[season]) ask(pane, season);
+    if (!pane.sent[season]) ask(pane, season, anew);
     waiting(pane, pane.sent[season]);
   }
 
@@ -395,17 +401,19 @@
     }, Math.max(0, since + SLOW_MS - Date.now()));
   }
 
-  function ask(pane, season) {
-    var url = pane.url;
+  function ask(pane, season, anew) {
+    var asked = [];
     if (season != null) {
       var numbers = lacking(pane.row, season);
       var episode = pane.several ? (numbers.length === 1 ? numbers[0] : null) : pane.row.episode;
-      url += '?season=' + season + (episode == null ? '' : '&episode=' + episode);
+      asked.push('season=' + season);
+      if (episode != null) asked.push('episode=' + episode);
     }
+    if (anew) asked.push('again=1');
     var signal = pane.asking.signal;
     pane.sent[season] = Date.now();
     // Sent once, as each search counts against the day's: a keepalive read is never asked again.
-    window.MM.api.get(url, { signal: signal, limit: LIMIT_MS, keepalive: true }).then(function (answer) {
+    window.MM.api.get(pane.url + (asked.length ? '?' + asked.join('&') : ''), { signal: signal, limit: LIMIT_MS, keepalive: true }).then(function (answer) {
       if (signal.aborted) return;
       delete pane.sent[season];
       pane.found[season] = answer;
@@ -454,6 +462,8 @@
       if (now === pane) pane.host.back();
     }, function (err) {
       var told = advice(err);
+      // A copy listed is gone, so what was found before is told no more.
+      if (told.again) pane.found = {};
       // Without an answer it is not known that nothing changed.
       var said = window.MM.api.messageOf(err, 'That didn’t go through.');
       var unchanged = err.status && said.indexOf('Nothing changed') < 0 ? 'Nothing changed.' : '';
@@ -507,6 +517,7 @@
       found: {},
       sent: {},
       asking: new window.AbortController(),
+      title: title,
       status: el('p', 'sr-only', null, { role: 'status' }),
       body: el('div')
     };
