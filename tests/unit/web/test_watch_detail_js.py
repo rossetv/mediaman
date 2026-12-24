@@ -1112,6 +1112,29 @@ def test_a_slow_title_grows_with_its_cards_poster_till_its_own_picture_comes() -
     assert (out["come"]["fill"], out["come"]["poster"], out["come"]["loaded"]) == (None, None, True)
 
 
+def test_a_title_grows_out_of_a_card_at_the_leads_foot_and_shrinks_back_into_it() -> None:
+    out = _run("growsFromTheFoot")
+    card = "/api/poster/77?kind=art&w=640"
+    # The same box as the poster card's: the card's picture, not the whole link.
+    assert out["growing"] == "translate(-50px, 460px) scale(0.20930232558139536)"
+    assert out["shrinking"] == out["growing"]
+    # A wide picture stands where the wide one comes, never in the poster's place.
+    assert out["standing"] == {"art": card, "fill": None, "poster": None, "loaded": True}
+    assert out["coming"]["art"] not in (None, card)
+    assert (out["coming"]["fill"], out["coming"]["poster"], out["coming"]["loaded"]) == (
+        None,
+        None,
+        True,
+    )
+
+
+def test_an_up_next_card_pressed_while_a_title_moves_plays_with_a_mouse() -> None:
+    assert _run("footPressedWhileGrowing") == {
+        "mouse": {"followed": ["/watch/play/1"], "title": "Brightwater"},
+        "touch": {"followed": [], "title": "Meridian"},
+    }
+
+
 def test_a_title_opened_from_a_suggestion_row_fades_in() -> None:
     assert _run("growNotFromARow") == {"moved": 0, "entering": True}
 

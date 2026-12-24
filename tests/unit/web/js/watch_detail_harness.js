@@ -143,7 +143,8 @@ const LIB_MOVIE = base({
    broken-poster.js does it. */
 function settlePicture(img, how) {
   if (how !== 'wide') img.setAttribute('data-broken', '');
-  (how === 'failed' ? img.onerror : img.onload)();
+  const heard = how === 'failed' ? img.onerror : img.onload;
+  if (heard) heard(); // none on a picture only standing in
 }
 function hero(p) {
   const look = (name) => { const n = p.q('[data-ttl-part="' + name + '"]'); return n.hidden ? null : n.getAttribute('src'); };
@@ -2409,7 +2410,8 @@ function growing(opts = {}) {
   p.anims = anims;
   p.boxes = boxes;
   p.ctx.CSS = { supports: () => true };
-  p.ctx.getComputedStyle = (n) => ({ getPropertyValue: () => '', display: 'block', borderTopLeftRadius: n.classList.contains('watch-card__poster') ? '8px' : '12px',
+  const pictureOf = (n) => n.classList.contains('watch-card__poster') || n.classList.contains('watch-lead__pic');
+  p.ctx.getComputedStyle = (n) => ({ getPropertyValue: () => '', display: 'block', borderTopLeftRadius: pictureOf(n) ? '8px' : '12px',
     transform: 'matrix(0.5, 0, 0, 0.5, 10, 20)', clipPath: 'inset(1px 2px 3px 4px)', opacity: '0.6' });
   Node.prototype.animate = function (frames, o) {
     const a = { node: this, frames, o, onfinish: null, cancelled: false, cancel() { this.cancelled = true; } };
@@ -2418,7 +2420,7 @@ function growing(opts = {}) {
   };
   Node.prototype.getBoundingClientRect = function () {
     const link = this.parentNode && this.parentNode.getAttribute && this.parentNode.getAttribute('data-title-ref');
-    const b = this.classList.contains('watch-card__poster') && boxes[link];
+    const b = pictureOf(this) && boxes[link];
     if (b) return { ...b, right: b.left + b.width, bottom: b.top + b.height };
     const s = p.sheet;
     if (this.classList.contains('ttl__sheet')) return { ...s, right: s.left + s.width, bottom: s.top + s.height };
@@ -2521,9 +2523,9 @@ scenarios.growInterrupted = async () => {
 
 /* A click at *x*,*y* on *target* as a browser runs it: the listeners that capture from the document down,
    then those that bubble back up, until one stops it. */
-function press(p, target, x = 300, y = 590) {
+function press(p, target, x = 300, y = 590, over = {}) {
   const e = { type: 'click', target, button: 0, detail: 1, clientX: x, clientY: y, defaultPrevented: false, stopped: false,
-    preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...over };
   const up = [];
   for (let a = target; a && a !== p.doc; a = a.parentNode) up.push(a);
   const run = (listeners, capture) => {
@@ -2698,6 +2700,61 @@ scenarios.growStandInLoadsLate = async () => {
     await settle();
     return { waiting, come: primary(p) && primary(p).text };
   } finally { p.end(); }
+};
+
+/* The page of growing() with Meridian's card swapped for one at the lead's foot that plays. */
+function atTheFoot(opts) {
+  const p = growing({ lead: true, ...opts });
+  p.doc.querySelector('[data-title-ref="tmdb-movie-77"]').closest('.watch-card').remove();
+  p.foot = p.doc.querySelector('.watch-rows').appendChild(build(p.doc, ['article', { class: 'watch-card watch-lead__th' },
+    ['a', { class: 'watch-lead__go', href: '/watch/play/1', 'data-play': '/watch/play/1', 'data-title-ref': 'tmdb-movie-77' },
+      ['span', { class: 'watch-lead__pic' }, ['img', { src: '/api/poster/77?kind=art&w=640' }]]]])).querySelector('a');
+  Object.assign(p.foot.querySelector('img'), { complete: true, naturalWidth: 640 });
+  return p;
+}
+
+// Opened by a finger from a card at the lead's foot: it grows out of that card's picture, which stands where
+// the title's wide one comes, and closed it shrinks back into it.
+scenarios.growsFromTheFoot = async () => {
+  let answer;
+  const p = atTheFoot({ pictures: 'pending', routes: { '/api/watch/title/tmdb-movie-77': () => new Promise((r) => { answer = r; }) } });
+  try {
+    click(p.doc, p.foot, { pointerType: 'touch', detail: 1 });
+    await settle();
+    const grow = p.moves()[0];
+    const growing = grow && grow.frames[0].transform;
+    const standing = hero(p);
+    answer(JSON.parse(JSON.stringify({ ...MOVIE_DL, backdrop_url: '/img/wide.jpg' })));
+    await settle();
+    const coming = hero(p);
+    grow.onfinish();
+    p.ctx.history.back();
+    await settle();
+    const shrink = p.moves()[1];
+    return { growing, standing, coming, shrinking: shrink && shrink.frames[shrink.frames.length - 1].transform };
+  } finally { p.end(); }
+};
+
+// While a title is still on the move, a press on a card that plays does what it does at rest.
+scenarios.footPressedWhileGrowing = async () => {
+  const out = {};
+  Node.prototype.click = function () { click(this.ownerDocument, this, { detail: 0 }); };
+  try {
+    for (const pointerType of ['mouse', 'touch']) {
+      const p = atTheFoot();
+      try {
+        await openCard(p, 'show-300');
+        const followed = [];
+        p.doc.addEventListener('click', (e) => { if (e.target === p.foot && !e.defaultPrevented) followed.push(e.target.getAttribute('href').split('?')[0]); });
+        p.under = [p.foot.querySelector('.watch-lead__pic')];
+        p.doc.listeners.pointerdown.forEach((fn) => fn({ pointerType, target: p.ttl() }));
+        press(p, p.ttl(), 300, 590, { pointerType });
+        await settle();
+        out[pointerType] = { followed, title: p.text('#ttl-title') };
+      } finally { p.end(); }
+    }
+  } finally { delete Node.prototype.click; }
+  return out;
 };
 
 // A search suggestion row, a strip of words, is no card to grow out of: its title fades in and out as before.
