@@ -42,7 +42,6 @@ from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.engine.current import DOWNLOADS_OFF
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.platform.rate_limit import get_client_ip
@@ -55,6 +54,7 @@ from mediaman.platform.rate_limit.instances import (
 )
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER as _SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import (
+    configured_delete_roots,
     delete_state,
     disk_usage_allowed_roots,
     resolve_safe_readonly_path,
@@ -810,7 +810,7 @@ def api_disk_usage(
         return respond_err("not_allowed", status=403, message="This page may not read this folder.")
     if usage is _MISSING:
         return respond_err("not_found", status=404, message="Folder not found.")
-    roots = read_delete_allowed_roots_setting(get_db(), quiet=True)
+    roots = configured_delete_roots()
     states = _delete_checks.read_all(files, lambda folder: delete_state(folder, roots))
     deletable = {folder: state for folder, state in states.items() if state is not None}
     return JSONResponse({**usage, "deletable": deletable})

@@ -91,9 +91,7 @@ def _insert_pending_deletion(conn, *, media_id="m1", execute_at=None):
 
 class TestNoAllowedRoots:
     def test_skips_deletion_when_roots_not_configured(self, conn, tmp_path, monkeypatch):
-        # Ensure no roots in DB or env.
-        conn.execute("DELETE FROM settings WHERE key='delete_allowed_roots'")
-        conn.commit()
+        # Ensure no roots are configured.
         monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
 
         real_file = tmp_path / "film.mkv"
@@ -246,7 +244,6 @@ class TestRecoverStuckDeletions:
             recover_stuck_deletions(conn)
 
         text = " ".join(r.getMessage() for r in caplog.records)
-        assert "delete_allowed_roots" in text
         assert "MEDIAMAN_DELETE_ROOTS" in text
 
     @pytest.mark.parametrize("root_state", ["missing", "empty"])

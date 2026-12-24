@@ -30,12 +30,12 @@ from starlette.responses import Response
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
+from mediaman.platform.storage import configured_delete_roots
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso, now_utc
 from mediaman.web.responses import not_found, respond_err, respond_ok
@@ -256,7 +256,7 @@ def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Foun
     found = health_check.find(
         conn,
         secret_key,
-        read_delete_allowed_roots_setting(conn, quiet=True),
+        configured_delete_roots(),
         mode=mode,
         now=now,
         started=mode != "on" or engine is not None,

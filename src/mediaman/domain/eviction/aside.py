@@ -23,9 +23,8 @@ from collections.abc import Hashable
 
 from mediaman.domain.eviction import removing
 from mediaman.domain.eviction.removed import note_removal
-from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.platform.db import close_db, get_db
-from mediaman.platform.storage import remove_set_aside, set_aside
+from mediaman.platform.storage import configured_delete_roots, remove_set_aside, set_aside
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.mounts import disk_key
 from mediaman.shared.settings_reader import get_setting
@@ -54,7 +53,7 @@ def folders(conn: sqlite3.Connection) -> set[str]:
         cfg.get("path") if isinstance(cfg, dict) else None
         for cfg in (thresholds.values() if isinstance(thresholds, dict) else ())
     ]
-    paths += read_delete_allowed_roots_setting(conn, quiet=True)
+    paths += configured_delete_roots()
     return {os.path.normpath(p.strip()) for p in paths if isinstance(p, str) and p.strip()}
 
 

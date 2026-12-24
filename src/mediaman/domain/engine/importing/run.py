@@ -133,10 +133,10 @@ from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner._sync_library import mark_replaced
 from mediaman.domain.library.scanner.removal import listed_for_another
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.storage import (
     DeletionRefused,
     TrackedFilesResult,
+    configured_delete_roots,
     delete_tracked_files,
     unavailable_folder,
 )
@@ -1646,7 +1646,7 @@ class Importer:
         try:
             done = self._delete(
                 [{"path": path, "size": row["size_bytes"]}],
-                allowed_roots=read_delete_allowed_roots_setting(conn),
+                allowed_roots=configured_delete_roots(),
                 protected_paths=protected,
                 note=functools.partial(note_removal, conn),
             )
@@ -1832,7 +1832,7 @@ class Importer:
         try:
             done = self._delete(
                 [{"path": path, "size": 0}],
-                allowed_roots=read_delete_allowed_roots_setting(conn),
+                allowed_roots=configured_delete_roots(),
                 protected_paths=_current_paths(conn, grab, path),
                 note=functools.partial(note_removal, conn),
             )
@@ -1853,7 +1853,7 @@ class Importer:
         try:
             done = self._delete(
                 [{"path": aside, "size": 0}],
-                allowed_roots=read_delete_allowed_roots_setting(conn),
+                allowed_roots=configured_delete_roots(),
                 protected_paths=_current_paths(conn, grab),
                 note=functools.partial(note_removal, conn),
             )

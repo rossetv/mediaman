@@ -396,16 +396,14 @@ class LiveEngine:
 
     def health(self) -> api.Health:
         from mediaman.domain.engine import health_check
-        from mediaman.domain.library.scanner.repository.settings import (
-            read_delete_allowed_roots_setting,
-        )
+        from mediaman.platform.storage import configured_delete_roots
 
         conn = self._conn()
         client = self._client()
         found = health_check.find(
             conn,
             self._secret_key,
-            read_delete_allowed_roots_setting(conn, quiet=True),
+            configured_delete_roots(),
             mode=self._parts.mode,
             now=self._clock(),
             paused=None if client is None else partial(self._paused, client),
