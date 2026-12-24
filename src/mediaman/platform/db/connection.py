@@ -98,7 +98,7 @@ SCHEMA_VERSION = 39
 _V34_IMAGE = "rossetv/mediaman:sha-7fc9dcbb787b841c02d3ded522f7fbf67f3e41f1"
 _V36_IMAGE = "rossetv/mediaman:sha-8414ba2fff2979d5da43c5d37c4652057e9eecb6"
 _LAST_V36_IMAGE = "ghcr.io/rossetv/mediaman:sha-04ad695443fb463900d94810cfba16f024f056d9"
-_V39_IMAGE = "ghcr.io/rossetv/mediaman:sha-0000000000000000000000000000000000000000"
+_V39_IMAGE = "ghcr.io/rossetv/mediaman:sha-35b3bffcbf6f68c10c37aa41e4b85c6c1e2d2ccb"
 
 
 class SchemaTooOldError(RuntimeError):
