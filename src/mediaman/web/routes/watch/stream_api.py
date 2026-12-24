@@ -76,11 +76,11 @@ from mediaman.domain.tv.cast.tickets import Recipe, Ticket, get_ticket_store
 from mediaman.domain.tv.cast.tracks import Pick, Track, is_text, resolve, tracks_of
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.cookies import require_session_token
 from mediaman.web.encoding import takes_gzip
 from mediaman.web.repository import track_choices
+from mediaman.web.repository.watch_library import scanned_library_ids
 from mediaman.web.repository.watch_progress import (
     CREDIT_SECONDS,
     WATCHED_FRACTION,
@@ -215,14 +215,9 @@ class _StopRequest(BaseModel):
     played_s: float = Field(ge=0)
 
 
-def _scanned_library_ids(conn: sqlite3.Connection) -> list[str]:
-    libs = get_setting(conn, "plex_libraries", default=[])
-    return [str(v) for v in libs] if isinstance(libs, list) else []
-
-
 def playable_here(conn: sqlite3.Connection, item: PlexItem) -> bool:
     """Whether *item* is a movie or episode of the scanned libraries, which alone play."""
-    return item.type in ("movie", "episode") and is_in_libraries(item, _scanned_library_ids(conn))
+    return item.type in ("movie", "episode") and is_in_libraries(item, scanned_library_ids(conn))
 
 
 def refuse_another_title(

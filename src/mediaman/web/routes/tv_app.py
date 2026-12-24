@@ -584,7 +584,7 @@ def _found(
             if film and film[1] == "movie":
                 held = catalog.held_details("movie", int(film[2])) or {}
                 if home := held.get("home_date"):
-                    told["release_date"], told["at_home"] = home, True
+                    told["release_date"] = home
                     told["comes"] = card_words.date_words("movie", home, at_home=True)
         # Held, and not listed by Plex: the web's card of it says why.
         says = raw.get("download_says")

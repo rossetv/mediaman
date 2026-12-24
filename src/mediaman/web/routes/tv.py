@@ -102,7 +102,6 @@ from mediaman.web.routes.watch.stream_api import (
     _gone_answer,
     _guarded_start,
     _save,
-    _scanned_library_ids,
     _StreamRoute,
     _window_of,
     plex_failure,
@@ -1387,7 +1386,7 @@ def _start_on(
             return plex_failure(exc)
         items[:] = [item]
         if item.type not in ("movie", "episode") or not is_in_libraries(
-            item, _scanned_library_ids(conn)
+            item, scanned_library_ids(conn)
         ):
             return respond_err("not_found", status=404)
         place = start_s

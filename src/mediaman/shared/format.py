@@ -239,15 +239,6 @@ def media_type_badge(media_type: str | None) -> tuple[str, str]:
     return badge, mt.upper()
 
 
-def calendar_days_until(target: datetime, now: datetime) -> int:
-    """UTC calendar days from *now* to *target*; negative once *target*'s date has passed.
-
-    Calendar days, not elapsed time, so the count agrees with the date shown beside it:
-    0 means later today, 1 means tomorrow.
-    """
-    return (target.astimezone(UTC).date() - now.astimezone(UTC).date()).days
-
-
 def days_ago(value: str | None) -> str:
     """Return a human-readable "N days ago" string for an ISO timestamp.
 
