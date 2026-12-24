@@ -1507,8 +1507,10 @@ class Importer:
             files = _FILES[kind][1]
             # One of an evicted title is seen to as its last grab's.
             for file_id, tracking in conn.execute(
-                "SELECT f.id, (SELECT tracking_id FROM engine_grabs WHERE kind = ?1"
-                f" AND title_id = f.{owner} ORDER BY id = n.imported_from_grab_id DESC, id DESC)"
+                "SELECT f.id, coalesce((SELECT tracking_id FROM engine_grabs WHERE kind = ?1"
+                f" AND title_id = f.{owner} AND id = n.imported_from_grab_id),"
+                " (SELECT tracking_id FROM engine_grabs WHERE kind = ?1"
+                f" AND title_id = f.{owner} ORDER BY id DESC LIMIT 1))"
                 f" FROM {files} f LEFT JOIN {files} n ON n.id = f.replaced_by"
                 " WHERE f.replaced_by IS NOT NULL"
                 " AND (?2 IS NULL OR n.imported_from_grab_id = ?2)",
