@@ -143,7 +143,7 @@
   </div>
 
   <div class="you-view" data-view="profile/subtitles" data-title="Subtitles">
-    <div class="yo-group" role="radiogroup" aria-label="Subtitles" data-subs-group>
+    <div class="yo-group" role="radiogroup" aria-label="Subtitles">
       {{ pick("data-subs", "needed", "Only when needed", "Signs, songs and lines in another language") }}
       <button type="button" class="yo-pick-row" role="radio" data-subs="always" aria-checked="false" tabindex="-1"><span class="yo-pick-row__text">Always, in <span data-sub-lang-name>English</span><small>Whenever the audio isn’t in that language</small></span>{{ c.icon("i-check", "yo-pick-row__tick") }}</button>
       {{ pick("data-subs", "off", "Off", "None, not even signs and songs") }}

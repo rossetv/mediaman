@@ -29,8 +29,8 @@
     {# What shows should the script not load: it replaces all of this. #}
     <div class="hx-list" tabindex="-1">
       <div class="pill-row hx-plain">
-        {{ c.fpill("All events", on=(not action_filter), tag="a", href="/history") }}
-        {% for at, at_label in action_types %}{{ c.fpill(at_label, on=(pill_on == at), tag="a", href="/history?action=" ~ at) }}{% endfor %}
+        {{ c.fpill("All events", on=(not action_filter), href="/history") }}
+        {% for at, at_label in action_types %}{{ c.fpill(at_label, on=(pill_on == at), href="/history?action=" ~ at) }}{% endfor %}
       </div>
       {% if items %}
       <div class="card card--bordered card--hist hx-card hx-plain">

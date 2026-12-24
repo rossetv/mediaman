@@ -646,8 +646,6 @@
      profile button's (with the gap and the edges): the island is never narrower than both. */
   .nav-end { flex: 0 1 auto; min-width: 46px; }
   .nav-end:has(> .space-meter) { min-width: 95px; }
-  /* The meter opens the same panel without its sign. */
-  .nav-end .space-meter__info { display: none; }
   /* A figure a fraction of a pixel too wide stays whole; one cut further drops its word (watch/search.js). */
   .nav-glass .nav-end .space-meter__free { text-overflow: clip; }
   /* Clear of the home bar, where the page runs under it. */
@@ -703,7 +701,6 @@
 @keyframes mm-out { to { opacity: 0; } }
 @keyframes mm-pop-in { from { opacity: 0; transform: scale(.4); } }
 @keyframes mm-pop-out { to { opacity: 0; transform: scale(.4); } }
-@keyframes mm-drop { from { opacity: 0; transform: translateY(-6px); } }
 @keyframes mm-lift-out { to { opacity: 0; transform: translateY(-4px); } }
 @keyframes mm-drop-move { from { transform: translateY(-6px); } }
 @keyframes mm-lift-move { to { transform: translateY(-4px); } }

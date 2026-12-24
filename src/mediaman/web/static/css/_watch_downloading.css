@@ -56,8 +56,6 @@
     color-mix(in srgb, var(--scrim) 40%, transparent) 85%,
     color-mix(in srgb, var(--scrim) 16%, transparent));
 }
-.dw__poster { flex: none; width: 52px; height: 78px; overflow: hidden; border-radius: var(--r-xs); background: linear-gradient(160deg, var(--s4), var(--s1)); }
-.dw__pic { display: block; width: 100%; height: 100%; object-fit: cover; }
 .dw__text { flex: 1; min-width: 0; text-shadow: 0 1px 8px color-mix(in srgb, var(--scrim) 70%, transparent); }
 .dw__line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A long name takes a second line and ends on a whole word; the cards of the row grow together. */
@@ -98,45 +96,7 @@
 @keyframes dw-look { from { background-position: -60% 0; } to { background-position: 160% 0; } }
 .dw.is-held .dw__link { opacity: .72; }
 
-.dw__go {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-right: -54px;
-  border-radius: 50%;
-  background: var(--t1);
-  color: var(--bg);
-  font-size: calc(14rem / 17);
-  opacity: 0;
-  transform: scale(.4);
-  transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out), margin var(--dur-slow) var(--ease-out);
-}
-.dw.is-ready .dw__go { opacity: 1; transform: none; margin-right: 0; }
-.dw__sweep { position: absolute; z-index: 1; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
-.dw__sweep::before {
-  content: "";
-  position: absolute;
-  inset: -20% auto -20% -60%;
-  width: 50%;
-  background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--t1) 50%, transparent), transparent);
-  transform: skewX(-14deg);
-  opacity: 0;
-}
-.dw.is-ready .dw__sweep::before { animation: dw-sweep .7s var(--ease-out) .1s; }
-@keyframes dw-sweep { 0% { opacity: 1; left: -60%; } 100% { opacity: .2; left: 130%; } }
-
-/* The poster on its way to Recently added, and the card it becomes there. */
-.dw-fly {
-  position: fixed;
-  z-index: var(--z-nav);
-  border-radius: var(--r-md);
-  object-fit: cover;
-  transform-origin: 0 0;
-  box-shadow: var(--shadow-card);
-  pointer-events: none;
-}
+/* A new arrival's card in Recently added. */
 .watch-badge--new { right: 8px; font-weight: 600; background: color-mix(in srgb, var(--success) 45%, var(--scrim)); }
 .watch-card.is-new .watch-card__poster { animation: dw-new 1.6s var(--ease-out); }
 @keyframes dw-new {
@@ -161,13 +121,3 @@
 .dl-noscript ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .dl-noscript li > span { color: var(--t1); font-weight: 600; }
 .dl-noscript p { margin: 8px 0 0; }
-
-/* ── The row while nothing downloads: one slim card, so Coming soon keeps a way in ── */
-
-.dw--calm .dw__link { min-height: 64px; padding: 10px 16px 10px 14px; background: var(--s1); }
-.dw--calm .dw__link::before { display: none; }
-.dw__calm-ico { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--rgba-success-bg); color: var(--success); font-size: calc(15rem / 17); }
-.dw--calm.is-down .dw__calm-ico { background: var(--rgba-warning-bg); color: var(--warning); }
-.dw--calm .dw__line { color: var(--t2); }
-.dw--calm .dw__line:empty { display: none; }
-.dw__calm-go { flex: none; color: var(--t3); font-size: calc(12rem / 17); }
