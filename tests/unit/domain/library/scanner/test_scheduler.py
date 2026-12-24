@@ -685,3 +685,25 @@ def test_the_scheduled_job_mails_those_waiting_on_a_title_still_searched_for(
     jobs.get("mail_request_updates", lambda: None)()
 
     assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["a@example.com"]
+
+
+@patch("apscheduler.schedulers.background.BackgroundScheduler")
+def test_the_sweep_job_drops_expired_download_links_and_keeps_live_ones(
+    mock_cls, monkeypatch, conn
+):
+    from mediaman.web.repository.download import claim_download_token, download_token_claimed
+
+    mock_instance = MagicMock()
+    mock_cls.return_value = mock_instance
+    monkeypatch.setattr(_sched_module, "_open_db_for_job", lambda: conn)
+    claim_download_token(conn, digest="expired", exp=1_600_000_000)
+    claim_download_token(conn, digest="live", exp=4_000_000_000)
+
+    start_scheduler(scan_fn=lambda: None, secret_key="test")
+    (job,) = [
+        c for c in mock_instance.add_job.call_args_list if c.kwargs.get("id") == "sweep_expired"
+    ]
+    job.args[0]()
+
+    assert not download_token_claimed(conn, "expired")
+    assert download_token_claimed(conn, "live")
