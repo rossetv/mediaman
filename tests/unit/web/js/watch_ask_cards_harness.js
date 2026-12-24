@@ -12,7 +12,7 @@ const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 Node.prototype.scrollIntoView = function () {};
 
-const ASSIST = { account: 'a1', available: true, tonight: false, history: true, records: true, recent: [], personal: true, phrases: [], min_words: 2, left: 20, auto: true };
+const ASSIST = { account: 'a1', available: true, tonight: false, history: true, records: true, recent: [], personal: true, phrases: [], left: 20, auto: true };
 const Q = 'comedy movies from 2026';
 const card = (n, owned, over) => ({
   ref: 'tmdb-movie-' + n, library_ref: owned ? 'movie-' + n : null, in_library: owned, kind: 'movie', title: 'Film ' + n,

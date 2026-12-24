@@ -132,7 +132,6 @@ def _card(
         # The pick's own scores, from when it was made; the ratings cache's, newer, win.
         **card_scores(_text(row.get("rt_rating")), _text(row.get("imdb_rating"))),
         "tmdb_id": tmdb_id if isinstance(tmdb_id, int) and tmdb_id > 0 else None,
-        "rec_id": None,
         "pick_ref": pick_ref,
         "own": True,
         "ai_pick": True,

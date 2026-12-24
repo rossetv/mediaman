@@ -9278,7 +9278,7 @@ Object.assign(scenarios, {
     p.held.vtt = () => ({ status: 422, body: '{"error":"subtitle_unreadable"}' });
     p.replies[0] = drawnAnswer('original');
     p.replies.push(answer('1080p-8000', Object.assign({}, TRACKS, {
-      subtitle: '71', subtitle_burned: true, subtitle_vtt: null, subtitle_why: 'subtitle_unreadable',
+      subtitle: '71', subtitle_burned: true, subtitle_vtt: null,
       text_subtitles: ['71', '72'], qualities: [AUTO].concat(ROWS), original_why: 'subtitle_unreadable',
     })));
     await streamPlays(p, 1268);

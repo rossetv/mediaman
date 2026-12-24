@@ -24,7 +24,7 @@ from mediaman.domain.ai.budget import resumes
 from mediaman.domain.ai.call import key_state
 from mediaman.domain.ai.client import OpenAIUnavailable
 from mediaman.domain.ai.picks import personal, user_picks
-from mediaman.domain.ai.picks.history_digest import NOTE_MAX_LEN, has_history
+from mediaman.domain.ai.picks.history_digest import NOTE_MAX_LEN
 from mediaman.domain.ai.picks.pick_outcomes import record_open
 from mediaman.domain.ai.picks.plays import person_plays
 from mediaman.domain.ai.picks.styles import (
@@ -114,10 +114,8 @@ def taste_view(
     """*username*'s portrait as data, and where its next update stands. *key_ok*: whether the
     AI key works, else an update waiting is held as off."""
     stored = read_portrait(conn, username)
-    portrait = stored.portrait
     by, held = _update_state(conn, username, stored, now, key_ok)
     return {
-        "has_history": portrait is not None or has_history(conn, username),
         "portrait": portrait_shown(conn, username, stored),
         **_updating(by, held),
         "seen_made_at": stored.seen_made_at,

@@ -319,7 +319,6 @@ def api_assist(request: Request, username: str = Depends(get_current_user)) -> J
             "recent": [p for p, _ in repo.recent_searches_at(conn, user_id, repo.RECENT_SHOWN)],
             "personal": bool(phrases),
             "phrases": phrases or list(ai.FIXED_PHRASES),
-            "min_words": MIN_WORDS,
             "left": repo.questions_left(conn, user_id, now_utc()),
             "auto": repo.asks_on_its_own(conn, user_id),
             "tonight_hidden": not repo.shows_tonight(conn, user_id),
