@@ -963,6 +963,7 @@ def test_dismiss_in_an_up_next_preview_takes_that_title_out_of_up_next() -> None
     assert _run("footDismiss") == {
         "items": ["dismiss", "details"],
         "pressed": [["movie-1", "Fieldwork"]],
+        "faded": [True, True],
         "stopped": True,
     }
 

@@ -1182,7 +1182,8 @@
       if (on) planTrailer(p);
       else stopTrailer(p);
     } else if (act === 'dismiss') {
-      close(p);
+      // An Up next card goes at once, which would leave it nothing to fold back into.
+      close(p, card.hasAttribute('data-lead-dismiss') ? 'fade' : undefined);
       press({ 'data-watch-dismiss': dismissOf(card), 'data-mark-name': p.card.title });
     } else if (act === 'like') {
       close(p);

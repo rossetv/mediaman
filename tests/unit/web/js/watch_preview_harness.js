@@ -546,9 +546,12 @@ const scenarios = {
     h.doc.body.addEventListener('click', (e) => { const b = e.target.closest('[data-watch-dismiss]'); if (b) pressed.push([b.getAttribute('data-watch-dismiss'), b.getAttribute('data-mark-name')]); });
     h.pv().querySelector('[data-preview-more]').click();
     const items = h.doc.querySelectorAll('.pv-menu [data-act]').map((b) => b.getAttribute('data-act'));
+    const node = h.pv();
     h.doc.querySelector('.pv-menu [data-act="dismiss"]').click();
+    /* Where it stands: its card is about to go, so there is none to fold into. */
+    const faded = ['is-fading', 'is-open'].map((c) => node.classList.contains(c));
     await h.pass(500);
-    return { items: items.filter((i) => i !== 'trailers'), pressed, stopped: h.streams[0].stopped };
+    return { items: items.filter((i) => i !== 'trailers'), pressed, faded, stopped: h.streams[0].stopped };
   },
   async footBusy() {
     const busy = (h) => soundButton(h).getAttribute('aria-busy') === 'true';
