@@ -1,8 +1,7 @@
 """Pick up what a stopped process left part-way.
 
 ``reconcile`` runs once when the engine starts, before any search runs: each search the old
-process had started and never finished is closed and queued again in its old place, and
-the episodes an older version held over their number are given back.
+process had started and never finished is closed and queued again in its old place.
 
 The download side is settled by the watcher as it reads the client, with the calls below:
 
