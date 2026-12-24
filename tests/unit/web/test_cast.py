@@ -2145,7 +2145,6 @@ def test_a_cast_that_takes_text_tracks_has_a_subtitle_inside_the_video_left_out_
     decided = plex.decision()
     assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
     assert (started["subtitle_burned"], started["text_subtitles_windowed"]) == (False, ["31"])
-    assert started["master_url"] == _master(started["url"])
 
 
 def test_the_master_playlist_offers_the_stream_with_its_text_subtitles_as_a_group(
@@ -2153,7 +2152,7 @@ def test_the_master_playlist_offers_the_stream_with_its_text_subtitles_as_a_grou
 ):
     started = _cast(alice, subtitle="31", text_tracks=True)
 
-    master = tv.get(started["master_url"])
+    master = tv.get(_master(started["url"]))
 
     assert master.status_code == 200
     assert master.headers["content-type"] == "application/vnd.apple.mpegurl"

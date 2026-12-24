@@ -1104,12 +1104,10 @@ class Players:
             on = self._answers(tv)
             shown: dict[str, Any] | None = None
             if play is not None:
-                still = play.still_at
                 shown = self._shown(play) | {
                     "rating_key": play.rating_key,
                     "position_s": self._position(play),
                     "quality": play.choice.quality,
-                    "still_since_s": None if still is None else now - still,
                     "replaced": play.replaced,
                     **play.tracks,
                     "adapt": play.tracks.get("adapt"),

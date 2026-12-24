@@ -1562,7 +1562,6 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
             # it from its own address.
             "subtitle_burned",
             "subtitle_window_s",
-            "subtitle_why",
             "text_subtitles",
         )
     }
@@ -1784,7 +1783,7 @@ def _swap_subtitle(players: Players, key: str, was: Play, choice: Choice) -> int
         except StreamGone:
             return None
         window = _window_of(sources.get(shown))
-    swapped = {**tracks, "subtitle": shown, "subtitle_window_s": window, "subtitle_why": None}
+    swapped = {**tracks, "subtitle": shown, "subtitle_window_s": window}
     try:
         sent = players.retrack(key, was.id, was.stream_id, choice, swapped)
     except (NotPlaying, Stale, TvOff) as exc:

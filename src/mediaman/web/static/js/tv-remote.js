@@ -148,7 +148,6 @@
     unplayable: 'This file can’t play here. Plex can’t play this file.',
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on the TV, and Plex can’t convert it.',
   };
-  var STILL_S = 600; // that a question waits
   // Why a TV is no longer the person's, as a 410 says.
   var UNPAIRED = ['removed', 'left', 'account'];
   // A later press won: what the person sees is already that.
@@ -491,7 +490,6 @@
         audio: c.audio_id, audio_tracks: c.audio_tracks, next: c.next, previous: c.previous || null,
         text_subtitles: c.text_subtitles, subtitle_burned: c.subtitle_burned,
         upnext_in_s: c.upnext_in_s, still_in_s: c.still_in_s,
-        still_since_s: c.still_in_s == null ? null : STILL_S - c.still_in_s,
         // Its screen shows nothing of mediaman's: a count to a skip is the card's.
         auto_skip: false, skip_in_s: c.skip_in_s,
       },

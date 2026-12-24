@@ -414,8 +414,6 @@ def _start(
             {
                 "stream_id": stream_id,
                 "url": f"/api/cast/{token}/index.m3u8",
-                # The stream with its text subtitles as a group, for a TV that picks its own.
-                "master_url": f"/api/cast/{token}/master.m3u8",
                 "expires_in_s": int(TICKET_SECONDS),
                 "duration_s": item.duration_s,
                 # What was asked, which the sender keeps as its choice; what plays is apart.
@@ -441,7 +439,6 @@ def _start(
                 "subtitle_window_s": _window_of(drawable.get(pick.subtitle or ""))
                 if pick.drawn
                 else None,
-                "subtitle_why": "subtitle_unreadable" if plan.unreadable else None,
                 "audio_tracks": plan.audio,
                 "subtitle_tracks": plan.subtitles,
                 "loud": loud,

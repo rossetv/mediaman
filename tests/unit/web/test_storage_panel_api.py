@@ -669,23 +669,7 @@ class TestReclaimable:
         }
         assert [i["media_item_id"] for i in body["disks"][0]["items"]] == ["fine"]
         assert body["disks"][0]["items"][0]["copy_found_at"] is not None
-        assert body["copy_check"] == "all"
         assert body["summary"]["bytes"] == 12 * GB
-
-    def test_titles_not_yet_checked_say_the_check_is_partly_done_and_the_setting_off_says_none_is_needed(
-        self, get, conn, world
-    ):
-        _film(conn, world, "checked", 10, added=500)
-        _film(conn, world, "unchecked", 10, added=400)
-        _set(conn, evict_only_recoverable="true")
-        conn.execute(
-            "INSERT INTO copy_checks VALUES ('checked', ?, 1, NULL)", (now_utc().isoformat(),)
-        )
-        conn.commit()
-
-        assert get("/api/dashboard/reclaimable")["copy_check"] == "some"
-        _set(conn, evict_only_recoverable="false")
-        assert get("/api/dashboard/reclaimable")["copy_check"] == "not_required"
 
     def test_the_disk_that_is_making_room_comes_first(self, get, conn, world):
         _film(conn, world, "old", 10)

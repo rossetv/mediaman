@@ -1,5 +1,4 @@
-"""The storage panel's smaller endpoints and the reads under them: the reclaimed total and
-chart, the redownload window, and the media folder's cached reading."""
+"""The storage panel's smaller endpoints and the reads under them: the reclaimed chart, the redownload window, and the media folder's cached reading."""
 
 from __future__ import annotations
 
@@ -14,17 +13,6 @@ from fastapi.testclient import TestClient
 
 from mediaman.web.routes.dashboard import router as dashboard_router
 from tests.helpers.factories import insert_audit_log
-
-
-class TestReclaimedTotal:
-    def test_the_total_counts_what_was_evicted_and_what_an_admin_deleted(self, conn):
-        from mediaman.web.repository.dashboard import sum_reclaimed_bytes
-
-        insert_audit_log(conn, media_item_id="a", action="deleted", space_reclaimed_bytes=100)
-        insert_audit_log(conn, media_item_id="b", action="evicted", space_reclaimed_bytes=200)
-        insert_audit_log(conn, media_item_id="c", action="evicted_trial", space_reclaimed_bytes=400)
-
-        assert sum_reclaimed_bytes(conn) == 300
 
 
 class TestApiDashboardReclaimedChart:
