@@ -785,9 +785,10 @@ class StreamManager:
         self._writes = 0
         # Places of ended streams a TV read on past their page's last save, still to be saved.
         self._unsaved: list[tuple[str, StreamInfo, float, float, bool]] = []
-        #: Held while a start opens: the hover streams' register has them make way for it.
-        self.giving_way: Callable[[], contextlib.AbstractContextManager[None]] = (
-            contextlib.nullcontext
+        #: Held while a start of the rating key opens: the hover streams' register has them
+        #: make way for it, and says whether one of that item has only just ended.
+        self.giving_way: Callable[[str], contextlib.AbstractContextManager[bool]] = (
+            lambda rating_key: contextlib.nullcontext(False)
         )
 
     def new_session_id(self) -> str:
@@ -875,11 +876,12 @@ class StreamManager:
 
         A failed start is retried once with a fresh session, since Plex intermittently refuses
         a start right after another one for the same item. An original that Plex would not copy
-        or could not start is retried as the *fallback* quality. The user's other streams of the
-        same item are stopped first, since the player starts a new one on a quality change or
-        restart; they count as replaced unless nothing could be started in their place. Of two
-        starts of one item at the same time the later wins, and the other's id is returned as
-        one already replaced.
+        or could not start is retried as the *fallback* quality; where a hover of the item has
+        only just ended, one Plex could not start is first tried once more as it is. The user's
+        other streams of the same item are stopped first, since the player starts a new one on a
+        quality change or restart; they count as replaced unless nothing could be started in
+        their place. Of two starts of one item at the same time the later wins, and the other's
+        id is returned as one already replaced.
         With *tv* the audio is converted to what any TV plays, and the video too unless the
         quality is the original. An original whose *tv* or *tracks* names a container is
         packaged so, with a TV's sound. A track *tv* or
@@ -923,7 +925,7 @@ class StreamManager:
             dropped = {} if tv is not None else self._replace_same_item(user, rating_key, order)
             self._opening[(item, order)] = (page or "", asked)
         try:
-            with self.giving_way():
+            with self.giving_way(rating_key) as hovered:
                 for session_id in dropped.values():
                     self._call_quietly("stop", session_id)
                 return self._start_new(
@@ -940,6 +942,7 @@ class StreamManager:
                     level,
                     deadline,
                     hevc,
+                    hovered,
                 )
         finally:
             with self._lock:
@@ -977,6 +980,7 @@ class StreamManager:
         level: bool,
         deadline: float | None,
         hevc: bool,
+        hovered: bool,
     ) -> str:
         asked = quality
         base, token = creds
@@ -989,7 +993,10 @@ class StreamManager:
             deadline = self._clock() + START_DEADLINE_SECONDS
         refused = False
         why = ""
-        for attempt in range(2):
+        # Plex may refuse the original only because of the hover: it gets one more try first.
+        spare = hovered and quality == ORIGINAL and fallback is not None
+        retried = False
+        while True:
             session_id = self.new_session_id()
             try:
                 child_path, levellable, starts, sound_copied = self._open_session(
@@ -1015,8 +1022,13 @@ class StreamManager:
                     raise HevcNotTranscoded from exc
                 why = str(exc)
                 self._call_quietly("stop", session_id)
-                if attempt == 1 or self._clock() >= deadline:
+                if retried or self._clock() >= deadline:
                     raise
+                if spare and not refused:
+                    spare = False
+                    logger.info("plex_stream: start failed after a hover, trying it again")
+                    continue
+                retried = True
                 logger.info("plex_stream: start failed, retrying once")
                 if quality == ORIGINAL and fallback is not None:
                     quality = fallback

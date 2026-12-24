@@ -27,6 +27,8 @@ PLEX_URL = "http://plex.test:32400"
 TOKEN = "SECRET-TOKEN-123"
 TRANSCODE = "/video/:/transcode/universal"
 CHILD = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n00000.ts\n#EXT-X-ENDLIST\n"
+#: A decision that would copy the video, as an original needs.
+COPIES = b'<MediaContainer><Media><Stream streamType="1" decision="copy"/></Media></MediaContainer>'
 
 
 class FakeResponse:
@@ -64,6 +66,8 @@ class HoverPlex:
         #: action -> the calls of it that wait, in turn.
         self.holds: dict[str, list[Held]] = {}
         self.fail = False
+        #: How many of the decisions to come are answered 400.
+        self.refusals = 0
         self.master = "session/{}/base/index.m3u8"
 
     def hold(self, action: str) -> Held:
@@ -80,6 +84,9 @@ class HoverPlex:
             self.holds[action].pop(0).wait()
         if self.fail:
             return FakeResponse(500)
+        if action == "decision" and self.refusals:
+            self.refusals -= 1
+            return FakeResponse(400)
         session = params.get("session", "")
         if path == f"{TRANSCODE}/start.m3u8":
             self.open.add(session)
@@ -90,7 +97,7 @@ class HoverPlex:
             return FakeResponse(200, CHILD.encode())
         if action.endswith(".ts"):
             return FakeResponse(200, b"video bytes")
-        return FakeResponse(200, b"<MediaContainer/>")
+        return FakeResponse(200, COPIES)
 
 
 class Clock:
@@ -408,3 +415,85 @@ def test_two_segments_are_read_at_once_and_no_more_and_an_end_gives_them_up(hove
     for read in reads:
         read.join()
         assert isinstance(read.error, HoverGone)
+
+
+def _play_original(manager) -> str:
+    return manager.start("alice", "123", "original", False, fallback="720p-4000")
+
+
+def _still_open(hovers, plex, clock) -> None:
+    _hover(hovers, "bob")
+
+
+def _just_stopped(hovers, plex, clock) -> None:
+    """As the browser does on a click: it stops the hover, then asks for the play."""
+    _hover(hovers, "bob")
+    hovers.stop("bob", _id(1))
+
+
+def _failed_to_start(hovers, plex, clock) -> None:
+    plex.fail = True
+    with pytest.raises(PlexError):
+        _hover(hovers)
+    plex.fail = False
+
+
+@pytest.mark.parametrize("hover", [_still_open, _just_stopped, _failed_to_start])
+def test_a_play_refused_once_after_a_hover_of_its_title_keeps_its_quality(
+    manager, hovers, plex, clock, hover
+):
+    hover(hovers, plex, clock)
+    plex.refusals = 1
+
+    stream_id = _play_original(manager)
+
+    assert manager.get(stream_id, "alice").quality == "original"
+    assert not manager.failed_original("123", "alice")
+
+
+def test_a_play_keeps_its_quality_when_the_hover_of_its_title_is_still_opening(
+    manager, hovers, plex
+):
+    held = plex.hold("start.m3u8")
+    hover = Background(lambda: _hover(hovers))
+    assert held.reached.wait(5)
+    hovers.stop("alice", _id(1))
+    plex.refusals = 1
+
+    stream_id = _play_original(manager)
+
+    held.go.set()
+    hover.join()
+    assert manager.get(stream_id, "alice").quality == "original"
+
+
+def test_a_play_refused_twice_after_a_hover_falls_back_as_any_other(manager, hovers, plex):
+    _hover(hovers)
+    plex.refusals = 2
+
+    stream_id = _play_original(manager)
+
+    assert manager.get(stream_id, "alice").quality == "720p-4000"
+    assert manager.failed_original("123", "alice")
+
+
+def _of_another_title(hovers, plex, clock) -> None:
+    _hover(hovers, rating_key="456")
+
+
+def _stopped_long_ago(hovers, plex, clock) -> None:
+    _just_stopped(hovers, plex, clock)
+    clock.now += 60
+
+
+@pytest.mark.parametrize("hover", [_of_another_title, _stopped_long_ago])
+def test_another_title_s_hover_or_an_old_one_earns_a_play_no_further_try(
+    manager, hovers, plex, clock, hover
+):
+    hover(hovers, plex, clock)
+    plex.refusals = 1
+
+    stream_id = _play_original(manager)
+
+    assert manager.get(stream_id, "alice").quality == "720p-4000"
+    assert manager.failed_original("123", "alice")

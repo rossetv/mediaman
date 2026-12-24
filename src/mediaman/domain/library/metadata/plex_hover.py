@@ -8,6 +8,7 @@ what a crash left. No lock here is held across a call to Plex or to the stream m
 from __future__ import annotations
 
 import contextlib
+import math
 import posixpath
 import re
 import threading
@@ -35,6 +36,8 @@ IDLE_SECONDS = 25.0
 START_SECONDS = 8.0
 SEGMENT_SECONDS = 10.0
 _QUALITY = "480p-1500"
+# A play this soon after a hover of its title ended may still be refused for it.
+_JUST_ENDED_SECONDS = 10.0
 # Far above what two seconds of the preset weigh.
 _SEGMENT_MAX_BYTES = 4 * 1024 * 1024
 _STOPS_REMEMBERED = 64
@@ -57,6 +60,7 @@ class TooManyHovers(Exception):
 class Hover:
     id: str
     user: str
+    rating_key: str = ""
     session_id: str = ""
     child_path: str = ""
     #: Empty until the start is through.
@@ -82,6 +86,8 @@ class HoverStreams:
         # (user, id) of the latest stops, in order: a stop may arrive before its start.
         self._stopped: dict[tuple[str, str], None] = {}
         self._stops: set[threading.Thread] = set()
+        # rating key -> when a hover of it that had reached Plex was last ended.
+        self._just_ended: dict[str, float] = {}
         self._real_starts = 0
         self._closed = False
         manager.giving_way = self._giving_way
@@ -117,6 +123,8 @@ class HoverStreams:
                 if hover.ended or not hover.playlist:
                     hover.ended = True
                     give_back = hover.session_id
+                    if give_back:
+                        self._note_ended(hover)
                     if self._live.get(hover_id) is hover:
                         del self._live[hover_id]
             if give_back:
@@ -147,6 +155,7 @@ class HoverStreams:
                 check=wanted,
             )
 
+        hover.rating_key = rating_key
         hover.session_id = session_id = manager.new_session_id()
         # Short segments from the place itself: the first comes in about a second, and the
         # playlist still spans the whole title, so the browser starts at the place.
@@ -249,14 +258,19 @@ class HoverStreams:
             thread.join(max(0.0, end - time.monotonic()))
 
     @contextlib.contextmanager
-    def _giving_way(self) -> Iterator[None]:
-        """End every hover and let none start for as long as a real start opens."""
+    def _giving_way(self, rating_key: str) -> Iterator[bool]:
+        """End every hover and let none start for as long as a real start of *rating_key*
+        opens. Yields whether a hover of it was ended just now or shortly before."""
         with self._lock:
             self._real_starts += 1
             ended = self._take(lambda h: True)
+            # The browser stops its hover before it asks for the play, so look back as well.
+            # Those taken just above are in it too.
+            ended_at = self._just_ended.get(rating_key, -math.inf)
+            hovered = self.now() - ended_at < _JUST_ENDED_SECONDS
         try:
             self._release(ended)
-            yield
+            yield hovered
         finally:
             with self._lock:
                 self._real_starts -= 1
@@ -274,10 +288,20 @@ class HoverStreams:
         for hover in [h for h in self._live.values() if which(h)]:
             hover.ended = True
             del self._live[hover.id]
+            if hover.session_id:
+                self._note_ended(hover)
             # One still opening gives its session back itself, once Plex has answered: a stop
             # sent before could leave the session that Plex then opens.
             ended.append((list(hover.reads), "" if hover in self._opening else hover.session_id))
         return ended
+
+    def _note_ended(self, hover: Hover) -> None:
+        """The lock must be held."""
+        now = self.now()
+        self._just_ended = {
+            key: at for key, at in self._just_ended.items() if now - at < _JUST_ENDED_SECONDS
+        }
+        self._just_ended[hover.rating_key] = now
 
     def _release(self, ended: _Ended) -> None:
         for reads, session_id in ended:
