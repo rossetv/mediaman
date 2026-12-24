@@ -36,6 +36,9 @@ Node.prototype.getBoundingClientRect = () => ({ top: 300, bottom: 320 });
 
 // `ai` adds the AI section, `tvs` the lists of TVs of a role, and `yes` answers a question.
 // `tiles` puts the hub's tiles of a role: History's for everyone, Settings' for an admin.
+// Done, as the server says it of a new password too.
+const DONE = { ok: true, signed_out: 0, unpaired: [] };
+
 function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '', apps = false, scripts = ['password-form.js'], email = 'was@example.com' } = {}) {
   const doc = makeDocument();
   doc.readyState = 'complete';
@@ -194,7 +197,7 @@ const scenarios = {
   },
   async tvLeave() {
     const sent = [];
-    const p = page(tvApi([tvOf(1, 'Den', { people: ['amy', 'bob'] })], [], { delete: (url) => { sent.push(url); return Promise.resolve({ ok: true }); } }), { tvs: 'viewer' });
+    const p = page(tvApi([tvOf(1, 'Den', { people: ['amy', 'bob'] })], [], { delete: (url) => { sent.push(url); return Promise.resolve(DONE); } }), { tvs: 'viewer' });
     await settle();
     const row = tvRows(p)[0];
     const words = row.querySelectorAll('button').map((b) => [b.textContent, b.getAttribute('aria-label')]);
@@ -206,7 +209,7 @@ const scenarios = {
   // One's own TV is asked about first, and a no sends nothing.
   async tvOwnNo() {
     const sent = [];
-    const p = page(tvApi([tvOf(1, 'Den'), tvOf(2, 'Loft', { people: ['amy', 'bob'] })], [], { delete: (url) => { sent.push(url); return Promise.resolve({ ok: true }); } }), { tvs: 'viewer', yes: false });
+    const p = page(tvApi([tvOf(1, 'Den'), tvOf(2, 'Loft', { people: ['amy', 'bob'] })], [], { delete: (url) => { sent.push(url); return Promise.resolve(DONE); } }), { tvs: 'viewer', yes: false });
     await settle();
     push(buttonOf(tvRows(p)[0], 'Unpair'));
     await settle();
@@ -219,7 +222,7 @@ const scenarios = {
     const out = {};
     for (const mine of [true, false]) {
       const order = [];
-      const api = tvApi([tvOf(1, 'Den', { people: ['amy', 'bob'] })], [], { delete: (url) => { order.push('DELETE ' + url); return Promise.resolve({ ok: true }); } });
+      const api = tvApi([tvOf(1, 'Den', { people: ['amy', 'bob'] })], [], { delete: (url) => { order.push('DELETE ' + url); return Promise.resolve(DONE); } });
       const list = api.get;
       api.get = (url) => {
         if (url !== '/api/tvs/1') return list(url);
@@ -249,7 +252,7 @@ const scenarios = {
     await press();
     const failed = [tvRows(p).length, p.toasts.splice(0)];
     const kept = p.dropped.length;
-    answer = () => Promise.resolve({ ok: true });
+    answer = () => Promise.resolve(DONE);
     await press();
     const one = [tvRows(p).length, p.$('account-tvs').hidden, p.toasts.splice(0)];
     // already unpaired by someone else
@@ -263,7 +266,7 @@ const scenarios = {
     let posts = 0;
     const p = page({
       get: () => Promise.resolve({ sessions: list }),
-      post: () => { posts += 1; list = [{ ...here, public_id: 'fresh' }]; return Promise.resolve({ ok: true }); },
+      post: () => { posts += 1; list = [{ ...here, public_id: 'fresh' }]; return Promise.resolve(DONE); },
     });
     await settle();
     const first = { rows: p.rows().length, disabled: p.$('account-revoke-others').disabled, text: p.rows()[1], why: !p.$('account-revoke-why').hidden };
@@ -292,7 +295,7 @@ const scenarios = {
     const press = async (n) => { push(listEl.children[n].querySelector('button')); await p.rest(); };
     await press(0);
     const refused = { rows: text().length, toasts: p.toasts.splice(0) };
-    answer = () => Promise.resolve({ ok: true });
+    answer = () => Promise.resolve(DONE);
     await press(0);
     const one = { rows: text().length, toasts: p.toasts.splice(0) };
     await press(0);
@@ -364,7 +367,7 @@ const scenarios = {
     answer = () => Promise.reject({ error: 'reauth_cancelled' });
     await push();
     const cancelled = { rows: p.rows().length, toasts: p.toasts.splice(0) };
-    answer = () => Promise.resolve({ ok: true });
+    answer = () => Promise.resolve(DONE);
     await push();
     const gone = { rows: p.rows().length, toasts: p.toasts.splice(0), onNext: p.button(1) === p.active(), why: !p.$('account-revoke-why').hidden };
     p.toasts.length = 0;
@@ -375,7 +378,7 @@ const scenarios = {
   async lateList() {
     const gives = [];
     const here = session(9, { current: true });
-    const p = page({ get: () => new Promise((give, fail) => gives.push({ give, fail })), post: () => Promise.resolve({ ok: true }) });
+    const p = page({ get: () => new Promise((give, fail) => gives.push({ give, fail })), post: () => Promise.resolve(DONE) });
     p.fill(OLD, NEW);
     p.fire('account-password-form', 'submit');
     await settle();
@@ -393,7 +396,7 @@ const scenarios = {
     const other = session(5);
     const p = page({
       get: () => new Promise((give) => gives.push(give)),
-      post: () => Promise.resolve({ ok: true }), delete: () => Promise.resolve({ ok: true }),
+      post: () => Promise.resolve(DONE), delete: () => Promise.resolve(DONE),
     });
     gives[0]({ sessions: [here, other, session(5)] });
     await settle();
@@ -444,7 +447,7 @@ const scenarios = {
           if (url === '/api/setup/state') return Promise.resolve({ ok: true, progress: { missing } });
           return Promise.resolve(url.indexOf('/api/history') === 0 ? { items } : { sessions: [] });
         },
-        post: (url) => { asked.push(url); return Promise.resolve({ ok: true }); },
+        post: (url) => { asked.push(url); return Promise.resolve(DONE); },
       }, { tiles: role });
       (conn || []).forEach(([service, tone]) => {
         p.doc.body.appendChild(build(p.doc, ['span', { class: 'conn ' + tone, 'data-conn': service }, ['span', { 'data-conn-label': '' }, tone]]));
@@ -548,7 +551,7 @@ const scenarios = {
   // what is drawn and said once it is saved, and what the note keeps of it
   async passwordDone() {
     const out = [];
-    for (const [others, tvs, answer] of [[2, 1, { signed_out: 2, unpaired: ['<b>Den'] }], [0, 0, { signed_out: 0, unpaired: [] }], [7, 3, { signed_out: 7, unpaired: ['a', 'b', 'c'] }], [1, 2, {}]]) {
+    for (const [others, tvs, answer] of [[2, 1, { signed_out: 2, unpaired: ['<b>Den'] }], [0, 0, { signed_out: 0, unpaired: [] }], [7, 3, { signed_out: 7, unpaired: ['a', 'b', 'c'] }]]) {
       const api = tvApi(Array.from({ length: tvs }, (_x, i) => tvOf(i + 1, 'TV')), [], { post: () => Promise.resolve(answer) });
       const signIns = [session(9, { current: true, device_label: 'Safari on macOS' })].concat(Array.from({ length: others }, () => session(5, { device_label: 'Safari on iPhone' })));
       const get = (url) => (url === '/api/users/sessions' ? Promise.resolve({ sessions: signIns }) : api.get(url));
@@ -593,7 +596,7 @@ const scenarios = {
     const sent = [];
     const p = page({
       get: () => Promise.resolve({ sessions: list }),
-      post: (_url, body) => { sent.push(body); list = [session(9)]; return Promise.resolve({ ok: true }); },
+      post: (_url, body) => { sent.push(body); list = [session(9)]; return Promise.resolve(DONE); },
     });
     await settle();
     p.fill(OLD, NEW);
@@ -620,7 +623,7 @@ const scenarios = {
   },
   // what is typed is out of the page once it is saved, and the form is whole again after
   async passwordForgotten() {
-    const p = page({ get: () => Promise.resolve({ sessions: [] }), post: () => Promise.resolve({ ok: true }) });
+    const p = page({ get: () => Promise.resolve({ sessions: [] }), post: () => Promise.resolve(DONE) });
     await settle();
     p.fill(OLD, NEW);
     p.fire('account-password-form', 'submit');
@@ -632,7 +635,7 @@ const scenarios = {
   },
   // the pane's guard discards as the tick is drawn
   async passwordDiscardedAsItIsDrawn() {
-    const p = page({ get: () => Promise.resolve({ sessions: [] }), post: () => Promise.resolve({ ok: true }) });
+    const p = page({ get: () => Promise.resolve({ sessions: [] }), post: () => Promise.resolve(DONE) });
     await settle();
     p.fill(OLD, NEW);
     p.fire('account-password-form', 'submit');
@@ -659,7 +662,7 @@ const scenarios = {
   },
   // one who went to another field while it was drawn keeps their place
   async passwordLeft() {
-    const p = page({ get: () => Promise.resolve({ sessions: [] }), post: () => Promise.resolve({ ok: true }) });
+    const p = page({ get: () => Promise.resolve({ sessions: [] }), post: () => Promise.resolve(DONE) });
     await settle();
     p.fill(OLD, NEW);
     p.fire('account-password-form', 'submit');
@@ -675,7 +678,7 @@ const scenarios = {
     const results = { email: 'account-email-result', password: 'account-password-result', sessions: 'account-revoke-result' };
     const late = async (which, refused, { top = 300, focus } = {}) => {
       let give;
-      const pending = () => new Promise((resolve, reject) => { give = refused ? () => reject(Object.assign(new Error('No'), { error: 'wrong_password' })) : () => resolve({ ok: true }); });
+      const pending = () => new Promise((resolve, reject) => { give = refused ? () => reject(Object.assign(new Error('No'), { error: 'wrong_password' })) : () => resolve(DONE); });
       const p = page({ get: () => Promise.resolve({ sessions: [session(5), session(9)] }), patch: pending, post: pending });
       await settle();
       p.$('account-email').value = 'vic@example.com';
@@ -753,7 +756,7 @@ const scenarios = {
     let list = [session(5), session(9)];
     const p = page({
       get: () => Promise.resolve({ sessions: list }),
-      post: () => { list = [session(9)]; return Promise.resolve({ ok: true }); },
+      post: () => { list = [session(9)]; return Promise.resolve(DONE); },
     });
     await settle();
     let how = null;
@@ -781,7 +784,7 @@ const scenarios = {
   async emailPressedWithoutFocus() {
     const out = {};
     for (const where of ['panel', 'body', 'main', 'other']) {
-      const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: () => Promise.resolve({ ok: true }) });
+      const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: () => Promise.resolve(DONE) });
       const main = p.$('main-content');
       const panel = main.parentNode.insertBefore(main.ownerDocument.createElement('section'), main);
       panel.className = 'you__panel';
@@ -802,7 +805,7 @@ const scenarios = {
   },
   async emailNeverSet() {
     const sent = [];
-    const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: (url, body) => { sent.push(body); return Promise.resolve({ ok: true }); } }, { email: '' });
+    const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: (url, body) => { sent.push(body); return Promise.resolve(DONE); } }, { email: '' });
     p.$('account-email').value = '  ';
     p.fire('account-email-form', 'submit');
     await settle();
@@ -810,7 +813,7 @@ const scenarios = {
   },
   async email() {
     const sent = [];
-    let answer = () => Promise.resolve({ ok: true });
+    let answer = () => Promise.resolve(DONE);
     const p = page({
       get: () => Promise.resolve({ sessions: [] }),
       patch: (url, body) => { sent.push([url, body]); return answer(); },
@@ -985,7 +988,7 @@ const scenarios = {
     let fail = false;
     const p = page({
       get: () => Promise.resolve({ sessions: list }),
-      post: (url) => { if (fail) return Promise.reject(Object.assign(new Error('No'), { error: 'wrong_password' })); list = [session(9)]; return Promise.resolve({ ok: true }); },
+      post: (url) => { if (fail) return Promise.reject(Object.assign(new Error('No'), { error: 'wrong_password' })); list = [session(9)]; return Promise.resolve(DONE); },
       patch: () => (fail ? Promise.reject(new Error('No')) : Promise.resolve({})),
       delete: () => Promise.resolve({}),
     });
@@ -1058,7 +1061,7 @@ const scenarios = {
     const sent = [];
     const p = page({
       get: (url) => Promise.resolve(url === '/api/users/me/notifications' ? { weekly: true, ready: true, updates: false, email: 'vic@example.com' } : { sessions: [] }),
-      patch: (url, body) => { sent.push([url, body]); return Promise.resolve({ ok: true }); },
+      patch: (url, body) => { sent.push([url, body]); return Promise.resolve(DONE); },
     }, { email: '' });
     await settle();
     const sw = (key) => p.doc.querySelector('[data-notify="' + key + '"]');
@@ -1078,7 +1081,7 @@ const scenarios = {
       get: () => Promise.resolve({ sessions: [] }),
       patch: (url, body) => { sent.push(['patch', url, body.email]); return Promise.resolve({ ok: true, pending: body.email }); },
       post: (url) => { sent.push(['post', url]); return Promise.resolve({ ok: true, pending: 'new@example.com' }); },
-      delete: (url) => { sent.push(['delete', url]); return Promise.resolve({ ok: true }); },
+      delete: (url) => { sent.push(['delete', url]); return Promise.resolve(DONE); },
     });
     await settle();
     const row = () => [p.$('account-email-pending').hidden, p.$('account-email-pending-to').textContent];
@@ -1129,7 +1132,7 @@ const scenarios = {
   },
   // changing an address keeps the switches as they were
   async notifyChangedEmail() {
-    const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: () => Promise.resolve({ ok: true }) });
+    const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: () => Promise.resolve(DONE) });
     await settle();
     p.$('account-email').value = 'other@example.com';
     p.fire('account-email-form', 'submit');

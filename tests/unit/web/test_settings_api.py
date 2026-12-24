@@ -858,7 +858,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         both = {"1": {"path": "/a", "threshold": 80}, "2": {"path": "/b", "threshold": 70}}
         assert put(both, **others) == both
 
-    @pytest.mark.parametrize("cleared", [None, {}, {"path": "", "threshold": 0}])
+    @pytest.mark.parametrize("cleared", [None, {}, {"path": ""}, {"path": "", "threshold": 0}])
     def test_put_removes_a_threshold_that_was_cleared(
         self, app_factory, authed_client, conn, cleared
     ):

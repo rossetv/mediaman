@@ -143,11 +143,7 @@
     }
 
     function saved(data) {
-      var others = devices.others();
-      var known = typeof data.signed_out === 'number' && Array.isArray(data.unpaired);
-      var words = known ? signedOut(data.signed_out, data.unpaired.length)
-        : others && devices.tvs() !== null ? signedOut(others.length, devices.tvs())
-          : 'Your other devices were signed out, and your TVs unpaired.';
+      var words = signedOut(data.signed_out, data.unpaired.length);
       pw.forget();
       fresh = true;
       live.textContent = 'Password changed. ' + words;

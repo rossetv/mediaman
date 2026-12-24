@@ -337,7 +337,7 @@
           MM.api.delete('/api/users/' + user.id + '/plex-link').then(unlinked, function (err) {
             // Already unlinked elsewhere.
             if (err && err.status === 404) { unlinked(); return; }
-            var there = rows.stillAt(btn, btn);
+            var there = MM.dom.stillAt(btn, btn);
             working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t unlink. Try again.'));
@@ -428,7 +428,7 @@
           }).catch(function (err) {
             setBusy(save, false);
             if (err && err.error === 'reauth_cancelled') { say(''); return; }
-            var there = rows.stillAt(msg, form);
+            var there = MM.dom.stillAt(msg, form);
             say(MM.api.messageOf(err, 'Couldn’t save. Try again.'), 'err');
             if (there) MM.dom.refuse(input, msg);
           });
@@ -541,7 +541,7 @@
             working(btn, user, '');
             temp.show(res.password);
           }).catch(function (err) {
-            var there = rows.stillAt(btn, btn);
+            var there = MM.dom.stillAt(btn, btn);
             working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             if (err && err.error === 'reauth_cancelled') return;
@@ -602,7 +602,7 @@
           if (err && err.error === 'reauth_cancelled') return;
           window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t change role'));
         }).then(function () {
-          var there = rows.stillAt(btn, btn);
+          var there = MM.dom.stillAt(btn, btn);
           setBusy(btn, false);
           paintRole(user.username, m, isAdmin(user) ? 'admin' : 'viewer');
           if (there) btn.focus({ preventScroll: true });
@@ -639,7 +639,7 @@
             });
             window.UIFeedback.success('Deleted ' + user.username);
           }).catch(function (err) {
-            var there = rows.stillAt(btn, btn);
+            var there = MM.dom.stillAt(btn, btn);
             working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             if (err && err.error === 'reauth_cancelled') return;
@@ -768,7 +768,7 @@
       function refused(password, err) {
         pw.free();
         if (err && err.error === 'reauth_cancelled') return;
-        var there = rows.stillAt(btnSubmitAddUser, addUserForm);
+        var there = MM.dom.stillAt(btnSubmitAddUser, addUserForm);
         var text = MM.api.messageOf(err, 'Something went wrong. Try again.');
         if (err && err.issues && err.issues.length) {
           pw.refuseNew(password, text, err.issues, err.data && err.data.rules, !there);

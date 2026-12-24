@@ -8,7 +8,7 @@
  *   - Fold an inline form or panel (`.setg-fold`) open and shut (`open`,
  *     `close`, `isOpen`), or open and into view (`openInView`)
  *   - Bring a form's status into view (`reveal`), for a late answer only
- *     where the reader still is (`stillAt`)
+ *     where the reader still is (`MM.dom.stillAt`)
  *   - Say a size in bytes as the server does (`bytes`)
  *   - Make a list's or a field's line of words, an error or not, with a
  *     Try again button where a load failed (`note`)
@@ -24,10 +24,8 @@
  *   MM.settings.rows.close(panel, done)
  *   MM.settings.rows.isOpen(panel)
  *   MM.settings.rows.holdFocus(btn, within)
- *   MM.settings.rows.inView(el)
  *   MM.settings.rows.bringIntoView(el)
  *   MM.settings.rows.reveal(status)
- *   MM.settings.rows.stillAt(status, scope)
  *   MM.settings.rows.note(text, tone, retry)
  *   MM.settings.rows.bytes(n)  — "1.2 TB": one decimal below 100, none above
  */
@@ -156,9 +154,6 @@
   // On a phone a status sits under its buttons, where the bottom bar may cover it.
   function reveal(status) { status.scrollIntoView({ block: 'nearest' }); }
 
-  function inView(el) { return MM.dom.inView(el); }
-  function stillAt(status, scope) { return MM.dom.stillAt(status, scope); }
-
   function close(panel, done) {
     done = done || function () {};
     if (panel.hidden) { done(); return; }
@@ -228,7 +223,7 @@
 
   MM.settings.rows = {
     enter: enter, leave: leave, open: open, openInView: openInView, close: close, isOpen: isOpen,
-    holdFocus: holdFocus, inView: inView, bringIntoView: bringIntoView, reveal: reveal, stillAt: stillAt,
+    holdFocus: holdFocus, bringIntoView: bringIntoView, reveal: reveal,
     note: note, bytes: bytes,
   };
 })();

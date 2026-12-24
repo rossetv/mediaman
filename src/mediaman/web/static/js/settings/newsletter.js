@@ -171,7 +171,7 @@
             // Bail if the user has closed the panel or re-opened it (new fetch).
             if (token !== _recipientFetchToken) return;
             if (!newsletterPanel || !rows.isOpen(newsletterPanel)) return;
-            var there = rows.inView(newsletterPanel) &&
+            var there = MM.dom.inView(newsletterPanel) &&
               (document.activeElement === btnSendNL || MM.dom.focusStillIn(newsletterPanel));
             paintSummary(data);
             paintRecipients(list, data);
@@ -260,7 +260,7 @@
 
       // Says how a send went, which the new words may make taller.
       function answer(text, tone) {
-        var there = rows.stillAt(newsletterStatus, newsletterPanel);
+        var there = MM.dom.stillAt(newsletterStatus, newsletterPanel);
         newsletterStatus.textContent = text;
         newsletterStatus.className = 'inline-form-msg ' + tone;
         if (there) rows.reveal(newsletterStatus);
@@ -330,9 +330,8 @@
 
       // Resolves with the send's outcome; once the send is accepted, losing track of it is never
       // put as "try again", which could mail everyone twice.
-      // An older server names no send; its status read then follows the latest one.
       function followSend(sendId) {
-        var url = sendId ? STATUS_URL + '?send_id=' + encodeURIComponent(sendId) : STATUS_URL;
+        var url = STATUS_URL + '?send_id=' + encodeURIComponent(sendId);
         var failures = 0;
         var LOST = lostSince(new Date());
         return new Promise(function (resolve) {
