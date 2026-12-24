@@ -962,7 +962,7 @@ def test_a_title_plays_by_its_button_alone_where_nothing_should_start_by_itself(
 def test_dismiss_in_an_up_next_preview_takes_that_title_out_of_up_next() -> None:
     assert _run("footDismiss") == {
         "items": ["dismiss", "details"],
-        "pressed": [["movie-1", "Fieldwork"]],
+        "pressed": [["movie-1", "Fieldwork", True]],
         "faded": [True, True],
         "stopped": True,
     }

@@ -1707,6 +1707,18 @@ const scenarios = {
     }
     return out;
   },
+  /* What is said of a Dismiss and its Undo, from the Up next preview and from a card elsewhere. */
+  async dockDismissSaid() {
+    const out = {};
+    for (const [from, attrs] of Object.entries({ upNext: { 'data-up-next': '' }, elsewhere: {} })) {
+      const p = load(leadPage(NEXT), { lead: true });
+      click(p.doc, p.doc.body.appendChild(build(p.doc, ['button', { 'data-watch-dismiss': 'show-2', 'data-mark-name': 'Orbit', ...attrs }])));
+      await settle();
+      await p.undo(0);
+      out[from] = p.toasts.map((t) => t.message);
+    }
+    return out;
+  },
   async dockDismiss() {
     const p = await dismissedFromFoot(NEXT, 'show-2');
     const gone = { ...leadNow(p), focus: p.doc.activeElement.textContent, fetched: p.fetched.length };

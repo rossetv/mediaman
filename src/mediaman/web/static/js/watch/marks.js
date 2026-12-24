@@ -938,7 +938,7 @@
 
   /* ── Dismiss ── */
 
-  function dismiss(ref, name, fromBanner) {
+  function dismiss(ref, name, fromBanner, row) {
     if (busy[ref]) return;
     var done = { undos: [], part: false, rows: true, fromBanner: fromBanner };
     started(ref);
@@ -946,9 +946,9 @@
       changes += 1;
       if (!fromBanner) leaveUpNext(ref, done);
       leaveContinue(ref, done);
-      tell(ref, 'Dismissed ' + name + ' from Continue watching.', {
+      tell(ref, 'Dismissed ' + name + ' from ' + row + '.', {
         variant: 'success',
-        action: { label: 'Undo', onClick: function () { undoDismiss(ref, name, done); } }
+        action: { label: 'Undo', onClick: function () { undoDismiss(ref, name, done, row); } }
       });
       setBusy(ref, false);
       followRows(ref, done);
@@ -968,12 +968,12 @@
     if (taken.beside && focusLost(null)) core.focusSoftly(taken.beside);
   }
 
-  function undoDismiss(ref, name, done) {
+  function undoDismiss(ref, name, done, row) {
     whenIdle(ref, function () {
       started(ref);
       MM.api.delete(DISMISSED_URL + ref).then(function () {
         var after = putBack(ref, done, false);
-        tell(ref, name + ' is back in Continue watching.', { variant: 'info' });
+        tell(ref, name + ' is back in ' + row + '.', { variant: 'info' });
         setBusy(ref, false);
         followRows(ref, after);
       }, function (err) {
@@ -1239,7 +1239,10 @@
       return;
     }
     var button = e.target.closest('[data-watch-dismiss]');
-    if (button) dismiss(button.getAttribute('data-watch-dismiss'), button.getAttribute('data-mark-name'), !!button.closest('.watch-banner'));
+    if (button) {
+      dismiss(button.getAttribute('data-watch-dismiss'), button.getAttribute('data-mark-name'), !!button.closest('.watch-banner'),
+        button.hasAttribute('data-up-next') ? 'Up next' : 'Continue watching');
+    }
   });
 
   window.MMWatch.marks = { paint: paint, adopt: adopt, continues: continues, showInRow: showInRow, canRate: canRate, likeRef: likeRef };

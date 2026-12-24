@@ -543,7 +543,7 @@ const scenarios = {
   async footDismiss() {
     const h = await foot('resume');
     const pressed = [];
-    h.doc.body.addEventListener('click', (e) => { const b = e.target.closest('[data-watch-dismiss]'); if (b) pressed.push([b.getAttribute('data-watch-dismiss'), b.getAttribute('data-mark-name')]); });
+    h.doc.body.addEventListener('click', (e) => { const b = e.target.closest('[data-watch-dismiss]'); if (b) pressed.push([b.getAttribute('data-watch-dismiss'), b.getAttribute('data-mark-name'), b.hasAttribute('data-up-next')]); });
     h.pv().querySelector('[data-preview-more]').click();
     const items = h.doc.querySelectorAll('.pv-menu [data-act]').map((b) => b.getAttribute('data-act'));
     const node = h.pv();

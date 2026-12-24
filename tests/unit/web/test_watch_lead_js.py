@@ -44,6 +44,12 @@ def test_a_title_dismissed_from_elsewhere_leaves_the_foot_and_undo_brings_it_bac
     assert out["focus"] == "Brightwater"
 
 
+def test_a_dismiss_and_its_undo_name_the_row_the_title_was_dismissed_from() -> None:
+    out = _run("dockDismissSaid")
+    for row, said in (("Up next", out["upNext"]), ("Continue watching", out["elsewhere"])):
+        assert [row in line for line in said] == [True, True], said
+
+
 def test_dismissing_the_title_in_the_lead_from_elsewhere_moves_the_lead_on() -> None:
     out = _run("dockDismissShown")
     assert out["gone"] == _foot("Brightwater", ["Brightwater", "Salt"], "Brightwater")

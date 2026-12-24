@@ -1182,9 +1182,12 @@
       if (on) planTrailer(p);
       else stopTrailer(p);
     } else if (act === 'dismiss') {
+      var upNext = card.hasAttribute('data-lead-dismiss');
       // An Up next card goes at once, which would leave it nothing to fold back into.
-      close(p, card.hasAttribute('data-lead-dismiss') ? 'fade' : undefined);
-      press({ 'data-watch-dismiss': dismissOf(card), 'data-mark-name': p.card.title });
+      close(p, upNext ? 'fade' : undefined);
+      var said = { 'data-watch-dismiss': dismissOf(card), 'data-mark-name': p.card.title };
+      if (upNext) said['data-up-next'] = '';
+      press(said);
     } else if (act === 'like') {
       close(p);
       watch.search.like(watch.marks.likeRef(p.card.ref, p.link), p.card.title, p.card.upright);
