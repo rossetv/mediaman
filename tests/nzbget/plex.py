@@ -28,6 +28,8 @@ class _File(NamedTuple):
 class Plex:
     def __init__(self, films: Path, tv: Path, usenet: Usenet) -> None:
         self.films, self.tv, self.usenet = films, tv, usenet
+        #: The ids at TMDB of the films someone is playing.
+        self.watching: set[int] = set()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Answers)
         self._server.plex = self  # type: ignore[attr-defined]
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
@@ -113,7 +115,13 @@ class _Answers(BaseHTTPRequestHandler):
         if path in ("/", "/identity", "/library"):
             return _node("MediaContainer", machineIdentifier="made-up", version="1.41.0.0")
         if parts[0] == "status":
-            return _node("MediaContainer", size=0, totalSize=0)
+            playing = [
+                node for key, node in self._films(plex).items()
+                if parts[1:] == ["sessions"] and key in plex.watching
+            ]  # fmt: skip
+            return _node(
+                "MediaContainer", "".join(playing), size=len(playing), totalSize=len(playing)
+            )
         if parts == ["library", "sections"]:
             return _node("MediaContainer", "".join(
                 _node("Directory", _node("Location", id=key, path=at), key=key, type=kind, title=name)
