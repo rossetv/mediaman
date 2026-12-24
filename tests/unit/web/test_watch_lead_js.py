@@ -25,12 +25,12 @@ def _foot(lead: str, foot: list[str], current: str) -> dict:
     return {"lead": lead, "foot": foot, "current": [current], "count": count}
 
 
-def test_only_a_finger_on_an_up_next_card_takes_the_lead() -> None:
+def test_only_a_finger_or_a_pen_on_an_up_next_card_takes_the_lead() -> None:
     out = _run("leadPresses")
-    for followed in ("mouse", "pen", "key", "fingerAgain", "newTab"):
+    for followed in ("mouse", "key", "fingerAgain", "newTab"):
         assert out[followed]["held"] is False, followed
         assert out[followed]["lead"] == "Fieldwork", followed
-    for taken in ("finger", "webkit", "untyped"):
+    for taken in ("finger", "pen", "webkit", "webkitPen", "untyped"):
         assert out[taken]["held"] is True, taken
         assert (out[taken]["lead"], out[taken]["current"]) == ("Brightwater", ["Brightwater"])
         assert out[taken]["label"] == "Resume Brightwater"

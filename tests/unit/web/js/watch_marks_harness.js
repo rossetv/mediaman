@@ -1681,6 +1681,7 @@ const scenarios = {
       finger: clickFoot(1, { pointerType: 'touch', detail: 1, down: 'touch' }),
       fingerAgain: clickFoot(0, { pointerType: 'touch', detail: 1, down: 'touch' }),
       webkit: clickFoot(1, { pointerType: 'mouse', detail: 1, down: 'touch' }),
+      webkitPen: clickFoot(1, { pointerType: 'mouse', detail: 1, down: 'pen' }),
       untyped: clickFoot(1, { detail: 1, down: 'touch' }),
       newTab: clickFoot(1, { pointerType: 'touch', detail: 1, metaKey: true }),
     };
