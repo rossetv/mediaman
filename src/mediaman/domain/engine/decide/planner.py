@@ -198,7 +198,8 @@ def next_search_at(
     if pressed:
         return now
     if gave_up_at is not None:
-        since = max(gave_up_at, last_searched_at or gave_up_at)
+        # A grab begins the count of searches anew, so it must hold the week itself.
+        since = max(gave_up_at, last_searched_at or gave_up_at, counted_from or gave_up_at)
         return since + GAVE_UP_EVERY
     due = None
     if last_aired is not None:
