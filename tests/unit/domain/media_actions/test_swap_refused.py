@@ -152,20 +152,6 @@ def test_a_refused_copy_does_not_come_back_from_another_indexer_or_by_a_search_o
     assert it.came() == [TWO]
 
 
-def test_a_refused_copy_comes_again_once_it_is_allowed_on_the_titles_page(home):
-    it = home((ONE, TWO))
-    it.it_will_not_play()
-    assert it.it_will_not_play().step == "waiting"
-    key = it.engine.title_for("tv", tmdb_id=901).key
-    refused = {b.release_name: b.id for b in it.engine.blocklist(key)}
-    assert set(refused) == {ONE, TWO}
-
-    it.engine.unblock(key, frozenset({refused[ONE]}))
-
-    assert it.it_will_not_play().step == "done"
-    assert it.came() == [TWO, ONE]
-
-
 def test_a_copy_that_was_only_stopped_may_come_when_another_is_asked_for_again(home, monkeypatch):
     it = home((ONE, TWO))
     key = it.engine.title_for("tv", tmdb_id=901).key

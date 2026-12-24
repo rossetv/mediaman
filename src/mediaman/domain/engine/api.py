@@ -846,18 +846,6 @@ class EpisodeState:
 
 
 @dataclass(frozen=True)
-class BlockedRelease:
-    #: Opaque; hand back to ``unblock``.
-    id: int
-    key: TitleKey
-    release_name: str
-    #: "" when the indexer is gone.
-    indexer: str
-    reason: str
-    blocked_at: datetime
-
-
-@dataclass(frozen=True)
 class TitleIds:
     """The engine's own row ids, as kept in title_swaps and
     language_copies (arr_id, episode_id, episode_ids, old_file_id). For those rows alone;
@@ -1193,16 +1181,6 @@ class Engine(Protocol):
         what is listed later.
         ``False`` stops searching for them and cancels a download only when every episode it
         covers is now unwanted. ValueError for a movie or an episode the show does not have."""
-        ...
-
-    def blocklist(self, key: TitleKey) -> tuple[BlockedRelease, ...]:
-        """The releases refused for the title because a download of them failed, newest
-        first."""
-        ...
-
-    def unblock(self, key: TitleKey, ids: frozenset[int] | None = None) -> int:
-        """Remove these entries of the title (None: all); how many went. A later search may
-        take them."""
         ...
 
     def ids_of(self, key: TitleKey) -> TitleIds:

@@ -330,7 +330,7 @@ def retry(
     )
     if left:
         # An import took it meanwhile: what it holds is wanted after all.
-        state.remove_blocklist(conn, row["kind"], row["title_id"], added)
+        state.remove_blocklist(conn, added)
         raise AlreadyImporting(f"{ref} is being imported")
     if next_release is None:
         wanted.stop_upgrades(conn, row["id"])
@@ -676,15 +676,3 @@ def set_overrides(conn: sqlite3.Connection, key: TitleKey, overrides: Overrides)
         overrides.quality_profile_id,
         json.dumps(changes) if changes else None,
     )
-
-
-def unblock(
-    conn: sqlite3.Connection,
-    key: TitleKey,
-    ids: frozenset[int] | None,
-    *,
-    now: datetime,
-) -> int:
-    """Remove these blocklist entries of the title (None: all); how many went."""
-    row = _tracked(conn, key)
-    return state.remove_blocklist(conn, key.kind, row["id"], ids, now=now.isoformat())

@@ -787,12 +787,6 @@ class LiveEngine:
     def imported_at(self) -> Mapping[str, datetime]:
         return reads.imported_at(self._conn())
 
-    def blocklist(self, key: TitleKey) -> tuple[api.BlockedRelease, ...]:
-        return reads.blocklist(self._conn(), key)
-
-    def unblock(self, key: TitleKey, ids: frozenset[int] | None = None) -> int:
-        return actions.unblock(self._conn(), key, ids, now=self._clock())
-
     # --- Inside ---------------------------------------------------------------------
 
     def _conn(self) -> sqlite3.Connection:

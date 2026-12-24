@@ -1562,39 +1562,6 @@ def test_wanting_a_whole_season_again_wants_an_episode_set_unwanted_before(world
     assert _wanted_episodes(engine, 1) == [EpisodeRef(1, 1), EpisodeRef(1, 2)]
 
 
-def test_a_failed_release_is_listed_and_unblocking_it_lets_it_be_taken_again(world):
-    engine, driver = world
-    driver.offer(_film("bad"))
-    engine.add_title(FILM)
-    driver.run_searches()
-    driver.fail(engine.queue()[0].ref, "par repair failed")
-
-    [blocked] = engine.blocklist(FILM)
-
-    assert (blocked.key, blocked.release_name, blocked.indexer, blocked.reason) == (
-        FILM, _film("bad").name, "Indexer A", "par repair failed",
-    )  # fmt: skip
-    assert engine.unblock(FILM, frozenset({blocked.id + 1000})) == 0
-    assert engine.unblock(FILM, frozenset({blocked.id})) == 1
-    assert engine.blocklist(FILM) == ()
-    assert [r.rejections for r in engine.search_releases(FILM)] == [()]
-
-
-def test_unblocking_a_title_leaves_the_blocklist_of_another_alone(world):
-    engine, driver = world
-    engine.add_title(SHOW, frozenset({1}))
-    driver.offer(_film("bad"))
-    engine.add_title(FILM)
-    driver.offer(_pack(1, [1, 2], "badpack"))
-    driver.run_searches()
-    for item in [i for i in engine.queue() if i.status is QueueStatus.QUEUED]:
-        driver.fail(item.ref, "broken")
-
-    assert engine.unblock(FILM) == 1
-
-    assert [b.release_name for b in engine.blocklist(SHOW)] == [_pack(1, [1, 2], "badpack").name]
-
-
 def test_ids_of_names_the_title_its_episodes_and_its_files(world):
     engine, driver = world
     engine.add_title(SHOW, frozenset({1}))
@@ -1610,23 +1577,6 @@ def test_ids_of_names_the_title_its_episodes_and_its_files(world):
     assert engine.ids_of(FILM).episodes == {}
     with pytest.raises(UnknownTitle):
         engine.ids_of(TitleKey("movie", 999))
-
-
-def test_the_blocklist_lists_the_newest_refusal_first(world):
-    engine, driver = world
-    driver.offer(_film("first"))
-    driver.offer(_film("second"))
-    engine.add_title(FILM)
-    driver.run_searches()
-    driver.fail(engine.queue()[0].ref, "broken")
-    driver.advance(timedelta(minutes=5))
-
-    driver.fail(engine.queue()[0].ref, "broken")
-
-    assert [b.release_name for b in engine.blocklist(FILM)] == [
-        _film("second").name,
-        _film("first").name,
-    ]
 
 
 @pytest.mark.parametrize(

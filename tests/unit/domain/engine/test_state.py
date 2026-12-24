@@ -346,7 +346,7 @@ _WRITES = {
     ),
     "add_post": lambda c: state.add_post(c, "tv", 1, "wish-1-0", {}, "way"),
     "put_off_chosen": lambda c: state.put_off_chosen(c, "tv", 1, "wish-1-0", tries=1, after=NOW),
-    "remove_blocklist": lambda c: state.remove_blocklist(c, "tv", 1),
+    "remove_blocklist": lambda c: state.remove_blocklist(c, [1]),
     "unblock_reason": lambda c: state.unblock_reason(c, "tv", 1, "r"),
     "record_failure": lambda c: state.record_failure(c, "tv", 1, NOW),
     "reset_attempts": lambda c: state.reset_attempts(c, "tv", 1, NOW),
@@ -367,7 +367,7 @@ _JOINING = {
 
 
 def test_every_write_of_the_state_store_is_guarded():
-    readers = {"get_grab", "grab_units", "is_blocklisted", "blocklist_of", "own_transaction"}
+    readers = {"get_grab", "grab_units", "is_blocklisted", "own_transaction"}
     readers |= {"replacements_asked_again", "asked_items", "asked_of", "parts_since"}
     readers |= {
         "chosen_releases",

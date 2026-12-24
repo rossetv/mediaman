@@ -23,7 +23,7 @@ from typing import Any, NamedTuple
 
 from mediaman.domain.eviction.removed import await_stopped
 from mediaman.platform.db import write_transaction
-from mediaman.shared.time import now_iso, parse_iso_utc
+from mediaman.shared.time import parse_iso_utc
 
 GRAB_ORIGINS = frozenset({"press", "rss", "upgrade", "backlog", "retry"})
 SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"})
@@ -1004,57 +1004,10 @@ def block_reasons(
             yield row["reason"] or ""
 
 
-def blocklist_of(conn: sqlite3.Connection, kind: str, title_id: int) -> list[sqlite3.Row]:
-    """The title's entries, newest first, each with its indexer's name (None once the
-    indexer is gone)."""
-    _check(kind, _KINDS, "kind")
-    return conn.execute(
-        "SELECT b.id, b.release_title, b.reason, b.created_at, i.name AS indexer"
-        " FROM engine_blocklist b LEFT JOIN engine_indexers i ON i.id = b.indexer_id"
-        " WHERE b.kind = ? AND b.title_id = ? ORDER BY b.created_at DESC, b.id DESC",
-        (kind, title_id),
-    ).fetchall()
-
-
-def remove_blocklist(
-    conn: sqlite3.Connection,
-    kind: str,
-    title_id: int,
-    ids: Iterable[int] | None = None,
-    *,
-    now: str | None = None,
-) -> int:
-    """Remove these entries of the title (None: all of them); how many went. An id of another
-    title is left alone. A season they tell of another show's downloads for starts its counts
-    again: without them those would read as failures of its own."""
-    _check(kind, _KINDS, "kind")
-    picked = None if ids is None else sorted(set(ids))
+def remove_blocklist(conn: sqlite3.Connection, ids: Iterable[int]) -> None:
+    """Take back these entries."""
     with own_transaction(conn):
-        seasons = conn.execute(
-            f"SELECT DISTINCT e.season_number{_BLOCKED_SQL}"
-            f" WHERE b.kind = 'tv' AND b.kind = ? AND b.title_id = ? AND {_WRONG_SQL}"
-            " AND (? IS NULL OR b.id IN (SELECT value FROM json_each(?)))",
-            (kind, title_id, *(2 * [None if picked is None else json.dumps(picked)])),
-        ).fetchall()
-        stamp = now or now_iso()
-        for (season,) in seasons:
-            conn.execute(RESET_ATTEMPTS_SQL, (kind, title_id, season, stamp))
-            count_anew(conn, title_id, season, stamp)
-        if picked is None:
-            cur = conn.execute(
-                "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ?", (kind, title_id)
-            )
-            return cur.rowcount
-        gone = 0
-        for start in range(0, len(picked), 500):
-            chunk = picked[start : start + 500]
-            marks = ", ".join("?" for _ in chunk)
-            cur = conn.execute(
-                f"DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ? AND id IN ({marks})",
-                (kind, title_id, *chunk),
-            )
-            gone += cur.rowcount
-        return gone
+        conn.executemany("DELETE FROM engine_blocklist WHERE id = ?", [(i,) for i in ids])
 
 
 def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: str) -> None:
