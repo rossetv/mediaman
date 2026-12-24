@@ -300,8 +300,8 @@ def _merge_disk_thresholds(
 ) -> dict[str, object] | None:
     """Return the stored thresholds with *sent* laid over them, or None when nothing was sent.
 
-    A library that was not sent keeps its entry; only one sent with neither a path nor a
-    threshold removes it. The threshold is kept as it was stored: nothing reads it.
+    A library that was not sent keeps its entry; one sent replaces it, and only one sent with
+    neither a path nor a threshold removes it. Nothing reads the threshold.
     """
     if not sent:
         return None
