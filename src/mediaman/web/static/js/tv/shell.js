@@ -31,6 +31,7 @@
  *   TV.screen.instead(gone, node): Back comes to `node` where it would have come to `gone`.
  *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
  *   TV.stopFirst(got, play): the question put before stopping someone else's film to play.
+ *   TV.element(tag, className, text): a new element; an empty className or text is left out.
  *   TV.safe(fn): fn, its errors counted towards putting the app away.
  *   TV.leave() hands the TV back to tv.js's screens; TV.enter() brings the app back.
  */
@@ -38,6 +39,12 @@
   'use strict';
 
   var TV = window.TV = window.TV || {};
+  var element = TV.element = function (tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  };
   var MAX_ERRORS = 3;
   var ERROR_WINDOW_MS = 60000;     // this many errors within this long put the app away
   var CRASHES = 'mm-tv-crashes';   // in session storage: the page's loads anew for that, {n, at}
@@ -477,13 +484,6 @@
     top.then = then;
     goBack();
   };
-
-  function element(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
 
   TV.dialog = function (opts) {
     var dim = element('div', 'tvx-dim');
