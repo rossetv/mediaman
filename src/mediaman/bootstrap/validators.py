@@ -25,6 +25,7 @@ import logging
 import os
 import re
 from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mediaman.platform.rate_limit.ip_resolver import trusts_every_address
 
@@ -101,11 +102,6 @@ def validate_scan_timezone(s: str) -> str:
     raw = (s or "").strip()
     if not raw:
         raise ValueError("scan_timezone must not be empty")
-    try:
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-    except ImportError:
-        # Standard library should always provide it; defer if unavailable.
-        return raw
     try:
         ZoneInfo(raw)
     except ZoneInfoNotFoundError as exc:
