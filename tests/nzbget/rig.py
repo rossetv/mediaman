@@ -63,6 +63,14 @@ def files_of(library: Path, title: str) -> dict[str, int]:
     return found
 
 
+def read(path: Path) -> bytes | None:
+    """What the file holds; None while there is none at that name."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def copying(library: Path, title: str, film: bytes) -> bool:
     """Whether a copy of *film* is part way into the title's folder, under a name of its own."""
     return any(
@@ -313,6 +321,15 @@ class Mediaman:
             found = conn.execute("SELECT 1 FROM media_items WHERE id = ?", (str(media_id),))
             return found.fetchone() is not None
 
+    def grab_state(self, release: str) -> str | None:
+        """Where the download of the release stands, as the database has it."""
+        with contextlib.closing(sqlite3.connect(self.data / "mediaman.db", timeout=30)) as conn:
+            found = conn.execute(
+                "SELECT state FROM engine_grabs WHERE release_title = ? ORDER BY id DESC",
+                (release,),
+            ).fetchone()
+        return None if found is None else str(found[0])
+
     def get(self, path: str, who: str = "amy") -> tuple[int, dict[str, Any]]:
         return self._ask("GET", path, None, who)
 
@@ -486,7 +503,15 @@ class Rig:
     @contextlib.contextmanager
     def full(self, disk: Path, free: int = 16384) -> Iterator[None]:
         """That disk with only so many bytes free."""
-        _resize(disk, shutil.disk_usage(disk).used + free)
+        for tries_left in (4, 3, 2, 1, 0):
+            try:
+                _resize(disk, shutil.disk_usage(disk).used + free)
+                break
+            except subprocess.CalledProcessError:
+                # Written to since it was measured: it cannot be made smaller than it holds.
+                if not tries_left:
+                    raise
+                time.sleep(0.3)
         try:
             yield
         finally:

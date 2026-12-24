@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.nzbget.rig import Rig, copying, files_of, wait_until
+from tests.nzbget.rig import Rig, copying, files_of, read, wait_until
 from tests.nzbget.usenet import Post, larger, video
 
 pytestmark = pytest.mark.nzbget
@@ -79,15 +79,19 @@ def test_killed_as_another_copy_of_the_same_name_is_copied_over_an_episode(rig: 
     rig.ok(rig.app.post(f"/api/watch/another-copy/{304 * 10_000 + 101}"))
 
     def under_way() -> bool:
+        # Before the copy begins the old file leaves its name for a moment, and is put back.
+        if not copying(rig.tv, title, copies[other]):
+            return False
         assert path.stat().st_size == len(first), "the old file left its name during the copy"
-        return copying(rig.tv, title, copies[other])
+        return True
 
     rig.kill_once(under_way)
     assert copying(rig.tv, title, copies[other]), "the copy was over before mediaman was"
     assert path.read_bytes() == first
     rig.app.start()
 
-    wait_until("the other copy", lambda: path.exists() and path.read_bytes() == copies[other], 120)
+    # Started again, the old file leaves its name for a moment once more.
+    wait_until("the other copy", lambda: read(path) == copies[other], 120)
     rig.is_whole(rig.tv, title, other, copies[other])
 
 
@@ -122,21 +126,21 @@ def test_killed_in_the_second_copy_of_a_season_pack(rig: Rig):
     assert rig.usenet.fetched[name] == 1
 
 
-def test_killed_after_the_rename_of_a_better_copy_of_a_film_with_subtitles(rig: Rig):
+def test_killed_after_the_rename_of_a_better_copy_of_an_episode_with_subtitles(rig: Rig):
     title = "Mellow Harrier"
-    old = rig.first_film(306, title)
+    old = rig.first_episode(306, title)
     subtitles = b"1\n00:00:01,000 --> 00:00:02,000\nMade up.\n"
     old.with_name(f"{old.stem}.en.srt").write_bytes(subtitles)
-    name = "Mellow.Harrier.2012.1080p.BluRay.x264-MADEUP"
-    better = larger(video(90, "white"), 5000)
+    name = "Mellow.Harrier.S01E01.1080p.WEB-DL.x264-MADEUP"
+    better = larger(video(30, "white"), 5000)
     rig.app.stop()
     rig.app.start("stall-after-rename")
-    rig.post_newer({"imdbid": "tt0000306"}, name, better)
+    rig.post_newer({"tvdbid": "306", "season": "1"}, name, better)
 
     def renamed() -> list[Path]:
         return [
             Path(at)
-            for at, size in files_of(rig.films, title).items()
+            for at, size in files_of(rig.tv, title).items()
             if at.endswith(".mkv") and at != str(old) and size == len(better)
         ]
 
@@ -147,7 +151,7 @@ def test_killed_after_the_rename_of_a_better_copy_of_a_film_with_subtitles(rig: 
 
     subtitled = new.with_name(f"{new.stem}.en.srt")
     kept = {str(new): len(better), str(subtitled): len(subtitles)}
-    wait_until("the better copy and the subtitles", lambda: files_of(rig.films, title) == kept, 90)
+    wait_until("the better copy and the subtitles", lambda: files_of(rig.tv, title) == kept, 90)
     assert new.read_bytes() == better
     assert subtitled.read_bytes() == subtitles
     rig.shows(title, "ready")

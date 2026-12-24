@@ -132,7 +132,21 @@ def test_a_film_someone_is_watching_is_replaced_only_once_they_stop(rig: Rig):
     rig.post_newer({"imdbid": "tt0000313"}, name, better)
 
     wait_until("NZBGet to be done", lambda: rig.nzbget.history(name), 90)
-    time.sleep(20)  # many times as long as it takes to put a download in
+
+    def held_back() -> bool:
+        # Taken up to be put in, and still a person's to stop: nothing of it has moved. A copy
+        # nobody asked for has a row of its own, beside the one of the copy that is here.
+        rows = rig.ok(rig.app.get("/api/downloads"))["items"]
+        return rig.app.grab_state(name) == "importing" and any(
+            row["title"].partition(" (")[0] == title
+            and row["state"] == "almost_ready"
+            and "stop" in row["can"]
+            for row in rows
+        )
+
+    wait_until("it to be held back", held_back, 90)
+    time.sleep(10)  # over several looks at who is watching
+    assert held_back()
     assert files_of(rig.films, title) == {str(old): len(first)}
     assert old.read_bytes() == first
     assert rig.usenet.fetched[name] == 1
