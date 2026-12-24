@@ -115,7 +115,7 @@
         for (var i = 0; i < b.length; i++) {
           if (b.start(i) <= now + 1 && b.end(i) > now + 2) {
             video.currentTime = now + hls.config.nudgeOffset;
-            at = video.currentTime; // the step is not the picture moving
+            at = video.currentTime + 0.05; // the step, or a hair past it, is not the picture moving
             steps += 1;
             break;
           }

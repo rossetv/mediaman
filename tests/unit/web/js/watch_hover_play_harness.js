@@ -338,8 +338,11 @@ const scenarios = {
     h.video().buffered = ranges([[600, 612]]);
     await h.fire('playing', 600);
     await h.tick(1500);
+    /* A hair past where it was stepped to (600.1) is still the step. */
+    await h.fire('timeupdate', 600.13);
+    const hair = h.said.playing;
     await h.fire('timeupdate', 600.4);
-    return h.said.playing;
+    return [hair, h.said.playing];
   },
   async keepsMoving() {
     const h = load();

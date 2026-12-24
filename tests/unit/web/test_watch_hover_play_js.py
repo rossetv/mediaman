@@ -149,7 +149,7 @@ def test_a_picture_that_says_it_plays_and_stays_still_is_stepped_on_twice_at_mos
 
 
 def test_a_picture_that_moves_on_after_its_step_is_playing() -> None:
-    assert _run("stillThenMoves") == 1
+    assert _run("stillThenMoves") == [0, 1]
 
 
 def test_a_picture_that_keeps_moving_is_never_stepped_on() -> None:
