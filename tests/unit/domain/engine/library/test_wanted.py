@@ -8,6 +8,7 @@ import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store, wanted
+from tests.helpers.failed_downloads import fail_a_download
 
 NOW = "2026-01-01T12:00:00+00:00"
 LATER = "2026-02-01T12:00:00+00:00"
@@ -173,7 +174,7 @@ def test_a_redownload_of_a_season_that_does_not_exist_is_refused(conn, series):
 
 def test_a_redownload_searches_a_given_up_season_again(conn, series):
     for _ in range(state.FAILURE_CAP):
-        state.record_failure(conn, "tv", series, NOW, season_number=1)
+        fail_a_download(conn, "tv", series, NOW, season=1)
     wanted.mark_evicted(conn, "series", series, 1, LATER)
     wanted.redownload(conn, "series", series, 1, now=LATER)
     row = conn.execute(

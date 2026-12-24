@@ -89,8 +89,6 @@ _LOOKED = (
     "none_found",
     "grab_failed",
     search_state.UNNAMED_PACKS,
-    search_state.CHOSEN_GONE,
-    search_state.CHOSEN_OVER,
 )
 
 #: The outcomes of a search that an indexer answered and that brought nothing to take. Unlike
@@ -101,8 +99,6 @@ _CAME_TO_NOTHING = frozenset(
         "none_taken",
         search_state.ALL_LEFT_OUT,
         search_state.UNNAMED_PACKS,
-        search_state.CHOSEN_GONE,
-        search_state.CHOSEN_OVER,
     }
 )
 
@@ -922,8 +918,6 @@ class LiveEngine:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
         progresses, in_vain = _progress(conn, list(missing), self._parts.runner.waited_for())
-        # One looked for with room for it says how that search ended.
-        said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
         asked_at = planner.asked_times(conn, missing)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
@@ -936,10 +930,7 @@ class LiveEngine:
             key, name = found
             held.sort()
             progress = progresses[unit]
-            slots = [None] if unit.kind == "movie" else [e for e, _ in held]
-            asked = [(unit.kind, unit.title_id, slot) for slot in slots]
-            chosen = next(filter(None, map(said.get, asked)), None)
-            no_space = progress.no_space or chosen is not None
+            no_space = progress.no_space
             record = records.get(unit)
             gave_up_at = parse_iso_utc(record["gave_up_at"]) if record else None
             failed = record is not None and bool(record["failures"] or gave_up_at)
@@ -960,11 +951,7 @@ class LiveEngine:
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
-                    size_bytes=chosen.size
-                    if chosen is not None
-                    else wishes.size_found(conn, unit)
-                    if no_space
-                    else 0,
+                    size_bytes=wishes.size_found(conn, unit) if no_space else 0,
                     # That a person waits for another copy outlasts a restart in the grab.
                     looking=(progress.looking or unit in another) and asks is None,
                     asks=asks,
@@ -991,27 +978,6 @@ class LiveEngine:
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
         return items
-
-
-def _by_slot(
-    conn: sqlite3.Connection, found_for: Iterable[wishes.Wish]
-) -> dict[tuple[str, int, EpisodeRef | None], wishes.Wish]:
-    """By each film, and each episode of a show, the first of *found_for* that brings it."""
-    found: dict[tuple[str, int, EpisodeRef | None], wishes.Wish] = {}
-    for wish in found_for:
-        slots: list[EpisodeRef | None] = [None]
-        if wish.unit.kind == "tv":
-            slots = [
-                EpisodeRef(*r)
-                for r in conn.execute(
-                    "SELECT season_number, episode_number FROM engine_episodes"
-                    f" WHERE id IN ({_marks(wish.slots)})",
-                    tuple(wish.slots),
-                )
-            ]
-        for slot in slots:
-            found.setdefault((wish.unit.kind, wish.unit.title_id, slot), wish)
-    return found
 
 
 def _turned_down(conn: sqlite3.Connection, units: Sequence[Unit]) -> set[Unit]:

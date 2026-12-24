@@ -57,8 +57,6 @@
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
-    chosen_gone: 'The copy that was chosen isn’t offered any more. mediaman keeps looking by itself.',
-    chosen_over: 'The copy that was chosen can’t be used any more. mediaman keeps looking by itself.',
     daily_limit: 'Its searches are used up for now. It goes on by itself.',
     unavailable: 'No indexer answered.',
     client_busy: 'NZBGet isn’t ready for it yet. It goes on by itself once it is.',

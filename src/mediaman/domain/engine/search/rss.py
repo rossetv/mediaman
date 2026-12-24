@@ -49,10 +49,8 @@ from mediaman.domain.engine.decide.rank import best_set, rank
 from mediaman.domain.engine.decide.specs import (
     EARLIEST_YEAR,
     a_surer_may_come,
-    chosen,
     evaluate,
     names_meant,
-    unsure,
 )
 from mediaman.domain.engine.decide.types import (
     Candidate,
@@ -651,13 +649,7 @@ class RssLoop:
                         "RSS: %s is left to a search: its name does not say %s", item.title, unsaid
                     )
                     continue
-                # While one a person chose waits, none as much in doubt comes before it.
-                overtakes = bool(ctx.chosen) and unsure(candidate, ctx)
-                if (
-                    verdict.accepted
-                    and not overtakes
-                    and not holds_unaired(ctx.unit, candidate, aired)
-                ):
+                if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
                     accepted.append(candidate)
             except sqlite3.Error:
                 raise
@@ -686,7 +678,7 @@ class RssLoop:
                     still_wanted=few.gate(
                         ctx.unit,
                         partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
-                        ahead=chosen(candidate, ctx),
+                        ahead=False,
                     ),
                 )
             except few.FewFirst:

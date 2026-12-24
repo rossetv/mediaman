@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime
 
 import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store
+from tests.helpers.failed_downloads import fail_a_download
 from tests.helpers.import_steps import begin_step
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -225,18 +225,23 @@ def test_an_entry_with_nothing_but_a_title_blocks_no_other_release(conn):
     assert not state.is_blocklisted(conn, "tv", "Rel.D")
 
 
-def test_the_eighth_failure_reports_the_cap_and_a_reset_clears_it(conn):
-    results = [state.record_failure(conn, "tv", 1, NOW, season_number=2) for _ in range(10)]
-    assert results == [False] * 7 + [True, False, False]
-    assert not state.record_failure(conn, "tv", 1, NOW, season_number=3)
-    state.reset_attempts(conn, "tv", 1, LATER, season_number=2)
+def test_the_eighth_failure_reports_the_cap_and_a_reset_clears_it(conn, eps):
+    series = store.get_episode(conn, eps[0])["series_id"]
+    store.add_episode(conn, series, 2, 1)
+    store.add_episode(conn, series, 3, 1)
+
+    def fail(season):
+        return fail_a_download(conn, "tv", series, NOW, season=season)
+
+    assert [fail(2) for _ in range(10)] == [[]] * 7 + [[2], [], []]
+    assert fail(3) == []
+    state.reset_attempts(conn, "tv", series, LATER, season_number=2)
     row = conn.execute(
         "SELECT failures, gave_up_at, reset_at FROM engine_wanted_attempts WHERE season_number = 2"
     ).fetchone()
     assert (row["failures"], row["gave_up_at"], row["reset_at"]) == (0, None, LATER)
-    assert not state.record_failure(conn, "tv", 1, NOW, season_number=2)
-    again = [state.record_failure(conn, "tv", 1, NOW, season_number=2) for _ in range(7)]
-    assert again[-1] is True
+    assert fail(2) == []
+    assert [fail(2) for _ in range(7)][-1] == [2]
 
 
 def test_a_reset_with_no_failures_recorded_is_kept(conn):
@@ -247,9 +252,10 @@ def test_a_reset_with_no_failures_recorded_is_kept(conn):
 
 def test_an_import_resets_the_failures_of_each_season_it_was_for_and_no_other(conn, eps):
     series = store.get_episode(conn, eps[0])["series_id"]
+    store.add_episode(conn, series, 2, 1)
     for season in (1, 2):
         for _ in range(state.FAILURE_CAP):
-            state.record_failure(conn, "tv", series, NOW, season_number=season)
+            fail_a_download(conn, "tv", series, NOW, season=season)
     gid = state.begin_grab(
         conn, tracking_id="t1", kind="tv", title_id=series, release_title="Example.Show.S01E01",
         origin="press", now=NOW, episode_ids=[eps[0]],
@@ -263,7 +269,8 @@ def test_an_import_resets_the_failures_of_each_season_it_was_for_and_no_other(co
 
 
 def test_a_movie_failure_counts_under_season_minus_one(conn):
-    state.record_failure(conn, "movie", 5, NOW)
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    fail_a_download(conn, "movie", movie, NOW)
     assert conn.execute("SELECT season_number FROM engine_wanted_attempts").fetchone()[0] == -1
 
 
@@ -336,19 +343,8 @@ _WRITES = {
     "cancel_waiting_import": lambda c: state.cancel_waiting_import(c, 1, NOW, error="x"),
     "doubt_since": lambda c: state.doubt_since(c, 1, NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
-    "narrow_chosen": lambda c: state.narrow_chosen(c, "tv", 1, [(1, "g")], [2]),
-    "forget_chosen": lambda c: state.forget_chosen(c, "tv", 1, [(1, "g")]),
-    "look_for_chosen": lambda c: state.look_for_chosen(
-        c, "tv", 1, [(1, "g")], datetime.now(UTC), [state.Look()]
-    ),
-    "note_silent": lambda c: state.note_silent(
-        c, "tv", 1, [(1, "g")], ["1 way"], datetime.now(UTC)
-    ),
-    "add_post": lambda c: state.add_post(c, "tv", 1, "wish-1-0", {}, "way"),
-    "put_off_chosen": lambda c: state.put_off_chosen(c, "tv", 1, "wish-1-0", tries=1, after=NOW),
     "remove_blocklist": lambda c: state.remove_blocklist(c, [1]),
     "unblock_reason": lambda c: state.unblock_reason(c, "tv", 1, "r"),
-    "record_failure": lambda c: state.record_failure(c, "tv", 1, NOW),
     "reset_attempts": lambda c: state.reset_attempts(c, "tv", 1, NOW),
     "plan_scan": lambda c: state.plan_scan(c, "1", "/tv", NOW),
     "claim_scan": lambda c: state.claim_scan(c, 1),
@@ -370,10 +366,7 @@ def test_every_write_of_the_state_store_is_guarded():
     readers = {"get_grab", "grab_units", "is_blocklisted", "own_transaction"}
     readers |= {"replacements_asked_again", "asked_items", "asked_of", "parts_since"}
     readers |= {
-        "chosen_releases",
         "waiting_choices",
-        "titles_chosen_for",
-        "silent_key",
         "grab_slots",
         "refused",
         "kept_lengths",
@@ -561,26 +554,28 @@ def test_a_refused_transition_writes_no_event(conn, eps):
     assert _events(conn) == []
 
 
-def test_the_search_that_reaches_the_cap_writes_one_gave_up_event(conn, eps):
+def test_the_failure_that_reaches_the_cap_writes_one_gave_up_event(conn, eps):
+    series = store.get_episode(conn, eps[0])["series_id"]
+
+    def gave_up():
+        return [e for e in _events(conn) if e[0] == "gave_up"]
+
     for _ in range(state.FAILURE_CAP - 1):
-        assert not state.record_failure(conn, "tv", 1, NOW, season_number=1)
-    assert _events(conn) == []
-    assert state.record_failure(conn, "tv", 1, LATER, season_number=1)
-    assert not state.record_failure(conn, "tv", 1, LATER, season_number=1)
-    assert _events(conn) == [("gave_up", "search-tv-1-s1", "")]
+        assert fail_a_download(conn, "tv", series, NOW, season=1) == []
+    assert gave_up() == []
+    assert fail_a_download(conn, "tv", series, LATER, season=1) == [1]
+    assert fail_a_download(conn, "tv", series, LATER, season=1) == []
+    ((_, ref, reason),) = gave_up()
+    row = conn.execute("SELECT state_since FROM engine_grabs WHERE tracking_id = ?", (ref,))
+    assert (row.fetchone()[0], reason) == (LATER, "x")
 
 
-def test_a_movie_that_gives_up_has_a_search_ref_without_a_season(conn):
+def test_a_movie_that_gives_up_has_an_event_with_no_episodes(conn):
     movie = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
     for _ in range(state.FAILURE_CAP):
-        state.record_failure(conn, "movie", movie, NOW)
-    row = conn.execute("SELECT * FROM engine_events").fetchone()
-    assert (row["kind"], row["ref"], row["title_kind"], row["episodes"]) == (
-        "gave_up",
-        "search-movie-9",
-        "movie",
-        "[]",
-    )
+        fail_a_download(conn, "movie", movie, NOW)
+    row = conn.execute("SELECT * FROM engine_events WHERE kind = 'gave_up'").fetchone()
+    assert (row["title_kind"], row["episodes"]) == ("movie", "[]")
 
 
 def test_a_title_that_is_gone_writes_no_event_and_does_not_fail_the_change(conn, eps):

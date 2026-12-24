@@ -59,7 +59,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadRefusedError,
 )
 from mediaman.domain.engine.config_store import download_kind
-from mediaman.domain.engine.decide.specs import chosen, in_doubt, unsure
+from mediaman.domain.engine.decide.specs import in_doubt, unsure
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import (
@@ -278,8 +278,7 @@ class Grabber:
         holds it back. *only_way* says nothing else brought what is missing of it. One *pressed*
         for is asked for however many of the title's are gone, and though its indexer is backing
         off. *picked* says the same, and that a person chose this very release; any other takes the
-        place of a file only where it is surely the title's, whoever asked. One a
-        person chose before counts as picked too, but for taking a file's place. *by_hand*, with
+        place of a file only where it is surely the title's, whoever asked. *by_hand*, with
         *picked*, says they chose it from every copy on offer: ``HOME_RULES`` do not refuse it.
         *spared* says that
         no title goes for it all the same: it takes only room that none would go for.
@@ -324,7 +323,6 @@ class Grabber:
         ):
             raise GrabRefused(f"{candidate.name}: deleted by hand in the download client")
 
-        picked = picked or chosen(candidate, ctx)
         pressed = pressed or picked
         if not pressed and blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(
@@ -350,7 +348,6 @@ class Grabber:
                 raise LibraryShut(presence.why_away(conn, folder), asks)
             raise LibraryAway(presence.why_away(conn, folder))
 
-        # From the caller's own word: a release chosen once does not put a feed's grab ahead.
         waited_for = origin == "press" or asked
         asked = asked or picked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
@@ -478,12 +475,6 @@ class Grabber:
         )
         if not self._hand_over(conn, waiting, target.client):
             raise GrabRefused(f"{candidate.name}: the download client refused it")
-        # One that no title goes for may be taken back for its room: their word stands until it came.
-        if chosen(candidate, ctx) and not spared:
-            state.forget_chosen(
-                conn, unit.kind, unit.title_id,
-                [(c.indexer_id, c.guid) for c in (candidate, *candidate.fallbacks)],
-            )  # fmt: skip
         return tracking_id
 
     def resend_waiting(self) -> None:

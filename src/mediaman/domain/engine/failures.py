@@ -717,10 +717,16 @@ def _stop_those_like(
 
 
 def is_blocked(
-    conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate, bad: BadUploads
+    conn: sqlite3.Connection,
+    ctx: TitleContext,
+    candidate: Candidate,
+    bad: BadUploads,
+    *,
+    guesses: bool = True,
 ) -> bool:
     """Whether the blocklist holds *candidate*: the release itself, or one of *bad* posted again,
-    which would be as broken, or as much another title's unless a person said it is not."""
+    which would be as broken, or as much another title's. Without *guesses*, only what is known of
+    it counts: not that it is named or timed like a wrong one, or posted again."""
     if state.is_blocklisted(
         conn,
         ctx.unit.kind,
@@ -733,7 +739,7 @@ def is_blocked(
         return True
     if too_many_untold(conn, candidate) or name_key(candidate.name) in ctx.refused:
         return True
-    if (candidate.indexer_id, candidate.guid) not in ctx.chosen:
+    if guesses:
         if _is_shut(ctx, candidate, bad):
             return True
         sizes = bad.others.get(release_key(candidate.name, with_year=True)) if bad.others else None
