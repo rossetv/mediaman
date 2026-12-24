@@ -419,8 +419,7 @@ def test_stopping_a_held_episode_stops_that_episode_alone(conn, fake):
     (grab,) = [q for q in fake.queue() if q.status is not QueueStatus.SEARCHING]
     fake.hold(grab.ref, NO_ROOM)
 
-    card = jobs.find_item(build_downloads_response(conn), f"engine:{grab.ref}")
-    jobs.cancel_item(conn, card, user="admin", via="web", seasons=[])
+    cancel(conn, f"engine:{grab.ref}")
 
     assert [e for q in fake.queue() for e in q.episodes] == [EpisodeRef(1, 2)]
 
@@ -459,27 +458,18 @@ def test_a_download_the_notice_lists_as_waiting_is_matched_by_its_key_too(conn, 
 # --- Abandon, try again, resume -----------------------------------------------------------
 
 
-def test_on_abandon_stops_wanting_only_the_chosen_stuck_season(conn, fake):
+def cancel(conn, item_id: str) -> dict[str, object]:
+    ref = jobs._mint({"id": item_id})
+    return jobs.cancel(conn, KEY, ref, user="admin", role="admin", via="web")
+
+
+def test_on_abandon_stops_wanting_every_stuck_season(conn, fake):
     _fill(fake)
-    item = jobs.find_item(build_downloads_response(conn), f"engine:search-tv-{SHOW.tmdb_id}")
+    done = cancel(conn, f"engine:search-tv-{SHOW.tmdb_id}")
 
-    done = jobs.cancel_item(conn, item, user="admin", via="web", seasons=[1])
-
-    assert done == {"kind": "series", "succeeded": [1], "failed": []}
+    assert done == {"kind": "series", "succeeded": [1, 2], "failed": []}
     seasons = {s.number: s.wanted for s in fake.states([SHOW])[SHOW].seasons}
-    assert seasons == {1: False, 2: True}
-
-
-def test_on_abandon_refuses_a_season_that_is_not_stuck(conn, fake):
-    _one_season_held(fake)
-    fake.advance(LATER - NOW)
-    item = jobs.find_item(build_downloads_response(conn), f"engine:search-tv-{SHOW.tmdb_id}")
-
-    with pytest.raises(jobs.JobError) as refused:
-        jobs.cancel_item(conn, item, user="admin", via="web", seasons=[1])
-
-    assert refused.value.code == "invalid"
-    assert all(s.wanted for s in fake.states([SHOW])[SHOW].seasons)
+    assert seasons == {1: False, 2: False}
 
 
 def test_on_try_again_has_the_engine_fetch_another_copy_of_one_that_needs_a_person(conn, fake):
