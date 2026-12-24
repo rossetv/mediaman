@@ -628,9 +628,6 @@ def test_a_delete_refused_as_kept_shows_the_keep_on_its_card() -> None:
     assert out["delete_refused"] == {"reads": 0, "kept": False, "busy": False, "errors": 1}
 
 
-BY_SIZE = ["push", "/watch?view=list&type=movie&sort=size_desc"]
-
-
 def test_a_keep_says_it_is_kept_holds_its_menu_and_a_failure_puts_both_back() -> None:
     at_rest = {"busy": False, "label": "Movie", "held": None}
     assert _run("keepBusyThenFails") == {

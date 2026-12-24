@@ -981,10 +981,6 @@ def test_storage_a_slow_undo_moves_the_pane_end_once(
         capture.close(page)
 
 
-def _button(page: Any) -> str:
-    return _text(page, "#space-evicted .space-item[data-id] .space-go")
-
-
 @pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_download_again_runs_the_way_back_and_the_row_leaves(

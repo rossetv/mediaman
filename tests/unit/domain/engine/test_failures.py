@@ -209,15 +209,6 @@ def test_a_fault_of_ours_holds_without_blocklist_or_count_and_tells_once(conn, s
     assert len([r for r in caplog.records if "held" in r.getMessage()]) == 1
 
 
-def _import_another_copy(conn, series, episodes):
-    gid = _grab(conn, series, episodes, guid="g-two", n=1)
-    state.set_grab_state(conn, gid, "completed", NOW)
-    state.set_grab_state(conn, gid, "importing", NOW)
-    for episode in episodes:
-        store.record_episode_file(conn, [episode], f"{episode}.mkv", NOW)
-    state.set_grab_state(conn, gid, "imported", NOW)
-
-
 def test_a_queued_grab_can_be_held(conn, show):
     series, eps = show
     gid = state.begin_grab(

@@ -195,7 +195,6 @@ def evict(conn, name: str) -> str:
     return "\n".join(f"{r['action']}: {r['detail']}" for r in rows)
 
 
-Delete = Callable[..., str]
 both_doors = pytest.mark.parametrize("delete", [press, evict])
 
 

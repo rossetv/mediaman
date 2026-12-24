@@ -53,10 +53,6 @@ def _insert_movie(
     )
 
 
-def _long_ago() -> str:
-    return (datetime.now(UTC) - timedelta(days=400)).isoformat()
-
-
 def _keep_forever(conn, media_id: str) -> None:
     insert_scheduled_action(
         conn,

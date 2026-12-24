@@ -12,7 +12,6 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,8 +23,6 @@ from mediaman.domain.engine.api import (
     NO_ROOM,
     Asks,
     EpisodeRef,
-    QueueItem,
-    QueueStatus,
     Release,
     TitleKey,
 )
@@ -676,75 +673,5 @@ def test_an_emailed_link_says_of_a_folder_that_waits_what_a_viewer_is_told_elsew
         assert linked["stuck"] == "disk"  # what the page words the folder by
 
 
-def _chosen(w: World) -> str:
-    """Another copy a person picked, which there is no room for."""
-    w.fake.make_room(5_000)
-    release = w.release()
-    w.fake.offer(release)
-    return w.fake.grab(release, replace_existing=True, picked=True, waits=True)
-
-
-def _noticed(w: World, kind: str) -> None:
-    w.conn.execute(
-        "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key, need_bytes,"
-        " next_bytes, updated_at) VALUES ('/library', ?, ?, ?, 1000, 1000, '2026-01-01')",
-        (kind, NAMES[w.key], f"{w.key.kind}:{w.key.tmdb_id}"),
-    )
-
-
-def _going(w: World) -> None:
-    _chosen(w)
-    _noticed(w, "making_room")
-
-
-def _tomorrow(w: World) -> None:
-    _chosen(w)
-    _noticed(w, "limit")
-
-
-def _found(w: World, **more) -> None:
-    """A search of a file marked for replacement, as the queue lists it."""
-    episodes = (EpisodeRef(1, 2),) if w.key.kind == "tv" else ()
-    search = QueueItem(
-        "search-marked", w.key, NAMES[w.key], QueueStatus.SEARCHING, size_bytes=8_000,
-        searches=1, episodes=episodes, **more,
-    )  # fmt: skip
-    queue = w.fake.queue
-    w.fake.queue = lambda: (*queue(), search)
-
-
-def _marked(w: World) -> None:
-    """A file marked for replacement, the copy found for which there is no room for."""
-    _found(w, attention=NO_ROOM, outcome="no_space")
-
-
-def _release_said_to_be_it(w: World) -> None:
-    """An admin said yes to it: it is wished for, so titles can be removed for it."""
-    _marked(w)
-    w.fake.wishes = lambda: ((SimpleNamespace(key=w.key), ()),)
-
-
 SPACE, ROOM, NEEDS = "Waiting for space", "Making room", "Needs you"
 LATE, NEARLY, LOOKED = "Delayed", "Nearly there", "Looked for"
-#: Those a person asked for, by the language of its audio.
-BY_LANGUAGE = (
-    "titles-are-going",
-    "waits-for-tomorrow",
-    "make-room-is-offered",
-)
-
-
-def _in_words(text: str) -> str:
-    """The state *text* tells of."""
-    for word, state in (
-        ("Needs you", NEEDS), ("Is this ", NEEDS), ("Delayed", LATE),
-        ("An admin has to look", LATE), ("stuck", "stuck"), ("Making room", ROOM),
-        ("waits for space", SPACE), ("Waiting for space", SPACE), ("Nearly there", NEARLY),
-        ("being put in its place", NEARLY), ("looked for", LOOKED), ("Looking for", LOOKED),
-        ("Not found yet", LOOKED), ("Not looking yet", LOOKED),  # no setup here
-        ("waits its turn", LOOKED), ("No other copy", LOOKED),
-        ("so nothing is removed", LOOKED),
-    ):  # fmt: skip
-        if word in text:
-            return state
-    return text

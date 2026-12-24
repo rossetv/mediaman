@@ -939,29 +939,6 @@ def test_a_show_that_lacks_episodes_too_is_not_told_as_another_copy():
     assert "copy" not in row.item
 
 
-def _asked_copy(fake: FakeEngine, number: int) -> str:
-    """Another copy a person asked for of an episode of BUSY that is there."""
-    release = _release(BUSY, f"Copy{number}", episodes=[EpisodeRef(1, number)])
-    return fake._start(release, replace_existing=True, asked=True)
-
-
-def _figures(conn, fake: FakeEngine) -> dict[str, int | None]:
-    """How far BUSY is, as each place that draws it is told."""
-    from mediaman.web.routes.watch import title_now
-
-    titles.forget_built()
-    row = next(i for i in _listed(conn) if i["key"] == "tv-702")
-    glance = titles.glance(conn, KEY, "alex", admin=True)
-    (own,) = [o for o in glance["own"] if o["key"] == "tv-702"]
-    now = title_now.build(conn, KEY, "alex", "tmdb-tv-702")
-    found = {"row": row["percent"], "poster": own["fill"], "title page": now["item"]["percent"]}
-    if part := now["seasons"][0]["part"]:
-        found["its season"] = part["percent"]
-    if waited := [a for a in glance["rows"] if a["key"] == "tv-702"]:
-        found["downloads"] = waited[0]["percent"]
-    return found
-
-
 def test_what_nobody_asked_to_have_replaced_is_no_part_of_a_shows_progress():
     def landed(n: int, ref: str) -> Event:
         return Event(

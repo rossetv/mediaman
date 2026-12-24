@@ -1463,9 +1463,6 @@ def test_fetching_again_a_failed_episode_a_person_asked_for_asks_for_no_upgrade(
     assert list(_sent(client)) == [E02]
 
 
-HALF = "the download holds nothing to import"
-
-
 def test_another_copy_cut_off_by_a_restart_is_still_the_persons(world, monkeypatch):
     runner, client = _with_e01_on_disk(world, monkeypatch, BETTER_E01)
     refused = state.begin_grab(

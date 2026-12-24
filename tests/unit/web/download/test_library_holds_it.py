@@ -78,19 +78,3 @@ def test_a_film_the_library_holds_under_another_tmdb_id_is_not_opened_as_the_one
     item = strip.StripItem(key="k", title="Dune", kind="movie", state="ready", tmdb_id=5)
 
     assert _with_title(item, index, view, shown=False).ref == "tmdb-movie-5"
-
-
-def _mailed_page_state(conn, monkeypatch, *, radarr_year: int) -> str | None:
-    from mediaman.web.routes.download import confirm
-    from mediaman.web.routes.download.confirm import _resolve_download_state
-
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value, updated_at)"
-        " VALUES ('plex_libraries', '[1]', '2026-01-01')"
-    )
-    conn.commit()
-    movie = {"id": 12, "tmdbId": 12, "title": "Hollow Tide", "year": radarr_year, "hasFile": True}
-    monkeypatch.setattr(confirm, "read_download_state", lambda *a, **k: ("in_library", movie))
-    item: dict[str, object] = {"title": "Hollow Tide", "season_number": None}
-    _resolve_download_state(item, conn, 12, "k" * 64, "movie", None)
-    return item["download_state"]  # type: ignore[return-value]

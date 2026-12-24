@@ -174,10 +174,6 @@ def _anime_post(number, version="", group="Subs"):
     return f"[{group}] Example Anime - {number}{version} (1080p) [WEB-DL]"
 
 
-def _xfail(reason: str):
-    return pytest.mark.xfail(strict=True, reason=reason)
-
-
 def _job(name: str, job: Job, *marks):
     return pytest.param(job, id=name, marks=marks)
 

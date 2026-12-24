@@ -62,10 +62,6 @@ def _library(conn, key, title, media_type="movie", show_key=None, show_title=Non
     conn.commit()
 
 
-def _call(fn, *args, **kwargs):
-    return fn(*args, **kwargs)
-
-
 def _text(result) -> str:
     return result.content[0].text.splitlines()[0]
 
