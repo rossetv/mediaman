@@ -11,7 +11,6 @@ intra-package import.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from datetime import UTC, datetime
 
 from mediaman.shared.time import now_utc
@@ -270,36 +269,6 @@ def calendar_days_until(target: datetime, now: datetime) -> int:
     0 means later today, 1 means tomorrow.
     """
     return (target.astimezone(UTC).date() - now.astimezone(UTC).date()).days
-
-
-def relative_day_label(
-    target: datetime,
-    *,
-    now: datetime,
-    today: str = "today",
-    tomorrow: str = "tomorrow",
-    future: Callable[[int], str],
-    past: Callable[[int], str] | None = None,
-) -> str:
-    """Render *target* relative to *now* as a short English phrase.
-
-    Callers supply the label producers.  ``future(days)`` produces the
-    label for "in N days"; ``past`` (optional) for "N days ago".  When
-    ``past`` is ``None``, past dates collapse to the ``today`` label —
-    a passed-deadline still renders as "Expires today" / "Deletes today".
-    """
-    delta = calendar_days_until(target, now)
-    if delta == 1:
-        return tomorrow
-    if delta > 0:
-        return future(delta)
-    # delta <= 0 from here. A past date renders via ``past`` when one was
-    # supplied; otherwise (and for delta == 0) it collapses to ``today``.
-    # Testing ``past is None`` here narrows the type for the call below
-    # without a runtime ``assert``.
-    if delta < 0 and past is not None:
-        return past(-delta)
-    return today
 
 
 def days_ago(value: str | None) -> str:

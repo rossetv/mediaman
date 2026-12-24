@@ -29,21 +29,6 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class ProtectedRow:
-    sa_id: int
-    media_item_id: str
-    action: str
-    execute_at: str | None
-    snooze_duration: str
-    title: str
-    media_type: str
-    show_title: str | None
-    season_number: int | None
-    plex_rating_key: str | None
-    file_size_bytes: int
-
-
-@dataclass(frozen=True)
 class KeepRow:
     action: str
     execute_at: str | None
@@ -87,54 +72,6 @@ def resolve_show_rating_key(
             return key, None
         return None, "Unknown show_rating_key"
     return None, "show_rating_key required"
-
-
-def fetch_protected_items(conn: sqlite3.Connection, now: str) -> list[ProtectedRow]:
-    """Return all actively protected / snoozed scheduled_actions rows.
-
-    Returns rows for both protected_forever items and snoozed items whose
-    execute_at is still in the future.  Ordered so protected_forever comes
-    before snoozed (action DESC) and then by execute_at ASC within each group.
-    """
-    rows = conn.execute(
-        """
-        SELECT
-            sa.id          AS sa_id,
-            sa.media_item_id,
-            sa.action,
-            sa.execute_at,
-            sa.snooze_duration,
-            mi.title,
-            mi.media_type,
-            mi.show_title,
-            mi.season_number,
-            mi.plex_rating_key,
-            mi.file_size_bytes
-        FROM scheduled_actions sa
-        JOIN media_items mi ON mi.id = sa.media_item_id
-        WHERE sa.action = 'protected_forever'
-           OR (sa.action = 'snoozed' AND sa.execute_at > ?)
-        ORDER BY sa.action DESC, sa.execute_at ASC
-        """,
-        (now,),
-    ).fetchall()
-
-    return [
-        ProtectedRow(
-            sa_id=r["sa_id"],
-            media_item_id=r["media_item_id"],
-            action=r["action"],
-            execute_at=r["execute_at"],
-            snooze_duration=r["snooze_duration"] or "",
-            title=r["title"],
-            media_type=r["media_type"] or "movie",
-            show_title=r["show_title"],
-            season_number=r["season_number"],
-            plex_rating_key=r["plex_rating_key"],
-            file_size_bytes=r["file_size_bytes"] or 0,
-        )
-        for r in rows
-    ]
 
 
 def fetch_seasons_for_show(

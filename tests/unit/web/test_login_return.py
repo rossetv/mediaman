@@ -20,7 +20,6 @@ from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
-from mediaman.web.routes.kept import router as kept_router
 from tests.helpers.factories import insert_settings
 
 HARNESS = Path(__file__).parent / "js" / "api_login_harness.js"
@@ -41,9 +40,7 @@ def _page(request: Request):
 def client(app_factory, conn):
     _limiter.reset()
     templates = Jinja2Templates(directory=str(Path(mediaman.web.__file__).parent / "templates"))
-    app = app_factory(
-        auth_router, kept_router, _pages, conn=conn, state_extras={"templates": templates}
-    )
+    app = app_factory(auth_router, _pages, conn=conn, state_extras={"templates": templates})
     return TestClient(app, follow_redirects=False)
 
 
@@ -59,9 +56,6 @@ def admin(conn):
         "/?view=list&q=a%20%26%20b&page=3",
         "/watch/show/Caf%C3%A9%20%3F?season=2",
         "/?q=%2F%2Fexample.com",
-        "/kept",
-        "/kept/page",
-        "/protected?from=mail",
     ],
 )
 def test_signing_in_again_leads_back_to_the_page_asked_for(client, admin, page):

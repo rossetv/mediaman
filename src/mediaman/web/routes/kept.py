@@ -1,4 +1,4 @@
-"""Protected items page and API endpoints.
+"""Endpoints for kept items.
 
 Handles items shielded from deletion: protected_forever or snoozed with a future execute_at.
 The show-level keep routes live in mediaman.web.routes.kept_show, whose sub-router is
@@ -9,28 +9,25 @@ from __future__ import annotations
 
 import logging
 import math
-import sqlite3
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.domain.auth.middleware import get_current_admin, resolve_admin_page_session
+from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.library.following import still_fetched
-from mediaman.domain.scheduled_actions import format_expiry
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.shared.format import days_ago, media_type_badge, normalise_media_type
+from mediaman.shared.format import days_ago
 from mediaman.shared.format import format_bytes as _format_bytes
-from mediaman.shared.time import now_iso, now_utc, parse_iso_strict_utc
+from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER
 from mediaman.web.repository.kept import (
     KeepRow,
     fetch_keep,
-    fetch_protected_items,
     fetch_seasons_for_show,
     fetch_show_kept_status,
     fetch_show_title,
@@ -56,66 +53,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 router.include_router(_kept_show_router)
-
-
-def _fetch_protected(
-    conn: sqlite3.Connection,
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    now = now_iso()
-    rows = fetch_protected_items(conn, now)
-
-    forever = []
-    snoozed = []
-    for r in rows:
-        media_type = r.media_type
-        badge_class, type_label = media_type_badge(media_type)
-        if normalise_media_type(media_type) != "movie" and r.season_number:
-            type_label = f"{type_label} · S{r.season_number}"
-
-        item = {
-            "sa_id": r.sa_id,
-            "media_item_id": r.media_item_id,
-            "title": r.title,
-            "plex_rating_key": r.plex_rating_key,
-            "badge_class": badge_class,
-            "type_label": type_label,
-            "action": r.action,
-            "expiry": format_expiry(r.action, r.execute_at),
-            "snooze_duration": r.snooze_duration,
-            "file_size": _format_bytes(r.file_size_bytes),
-        }
-
-        if r.action == ACTION_PROTECTED_FOREVER:
-            forever.append(item)
-        else:
-            snoozed.append(item)
-
-    return forever, snoozed
-
-
-@router.get("/kept")
-def redirect_kept_to_library(request: Request) -> RedirectResponse:
-    """Redirect /kept to Kept in All titles, auth-gated."""
-    resolved = resolve_admin_page_session(request)
-    if isinstance(resolved, RedirectResponse):
-        return resolved
-    return RedirectResponse("/all/library?type=kept", status_code=301)
-
-
-@router.get("/kept/page")
-def redirect_kept_page(request: Request) -> RedirectResponse:
-    """Redirect legacy /kept/page to Kept in All titles, auth-gated."""
-    resolved = resolve_admin_page_session(request)
-    if isinstance(resolved, RedirectResponse):
-        return resolved
-    return RedirectResponse("/all/library?type=kept", status_code=301)
-
-
-@router.get("/api/kept")
-def api_protected(username: str = Depends(get_current_admin)) -> JSONResponse:
-    conn = get_db()
-    forever, snoozed = _fetch_protected(conn)
-    return JSONResponse({"forever": forever, "snoozed": snoozed})
 
 
 class _UnprotectBody(BaseModel):
@@ -213,12 +150,3 @@ def api_show_seasons(
             "seasons": seasons,
         }
     )
-
-
-@router.get("/protected")
-def redirect_protected_page(request: Request) -> RedirectResponse:
-    """Redirect old /protected URL to Kept in All titles, auth-gated."""
-    resolved = resolve_admin_page_session(request)
-    if isinstance(resolved, RedirectResponse):
-        return resolved
-    return RedirectResponse("/all/library?type=kept", status_code=301)
