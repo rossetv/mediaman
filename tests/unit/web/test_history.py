@@ -385,10 +385,6 @@ class TestSchedulerAndMaintenanceActions:
             ("delete_failed_permanent", "delete failed"),
             ("delete_refused", "delete refused"),
             ("dry_run_skip", "dry run: skipped"),
-            ("media_missing", "media missing"),
-            ("unmonitor_skipped", "unmonitor skipped"),
-            ("delete_unmonitored", "unmonitored"),
-            ("delete_unlisted", "no longer listed"),
             ("delete_root_unavailable", "delete root unavailable"),
             ("delete_root_available", "delete root available"),
             ("delete_awaiting_scan", "waiting"),
@@ -473,20 +469,20 @@ class TestMergedKeepFilters:
         return {i["action"] for i in resp.json()["items"]}
 
     def _seed(self, conn):
-        for n, a in enumerate(["snoozed", "protected", "unkept", "removed_show_keep", "deleted"]):
+        for n, a in enumerate(["snoozed", "kept", "unprotected", "removed_show_keep", "deleted"]):
             insert_audit_log(conn, media_item_id=f"m{n}", action=a)
 
     def test_kept_filter_covers_snoozed_and_kept(self, app_factory, authed_client, conn):
         self._seed(conn)
         got = self._actions(app_factory, authed_client, conn, "kept")
-        assert got == {"snoozed", "protected"}
+        assert got == {"snoozed", "kept"}
 
-    def test_keep_removed_filter_covers_unkept_and_show_keep_removal(
+    def test_keep_removed_filter_covers_unprotected_and_show_keep_removal(
         self, app_factory, authed_client, conn
     ):
         self._seed(conn)
         got = self._actions(app_factory, authed_client, conn, "unkept")
-        assert got == {"unkept", "removed_show_keep"}
+        assert got == {"unprotected", "removed_show_keep"}
 
     def test_old_single_action_values_still_filter_exactly(self, app_factory, authed_client, conn):
         self._seed(conn)

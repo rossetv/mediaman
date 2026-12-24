@@ -36,8 +36,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "import_retried",
         "import_renamed",
         "import_imported",
-        "import_stopped",
-        "import_not_upgrade",
         "search_stopped",
         "download_cancelled",
         "copy_given_up",
@@ -49,13 +47,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # waits, the upgrade's line.
     "evictions": ("evicted", "evicted_trial", "eviction_", "room_asked", "deletions_called_off"),
     "deletions": (
-        "scheduled",
         *_FILTER_MAP["scheduled"],
         "deleted",
         "delete_",
         "dry_run_skip",
-        "media_missing",
-        "unmonitor_skipped",
     ),
     "sign_ins": (
         "sec:login.",
@@ -74,7 +69,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "sec:library.",
         "library_left_out",
         "library_disk_unread",
-        "scanned",
         "plex_match_mended",
     ),
     "newsletter": ("sec:newsletter.", "sec:subscriber."),

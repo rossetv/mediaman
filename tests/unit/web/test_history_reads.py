@@ -253,13 +253,10 @@ def test_a_search_reads_no_address_in_a_security_row(db):
 _GROUPED = {
     "downloads": ["downloaded", "re_downloaded", "sec:auto_abandon.fired"],
     "keeps": [
-        "protected",
-        "protected_forever",
         "kept",
         "kept_show",
         "snoozed",
         "unprotected",
-        "unkept",
         "removed_show_keep",
     ],
     "deletions": [
@@ -274,8 +271,6 @@ _GROUPED = {
         "delete_incomplete",
         "delete_folders_failed",
         "dry_run_skip",
-        "media_missing",
-        "unmonitor_skipped",
     ],
     "sign_ins": ["sec:session.revoke_one", "sec:password.weak_detected", "sec:plex.link_started"],
     "people": ["sec:user.created", "sec:user.delete.rate_limited", "sec:user.unlocked"],
@@ -286,7 +281,6 @@ _GROUPED = {
         "library_left_out",
         "library_disk_unread",
         "plex_match_mended",
-        "scanned",
     ],
     "newsletter": ["sec:newsletter.sent", "sec:subscriber.opted_out"],
 }

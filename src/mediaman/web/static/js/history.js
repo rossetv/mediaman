@@ -39,14 +39,10 @@
 
   /* What an action is said as, its kind and its icon. */
   var ACTIONS = {
-    scanned: ['scanned', 'scan', 'i-rotate-right'],
     scheduled_deletion: ['scheduled the deletion of', 'del', 'i-clock'],
     snoozed: ['kept', 'keep', 'i-lock'],
     kept: ['kept', 'keep', 'i-lock'],
-    'protected': ['kept', 'keep', 'i-lock'],
-    protected_forever: ['kept forever', 'keep', 'i-lock'],
     kept_show: ['kept the show', 'keep', 'i-lock'],
-    unkept: ['stopped keeping', 'unkeep', 'i-xmark'],
     unprotected: ['stopped keeping', 'unkeep', 'i-xmark'],
     removed_show_keep: ['stopped keeping the show', 'unkeep', 'i-xmark'],
     deleted: ['deleted', 'del', 'i-trash-can'],
@@ -76,10 +72,6 @@
     delete_root_available: ['reached again the', 'scan', 'i-check'],
     delete_awaiting_scan: ['waits to delete', 'scan', 'i-clock'],
     dry_run_skip: ['in a dry run, skipped', 'scan', 'i-rotate-right'],
-    media_missing: ['couldn’t find', 'scan', 'i-magnifying-glass'],
-    unmonitor_skipped: ['left', 'scan', 'i-rotate-right', 'monitored: the other app may download it again'],
-    delete_unmonitored: ['unmonitored', 'scan', 'i-check', 'in the other app once it answered'],
-    delete_unlisted: ['found', 'scan', 'i-check', 'no longer in the other app, so it will not download it again'],
     library_left_out: ['did not scan', 'bad', 'i-triangle-exclamation']
   };
   /* What came of a request or a download: its kind and its icon. Its words come with it. */
@@ -105,7 +97,7 @@
     'plex.unlinked': 'unlinked Plex', 'plex.link_started': 'began to link Plex',
     'plex.link_failed': 'couldn’t link Plex', 'session.destroy': 'ended a session',
     'user.password_reset': 'reset the password of',
-    'tv.app.play': 'played', 'tv.app.keep': 'kept', 'tv.app.request': 'asked for',
+    'tv.app.play': 'played', 'tv.app.request': 'asked for',
     'mcp.play': 'played on a TV via Claude',
     'tv.app.viewer': 'was picked as who is watching', 'tv.play_replaced': 'played over a title on a TV'
   };
