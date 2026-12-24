@@ -63,7 +63,7 @@ def test_an_empty_file_bootstraps(db_path):
 
 def test_a_database_that_lacks_only_the_newest_column_is_refused(db_path):
     conn = connection.init_db(str(db_path))
-    conn.execute("ALTER TABLE download_notifications DROP COLUMN ready_sent_at")
+    conn.execute("ALTER TABLE download_notifications RENAME COLUMN ready_sent_at TO gone")
     conn.execute("PRAGMA user_version = 36")
     conn.close()
 
