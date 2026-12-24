@@ -1681,6 +1681,7 @@ const scenarios = {
       finger: clickFoot(1, { pointerType: 'touch', detail: 1, down: 'touch' }),
       fingerAgain: clickFoot(0, { pointerType: 'touch', detail: 1, down: 'touch' }),
       webkit: clickFoot(1, { pointerType: 'mouse', detail: 1, down: 'touch' }),
+      webkitPen: clickFoot(1, { pointerType: 'mouse', detail: 1, down: 'pen' }),
       untyped: clickFoot(1, { detail: 1, down: 'touch' }),
       newTab: clickFoot(1, { pointerType: 'touch', detail: 1, metaKey: true }),
     };
@@ -1703,6 +1704,18 @@ const scenarios = {
       click(p.doc, p.doc.querySelector('[data-watch-dismiss]'));
       await settle();
       out[touch ? 'touch' : 'mouse'] = { before, replaced: names(p) };
+    }
+    return out;
+  },
+  /* What is said of a Dismiss and its Undo, from the Up next preview and from a card elsewhere. */
+  async dockDismissSaid() {
+    const out = {};
+    for (const [from, attrs] of Object.entries({ upNext: { 'data-up-next': '' }, elsewhere: {} })) {
+      const p = load(leadPage(NEXT), { lead: true });
+      click(p.doc, p.doc.body.appendChild(build(p.doc, ['button', { 'data-watch-dismiss': 'show-2', 'data-mark-name': 'Orbit', ...attrs }])));
+      await settle();
+      await p.undo(0);
+      out[from] = p.toasts.map((t) => t.message);
     }
     return out;
   },

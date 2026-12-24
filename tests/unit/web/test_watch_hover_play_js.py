@@ -149,7 +149,7 @@ def test_a_picture_that_says_it_plays_and_stays_still_is_stepped_on_twice_at_mos
 
 
 def test_a_picture_that_moves_on_after_its_step_is_playing() -> None:
-    assert _run("stillThenMoves") == 1
+    assert _run("stillThenMoves") == [0, 1]
 
 
 def test_a_picture_that_keeps_moving_is_never_stepped_on() -> None:
@@ -189,6 +189,10 @@ def test_two_starts_while_hls_loads_fetch_it_once_and_only_the_second_plays() ->
 
 def test_a_script_that_did_not_come_is_fetched_by_a_later_hover() -> None:
     assert _run("scriptTriedAgain") == {"scripts": 1, "hls": 1, "gone": 1}
+
+
+def test_a_browser_that_cannot_play_a_stream_is_known_before_one_is_asked_for() -> None:
+    assert _run("can") == {"neither": False, "managed": True, "media": True, "hlsSaysNo": False}
 
 
 def test_hls_already_on_the_page_is_not_fetched_again() -> None:

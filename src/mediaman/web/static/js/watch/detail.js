@@ -2778,8 +2778,10 @@
     var under = document.elementsFromPoint(e.clientX, e.clientY).filter(function (n) { return !root.contains(n); })[0];
     var card = cardPressed(under);
     if (!card) return;
+    // A new tab or window was asked for, which card.click() would lose.
+    if ((e.metaKey || e.ctrlKey || e.shiftKey) && card.hasAttribute('href')) window.open(card.getAttribute('href'), '_blank', 'noopener');
     // As at rest: a card that plays is followed as a link, except by a finger.
-    if (card.hasAttribute('data-play') && !window.MMWatch.lead.touched(e)) card.click();
+    else if (card.hasAttribute('data-play') && !window.MMWatch.lead.touched(e)) card.click();
     else openCard(card);
   }, true);
 

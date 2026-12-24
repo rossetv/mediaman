@@ -114,6 +114,7 @@ function load(opts = {}) {
     MMWatch: {
       // The small player, as far as the preview knows it.
       hoverPlay: {
+        can: () => true,
         start(media, o) {
           const video = media.appendChild(doc.createElement('video'));
           o.onPlaying();

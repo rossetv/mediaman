@@ -25,12 +25,12 @@ def _foot(lead: str, foot: list[str], current: str) -> dict:
     return {"lead": lead, "foot": foot, "current": [current], "count": count}
 
 
-def test_only_a_finger_on_an_up_next_card_takes_the_lead() -> None:
+def test_only_a_finger_or_a_pen_on_an_up_next_card_takes_the_lead() -> None:
     out = _run("leadPresses")
-    for followed in ("mouse", "pen", "key", "fingerAgain", "newTab"):
+    for followed in ("mouse", "key", "fingerAgain", "newTab"):
         assert out[followed]["held"] is False, followed
         assert out[followed]["lead"] == "Fieldwork", followed
-    for taken in ("finger", "webkit", "untyped"):
+    for taken in ("finger", "pen", "webkit", "webkitPen", "untyped"):
         assert out[taken]["held"] is True, taken
         assert (out[taken]["lead"], out[taken]["current"]) == ("Brightwater", ["Brightwater"])
         assert out[taken]["label"] == "Resume Brightwater"
@@ -42,6 +42,12 @@ def test_a_title_dismissed_from_elsewhere_leaves_the_foot_and_undo_brings_it_bac
     assert out["gone"] == {**left, "focus": "Fieldwork", "fetched": 0}
     assert out["back"] == _foot("Fieldwork", ALL, "Fieldwork")
     assert out["focus"] == "Brightwater"
+
+
+def test_a_dismiss_and_its_undo_name_the_row_the_title_was_dismissed_from() -> None:
+    out = _run("dockDismissSaid")
+    for row, said in (("Up next", out["upNext"]), ("Continue watching", out["elsewhere"])):
+        assert [row in line for line in said] == [True, True], said
 
 
 def test_dismissing_the_title_in_the_lead_from_elsewhere_moves_the_lead_on() -> None:

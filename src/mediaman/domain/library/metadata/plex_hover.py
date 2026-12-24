@@ -93,7 +93,8 @@ class HoverStreams:
         self._opening: set[Hover] = set()
         # (user, id) of the latest stops, in order: a stop may arrive before its start.
         self._stopped: dict[tuple[str, str], None] = {}
-        self._stops: set[threading.Thread] = set()
+        # The stops sent to Plex, each with its session id.
+        self._stops: dict[threading.Thread, str] = {}
         # rating key -> when a hover of it that had reached Plex was last ended.
         self._just_ended: dict[str, float] = {}
         # session id -> until when the stop of a start given up unanswered is sent again.
@@ -256,8 +257,12 @@ class HoverStreams:
                     and (now - h.last_read >= IDLE_SECONDS or now - h.began >= MAX_SECONDS)
                 )
             )
-            late = list(self._late)
-            self._late = {sid: until for sid, until in self._late.items() if now < until}
+            # A hanging Plex must not gather a thread a round for one session.
+            under_way = {sid for thread, sid in self._stops.items() if thread.is_alive()}
+            late = [sid for sid in self._late if sid not in under_way]
+            self._late = {
+                sid: until for sid, until in self._late.items() if now < until or sid in under_way
+            }
         self._release(ended)
         for session_id in late:
             self._send_stop(session_id)
@@ -338,11 +343,14 @@ class HoverStreams:
     def _send_stop(self, session_id: str) -> None:
         """Tell Plex on a thread of its own, so that no caller waits for it."""
         thread = threading.Thread(
-            target=self._manager._call_quietly, args=("stop", session_id), daemon=True
+            target=self._manager._call_quietly,
+            args=("stop", session_id, "hover stop"),
+            daemon=True,
         )
         thread.start()
         with self._lock:
-            self._stops = {t for t in self._stops if t.is_alive()} | {thread}
+            self._stops = {t: sid for t, sid in self._stops.items() if t.is_alive()}
+            self._stops[thread] = session_id
 
 
 _hovers: HoverStreams | None = None
