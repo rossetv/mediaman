@@ -308,6 +308,31 @@ def test_a_finger_taps_a_card_into_the_banner_and_holds_one_for_its_hover_card(
     _until_all_stopped(page, watch_state)
 
 
+def test_a_finger_held_on_a_card_mostly_off_the_side_opens_its_hover_card_on_screen(
+    home: Callable[..., Any], watch_state: WatchApp
+) -> None:
+    page = home("390")
+    page.set_viewport_size({"width": 402, "height": 874})
+    capture.settle(page)
+    card = page.locator(".watch-lead__go").nth(1)
+    shown = card.evaluate(
+        "(a) => { const r = a.querySelector('.watch-lead__pic').getBoundingClientRect();"
+        " return (Math.min(r.right, innerWidth) - Math.max(r.left, 0)) / r.width; }"
+    )
+    assert 0 < shown < 0.5
+    banner = page.locator(".watch-lead > .watch-banner__body .watch-banner__title")
+    named = banner.text_content()
+
+    card.evaluate(_HOLD)
+    page.wait_for_selector(".pv--finger.is-settled.is-playing")
+    card.dispatch_event("pointerup", {"pointerType": "touch", "pointerId": 7})
+
+    box = page.locator(".pv__shell").bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 402
+    assert box["y"] >= 0 and box["y"] + box["height"] <= 874
+    assert banner.text_content() == named
+
+
 def test_dismiss_in_the_hover_card_takes_the_card_out_of_the_row_for_good(
     home: Callable[..., Any], watch_state: WatchApp
 ) -> None:

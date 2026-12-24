@@ -459,7 +459,9 @@
     var box = room();
     var w = finger ? Math.min(FINGER_W, box.right - box.left) : width();
     var r = posterOf(link).getBoundingClientRect();
-    if (!halfShown(r, box) || w > box.right - box.left) return false;
+    // A finger held on an Up next card meant it, and on a phone the row's next card is mostly off its side.
+    var meant = finger && link.classList.contains('watch-lead__go');
+    if ((!meant && !halfShown(r, box)) || w > box.right - box.left) return false;
     var p = layer(link, w, finger);
     content(p, data);
     layerNode.appendChild(p.n);
