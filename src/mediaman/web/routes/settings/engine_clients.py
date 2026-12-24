@@ -197,7 +197,8 @@ def _save(
         or (row["username"] or "") != (current["username"] or "")
     )
     if asked:
-        row |= {"enabled": True, "password": password or saved}
+        # An id of its own: no other call's answer, given to another password, counts as this one's.
+        row |= {"id": object(), "enabled": True, "password": password or saved}
         until = time.monotonic() + (_RESTART_S if nzbget_right.setting() else 0)
         while True:
             # The check of the Downloading page, with its time limit.

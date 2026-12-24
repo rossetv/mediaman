@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from mediaman.domain.engine import config_store, nzbget_right, read_cache
+from mediaman.domain.engine import config_store, health_check, nzbget_right, read_cache
 from mediaman.domain.engine.clients import nzbget_setup
 from mediaman.domain.engine.library import store
 from mediaman.web.routes.settings import engine_clients, router
@@ -33,6 +33,8 @@ class _Held(StandInNzbget):
         called = (kwargs.get("json") or {}).get("method")
         if called in ("history", "editqueue"):
             return self._reply(b"[]" if called == "history" else b"false")
+        if kwargs["auth"][1] == "wrong":
+            return self._response(status=401)
         response = super()._answer(url, **kwargs)
         if self.methods[-1] == self.at and not self.let_go.is_set():
             self.reached.set()
@@ -77,12 +79,16 @@ def api(app_factory, authed_client, conn, nzbget, shows, tmp_path, monkeypatch):
 
 
 def _connected(api, nzbget, at: str) -> int:
-    """The id of an NZBGet just connected, which mediaman is now held at the call *at* of."""
+    """The id of an NZBGet just connected, which mediaman is now held at the call *at* of; with
+    none, one that is set right."""
     nzbget.at = at
     body = {"name": "NZBGet", "url": "http://nzbget.example.invalid:6789", "username": "a"}
     connected = api.post(CLIENTS, json=body | {"password": "pw"})
     assert connected.status_code == 201, connected.text
-    assert nzbget.reached.wait(5)
+    if at:
+        assert nzbget.reached.wait(5)
+    else:
+        nzbget_right._thread.join(20)
     return connected.json()["client"]["id"]
 
 
@@ -125,3 +131,22 @@ def test_a_login_saved_while_mediaman_restarts_nzbget_is_tried_until_it_is_back(
     else:
         assert (saved.status_code, row["username"]) == (422, "a")
         assert "mediaman is restarting NZBGet" in saved.json()["message"]
+
+
+def test_a_password_to_be_saved_is_tried_itself_while_the_page_asks_with_the_old_one(
+    api, conn, nzbget, secret_key
+):
+    client = _connected(api, nzbget, "")
+    nzbget.at = "status"
+    row = config_store.get_client(conn, secret_key, client, with_secret=True)
+    page = threading.Thread(target=health_check.ask, args=(row,))
+    page.start()
+    assert nzbget.reached.wait(5)
+
+    saved = api.put(f"{CLIENTS}/{client}", json={"password": "wrong"})
+
+    nzbget.let_go.set()
+    page.join(5)
+    assert (saved.status_code, saved.json().get("field")) == (422, "password")
+    kept = config_store.get_client(conn, secret_key, client, with_secret=True)
+    assert kept["password"] == "pw"
