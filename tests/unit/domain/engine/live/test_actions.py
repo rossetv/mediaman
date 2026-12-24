@@ -993,8 +993,7 @@ def _better_copy(conn) -> set[Reason]:
     item = NewznabItem(
         title="The.Glass.Orchard.2024.1080p.WEB-DL-GRP", guid="g-better",
         link="https://indexer.example.invalid/get/1", size=2 * 1024**3, pubdate=NOW,
-        indexer_id=3, categories=(2040,), grabs=None, tvdbid=None, imdbid=None, tmdbid=21,
-        tvmazeid=None,
+        indexer_id=3, categories=(2040,), tvdbid=None, imdbid=None, tmdbid=21,
     )  # fmt: skip
     verdict = evaluate(build_candidate(item, ctx), ctx, blocklisted=False, free_bytes=None)
     return {r.reason for r in verdict.rejections}

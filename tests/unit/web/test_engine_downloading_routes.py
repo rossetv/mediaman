@@ -911,7 +911,7 @@ def test_a_folder_that_takes_no_writing_is_told_with_its_librarys_page(api, work
     [told] = [p for p in body["problems"] if p.get("path") == shows]
     assert (told["code"], told["asks"]) == (
         "library_away",
-        {"folder": "TV", "page": "settings/files/library-tv", "unwritable": True},
+        {"folder": "TV", "page": "settings/files/library-tv"},
     )
 
 

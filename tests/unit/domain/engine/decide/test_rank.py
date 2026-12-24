@@ -57,11 +57,9 @@ def _cand(
         pubdate=posted,
         indexer_id=indexer,
         categories=(5040,),
-        grabs=None,
         tvdbid=None,
         imdbid=None,
         tmdbid=None,
-        tvmazeid=None,
     )
     return build_candidate(item, ctx or _ctx(), indexer_priority=priority)
 

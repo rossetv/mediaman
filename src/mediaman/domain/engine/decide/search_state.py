@@ -284,7 +284,7 @@ def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row | Mapping[str, Any]) ->
         " ON n.series_id = e.series_id AND n.season_number = e.season_number"
         " WHERE e.series_id = ? AND (? IS NULL OR e.season_number = ?)"
         " AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-        " AND e.numbering_review = 0 LIMIT 1",
+        " LIMIT 1",
         (job["title_id"], season, season),
     ).fetchone()
     if episode is not None:
@@ -683,18 +683,6 @@ def note_by_name(conn: sqlite3.Connection, unit: Unit, now: str, *, other: bool)
             " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             (_by_name_key(unit), json.dumps([now, other])),
         )
-
-
-def backlog_waits(conn: sqlite3.Connection, indexer_id: int) -> bool:
-    """Whether a search of the backlog waits for the indexer's turn, and not for the disk of its
-    library or for room among its title's downloads."""
-    waiting = conn.execute(
-        "SELECT kind, title_id FROM engine_search_jobs WHERE reason = 'backlog'"
-        " AND started_at IS NULL AND finished_at IS NULL"
-    ).fetchall()
-    titles = {(job["kind"], job["title_id"]) for job in waiting}
-    titles |= {(unit.kind, unit.title_id) for i, unit, _ in _owed(conn) if i == indexer_id}
-    return bool(titles and titles - presence.titles_away(conn) - full_titles(conn))
 
 
 def failed_items(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:

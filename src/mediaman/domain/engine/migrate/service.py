@@ -18,12 +18,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import sqlite3
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -78,11 +76,6 @@ from mediaman.shared.time import now_iso
 BATCH_TITLES = 25
 BATCH_SECONDS = 0.5
 BATCH_PAUSE_SECONDS = 0.15
-_COPY_PREFIX = ".migrate-dry-run-"
-# An earlier version tried a move on a copy of the database: one that was left is removed once
-# it is this old.
-_STALE_COPY_SECONDS = 3600
-
 ADDING_TITLES = "Adding titles"
 _TITLE_KINDS = ("series", "movie")
 # What a title that came lacks of its files, by the kind of title.
@@ -111,10 +104,6 @@ logger = logging.getLogger(__name__)
 
 
 def _no_progress(phase: str, done: int, total: int) -> None:
-    return None
-
-
-def no_pause(seconds: float) -> None:
     return None
 
 
@@ -199,9 +188,7 @@ def _empty_data() -> dict[str, Any]:
     return data
 
 
-def read_arrs(
-    sonarr: ArrReader | None, radarr: ArrReader | None, report: MigrationReport
-) -> dict[str, Any]:
+def read_arrs(sonarr: ArrReader | None, radarr: ArrReader | None) -> dict[str, Any]:
     """Everything the adopters need, read from whichever apps were given.
 
     The title lists, the blocklists, the profiles and the root folders are read now, the
@@ -228,9 +215,6 @@ def read_arrs(
     if radarr is not None:
         data["radarr_movies"] = [slim_movie(m) for m in radarr.movies()]
         data["radarr_moviefiles"] = MovieFilesByMovie(radarr, data["radarr_movies"])
-    for reader in (sonarr, radarr):
-        for line in reader.notes if reader is not None else []:
-            report.note(line)
     return data
 
 
@@ -239,9 +223,8 @@ class _Batches:
     held the lock ``BATCH_SECONDS``, commits it, pauses so other writers get in, and opens
     the next."""
 
-    def __init__(self, conn: sqlite3.Connection, pause: Callable[[float], None]) -> None:
+    def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
-        self._pause = pause
         self._held = 0
         self._started = 0.0
 
@@ -256,14 +239,14 @@ class _Batches:
         if self._conn.in_transaction:
             self._conn.commit()
             if self._held:
-                self._pause(BATCH_PAUSE_SECONDS)
+                time.sleep(BATCH_PAUSE_SECONDS)
         yield
         self.begin()
 
     def __call__(self) -> None:
         if self._held >= BATCH_TITLES or time.monotonic() - self._started >= BATCH_SECONDS:
             self._conn.commit()
-            self._pause(BATCH_PAUSE_SECONDS)
+            time.sleep(BATCH_PAUSE_SECONDS)
             self.begin()
         self._held += 1
 
@@ -338,8 +321,6 @@ def run_adopters(
     report: MigrationReport,
     tmdb: TmdbMetadataClient | None = None,
     *,
-    refuse_missing_roots: bool = False,
-    pause: Callable[[float], None] = no_pause,
     progress: Progress = _no_progress,
     root_map: RootMap | None = None,
     disk: FilesOnDisk | None = None,
@@ -361,10 +342,9 @@ def run_adopters(
 
     Raises:
         DiskSilent: a disk stopped answering; what was committed before stays.
-        FilesMissing: *refuse_missing_roots* is set and a good share of the files that should
-            be in a root folder is not; every title whose files are there was adopted.
-        MissingRootsError: *refuse_missing_roots* is set and a root folder titles would go
-            in is missing; nothing was written.
+        FilesMissing: a good share of the files that should be in a root folder is not; every
+            title whose files are there was adopted.
+        MissingRootsError: a root folder titles would go in is missing; nothing was written.
         RootMapRefused: *root_map* cannot be used, or changes the one used before; nothing
             was written.
         ArrReadError: an app could not be read for a title's episodes or files.
@@ -380,21 +360,20 @@ def run_adopters(
         # Nothing is known of a folder whose disk is silent: it is not one that is not there.
         if asked := silent & {ours for _, ours, _ in whole_map}:
             raise on_disk.DiskSilent(min(asked))
-        for old, new in apply_root_map(conn, whole_map, data, kept_map, here):
-            report.note(f"Root folder {old} is now {new}.")
+        apply_root_map(conn, whole_map, data, kept_map, here)
         profiles = adopt_config(conn, data, report, now)
         missing = missing_root_folders(conn, data, here)
         used = [path for path, count in missing.items() if count]
         if asked := silent & set(used):
             raise on_disk.DiskSilent(min(asked))
-        if used and refuse_missing_roots:
+        if used:
             raise MissingRootsError([(path, None) for path in used])
         conn.commit()
         tmdb_ids = None
         if tmdb is not None:
             progress("Looking up TMDB ids", 0, 0)
             tmdb_ids = find_tmdb_ids(conn, data, tmdb)
-        batches = _Batches(conn, pause)
+        batches = _Batches(conn)
         blocklists = _TitleBlocklists(conn, data, report, now)
         done = 0
 
@@ -433,24 +412,8 @@ def run_adopters(
     except BaseException:
         conn.rollback()
         raise
-    lines = _missing_files(conn, disk)
-    if lines:
-        if refuse_missing_roots:
-            raise FilesMissing(lines)
-        for line in lines:
-            report.note(f"{line}; until they are, the move will not count as finished.")
-    if tmdb is None:
-        lookups = sum(
-            1 for s in data.get("sonarr_series") or [] if not s.get("tmdbId") and s.get("tvdbId")
-        )
-        if lookups:
-            has, them, were = (
-                ("has", "it", "it was") if lookups == 1 else ("have", "them", "they were")
-            )
-            report.note(
-                f"{lookups} series in the series app {has} no TMDB id, and no TMDB Read Token is set to"
-                f" look {them} up, so {were} skipped."
-            )
+    if lines := _missing_files(conn, disk):
+        raise FilesMissing(lines)
     return profiles
 
 
@@ -498,33 +461,6 @@ def tmdb_client(conn: sqlite3.Connection, secret_key: str) -> TmdbMetadataClient
     """A TMDB client on the saved Read Token, or None when none is saved."""
     token = get_string_setting(conn, "tmdb_read_token", secret_key=secret_key, default="")
     return TmdbMetadataClient(token.strip()) if token.strip() else None
-
-
-def _remove_copy(path: str) -> None:
-    for name in (path, f"{path}-wal", f"{path}-shm", f"{path}-journal"):
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(name)
-
-
-def _remove_stale_copies(directory: Path) -> None:
-    """Remove the copies a killed dry run left: those, with their -wal and -shm, that nothing
-    has written to for an hour."""
-    newest: dict[str, float] = {}
-    for entry in directory.glob(f"{_COPY_PREFIX}*"):
-        base = entry.name.removesuffix("-journal").removesuffix("-wal").removesuffix("-shm")
-        with contextlib.suppress(OSError):
-            newest[base] = max(newest.get(base, 0.0), entry.stat().st_mtime)
-    for base, modified in newest.items():
-        if time.time() - modified >= _STALE_COPY_SECONDS:
-            _remove_copy(str(directory / base))
-
-
-def remove_stale_dry_run_copies(conn: sqlite3.Connection) -> None:
-    """Remove the stale dry-run copies beside the database *conn* is open on: a copy holds the
-    whole database, sealed settings included, so one a killed run left should not stay."""
-    main = next((row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main"), "")
-    if main:
-        _remove_stale_copies(Path(main).parent)
 
 
 class _SummaryReport(MigrationReport):
@@ -637,7 +573,6 @@ def _readers(
 def _read(
     sonarr: ArrTarget | None,
     radarr: ArrTarget | None,
-    report: MigrationReport,
     progress: _Resent,
 ) -> dict[str, Any]:
     names = " and ".join(n for n, t in (("series", sonarr), ("films", radarr)) if t is not None)
@@ -646,7 +581,7 @@ def _read(
     son, rad = _readers(sonarr, radarr, progress.again)
     progress(f"Reading your {names}", 0, 0)
     try:
-        return read_arrs(son, rad, report)
+        return read_arrs(son, rad)
     except ArrReadError as exc:
         raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
 
@@ -765,7 +700,7 @@ def apply(
     """
     progress = resent = _Resent(progress)
     report, disk = _SummaryReport(), FilesOnDisk(check=resent.again)
-    data = _read(sonarr, radarr, report, resent)
+    data = _read(sonarr, radarr, resent)
     apps = [app for app, target in (("sonarr", sonarr), ("radarr", radarr)) if target]
     progress("Finding your files", 0, 0)
     try:
@@ -784,8 +719,6 @@ def apply(
             data,
             report,
             tmdb_client(conn, secret_key),
-            refuse_missing_roots=True,
-            pause=time.sleep,
             progress=progress,
             root_map=root_map,
             disk=disk,

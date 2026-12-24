@@ -29,8 +29,6 @@ _EDITION = (
     r"|IMAX|Fan.?Edit))?|((Uncensored|Remastered|Unrated|Uncut|Open?.Matte|IMAX|Fan.?Edit"
     r"|Restored|Encore|Redux|((2|3|4)in1))))))\b\)?"
 )
-_EDITION_RE = re.compile(_EDITION, _I)
-_REPORT_EDITION_RE = re.compile(r"^.+?" + _EDITION, _I)
 
 _YEAR = r"(?P<year>(1(8|9)|20)\d{2}"
 # The bracketed groups a name opens with, the first of them the release's own. They are taken for
@@ -95,11 +93,6 @@ _TITLE_RES = [
         _I,
     ),
 ]
-
-# Only tried for folder names: year first.
-_FOLDER_RE = re.compile(
-    r"^(?:(?:[-_\W](?<![)!]))*(?P<year>(19|20)\d{2}(?!p|i|\d+|\W\d+)))+(\W+|_|$)(?P<title>.+?)?$"
-)
 
 _HASHED_RES = [
     re.compile(r"^[0-9a-zA-Z]{32}"),
@@ -178,7 +171,6 @@ class ParsedMovie:
     title: str = ""
     normalised_title: str = ""
     year: int = 0
-    edition: str = ""
     release_group: str = ""
     imdb_id: str = ""
     tmdb_id: int = 0
@@ -285,8 +277,8 @@ def _clean_name(raw: str) -> str:
     return re.sub(r" {2,}", " ", out).strip(" ")
 
 
-def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
-    """Parse a release or folder name; ``is_dir`` also allows a leading year.
+def parse_movie(name: str) -> ParsedMovie:
+    """Parse a release or folder name.
 
     Names over ``MAX_NAME_LENGTH`` characters are refused unparsed: indexer titles
     are untrusted and some patterns here are quadratic on long input.
@@ -312,8 +304,7 @@ def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
     simple = _WEBSITE_POSTFIX_RE.sub("", simple)
     simple = _TORRENT_SUFFIX_RE.sub("", simple)
 
-    patterns = _TITLE_RES + ([_FOLDER_RE] if is_dir else [])
-    for rx in patterns:
+    for rx in _TITLE_RES:
         match = rx.search(simple)
         if not match or not match.group("title") or match.group("title") == "(":
             continue
@@ -324,10 +315,6 @@ def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
             year = int(match.group("year") or 0)
         except (IndexError, ValueError):  # a pattern with no year group, or a placeholder
             year = 0
-        edition = ""
-        if "edition" in rx.groupindex and match.group("edition"):
-            edition = match.group("edition").replace(".", " ")
-
         clean_release = _JUNK_CHARS_RE.sub("", release)
         span = match.span("title")
         placeholder = "A.Movie" if "." in match.group("title") else "A Movie"
@@ -335,9 +322,6 @@ def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
         group = _parse_group(join_tags(group_source))
         if "subgroup" in rx.groupindex and match.group("subgroup"):
             group = match.group("subgroup")
-        if not edition:
-            found = _REPORT_EDITION_RE.match(group_source)
-            edition = found.group("edition").replace(".", " ") if found else ""
 
         imdb = _IMDB_RE.search(group_source)
         tmdb = _TMDB_RE.search(group_source)
@@ -345,7 +329,6 @@ def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
             title=movie_name,
             normalised_title=normalise_title(movie_name),
             year=year,
-            edition=edition,
             release_group=group,
             imdb_id=imdb.group("id") if imdb else "",
             tmdb_id=int(tmdb.group("id")) if tmdb else 0,

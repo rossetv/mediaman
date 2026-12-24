@@ -27,7 +27,6 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabUnsupportedSearchError,
     SearchKind,
 )
-from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.platform.http.client import SafeHTTPRateLimited, scrub_urls
 
 logger = logging.getLogger(__name__)
@@ -121,8 +120,6 @@ class IndexerOutcome:
     name: str
     #: ok, skipped, timeout, rate_limited, credentials or error
     status: str
-    elapsed_s: float = 0.0
-    count: int = 0
     retry_after: float | None = None
     error: str | None = None  # a reason for skipped and error; never holds the api key
     #: Where the query's next page starts; None when this one was the last.
@@ -139,16 +136,6 @@ class IndexerOutcome:
 class SearchResult:
     hits: list[SearchHit] = field(default_factory=list)
     outcomes: list[IndexerOutcome] = field(default_factory=list)
-
-
-def _guarded[T](fn: Callable[..., T], default: T, *args: object, **kwargs: object) -> T:
-    """Call a status-store method; if the store fails, log it and return *default*, so one
-    broken store does not cost every indexer's results."""
-    try:
-        return fn(*args, **kwargs)
-    except Exception:
-        logger.warning("indexer status store failed in %s", fn.__name__, exc_info=True)
-        return default
 
 
 def _skip_reason(slot: IndexerSlot) -> str | None:
@@ -175,66 +162,10 @@ def _call(
     )
 
 
-def search_all(
-    indexers: list[IndexerSlot],
-    request: SearchRequest,
-    *,
-    status: IndexerStatusService | None = None,
-    deadline_s: float = 10.0,
-    per_indexer_s: float = 8.0,
-) -> SearchResult:
-    """Run the search on every usable indexer at once; see ``search_many``.
-
-    With ``status`` given, an indexer backing off or over its daily limit is skipped, each
-    call sent is counted against that limit, and each outcome is recorded against it. A
-    failing status store is logged and the search carries on.
-    """
-
-    def may_send(slot: IndexerSlot) -> bool:
-        # With the store unreadable, search rather than skip every indexer.
-        return status is None or _guarded(
-            status.begin_query,
-            True,
-            slot.id,
-            query_limit=slot.daily_query_limit,
-            grab_limit=slot.daily_grab_limit,
-        )
-
-    return search_many(
-        indexers,
-        [request],
-        may_send=may_send,
-        status=status,
-        deadline_s=deadline_s,
-        per_indexer_s=per_indexer_s,
-    )
-
-
-def search_many(
-    indexers: list[IndexerSlot],
-    requests: list[SearchRequest],
-    *,
-    may_send: Callable[[IndexerSlot], bool],
-    status: IndexerStatusService | None = None,
-    deadline_s: float,
-    per_indexer_s: float,
-) -> SearchResult:
-    """Run every request on every enabled indexer, the earlier requests first; see
-    ``search_calls``. Outcomes come request by request, each in the order of ``indexers``."""
-    return search_calls(
-        [(request, slot) for request in requests for slot in indexers],
-        may_send=may_send,
-        status=status,
-        deadline_s=deadline_s,
-        per_indexer_s=per_indexer_s,
-    )
-
-
 def search_calls(
     calls: Sequence[SearchCall],
     *,
     may_send: Callable[[IndexerSlot], bool],
-    status: IndexerStatusService | None = None,
     deadline_s: float,
     per_indexer_s: float,
 ) -> SearchResult:
@@ -244,14 +175,14 @@ def search_calls(
     call has ``per_indexer_s`` from when it is sent, also given to it as its HTTP timeout,
     which limits each wait for bytes, not the whole call: a server that keeps dripping can
     still hold its thread. The search returns once every call has answered or had its time,
-    and by ``deadline_s`` at the latest; a call not sent by then is skipped. With ``status``
-    given, each outcome is recorded against it. Outcomes come in the order of *calls*.
+    and by ``deadline_s`` at the latest; a call not sent by then is skipped. Outcomes come in
+    the order of *calls*.
     """
     started = time.monotonic()
     ends = started + deadline_s
     outcomes: dict[int, IndexerOutcome] = {}
     hits: dict[int, list[SearchHit]] = {}
-    futures: dict[Future[tuple[list[NewznabItem], float]], tuple[int, float, bool]] = {}
+    futures: dict[Future[list[NewznabItem]], tuple[int, float, bool]] = {}
     calls_cap = _calls
     # Once one call has waited its turn, every call after it is sent late.
     late = False
@@ -276,7 +207,7 @@ def search_calls(
                 outcomes[n] = IndexerOutcome(slot.id, slot.name, "skipped", error=REFUSED)
                 continue
             sent = time.monotonic()
-            future = pool.submit(_timed, slot, request, per_indexer_s)
+            future = pool.submit(_call, slot, request, per_indexer_s)
             future.add_done_callback(lambda _future: calls_cap.release())
             futures[future] = (n, sent, late)
         last_sent = max((sent for _, sent, _ in futures.values()), default=started)
@@ -284,20 +215,17 @@ def search_calls(
         done, _ = wait(futures, timeout=max(0.0, cut - time.monotonic()))
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-    stopped = time.monotonic()
     for future, (n, sent, late) in futures.items():
         slot = calls[n][1]
         if future in done:
-            outcomes[n] = _settle(slot, future, hits, n, calls[n][0], status)
+            outcomes[n] = _settle(slot, future, hits, n, calls[n][0])
         elif late and cut - sent < per_indexer_s:
             # Sent late, after waiting its turn, and cut off before its own time was up.
             outcomes[n] = IndexerOutcome(
                 slot.id, slot.name, "skipped", error="cut off by the search's deadline"
             )
         else:
-            outcomes[n] = IndexerOutcome(slot.id, slot.name, "timeout", elapsed_s=stopped - sent)
-            if status is not None:
-                _guarded(status.record_failure, None, slot.id, "timeout")
+            outcomes[n] = IndexerOutcome(slot.id, slot.name, "timeout")
 
     return SearchResult(
         hits=[h for n in range(len(calls)) for h in hits.get(n, [])],
@@ -305,33 +233,20 @@ def search_calls(
     )
 
 
-def _timed(
-    slot: IndexerSlot, request: SearchRequest, timeout: float
-) -> tuple[list[NewznabItem], float]:
-    t0 = time.monotonic()
-    items = _call(slot, request, timeout)
-    return items, time.monotonic() - t0
-
-
 def _settle(
     slot: IndexerSlot,
-    fut: Future[tuple[list[NewznabItem], float]],
+    fut: Future[list[NewznabItem]],
     hits: dict[int, list[SearchHit]],
     call: int,
     request: SearchRequest,
-    status: IndexerStatusService | None,
 ) -> IndexerOutcome:
     try:
-        items, elapsed = fut.result()
+        items = fut.result()
     except SafeHTTPRateLimited as exc:
-        if status is not None:
-            _guarded(status.record_rate_limited, None, slot.id, exc.retry_after)
         return IndexerOutcome(
             slot.id, slot.name, "rate_limited", retry_after=exc.retry_after, error="rate limited"
         )
     except NewznabRateLimitedError:
-        if status is not None:
-            _guarded(status.record_rate_limited, None, slot.id, None)
         return IndexerOutcome(slot.id, slot.name, "rate_limited", error="request limit reached")
     except NewznabUnsupportedSearchError:
         # The indexer cannot run this search at all; that is no fault of its own.
@@ -339,21 +254,13 @@ def _settle(
             slot.id, slot.name, "skipped", error="search not supported by this indexer"
         )
     except NewznabCredentialsError as exc:
-        if status is not None:
-            _guarded(status.record_failure, None, slot.id, "credentials refused")
         return IndexerOutcome(slot.id, slot.name, "credentials", error=scrub_urls(str(exc))[:200])
     except Exception as exc:
         reason = scrub_urls(f"{type(exc).__name__}: {exc}")[:200]
-        if status is not None:
-            _guarded(status.record_failure, None, slot.id, reason)
         return IndexerOutcome(slot.id, slot.name, "error", error=reason)
-    if status is not None:
-        _guarded(status.record_success, None, slot.id)
     hits[call] = [SearchHit(item, slot.id, slot.priority, request.way) for item in items]
     if isinstance(items, NewznabPage):
         next_offset, by_id, hollow = items.next_offset, items.by_id, items.hollow
-        if status is not None and items.grab_max is not None:
-            _guarded(status.note_stated_grab_limit, None, slot.id, items.grab_max)
     else:
         hollow = False
         full = len(items) >= request.limit
@@ -362,8 +269,6 @@ def _settle(
         slot.id,
         slot.name,
         "ok",
-        elapsed_s=elapsed,
-        count=len(items),
         next_offset=next_offset,
         by_id=by_id,
         way=request.way,

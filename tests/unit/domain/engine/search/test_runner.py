@@ -36,7 +36,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabItem,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import actions, unwritten
 from mediaman.domain.engine.search import runner as runner_module
@@ -47,6 +47,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from tests.helpers.factories import insert_media_item
 from tests.helpers.grabbers import grabber_for
+from tests.helpers.status_store import InMemoryStatusStore
 
 from ..grab.test_nzb_names import HASHES
 from ..grab.test_nzb_names import _nzb as scrambled_nzb
@@ -91,11 +92,9 @@ def _item(name: str, indexer_id: int) -> NewznabItem:
         pubdate=NOW - timedelta(hours=3),
         indexer_id=indexer_id,
         categories=(),
-        grabs=None,
         tvdbid=None,
         imdbid=None,
         tmdbid=None,
-        tvmazeid=None,
     )
 
 

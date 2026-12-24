@@ -27,12 +27,13 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabItem,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.search import rss
 from mediaman.domain.engine.search.rss import PAGE_SIZE, RssLoop, clamp_interval
 from mediaman.domain.engine.search.runner import take_query
 from tests.helpers.grabbers import grabber_for
+from tests.helpers.status_store import InMemoryStatusStore
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -53,8 +54,6 @@ def _item(name, indexer_id, *, guid=None, ago=timedelta(minutes=30), categories=
         pubdate=NOW - ago,
         indexer_id=indexer_id,
         categories=categories,
-        grabs=None,
-        tvmazeid=None,
         **fields,
     )
 

@@ -131,7 +131,6 @@ def test_a_unit_never_searched_is_due_now_and_one_that_gave_up_weekly():
     assert next_search_at(NOW, gave_up_at=gave_up, last_searched_at=last, searches=9) == (
         last + timedelta(days=7)
     )
-    assert next_search_at(NOW, pressed=True, gave_up_at=gave_up) == NOW
 
 
 def _fails(conn, film, n, when):

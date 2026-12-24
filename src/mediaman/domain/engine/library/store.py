@@ -952,8 +952,6 @@ def _loses_its_night(stored: str | None, ep: Mapping[str, Any]) -> bool:
     return not _within_a_day(stored, given) or ("aired_on" in ep and stored == given[:10])
 
 
-#: What an older version noted on a row it added only to show it.
-NOT_PLACED = "a new episode the stored numbering cannot place"
 #: On a row of a frozen series under the source's number, which its stored numbers do not lead to:
 #: it is wanted as any other, and is no proof of how the series is numbered.
 BESIDE = "numbered as the source has it, beside the stored numbers"
@@ -1319,16 +1317,6 @@ def _take_over(conn: sqlite3.Connection, old: int, new: int) -> None:
         (new, old),
     )
     conn.execute("DELETE FROM engine_episodes WHERE id = ?", (old,))
-
-
-def release_unlisted_episodes(conn: sqlite3.Connection) -> int:
-    """Give back the episodes an older version held over their number; returns how many."""
-    with write_transaction(conn):
-        return conn.execute(
-            "UPDATE engine_episodes SET numbering_review = 0, review_set_by_refresh = 0,"
-            " review_reason = CASE WHEN review_reason = ? THEN ? END WHERE numbering_review = 1",
-            (NOT_PLACED, BESIDE),
-        ).rowcount
 
 
 def _part_absolutes(

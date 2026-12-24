@@ -83,10 +83,9 @@ class FakeTmdb:
         self._known = known  # tvdb id -> series info
 
     def find_by_tvdb(self, tvdb_id):
-        from mediaman.domain.engine.metadata.tmdb import FindResult
 
         info = self._known.get(tvdb_id)
-        return FindResult(series_tmdb_id=info.tmdb_id if info else None)
+        return info.tmdb_id if info else None
 
     def movie(self, tmdb_id):
         return MovieInfo(tmdb_id=tmdb_id, title="Film", year=2020)

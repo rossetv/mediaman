@@ -10,7 +10,7 @@ import pytest
 import mediaman.domain.engine.migrate.adopt_titles as moves
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbError, TmdbRateLimitedError
+from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbRateLimitedError
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate.adopt_titles import (
     FilesOnDisk,
@@ -43,11 +43,11 @@ class FakeTmdb:
         self.found, self.fail = found, fail
         self.asked: list[int] = []
 
-    def find_by_tvdb(self, tvdb_id: int) -> FindResult:
+    def find_by_tvdb(self, tvdb_id: int) -> int | None:
         self.asked.append(tvdb_id)
         if self.fail is not None:
             raise self.fail
-        return FindResult(series_tmdb_id=self.found)
+        return self.found
 
 
 def _series(**over):

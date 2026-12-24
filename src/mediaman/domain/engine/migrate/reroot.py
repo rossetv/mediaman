@@ -65,24 +65,6 @@ def _clean(path: str, what: str) -> str:
     return clean
 
 
-def parse_root_map(values: Iterable[str]) -> RootMap:
-    """Each ``THEIRS=MEDIAMAN`` pair, cleaned; each counts for both apps.
-
-    Raises:
-        RootMapRefused: a pair is not two absolute folders, or an arr prefix is given twice.
-    """
-    pairs: RootMap = []
-    for value in values:
-        arr, sep, ours = value.partition("=")
-        if not sep:
-            raise RootMapRefused(f"{value!r} is not THEIRS=MEDIAMAN.")
-        pair = pair_of(arr, ours)
-        if any(pair[0] == other for other, *_ in pairs):
-            raise RootMapRefused(f"{as_the_app_writes_it(pair[0])} is mapped twice.")
-        pairs.append(pair)
-    return pairs
-
-
 def pair_of(theirs: str, ours: str, app: App = None) -> tuple[str, str, App]:
     """One pair for a root map. Raises RootMapRefused unless both are absolute folders."""
     return (

@@ -165,11 +165,9 @@ class _Indexer:
             pubdate=self.clock() - timedelta(days=release.age_days),
             indexer_id=release.indexer_id,
             categories=(),
-            grabs=None,
             tvdbid=None,
             imdbid=None,
             tmdbid=None,
-            tvmazeid=None,
         )
 
     def fetch_nzb(self, url: str) -> bytes:

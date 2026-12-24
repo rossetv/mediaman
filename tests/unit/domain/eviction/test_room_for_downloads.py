@@ -41,7 +41,7 @@ from mediaman.domain.engine.importing.watcher import (
 )
 from mediaman.domain.engine.indexers.newznab import NewznabItem, NewznabNotNzbError
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -63,6 +63,7 @@ from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.grabbers import grabber_for
 from tests.helpers.mountinfo import container_mounts
+from tests.helpers.status_store import InMemoryStatusStore
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -1278,7 +1279,7 @@ class _Indexer:
             NewznabItem(
                 title=name, guid="g" if name == OFFERED else name, link="https://dl.example.invalid/get",
                 size=units * UNIT, pubdate=NOW - timedelta(hours=3), indexer_id=1,
-                categories=(), grabs=None, tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
+                categories=(), tvdbid=None, imdbid=None, tmdbid=None,
             )
             for name, units in self.offers.items()
         ]  # fmt: skip

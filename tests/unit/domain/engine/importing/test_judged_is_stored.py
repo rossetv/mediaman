@@ -20,10 +20,11 @@ from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer, Result
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search.context import load_context
 from tests.helpers.grabbers import grabber_for
+from tests.helpers.status_store import InMemoryStatusStore
 from tests.unit.domain.engine.grab.test_grabber import ISO, NOW
 
 NAMES = 80
@@ -126,7 +127,7 @@ class _World:
         item = NewznabItem(
             title=name, guid=f"guid-{name}", link=f"https://dl.example.invalid/{name}",
             size=2 * 1024**3, pubdate=NOW, indexer_id=next(iter(self.slots)), categories=(),
-            grabs=None, tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
+            tvdbid=None, imdbid=None, tmdbid=None,
         )  # fmt: skip
         return evaluate(build_candidate(item, ctx), ctx, blocklisted=False, free_bytes=None), ctx
 

@@ -40,17 +40,15 @@ def test_resolution_is_not_taken_for_a_year():
 
 
 @pytest.mark.parametrize(
-    ("name", "edition"),
+    "name",
     [
-        ("Quiet.Harbour.2019.Directors.Cut.1080p.BluRay.x264-GRPA", "Directors Cut"),
-        ("Quiet.Harbour.2019.Extended.1080p.BluRay.x264-GRPA", "Extended"),
-        ("Quiet.Harbour.Unrated.2019.1080p.BluRay.x264-GRPA", "Unrated"),
-        ("Quiet.Harbour.2019.1080p.BluRay.x264-GRPA", ""),
+        "Quiet.Harbour.2019.Directors.Cut.1080p.BluRay.x264-GRPA",
+        "Quiet.Harbour.2019.Extended.1080p.BluRay.x264-GRPA",
+        "Quiet.Harbour.Unrated.2019.1080p.BluRay.x264-GRPA",
     ],
 )
-def test_edition_is_read_where_present(name, edition):
+def test_an_edition_is_no_part_of_the_title_or_the_year(name):
     parsed = parse_movie(name)
-    assert parsed.edition == edition
     assert parsed.title == "Quiet Harbour"
     assert parsed.year == 2019
 
@@ -94,11 +92,6 @@ def test_hashed_or_empty_names_are_unparsed(name):
     parsed = parse_movie(name)
     assert parsed.unparsed
     assert parsed.title == ""
-
-
-def test_folder_name_with_year_first_parses_only_as_a_directory():
-    folder = parse_movie("2019 Quiet Harbour", is_dir=True)
-    assert (folder.title, folder.year) == ("Quiet Harbour", 2019)
 
 
 def test_normalised_title_ignores_case_punctuation_and_inner_articles():

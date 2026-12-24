@@ -176,7 +176,6 @@ def backoff(searches: int) -> timedelta:
 def next_search_at(
     now: datetime,
     *,
-    pressed: bool = False,
     last_aired: datetime | None = None,
     last_searched_at: datetime | None = None,
     searches: int = 0,
@@ -195,8 +194,6 @@ def next_search_at(
     a movie's release date. Without ``unit`` it never turns weekly for its age, nor while
     its latest search is ``unanswered``: that one has not looked.
     """
-    if pressed:
-        return now
     if gave_up_at is not None:
         # A grab begins the count of searches anew, so it must hold the week itself.
         since = max(gave_up_at, last_searched_at or gave_up_at, counted_from or gave_up_at)

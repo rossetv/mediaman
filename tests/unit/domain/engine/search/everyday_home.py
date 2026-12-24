@@ -16,12 +16,13 @@ from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
 from tests.helpers.grabbers import grabber_for
+from tests.helpers.status_store import InMemoryStatusStore
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=400)
@@ -65,11 +66,9 @@ class Indexer:
                 pubdate=NOW - p.age,
                 indexer_id=self.id,
                 categories=(),
-                grabs=None,
                 tvdbid=None,
                 imdbid=None,
                 tmdbid=None,
-                tvmazeid=None,
             )
             for p in sorted(self.posts, key=lambda p: p.age)
             if NOW - p.age <= self.home.now

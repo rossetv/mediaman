@@ -76,7 +76,7 @@ _MOVIE_CATEGORIES = (2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080)
 _ANIME_CATEGORIES = (5070,)
 
 # Id parameters to try, most trusted first; one is sent per search.
-_TV_ID_ORDER = ("tvdbid", "tvmazeid", "imdbid", "tmdbid")
+_TV_ID_ORDER = ("tvdbid", "imdbid", "tmdbid")
 _MOVIE_ID_ORDER = ("imdbid", "tmdbid")
 
 
@@ -135,13 +135,6 @@ class NewznabConfig:
 
 
 @dataclass(frozen=True)
-class NewznabCategory:
-    id: int
-    name: str
-    subcats: tuple[NewznabCategory, ...] = ()
-
-
-@dataclass(frozen=True)
 class NewznabCaps:
     """Search modes with their supported parameters; a mode that is absent or
     unavailable is an empty set."""
@@ -149,7 +142,8 @@ class NewznabCaps:
     search: frozenset[str]
     tv_search: frozenset[str]
     movie_search: frozenset[str]
-    categories: tuple[NewznabCategory, ...]
+    #: Whether it lists any category.
+    categories: bool
 
 
 @dataclass(frozen=True)
@@ -161,11 +155,9 @@ class NewznabItem:
     pubdate: datetime | None
     indexer_id: int
     categories: tuple[int, ...]
-    grabs: int | None
     tvdbid: int | None
     imdbid: str | None
     tmdbid: int | None
-    tvmazeid: int | None
 
 
 class NewznabPage(list[NewznabItem]):
@@ -177,8 +169,6 @@ class NewznabPage(list[NewznabItem]):
     by_id: bool = False
     #: Whether it is said to hold posts and gives none.
     hollow: bool = False
-    #: The downloads a day the indexer says it gives; None where it says no usable figure.
-    grab_max: int | None = None
 
 
 def _int(value: str | None) -> int | None:
@@ -186,12 +176,6 @@ def _int(value: str | None) -> int | None:
         return int(value) if value is not None else None
     except ValueError:
         return None
-
-
-def _stated_grab_max(el: Element) -> int | None:
-    # Indexers differ in the case of the attribute.
-    said = _int(next((v for k, v in el.attrib.items() if k.lower() == "grabmax"), None))
-    return said if said is not None and 1 <= said <= 1_000_000 else None
 
 
 def _size(value: str | None) -> int | None:
@@ -615,8 +599,6 @@ class NewznabClient:
                     raise NewznabIndexerError("unreadable response (nested too deep)")
                 if event == "start" and el.tag == f"{_NS_NEWZNAB}response":
                     total = _int(el.get("total"))
-                if event == "start" and el.tag.lower() == f"{_NS_NEWZNAB}apilimits".lower():
-                    items.grab_max = _stated_grab_max(el)
                 if event == "end" and el.tag == "item":
                     received += 1
                     if len(items) < _MAX_ITEMS:
@@ -711,11 +693,9 @@ class NewznabClient:
             categories=tuple(
                 c for c in (_int(v) for v in attrs.get("category", [])) if c is not None
             ),
-            grabs=_int(first("grabs")),
             tvdbid=_int(first("tvdbid")),
             imdbid=first("imdbid"),
             tmdbid=_int(first("tmdbid")),
-            tvmazeid=_int(first("tvmazeid")),
         )
 
 
@@ -739,29 +719,5 @@ def _parse_caps(root: Element) -> NewznabCaps:
             p.strip() for p in (el.get("supportedParams") or "").split(",") if p.strip()
         )
 
-    def category(el: Element) -> NewznabCategory | None:
-        cid = _int(el.get("id"))
-        if cid is None:
-            return None
-        subs = tuple(s for s in (category(c) for c in el.findall("subcat")) if s is not None)
-        return NewznabCategory(cid, el.get("name") or "", subs)
-
-    cats = tuple(c for c in (category(e) for e in root.findall("categories/category")) if c)
+    cats = any(_int(e.get("id")) is not None for e in root.findall("categories/category"))
     return NewznabCaps(mode("search"), mode("tv-search"), mode("movie-search"), cats)
-
-
-__all__ = [
-    "NewznabCaps",
-    "NewznabCategory",
-    "NewznabClient",
-    "NewznabConfig",
-    "NewznabCredentialsError",
-    "NewznabError",
-    "NewznabIndexerError",
-    "NewznabItem",
-    "NewznabNotNzbError",
-    "NewznabRateLimitedError",
-    "NewznabRedirectRefusedError",
-    "NewznabUnsupportedSearchError",
-    "SearchKind",
-]

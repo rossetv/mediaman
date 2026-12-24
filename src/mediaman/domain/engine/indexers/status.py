@@ -5,7 +5,7 @@ Team Sonarr / Prowlarr contributors, GPL-3.0: ``EscalationBackOff.cs`` (the
 backoff ladder) and ``ProviderStatusServiceBase.cs`` (when a failure escalates,
 when a success steps back down, the startup grace period and the minimum
 back-off a rate limit imposes). Deliberate differences: the status lives behind
-a small store interface (in memory here), time is injected, and daily query and
+a small store interface, time is injected, and daily query and
 grab limits are added.
 """
 
@@ -54,17 +54,6 @@ class StatusStore(Protocol):
     def put(self, indexer_id: int, status: IndexerStatus) -> None: ...
 
 
-class InMemoryStatusStore:
-    def __init__(self) -> None:
-        self._data: dict[int, IndexerStatus] = {}
-
-    def get(self, indexer_id: int) -> IndexerStatus | None:
-        return self._data.get(indexer_id)
-
-    def put(self, indexer_id: int, status: IndexerStatus) -> None:
-        self._data[indexer_id] = status
-
-
 def _utcnow() -> datetime:
     return datetime.now(UTC)
 
@@ -84,11 +73,6 @@ class IndexerStatusService:
         self._clock = clock
         self._started = clock()
         self._lock = threading.Lock()
-        # What indexers say of themselves; asked again after a restart, so not stored.
-        self._stated_grab_limits: dict[int, int] = {}
-
-    def note_stated_grab_limit(self, indexer_id: int, limit: int) -> None:
-        self._stated_grab_limits[indexer_id] = limit
 
     def get(self, indexer_id: int) -> IndexerStatus:
         return self._store.get(indexer_id) or IndexerStatus()
@@ -133,11 +117,9 @@ class IndexerStatusService:
         return self._clock().date()
 
     def share_taken(self, indexer_id: int, grab_limit: int | None) -> float:
-        """The part of today's downloads that would be taken after one more. Without a
-        *grab_limit* it is of what the indexer states itself, which never blocks."""
+        """The part of today's downloads that would be taken after one more."""
         st = self._today(indexer_id, self._clock())
-        limit = grab_limit or self._stated_grab_limits.get(indexer_id, _UNKNOWN_GRAB_LIMIT)
-        return (st.grab_count + 1) / limit
+        return (st.grab_count + 1) / (grab_limit or _UNKNOWN_GRAB_LIMIT)
 
     def used_up(
         self, indexer_id: int, *, query_limit: int | None, grab_limit: int | None

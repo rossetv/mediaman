@@ -49,8 +49,7 @@ def _judged(name: str, show: Show, *namesakes: Show, daily: bool = False):
     )
     item = NewznabItem(
         title=name, guid="g", link="https://indexer.example.invalid/get/g", size=None, pubdate=None,
-        indexer_id=3, categories=(), grabs=None, tvdbid=None, imdbid=None, tmdbid=None,
-        tvmazeid=None,
+        indexer_id=3, categories=(), tvdbid=None, imdbid=None, tmdbid=None,
     )  # fmt: skip
     candidate = build_candidate(item, ctx)
     return candidate, evaluate(candidate, ctx, blocklisted=False, free_bytes=None)

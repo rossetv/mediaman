@@ -19,7 +19,7 @@ from mediaman.domain.engine.decide.types import Unit, Verdict
 from mediaman.domain.engine.decide.whose import Says, Show, Whose
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import HeldBack
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.live.reads import unasked_upgrades
@@ -28,6 +28,7 @@ from mediaman.domain.engine.release.upgrade import Standing
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.platform.db import get_db
 from tests.helpers.fake_engine import FakeEngine
+from tests.helpers.status_store import InMemoryStatusStore
 from tests.unit.domain.engine.grab.test_grabber import ISO, NOW, World
 
 GB = 1024**3

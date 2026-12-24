@@ -1,15 +1,13 @@
-"""Anime ID mapping: TMDB series ids to AniDB ids, with each one's default season and
-episode offset, read from the Anime-Lists project's ``anime-list-master.xml``.
+"""Anime mapping: whether each AniDB entry of a TMDB series is absolute-numbered, read from the Anime-Lists project's ``anime-list-master.xml``.
 
 The list has no clear licence, so it is never shipped with mediaman: it is fetched at run time
 into the data folder, at most once a week, with a conditional GET (ETag / Last-Modified). The last
 good copy stays when a fetch fails or answers something that does not parse. A missing, unreachable
 or corrupt list gives an empty lookup and one warning, never an error.
 
-A series can map to several AniDB entries (one per season or cour), so a lookup answers a tuple.
-``episode_offset`` is what to add to an AniDB episode number to get the episode number in the
-season; ``season`` is None where the list names none, and ``absolute`` is True only where the list
-marks the entry absolute-numbered (an explicit ``a``), never for a missing or unreadable season.
+A series can map to several AniDB entries (one per season or cour), so a lookup answers a tuple,
+one item an entry. It is True only where the list marks the entry absolute-numbered (an explicit
+``a``), never for a missing or unreadable season.
 """
 
 from __future__ import annotations
@@ -48,14 +46,6 @@ REFRESH_AFTER_S = 7 * 24 * 3600
 RETRY_AFTER_S = 3600
 
 
-@dataclass(frozen=True, slots=True)
-class AnimeEntry:
-    anidb_id: int
-    season: int | None
-    episode_offset: int
-    absolute: bool = False
-
-
 _NUMBER = re.compile(r"-?[0-9]{1,9}")
 
 
@@ -70,9 +60,9 @@ def _number(value: str | None) -> int | None:
 class AnimeLookup:
     """The parsed list. An empty one is a valid answer: nothing is mapped."""
 
-    by_tmdb: dict[int, tuple[AnimeEntry, ...]]
+    by_tmdb: dict[int, tuple[bool, ...]]
 
-    def for_tmdb(self, tmdb_id: int) -> tuple[AnimeEntry, ...]:
+    def for_tmdb(self, tmdb_id: int) -> tuple[bool, ...]:
         return self.by_tmdb.get(tmdb_id, ())
 
 
@@ -81,7 +71,7 @@ class _ListReader:
 
     def __init__(self) -> None:
         self.root: str | None = None
-        self.tmdb: dict[int, list[AnimeEntry]] = {}
+        self.tmdb: dict[int, list[bool]] = {}
 
     def data(self, text: str) -> None:
         # Without it the parser drops an undefined entity instead of refusing the list.
@@ -97,14 +87,7 @@ class _ListReader:
             return
         tmdb_id = _number(attrs.get("tmdbtv"))
         if tmdb_id is not None and tmdb_id > 0:
-            self.tmdb.setdefault(tmdb_id, []).append(
-                AnimeEntry(
-                    anidb_id,
-                    _number(attrs.get("tmdbseason")),
-                    _number(attrs.get("tmdboffset")) or 0,
-                    attrs.get("tmdbseason") == "a",
-                )
-            )
+            self.tmdb.setdefault(tmdb_id, []).append(attrs.get("tmdbseason") == "a")
 
 
 def parse(source: IO[bytes]) -> AnimeLookup:

@@ -78,13 +78,6 @@ def _open_db_for_job() -> sqlite3.Connection:
     return get_db()
 
 
-def _remove_stale_dry_run_copies(conn: sqlite3.Connection) -> None:
-    # Imported here: the move's code is only needed for this one sweep.
-    from mediaman.domain.engine.migrate.service import remove_stale_dry_run_copies
-
-    remove_stale_dry_run_copies(conn)
-
-
 @dataclass(frozen=True, slots=True)
 class ScanSchedule:
     """The validated scan settings: weekly scan time and library-sync interval (0 = off)."""
@@ -475,7 +468,6 @@ def _register_maintenance_jobs(
     all-jobs-or-no-jobs registration window is preserved.
     """
     from apscheduler.triggers.cron import CronTrigger
-    from apscheduler.triggers.date import DateTrigger
     from apscheduler.triggers.interval import IntervalTrigger
 
     from mediaman.domain.downloads.request_updates import mail_request_updates
@@ -556,14 +548,6 @@ def _register_maintenance_jobs(
         coalesce=True,
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
         next_run_time=datetime.now(UTC) + _SOON_AFTER_A_START,
-    )
-    # Once after a start: a dry run killed part-way leaves a copy of the whole database behind.
-    scheduler.add_job(
-        lambda: _remove_stale_dry_run_copies(_open_db_for_job()),
-        DateTrigger(run_date=datetime.now(UTC) + _SOON_AFTER_A_START),
-        id="remove_stale_dry_run_copies",
-        replace_existing=True,
-        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
     )
     # Admins are mailed as the month's AI spending nears its cap, and again at it.
     scheduler.add_job(

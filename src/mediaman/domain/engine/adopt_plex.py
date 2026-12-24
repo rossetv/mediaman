@@ -1245,7 +1245,7 @@ def _series(
     if tmdb is None and row is None:
         return "no TMDB key is set, so its episodes cannot be listed"
     if tmdb is not None and tmdb_id is None and first["tvdb_id"] is not None:
-        tmdb_id = tmdb.find_by_tvdb(first["tvdb_id"]).series_tmdb_id
+        tmdb_id = tmdb.find_by_tvdb(first["tvdb_id"])
     if tmdb_id is None:
         return "Plex has no TMDB id for it, and TMDB has none for its TVDB id"
     row = row or _tracked(conn, "engine_series", tmdb_id)

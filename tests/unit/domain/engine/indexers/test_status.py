@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -10,8 +12,8 @@ from mediaman.domain.engine.indexers.status import (
     BACKOFF_PERIODS,
     IndexerStatus,
     IndexerStatusService,
-    InMemoryStatusStore,
 )
+from tests.helpers.status_store import InMemoryStatusStore
 
 NOON = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 
@@ -266,3 +268,29 @@ def test_a_rate_limit_met_while_it_rests_holds_it_as_long_as_the_site_asks(
     assert svc.get(1).disabled_until == clock() + timedelta(seconds=7200)
     svc.answered(1, "rate limited", 60)
     assert svc.get(1).disabled_until == clock() + timedelta(seconds=7200)
+
+
+class _SlowStore(InMemoryStatusStore):
+    """Reads take a moment, so two unsynchronised searches overlap between check and count."""
+
+    def get(self, indexer_id: int) -> IndexerStatus | None:
+        time.sleep(0.005)
+        return super().get(indexer_id)
+
+
+def test_concurrent_searches_never_exceed_the_daily_query_limit() -> None:
+    s = IndexerStatusService(_SlowStore())
+    start = threading.Barrier(10)
+    sent: list[bool] = []
+
+    def run() -> None:
+        start.wait()
+        sent.append(s.begin_query(1, query_limit=3))
+
+    threads = [threading.Thread(target=run) for _ in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sent.count(True) == 3
+    assert s.get(1).query_count == 3

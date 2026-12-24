@@ -101,8 +101,6 @@ class ArrReader:
         self._key = api_key
         self._sleep = sleep
         self._check = check
-        #: What was read otherwise than asked, in plain words, for the run's report.
-        self.notes: list[str] = []
 
     def _refused(self, exc: SafeHTTPError) -> ArrReadError | None:
         """The error to stop at for *exc*, or None when it is worth another try."""
@@ -212,10 +210,6 @@ class ArrReader:
             if page == 1:
                 first = batch[:1]
             elif batch[:1] == first:
-                self.notes.append(
-                    f"{self._label}'s {path} gave its first page again when asked for page {page};"
-                    f" only the first {len(records)} records were read"
-                )
                 break
             records.extend(keep(r) for r in batch if isinstance(r, dict))
             # A short page is the last; a reported total is not relied on, as it can be missing.
@@ -262,14 +256,11 @@ class ArrReader:
         return files
 
     def blocklist(self) -> list[dict[str, Any]]:
-        """The blocklist, each entry cut down to the fields the adopters read; empty, with a
-        note, from an older build that has no such path."""
+        """The blocklist, each entry cut down to the fields the adopters read; empty from an
+        older build that has no such path."""
         try:
             return self._paged("blocklist", slim_blocklist_entry)
         except _NotFoundError:
-            self.notes.append(
-                f"{self._label} has no blocklist to read (HTTP 404), so none was adopted"
-            )
             return []
 
     def quality_profiles(self) -> list[dict[str, Any]]:

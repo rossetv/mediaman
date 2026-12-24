@@ -20,7 +20,7 @@ from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import ticker
 from mediaman.domain.engine.release.same import release_key
@@ -28,6 +28,7 @@ from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
 from tests.helpers.grabbers import grabber_for
+from tests.helpers.status_store import InMemoryStatusStore
 from tests.unit.domain.engine.test_dubbed_files import DANISH, _Dubs, _marked
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NOW
 
@@ -56,8 +57,8 @@ class _Indexer:
             NewznabItem(
                 title=name, guid=f"post-{n}", link="https://dl.example.invalid/get",
                 size=_size(name) + n * 1024**2, pubdate=NOW - timedelta(hours=3 + n),
-                indexer_id=indexer_id, categories=(5040,), grabs=None, tvdbid=None, imdbid=None,
-                tmdbid=None, tvmazeid=None,
+                indexer_id=indexer_id, categories=(5040,), tvdbid=None, imdbid=None,
+                tmdbid=None,
             )
             for n, name in enumerate(posts)
         ]  # fmt: skip

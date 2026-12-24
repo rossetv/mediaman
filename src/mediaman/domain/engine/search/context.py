@@ -545,7 +545,6 @@ def _series(
             and season is not None
             and season["monitored"]
             and row["monitored"]
-            and not row["numbering_review"]
             and looked_for
         )
         if row["gone_from_source_at"] is not None and (
