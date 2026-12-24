@@ -70,14 +70,13 @@ def test_what_was_watched_today_leads_with_up_next_at_its_foot(
 
 
 @pytest.mark.parametrize("watch_state", ["home"], indirect=True)
-@pytest.mark.parametrize("viewport", ["390", "1280"])
-def test_a_title_at_the_foot_takes_the_lead_and_pressed_again_opens(
-    browser: Any, watch_state: WatchApp, viewport: str
+def test_a_title_at_the_foot_takes_the_lead_when_tapped_and_tapped_again_opens(
+    browser: Any, watch_state: WatchApp
 ) -> None:
-    page = _home(browser, watch_state, "amy", viewport)
+    page = _home(browser, watch_state, "amy", "390")
     try:
         at = page.url
-        page.locator(".watch-lead__go").nth(2).click()
+        page.locator(".watch-lead__go").nth(2).tap()
         page.wait_for_function(
             "() => document.querySelector('.watch-lead > .watch-banner__body .watch-banner__title').textContent === 'Lowlands'"
         )
@@ -86,8 +85,30 @@ def test_a_title_at_the_foot_takes_the_lead_and_pressed_again_opens(
         assert lead["current"] == 2 and page.url == at
         assert page.locator(".ttl:visible").count() == 0
 
-        page.locator(".watch-lead__go").nth(2).click()
+        page.locator(".watch-lead__go").nth(2).tap()
         page.wait_for_selector(".ttl", state="visible")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+@pytest.mark.parametrize("press", ["click", "enter"])
+@pytest.mark.parametrize("card", [0, 2], ids=["in-the-lead", "another"])
+def test_a_click_or_enter_on_an_up_next_card_plays_it(
+    browser: Any, watch_state: WatchApp, press: str, card: int
+) -> None:
+    page = _home(browser, watch_state, "amy")
+    try:
+        link = page.locator(".watch-lead__go").nth(card)
+        play = link.get_attribute("data-play")
+        assert play and play.startswith("/watch/play/")
+
+        if press == "click":
+            link.click()
+        else:
+            link.press("Enter")
+
+        page.wait_for_url(watch_state.url + play, wait_until="commit")
     finally:
         capture.close(page)
 

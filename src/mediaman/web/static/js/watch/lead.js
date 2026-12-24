@@ -1,7 +1,8 @@
-/* Watch home: the lead. A title at its foot, pressed, takes the lead: its picture comes in over
- * the one there and its words and buttons take their place. Pressed again it opens, as a card
- * does. The lead never changes by itself; watch/marks.js may put the server's in its place, and a
- * title that was deleted leaves the foot, and the lead to the next one there.
+/* Watch home: the lead. A title at its foot, touched, takes the lead: its picture comes in over
+ * the one there and its words and buttons take their place. Touched again it opens, as a card
+ * does; a mouse or a key follows its link at once. The lead never changes by itself; watch/marks.js
+ * may put the server's in its place, and a title that was deleted or dismissed leaves the foot, and
+ * the lead to the next one there. On window.MMWatch.lead.
  * Needs core/api.js and watch/core.js.
  */
 (function () {
@@ -46,28 +47,61 @@
       var on = other === link;
       if (on) other.setAttribute('aria-current', 'true');
       else other.removeAttribute('aria-current');
-      var label = other.getAttribute('aria-label').replace(/, (in the lead|show it in the lead)$/, '');
-      other.setAttribute('aria-label', label + (on ? ', in the lead' : ', show it in the lead'));
     });
+  }
+
+  function linksOf(lead) { return core.toArray(lead.querySelectorAll('.watch-lead__go')); }
+
+  function count(lead) {
+    var said = lead.querySelector('.watch-lead__count');
+    said.textContent = said.textContent.replace(/^\d+/, linksOf(lead).length);
+  }
+
+  /* *link*'s card leaves the foot, and the lead to the first one left there. Returns what puts
+     both back, and a card to give the focus to. */
+  function drop(lead, link) {
+    var dock = lead.querySelector('.watch-lead__dock');
+    var left = linksOf(lead).filter(function (a) { return a !== link; });
+    if (!left.length) {
+      dock.remove();
+      lead.removeAttribute('data-lead-dock');
+      return { beside: null, undo: function () {
+        lead.appendChild(dock);
+        lead.setAttribute('data-lead-dock', '');
+      } };
+    }
+    var led = link.getAttribute('aria-current') === 'true';
+    if (led) take(lead, left[0], true);
+    var at = Number(link.getAttribute('data-lead'));
+    var made = lead.querySelector('template[data-lead-of="' + at + '"]');
+    var card = link.closest('.watch-lead__th');
+    var row = card.parentNode;
+    made.remove();
+    card.remove();
+    count(lead);
+    return { beside: left[0], undo: function () {
+      var next = linksOf(lead).filter(function (a) { return Number(a.getAttribute('data-lead')) > at; })[0];
+      row.insertBefore(card, next ? next.closest('.watch-lead__th') : null);
+      dock.appendChild(made);
+      count(lead);
+      // Not over a title chosen since.
+      if (led && left[0].getAttribute('aria-current') === 'true') take(lead, link, true);
+    } };
+  }
+
+  /* The title *ref*, dismissed from Up next, leaves the foot of *lead*. Null if it is not there. */
+  function leave(lead, ref) {
+    var link = lead && linksOf(lead).filter(function (a) {
+      return a.closest('.watch-lead__th').getAttribute('data-lead-dismiss') === ref;
+    })[0];
+    return link ? drop(lead, link) : null;
   }
 
   function gone(ref) {
     var lead = document.querySelector('.watch-lead[data-lead-dock]');
     if (!lead) return;
-    var links = core.toArray(lead.querySelectorAll('.watch-lead__go'));
-    var link = links.filter(function (a) { return a.getAttribute('data-title-ref') === ref; })[0];
-    if (!link) return;
-    var left = links.filter(function (a) { return a !== link; });
-    if (!left.length) {
-      lead.querySelector('.watch-lead__dock').remove();
-      lead.removeAttribute('data-lead-dock');
-      return;
-    }
-    if (link.getAttribute('aria-current') === 'true') take(lead, left[0], true);
-    lead.querySelector('template[data-lead-of="' + link.getAttribute('data-lead') + '"]').remove();
-    link.closest('.watch-lead__th').remove();
-    var count = lead.querySelector('.watch-lead__count');
-    count.textContent = count.textContent.replace(/^\d+/, left.length);
+    var link = linksOf(lead).filter(function (a) { return a.getAttribute('data-title-ref') === ref; })[0];
+    if (link) drop(lead, link);
   }
 
   /* Heard before detail.js, which folds away a lead of what was deleted. */
@@ -81,12 +115,23 @@
     });
   });
 
+  var pressed = '';
+  document.addEventListener('pointerdown', function (e) { pressed = e.pointerType; }, true);
+
+  /* Whether the click *e* is a finger's. WebKit calls a tap's click a mouse's, so the press
+     before it is asked too; a key's click has no count, whatever was pressed last. */
+  function touched(e) {
+    return e.pointerType === 'touch' || (e.detail > 0 && pressed === 'touch');
+  }
+
   document.addEventListener('click', function (e) {
     var link = e.target.closest && e.target.closest('.watch-lead[data-lead-dock] .watch-lead__go');
     if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     // The one in the lead opens, as a card does.
-    if (link.getAttribute('aria-current') === 'true') return;
+    if (!touched(e) || link.getAttribute('aria-current') === 'true') return;
     e.preventDefault();
     take(link.closest('.watch-lead'), link);
   });
+
+  window.MMWatch.lead = { leave: leave, touched: touched };
 })();

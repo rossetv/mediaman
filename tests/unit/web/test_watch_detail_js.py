@@ -33,6 +33,10 @@ def test_play_on_a_tv_stands_beside_play_only_where_there_is_something_to_play_a
     assert out["without"] is None
 
 
+def test_a_card_that_plays_opens_its_title_only_for_a_finger() -> None:
+    assert _run("playCard") == {"followed": [False, False], "touched": True}
+
+
 def test_a_card_opens_at_once_with_its_title_and_its_own_address() -> None:
     out = _run("openFromCard")
     assert out["afterModifiers"] == {"hidden": True, "gets": 0}

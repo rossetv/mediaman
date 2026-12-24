@@ -2266,6 +2266,36 @@ class TestHomeLead:
             len(anchors) - 1
         )
 
+    def test_an_up_next_dock_card_links_to_its_play_and_says_so(
+        self, app_factory, conn, library, plex, monkeypatch
+    ):
+        _play(conn, "aoife", "101", position=1200, duration=6000, item="101")
+
+        html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+        dock = html.split("data-lead-dock", 1)[1].split("<template", 1)[0]
+        card = re.search(r'<article class="watch-card watch-lead__th"[^>]*>', dock)[0]
+        link = re.search(r'<a class="watch-lead__go"[^>]*>', dock)[0]
+
+        play = "/watch/play/101?resume=1&amp;from=%2F"
+        assert f'href="{play}"' in link and f'data-play="{play}"' in link
+        assert re.search(r'aria-label="Resume Glasshouse, [^"]* left"', link)
+        assert 'data-lead-dismiss="movie-101"' in card
+        assert "data-dismiss-ref" not in card and "data-mark" not in card
+        assert re.search(r'data-hls="/static/vendor/hls/hls\.min\.js\?v=[^"]*"', html)
+        assert re.search(r'data-hls-worker="/static/vendor/hls/hls\.worker\.js\?v=[^"]*"', html)
+
+    def test_a_just_added_dock_card_stays_an_ordinary_card(
+        self, app_factory, conn, library, plex, monkeypatch
+    ):
+        html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+        dock = html.split("data-lead-dock", 1)[1].split("<template", 1)[0]
+        link = re.search(r'<a class="watch-lead__go"[^>]*>', dock)[0]
+
+        assert "data-play" not in link and "data-lead-dismiss" not in dock
+        assert re.search(r'href="/(?!watch/play)[^"]*"', link)
+        assert re.search(r'aria-label="Glasshouse(, [^"]*)?"', link)
+        assert "in the lead" not in link
+
     def test_the_page_carries_the_check_in_invitation_for_this_person(self, get, conn, monkeypatch):
         from mediaman.web.routes import taste as taste_routes
 

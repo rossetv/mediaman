@@ -2753,7 +2753,8 @@
   document.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var card = cardPressed(e.target);
-    if (!card) return;
+    // A card that plays is followed as a link, except by a finger.
+    if (!card || (card.hasAttribute('data-play') && !window.MMWatch.lead.touched(e))) return;
     e.preventDefault();
     openCard(card);
   });

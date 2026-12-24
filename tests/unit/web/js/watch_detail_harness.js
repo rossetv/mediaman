@@ -343,7 +343,7 @@ function load(opts = {}) {
     if (e.detail.phase === 'done' && ctx.MM.title.page && ctx.MM.title.page.ref()) ctx.MM.title.page.refresh();
   });
   const run = () => {
-    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? ['watch/another-copy.js', 'watch/play-on.js'] : [], 'core/later.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js', 'title/sheet.js').concat(opts.manage ? ['watch/admin.js', 'core/quality-words.js', 'title/manage.js'] : [], 'title/episodes.js', 'title/seasons.js', 'watch/detail.js')
+    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? ['watch/another-copy.js', 'watch/play-on.js'] : [], 'core/later.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js', 'title/sheet.js').concat(opts.manage ? ['watch/admin.js', 'core/quality-words.js', 'title/manage.js'] : [], 'title/episodes.js', 'title/seasons.js', opts.lead ? 'watch/lead.js' : [], 'watch/detail.js')
       .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
     explore();
     ctx.MMWatch.address.start();
@@ -598,6 +598,17 @@ const scenarios = {
     p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'movie-2', refs: ['movie-2'] } });
     p.detail.ahead('movie-2');
     return { oneAtATime, once, most, changed: asked() };
+  },
+
+  // An Up next card: a link that plays, which only a finger opens here.
+  async playCard() {
+    const p = load({ lead: true, routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL } });
+    p.run();
+    const link = p.doc.body.appendChild(build(p.doc, ['a', { href: '/watch/play/1', 'data-play': '/watch/play/1', 'data-title-ref': 'tmdb-movie-77' }, 'Meridian']));
+    const press = (extra) => { click(p.doc, link, extra); return !p.ttl().hidden; };
+    const followed = [press({ pointerType: 'mouse', detail: 1 }), press({ pointerType: '', detail: 0 })];
+    const touched = press({ pointerType: 'touch', detail: 1 });
+    return { followed, touched };
   },
 
   async openFromCard() {
