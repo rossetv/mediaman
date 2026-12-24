@@ -601,8 +601,8 @@ def _engine(home, monkeypatch):
     runner, _, grabber = home.parts
     engine = LiveEngine(
         RuntimeParts(
-            mode="on", connect=lambda: home.conn, runner=runner, grabber=grabber,
-            watcher=None, workers=None, client_for=lambda: None,
+            connect=lambda: home.conn, runner=runner, grabber=grabber,
+            watcher=None, client_for=lambda: None,
             mapper=PathMapper([]), slots=home.slots, indexer_status=home.status,
         ),
         clock=home.clock,

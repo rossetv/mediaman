@@ -15,9 +15,7 @@ from mediaman.domain.engine import config_store, current, state
 from mediaman.domain.engine.api import (
     UNNAMED_PACKS,
     Asks,
-    EngineUnavailable,
     EpisodeRef,
-    Overrides,
     QueueStatus,
     TitleKey,
 )
@@ -39,7 +37,7 @@ FILM = TitleKey("movie", 501)
 
 
 class _Runner:
-    """Records searches and grabs asked for; an engine that is off must ask for none."""
+    """Records searches and grabs asked for."""
 
     def __init__(self) -> None:
         self.pressed: list[object] = []
@@ -58,69 +56,6 @@ class _Runner:
 
     def problems(self) -> list[str]:
         return []
-
-
-@pytest.fixture
-def switched_off(conn):
-    store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="The Glass Orchard", now=NOW.isoformat())
-    runner = _Runner()
-    parts = RuntimeParts(
-        mode="off", connect=lambda: conn, runner=runner, grabber=None,  # type: ignore[arg-type]
-        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
-    )  # fmt: skip
-    return LiveEngine(parts, clock=lambda: NOW), runner
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        lambda e: e.add_title(TitleKey("movie", 502)),
-        lambda e: e.set_wanted(FILM, True),
-        lambda e: e.set_wanted(FILM, False),
-        lambda e: e.search_now(FILM),
-        lambda e: e.cancel("ref-1"),
-        lambda e: e.retry("ref-1"),
-        lambda e: e.resume("ref-1"),
-        lambda e: e.forget_files(FILM),
-        lambda e: e.set_overrides(FILM, Overrides(refused_terms=("cam",))),
-        lambda e: e.set_episodes_wanted(TitleKey("tv", 601), frozenset(), True),
-        lambda e: e.unblock(FILM),
-    ],
-    ids=[
-        "add_title",
-        "want",
-        "unwant",
-        "search_now",
-        "cancel",
-        "retry",
-        "resume",
-        "forget_files",
-        "set_overrides",
-        "set_episodes_wanted",
-        "unblock",
-    ],
-)
-def test_an_engine_that_is_off_refuses_each_change_and_changes_nothing(switched_off, conn, change):
-    engine, runner = switched_off
-    before = engine.states([FILM])
-
-    with pytest.raises(EngineUnavailable):
-        change(engine)
-
-    assert engine.states([FILM]) == before
-    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
-    assert runner.pressed == []
-
-
-def test_an_engine_that_is_off_refuses_a_grab_before_it_looks_the_release_up(switched_off):
-    from mediaman.domain.engine.api import Release
-
-    engine, _ = switched_off
-    release = Release(FILM, "g1", 1, "Indexer A", "The.Glass.Orchard.2024.1080p.WEB-DL",
-                      "WEBDL-1080p", 4_000, 2)  # fmt: skip
-
-    with pytest.raises(EngineUnavailable):
-        engine.grab(release)
 
 
 class _Watcher:
@@ -154,8 +89,8 @@ def test_progress_comes_only_from_a_recent_read_of_the_download_client(conn, age
     job = DownloadJob("1", "ref-1", "x", JobStatus.DOWNLOADING, "mm-movies", 4_000, 1_000, False)
     watcher = _Watcher(([job], NOW.timestamp() - age))
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
-        watcher=watcher, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},  # type: ignore[arg-type]
+        connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=watcher, client_for=lambda: None, mapper=PathMapper([]), slots={},  # type: ignore[arg-type]
     )  # fmt: skip
     engine = LiveEngine(parts, clock=lambda: NOW)
 
@@ -172,8 +107,8 @@ def test_the_client_is_known_once_it_answers_and_has_dealt_with_what_was_stopped
     conn, monkeypatch, set_up, answers, past_known, known
 ):
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
-        watcher=SimpleNamespace(past_is_known=lambda conn: past_known), workers=None,  # type: ignore[arg-type]
+        connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=SimpleNamespace(past_is_known=lambda conn: past_known),  # type: ignore[arg-type]
         client_for=lambda: object() if set_up else None, mapper=PathMapper([]), slots={},  # type: ignore[arg-type]
     )  # fmt: skip
     engine = LiveEngine(parts, clock=lambda: NOW)
@@ -210,8 +145,8 @@ def _searched(conn, unit, created, started=None, finished=None) -> None:
 
 def _on_engine(conn) -> LiveEngine:
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
-        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     return LiveEngine(parts, clock=lambda: NOW)
 
@@ -785,8 +720,8 @@ class _Client:
 
 def _on(conn, client, watcher=None, clock=lambda: NOW) -> LiveEngine:
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
-        watcher=watcher, workers=None, client_for=lambda: client, mapper=PathMapper([]), slots={},  # type: ignore[arg-type,return-value]
+        connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=watcher, client_for=lambda: client, mapper=PathMapper([]), slots={},  # type: ignore[arg-type,return-value]
     )  # fmt: skip
     return LiveEngine(parts, clock=clock)
 
@@ -1091,8 +1026,8 @@ def test_a_download_being_checked_and_unpacked_shows_as_importing(conn, finishin
         finishing=finishing,
     )  # fmt: skip
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
-        watcher=_Watcher(([job], NOW.timestamp())), workers=None,  # type: ignore[arg-type]
+        connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=_Watcher(([job], NOW.timestamp())),  # type: ignore[arg-type]
         client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
 

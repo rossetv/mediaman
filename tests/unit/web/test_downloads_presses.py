@@ -517,8 +517,8 @@ def others_file(fake, conn, tmp_path, monkeypatch) -> int:
         waited_for=frozenset,
     )
     parts = RuntimeParts(
-        mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
-        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
+        watcher=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
     return show

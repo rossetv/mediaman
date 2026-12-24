@@ -120,5 +120,5 @@ def _started(app: FastAPI, config: Config, publishing: _Publishing) -> bool:
             return True
         app.state.engine = engine
         current.publish(engine)
-    logger.info("the engine started in %s mode", parts.mode)
+    logger.info("the engine started")
     return True

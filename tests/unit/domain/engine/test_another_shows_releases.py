@@ -14,10 +14,10 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import GrabRefused, RejectionKind, TitleKey
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Result
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import actions
+from tests.helpers.grabbers import grabber_for
 
 from .test_shows_of_one_name import ISO, NOW, world  # noqa: F401
 
@@ -396,7 +396,7 @@ def test_a_person_may_pick_a_release_of_such_a_group_and_it_is_left_alone(duel):
 
     slot = runner._indexers[0]
     slot.client.fetch_nzb = lambda _url: b"<nzb>example</nzb>"
-    grabber = Grabber(_Client(), {slot.id: slot}, duel.status, connect=lambda: duel.conn)
+    grabber = grabber_for(_Client(), {slot.id: slot}, duel.status, connect=lambda: duel.conn)
     verdict, ctx = runner.verdict_for(offered, replace_existing=True)
     with pytest.raises(GrabRefused):
         grabber.grab(verdict, ctx, origin="press", replace_existing=True)
@@ -572,7 +572,7 @@ def test_clearing_the_blocked_releases_starts_the_counts_again(duel):
     silent = _name(1, what=GOOD)
     assert duel.search(silent) == []
 
-    actions.unblock(duel.conn, "on", TitleKey("tv", 911), None, now=NOW + timedelta(minutes=1))
+    actions.unblock(duel.conn, TitleKey("tv", 911), None, now=NOW + timedelta(minutes=1))
 
     assert state.given_up_items(duel.conn, "tv", duel.old) == set()
     assert _is_due(duel, timedelta(days=1))
@@ -583,5 +583,5 @@ def test_clearing_the_blocked_releases_starts_the_counts_again(duel):
 def test_clearing_what_was_no_other_shows_leaves_a_season_given_up(duel):
     for n in range(8):
         _fails(duel, n, "par FAILURE")
-    actions.unblock(duel.conn, "on", TitleKey("tv", 911), None, now=NOW + timedelta(minutes=1))
+    actions.unblock(duel.conn, TitleKey("tv", 911), None, now=NOW + timedelta(minutes=1))
     assert state.given_up_items(duel.conn, "tv", duel.old) == set(duel.eps)

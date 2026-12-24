@@ -52,7 +52,6 @@ from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, Job
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetSettings
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import ROOT_MARKER, Importer
@@ -73,6 +72,7 @@ from mediaman.domain.engine.state import FAILURE_CAP
 from mediaman.platform.db import init_db
 from mediaman.platform.db.connection import open_thread_connection
 from tests.helpers.fake_engine import FakeEngine
+from tests.helpers.grabbers import grabber_for
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -278,7 +278,7 @@ class LiveWorld:
         self._library_setup()
         status = IndexerStatusService(DbStatusStore(connect), clock=lambda: self.now)
         slots = {1: IndexerSlot(id=1, name="Indexer A", client=self.indexer)}
-        grabber = Grabber(
+        grabber = grabber_for(
             self.client, slots, status, connect=connect, clock=lambda: self.now,
             pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _s: None),
         )  # fmt: skip
@@ -294,8 +294,8 @@ class LiveWorld:
                                clock=lambda: self.now.timestamp())  # fmt: skip
         self.sources = RefreshSources(tmdb=self.catalog)  # type: ignore[arg-type]
         parts = RuntimeParts(
-            mode="on", connect=connect, runner=self.runner, grabber=grabber,
-            watcher=self.watcher, workers=None, client_for=lambda: self.client, mapper=mapper,
+            connect=connect, runner=self.runner, grabber=grabber,
+            watcher=self.watcher, client_for=lambda: self.client, mapper=mapper,
             slots=slots,
         )  # fmt: skip
         self.parts = parts
@@ -1211,13 +1211,13 @@ def test_a_retried_replacement_blocklists_its_release_and_fetches_the_next_in_it
     driver.offer(_film("second"))
     ref = engine.grab(_film("first"), replace_existing=True)
 
-    new = engine.retry(ref)
+    engine.retry(ref)
     # The live engine answers at once and fetches the next one in a search it queues.
     driver.run_searches()
 
     [item] = engine.queue()
     assert (item.release_name, item.replaces_existing) == (_film("second").name, True)
-    assert item.ref != ref and new in (None, item.ref)
+    assert item.ref != ref
     first = next(r for r in engine.search_releases(FILM) if r.guid == "first")
     assert RejectionKind.BLOCKLISTED in {r.kind for r in first.rejections}
     assert [e.kind for e in engine.events() if e.ref == ref][-1] is EventKind.CANCELLED
@@ -1228,7 +1228,7 @@ def test_a_retry_with_nothing_else_offered_leaves_it_searching_and_is_not_a_fail
     engine.add_title(FILM)
     ref = _grabbed(engine, driver, _film())
 
-    assert engine.retry(ref) is None
+    engine.retry(ref)
 
     [item] = engine.queue()
     assert item.status is QueueStatus.SEARCHING

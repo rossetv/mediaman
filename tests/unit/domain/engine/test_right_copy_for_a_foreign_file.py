@@ -17,7 +17,6 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.indexers.newznab import NewznabItem
@@ -28,6 +27,7 @@ from mediaman.domain.engine.release.same import release_key
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
+from tests.helpers.grabbers import grabber_for
 from tests.unit.domain.engine.test_dubbed_files import DANISH, _Dubs, _marked
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NOW
 
@@ -92,7 +92,7 @@ class _Whole(_Dubs):
         self.minutes, self.client, self.at, self.done = minutes, _Client(), NOW, 0
         self.status = IndexerStatusService(InMemoryStatusStore(), clock=self.now)
         self.steps, self.took, self.times = [], {}, {"search": 0}
-        self.grabber = Grabber(
+        self.grabber = grabber_for(
             self.client,
             {slot.id: self.slot},
             self.status,

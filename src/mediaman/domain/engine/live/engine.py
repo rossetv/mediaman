@@ -2,7 +2,6 @@
 the runtime built from saved settings.
 
 Reads go to ``reads`` and ``events``, writes to ``actions``, searches to the search runner.
-Short of ``on`` nothing a person asks for is changed: every write raises ``EngineUnavailable``.
 A download's ref is its tracking id; what is still searched for has a ref of its own, which no download call takes.
 
 Live progress comes from the watcher's last read of the download client, never from a call of
@@ -171,7 +170,6 @@ class LiveEngine:
         self._parts.reread_tmdb()
         return actions.add_title(
             self._conn(),
-            self._parts.mode,
             key,
             seasons,
             follow=follow,
@@ -201,14 +199,11 @@ class LiveEngine:
         now = self._clock()
         actions.set_wanted(
             conn,
-            self._parts.mode,
             key,
             wanted,
             seasons,
             now=now,
             press=self._parts.runner.press,
-            client=None,
-            mapper=self._parts.mapper,
             search=search,
         )
         self._wake()
@@ -226,7 +221,7 @@ class LiveEngine:
             wishes.end_for(conn, unit, now, UNWANTED, of_seasons)
 
     def unfollow(self, key: TitleKey) -> None:
-        actions.unfollow(self._conn(), self._parts.mode, key)
+        actions.unfollow(self._conn(), key)
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, api.TitleState]:
         conn = self._conn()
@@ -267,14 +262,11 @@ class LiveEngine:
     ) -> None:
         actions.set_episodes_wanted(
             self._conn(),
-            self._parts.mode,
             key,
             episodes,
             wanted,
             now=self._clock(),
             press=self._parts.runner.press,
-            client=None,
-            mapper=self._parts.mapper,
             search=search,
             copies=copies,
             for_season=for_season,
@@ -293,7 +285,7 @@ class LiveEngine:
         return reads.ids_of(self._conn(), key)
 
     def set_overrides(self, key: TitleKey, overrides: api.Overrides) -> None:
-        actions.set_overrides(self._conn(), self._parts.mode, key, overrides)
+        actions.set_overrides(self._conn(), key, overrides)
 
     # --- What is going on -----------------------------------------------------
 
@@ -406,33 +398,31 @@ class LiveEngine:
             conn,
             self._secret_key,
             read_delete_allowed_roots_setting(conn, quiet=True),
-            mode=self._parts.mode,
+            mode="on",
             now=self._clock(),
             paused=None if client is None else partial(self._paused, client),
             read_at=self.client_read_at(),
             patient=True,
         )
-        on = self._parts.mode == "on"
-        away = presence.disconnected(conn) if on else []
+        away = presence.disconnected(conn)
         lines = [p.text for p in found.problems]
-        if on:
-            # A library's folder is told of among the problems; here are the others.
-            said = {p.path for p in found.problems if p.code == "library_away"}
-            lines += [presence.why_away(conn, folder) for folder in away if folder not in said]
-            told = {*away, *(p.path for p in found.problems if p.code == "not_writable")}
-            lines += [
-                presence.UNMARKED.format(folder=folder)
-                for folder in presence.unmarked(conn)
-                if folder not in told
-            ]
-            if full := allowance.upgrades_waiting(conn):
-                lines.append(api.UPGRADES_WAIT.format(folders=" and ".join(full)))
+        # A library's folder is told of among the problems; here are the others.
+        said = {p.path for p in found.problems if p.code == "library_away"}
+        lines += [presence.why_away(conn, folder) for folder in away if folder not in said]
+        told = {*away, *(p.path for p in found.problems if p.code == "not_writable")}
+        lines += [
+            presence.UNMARKED.format(folder=folder)
+            for folder in presence.unmarked(conn)
+            if folder not in told
+        ]
+        if full := allowance.upgrades_waiting(conn):
+            lines.append(api.UPGRADES_WAIT.format(folders=" and ".join(full)))
         if self._parts.watcher is not None:
             for title in allowance.made_way(conn, self._parts.watcher.refused()):
                 lines.append(api.NOT_REMOVED.format(title=title))
         packs = [
             i
-            for i in (self._searching(conn) if on and _found_unnamed_packs(conn) else ())
+            for i in (self._searching(conn) if _found_unnamed_packs(conn) else ())
             if i.attention == UNNAMED_PACKS and i.episodes
         ]
         lines += [
@@ -440,9 +430,7 @@ class LiveEngine:
             f"{i.attention[1:]}. mediaman goes on looking for others."
             for i in packs
         ]
-        return api.Health(
-            tuple(lines), tuple(found.problems), asks_of=frozenset(i.key for i in packs)
-        )
+        return api.Health(tuple(lines), tuple(found.problems))
 
     def _paused(self, client: DownloadClient) -> bool:
         """Whether the whole download client is paused; raises as the client does when it
@@ -472,7 +460,6 @@ class LiveEngine:
     # --- Searching and grabbing -------------------------------------------------
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:
-        _require_on(self._parts.mode)
         conn = self._conn()
         title = unit_for(conn, key)
         for season in seasons or ():
@@ -538,7 +525,6 @@ class LiveEngine:
         *,
         by: str | None = None,
     ) -> api.Choice:
-        _require_on(self._parts.mode)
         grabber = self._parts.grabber
         if grabber is None:
             raise EngineUnavailable("no download client is set up")
@@ -656,7 +642,6 @@ class LiveEngine:
         picked: bool = False,
         waits: bool = False,
     ) -> str:
-        _require_on(self._parts.mode)
         grabber = self._parts.grabber
         if grabber is None:
             raise EngineUnavailable("no download client is set up")
@@ -693,27 +678,22 @@ class LiveEngine:
         return None if read is None else datetime.fromtimestamp(read[1], UTC)
 
     def cancel(self, ref: str) -> None:
-        _require_on(self._parts.mode)
         if wishes.end(self._conn(), ref, self._clock(), "cancelled by request"):
             return
         actions.cancel(
             self._conn(),
-            self._parts.mode,
             ref,
             now=self._clock(),
-            client=None,
-            mapper=self._parts.mapper,
         )
         self._wake()
 
-    def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
-        _require_on(self._parts.mode)
+    def retry(self, ref: str, *, fetch_next: bool = True) -> None:
         conn, now = self._conn(), self._clock()
         if any(wish.ref == ref for wish in wishes.chosen(conn, now)):
             if fetch_next:
                 raise GrabRefused("nothing of it is fetched yet: it waits for room")
             wishes.end(conn, ref, now, STOPPED)
-            return None
+            return
         # The download client may be slow, so the old job is removed by the search that fetches
         # the next one, before it does. Were this process to stop first, or nothing to follow, the
         # watcher removes it.
@@ -725,7 +705,6 @@ class LiveEngine:
 
         actions.retry(
             self._conn(),
-            self._parts.mode,
             ref,
             now=self._clock(),
             client=self._client(),
@@ -736,15 +715,12 @@ class LiveEngine:
         )
         if not fetch_next:
             self._wake()
-        # The next one is fetched in the background: it has no ref yet.
-        return None
 
     def _disk_missing(self, ref: str) -> str | None:
         watcher = self._parts.watcher
         return None if watcher is None else watcher.disk_missing(self._conn(), ref)
 
     def resume(self, ref: str) -> bool:
-        _require_on(self._parts.mode)
         found = (
             self._conn()
             .execute(
@@ -800,13 +776,10 @@ class LiveEngine:
     ) -> tuple[api.MediaFile, ...]:
         forgotten = actions.forget_files(
             self._conn(),
-            self._parts.mode,
             key,
             season,
             gone,
             now=self._clock(),
-            client=None,
-            mapper=self._parts.mapper,
         )
         self._wake()
         return forgotten
@@ -818,7 +791,7 @@ class LiveEngine:
         return reads.blocklist(self._conn(), key)
 
     def unblock(self, key: TitleKey, ids: frozenset[int] | None = None) -> int:
-        return actions.unblock(self._conn(), self._parts.mode, key, ids, now=self._clock())
+        return actions.unblock(self._conn(), key, ids, now=self._clock())
 
     # --- Inside ---------------------------------------------------------------------
 
@@ -890,7 +863,7 @@ class LiveEngine:
         titles = _titles(conn, {(g["kind"], g["title_id"]) for g in grabs})
         # Only what is held tells of its folder, and telling reads the disks.
         held_any = any(g["state"] == "held" for g in grabs)
-        waiting = asking.titles(conn) if held_any and self._parts.mode == "on" else {}
+        waiting = asking.titles(conn) if held_any else {}
         waits = {
             r[0] for r in conn.execute(f"SELECT g.id FROM engine_grabs g WHERE {IMPORT_WAITS_SQL}")
         }
@@ -962,7 +935,7 @@ class LiveEngine:
         records = planner.attempts(conn)
         asked_at = planner.asked_times(conn, missing)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
-        waiting = asking.titles(conn) if self._parts.mode == "on" else {}
+        waiting = asking.titles(conn)
         items = []
         for unit, held in missing.items():
             found = titles.get((unit.kind, unit.title_id))
@@ -1255,11 +1228,6 @@ def _remaining(grab: sqlite3.Row, job: DownloadJob | None) -> int:
     ):
         return 0
     return (grab["size_bytes"] or 0) if job is None else job.remaining_bytes
-
-
-def _require_on(mode: str) -> None:
-    if mode != "on":
-        raise EngineUnavailable(f"the engine is {mode}, so it changes nothing yet")
 
 
 def _marks(values: Iterable[object]) -> str:

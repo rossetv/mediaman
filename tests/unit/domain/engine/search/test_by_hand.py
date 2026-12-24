@@ -101,8 +101,8 @@ def home(conn, monkeypatch, tmp_path):
 def _live(home) -> LiveEngine:
     runner, _, grabber = home.parts
     parts = RuntimeParts(
-        mode="on", connect=lambda: home.conn, runner=runner, grabber=grabber, watcher=None,
-        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: home.conn, runner=runner, grabber=grabber, watcher=None,
+        client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     return LiveEngine(parts, clock=home.clock)
 

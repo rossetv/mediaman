@@ -853,24 +853,20 @@ class FakeEngine:
         del self._grabs[ref]
         self._emit(EventKind.CANCELLED, grab, reason="cancelled")
 
-    def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
+    def retry(self, ref: str, *, fetch_next: bool = True) -> None:
         self._answering()
         grab = self._stoppable(ref)
         del self._grabs[ref]
         if not fetch_next:
             self._emit(EventKind.CANCELLED, grab, reason=STOPPED)
-            return None
+            return
         key = grab.release.key
         self._block_release(grab.release, "tried another release")
         self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
-        if grab.replace_existing:
-            started = [
-                self._start(r, replace_existing=True, asked=True) for r in self._replacements(grab)
-            ]
-        else:
-            started = [self._start(r, replace_existing=False, asked=True) for r in self._picks(key)]
+        picks = self._replacements(grab) if grab.replace_existing else self._picks(key)
+        for r in picks:
+            self._start(r, replace_existing=grab.replace_existing, asked=True)
         self._ask(key)
-        return started[0] if started else None
 
     def resume(self, ref: str) -> bool:
         self._answering()

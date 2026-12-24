@@ -200,8 +200,8 @@ def engine(fake, client, conn, tmp_path, monkeypatch) -> LiveEngine:  # noqa: F8
         waited_for=frozenset,
     )
     parts = RuntimeParts(
-        mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
-        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
+        watcher=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     made = LiveEngine(parts, clock=now_utc)
     monkeypatch.setattr(current, "_published", [made])

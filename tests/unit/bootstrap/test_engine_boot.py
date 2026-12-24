@@ -39,7 +39,7 @@ class _Runtime:
 
     def start(self):
         assert _Runtime.go.wait(WAIT)
-        return SimpleNamespace(mode="on")
+        return SimpleNamespace()
 
     def stop(self, timeout):
         self._stopping = True
@@ -80,7 +80,7 @@ def test_the_facade_is_set_once_the_engine_runs_and_cleared_by_the_stop(app):
     stop = boot.start_engine(app, _config())
     _wait_for_start()
 
-    assert isinstance(app.state.engine, _Engine) and app.state.engine.parts.mode == "on"
+    assert isinstance(app.state.engine, _Engine)
     # The facade reads metadata through the run's own clients, not a second set.
     assert app.state.engine.given == {"sources": _Runtime.made[0].sources, "secret_key": "k" * 64}
     stop()

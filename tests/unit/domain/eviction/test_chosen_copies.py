@@ -105,8 +105,8 @@ def chosen(world, search):  # noqa: F811
 
         def engine() -> LiveEngine:
             parts = RuntimeParts(
-                mode="on", connect=lambda: conn, runner=hunt.runner,
-                grabber=hunt.runner._grabber, watcher=None, workers=None,
+                connect=lambda: conn, runner=hunt.runner,
+                grabber=hunt.runner._grabber, watcher=None,
                 client_for=lambda: None, mapper=PathMapper([]), slots={},
             )  # fmt: skip
             return LiveEngine(parts, clock=lambda: world.now)
@@ -560,9 +560,9 @@ def test_room_made_for_a_release_whose_indexer_is_silent_the_next_time_is_not_fo
 def _live(world, hunt=None) -> LiveEngine:  # noqa: F811
     runner = hunt.runner if hunt else SimpleNamespace(waited_for=frozenset)
     parts = RuntimeParts(
-        mode="on", connect=lambda: world.conn, runner=runner,
+        connect=lambda: world.conn, runner=runner,
         grabber=hunt and hunt.runner._grabber, watcher=None,
-        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     return LiveEngine(parts, clock=lambda: world.now)
 

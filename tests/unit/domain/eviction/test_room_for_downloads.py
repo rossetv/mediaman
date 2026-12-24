@@ -32,7 +32,6 @@ from mediaman.domain.engine.decide import planner, search_state, specs
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.failures import DELETED_BY_HAND, UNREAD_RUNTIME
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.importing.watcher import (
@@ -62,6 +61,7 @@ from mediaman.platform.storage import disk_reads
 from mediaman.platform.storage.deletion import delete_tracked_files
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.fake_engine import FakeEngine
+from tests.helpers.grabbers import grabber_for
 from tests.helpers.mountinfo import container_mounts
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
@@ -1467,8 +1467,8 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
     # No person waits for a search of it.
     runner = SimpleNamespace(waited_for=frozenset)
     parts = RuntimeParts(
-        mode="on", connect=lambda: world.conn, runner=runner, grabber=None, watcher=None,
-        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: world.conn, runner=runner, grabber=None, watcher=None,
+        client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     items, *_ = engine_queue(LiveEngine(parts, clock=lambda: NOW), NOW)
     [card] = [item for item in items if item["title"] == "Glass Harbour"]
@@ -1740,7 +1740,7 @@ class _Hunt:
         self.unit = Unit("tv", show, 1) if files else Unit("movie", film)
         status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
         slots = [IndexerSlot(id=1, name="one", client=indexer)]
-        grabber = Grabber(
+        grabber = grabber_for(
             client, {1: slots[0]}, status, clock=lambda: world.now,
             categories={"tv": "mm-movies", "movie": "mm-movies"},
             pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
@@ -1804,7 +1804,7 @@ def test_no_title_goes_for_a_release_that_would_not_be_taken_once_there_is_room(
     indexer = _Film({OFFERED: 5})
     slots = [IndexerSlot(id=1, name="one", client=indexer, daily_grab_limit=1)]
     indexers = {1: slots[0]}
-    grabber = Grabber(
+    grabber = grabber_for(
         _Sent(world), indexers, status, clock=lambda: world.now,
         categories={"movie": "mm-movies"}, pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
     )  # fmt: skip
@@ -1874,9 +1874,9 @@ def test_the_right_copy_of_another_shows_file_waits_for_room_and_is_fetched_once
     hunt = _Hunt(world, ["again"], indexer, _Sent(world))
     world.set_free(10 + spare)
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
+        connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
         grabber=None, watcher=None,
-        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     engine = LiveEngine(parts, clock=lambda: world.now)
     searched = 0

@@ -13,12 +13,12 @@ import pytest
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EpisodeRef
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.media_actions import swap
+from tests.helpers.grabbers import grabber_for
 from tests.unit.domain.engine.search.test_runner import FAST, ISO, NOW, World, _Client, _Indexer
 
 ONE, TWO, THREE = (
@@ -51,11 +51,11 @@ class Home:
         slots = self.world.slots(*self.indexers)
         by_id = {s.id: s for s in slots}
         pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-        grabber = Grabber(_Client(), by_id, self.world.status, pacer=pacer, clock=lambda: NOW)
+        grabber = grabber_for(_Client(), by_id, self.world.status, pacer=pacer, clock=lambda: NOW)
         self.runner = self.world.runner(slots, grabber, **FAST)
         parts = RuntimeParts(
-            mode="on", connect=lambda: conn, runner=self.runner, grabber=grabber, watcher=None,
-            workers=None, client_for=lambda: None, mapper=PathMapper([]), slots=by_id,
+            connect=lambda: conn, runner=self.runner, grabber=grabber, watcher=None,
+            client_for=lambda: None, mapper=PathMapper([]), slots=by_id,
         )  # fmt: skip
         self.engine = LiveEngine(parts, clock=lambda: NOW)
         ticks = itertools.count()

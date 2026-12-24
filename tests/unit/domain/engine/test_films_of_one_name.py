@@ -12,10 +12,10 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import EngineError, GrabRefused, RejectionKind, TitleKey
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.importing.run import Folder, Result
 from mediaman.domain.engine.library import namesakes, store
+from tests.helpers.grabbers import grabber_for
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, World
 
 KEY = TitleKey("movie", 801)
@@ -298,7 +298,7 @@ def test_a_copy_nobody_picked_is_not_fetched_where_its_length_would_not_tell(wor
     runner, _ = world.runner(SILENT)
     [release] = runner.search_releases(KEY)
     verdict, ctx = runner.verdict_for(release, replace_existing=True)
-    grabber = Grabber(object(), {}, world.status, connect=lambda: world.conn)
+    grabber = grabber_for(object(), {}, world.status, connect=lambda: world.conn)
 
     def grab(**how):
         return grabber.grab(verdict, ctx, origin="press", replace_existing=True, **how)

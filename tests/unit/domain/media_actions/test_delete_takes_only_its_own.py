@@ -76,9 +76,9 @@ class World:
         self.tv_root = store.add_root_folder(conn, "tv", str(self.tv), STAMP)
         parts = RuntimeParts(
             # No person waits for a search.
-            mode="on", connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
+            connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
             grabber=None, watcher=None,
-            workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+            client_for=lambda: None, mapper=PathMapper([]), slots={},
         )  # fmt: skip
         self.engine = LiveEngine(parts, clock=lambda: NOW)
 

@@ -483,9 +483,7 @@ def test_the_walk_asks_an_indexer_for_a_few_gone_copies_and_is_taken_up_again(
     runner = SimpleNamespace(
         verdict_for=lambda found, **_: (Verdict(world.release(ctx, name=found.name)), ctx)
     )
-    live = LiveEngine(
-        SimpleNamespace(mode="on", connect=lambda: conn, grabber=world.grabber(), runner=runner)
-    )
+    live = LiveEngine(SimpleNamespace(connect=lambda: conn, grabber=world.grabber(), runner=runner))
     monkeypatch.setattr(fake, "grab", live.grab)
     pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
 
@@ -1302,9 +1300,7 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
     runner = SimpleNamespace(
         verdict_for=lambda found, **_: (Verdict(world.release(ctx, name=found.name)), ctx)
     )
-    live = LiveEngine(
-        SimpleNamespace(mode="on", connect=lambda: conn, grabber=world.grabber(), runner=runner)
-    )
+    live = LiveEngine(SimpleNamespace(connect=lambda: conn, grabber=world.grabber(), runner=runner))
     monkeypatch.setattr(fake, "grab", live.grab)
     pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
 
