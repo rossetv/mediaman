@@ -22,6 +22,8 @@
     s.el.textContent = '';
     s.el.appendChild(D.node('div', 'tvt-art is-calm'));
     s.page = new D.Page(s.el);
+    // Moved no further than this to fit a row, the head is still all under the top bar and is read.
+    s.page.slack = 56;
     var head = top(s, s.args.name, null);
     head.className += ' is-wait';
     head.appendChild(D.node('div', 'tvt-bone'));

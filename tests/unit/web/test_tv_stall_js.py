@@ -104,7 +104,7 @@ def test_a_restart_that_plays_a_moment_before_failing_again_still_says_plex_stop
 def test_the_controls_title_makes_way_for_the_wait_s_pill_in_its_corner_and_comes_back() -> None:
     out = _run("waitOverTitle")
     assert (
-        out["waiting"]["pill"] == "nw on" and "Waiting for the network" in out["waiting"]["words"]
+        out["waiting"]["pill"] == "nw on" and "Waiting for the picture" in out["waiting"]["words"]
     )
     # Drawn again as the pill fades, the title waits for it to go before it shows.
     assert out["fading"] == {"pill": "nw", "title": "0"}
@@ -142,7 +142,7 @@ def test_ok_as_a_film_comes_back_from_a_long_wait_for_plex_does_not_stop_it() ->
 def test_mediaman_out_of_reach_is_never_said_to_be_plex_before_or_after() -> None:
     out = _run("outage")
     assert not any("Plex" in said for said in out["during"] + out["after"])
-    assert any("Waiting for the network" in said for said in out["during"])
+    assert any("Waiting for the picture" in said for said in out["during"])
 
 
 def test_a_stream_that_fails_with_more_of_it_in_hand_plays_that_and_goes_on_from_its_end() -> None:

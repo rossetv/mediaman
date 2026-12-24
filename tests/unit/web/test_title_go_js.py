@@ -58,7 +58,7 @@ def test_a_hidden_tab_and_a_closed_title_are_not_read() -> None:
 
 
 def test_a_press_on_get_and_the_title_landing_are_said_aloud() -> None:
-    assert _run("spoken") == ["", "Looking for a copy", "Ready to play"]
+    assert _run("spoken") == ["", "Still looking", "Ready to play"]
 
 
 def test_what_a_press_brings_a_moment_later_is_read_for_a_minute() -> None:
@@ -91,7 +91,7 @@ def test_one_button_goes_from_get_to_play_where_it_stands() -> None:
     out = _run("oneButton")
     assert [(f["text"], f["mode"], f["href"], f["role"]) for f in out["seen"]] == [
         ("Get this film", "is-get", None, "button"),
-        ("Not available yet", "is-way", "/?dl=1", None),
+        ("Still looking", "is-way", "/?dl=1", None),
         ("34% · 12 min left", "is-way", "/?dl=1", None),
         ("Play", "is-play", "/watch/play/501", None),
     ]
@@ -123,8 +123,8 @@ def test_the_line_s_get_and_try_again_wait_out_a_double_tap_as_they_come() -> No
 
 def test_what_is_looked_for_leads_to_downloads_and_its_line_is_not_said_twice() -> None:
     out = _run("line")
-    assert out["button"] == {"href": "/?dl=1", "label": "Not available yet. See it in Downloads"}
-    assert out["text"] == "We’ll keep looking." and out["kept"]
+    assert out["button"] == {"href": "/?dl=1", "label": "Still looking. See it in Downloads"}
+    assert out["text"] == "No copy found yet. We’ll keep looking." and out["kept"]
 
 
 def test_the_line_s_get_asks_for_its_season_and_says_why_it_was_refused_under_play() -> None:

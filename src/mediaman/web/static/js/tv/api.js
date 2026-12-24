@@ -1,10 +1,12 @@
 /**
  * The TV app's talk with mediaman: /api/tv/device/* with the TV's token alone, as tv.js does.
  *
- * TV.api.get(path, done) and TV.api.post(path, body, done, waitMs): `path` is under /api/tv/device/,
+ * TV.api.get(path, done, wanted) and TV.api.post(path, body, done, waitMs): `path` is under /api/tv/device/,
  * and `done(status, answer)` is given 0 where nothing came back, or where a proxy's own page did (a
- * 500 stays one: mediaman's own crash says nothing more); the
- * answer is {error: 'timeout'} where mediaman took longer than WAIT_MS, or `waitMs` where given, so
+ * 500 stays one: mediaman's own crash says nothing more). A get waits in silence while mediaman does
+ * not answer (core/reach.js), and is asked again once it does, TRIES times at most: once for all who
+ * wait for the same path, not while something plays, and not where `wanted()`, if given, is false by
+ * then, when `done` is never called. A post is sent once. The answer is {error: 'timeout'} where mediaman took longer than WAIT_MS, or `waitMs` where given, so
  * as to say it is slow rather than out of reach; a 429's answer has its Retry-After as retry_after.
  * Each ask says the screen's width (X-TV-Width), which the pictures mediaman gives are sized to;
  * TV.api.width() is that width.
@@ -25,6 +27,9 @@
   var WAIT_MS = 15000;
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var EARLY_MS = 30000;
+  var TRIES = 4;
+  var IDLE_MS = 1000;        // until a held read looks again whether the app shows
+  var held = {};             // by path: those who wait for it while mediaman does not answer, [{done, wanted}]
   var early = {};            // path: {at, status, got, waiting}, asked for ahead of its get
 
   function token() {
@@ -41,6 +46,7 @@
       if (over) return;
       over = true;
       try { xhr.abort(); } catch (e) { /* Gone already. */ }
+      // Slow is not silent: that the poll tells.
       answer(0, { error: 'timeout' });
     }, waitMs || WAIT_MS);
     function answer(status, got) {
@@ -53,6 +59,7 @@
       clearTimeout(late);
       var got = null;
       try { got = JSON.parse(xhr.responseText); } catch (e) { got = null; }
+      if (window.MM.reach.none(xhr.status, got)) window.MM.reach.failed(); else window.MM.reach.answered();
       // mediaman's own crash is bare words, and still an answer from it.
       if (!got || typeof got !== 'object') answer(xhr.status === 500 ? 500 : 0, {});
       else {
@@ -83,18 +90,42 @@
     }, null, true);
   }
 
-  function get(path, done) {
-    var entry = early[path];
-    if (!entry) { send('GET', path, null, done); return; }
+  function wantedOf(ones) { return ones.filter(function (one) { return !one.wanted || one.wanted(); }); }
+
+  function ask(path, ones, tries) {
+    send('GET', path, null, function (status, got) {
+      if (!status && tries < TRIES && window.MM.reach.gap()) { hold(path, ones, tries); return; }
+      // Each its own copy, as a screen changes what it is given.
+      var text = ones.length > 1 ? JSON.stringify(got) : '';
+      for (var i = 0; i < ones.length; i++) if (ones[i].done) TV.safe(ones[i].done)(status, i ? JSON.parse(text) : got);
+    });
+  }
+
+  function hold(path, ones, tries) {
+    if (held[path]) { held[path] = held[path].concat(ones); return; }
+    held[path] = ones;
+    window.MM.reach.when(function go() {
+      if (window.MMTV && window.MMTV.mode() !== 'idle') { setTimeout(go, IDLE_MS); return; }
+      var left = wantedOf(held[path]);
+      delete held[path];
+      if (left.length) ask(path, left, tries + 1);
+    }, true);
+  }
+
+  function get(path, done, wanted) {
+    var entry = early[path], ones = [{ done: done, wanted: wanted }];
+    if (!entry) { ask(path, ones, 1); return; }
     delete early[path];
     var take = function () {
       if (entry.status === 200 && Date.now() - entry.at < EARLY_MS) { if (done) TV.safe(done)(200, entry.got); }
-      else send('GET', path, null, done);
+      else ask(path, ones, 1);
     };
     if (entry.waiting) entry.waiting.push(take); else take();
   }
 
   TV.api = {
+    // What a press or a screen that got no answer says; "Can't reach mediaman" is tv.js's page to say.
+    SILENT: 'mediaman didn’t answer.',
     get: get,
     width: width,
     ahead: ahead,

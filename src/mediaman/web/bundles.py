@@ -41,7 +41,9 @@ _BASE_CSS = (
     "css/_profile_picture.css",
     "css/_ui_feedback.css",
     "css/_watch.css",
+    "css/_you.css",
     "css/_dl_panel.css",
+    "css/_dl_copies.css",
     "css/_on_fire.css",
 )
 #: The remote and the Play on sheet borrow the player's controls, so its sheet comes with them.
@@ -62,6 +64,7 @@ _BASE_JS = (
     "js/downloads/list.js",
     "js/downloads/act.js",
     "js/downloads/panel.js",
+    "js/downloads/copies.js",
     "js/nav.js",
     "js/downloads/chip.js",
     "js/on-fire.js",
@@ -70,6 +73,7 @@ _BASE_JS = (
 )
 #: The panes over Watch and the downloads the nav's chip opens, which no signed-out page draws.
 _SIGNED_IN_ONLY = {
+    "css/_you.css",
     "css/_search_field.css",
     "css/_modal.css",
     "css/_tiles.css",
@@ -84,6 +88,7 @@ _SIGNED_IN_ONLY = {
     "css/_profile_plex.css",
     "css/_profile_picture.css",
     "css/_dl_panel.css",
+    "css/_dl_copies.css",
     "css/_on_fire.css",
     "js/downloading.js",
     "js/core/later.js",
@@ -92,6 +97,7 @@ _SIGNED_IN_ONLY = {
     "js/downloads/list.js",
     "js/downloads/act.js",
     "js/downloads/panel.js",
+    "js/downloads/copies.js",
     "js/downloads/chip.js",
     "js/on-fire.js",
     "js/ai-budget.js",
@@ -136,7 +142,6 @@ _WATCH_CSS = (
     "css/_watch_preview.css",
     *_TITLE_CSS,
     "css/_watch_next.css",
-    "css/_you.css",
 )
 _WATCH_JS = (
     "js/watch/core.js",
@@ -229,13 +234,13 @@ BUNDLES: dict[str, tuple[str, ...]] = {
         "css/tv-people.css",
     ),
     "tv.js": (
+        "js/core/reach.js",
         "js/tv.js",
         "js/tv/api.js",
         "js/tv/focus.js",
         "js/tv/shell.js",
         "js/tv/rows.js",
         "js/tv/home.js",
-        "js/core/reach.js",
         "js/downloads/say.js",
         "js/title/words.js",
         "js/tv/title.js",

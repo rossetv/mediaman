@@ -45,7 +45,6 @@
   var ROW = 88;               // a season's row in the panel
   var ROWS = 8;               // rows of the panel in view
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
-  var OFFLINE = 'Can’t reach mediaman.';
   var CRASHED = 'Something went wrong. Try again in a moment.';
   // A TV is everyone's in the room: it says where the title turns up, not whom an email goes to.
   var MAILED = /You’ll get an email when it’s ready\.$/;
@@ -113,6 +112,7 @@
      the top bar, hides what has moved up there. */
   function Page(el) {
     this.y = 0;
+    this.slack = 0;           // how far it may move before what is at its top dims
     this.node = el.appendChild(node('div', 'tvt-page'));
     el.appendChild(node('div', 'tvt-veil'));
   }
@@ -127,7 +127,7 @@
     if (y === this.y) return;
     this.y = y;
     move(this.node, 'translateY(' + y + 'px)');
-    this.node.className = y < 0 ? 'tvt-page is-deep' : 'tvt-page';
+    this.node.className = y < -this.slack ? 'tvt-page is-deep' : 'tvt-page';
   };
 
   /* The focused card or tile at the second place of its row; under a pointer the row stays still,
@@ -271,11 +271,11 @@
     return !at || Boolean(bar && bar.contains(at));
   }
 
-  /* Why a read failed, for the person. *error* is what the answer named: a 500 that names nothing is
-     mediaman's own crash. */
+  /* Why a read failed, for the person. *error* is what the answer named: one that names nothing is
+     mediaman's own trouble. */
   function trouble(status, words, error) {
-    if (status === 0) return OFFLINE;
-    if (status === 500 && !error) return CRASHED;
+    if (status === 0) return TV.api.SILENT;
+    if (status >= 500 && !error) return CRASHED;
     if (status === 404) return words.gone;
     if (status === 429) return 'Too many lookups just now. Try again in a minute.';
     if (status >= 500) return words.down || 'The film database is not answering. Try again soon.';
@@ -381,7 +381,7 @@
       var wait = (s.hold || 0) - Date.now();
       if (wait > 0) setTimeout(TV.safe(function () { loaded(s, quiet, ref, listed, status, got); }), wait);
       else loaded(s, quiet, ref, listed, status, got);
-    });
+    }, function () { return !s.gone; });
   }
 
   function loaded(s, quiet, ref, listed, status, got) {
@@ -416,7 +416,7 @@
     var lead = bareHead(s, 'is-set');
     var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
       : trouble(status, { gone: 'This title is not here any more.', other: 'This title couldn’t be opened.',
-        down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' }, got && got.error);
+        down: got && got.error === 'tmdb_request_failed' ? '' : 'Plex is not answering. Try again soon.' }, got && got.error);
     failed(lead, why, function () { open(s); });
   }
 
@@ -744,8 +744,7 @@
       told.mailed = true;
       told.seasons = s.now.seasons.map(function (n) { return n.askable ? plain(n) : n; });
       var line = W.line(s.data, told, !!s.data.admin);
-      // The words for how a copy stands begin with a capital, which the one after its name loses.
-      if (line) { text = line.text.replace(MAILED, TURNS_UP).replace(': Nearly there', ': nearly there'); bad = line.bad; }
+      if (line) { text = line.text.replace(MAILED, TURNS_UP); bad = line.bad; }
       if (!text && s.playGo) text = s.playGo.left;
       // The web's words offer the show "now", as if seasons were on their way.
       var only = onlyNotOut(s);
@@ -862,19 +861,13 @@
     TV.api.get('app/title/' + encodeURIComponent(ref) + '/now', function (status, got) {
       if (mine !== s.turn || s.gone || !s.data) return;
       if (status === 200 && got.ok !== false && got.seasons) {
-        s.failing = 0;
         take(s, got);
         return;
       }
       // The title is gone, or not this person's to ask about.
       if (status >= 400 && status < 500 && status !== 429) return;
-      if (!s.failing) s.failing = Date.now();
-      if (!s.now.lost && Date.now() - s.failing >= MINUTE_MS) {
-        s.now.lost = true;
-        paint(s);
-      }
       wait(s, status === 429 ? WAITING_MS : MOVING_MS);
-    });
+    }, function () { return mine === s.turn && !s.gone; });
   }
 
   function take(s, got) {
@@ -971,7 +964,7 @@
       }
       // The TV's own page says these, and what can be done.
       if (status === 422 && /^(another_title|unplayable)/.test(got.error || '')) return;
-      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status === 500 && !got.error ? CRASHED : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'Couldn’t start it. Try again.'));
+      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? TV.api.SILENT : status >= 500 && !got.error ? CRASHED : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'Couldn’t start it. Try again.'));
     });
   }
 
@@ -1039,15 +1032,21 @@
   /* "Evicted on 9 December" as a tile has room for it, "Evicted 9 Dec". */
   function dayInShort(text) { return text.replace(/^Evicted on (\d+) ([A-Z][a-z]{2})[a-z]*/, 'Evicted $1\u00a0$2'); }
 
+  /* The page's words that are too long for a tile, said shorter. */
+  function inShort(text) {
+    return text.replace('Can’t be asked for yet', 'Can’t ask yet').replace('Can’t be filed yet', 'Can’t file yet')
+      .replace(/^Episode (\d+) · (?!\d+%)/, 'E$1 · ');
+  }
+
   /* The few words a tile has room for. */
   function tileWords(s, season) {
     var n = season.now && plain(season.now);
     if (!n) return '';
     var row = W.season(n, !!s.data.admin, s.now);
     // Its number says more than which episode it is of.
-    if (row.mark === 'dl') return row.text.replace(/^(Episode \d+ · \d+%).*$/, '$1');
+    if (row.mark === 'dl') return inShort(row.text.replace(/^(Episode \d+ · \d+%).*$/, '$1'));
     // The rest of the words has no room.
-    if (row.mark === 'off' && n.status !== 'not_out') return dayInShort(W.run([n], s.now).text);
+    if (row.mark === 'off' && n.status !== 'not_out') return inShort(dayInShort(W.run([n], s.now).text));
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
     var text = row.text.split(/ · |\. | to make | because /)[0];
     return toldOf(s, n, row, text);
@@ -1227,7 +1226,7 @@
       var held = track.contains(TV.focus.current());
       track.textContent = '';
       // As tall as the episodes would be, so that nothing under it moves.
-      var again = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? OFFLINE : 'Couldn’t load this season.', function () {
+      var again = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? TV.api.SILENT : 'Couldn’t load this season.', function () {
         s.failedSeason = null;
         s.drawn = null;
         content(s);
@@ -1565,7 +1564,7 @@
       }
       if (status === 409 && NO_VIEWER[got.error]) return null;
       var told = got.setup || (typeof got.message === 'string' && got.message.length < 200 ? got.message : '');
-      return { words: status === 0 ? OFFLINE : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t get it. Try again.') };
+      return { words: status === 0 ? TV.api.SILENT : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t get it. Try again.') };
     });
   }
 
@@ -1579,7 +1578,7 @@
         return { words: got.outcome === 'shared' ? SHARED : '', ok: true };
       }
       if (status === 409 && NO_VIEWER[got.error]) return null;
-      return { words: status === 0 ? OFFLINE : got.message || 'Couldn’t stop it. Try again.' };
+      return { words: status === 0 ? TV.api.SILENT : got.message || 'Couldn’t stop it. Try again.' };
     });
   }
 
@@ -1592,7 +1591,7 @@
       buttons: [{ label: 'Get another copy', go: function () {
         send(s, copyPath(key), {}, function (status, got) {
           if (status === 409 && NO_VIEWER[got.error]) return null;
-          if (status !== 200) return { words: status === 0 ? OFFLINE : got.message || 'Couldn’t start it. Nothing changed. Try again in a moment.' };
+          if (status !== 200) return { words: status === 0 ? TV.api.SILENT : got.message || 'Couldn’t start it. Nothing changed. Try again in a moment.' };
           var under = Boolean(SWAPPING[got.step]);
           s.swap = under ? got : null;
           s.swapKey = key;
@@ -1623,7 +1622,7 @@
     }
     // The TV's own limit says when in Retry-After alone; the server's other refusals say it in words.
     if (status === 429) return { words: sentence || 'Too many requests from this TV. Try again in ' + waitSaid(got.retry_after) + '.' };
-    if (status === 0) return { words: OFFLINE };
+    if (status === 0) return { words: TV.api.SILENT };
     return { words: sentence ? 'Not asked for: ' + sentence : 'Couldn’t ask for it.' };
   }
 

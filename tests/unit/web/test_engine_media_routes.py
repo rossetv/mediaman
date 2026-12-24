@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mediaman.domain.engine import config_store as cs
+from mediaman.domain.engine import nzbget_right
 from mediaman.domain.engine.library import presence, store
 from mediaman.web.routes.settings import router
 
@@ -29,6 +30,7 @@ def _no_profiles_yet(conn):
 @pytest.fixture
 def api(app_factory, authed_client, conn, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(nzbget_right, "look", lambda *_args, **_how: None)
     return authed_client(app_factory(router, conn=conn), conn, with_reauth=True)
 
 
@@ -196,6 +198,17 @@ def test_the_folder_nzbget_will_download_into_is_made_like_the_one_above(api, co
     for made in (media / ".mediaman-incoming", _incoming(media)):
         assert made.stat().st_mode & 0o777 == 0o775
         assert made.stat().st_gid == media.stat().st_gid
+
+
+def test_nzbget_is_looked_at_as_soon_as_a_folder_is_told(api, conn, tmp_path, monkeypatch):
+    looks = []
+    monkeypatch.setattr(nzbget_right, "look", lambda _key, *, asked=False: looks.append(asked))
+
+    assert _map_to(api, conn, tmp_path / "nowhere").status_code == 400
+    assert looks == []
+
+    assert _map_to(api, conn, tmp_path).status_code == 201
+    assert looks == [True]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root may write anywhere")

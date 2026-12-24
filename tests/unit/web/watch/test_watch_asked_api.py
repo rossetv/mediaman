@@ -902,9 +902,9 @@ class TestAnAskHeldOnlyAsAMailNotice:
         _ask(conn, "Glass Onion", 12, notified=0)
 
         assert _listed(aoife) == [("movie-12", True)]
-        assert aoife.get("/api/downloads/strip").json()["arriving"][0]["percent"] == 40
+        assert aoife.get("/api/downloads/strip").json()["rows"][0]["percent"] == 40
         assert _listed(bram) == []
-        assert bram.get("/api/downloads/strip").json()["arriving"] == []
+        assert bram.get("/api/downloads/strip").json()["rows"] == []
 
     def test_cancelling_it_from_the_panel_takes_it_off_everywhere(self, aoife, conn, engine):
         engine.movie(12, "downloading", pct=40)

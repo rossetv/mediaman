@@ -92,11 +92,13 @@ def test_a_season_all_here_says_beside_that_what_waits_for_space():
 )
 def test_what_is_not_to_be_had_yet_is_said_so_with_the_mail_only_where_one_comes(item, admin):
     item = {**TITLES["ttl_lost"]["now"]["item"], **item}
-    assert _stand("ttl_lost", admin, item=item)["text"] == "Not available yet"
-    told = "We’ll keep looking and tell you."
+    assert _stand("ttl_lost", admin, item=item)["text"] == "Still looking"
+    told = "No copy found yet. We’ll keep looking and tell you."
     assert _line("ttl_lost", admin, item=item, mail="on", mailed=True) == told
     for none in ({"mail": "on", "mailed": False}, {"mail": None, "mailed": True}):
-        assert _line("ttl_lost", admin, item=item, **none) == "We’ll keep looking."
+        assert (
+            _line("ttl_lost", admin, item=item, **none) == "No copy found yet. We’ll keep looking."
+        )
 
 
 @pytest.mark.parametrize(
@@ -109,12 +111,13 @@ def test_what_is_not_to_be_had_yet_is_said_so_with_the_mail_only_where_one_comes
     ],
 )
 def test_a_copy_that_waits_or_is_tried_again_is_being_got_with_no_time_and_no_reason(item) -> None:
+    word = "Waiting its turn" if item["state"] == "queued" else "Getting it"
     said = _stand("ttl_coming", item={**TITLES["ttl_coming"]["now"]["item"], **item})
-    assert (said["text"], said["pct"], said["mode"]) == ("Getting it", None, "way")
+    assert (said["text"], said["pct"], said["mode"]) == (word, None, "way")
     d, now = _one_coming({**item, "looking": False})
     line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], True, now])
     assert line["text"] == "Season 3 is on its way."
-    assert (row["text"], row["press"]["text"]) == ("Getting it", "Cancel")
+    assert (row["text"], row["press"]["text"]) == (word, "Cancel")
 
 
 BUTTONS = {
@@ -126,7 +129,7 @@ BUTTONS = {
     "ttl_here_show": ("play", "Play S1 E2"),
     "ttl_evicted": ("get", "Get it back"),
     "ttl_soon_asked": ("way", "Out 14 Mar 2027"),
-    "ttl_lost": ("way", "Not available yet"),
+    "ttl_lost": ("way", "Still looking"),
     "ttl_stuck": ("way", "Getting it"),
     "ttl_room": ("way", "Waiting for space"),
     "ttl_empty": ("none", ""),
@@ -220,12 +223,12 @@ def test_what_no_search_has_ended_for_is_still_looked_for_and_says_when(
     waits = {"state": "searching", "looking": False, "told": told, "sought": False}
     item = {**TITLES["ttl_lost"]["now"]["item"], **waits, "next_look": next_look}
     for admin in (True, False):
-        assert _stand("ttl_lost", admin, item=item)["text"] == "Looking for a copy"
+        assert _stand("ttl_lost", admin, item=item)["text"] == "Still looking"
         assert _line("ttl_lost", admin, item=item) == f"{again}You’ll get an email when it’s ready."
     d, now = _one_coming({**waits, "next_look": next_look})
     line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], False, now])
     assert line["text"] == f"Season 3 is being looked for. {again}".strip()
-    assert row["text"] == "Looking for a copy"
+    assert row["text"] == "Still looking"
 
 
 def test_a_title_others_asked_for_is_not_said_to_be_in_ones_downloads_and_can_be_told_of_by_mail():
@@ -472,7 +475,7 @@ def test_a_season_that_lacks_episodes_speaks_before_one_that_is_all_here() -> No
     lacks["part"] = {**lacks["part"], "replacing": []}
     now["seasons"].append(lacks)
     (line,) = _ask(["line", d, now, True])
-    assert line["text"] == "Season 2 isn’t available yet. We’ll keep looking."
+    assert line["text"] == "Season 2 isn’t here yet. We’ll keep looking."
 
 
 def test_a_season_that_comes_in_several_downloads_is_told_of_all_of_them() -> None:
@@ -502,6 +505,45 @@ def test_the_season_told_of_stays_while_another_one_s_episode_is_put_in_its_plac
     }})  # fmt: skip
     (line,) = _ask(["line", d, now, True])
     assert line["text"].startswith("Season 3 is on its way")
+
+
+@pytest.mark.parametrize(
+    ("item", "outage", "said"),
+    [
+        ({"state": "almost_ready", "wait": "placing", "percent": 100}, "", ("Almost ready", 100)),
+        ({"wait": "hold", "told": "library_away", "percent": 40}, "", ("On hold", 40)),
+        ({"wait": "downloading", "percent": 40}, "paused", ("On hold", 40)),
+        (
+            {"state": "needs_attention", "stuck": "disk", "wait": "hold", "percent": 40},
+            "",
+            ("On hold", 40),
+        ),
+        ({"state": "queued", "wait": "getting", "percent": 40}, "", ("Getting it", 40)),
+        (
+            {"state": "needs_attention", "stuck": "other", "wait": "getting", "percent": 40},
+            "",
+            ("Getting it", 40),
+        ),
+    ],
+    ids=["placing", "library-away", "stopped", "disk-away", "paused-by-itself", "tried-again"],
+)
+def test_the_button_stays_as_full_as_the_bar_of_the_list(item, outage, said) -> None:
+    item = {**TITLES["ttl_coming"]["now"]["item"], **item}
+    button = _stand("ttl_coming", item=item, outage=outage)
+    assert (button["text"], button["pct"]) == said
+
+
+@pytest.mark.parametrize(("outage", "live"), [("", True), ("paused", False)])
+def test_the_button_is_live_only_while_it_says_it_is_finding(outage, live) -> None:
+    item = {**TITLES["ttl_lost"]["now"]["item"], "state": "searching", "wait": "finding"}
+    assert _stand("ttl_lost", item=item, outage=outage)["live"] is live
+
+
+def test_a_season_with_one_episode_almost_ready_says_which_and_how_far_the_season_is() -> None:
+    season = _coming(4, "almost_ready", wait="placing", percent=100)
+    one = {**season, "coming": [{"n": 3, "percent": 100}]}
+    (row,) = _ask(["season", one, False, TITLES["ttl_mixed"]["now"]])
+    assert (row["mark"], row["text"], row["pct"]) == ("dl", "Episode 3 · Almost ready", 12.5)
 
 
 def test_the_bar_of_a_season_is_the_season_s_and_not_that_of_its_next_episode() -> None:
@@ -577,18 +619,18 @@ SEASONS = {
     2: ("here", "8 episodes", None),
     3: ("part", "6 of 10 here · Episode 7 is coming, 71%", "Cancel"),
     4: ("dl", "34% · 12 min left", "Cancel"),
-    5: ("lost", "Not available yet", "Cancel"),
-    6: ("wait", "Getting it", "Cancel"),
+    5: ("lost", "Still looking", "Cancel"),
+    6: ("wait", "Waiting its turn", "Cancel"),
     7: ("room", "Waiting for space. It carries on by itself", "Cancel"),
     8: ("wait", "Getting it", "Cancel"),
-    9: ("dl", "Nearly there", None),
-    10: ("off", "Out 14 Mar 2027", "Get it then"),
+    9: ("dl", "Almost ready", None),
+    10: ("off", "Out 14 Mar", "Get it then"),
     11: ("off", "Deleted", None),
     12: ("off", "Can’t be asked for yet", None),
     13: ("part", "5 of 8 here", None),
-    14: ("lost", "Not available yet", "Cancel"),
+    14: ("lost", "Still looking", "Cancel"),
     15: ("off", "8 episodes", "Get"),
-    16: ("wait", "Out 14 Mar 2027", "Cancel"),
+    16: ("wait", "Out 14 Mar", "Cancel"),
     17: ("part", "6 of 10 here · The next one airs on 2 January 2027", None),
 }
 
@@ -622,8 +664,8 @@ def test_a_fold_of_alike_seasons_says_how_they_all_stand_without_counting() -> N
         "Not here",
         "Evicted yesterday",
         "Evicted",
-        "On their way",
-        "Not available yet",
+        "Waiting their turn",
+        "Still looking",
     ]
 
 
@@ -638,7 +680,7 @@ def test_a_missing_episode_says_whether_it_is_coming() -> None:
     assert said == [
         "Looking for it",
         "On its way",
-        "Out 2 Jan 2027",
+        "Out 2 Jan",
         "Not fetched",
         "71% · on its way",
     ]
@@ -680,18 +722,12 @@ def test_the_words_keep_to_what_an_old_tv_browser_runs() -> None:
 
 
 def test_a_film_that_is_not_out_waits_for_its_day_and_is_never_said_to_be_searched_for() -> None:
-    assert _stand("ttl_none", airs="2027-03-14")["text"] == "Get it when it’s out"
-    assert _line("ttl_none", airs="2027-03-14", mail=None) == "In cinemas from 14 March 2027."
-    home = {"airs": "2027-03-14", "at_home": True, "mail": None}
-    assert _line("ttl_none", **home) == "At home from 14 March 2027."
-    # Asked for, the list still says it is being searched for where the day is over a year off.
-    # The button says the day as the line under it did before the press.
-    assert _stand("ttl_lost", airs="2028-05-01")["text"] == "In cinemas from 1 May 2028"
-    at_home = _stand("ttl_lost", airs="2028-05-01", at_home=True)
-    assert at_home["text"] == "At home from 1 May 2028"
-    assert _line("ttl_lost", airs="2028-05-01", mailed=False) == (
-        "It’s looked for by itself once it’s out."
-    )
+    day = {"airs": "2027-03-14", "comes": "In cinemas from 14 Mar"}
+    assert _stand("ttl_none", **day)["text"] == "Get it when it’s out"
+    assert _line("ttl_none", mail=None, **day) == "In cinemas from 14 Mar."
+    # Asked for, the button says the day as the line under it did before the press.
+    assert _stand("ttl_lost", **day)["text"] == "In cinemas from 14 Mar"
+    assert _line("ttl_lost", mailed=False, **day) == "It’s looked for by itself once it’s out."
 
 
 def test_a_followed_show_says_new_seasons_come_by_themselves() -> None:
@@ -817,3 +853,51 @@ def test_a_film_that_plays_another_films_file_keeps_its_play_and_is_told_so() ->
 
     assert _stand("ttl_here", plex=plex)["mode"] == "play"
     assert _line("ttl_here", plex=plex) == "Plex has it wrong."
+
+
+@pytest.mark.parametrize(
+    ("asked", "have", "said"),
+    [(False, 3, "Not asked for"), (True, 3, "Not fetched"), (False, 0, "1 Mar 2024")],
+)
+def test_a_missing_episode_of_a_season_half_here_says_nobody_asked_for_it(
+    asked, have, said
+) -> None:
+    now = TITLES["ttl_mixed"]["now"]
+    season = {**now["seasons"][3], "asked": asked, "have": have, "part": None, "coming": []}
+    episode = {"number": 4, "day": "2024-03-01", "state": "stopped"}
+    assert _ask(["episode", episode, season, now]) == [said]
+
+
+@pytest.mark.parametrize(
+    ("part", "said"),
+    [
+        (
+            {"state": "searching", "looking": False, "sought": True},
+            "Season 3 and 2 more aren’t here yet.",
+        ),
+        ({"state": "searching", "looking": True}, "Season 3 and 2 more are being looked for."),
+    ],
+)
+def test_the_line_of_a_show_names_every_season_still_looked_for(part, said) -> None:
+    d, now = _title("ttl_mixed", item=None, copy=None)
+    base = {
+        "status": "partly_held",
+        "have": 2,
+        "out": 6,
+        "all": 6,
+        "askable": False,
+        "asked": True,
+        "stopped": 0,
+        "coming": [],
+        "refusal": None,
+        "evicted": None,
+    }
+    now["seasons"] = [{**base, "number": n, "part": {**part, "told": None}} for n in (3, 4, 5)]
+    [line] = _ask(["line", d, now, True])
+    assert line["text"].startswith(said)
+
+
+def test_a_film_that_came_out_lately_with_no_copy_says_since_when_it_is_out() -> None:
+    said = _line("ttl_lost", out_since="2026-12-14")
+    assert said.startswith("Out since 14 Dec. No copy found yet.")
+    assert "Out since" not in _line("ttl_lost")

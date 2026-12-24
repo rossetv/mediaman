@@ -219,7 +219,7 @@ def test_the_content_under_the_tiles_follows_the_focus() -> None:
         "Season 2": "8 episodes",
         "Season 3": "6 of 10 here",
         "Season 4": "34% · 12 min left",
-        "Season 6": "Getting it",
+        "Season 6": "Waiting its turn",
         "Season 7": "Waiting for space",
     }
 
@@ -237,6 +237,24 @@ def test_the_tile_of_an_evicted_season_says_its_day_in_short(day: str, tile: str
     assert out["tile"] == tile
     # The line under the tile has the room for all of it.
     assert out["line"].startswith(f"Season 1{said}")
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(
+    ("what", "tile", "line"),
+    [
+        ("unlisted", "Can’t ask yet", "Can’t be asked for yet"),
+        ("filing", "34% · Can’t file yet", "Can’t be filed yet"),
+        ("nearly", "E10 · Almost ready", "Episode 10 · Almost ready"),
+    ],
+)
+def test_a_tile_says_in_shorter_words_what_it_has_no_room_for(
+    what: str, tile: str, line: str
+) -> None:
+    out = _run("longSaid", what)
+    assert out["tile"] == tile
+    # The line under the focused tile has the room for all of it.
+    assert line in out["line"]
     assert out["errors"] == []
 
 
@@ -427,7 +445,7 @@ def test_down_from_a_films_one_button_lands_on_the_first_face_of_its_cast() -> N
 
 @pytest.mark.parametrize(
     ("how", "said"),
-    [("refused", "Only an admin can bring this back."), ("offline", "Can’t reach mediaman")],
+    [("refused", "Only an admin can bring this back."), ("offline", "mediaman didn’t answer")],
 )
 def test_a_re_download_turned_down_says_why_and_leaves_its_button(how: str, said: str) -> None:
     out = _run("againRefused", how)
@@ -461,15 +479,10 @@ def test_a_download_with_no_time_left_to_say_is_said_by_how_far_it_is() -> None:
     assert _run("untimed") == "34%"
 
 
-def test_after_a_stop_the_episodes_no_longer_looked_for_say_their_day() -> None:
+def test_after_a_stop_the_episodes_no_longer_looked_for_say_so() -> None:
     out = _run("stopEpisodes")
     assert out["at"] == ["btn", "Stop"] and out["after"][0] == "main"
     assert out["said"][0] == ["Looking for it"]
-    assert out["said"][1] != out["said"][0] and "Oct" in out["said"][1][0]
+    assert out["said"][1] == ["Not asked for"]
     assert out["reads"] == 1
     assert out["same"] and out["row"][0] == out["row"][1] and out["errors"] == []
-
-
-def test_another_copy_that_is_nearly_there_is_said_in_one_sentence() -> None:
-    out = _run("copyNearly")
-    assert out["line"].startswith("Another copy: nearly there") and out["errors"] == []

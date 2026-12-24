@@ -15,6 +15,7 @@ const refusal = (error, message, extra) => ({ fail: { error, message, status: 40
 function enter(t, field, text, inputType = 'insertFromPaste') {
   if (field.readOnly) return;
   field.focus();
+  if (inputType === 'insertFromPaste') t.page.fire(t.page.doc, field, 'paste');
   const [from, to] = field.selected || [field.value.length, field.value.length];
   field.value = field.value.slice(0, from) + text + field.value.slice(to);
   field.selected = null;
@@ -300,6 +301,34 @@ const scenarios = {
     };
     return { refused: await run('refused', 'test'), taken: await run('taken', 'test'), saving: await run('taken', 'save'),
       twice: await run('taken', 'test', old), key: await run('taken', 'test', 'x', 'insertText') };
+  },
+
+  // While a token is checked a click drops the selection, then another is pasted; or a key slips
+  // over the selected token and TMDB refuses it.
+  async touchedWhileChecking() {
+    const old = 'eyJ' + 'o'.repeat(100), token = 'eyJ' + 'n'.repeat(100);
+    const run = async (act) => {
+      let refuse;
+      const held = new Promise((ok, no) => { refuse = () => no(refusal('auth_failed', 'Rejected.').fail); });
+      const t = await open('tmdb', { answers: {
+        'POST /api/settings/test/tmdb': (body) => (body.tmdb_read_token === old ? held : { ok: true }),
+        'PUT /api/settings': { ok: true },
+      } });
+      const field = selectable(t.q('[name="tok"]'));
+      enter(t, field, old);
+      await t.tick();
+      await act(t, field);
+      refuse();
+      await t.tick();
+      await t.tick();
+      const named = (b) => ({ [old]: 'old', [token]: 'new' })[b.tmdb_read_token] || b.tmdb_read_token;
+      return { checked: t.sent('POST', '/api/settings/test/tmdb').map(named), left: named({ tmdb_read_token: field.value }) };
+    };
+    return {
+      clicked: await run(async (t, field) => { field.selected = null; enter(t, field, token); await t.tick(); }),
+      key: await run(async (t, field) => { enter(t, field, 'x', 'insertText'); await t.tick(); }),
+      corrected: await run(async (t, field) => { enter(t, field, token, 'insertText'); await t.tick(); }),
+    };
   },
 
   async typedToken() {

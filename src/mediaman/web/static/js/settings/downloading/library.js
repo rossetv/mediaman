@@ -34,18 +34,6 @@
     return own.length ? Object.assign({}, p, { kinds: [kind], folders: own, path: own[0][1] }) : p;
   }
 
-  /* NZBGet has no category for it: what adding one does is said before it is done. */
-  function missing(a, p, word) {
-    var can = !!(D.data.nzbget && D.data.nzbget.can_add_categories);
-    var add = a.acts.filter(function (act) { return act[0].indexOf('cats:') === 0; })[0];
-    var several = (p.kinds || []).length > 1;
-    a.title = 'NZBGet has no place for ' + word;
-    a.text = ['It needs a category, so it knows where to put the files. ' +
-      (can ? 'mediaman can add it' + (several ? ', with the others that are missing' : '') + ', or you can, as below.' : 'Add it in NZBGet, as below.'),
-      can ? (several ? 'Adding them' : 'Adding it') + ' writes NZBGet’s settings and restarts NZBGet.' : ''];
-    a.acts = can && add ? [add, ['check:nzbget', 'Check again', 'ghost']] : [['check:nzbget', 'Check again', 'primary']];
-  }
-
   function answer(v) {
     var lib = libraryOf(v.arg);
     var word = WORDS[v.arg];
@@ -57,7 +45,6 @@
     if (lib.state === 'with_tv') {
       return { key: 'with_tv', tone: 'off', title: 'Anime goes with TV', text: ['With no folder of its own, anime is filed with TV.'] };
     }
-    if (S.refused(v)) return S.refusedAnswer(v, ', as below.');
     var p = troubleOf(v.arg);
     if (p) {
       var a = S.fromProblem(v, ownOf(p, v.arg));
@@ -65,7 +52,6 @@
       a.tone = W.libraryLine(lib, D.data)[0] === 'bad' ? 'bad' : 'care';
       // The way there is this page.
       a.acts = a.acts.filter(function (act) { return act[0].indexOf('go:' + BASE + '/library-') !== 0; });
-      if (p.code === 'category_missing') missing(a, p, word);
       return a;
     }
     if (lib.state === 'slow') {
@@ -94,7 +80,7 @@
     var html = S.card('', '', S.row('Library folder', folder,
       '<button type="button" class="btn-test" data-you-go="settings/files">' + (lib.folder ? 'Change' : 'Choose') + '</button>'));
     if (!lib.folder) return html;
-    html += S.card('In NZBGet', lib.state === 'category_missing' || v.refused
+    html += S.card('In NZBGet', lib.state === 'category_missing'
       ? 'Under Settings, Categories, add one with this name and DestDir. Then save there, and reload NZBGet.'
       : lib.state === 'unknown' ? 'What mediaman looks for there.' : 'How NZBGet is set up for it.',
     copyRow('Name', lib.category) + copyRow('DestDir', lib.dest_dir));
@@ -106,7 +92,7 @@
   }
 
   function shownOf(v, lib) {
-    return JSON.stringify([lib.folder, lib.more, lib.category, lib.dest_dir, lib.state, D.data.nzbget && D.data.nzbget.id, !!v.refused]);
+    return JSON.stringify([lib.folder, lib.more, lib.category, lib.dest_dir, lib.state, D.data.nzbget && D.data.nzbget.id]);
   }
 
   function refusal(message) { return new MM.api.APIError('invalid', message, 422, null, { message: message }); }

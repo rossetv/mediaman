@@ -142,11 +142,17 @@
   /* The answer in the row that leads here. */
   function answer(data) {
     var levels = pending ? fit(pending, data.indexers) : levelsOf(data.indexers);
+    // One switched off is not asked, so it is not named as going first.
+    var off = data.indexers.filter(function (i) { return !i.enabled; }).map(function (i) { return i.id; });
+    var on = levels.map(function (level) { return level.filter(function (id) { return off.indexOf(id) < 0; }); })
+      .filter(function (level) { return level.length; });
+    if (!on.length) return 'All switched off';
+    if (on.length === 1 && on[0].length === 1) return 'Only ' + short(nameOf(data, on[0][0])) + ' is on';
     if (levels.length < 2) return 'All take turns';
-    var top = levels[0];
+    var top = on[0];
     if (top.length === 1) {
-      var allAlone = levels.every(function (level) { return level.length === 1; });
-      return allAlone && levels.length > 2 ? 'One after another' : short(nameOf(data, top[0])) + ' first';
+      var allAlone = on.every(function (level) { return level.length === 1; });
+      return allAlone && on.length > 2 ? 'One after another' : short(nameOf(data, top[0])) + ' first';
     }
     return (top.length > 2 ? top.length + ' take turns first' : others(data, top, null) + ' first, taking turns');
   }
@@ -154,7 +160,7 @@
   function line(levels) {
     var shared = levels.length === 1 && levels[0].length > 1;
     return TOP_LINE + (shared ? 'the one with the most of its day left hands it over' : 'the highest one here hands it over') +
-      ', or the next if it can’t.';
+      ', or the next if it can’t. Changes save at once.';
   }
 
   /* ── Saving ── */
@@ -162,6 +168,7 @@
   var view = null; // the view on show
   var pending = null; // the order not yet known to be saved
   var sending = false;
+  var sent = null; // the order in the request under way
   var timer = null;
 
   function levelsNow() { return pending ? fit(pending, D.data.indexers) : levelsOf(D.data.indexers); }
@@ -177,13 +184,13 @@
     });
   }
 
-  function send() {
+  function send(leaving) {
     if (sending || !pending) return;
-    var out = pending;
+    var out = sent = pending;
     var from = view;
     var steps = from && from.history.slice();
     sending = true;
-    D.act(function () { return MM.api.put(URL_ORDER, { levels: out }); }, { title: 'Save the order?', descText: WHY }).then(function () {
+    D.act(function () { return MM.api.put(URL_ORDER, { levels: out }, { keepalive: leaving === true }); }, { title: 'Save the order?', descText: WHY }).then(function () {
       sending = false;
       stored(out);
       // The steps Undo goes back to should a later save fail.
@@ -228,6 +235,18 @@
     if (wait) timer = setTimeout(function () { timer = null; send(); }, wait);
     else send();
   }
+
+  /* The page may be going, with no other word: what is not yet sent goes now, to outlive it. */
+  function flush() {
+    if (!pending || (sending && pending === sent)) return;
+    clearTimeout(timer);
+    timer = null;
+    if (!sending) send(true);
+    else MM.api.put(URL_ORDER, { levels: pending }, { keepalive: true }).catch(function () {});
+  }
+
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) flush(); });
 
   /* ── Drawing ── */
 
@@ -402,7 +421,7 @@
     save(levels, STEP_MS);
     draw(last.id);
     var name = last.id && nameOf(D.data, last.id);
-    say('Undone. ' + (name ? name + ', ' + standing(D.data, levels, last.id) + '.' : ''));
+    say(!last.id ? 'Undone “Let all take turns”.' : 'Undone. ' + (name ? name + ', ' + standing(D.data, levels, last.id) + '.' : ''));
   }
 
   function press(el) {
@@ -591,6 +610,7 @@
     document.removeEventListener('pointerup', drag.up);
     document.removeEventListener('pointercancel', drag.cancel);
     document.removeEventListener('keydown', drag.escape, true);
+    document.removeEventListener('scroll', drag.scrolls, true);
     if (!drag.lifted) return;
     clearTimeout(drag.holding);
     window.cancelAnimationFrame(drag.frame);
@@ -638,7 +658,10 @@
       ev.preventDefault();
       drop(false);
     };
+    // A second finger can scroll the page under a row held still.
+    drag.scrolls = function () { if (drag.lifted) follow(drag); };
     document.addEventListener('keydown', drag.escape, true);
+    document.addEventListener('scroll', drag.scrolls, true);
     document.addEventListener('pointermove', drag.moved);
     document.addEventListener('pointerup', drag.up);
     document.addEventListener('pointercancel', drag.cancel);

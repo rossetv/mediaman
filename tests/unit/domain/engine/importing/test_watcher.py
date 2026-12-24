@@ -604,6 +604,131 @@ def test_a_refused_download_waits_while_a_held_grab_of_its_name_may_own_the_fold
     assert folder.exists() and client.removed == []
 
 
+def _forgets_what_it_removes(client):
+    def remove(job):
+        client.removed.append(job)
+        client.finished.remove(job)
+
+    client.remove = remove
+
+
+def _failed_beside_one_of_its_name(conn, client, make, second):
+    """A failed download whose folder a second grab of its name, unpacking, importing or held,
+    may have files in; polled up to the second try at removing it."""
+    _ended_grab(conn, "trk-old", 11, "completed", "importing", "failed", error="unpack FAILURE")
+    client.finished = [
+        _job("trk-old", JobStatus.FAILED, in_history=True, client_id="1", name="Example.Show",
+             output_path=_done().output_path)
+    ]  # fmt: skip
+    _forgets_what_it_removes(client)
+    client.free = False  # or a job that stands still for an hour is fetched again
+    if second == "unpacking":
+        gid = _ended_grab(conn, "Example.Show", 12, "queued", "downloading")
+        client.queued = [
+            _job("Example.Show", JobStatus.DOWNLOADING, client_id="2", name="Example.Show",
+                 remaining_bytes=0)
+        ]  # fmt: skip
+    else:
+        path = ("completed", "importing") if second == "importing" else ("completed", "held")
+        gid = _ended_grab(conn, "Example.Show", 12, *path, error="x", our_fault=True)
+    w = make()
+    w.poll()
+    _rounds(w, watcher.REMOVE_AGAIN_SECONDS)
+    return w, gid
+
+
+def _finish(conn, client, gid):
+    conn.execute("UPDATE engine_grabs SET state = 'imported' WHERE id = ?", (gid,))
+    conn.commit()
+    client.queued = []
+
+
+@pytest.mark.parametrize("second", ["unpacking", "importing", "held"])
+def test_a_failed_download_kept_for_another_of_its_name_is_removed_an_hour_after_that_one_ends(
+    conn, lib, client, make, second
+):
+    _, folder = lib
+    w, gid = _failed_beside_one_of_its_name(conn, client, make, second)
+    assert folder.exists() and client.removed == []
+    assert w.refused() == ["trk-old"] and w.past_is_known(conn)
+    _rounds(w, watcher.ASK_AGAIN_SECONDS)
+    assert folder.exists() and client.removed == []
+
+    _finish(conn, client, gid)
+    _rounds(w, watcher.ASK_AGAIN_SECONDS - 60)
+    assert folder.exists() and client.removed == []
+    _rounds(w, 60)
+    assert not folder.exists() and [j.tracking_id for j in client.removed] == ["trk-old"]
+
+
+@pytest.mark.parametrize("by_hand", [False, True], ids=["removed", "entry deleted by hand"])
+def test_a_kept_download_is_asked_about_no_more_once_its_job_is_gone(
+    conn, lib, client, make, by_hand
+):
+    w, gid = _failed_beside_one_of_its_name(conn, client, make, "held")
+    _finish(conn, client, gid)
+    if by_hand:
+        client.finished = []
+    _rounds(w, watcher.ASK_AGAIN_SECONDS)
+    _rounds(w)
+    assert w.taken_out(conn, "trk-old") == "gone" and not w.refused()
+    assert not w._kept and not w._told
+    reads = (client.reads, client.history_reads)
+    for _ in range(3):
+        _rounds(w, watcher.ASK_AGAIN_SECONDS)
+    assert (client.reads, client.history_reads) == reads
+
+
+def test_an_imported_download_kept_for_another_of_its_name_is_removed_in_a_later_hour(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    _over(conn, "imported")
+    client.finished = [_done()]
+    _forgets_what_it_removes(client)
+    gid = _ended_grab(conn, "Example.Show", 12, "completed", "held", error="x", our_fault=True)
+    w = make()
+    w._recovered = True
+
+    def looked_through():
+        for (job, _), future in zip(imports.calls, imports.futures, strict=True):
+            if job.tracking_id == "trk-1" and not future.done():
+                future.set_result(ImportResult(Result.IMPORTED, 1, folder=Folder.MAY_GO))
+        w.poll()
+
+    def handed():
+        return sum(job.tracking_id == "trk-1" for job, _ in imports.calls)
+
+    w.poll()
+    _rounds(w, watcher.REMOVE_AGAIN_SECONDS)
+    looked_through()
+    assert folder.exists() and client.removed == []
+    # Past the time after which a job the client keeps is given up on.
+    _rounds(w, watcher.REFUSES_SECONDS)
+    assert handed() == 1
+
+    _finish(conn, client, gid)
+    _rounds(w, watcher.ASK_AGAIN_SECONDS)
+    looked_through()
+    assert not folder.exists() and [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_failed_download_a_guard_refused_is_not_asked_about_again(conn, lib, client, make):
+    _, folder = lib
+    dest, client.dest = client.dest, "/downloads/.mediaman-incoming/mm-tv/elsewhere"
+    _ended_grab(conn, "trk-old", 11, "completed", "importing", "failed", error="unpack FAILURE")
+    client.finished = [
+        _job("trk-old", JobStatus.FAILED, in_history=True, output_path=_done().output_path)
+    ]
+    w = make()
+    w.poll()
+    _rounds(w, watcher.REMOVE_AGAIN_SECONDS)
+    assert w.refused() == ["trk-old"]
+    client.dest = dest
+    _rounds(w, watcher.ASK_AGAIN_SECONDS)
+    assert folder.exists() and client.removed == []
+
+
 def test_an_imported_download_leaves_a_folder_another_job_shares(conn, lib, client, imports, make):
     _, folder = lib
     w = _handed_over(conn, client, imports, make)

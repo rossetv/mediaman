@@ -55,7 +55,7 @@ def test_an_idle_home_is_read_again_keeping_its_focus_and_unchanged_cards() -> N
     out = _run("idle")
     assert (out["early"], out["read"]) == (out["first"], out["first"] + 1)
     assert out["focused"] == "c2" and out["same"]
-    assert out["downloads"][0] == "Nearly there" and out["films"] == 13
+    assert out["downloads"][0] == "Almost ready" and out["films"] == 13
     assert out["errors"] == []
 
 
@@ -183,7 +183,8 @@ def test_home_read_again_lowers_no_count_it_cannot_tell_whole() -> None:
 
 
 @pytest.mark.parametrize(
-    ("how", "reads"), [("listed", 1), ("late", 2), ("never", 2), ("first", 1), ("none", 0)]
+    ("how", "reads"),
+    [("listed", 1), ("late", 2), ("never", 2), ("first", 1), ("busy", 2), ("none", 0)],
 )
 def test_back_on_home_after_a_get_the_downloads_row_alone_is_read_at_once(how, reads) -> None:
     out = _run("due", how)
@@ -192,3 +193,19 @@ def test_back_on_home_after_a_get_the_downloads_row_alone_is_read_at_once(how, r
     assert out["focused"] == ("f2" if how == "first" else "c2")
     assert out["heads"] == ["Continue watching", "Downloads", "Films"]
     assert ("tmdb-movie-9" in out["downloads"]) == (how in ("listed", "late", "first"))
+
+
+@pytest.mark.parametrize("how", ["home", "gone", "row"])
+def test_an_older_answer_never_brings_the_old_downloads_row_back(how) -> None:
+    out = _run("older", how)
+    assert out["errors"] == []
+    assert "tmdb-movie-9" in out["downloads"]
+    assert out["heads"] == ["Continue watching", "Downloads", "Films"] == out["newer"]
+    # The other rows of a Home that comes late are taken all the same.
+    assert out["films"] == (12 if how == "row" else 13)
+
+
+def test_a_late_downloads_row_is_not_put_over_a_newer_home_that_has_none() -> None:
+    out = _run("older", "late")
+    assert out["errors"] == []
+    assert out["heads"] == ["Continue watching", "Films"] == out["newer"]

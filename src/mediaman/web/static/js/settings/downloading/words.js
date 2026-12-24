@@ -116,6 +116,12 @@
   function check(what, label, look) { return ['check:' + what, label, look || 'primary']; }
   function go(view, label, look) { return ['go:' + view, label, look || 'primary']; }
 
+  /* What mediaman does in NZBGet by itself: under way, or what it waits for. */
+  function settingUp(p) {
+    return alone(p.what === 'setting' ? 'mediaman is setting NZBGet up' : 'NZBGet is still to be set up', p.text,
+      { brief: p.text, lead: ['go', 'Not ready yet'] });
+  }
+
   function form(field, label, value, help, confirm, save, again, why) {
     return { field: field, label: label, value: value || '', help: help || '', submit: 'Save and check',
       confirm: { title: confirm, descText: why || KEYS_WHY }, save: save, again: again };
@@ -308,20 +314,14 @@
     nzbget_news_unproven: function () {
       return alone('The news server isn’t proven yet', 'The next download will show whether it works.');
     },
-    nzbget_renames: function (p, data) {
-      var can = !!(data.nzbget && data.nzbget.can_stop_renaming);
+    nzbget_renames: function (p) {
+      if (p.level === 'wait') return settingUp(p);
       return alone('NZBGet can lose episodes from a season pack',
-        'It gives files with scrambled names the name of the download. In a pack, that is one name for every episode, ' +
-        'and each one replaces the last. mediaman names files itself, so NZBGet need not.', {
+        'It gives every episode of a pack the same name, and each one replaces the last.' + (p.what ? ' ' + p.text : ''), {
           nav: 'NZBGet can lose episodes',
-          todo: can ? 'mediaman can switch that off: it writes NZBGet’s settings and restarts NZBGet.' : STOP_RENAMING,
-          acts: can ? [['stop-renaming', 'Switch it off for me', 'primary'], ['visit', 'Open NZBGet', 'ghost']]
-            : [check('nzbget', 'Check again'), ['visit', 'Open NZBGet', 'ghost']]
+          todo: p.what ? '' : STOP_RENAMING,
+          acts: [check('nzbget', 'Check again'), ['visit', 'Open NZBGet', 'ghost']]
         });
-    },
-    nzbget_second: function (p, data) {
-      return alone('Two NZBGets came over', '',
-        { brief: data.nzbget ? 'mediaman uses ' + host(data.nzbget.url) + '.' : '' });
     },
 
     indexer_key: function (p, data) {
@@ -398,15 +398,25 @@
     category_missing: function (p, data) {
       var all = p.level === 'stop';
       var several = (p.kinds || []).length > 1;
-      var can = !!(data.nzbget && data.nzbget.can_add_categories);
       var page = BASE + '/library-' + ((p.kinds || [])[0] || 'movie');
-      return folder(p, all ? 'NZBGet doesn’t know your libraries yet' : 'NZBGet has no place for ' + kindsOf(p),
-        'It needs a category for ' + (several ? 'each one' : 'it') + ', so it knows where to put the files. ' +
-        (can ? 'mediaman can add ' + (several ? 'them' : 'it') + ': that writes NZBGet’s settings and restarts NZBGet.'
-          : 'Add ' + (several ? 'them' : 'it') + ' in NZBGet.'), {
-          acts: can ? [['cats:' + (p.kinds || []).join(','), several ? 'Add them for me' : 'Add it for me', 'primary'],
-            go(page, 'Show me how', 'ghost')] : [go(page, 'Show me how')]
+      if (p.level === 'wait') return settingUp(p);
+      if (p.what === 'nzbget_blind') {
+        return folder(p, 'NZBGet sees your folders under another name', p.text, {
+          todo: 'Say what NZBGet calls it, under Folders with two names.',
+          acts: [go(BASE + '/nzbget', 'Tell mediaman'), check('nzbget', 'Check again', 'ghost')]
         });
+      }
+      // Why mediaman cannot add them by itself.
+      if (p.what) {
+        return folder(p, all ? 'mediaman can’t set NZBGet up' : 'NZBGet has no place for ' + kindsOf(p), p.text, {
+          todo: all ? 'Until then nothing is sent to it.' : '',
+          acts: [check('nzbget', 'Check again'), go(page, 'Do it by hand', 'ghost')]
+        });
+      }
+      return folder(p, all ? 'NZBGet doesn’t know your libraries yet' : 'NZBGet has no place for ' + kindsOf(p),
+        'It needs a category for ' + (several ? 'each one' : 'it') + ', so it knows where to put the files.' +
+          ((data.problems || []).some(function (x) { return x.code === 'folder_unseen'; }) ? ' mediaman adds it once it can see NZBGet’s folder.' : ''),
+        { acts: [go(page, 'Show me how')] });
     },
     folder_unseen: function (p) {
       var title = 'mediaman can’t see NZBGet’s folder';
@@ -532,7 +542,7 @@
      is no trouble. */
   function tone(p) {
     if (p.level === 'stop') return 'bad';
-    return p.level === 'setup' || p.code === 'nzbget_second' ? 'off' : 'care';
+    return p.level === 'setup' ? 'off' : 'care';
   }
 
   /* The line above a lead's title. */
@@ -619,7 +629,7 @@
     var state = client.state;
     if (!client.enabled || state === 'off') return [offTone(data, 'nzbget_off'), 'Switched off'];
     if (data.checking) return ['', 'Checking…'];
-    if (state === 'ok' || state === 'nzbget_second') return ['ok', host(client.url)];
+    if (state === 'ok') return ['ok', host(client.url)];
     if (state === 'nzbget_renames') return ['care', 'Can lose episodes'];
     if (state === 'nzbget_down') {
       var down = problemsOf(data, 'nzbget').filter(function (p) { return p.code === state; })[0];
@@ -669,55 +679,7 @@
     return [p ? tone(p) : 'care', known || (p && p.text ? p.text : 'Needs a look')];
   }
 
-  /* ── Changing NZBGet's settings ── */
-
-  // Why they were not changed, or what is left to do: title, text, and what can be pressed next.
-  // `byHand` says that pressing again cannot help, so it is to be done in NZBGet.
-  var REFUSALS = {
-    nzbget_old: ['This NZBGet is too old for that',
-      'NZBGet older than 25.4 can lose settings when another program saves them.', ['check', 'visit'], true],
-    nzbget_refused: ['mediaman left NZBGet’s settings alone',
-      'It could not save them back unchanged, so nothing was changed.', ['check', 'visit'], true],
-    nzbget_login: ['This login may not change NZBGet’s settings',
-      'NZBGet keeps that to its main login.', ['check', 'visit'], true],
-    nzbget_adding: ['NZBGet’s settings are already being changed',
-      'This takes a minute or so. The page shows how it went by itself.', []],
-    nzbget_busy: ['NZBGet is downloading',
-      'mediaman has to restart it for this. Try again when nothing is downloading or being unpacked.', ['again']],
-    nzbget_paused: ['NZBGet is paused',
-      'mediaman has to restart it for this, which would end the pause. Resume it, then try again.', ['resume', 'again']],
-    nzbget_unloaded: ['NZBGet has settings it has not loaded',
-      'Nothing was changed. Reload it in NZBGet, then try again, or do it by hand.', ['again', 'visit'], true],
-    nzbget_start_options: ['NZBGet’s login is not the one in its settings file',
-      'Most likely Docker gives NZBGet its login as it starts. mediaman leaves such a file alone, so nothing was changed.',
-      ['check', 'visit'], true],
-    nzbget_changed: ['Someone saved NZBGet’s settings just now',
-      'mediaman left theirs as they are. Look at them in NZBGet, then try again.', ['again', 'visit']],
-    // The server's words: whether it can still put them back, only it knows.
-    nzbget_unsure: ['Check NZBGet’s settings before you restart it', '', ['again', 'visit'], false, 'bad'],
-    nzbget_restart: ['Saved. NZBGet needs a restart',
-      'Restart NZBGet when nothing is downloading, then check again.', ['check', 'visit']],
-    nzbget_not_back: ['Saved, but NZBGet hasn’t come back',
-      'Restart NZBGet, then check again.', ['check', 'visit'], false, 'bad'],
-    nzbget_left_paused: ['Saved, but NZBGet is paused',
-      'It stayed paused after its restart. Resume it; its settings may hold an error.', ['resume', 'visit']]
-  };
-
-  /* A refusal to change them. The server's words stand where a code is not known here, and
-     where they say which setting is in the way. */
-  function refusal(code, message) {
-    var known = Object.prototype.hasOwnProperty.call(REFUSALS, code) ? REFUSALS[code]
-      : ['That didn’t work', '', ['again']];
-    // The page says how it is done by hand.
-    var text = code === 'nzbget_refused' && message
-      ? message.replace(/(, or|\.) do it by hand\.$/i, '.') : known[1];
-    return { title: known[0], text: text || message || '', next: known[2], byHand: !!known[3], tone: known[4] || 'care' };
-  }
-
   MM.settings.downloadingWords = {
-    refusal: refusal,
-    STOP_RENAMING: STOP_RENAMING,
-    refusalCodes: Object.keys(REFUSALS),
     KINDS: KINDS,
     codes: Object.keys(PROBLEMS),
     problem: problem,

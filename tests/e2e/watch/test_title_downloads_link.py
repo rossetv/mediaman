@@ -44,7 +44,7 @@ def test_following_a_downloading_title_to_downloads_shuts_the_card_and_leaves_th
 
         seen = page.evaluate(
             """() => {
-              const panel = document.querySelector('.dlp__panel');
+              const panel = document.querySelector('.dlp .you__panel');
               const r = panel.getBoundingClientRect();
               const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 40);
               return { front: !!hit && panel.contains(hit),

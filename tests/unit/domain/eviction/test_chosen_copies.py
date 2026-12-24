@@ -36,11 +36,10 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import load_context
-from mediaman.domain.eviction import press, run
+from mediaman.domain.eviction import run
 from mediaman.web.repository.history import Filters, history_page, viewer_for
 from mediaman.web.routes.history import _build_item
 from tests.helpers.factories import insert_media_item
-from tests.unit.domain.eviction.test_press import gone, home, names, show  # noqa: F401
 from tests.unit.domain.eviction.test_room_for_downloads import (  # noqa: F401 - fixtures
     ISO,
     KEEP,
@@ -321,19 +320,6 @@ def test_nothing_goes_for_a_chosen_copy_whose_room_cannot_all_be_made(chosen):
     assert chosen.world.evicts() == 0
     assert chosen.world.notice(str(chosen.world.library))[:2] == ("waiting", "for:Glass Harbour")
     assert [q.ref for q in chosen.engine().queue()] == [ref]
-
-
-def test_with_eviction_off_an_admin_can_have_room_made_for_a_chosen_copy(chosen, home):  # noqa: F811
-    ref = chosen.pick()
-    assert home.evicts() == 0
-
-    shown = show(home, FILM, ref)
-    assert names(shown) and "own" not in names(shown)
-    press.place(home.conn, shown, by="sam", now=home.now)
-    home.run_pass()
-    assert gone(home) == set(names(shown)) and chosen.file.exists()
-    chosen.look()
-    assert chosen.indexer.fetched == ["g"]
 
 
 @pytest.mark.parametrize("how", ["stop", "cancel", "not wanted", "file gone", "days"])

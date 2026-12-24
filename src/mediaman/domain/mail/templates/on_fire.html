@@ -1,0 +1,8 @@
+{%- import "_mail_base.html" as m -%}
+{%- call m.shell(subject,preview,site) -%}
+{%- call m.card() -%}{%- call m.cell("32px 32px 32px") -%}
+{{ m.h1(subject) }}{{ m.line(preview,"t2",12) }}
+{%- if url %}{{ m.go(url,"Open Settings") }}{% endif %}
+{%- endcall -%}{%- endcall -%}
+{{ m.foot("You get this because you’re an admin of this mediaman.") }}
+{%- endcall -%}

@@ -412,10 +412,9 @@ class LiveEngine:
             read_at=self.client_read_at(),
             patient=True,
         )
-        # A second client saved is nothing wrong, only something Settings can tidy.
         on = self._parts.mode == "on"
         away = presence.disconnected(conn) if on else []
-        lines = [p.text for p in found.problems if p.code != "nzbget_second"]
+        lines = [p.text for p in found.problems]
         if on:
             # A library's folder is told of among the problems; here are the others.
             said = {p.path for p in found.problems if p.code == "library_away"}
@@ -1017,6 +1016,7 @@ class LiveEngine:
                         counted_from=progress.counted_from,
                     ),
                     gave_up=gave_up_at is not None,
+                    all_left_out=progress.all_left_out,
                 )
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))

@@ -64,8 +64,10 @@ OVERRULED = {
     "picture", "unknown_picture", "cinema_recording", "dolby_vision", "refused_word", "language",
     "size", "too_small", "upscaled", "not_wanted", "not_an_upgrade", "same_release",
     "copy_stopped", "file_kept", "lesser_copy", "may_be_another", "passed_over", "group_doubt",
-    "season_doubt", "dead_group",
+    "dead_group",
     "repost",
+    "before_home", "before_aired",
+    "like_a_wrong_one",
 }  # fmt: skip
 NEVER = {
     "unparsed", "wrong_title", "no_episode", "wrong_season", "raw_disc", "subtitle_pack",

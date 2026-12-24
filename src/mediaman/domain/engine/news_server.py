@@ -138,19 +138,23 @@ def unproven(conn: sqlite3.Connection) -> bool:
     )
 
 
-def _send_again(conn: sqlite3.Connection, dead: Sequence[int], now: str) -> None:
-    unsent = conn.execute(
+def unsent(conn: sqlite3.Connection) -> list[tuple[Unit, str]]:
+    """What a search found last and could not send, each with why it was searched for."""
+    jobs = conn.execute(
         "SELECT kind, title_id, season_number, reason FROM engine_search_jobs"
         " WHERE outcome = ? AND id IN (SELECT MAX(id) FROM engine_search_jobs"
         # A copy a person chose, kept beside the searches, is none.
         " WHERE reason != 'chosen' GROUP BY kind, title_id, season_number)",
         (NOT_SENT,),
     ).fetchall()
+    return [(Unit(j["kind"], j["title_id"], j["season_number"]), j["reason"]) for j in jobs]
+
+
+def _send_again(conn: sqlite3.Connection, dead: Sequence[int], now: str) -> None:
+    jobs = unsent(conn)
     _give_back(conn, None, dead, now)
-    # What a search found last and could not send is searched for again.
-    for job in unsent:
-        unit = Unit(job["kind"], job["title_id"], job["season_number"])
-        enqueue(conn, unit, job["reason"], now)
+    for unit, reason in jobs:
+        enqueue(conn, unit, reason, now)
 
 
 def try_again(conn: sqlite3.Connection, *, now: str) -> None:

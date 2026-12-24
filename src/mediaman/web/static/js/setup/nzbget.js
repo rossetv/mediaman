@@ -1,7 +1,8 @@
 /**
  * setup/nzbget.js — the Downloads part: NZBGet's login, then four checks, each with what puts it
- * right. connect.js saves and checks, and words.js has the words for what is wrong, so setup says
- * what Settings says.
+ * right. mediaman adds its categories to NZBGet by itself, and the last check waits for that.
+ * connect.js saves and checks, and words.js has the words for what is wrong, so setup says what
+ * Settings says.
  *
  * Requires: setup/ui.js, core/reauth.js, settings/downloading/{words,connect}.js.
  */
@@ -18,8 +19,36 @@
      what was typed is not at fault. */
   var SIGN_IN = { nzbget_never: 'url', nzbget_address: 'url', nzbget_login: 'password', nzbget_password_unreadable: 'password' };
   var STEP_MS = 250;
+  /* How often NZBGet is looked at again while something is being set in it, or is to be put right. */
+  var AGAIN_MS = 3000;
 
   function words(p, data) { return MM.settings.downloadingWords.problem(p, data); }
+
+  /* What mediaman is setting in NZBGet, is still to set, or could not, though downloads go on. */
+  function aside(data) {
+    return (data.problems || []).filter(function (p) {
+      return p.code === 'nzbget_renames' || p.code === 'category_missing' && p.level === 'wait';
+    })[0];
+  }
+
+  function setting(data) {
+    var p = aside(data);
+    return !!p && p.what === 'setting';
+  }
+
+  /* Reads downloading again and again while the stage is drawn, until fn(data) says it is enough. */
+  function follow(body, fn) {
+    var ctx = body.ctx, live = body.live();
+    function read() {
+      if (document.hidden) { again(); return; }
+      MM.api.get(API).then(function (data) {
+        if (!live()) return;
+        if (!fn(data)) again();
+      }, function () { if (live()) again(); });
+    }
+    function again() { body.after(AGAIN_MS, MM.api.poll ? MM.api.poll(read) : read); }
+    again();
+  }
 
   /* What is wrong, under the check it fails. A limit that passes by itself, and a folder mediaman
      may not delete from, stop no download. */
@@ -27,13 +56,18 @@
     var out = { in: [], news: [], keep: [], cats: [] };
     (data.problems || []).forEach(function (p) {
       /* Only the next download proves a news server: no press here would settle it. */
-      if (p.level === 'wait' || p.code === 'may_not_delete' || p.code === 'nzbget_news_unproven') return;
+      if (p.level === 'wait' || p.code === 'nzbget_renames' || p.code === 'may_not_delete' || p.code === 'nzbget_news_unproven') return;
       if (p.code === 'nzbget_no_news' || p.code === 'nzbget_news_server') out.news.push(p);
       else if (p.code === 'nzbget_no_history') out.keep.push(p);
       else if (p.about === 'nzbget') out.in.push(p);
       else if (p.about === 'library' || p.about === 'folder') out.cats.push(p);
     });
     return out;
+  }
+
+  /* The problems as far as a change in them is news. */
+  function gist(data) {
+    return JSON.stringify((data.problems || []).map(function (p) { return [p.code, p.level, p.what, p.kinds]; }));
   }
 
   function allWell(data) {
@@ -46,6 +80,7 @@
     /* What came with the page and was never asked of NZBGet is no answer about it. */
     if (!data || data.checking) return 'unread';
     if (!data.nzbget) return 'ask';
+    if (setting(data)) return 'checking';
     return allWell(data) ? 'done' : 'result';
   }
 
@@ -162,10 +197,23 @@
           if (!data || !data.nzbget) { body.go(start(ctx)); return; }
           var f = found(data);
           var shut = f.in.some(function (p) { return p.code !== 'nzbget_paused'; });
-          var i = 0;
+          var i = 0, held = setting(data);
           (function next() {
             if (i === CHECKS.length) { finish(data, note); return; }
             var key = CHECKS[i][0];
+            if (key === 'cats' && held) {
+              set(i, 'now'); // the row's own line says what is being done
+              follow(body, function (now) {
+                if (setting(now)) return false;
+                ctx.downloading = data = now;
+                ctx.emit();
+                f = found(data);
+                held = false;
+                next();
+                return true;
+              });
+              return;
+            }
             set(i, f[key].length ? 'bad' : shut && key !== 'in' ? 'wait' : 'ok');
             i += 1;
             if (ui.still()) { next(); return; }
@@ -186,7 +234,7 @@
             return;
           }
           setup.lookFirst(ctx);
-          body.after(STEP_MS, function () { body.done('NZBGet is connected'); });
+          body.after(STEP_MS, function () { body.done(['NZBGet is connected'].concat(data.nzbget.set || []).join('. ')); });
         }
 
         work.then(function () {
@@ -198,7 +246,7 @@
     };
   }
 
-  /* The names and folders to type into NZBGet, for each library it has no category for. */
+  /* The names and folders to type into NZBGet by hand, for each library it has no category for. */
   function byHand(data) {
     var missing = (data.libraries || []).filter(function (l) { return l.state === 'category_missing'; });
     return '<p>Settings, Categories. Add ' + (missing.length === 1 ? 'this one' : 'these') + ', then save and reload NZBGet:</p>' +
@@ -216,16 +264,20 @@
     /* A fault of the folders, or of Plex, which they come from, is put right in the Plex row. */
     var unfiled = f.cats.length && !f.news.length && !f.keep.length &&
       f.cats.every(function (p) { return p.code === 'no_folders' || p.about === 'folder'; }) && f.cats[0];
-    var kinds = f.cats.reduce(function (all, p) { return p.code === 'category_missing' ? all.concat(p.kinds) : all; }, []);
-    /* The other name of a folder first: mediaman adds no category until it can read them. */
-    var can = kinds.length > 0 && client.can_add_categories && !unseen;
-    var mapping = unseen && words(unseen, data).form;
+    var missing = f.cats.some(function (p) { return p.code === 'category_missing'; });
+    /* The other way round: a folder of ours that NZBGet does not have under our name for it. */
+    var blind = !unseen && f.cats.filter(function (p) { return p.what === 'nzbget_blind' && p.path; })[0];
+    var asks = unseen || blind;
+    var mapping = unseen ? words(unseen, data).form : blind && {
+      label: 'What NZBGet calls ' + blind.path, help: 'NZBGet looks for it before anything is set.',
+      again: 'NZBGet doesn’t see that one either.', confirm: { title: 'Save this folder name?' }
+    };
 
     function under(p, i) {
       var w = words(p, data);
-      var out = '<p>' + (i ? '<b>' + esc(w.title) + '.</b> ' : '') + esc(w.text) + (w.todo ? ' ' + esc(w.todo) : '') + '</p>';
+      var out = '<p>' + (i ? '<b>' + esc(w.title) + '.</b> ' : '') + esc(w.text) + (w.todo && p !== blind ? ' ' + esc(w.todo) : '') + '</p>';
       if (p.code === 'nzbget_no_history') out += '<div class="fs-cat"><span>KeepHistory</span>' + ui.copy('30') + '</div>';
-      if (p === unseen) {
+      if (p === asks) {
         out += '<div class="fs-map">' + ui.field({ name: 'path', label: esc(mapping.label), help: mapping.help, mono: true,
           error: d.again ? mapping.again : '' }) + '</div>';
       }
@@ -235,16 +287,18 @@
     var lines = CHECKS.map(function (c) {
       var problems = f[c[0]];
       if (!problems.length) return line(shut && c[0] !== 'in' ? 'wait' : 'ok', c[1]);
-      var hand = c[0] === 'cats' && kinds.length && !can ? '<div class="fs-tell">' + byHand(data) + '</div>' : '';
-      return line('bad', esc(words(problems[0], data).title), problems.map(under).join('') + hand);
+      return line('bad', esc(words(problems[0], data).title), problems.map(under).join(''));
     });
 
     var again = '<button type="button" class="btn btn--ghost btn--lg" data-go="checking">Check again</button>';
     var login = '<button type="button" class="btn btn--ghost btn--lg" data-go="ask">Change the login</button>';
     var sign = f.in[0];
     function primary(label) { return '<button type="submit" class="btn btn--primary btn--lg">' + label + '</button>'; }
-    var press, acts, after = '';
-    if (sign && sign.code === 'nzbget_off') {
+    var press, acts;
+    if (asks) {
+      /* First of all, as nothing else saves what is typed for it. */
+      acts = primary('Save and check') + again;
+    } else if (sign && sign.code === 'nzbget_off') {
       press = ['Switching on…', 'Switch NZBGet on?', function () { return MM.api.put('/api/engine/clients/' + client.id, { enabled: true }); }];
       acts = primary('Switch it on') + login;
     } else if (sign && sign.code === 'nzbget_paused') {
@@ -252,12 +306,6 @@
       acts = primary('Resume') + again;
     } else if (sign && SIGN_IN[sign.code]) {
       acts = '<button type="button" class="btn btn--primary btn--lg" data-go="ask">Change the login</button>' + again;
-    } else if (!sign && unseen) {
-      acts = primary('Save and check') + again;
-    } else if (!sign && can) {
-      press = ['Adding…', 'Add the categories?', function () { return MM.api.post(API + '/categories', { kinds: kinds }); }];
-      acts = primary('Set it up for me') + again;
-      after = 'NZBGet restarts.';
     } else if (!sign && unfiled) {
       var go = unfiled.code !== 'no_folders' ? 'Check its libraries' : unfiled.what === 'plex' ? 'Connect Plex' : 'Choose their folders';
       acts = '<button type="button" class="btn btn--primary btn--lg" data-plex data-first>' + go + '</button>';
@@ -268,30 +316,41 @@
     var forget;
     return {
       wire: function (form) {
-        if (unseen) forget = ui.draft(form, 'folder ' + unseen.path);
+        if (asks) forget = ui.draft(form, 'folder ' + asks.path);
         var plex = form.querySelector('[data-plex]');
         if (plex) plex.addEventListener('click', function () { ctx.show('plex'); });
+        /* Put right in NZBGet, the part goes on without a press. A folder being typed is left alone. */
+        if (!asks) {
+          follow(body, function (now) {
+            if (gist(now) === gist(data)) return false;
+            var held = form.contains(document.activeElement);
+            ctx.downloading = now;
+            ctx.emit();
+            body.go('checking', { work: Promise.resolve() });
+            if (held) body.focus();
+            return true;
+          });
+        }
       },
       html: (d.note ? ui.msg(esc(d.note), '', 'warn') : '') + list(lines) +
-        (can ? '<details class="fold-more"><summary>I’d rather do it myself' + ui.icon('i-chevron-down') + '</summary><div class="fs-tell">' + byHand(data) + '</div></details>' : '') +
-        '<p class="fs-bad" role="alert"></p>' +
-        /* With words under the buttons, the buttons are placed here to go before them. */
-        (after ? '<div class="fs-acts">' + acts + '</div><p class="fs-note">' + after + '</p>' : ''),
-      acts: after ? '' : acts,
+        (missing && !asks ? '<details class="fold-more"><summary>Add them by hand' + ui.icon('i-chevron-down') + '</summary><div class="fs-tell">' + byHand(data) + '</div></details>' : '') +
+        '<p class="fs-bad" role="alert"></p>',
+      acts: acts,
       submit: function (form, btn) {
         if (btn.disabled) return;
         var request = press && press[2], label = press && press[0], confirm = press && { title: press[1] };
         if (!press) {
           var value = ui.val(form, 'path');
-          if (value.charAt(0) !== '/') { ui.refuse(form, 'path', value ? 'Type the whole path, starting with a slash.' : 'Enter the folder.'); return; }
+          if (!/^(\/|[a-z]:)/i.test(value)) { ui.refuse(form, 'path', value ? 'Type the whole path, starting with a slash.' : 'Enter the folder.'); return; }
           label = 'Checking…';
           confirm = mapping.confirm;
           request = function () {
-            return MM.api.post('/api/engine/path-mappings', { client_id: client.id, remote_prefix: unseen.path, local_prefix: value });
+            return MM.api.post('/api/engine/path-mappings', 
+              { client_id: client.id, remote_prefix: blind ? value : unseen.path, local_prefix: blind ? blind.path : value });
           };
         }
         var at = document.activeElement, held = form.contains(at), live = body.live(), undo = ui.busy(btn, label);
-        /* NZBGet may take long to restart, and a button held off keeps no keyboard: the checks do. */
+        /* A button held off keeps no keyboard: the checks do. */
         var checks = form.querySelector('.fs-checks');
         if (held) {
           checks.setAttribute('tabindex', '-1');
@@ -337,9 +396,13 @@
       ask: ask,
       checking: checking,
       result: result,
-      done: function () {
+      done: function (body) {
+        var data = body.ctx.downloading, p = data && aside(data);
+        var under = p ? words(p, data).text : (data && data.nzbget && data.nzbget.set) || '';
         return {
-          html: list(CHECKS.map(function (c) { return line('ok', c[1]); })),
+          html: list(CHECKS.map(function (c) {
+            return c[0] === 'cats' && under ? line(p ? 'wait' : 'ok', c[1], '<p>' + esc(under) + '</p>') : line('ok', c[1]);
+          })),
           acts: '<button type="button" class="btn btn--secondary btn--lg" data-go="checking" data-first>Check again</button>' +
             '<button type="button" class="btn btn--ghost btn--lg" data-go="ask">Change the login</button>',
         };

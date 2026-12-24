@@ -1,13 +1,15 @@
 /* Watch page: the row of what the person asked to download and has not watched,
  * under the lead. A title still to come has its poster grey, filling with colour
- * from its foot as it arrives, and one that can be played has its Play button on
- * the poster. The row's own answer says which titles are in it; the header's
- * strip (downloading.js) says how far each has come, so this asks nothing on a
- * timer. It loads after the page, follows what is watched, asked for or arrives
+ * from its foot as it arrives, says what its row in the Downloads panel says and
+ * opens the panel there; one that can be played has its Play button on the
+ * poster, and plays. The row's own answer says which titles are in it; the
+ * header's strip (downloading.js) says how each stands, so this asks nothing on
+ * a timer. It loads after the page, follows what is watched, asked for or arrives
  * while the page is open, and is not there when it has nothing to show. What
  * stands in Continue watching is not repeated in it.
  * Needs downloading.js, downloads/say.js, watch/core.js, watch/address.js, watch/keep.js, watch/marks.js,
- * watch/search.js, watch/grid.js, watch/expand.js and watch/browse.js.
+ * watch/search.js, watch/grid.js, watch/expand.js, watch/browse.js and, for
+ * a press, downloads/panel.js.
  */
 (function () {
   'use strict';
@@ -24,23 +26,20 @@
   var ROW_MAX = 20; // the rest are in the grid
   var NEW_DAYS = 14;
   var DAY_MS = 86400000;
-  // By what say.js calls it: what the title's own page does, short.
-  var SHORT = { 'Looking for a copy': 'Looking' };
   var AGAIN_MS = 5000; // at least, from one asking to the next
   var SWEEP_MS = 1400; // past the arrival's animations
   var FILL_MS = 750; // past the colour's run to the top
   var SETTLE_MS = 900; // a card just marked shows its mark before it goes
   // What a card asked for may change without being drawn anew.
-  var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'play', 'says'];
+  var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'comes', 'play', 'says'];
   var anchor = core.byId('watch-asked');
 
   var section = null;
   var known = []; // what the server last said
   var items = []; // as they are shown
-  var own = {}; // the strip's own titles, by key
-  var outage = null;
-  var setup = ''; // why nothing is searched for yet
-  var heardOf = null; // which of the strip's titles there were, and which were ready
+  var waits = {}; // the strip's rows, as the panel lists them, by key
+  var chip = null; // and what is over all of them
+  var heardOf = null; // which of the strip's titles there were
   var there = {}; // whether each card on the row was ready when last drawn
   var due = null; // the timer of an asking that something called for
   var dueOwn = false; // what called for it is the person's own doing
@@ -60,59 +59,41 @@
     return days < NEW_DAYS ? days : null;
   }
 
-  /* How the title stands: what the strip last said of it, else what the row's own answer did. */
+  /* What is there of a title that nothing more is coming for. */
+  function readyLine(item) {
+    var note = item.ready_note;
+    if (note) {
+      // The server's note of what is there is a sentence, and a card has room for its count alone.
+      var here = /^(\d+) of (\d+) /.exec(note);
+      var words = here ? window.MM.downloads.ready({ ready: Number(here[1]), of: Number(here[2]) })
+        : note;
+      return { line: words, said: note };
+    }
+    var days = daysHere(item);
+    if (days !== null) return { line: 'Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), dot: true };
+    return { line: item.started ? 'Started' : 'Ready' };
+  }
+
+  /* How the title stands. While it is waited for, the panel's row says it; else what the row's
+     own answer says, and nothing is guessed. *done*: it can be watched. */
   function view(item) {
-    var live = own[item.key];
-    var v = { kind: item.kind === 'movie' ? 'film' : 'show', state: item.state, fill: 0, day: item.release_date, setup: setup };
-    if (live) {
-      ['state', 'group', 'told', 'stuck', 'sought', 'percent', 'minutes', 'ready', 'of', 'several', 'looking', 'play'].forEach(function (name) { v[name] = live[name]; });
-      v.fill = live.fill || 0;
-      v.day = live.day || item.release_date;
-      // The strip offers only what just came; what is there plays without that.
-      v.play = v.play || item.play;
-    } else if (item.state === 'ready') {
-      v.fill = 100;
-      v.play = item.play;
-    } else if (item.state === 'arriving') {
-      v.state = 'ready';
-      v.arriving = true;
-      v.fill = 100;
-    } else if (item.state === 'downloading' && (item.download_state || 'downloading') === 'downloading') {
-      v.percent = item.download_pct;
-      v.fill = item.download_pct || 0;
-    } else if (item.state === 'downloading' && item.download_state !== 'queued') {
-      v.state = item.download_state;
-    } else if (item.state !== 'coming') {
-      v.state = 'queued';
-      v.unsure = true; // waiting its turn or still looked for
+    var D = window.MM.downloads;
+    var row = waits[item.key];
+    if (row) {
+      var told = D.tell(row, D.over(chip));
+      var some = row.ready > 0 ? row.ready + ' ready · ' : '';
+      return {
+        state: row.state, fill: row.percent, line: some + told.short, said: told.said && some + told.said,
+        play: row.play || item.play, moving: !told.still && (row.state === 'downloading' || row.state === 'placing')
+      };
     }
-    return v;
-  }
-
-  function isThere(v) { return v.state === 'ready' && !v.arriving; }
-
-  /* The server's note of what is there is a sentence, and a card has room for its count alone. */
-  function short(note) {
-    var here = /^(\d+ of \d+) episodes? (?:is|are) ready/.exec(note);
-    return here ? here[1] + ' ready' : note;
-  }
-
-  /* [what it says, whether with the dot of one just arrived, what is read out where that is more] */
-  function says(item, v) {
-    if (isThere(v)) {
-      if (item.state !== 'ready') return ['Ready to watch'];
-      // Only some episodes are coming: how many are here says more than when they came.
-      if (item.ready_note) return [short(item.ready_note), false, item.ready_note];
-      var days = daysHere(item);
-      if (days !== null) return ['Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), true];
-      return [item.started ? 'Started' : 'Ready to watch'];
-    }
-    // Of several seasons coming, one's count would pass for the show's.
-    if (v.play) return [v.several ? 'Some ready' : v.ready > 0 && v.ready < v.of ? v.ready + ' of ' + v.of + ' ready' : 'Ready to watch'];
-    // The strip does not list it: the row's own answer says how it stands, and nothing is guessed.
-    if (v.unsure) return [outage ? 'On hold' : SHORT[item.says] || item.says || 'Looking'];
-    var text = window.MM.downloads.pill(v, outage).text;
-    return [SHORT[text] || text];
+    if (item.state === 'ready') return Object.assign({ state: 'ready', fill: 100, done: true, play: item.play, fresh: daysHere(item) !== null }, readyLine(item));
+    // There, but not yet in Plex.
+    if (item.state === 'arriving') return { state: 'arriving', fill: 100, line: D.tell({ state: 'placing', percent: 100 }, D.over(chip)).short };
+    var fill = item.state === 'downloading' ? item.download_pct || 0 : 0;
+    // The day is the server's own word, in the panel's words for it.
+    var line = item.state === 'coming' && item.comes ? item.comes : item.says || '';
+    return { state: item.state, fill: fill, line: line };
   }
 
   function mark(card, name, wanted, make) {
@@ -172,34 +153,63 @@
   function paint(card, item) {
     var v = view(item);
     var fill = Math.max(0, Math.min(100, Math.floor(v.fill)));
-    var days = daysHere(item);
-    var said = says(item, v);
     var line = card.querySelector('.asked-state');
     card.style.setProperty('--fill', String(fill));
     card.classList.toggle('is-filling', fill < 100);
-    card.classList.toggle('is-going', fill < 100 && !outage && (v.state === 'downloading' || v.state === 'almost_ready'));
+    card.classList.toggle('is-going', fill < 100 && !!v.moving);
     pictures(card, fill);
-    card.setAttribute('data-asked-state', days === null ? v.state : 'new');
-    mark(card, 'asked-new', days !== null, function () {
+    card.setAttribute('data-asked-state', v.fresh ? 'new' : v.state);
+    mark(card, 'asked-new', !!v.fresh, function () {
       var badge = el('span', 'watch-badge asked-new', 'New');
       badge.setAttribute('aria-hidden', 'true');
       return card.querySelector('.watch-card__poster').appendChild(badge);
     });
-    card.classList.toggle('is-soft', !isThere(v) && !v.play && v.state !== 'downloading' && v.state !== 'almost_ready');
-    var dot = !!said[1];
-    var whole = said[2] || '';
-    if (line.textContent !== said[0] + whole || !!line.querySelector('.asked-state__dot') !== dot) {
+    card.classList.toggle('is-soft', !v.done && !v.play && !v.moving);
+    var dot = !!v.dot;
+    var whole = v.said && v.said !== v.line ? v.said : '';
+    if (!line.firstChild || line.textContent !== v.line + whole || !!line.querySelector('.asked-state__dot') !== dot) {
       line.textContent = '';
+      // A long line is set smaller, to stay whole on a narrow card.
+      line.classList.toggle('is-long', v.line.length > 19);
       if (dot) line.appendChild(el('span', 'asked-state__dot'));
-      var text = line.appendChild(el('span', 'asked-state__text', said[0]));
+      var text = line.appendChild(el('span', 'asked-state__text', v.line));
       if (whole) {
         text.setAttribute('aria-hidden', 'true');
         line.appendChild(el('span', 'sr-only', whole));
       }
     }
-    var href = !v.arriving && v.play && v.play.indexOf('/watch/play/') === 0 ? v.play : null;
+    var href = item.state !== 'arriving' && plays(v.play) ? v.play : null;
     card.classList.toggle('is-playable', !!href);
     playButton(card, item, href);
+    address(card.querySelector('.watch-card__link'), v);
+  }
+
+  function plays(href) { return !!href && href.indexOf('/watch/play/') === 0; }
+
+  /* The card of one that is ready leads to the player, as its button does: address.js then adds
+     the way back. Not written again where it is the same, so that it keeps that. */
+  function address(link, v) {
+    if (!link.hasAttribute('data-page')) link.setAttribute('data-page', link.getAttribute('href') || '');
+    var to = v.done && plays(v.play) ? v.play : link.getAttribute('data-page');
+    if (link.getAttribute('data-to') === to) return;
+    link.setAttribute('data-to', to);
+    link.setAttribute('href', to);
+  }
+
+  /* One that is ready plays, one that is waited for opens Downloads at it. Any other press, and
+     one for a new tab, goes where the link leads. */
+  function pressed(e, item, link) {
+    if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    var v = view(item);
+    var chipButton = document.querySelector('.dl-chip');
+    var panel = window.MM.downloads.panel;
+    if (v.done && plays(v.play)) {
+      e.preventDefault();
+      window.location.assign(link.getAttribute('href'));
+    } else if (waits[item.key] && chipButton && panel) {
+      e.preventDefault();
+      panel.open(chipButton, chipButton.hasAttribute('data-admin'), link, item.key);
+    }
   }
 
   function card(item) {
@@ -213,6 +223,10 @@
     node.setAttribute('data-asked', item.key);
     var link = node.querySelector('.watch-card__link');
     link.insertBefore(el('span', 'asked-state'), link.querySelector('.watch-card__poster').nextSibling);
+    link.addEventListener('click', function (e) {
+      // As it stands now: the card outlives the answer it was drawn from.
+      pressed(e, byKey(items)[item.key] || item, link);
+    });
     paint(node, item);
     return node;
   }
@@ -257,7 +271,7 @@
     items.slice(0, ROW_MAX).forEach(function (item) {
       var node = card(item);
       if (node) strip.appendChild(node);
-      there[item.key] = isThere(view(item));
+      there[item.key] = !!view(item).done;
     });
     count();
   }
@@ -267,7 +281,7 @@
     var by = byKey(items);
     var arrived = cardsShown().filter(function (node) {
       var key = node.getAttribute('data-asked');
-      var now = isThere(view(by[key]));
+      var now = !!view(by[key]).done;
       var came = now && there[key] === false;
       there[key] = now;
       return came;
@@ -310,6 +324,15 @@
     return found;
   }
 
+  /* Every card of a title says the same, on the row and in its grid, however long that is open. */
+  function repaint() {
+    var by = byKey(items);
+    toArray(document.querySelectorAll('.watch-card--asked')).forEach(function (node) {
+      var item = by[node.getAttribute('data-asked')];
+      if (item) paint(node, item);
+    });
+  }
+
   /* Put *made* in *node*'s place, with the focus. One whose title has just come goes on from the
      picture on the screen, so its colour runs up from where it stood. */
   function replace(node, made, item) {
@@ -317,9 +340,11 @@
     var button = focus && focus.classList.contains('asked-play');
     var focused = node.contains(focus);
     var filling = node.classList.contains('is-filling') && !made.classList.contains('is-filling');
-    var shown = filling && node.querySelector('.asked-colour');
-    if (shown && !shown.hasAttribute('data-broken') && made.querySelector('.asked-colour')) {
-      made.querySelector('.asked-colour').replaceWith(shown);
+    var shown = node.querySelector('.asked-colour');
+    var drawn = made.querySelector('.asked-colour');
+    if (shown && drawn && !shown.hasAttribute('data-broken') && shown.getAttribute('src') === drawn.getAttribute('src')) drawn.replaceWith(shown);
+    else shown = null;
+    if (filling && shown) {
       ['.asked-grey', '.asked-edge'].forEach(function (part) {
         var old = node.querySelector(part);
         if (old) made.querySelector('.watch-card__poster').insertBefore(old, part === '.asked-grey' ? shown : made.querySelector('.watch-card__title'));
@@ -381,6 +406,7 @@
       if (focus && document.activeElement !== focus && section.contains(focus)) focus.focus({ preventScroll: true });
       play();
     }
+    repaint();
     arrivals();
     count();
     watch.expand.row(section);
@@ -413,7 +439,6 @@
       fresh = fresh.concat(known.filter(function (item) { return item.state !== 'ready' && !here[item.key]; }));
     }
     known = fresh;
-    setup = data.setup || '';
     put(known.filter(notContinued));
   }
 
@@ -439,16 +464,13 @@
      gone since the last one is for the row's own answer to place. */
   function heard(strip) {
     if (strip.lost) return; // what it said last stays
-    own = byKey(strip.own || []);
-    outage = (strip.chip && strip.chip.outage) || strip.outage || null;
-    var of = Object.keys(own).sort().map(function (key) { return key + ':' + (own[key].state === 'ready'); }).join();
+    waits = byKey(strip.rows || []);
+    chip = strip.chip;
+    var of = Object.keys(waits).sort().join();
     var changed = heardOf !== null && of !== heardOf;
     heardOf = of;
-    if (section && section.isConnected) {
-      var by = byKey(items);
-      cardsShown().forEach(function (node) { paint(node, by[node.getAttribute('data-asked')]); });
-      arrivals();
-    }
+    repaint();
+    if (section && section.isConnected) arrivals();
     if (changed) soon(0);
   }
 
@@ -510,7 +532,10 @@
     if (left.length < items.length) put(left);
     soon(SETTLE_MS); // what left it may have been watched, so the server is asked first
   });
-  document.addEventListener('mm:title-changed', function () { soon(0); });
+  // What was just asked for is the person's own doing: it stands first at once.
+  document.addEventListener('mm:title-changed', function (e) {
+    soon(0, !!e.detail && e.detail.download_state === 'queued');
+  });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) soon(0); });
   window.addEventListener('pageshow', function (e) { if (e.persisted) soon(0); });
 

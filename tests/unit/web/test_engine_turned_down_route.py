@@ -47,7 +47,7 @@ def _films(conn, count: int) -> None:
     ).lastrowid
     for number in range(1, count + 1):
         film = store.add_movie(
-            conn, tmdb_id=number, title=f"Film {number:03}", now=now.isoformat(),
+            conn, tmdb_id=number, title=f"Film {number:03}", year=2020, now=now.isoformat(),
             profile_id=profile,
         )  # fmt: skip
         searched = (now - timedelta(hours=1)).isoformat()

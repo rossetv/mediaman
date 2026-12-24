@@ -63,7 +63,6 @@ _CODES: dict[str, tuple[str, str]] = {
     "nzbget_no_news": ("get", "nzbget"),
     "nzbget_news_unproven": ("get", "nzbget"),
     "nzbget_renames": ("get", "nzbget"),
-    "nzbget_second": ("get", "nzbget"),
     "indexer_key": ("find", "indexer"),
     "indexer_key_unreadable": ("find", "indexer"),
     "indexer_address": ("find", "indexer"),
@@ -258,8 +257,6 @@ class Facts:
     indexers: tuple[IndexerFacts, ...] = ()
     #: The download client in use; None when none is switched on.
     nzbget: NzbgetFacts | None = None
-    #: Another download client is saved as well.
-    second_client: bool = False
     libraries: tuple[LibraryFacts, ...] = ()
     cannot_file: CannotFile | None = None
     #: Plex is connected.
@@ -311,14 +308,6 @@ def judge(facts: Facts) -> list[Problem]:
                 kinds=kinds,
                 path=paths[0],
                 folders=facts.may_not_delete,
-            )
-        )
-    if facts.second_client:
-        found.append(
-            _problem(
-                "nzbget_second",
-                "wait",
-                "More than one download client is saved; mediaman uses one of them.",
             )
         )
     found += [_gap(code) for code in gaps if code != "nzbget_off"]
