@@ -4,26 +4,7 @@ from __future__ import annotations
 
 from mediaman.domain.downloads.format import (
     format_relative_time,
-    normalise_for_match,
 )
-
-
-class TestNormaliseForMatch:
-    def test_lowercases_title(self):
-        assert normalise_for_match("DUNE") == "dune"
-
-    def test_punctuation_replaced_by_space(self):
-        assert normalise_for_match("married at first sight (AU)") == "married at first sight au"
-
-    def test_multiple_separators_collapsed(self):
-        assert normalise_for_match("The  Wire") == "the wire"
-
-    def test_empty_string_returns_empty(self):
-        assert normalise_for_match("") == ""
-
-    def test_strips_leading_trailing_spaces(self):
-        result = normalise_for_match("  Dune  ")
-        assert result == "dune"
 
 
 class TestFormatRelativeTime:

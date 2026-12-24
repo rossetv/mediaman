@@ -1,27 +1,6 @@
-"""Parsing and text-normalisation helpers for the downloads page."""
+"""Text helpers for the downloads page."""
 
 from __future__ import annotations
-
-import re
-import unicodedata
-
-_MATCH_NORMALISE = re.compile(r"[^a-z0-9]+")
-
-
-def normalise_for_match(title: str) -> str:
-    """Canonicalise a title for fuzzy matching against NZB names: strip Unicode Cf
-    characters (invisible joiners and marks that make identical-looking strings differ),
-    lowercase, and collapse non-alphanumeric runs to one space.
-
-    This stops punctuation drift such as "Married at First Sight (AU)" versus "Married
-    at First Sight AU" from orphaning episodes in the download queue.
-    """
-    s = (title or "").lower()
-    # Strip Unicode Cf (format) characters — invisible glue that can
-    # silently break equality checks between titles with/without BOM,
-    # zero-width joiners, or directional marks.
-    s = "".join(c for c in s if unicodedata.category(c) != "Cf")
-    return _MATCH_NORMALISE.sub(" ", s).strip()
 
 
 def format_relative_time(ts: float, now: float) -> str:
