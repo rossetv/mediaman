@@ -176,7 +176,10 @@
     }
     if (e) {
       // One nobody has asked for has no quality of its own to set.
-      out.push(e.quality_page ? row('quality', 'Quality', quality(e) || 'Not set', '', function () { MM.you.go(e.quality_page, { from: T.page.data().title }); })
+      out.push(e.quality_page ? row('quality', 'Quality', quality(e) || 'Not set', '', function (b) {
+          b.focus({ preventScroll: true }); // Safari leaves a pressed button without it, and Back gives it back
+          MM.you.go(e.quality_page, { from: T.page.data().title });
+        })
         : el('div', 'yo-row adm-row', [label('Quality'), el('span', 'yo-row__value', quality(e) || 'Not set')]));
       if (e.files) {
         out.push(opens(row('files', 'On disk', f.size || many(e.files, 'file'), '', function (b) { open(show ? seasonsView() : filesView(null), b); }), 'files'));

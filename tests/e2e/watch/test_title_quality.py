@@ -149,12 +149,15 @@ def test_the_row_opens_the_title_in_settings_and_back_shows_what_it_gets_now(
 ) -> None:
     _open(page, watch_state, ref)
     at = page.url
+    page.wait_for_selector(".adm-side:has-text('Full HD')")
+    # Once its picture has settled how high it stands.
+    capture.settle(page)
+    page.evaluate("() => { document.getElementById('ttl').scrollTop = 150; }")
     # Where it was scrolled to as the row was pressed.
     page.evaluate(
         "() => addEventListener('click', (e) => { if (e.target.closest('[data-k=quality]'))"
         " window.stood = document.getElementById('ttl').scrollTop; }, true)"
     )
-    page.wait_for_selector(".adm-side:has-text('Full HD')")
 
     _press_row(page)
     page.wait_for_selector(f"{PICKED}:has-text('Full HD')")
@@ -168,8 +171,10 @@ def test_the_row_opens_the_title_in_settings_and_back_shows_what_it_gets_now(
     page.go_back()
     _back_on_the_page(page, "4K, its own")
     assert page.url == at
+    # There again, but for the little it moves as it is read anew while it comes in.
+    assert page.evaluate("() => window.stood") > 100
     assert page.evaluate(
-        "() => Math.abs(document.getElementById('ttl').scrollTop - window.stood) < 2"
+        "() => Math.abs(document.getElementById('ttl').scrollTop - window.stood) < 60"
     )
     # One step more and the title is closed: nothing was left between.
     page.go_back()
