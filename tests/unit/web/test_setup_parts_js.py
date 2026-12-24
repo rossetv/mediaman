@@ -74,8 +74,14 @@ def test_a_folder_mediaman_cannot_see_is_asked_for_before_anything_is_saved():
 
 
 def test_what_there_is_to_know_of_a_chosen_folder_is_said_and_setup_goes_on():
-    seen = _out()["saidOfFolders"]
-    assert seen == {"told": ["/media/films is empty now."], "done": 1}
+    seen = _out()["saidOfFolders"]["empty"]
+    assert seen == {"told": ["Your library folders are empty now."], "done": 1}
+
+
+def test_a_folder_to_be_seen_to_stays_in_its_row_until_gone_on_from():
+    seen = _out()["saidOfFolders"]["faulty"]
+    assert (seen["told"], seen["done"], seen["after"]) == ([], 0, 1)
+    assert "/media/films isn’t connected" in seen["shown"]
 
 
 def test_the_line_over_the_libraries_says_where_new_titles_will_go():
