@@ -50,7 +50,7 @@ from mediaman.domain.engine.importing.run import (
 )
 from mediaman.domain.engine.importing.select import _ARCHIVE
 from mediaman.domain.engine.importing.transfer import ROOM_MARGIN, TEMP_PREFIX
-from mediaman.domain.engine.importing.watcher import _PAST_TRANSFER, NOT_FINISHED
+from mediaman.domain.engine.importing.watcher import NOT_FINISHED
 from mediaman.domain.engine.library import presence
 from mediaman.domain.engine.live.reads import _ACTIVE, _ACTIVE_MARKS
 from mediaman.domain.engine.reasons import plain_reason
@@ -345,15 +345,16 @@ def _old_files(conn: sqlite3.Connection) -> dict[int, list[tuple[str, bool]]]:
         " JOIN engine_root_folders r ON r.id = t.root_folder_id"
         f" WHERE g.state IN ({_ACTIVE_MARKS}) AND f.imported_from_grab_id IS NOT g.id"
         " UNION SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path, 0"
-        " FROM engine_grabs g JOIN engine_import_steps s ON s.grab_id = g.id AND s.step = 'recorded'"
-        " JOIN engine_movies t ON g.kind = 'movie' AND t.id = g.title_id"
-        " JOIN engine_movie_files f ON f.id = s.old_file_id AND f.id IS NOT t.file_id"
+        " FROM engine_grabs g JOIN engine_movies t ON g.kind = 'movie' AND t.id = g.title_id"
+        " JOIN engine_movie_files n ON n.imported_from_grab_id = g.id"
+        " JOIN engine_movie_files f ON f.movie_id = t.id AND f.replaced_by = n.id"
+        "  AND f.id IS NOT t.file_id"
         " JOIN engine_root_folders r ON r.id = t.root_folder_id"
         f" WHERE g.state IN ({_ACTIVE_MARKS})"
         " UNION SELECT g.id, r.path || '/' || t.path || '/' || f.relative_path, 0"
-        " FROM engine_grabs g JOIN engine_import_steps s ON s.grab_id = g.id AND s.step = 'recorded'"
-        " JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
-        " JOIN engine_episode_files f ON f.id = s.old_file_id"
+        " FROM engine_grabs g JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
+        " JOIN engine_episode_files n ON n.imported_from_grab_id = g.id"
+        " JOIN engine_episode_files f ON f.series_id = t.id AND f.replaced_by = n.id"
         " JOIN engine_root_folders r ON r.id = t.root_folder_id"
         f" WHERE g.state IN ({_ACTIVE_MARKS})"
         " AND NOT EXISTS (SELECT 1 FROM engine_episodes o WHERE o.file_id = f.id)",
@@ -661,9 +662,7 @@ def _parts(looks: Iterable[_Look]) -> dict[str, int]:
     for grab, steps in looks:
         if grab["state"] == "importing":
             by_root[grab["root"]].update(
-                posixpath.dirname(step["target_path"])
-                for step in steps
-                if step["step"] not in _PAST_TRANSFER
+                posixpath.dirname(step["target_path"]) for step in steps if step["step"] != "done"
             )
     read = _part_reads.read_all(by_root, lambda root: {f: _temp_bytes(f) for f in by_root[root]})
     found = {folder: 0 for folders in by_root.values() for folder in folders}
@@ -707,7 +706,7 @@ def _import_uses(
         if root in unseen:
             left += info.st_size  # what is there of it cannot be told
             continue
-        if step["step"] in _PAST_TRANSFER or _placed(target, step["temp_path"], info.st_size):
+        if step["step"] == "done" or _placed(target, step["temp_path"], info.st_size):
             continue
         left += info.st_size
         if not parts.get(folder):

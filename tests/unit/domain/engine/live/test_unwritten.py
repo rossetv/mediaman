@@ -145,13 +145,37 @@ def test_a_replaced_file_that_waits_to_be_deleted_is_counted_as_on_its_way_out(f
     old = store.add_movie_file(film.conn, 1, "old.mkv", NOW)
     _write(film.target.parent / "old.mkv", 5)
     _write(film.target, 8)
-    film.step(step="recorded")
-    film.conn.execute("UPDATE engine_import_steps SET old_file_id = ?", (old,))
-    store.add_movie_file(film.conn, 1, "film.mkv", NOW, imported_from_grab_id=film.grab)
+    film.step(step="done")
+    film.conn.commit()
+    store.record_movie_file(
+        film.conn, 1, "film.mkv", NOW, old=[old], imported_from_grab_id=film.grab
+    )
 
     [use] = film.uses("importing", None)
 
     assert [(Path(f.path).name, f.bytes) for f in use.replaces] == [("old.mkv", 5 * K)]
+
+
+def test_an_old_file_of_two_episodes_is_counted_once_until_it_is_deleted(conn, tmp_path):
+    root = store.add_root_folder(conn, "tv", str(tmp_path), NOW)
+    show = store.add_series(
+        conn, tmdb_id=1, title="Show", now=NOW, root_folder_id=root, path="Show"
+    )
+    eps = [store.add_episode(conn, show, 1, n) for n in (1, 2)]
+    both = store.add_episode_file(conn, eps, "both.mkv", NOW)
+    grab = state.begin_grab(
+        conn, tracking_id="ref", kind="tv", title_id=show, episode_ids=eps,
+        release_title=NAME, origin="press", now=NOW, size_bytes=10 * K,
+    )  # fmt: skip
+    found = []
+    for ep in eps:
+        store.record_episode_file(
+            conn, [ep], f"{ep}.mkv", NOW, old=[both], imported_from_grab_id=grab
+        )
+        found.append(unwritten._old_files(conn)[grab])
+
+    # First as the file the second still has, then as one that waits.
+    assert found == [[(f"{tmp_path}/Show/both.mkv", False)]] * 2
 
 
 def test_an_import_on_one_mount_moves_its_file_and_writes_nothing(film):

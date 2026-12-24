@@ -202,7 +202,6 @@ _WATCHED = ("sending", "queued", "downloading", "completed", "importing")
 _BUSY = frozenset({"sending", "queued", "downloading", "completed"})
 _NOT_FINISHED = frozenset({"sending", "queued", "downloading"})
 _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
-_PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
 _LOST = (MISSING, REMOVED_BEFORE_IMPORT)
 _ENDS = (Ending.RETRIES, Ending.AGAIN)
@@ -1258,7 +1257,7 @@ class Watcher:
         already, that only waits for its old file to go, goes on without the job."""
         tracking = grab["tracking_id"]
         placed = conn.execute(
-            "SELECT 1 FROM engine_import_steps WHERE grab_id = ? AND step = 'recorded'",
+            "SELECT 1 FROM engine_import_steps WHERE grab_id = ? AND step = 'done'",
             (grab["id"],),
         ).fetchone()
         if grab["state"] != "importing" or placed is None:
@@ -2225,7 +2224,7 @@ def _waiting_for_room(conn: sqlite3.Connection, grab_id: int) -> list[sqlite3.Ro
     }
     if not latest:
         return []
-    left = [r for r in latest.values() if r["step"] not in _PAST_TRANSFER]
+    left = [r for r in latest.values() if r["step"] != "done"]
     if not left or not all(str(r["error"]).startswith(_NO_ROOM[:-1]) for r in left):
         return None
     return left

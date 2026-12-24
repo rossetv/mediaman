@@ -1082,7 +1082,7 @@ def test_an_import_with_its_file_in_place_goes_on_though_the_client_forgets_the_
     gid = conn.execute("SELECT id FROM engine_grabs").fetchone()[0]
     state.set_grab_state(conn, gid, "importing", NOW)
     step = begin_step(conn, gid, "/in/a.mkv", NOW, target_path="/lib/a.mkv")
-    for to in ("transferring", "verified", "recorded"):
+    for to in ("transferring", "verified", "done"):
         state.advance_import_step(conn, step, to, NOW)
     imports.futures[0].set_result(ImportResult(Result.WATCHED, gid))
     client.finished, client.inter = [], ""

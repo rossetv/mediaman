@@ -787,13 +787,44 @@ def test_a_file_an_open_import_step_replaces_cannot_be_removed(conn, series):
     gid = _grab(conn, [ep])
     step = begin_step(conn, gid, "/in/new.mkv", NOW, old_file_id=old)
     store.add_episode_file(conn, ep, "new.mkv", NOW)
-    for next_step in ("transferring", "verified", "recorded"):
+    for next_step in ("transferring", "verified"):
         state.advance_import_step(conn, step, next_step, NOW)
         with pytest.raises(ValueError):
             store.remove_file(conn, "episode", old)
-    state.advance_import_step(conn, step, "old_removed", NOW)
+    state.advance_import_step(conn, step, "done", NOW)
     store.remove_file(conn, "episode", old)
     assert store.get_episode_file(conn, old) is None
+
+
+def _waits_for(conn, file_id):
+    return store.get_episode_file(conn, file_id)["replaced_by"]
+
+
+def test_the_record_says_what_replaced_each_old_file_that_nothing_has_any_more(conn, series):
+    one, two = (store.add_episode(conn, series, 1, n) for n in (1, 2))
+    both = store.add_episode_file(conn, [one, two], "both.mkv", NOW)
+    first = store.record_episode_file(conn, [one], "one.mkv", NOW, old=[both])
+    assert _waits_for(conn, both) is None  # the second episode still has it
+
+    second = store.record_episode_file(conn, [two], "two.mkv", NOW, old=[both])
+
+    assert _waits_for(conn, both) == second
+    assert _waits_for(conn, first) is _waits_for(conn, second) is None
+
+
+def test_a_file_that_waits_is_handed_on_as_the_one_that_replaced_it_goes(conn, series):
+    ep = store.add_episode(conn, series, 1, 1)
+    oldest = store.add_episode_file(conn, ep, "1.mkv", NOW)
+    older = store.record_episode_file(conn, [ep], "2.mkv", NOW, old=[oldest])
+    new = store.record_episode_file(conn, [ep], "3.mkv", NOW, old=[older])
+
+    store.remove_file(conn, "episode", older)
+    assert _waits_for(conn, oldest) == new
+
+    conn.execute("UPDATE engine_episodes SET file_id = NULL")
+    conn.commit()
+    store.remove_file(conn, "episode", new)
+    assert _waits_for(conn, oldest) == 0
 
 
 def test_an_open_movie_import_step_does_not_hold_an_episode_file_of_the_same_id(conn, series):

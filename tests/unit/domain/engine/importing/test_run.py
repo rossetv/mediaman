@@ -288,7 +288,7 @@ def test_an_upgrade_deletes_the_old_file_only_after_the_new_one_is_recorded(conn
 
     result = _importer(conn, delete=delete).import_job(_job(), str(job))
     assert result.result is Result.IMPORTED
-    assert seen == [(["recorded"], True)]
+    assert seen == [(["done"], True)]
     assert not (root / "Example Show" / "Season 1" / "old.mkv").exists()
     assert store.get_episode_file(conn, old) is None
     assert (root / "Example Show" / _current(conn, eps[0])["relative_path"]).exists()
@@ -421,39 +421,19 @@ def test_an_old_file_that_still_holds_an_episode_not_replaced_is_kept(conn, lib,
     assert store.get_episode_file(conn, old) is not None
 
 
-def test_an_old_file_whose_folder_looks_unmounted_is_kept_and_its_step_waits(conn, lib, show):
+def test_an_old_file_whose_folder_looks_unmounted_is_kept_and_waits(conn, lib, show):
     root, job = lib
     _, eps = show
     (root / "Example Show" / "Mount").mkdir(parents=True)
     old = store.add_episode_file(conn, [eps[0]], "Mount/Season 1/old.mkv", NOW)
     _video(job / f"{RELEASE}.mkv")
-    gid = _grab(conn, [eps[0]])
+    _grab(conn, [eps[0]])
     result = _importer(conn).import_job(_job(), str(job))
     assert result.result is Result.IMPORTED
-    assert _steps(conn, gid) == ["recorded"]
-    assert store.get_episode_file(conn, old) is not None
+    assert store.get_episode_file(conn, old)["replaced_by"] == _current(conn, eps[0])["id"]
 
 
-def test_a_failed_delete_waits_and_a_resume_finishes_it(conn, lib, show):
-    root, job = lib
-    _, eps = show
-    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
-    _video(job / f"{RELEASE}.mkv")
-    gid = _grab(conn, [eps[0]])
-
-    def fails(files, **_kw):
-        return TrackedFilesResult([], 0, [], failed=[(files[0]["path"], "busy")])
-
-    _importer(conn, delete=fails).import_job(_job(), str(job))
-    assert _steps(conn, gid) == ["recorded"]
-    assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
-    _importer(conn).resume(gid)
-    assert _steps(conn, gid) == ["done"]
-    assert not (root / "Example Show" / "Season 1" / "old.mkv").exists()
-    assert store.get_episode_file(conn, old) is None
-
-
-def test_handing_over_an_imported_grab_whose_delete_waited_finishes_the_delete(conn, lib, show):
+def test_a_failed_delete_waits_and_the_next_tidy_finishes_it(conn, lib, show):
     root, job = lib
     _, eps = show
     old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
@@ -465,8 +445,8 @@ def test_handing_over_an_imported_grab_whose_delete_waited_finishes_the_delete(c
 
     _importer(conn, delete=fails).import_job(_job(), str(job))
     assert state.get_grab(conn, gid)["state"] == "imported"
-    assert _importer(conn).import_job(_job(), "").result is Result.IMPORTED
-    assert _steps(conn, gid) == ["done"]
+    assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    _importer(conn).sweep_leftovers()
     assert not (root / "Example Show" / "Season 1" / "old.mkv").exists()
     assert store.get_episode_file(conn, old) is None
 
@@ -527,8 +507,8 @@ def test_an_eviction_after_the_file_is_placed_puts_it_back_and_records_nothing(c
     assert state.get_grab(conn, gid)["state"] == "cancelled"
 
 
-def _evicted_during_import(conn, series, eps, root, job):
-    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+def _evicted_during_import(conn, series, eps, root, job, name="old.mkv"):
+    old = _old_file(conn, root, [eps[0]], f"Season 1/{name}")
     _video(job / f"{RELEASE}.mkv")
     _grab(conn, [eps[0]])
 
@@ -539,22 +519,52 @@ def _evicted_during_import(conn, series, eps, root, job):
     return old, evict_then_place
 
 
+@pytest.mark.parametrize("name", ["old.mkv", "Example Show - S01E01 - Part 1 WEBDL-1080p.mkv"])
 def test_an_old_file_an_evicted_import_could_not_delete_is_deleted_by_the_sweep(
-    conn, lib, show, tmp_path, monkeypatch
+    conn, lib, show, tmp_path, monkeypatch, name
 ):
     root, job = lib
     series, eps = show
-    old, move = _evicted_during_import(conn, series, eps, root, job)
+    old, move = _evicted_during_import(conn, series, eps, root, job, name)
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path / "elsewhere"))
     importer = _importer(conn, move=move)
     assert importer.import_job(_job(), str(job)).result is Result.STOPPED
-    assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
-    assert store.get_episode_file(conn, old) is not None
+    [kept] = (root / "Example Show" / "Season 1").iterdir()
+    assert kept.read_bytes() == b"old video" and store.get_episode_file(conn, old) is not None
+    assert (kept.name == name) is (name == "old.mkv")
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
     importer.sweep_leftovers()
-    assert not (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    assert not kept.exists()
     assert store.get_episode_file(conn, old) is None
+
+
+def test_an_old_file_left_aside_by_a_kill_goes_once_its_title_was_evicted(
+    conn, lib, show, tmp_path, monkeypatch
+):
+    root, job = lib
+    series, eps = show
+    gid = _same_name_upgrade(conn, job, eps)
+
+    def dies(_src, dest, *, aside, **_kw):
+        os.rename(dest, aside)
+        raise _Crash
+
+    with pytest.raises(_Crash):
+        _importer(conn, move=dies).import_job(_job("trk-1"), str(job))
+    wanted.mark_evicted(conn, "series", series, 1, NOW)
+    state.set_grab_state(conn, gid, "held", NOW)
+    state.set_grab_state(conn, gid, "cancelled", NOW)
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path / "elsewhere"))
+    importer = _importer(conn)
+    assert importer.resume(gid).result is Result.STOPPED
+    [kept] = (root / "Example Show" / "Season 1").iterdir()
+    assert kept.read_bytes() == b"old video"
+
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    importer.sweep_leftovers()
+
+    assert not kept.exists()
 
 
 def test_the_sweep_keeps_the_old_file_of_a_failed_import_whose_title_is_not_evicted(
@@ -595,7 +605,7 @@ def test_a_multi_episode_file_replaces_both_old_files(conn, lib, show):
         Path(new["relative_path"]).name
     ]
     assert [store.get_episode_file(conn, o) for o in olds] == [None, None]
-    assert _steps(conn, gid) == ["done", "done"]
+    assert _steps(conn, gid) == ["done"]
 
 
 @pytest.mark.parametrize("name", ["readme.txt", "Example.Show.S01E01.exe", "sample.mkv"])
@@ -956,17 +966,16 @@ def test_an_import_cut_short_once_recorded_still_asks_plex_and_the_library_sync_
     _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
     _video(job / f"{RELEASE}.mkv")
     gid = _grab(conn, [eps[0]])
-    advance = state.advance_import_step
+    record = store.record_episode_file
 
-    def stop_once_recorded(conn_, step_id, step, now, **kw):
-        advance(conn_, step_id, step, now, **kw)
-        if step == "recorded":
-            raise _Crash
+    def stop_once_recorded(*a, **kw):
+        record(*a, **kw)
+        raise _Crash
 
-    monkeypatch.setattr(state, "advance_import_step", stop_once_recorded)
+    monkeypatch.setattr(store, "record_episode_file", stop_once_recorded)
     with pytest.raises(_Crash):
         _importer(conn).import_job(_job(), str(job))
-    monkeypatch.setattr(state, "advance_import_step", advance)
+    monkeypatch.setattr(store, "record_episode_file", record)
     assert _marked(conn) == {}
 
     def waits(files, **_kw):
@@ -977,7 +986,27 @@ def test_an_import_cut_short_once_recorded_still_asks_plex_and_the_library_sync_
     importer.resume(gid)
     importer.resume(gid)
 
-    assert _steps(conn, gid) == ["recorded"]
+    assert _steps(conn, gid) == ["done"]
+    assert (len(scans), _marked(conn)) == (1, {"3": ["S"]})
+
+
+def test_plex_and_the_library_sync_are_asked_before_the_step_ends(conn, lib, show, monkeypatch):
+    _, job = lib
+    _, eps = show
+    _listed(conn, "S1", 3, 1, show_key="S")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    advance = state.advance_import_step
+
+    def stop_as_it_ends(conn_, step_id, step, now, **kw):
+        advance(conn_, step_id, step, now, **kw)
+        if step == "done":
+            raise _Crash
+
+    monkeypatch.setattr(state, "advance_import_step", stop_as_it_ends)
+    scans: list[str] = []
+    with pytest.raises(_Crash):
+        _importer(conn, request_scan=scans.append).import_job(_job(), str(job))
     assert (len(scans), _marked(conn)) == (1, {"3": ["S"]})
 
 
@@ -1129,18 +1158,16 @@ def test_the_sweep_removes_old_copy_temp_files_from_the_folders_imports_wrote_to
 
 
 def _left_aside(conn, root, eps, step_reached):
-    """An old file moved aside by an upgrade's step that failed or got to recorded."""
+    """An old file moved aside by an upgrade's step that failed, or is on its way in."""
     old = _old_file(conn, root, [eps[0]], "Season 1/Example Show - S01E01.mkv")
     target = str(root / "Example Show" / "Season 1" / "Example Show - S01E01.mkv")
-    aside = aside_path(target)
+    aside = aside_path(target, old)
     os.rename(target, aside)
     gid = _grab(conn, [eps[0]])
     step = begin_step(
         conn, gid, "/downloads/x.mkv", NOW, temp_path=aside, target_path=target, old_file_id=old
     )
-    path = ["failed"] if step_reached == "failed" else ["transferring", "verified", "recorded"]
-    for reached in path:
-        state.advance_import_step(conn, step, reached, NOW)
+    state.advance_import_step(conn, step, step_reached, NOW)
     return old, Path(target), Path(aside)
 
 
@@ -1165,7 +1192,7 @@ def test_the_sweep_deletes_an_old_file_left_aside_once_nothing_has_it_as_current
 def test_the_sweep_leaves_an_old_file_aside_that_an_open_step_still_names(conn, lib, show):
     root, _ = lib
     _, eps = show
-    old, _, aside = _left_aside(conn, root, eps, "recorded")
+    old, _, aside = _left_aside(conn, root, eps, "transferring")
     conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE file_id = ?", (old,))
     conn.commit()
     _importer(conn).sweep_leftovers()
@@ -1174,7 +1201,7 @@ def test_the_sweep_leaves_an_old_file_aside_that_an_open_step_still_names(conn, 
 
 @pytest.mark.parametrize("same_name", [False, True], ids=["new-name", "same-name"])
 @pytest.mark.parametrize(
-    "crash_after", ["transferring", "verified", "the record", "recorded", "old_removed"]
+    "crash_after", ["transferring", "verified", "the record", "the scan", "done", "the delete"]
 )
 def test_an_upgrade_cut_short_after_any_step_resumes_to_one_file(
     conn, lib, show, monkeypatch, same_name, crash_after
@@ -1202,17 +1229,27 @@ def test_an_upgrade_cut_short_after_any_step_resumes_to_one_file(
         record(*a, **kw)
         raise _Crash
 
+    def crash_scan(_folder):
+        raise _Crash
+
+    def crash_delete(files, **kw):
+        delete_tracked_files(files, **kw)
+        raise _Crash
+
     monkeypatch.setattr(state, "advance_import_step", crash_advance)
     if crash_after == "the record":
         monkeypatch.setattr(store, "record_episode_file", crash_record)
+    dies = {"the scan": {"request_scan": crash_scan}, "the delete": {"delete": crash_delete}}
     with pytest.raises(_Crash):
-        _importer(conn).import_job(_job(), str(job))
+        _importer(conn, **dies.get(crash_after, {})).import_job(_job(), str(job))
     monkeypatch.setattr(state, "advance_import_step", advance)
     monkeypatch.setattr(store, "record_episode_file", record)
     olds = list(old_path.parent.glob(".mediaman-old-*")) + [p for p in [old_path] if p.exists()]
     if crash_after in ("transferring", "verified"):
         assert b"old video" in [p.read_bytes() for p in olds]
-    _importer(conn).resume(gid)
+    after = _importer(conn)
+    assert after.unfinished() == [(gid, "trk-1")]
+    after.resume(gid)
     files = conn.execute("SELECT relative_path FROM engine_episode_files").fetchall()
     assert len(files) == 1
     folder = root / "Example Show" / "Season 1"
@@ -1265,11 +1302,10 @@ def test_an_old_file_outside_the_configured_delete_folders_is_kept(
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path / "elsewhere"))
     old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
     _video(job / f"{RELEASE}.mkv")
-    gid = _grab(conn, [eps[0]])
+    _grab(conn, [eps[0]])
     result = _importer(conn).import_job(_job(), str(job))
     assert result.result is Result.IMPORTED
     assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
-    assert _steps(conn, gid) == ["recorded"]
     assert store.get_episode_file(conn, old) is not None
 
 
@@ -1305,27 +1341,6 @@ def test_a_crash_while_planning_a_pack_does_not_finish_with_a_file_unplanned(con
     assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
     placed = [root / "Example Show" / _current(conn, e)["relative_path"] for e in eps]
     assert [p.read_bytes() for p in placed] == [b"part 1", b"part 2"]
-
-
-def test_a_crash_before_the_delete_only_steps_are_written_leaves_no_old_file(conn, lib, show):
-    root, job = lib
-    _, eps = show
-    olds = [_old_file(conn, root, [e], f"Season 1/old{n}.mkv") for n, e in enumerate(eps)]
-    release = "Example.Show.S01E01E02.1080p.WEB-DL.x264-GRP"
-    _video(job / f"{release}.mkv")
-    gid = _grab(conn, eps, release=release)
-    _abort_step_insert(conn, "NEW.target_path IS NULL")
-    with pytest.raises(sqlite3.IntegrityError):
-        _importer(conn, read=_two_long).import_job(_job(), str(job))
-    _allow_step_insert(conn)
-    _importer(conn, read=_two_long).resume(gid)
-    _importer(conn, read=_two_long).import_job(_job(), str(job))
-    new = _current(conn, eps[0])
-    assert [p.name for p in (root / "Example Show" / "Season 1").iterdir()] == [
-        Path(new["relative_path"]).name
-    ]
-    assert [store.get_episode_file(conn, o) for o in olds] == [None, None]
-    assert state.get_grab(conn, gid)["state"] == "imported"
 
 
 def test_a_resume_does_not_finish_a_pack_whose_other_file_failed(conn, lib, show):
@@ -1831,13 +1846,12 @@ def _needs_copy(*_a, **_k):
 
 
 def test_a_same_name_upgrade_waiting_for_its_copy_leaves_the_old_file_in_place(conn, film):
-    gid, _, _, old, job = film
+    _, _, _, old, job = film
     result = _importer(conn, move=_needs_copy).import_job(_job(), str(job))
     assert result.result is Result.COPYING
     assert old.read_bytes() == b"old film"
-    assert not Path(aside_path(str(old))).exists()
-    (step_id, _, target, aside) = result.copies[0]
-    assert (target, aside) == (str(old), aside_path(str(old)))
+    ((_, _, target, aside),) = result.copies
+    assert target == str(old) and not Path(aside).exists()
 
 
 def test_a_same_name_upgrade_whose_copy_is_made_swaps_the_files_and_deletes_the_old(conn, film):
@@ -1869,9 +1883,10 @@ def test_an_old_file_still_holding_another_episode_is_kept_with_its_subtitles(co
     _old_file(conn, root, eps, "Season 1/Example Show - S01E01-E02.mkv")
     subtitle = _video(root / "Example Show" / "Season 1" / "Example Show - S01E01-E02.en.srt")
     _video(job / f"{RELEASE}.mkv")
-    gid = _grab(conn, [eps[0]])
+    _grab(conn, [eps[0]])
     result = _importer(conn).import_job(_job(), str(job))
-    assert result.result is Result.IMPORTED and "recorded" not in _steps(conn, gid)
+    assert result.result is Result.IMPORTED
+    assert _current(conn, eps[1])["replaced_by"] is None
     kept = root / "Example Show" / _current(conn, eps[1])["relative_path"]
     assert kept.read_bytes() == b"old video" and subtitle.exists()
 
@@ -1950,15 +1965,15 @@ def test_an_import_whose_old_file_waits_keeps_its_folder_while_the_library_is_no
 ):
     root, job = lib
     _, eps = show
-    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
     _video(job / f"{RELEASE}.mkv")
-    gid = _grab(conn, [eps[0]])
+    _grab(conn, [eps[0]])
 
     def busy(files, **_kw):
         return TrackedFilesResult([], 0, [], failed=[(files[0]["path"], "busy")])
 
     _importer(conn, delete=busy).import_job(_job(), str(job))
-    assert _steps(conn, gid) == ["recorded"]
+    assert store.get_episode_file(conn, old) is not None
     _video(job / "Example.Show.S01E07.mkv")
     shutil.rmtree(root / "Example Show")
     (root / "Other Show").rmdir()
@@ -1995,7 +2010,8 @@ def test_only_a_finished_grab_with_no_step_open_is_a_look_through_its_folder(con
 def test_the_old_file_goes_only_once_the_new_one_and_its_folder_are_on_the_disk(
     conn, film, monkeypatch, disk
 ):
-    gid, _movie, _old_id, old, job = film
+    gid, _movie, old_id, old, job = film
+    aside = Path(aside_path(str(old), old_id))
     new = (job / f"{FILM}.mkv").stat().st_ino
     synced: set[int] = set()
     real = os.fsync
@@ -2020,10 +2036,10 @@ def test_the_old_file_goes_only_once_the_new_one_and_its_folder_are_on_the_disk(
         assert {new, old.parent.stat().st_ino} <= at_delete[0]
     else:
         assert at_delete == []
-        assert Path(aside_path(str(old))).read_bytes() == b"old film"
+        assert aside.read_bytes() == b"old film"
         monkeypatch.setattr(os, "fsync", real)
         _importer(conn, delete=delete).resume(gid)
-        assert len(at_delete) == 1 and not Path(aside_path(str(old))).exists()
+        assert len(at_delete) == 1 and not aside.exists()
 
 
 def test_a_special_numbered_as_another_source_numbers_it_is_filed_by_its_title(conn, lib, show):

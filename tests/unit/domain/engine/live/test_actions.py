@@ -703,7 +703,7 @@ def test_an_import_that_only_waits_can_be_stopped(conn, film, press):
 def test_an_import_that_waits_with_a_file_of_it_in_place_cannot_be_stopped(conn, film):
     gid = _grab(conn, "movie", film, "t1", "importing")
     for source, steps in (
-        ("/in/a.mkv", ["transferring", "verified", "recorded"]),
+        ("/in/a.mkv", ["transferring", "verified", "done"]),
         ("/in/b.mkv", []),
     ):
         step = begin_step(conn, gid, source, "2026-01-01", target_path=source)

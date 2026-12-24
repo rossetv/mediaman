@@ -48,7 +48,7 @@ _BLOCKS_SQL = (
     f"(title_id = ? OR (COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%'"
     f" AND COALESCE(reason, '') NOT LIKE '{MAYBE_OTHER_SHOW}%'))"
 )
-IMPORT_STEPS = ("planned", "transferring", "verified", "recorded", "old_removed", "done")
+IMPORT_STEPS = ("planned", "transferring", "verified", "done")
 IMPORT_FAILED = "failed"
 # 'sending' is a scan claimed by the sender; a new request then plans a fresh scan.
 # A claim left by a crash goes back to 'planned'.
