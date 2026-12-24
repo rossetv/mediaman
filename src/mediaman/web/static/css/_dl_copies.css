@@ -10,6 +10,11 @@
 .cp-seasons .fpill { min-height: 44px; }
 .cp-seasons .fpill:focus-visible { outline-offset: -3px; }
 .cp-sum { margin: 6px 4px 12px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); text-wrap: pretty; }
+.cp-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0 8px; }
+.cp-top .cp-sum { min-width: 0; overflow-wrap: anywhere; }
+/* As high as a finger needs, with its words on the line beside it. */
+.cp-again { flex: none; min-height: 44px; margin: -7px 0 0; padding: 0 8px; border-radius: var(--r-pill); font-size: calc(14rem / 17); line-height: 1.45; color: var(--accent-text); white-space: nowrap; }
+.cp-again:focus-visible { outline-offset: -3px; }
 .cp-note { margin: -4px 4px 12px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); overflow-wrap: anywhere; }
 .cp-wait { display: flex; flex-direction: column; gap: 8px; }
 .cp-wait .skel { height: 92px; border-radius: 14px; }
@@ -62,6 +67,7 @@
 @media (hover: hover) {
   .cp:not(.is-open):hover { background: var(--s3); }
   .cp-dead:hover { color: var(--t1); }
+  .cp-again:hover { background: var(--s3); }
 }
 @media (max-width: 699.98px) {
   .cp__acts .btn { align-self: stretch; min-height: 44px; }

@@ -260,7 +260,7 @@
     unsay(ref);
     refresh(ref);
     MM.api.post(API + '/undo', press.undo).then(function (got) {
-      if (got.coming) tell(ref, press.title + ' is as before. The copy already found still arrives.');
+      if (got.coming) tell(ref, press.title + ' is as before. The copy ' + (got.here ? 'that came stays.' : 'already found still arrives.'));
       press.undone = true;
       delete busy[ref];
       delete allowed[ref];

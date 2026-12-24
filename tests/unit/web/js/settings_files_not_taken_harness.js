@@ -200,7 +200,7 @@ const scenarios = {
   },
 
   async undone(coming) {
-    const p = await open(titles(1), { allow: KEPT, undo: { coming: coming === 'true' } });
+    const p = await open(titles(1), { allow: KEPT, undo: { coming: coming !== 'false', here: coming === 'here' } });
     const button = () => p.all('[data-allow]')[0];
     await p.press(button());
     await p.press(button());

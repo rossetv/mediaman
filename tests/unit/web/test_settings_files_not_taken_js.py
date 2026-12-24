@@ -81,9 +81,15 @@ def test_the_button_names_every_word_it_allows() -> None:
 
 @pytest.mark.parametrize(
     ("coming", "said"),
-    [("true", ["Film 1 is as before. The copy already found still arrives."]), ("false", [])],
+    [
+        ("true", ["Film 1 is as before. The copy already found still arrives."]),
+        ("here", ["Film 1 is as before. The copy that came stays."]),
+        ("false", []),
+    ],
 )
-def test_undo_says_so_only_where_a_copy_already_found_still_arrives(coming, said) -> None:
+def test_undo_says_so_only_where_a_copy_already_found_still_arrives_or_is_here(
+    coming, said
+) -> None:
     assert _run("undone", coming) == said
 
 

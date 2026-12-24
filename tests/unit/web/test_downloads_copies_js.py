@@ -99,6 +99,33 @@ def test_only_a_copy_that_can_be_chosen_has_a_press_and_names_are_text() -> None
     assert told["tail"] == "1080p.WEB-DL-GROUP1"
 
 
+def test_where_no_copy_can_be_chosen_the_line_says_so_and_all_of_them_stand_below_it() -> None:
+    told = _run("never")
+    assert told["one"] == {
+        "sum": "One copy, and it can’t be chosen.", "shown": ["c1"], "more": [],
+    }  # fmt: skip
+    assert told["three"] == {
+        "sum": "3 copies, and none can be chosen.", "shown": ["c1", "c2", "c3"], "more": [],
+    }  # fmt: skip
+    assert told["many"]["pills"] == ["All", "Too large 7", "Failed before 2"]
+    assert (len(told["many"]["shown"]), told["many"]["filtered"]) == (9, ["c8", "c9"])
+    assert told["mixed"] == {
+        "sum": "2 copies, none fits your rules.", "shown": ["c1"], "more": ["1 more can’t be chosen"],
+    }  # fmt: skip
+
+
+def test_search_again_has_the_sources_asked_anew_and_opening_the_list_does_not() -> None:
+    told = _run("again")
+    assert told["opened"] == ["season=1"]
+    assert told["pressed"] == {
+        "got": ["season=1&again=1"], "sum": ["2 copies, 2 fit your rules."], "focus": "cp-title",
+    }  # fmt: skip
+    assert told["reopened"] == ["season=1"]
+    # A copy listed is gone: no list found before is shown again.
+    assert told["gone"] == ["season=2"]
+    assert told["empty"] == ["season=2&again=1"]
+
+
 def test_a_pack_that_brings_nothing_new_stands_with_what_cannot_be_chosen() -> None:
     assert _run("nothingNew") == {
         "first": 1,
