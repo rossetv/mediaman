@@ -6,7 +6,6 @@
 .watch-row__scroll.is-still { scroll-snap-type: none !important; }
 
 .dw { transition: --p 1s var(--ease-out), width var(--dur-slow) var(--ease-out); }
-.dw.is-leaving { pointer-events: none; }
 .dw__link {
   position: relative;
   isolation: isolate;
@@ -43,7 +42,6 @@
   -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--p) * 1% - 10px), transparent calc(var(--p) * 1% + 6px));
   mask-image: linear-gradient(90deg, #000 calc(var(--p) * 1% - 10px), transparent calc(var(--p) * 1% + 6px));
 }
-.dw.is-ready .dw__fill { -webkit-mask-image: none; mask-image: none; }
 .dw__link img:is([data-broken=""], :not([src])) { visibility: hidden; }
 .dw__link::before {
   content: "";
@@ -65,14 +63,7 @@
 }
 .dw__line { margin-top: 3px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; }
 .dw__line strong { font-weight: 600; color: var(--t1); }
-/* Two lines of it on the narrowest phones, or it would lose when it is tried again. */
-.dw.is-stuck .dw__line { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-.dw.is-looking .dw__line { color: var(--g-warning-text); }
-.dw.is-ready .dw__line { color: color-mix(in srgb, var(--success) 50%, var(--t1)); }
 .dw__fix { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12rem / 17); line-height: 1.35; color: var(--t2); }
-/* What comes of it is said whole: on the narrowest phones in two lines, the card the taller. */
-.dw.is-stuck .dw__fix { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-
 .dw__bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--rgba-overlay-lg); }
 .dw__bar i {
   position: absolute;
@@ -81,32 +72,6 @@
   transform-origin: 0 50%;
   transform: scaleX(calc(var(--p) / 100));
   transition: background-color var(--dur-slow) var(--ease-out);
-}
-.dw.is-held .dw__bar i { background: var(--t4); }
-.dw.is-ready .dw__bar i { background: var(--success); }
-.dw.is-looking .dw__bar i {
-  transform: none;
-  background: linear-gradient(90deg, transparent, var(--warning), transparent) no-repeat -60% 0 / 40% 100%;
-  animation: dw-look 2.4s ease-in-out infinite;
-  opacity: .8;
-}
-.dw:is(.is-stuck, .is-looking.is-held) .dw__bar i { animation: none; background: color-mix(in srgb, var(--warning) 55%, transparent); }
-/* Stuck is not done: no bar that a glance could take for a full one. */
-.dw.is-stuck .dw__bar i { opacity: 0; }
-@keyframes dw-look { from { background-position: -60% 0; } to { background-position: 160% 0; } }
-.dw.is-held .dw__link { opacity: .72; }
-
-/* A new arrival's card in Recently added. */
-.watch-badge--new { right: 8px; font-weight: 600; background: color-mix(in srgb, var(--success) 45%, var(--scrim)); }
-.watch-card.is-new .watch-card__poster { animation: dw-new 1.6s var(--ease-out); }
-@keyframes dw-new {
-  0%, 40% { outline: 2px solid var(--success); }
-  100% { outline: 2px solid transparent; }
-}
-@media (max-width: 599.98px) { .watch-badge--new { right: 6px; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .dw.is-looking .dw__bar i { animation: none; background: color-mix(in srgb, var(--warning) 55%, transparent); }
 }
 /* Windows' high contrast draws no backgrounds: the bar is all there is, and the words sit on Canvas over the art. */
 @media (forced-colors: active) {

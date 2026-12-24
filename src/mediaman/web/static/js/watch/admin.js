@@ -325,13 +325,16 @@
     d.card.appendChild(bar);
     d.card.appendChild(statusLine(list));
     d.card.appendChild(list);
+    var note = el('p', 'keep-dialog-note'); // above the buttons
+    note.id = 'keep-dialog-note';
+    note.setAttribute('role', 'status');
+    d.card.appendChild(note);
     d.card.appendChild(actions);
     document.body.appendChild(d.root);
     remove.addEventListener('click', removeAllKeeps);
     confirm.addEventListener('click', confirmKeepDialog);
     _keepDialogModal = MM.modal.setupDetail(d.root, {
       activeClass: 'active',
-      manageBodyOverflow: false, // _ui_feedback.css holds the page
       onClose: function () { letGo(_keepDialogModal); },
       closeSelectors: ['[data-action="close-keep-dialog"]']
     });
@@ -353,7 +356,6 @@
     document.body.appendChild(d.root);
     _seasonDeleteModal = MM.modal.setupDetail(d.root, {
       activeClass: 'active',
-      manageBodyOverflow: false, // _ui_feedback.css holds the page
       onClose: function () { letGo(_seasonDeleteModal); },
       closeSelectors: ['[data-action="close-season-delete"]']
     });
@@ -423,26 +425,13 @@
     retry.focus();
   }
 
-  /* The note has a line of its own above the buttons, made on first use. */
-  function keepChainNote() {
-    var note = byId('keep-dialog-note');
-    if (!note) {
-      var actions = byId('keep-dialog-confirm').parentNode;
-      note = el('p', 'keep-dialog-note');
-      note.id = 'keep-dialog-note';
-      note.setAttribute('role', 'status');
-      actions.parentNode.insertBefore(note, actions);
-    }
-    return note;
-  }
-
   /* While a chain for this show runs, neither Keep/Update nor Remove all may
      start another. When it settles, a dialog still showing the show reads the
      seasons again, since the chain changed them; focusAfter, if given, says
      what to focus once they are back. removing: the chain is this dialog's
      own Remove all, which says so on its button instead of in the note. */
   function holdKeepWhileSaving(request, focusAfter, removing) {
-    var note = keepChainNote();
+    var note = byId('keep-dialog-note');
     var chain = _keepChains[keepChainKey()];
     var confirmBtn = byId('keep-dialog-confirm');
     var removeBtn = byId('keep-dialog-remove');
@@ -775,8 +764,6 @@
     return 'Removed the keep on ' + title + (dropped.length ? ', ' + listNames(dropped) : ' for new seasons') + '.';
   }
 
-  function keepSeason(s, duration) { return keepAsRead(s.id, duration, s.keep); }
-
   /* Undo for seasons that had no keep before; null when one cannot be put
      back. made: the keeps this save wrote, by season. */
   function seasonsUndo(c, duration, state, chainKey, made) {
@@ -919,7 +906,7 @@
     var running = null;
     c.keeps.forEach(function (s) {
       keepChain = keepChain.then(function () {
-        return keepSeason(s, dur).then(function (data) {
+        return keepAsRead(s.id, dur, s.keep).then(function (data) {
           saved++;
           made[s.id] = data && data.keep;
           if (data && data.deletion_running) running = data;
@@ -1547,7 +1534,6 @@
     keepShow: keepShow,
     deleteSeasons: deleteSeasons,
     goesBody: goesBody,
-    sizeOf: sizeOf,
-    retireToast: retireToast
+    sizeOf: sizeOf
   };
 })();

@@ -450,7 +450,6 @@
     document.body.appendChild(d.root);
     d.modal = window.MM.modal.setupDetail(d.root, {
       activeClass: 'active',
-      manageBodyOverflow: false, // the title's page holds it
       onClose: function () {
         d.open = false;
         Promise.resolve().then(function () {
@@ -844,7 +843,7 @@
     if (view && view.node && view.coll) label(view);
   });
 
-  ['mm:watch-marked', 'mm:watch-kept', 'mm:watch-admin'].forEach(function (name) {
+  ['mm:watch-marked', 'mm:watch-admin'].forEach(function (name) {
     document.addEventListener(name, function () { if (view) view.stale = true; });
   });
 

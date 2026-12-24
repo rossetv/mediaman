@@ -366,9 +366,6 @@
     if (going && going.item === item) leave();
   }
 
-  /* Whether *item* is being asked. */
-  function asking(item) { return !!going && going.item === item; }
-
   function pause(g, ms) {
     return new Promise(function (resolve) {
       g.wake = resolve;
@@ -638,8 +635,6 @@
     b.type = 'button';
     return b;
   }
-
-  var dur = window.MM.dom.minutes;
 
   function orb(icon) {
     var node = el('span', 'ask__orb');
@@ -1504,7 +1499,6 @@
     question: question,
     start: start,
     stop: stop,
-    asking: asking,
     view: view,
     similarOf: similarOf,
     lookSimilar: lookSimilar

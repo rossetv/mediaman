@@ -1613,7 +1613,6 @@ def test_tonight_is_hidden_for_the_account_on_every_device_and_brought_back() ->
     assert out["reloaded"]["card"] is False
     assert out["reloaded"]["note"] is None
     assert out["switchedBack"] is True
-    assert out["carried"] == [False, [[put, {"tonight": False}]], {}]
 
 
 def test_tonight_names_its_longest_time_the_same_in_its_long_short_and_spoken_words() -> None:

@@ -6,6 +6,19 @@
 
   function byId(id) { return document.getElementById(id); }
 
+  /* What the server wrote into the page, or nothing. */
+  function pageData() {
+    var island = byId('watch-page-data');
+    try { return JSON.parse(island ? island.textContent : '{}') || {}; } catch (e) { return {}; }
+  }
+
+  /* A line of a skeleton, *width* wide. */
+  function skelLine(width) {
+    var line = el('span', 'skel skel--line');
+    line.style.width = width;
+    return line;
+  }
+
   var el = window.MM.dom.el;
 
   function toArray(list) { return Array.prototype.slice.call(list); }
@@ -231,10 +244,7 @@
   /* What a viewer is told when the server could not add a title: never which service it was, and a
      try again only where one could work. Null for an admin, who is told the reason, and for any answer
      that is not the server's failing. */
-  function isAdmin() {
-    var node = document.getElementById('watch-page-data');
-    try { return !!(node && JSON.parse(node.textContent).is_admin); } catch (e) { return false; }
-  }
+  function isAdmin() { return !!pageData().is_admin; }
 
   function viewerRefusal(err) {
     if (err && err.data && err.data.setup) return err.data.setup;
@@ -911,6 +921,9 @@
     pillWatched: pillWatched,
     pillsOf: pillsOf,
     byId: byId,
+    pageData: pageData,
+    skelLine: skelLine,
+    isAdmin: isAdmin,
     el: el,
     aiLabel: aiLabel,
     sparkle: sparkle,
