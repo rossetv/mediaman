@@ -785,6 +785,17 @@ class StreamManager:
         self._writes = 0
         # Places of ended streams a TV read on past their page's last save, still to be saved.
         self._unsaved: list[tuple[str, StreamInfo, float, float, bool]] = []
+        #: Held while a start opens: the hover streams' register has them make way for it.
+        self.giving_way: Callable[[], contextlib.AbstractContextManager[None]] = (
+            contextlib.nullcontext
+        )
+
+    def new_session_id(self) -> str:
+        """A Plex session id of mediaman's own, which the startup tidy leaves alone."""
+        session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
+        with self._lock:
+            self._issued.add(session_id)
+        return session_id
 
     def now(self) -> float:
         """The time on the manager's clock, in seconds from no set moment."""
@@ -912,23 +923,24 @@ class StreamManager:
             dropped = {} if tv is not None else self._replace_same_item(user, rating_key, order)
             self._opening[(item, order)] = (page or "", asked)
         try:
-            for session_id in dropped.values():
-                self._call_quietly("stop", session_id)
-            return self._start_new(
-                creds,
-                user,
-                rating_key,
-                quality,
-                burn_subtitles,
-                info,
-                fallback,
-                order,
-                tv,
-                tracks,
-                level,
-                deadline,
-                hevc,
-            )
+            with self.giving_way():
+                for session_id in dropped.values():
+                    self._call_quietly("stop", session_id)
+                return self._start_new(
+                    creds,
+                    user,
+                    rating_key,
+                    quality,
+                    burn_subtitles,
+                    info,
+                    fallback,
+                    order,
+                    tv,
+                    tracks,
+                    level,
+                    deadline,
+                    hevc,
+                )
         finally:
             with self._lock:
                 del self._opening[(item, order)]
@@ -978,9 +990,7 @@ class StreamManager:
         refused = False
         why = ""
         for attempt in range(2):
-            session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
-            with self._lock:
-                self._issued.add(session_id)
+            session_id = self.new_session_id()
             try:
                 child_path, levellable, starts, sound_copied = self._open_session(
                     base,
@@ -1901,17 +1911,7 @@ class StreamManager:
                 raise _Unservable("Plex would not copy the video")
             if action == "decision" and chosen is not None:
                 _check_tracks(body, chosen)
-        variant = next(
-            (
-                line.strip()
-                for line in body.decode("utf-8", "replace").splitlines()
-                if line.strip() and not line.startswith("#")
-            ),
-            "",
-        )
-        if not _VARIANT_RE.fullmatch(variant):
-            raise _Unservable("Plex sent a start playlist without a usable variant")
-        child_path = f"{_TRANSCODE}/{variant}"
+        child_path = _child_path(body)
         # Plex answers 404 for every segment until the child playlist has been read once.
         playlist = self._get(
             base, token, child_path, op="playlist", max_bytes=_PLAYLIST_MAX_BYTES, deadline=deadline
@@ -2702,6 +2702,21 @@ def segment_type(name: str) -> str:
     if not _SEGMENT_NAME_RE.fullmatch(name):
         raise ValueError("not a segment name")
     return _CONTENT_TYPES[name.rsplit(".", 1)[1]]
+
+
+def _child_path(master: bytes) -> str:
+    """Where the media playlist of a start's answer is on Plex."""
+    variant = next(
+        (
+            line.strip()
+            for line in master.decode("utf-8", "replace").splitlines()
+            if line.strip() and not line.startswith("#")
+        ),
+        "",
+    )
+    if not _VARIANT_RE.fullmatch(variant):
+        raise _Unservable("Plex sent a start playlist without a usable variant")
+    return f"{_TRANSCODE}/{variant}"
 
 
 def _rewrite_playlist(text: str, init: bool = False) -> str:

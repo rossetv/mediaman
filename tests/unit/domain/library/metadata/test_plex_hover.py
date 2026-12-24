@@ -1,0 +1,410 @@
+"""Tests for the hover streams, apart from the player's, against a fake Plex."""
+
+from __future__ import annotations
+
+import threading
+from urllib.parse import urlsplit
+
+import pytest
+
+from mediaman.domain.library.metadata import plex_stream
+from mediaman.domain.library.metadata.plex_hover import (
+    IDLE_SECONDS,
+    HoverGone,
+    HoverStreams,
+    HoverTaken,
+    TooManyHovers,
+)
+from mediaman.domain.library.metadata.plex_stream import (
+    MAX_STREAMS_PER_USER,
+    StreamManager,
+    TooManyReads,
+    TooManyStreams,
+)
+from mediaman.domain.library.metadata.plex_watch import PlexError
+
+PLEX_URL = "http://plex.test:32400"
+TOKEN = "SECRET-TOKEN-123"
+TRANSCODE = "/video/:/transcode/universal"
+CHILD = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n00000.ts\n#EXT-X-ENDLIST\n"
+
+
+class FakeResponse:
+    def __init__(self, status: int, body: bytes = b"") -> None:
+        self.status_code = status
+        self.headers: dict[str, str] = {}
+        self._body = body
+
+    def iter_content(self, chunk_size: int = 65536):
+        yield self._body
+
+    def close(self) -> None:
+        pass
+
+
+class Held:
+    """One Plex call that waits until the test lets it go."""
+
+    def __init__(self) -> None:
+        self.reached = threading.Event()
+        self.go = threading.Event()
+
+    def wait(self) -> None:
+        self.reached.set()
+        assert self.go.wait(5)
+
+
+class HoverPlex:
+    """Plex's transcoder, keeping which sessions are open."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        #: Sessions started and not stopped.
+        self.open: set[str] = set()
+        #: action -> the calls of it that wait, in turn.
+        self.holds: dict[str, list[Held]] = {}
+        self.fail = False
+        self.master = "session/{}/base/index.m3u8"
+
+    def hold(self, action: str) -> Held:
+        held = Held()
+        self.holds.setdefault(action, []).append(held)
+        return held
+
+    def request(self, method, url, *, params=None, headers=None, **kwargs):
+        path = urlsplit(url).path
+        params = dict(params or {})
+        action = path.rsplit("/", 1)[-1]
+        self.calls.append((action, params))
+        if self.holds.get(action):
+            self.holds[action].pop(0).wait()
+        if self.fail:
+            return FakeResponse(500)
+        session = params.get("session", "")
+        if path == f"{TRANSCODE}/start.m3u8":
+            self.open.add(session)
+            return FakeResponse(200, f"#EXTM3U\n{self.master.format(session)}\n".encode())
+        if path == f"{TRANSCODE}/stop":
+            self.open.discard(session)
+        if action == "index.m3u8":
+            return FakeResponse(200, CHILD.encode())
+        if action.endswith(".ts"):
+            return FakeResponse(200, b"video bytes")
+        return FakeResponse(200, b"<MediaContainer/>")
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture(autouse=True)
+def _safe_resolve(monkeypatch):
+    monkeypatch.setattr(
+        plex_stream,
+        "resolve_safe_outbound_url",
+        lambda url, **kwargs: (True, "plex.test", ("203.0.113.5",)),
+    )
+
+
+@pytest.fixture
+def plex() -> HoverPlex:
+    return HoverPlex()
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def manager(plex, clock) -> StreamManager:
+    return StreamManager(lambda: (PLEX_URL, TOKEN), session=plex, clock=clock)
+
+
+@pytest.fixture
+def hovers(manager) -> HoverStreams:
+    return HoverStreams(manager)
+
+
+def _id(n: int) -> str:
+    return f"hover-{n:0>20}"
+
+
+def _hover(hovers, user: str = "alice", n: int = 1, rating_key: str = "123") -> str:
+    with hovers.starting(user, _id(n)) as hover:
+        hovers.open(hover, rating_key, 40, hovers.now() + 8)
+    return _id(n)
+
+
+def _play(manager, user: str = "alice") -> str:
+    return manager.start(user, "123", "best", False)
+
+
+class Background:
+    """A call on a thread of its own, its outcome kept."""
+
+    def __init__(self, call) -> None:
+        self.error: BaseException | None = None
+        self.result = None
+
+        def run() -> None:
+            try:
+                self.result = call()
+            except BaseException as exc:
+                self.error = exc
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def join(self) -> None:
+        self.thread.join(5)
+        assert not self.thread.is_alive()
+
+
+def test_a_hover_is_one_light_session_from_the_place_with_no_tracks_touched(hovers, plex):
+    _hover(hovers)
+    hovers.wait(5)
+
+    assert [action for action, _ in plex.calls] == ["decision", "start.m3u8", "index.m3u8"]
+    params = plex.calls[1][1]
+    assert params["offset"] == "40"
+    assert params["secondsPerSegment"] == "2"
+    assert params["videoResolution"] == "854x480"
+    assert params["subtitles"] == "none"
+    assert "audioStreamID" not in params
+    assert params["session"].startswith("mediaman-")
+    assert hovers.playlist("alice", _id(1)).count("seg/00000.ts") == 1
+    assert hovers.segment("alice", _id(1), "00000.ts") == (b"video bytes", "video/mp2t")
+
+
+def test_a_hover_stuck_in_plex_neither_delays_nor_refuses_a_play_of_the_same_title(
+    manager, hovers, plex
+):
+    held = plex.hold("decision")
+    hover = Background(lambda: _hover(hovers))
+    assert held.reached.wait(5)
+
+    stream_id = _play(manager)
+
+    assert manager.get(stream_id, "alice")
+    assert hover.thread.is_alive()
+    held.go.set()
+    hover.join()
+    hovers.wait(5)
+    assert isinstance(hover.error, HoverGone)
+    assert len(plex.open) == 1
+    manager.get(stream_id, "alice")
+
+
+def test_a_real_start_ends_every_hover_and_none_starts_while_it_opens(manager, hovers, plex):
+    _hover(hovers, "alice", 1)
+    _hover(hovers, "bob", 2)
+    held = plex.hold("decision")
+    play = Background(lambda: _play(manager, "carol"))
+    assert held.reached.wait(5)
+
+    with pytest.raises(TooManyHovers):
+        _hover(hovers, "dave", 3)
+    for user, n in (("alice", 1), ("bob", 2)):
+        with pytest.raises(HoverGone):
+            hovers.playlist(user, _id(n))
+
+    held.go.set()
+    play.join()
+    hovers.wait(5)
+    assert len(plex.open) == 1
+    _hover(hovers, "dave", 4)
+
+
+def test_a_hover_leaves_a_real_play_of_the_title_as_it_was_and_shows_no_play(manager, hovers, plex):
+    stream_id = _play(manager)
+    playing = manager.playing_keys()
+
+    _hover(hovers)
+    _hover(hovers, "bob", 2, rating_key="456")
+
+    assert manager.get(stream_id, "alice")
+    assert manager.playing_keys() == playing
+    assert not manager.plays("bob", "456")
+    assert not [p for action, p in plex.calls if action == "stop"]
+
+
+def test_a_person_at_the_stream_limit_may_hover_and_is_no_nearer_past_it(manager, hovers):
+    for n in range(MAX_STREAMS_PER_USER):
+        manager.start("alice", str(100 + n), "best", False)
+
+    _hover(hovers)
+
+    with pytest.raises(TooManyStreams):
+        manager.start("alice", "999", "best", False)
+
+
+def test_a_newer_hover_ends_the_persons_one_before(hovers, plex):
+    _hover(hovers, n=1)
+    _hover(hovers, n=2)
+    hovers.wait(5)
+
+    with pytest.raises(HoverGone):
+        hovers.playlist("alice", _id(1))
+    assert hovers.playlist("alice", _id(2))
+    assert len(plex.open) == 1
+
+
+def test_a_newer_hover_ends_one_still_starting(hovers, plex):
+    held = plex.hold("start.m3u8")
+    first = Background(lambda: _hover(hovers, n=1))
+    assert held.reached.wait(5)
+
+    _hover(hovers, n=2)
+    held.go.set()
+    first.join()
+    hovers.wait(5)
+
+    assert isinstance(first.error, HoverGone)
+    assert len(plex.open) == 1
+
+
+def test_a_fourth_persons_hover_is_refused_while_starting_ones_count(hovers, plex):
+    _hover(hovers, "alice", 1)
+    _hover(hovers, "bob", 2)
+    held = plex.hold("decision")
+    third = Background(lambda: _hover(hovers, "carol", 3))
+    assert held.reached.wait(5)
+
+    with pytest.raises(TooManyHovers):
+        _hover(hovers, "dave", 4)
+    _hover(hovers, "alice", 5)
+
+    held.go.set()
+    third.join()
+
+
+def test_an_id_in_use_by_anyone_is_refused(hovers):
+    _hover(hovers, "alice", 1)
+
+    with pytest.raises(HoverTaken):
+        _hover(hovers, "bob", 1)
+    assert hovers.playlist("alice", _id(1))
+
+
+@pytest.mark.parametrize("action", ["decision", "start.m3u8", "index.m3u8"])
+def test_a_stop_while_a_start_is_under_way_leaves_no_session_on_plex(hovers, plex, action):
+    held = plex.hold(action)
+    hover = Background(lambda: _hover(hovers))
+    assert held.reached.wait(5)
+
+    hovers.stop("alice", _id(1))
+    held.go.set()
+    hover.join()
+    hovers.wait(5)
+
+    assert isinstance(hover.error, HoverGone)
+    assert plex.open == set()
+
+
+def test_a_stop_that_comes_before_its_start_keeps_it_from_opening(hovers, plex):
+    hovers.stop("alice", _id(1))
+
+    with pytest.raises(HoverGone):
+        _hover(hovers)
+    assert plex.calls == []
+
+
+def test_only_so_many_early_stops_are_remembered(hovers):
+    for n in range(1, 101):
+        hovers.stop("alice", _id(n))
+
+    _hover(hovers, n=1)
+
+
+def test_another_persons_hover_cannot_be_read_or_stopped(hovers):
+    _hover(hovers)
+
+    hovers.stop("bob", _id(1))
+    with pytest.raises(HoverGone):
+        hovers.playlist("bob", _id(1))
+    with pytest.raises(HoverGone):
+        hovers.segment("bob", _id(1), "00000.ts")
+    assert hovers.playlist("alice", _id(1))
+
+
+def test_a_hover_unread_for_a_while_is_ended(hovers, plex, clock):
+    _hover(hovers)
+    clock.now += IDLE_SECONDS - 1
+    hovers.segment("alice", _id(1), "00000.ts")
+    clock.now += IDLE_SECONDS - 1
+    assert hovers.reap() == 0
+
+    clock.now += 1
+    assert hovers.reap() == 1
+    hovers.wait(5)
+
+    assert plex.open == set()
+    with pytest.raises(HoverGone):
+        hovers.playlist("alice", _id(1))
+
+
+def test_shutdown_ends_every_hover_one_still_starting_included(hovers, plex):
+    _hover(hovers, "alice", 1)
+    held = plex.hold("index.m3u8")
+    starting = Background(lambda: _hover(hovers, "bob", 2))
+    assert held.reached.wait(5)
+
+    hovers.close()
+    hovers.wait(5)
+
+    assert plex.open == set()
+    with pytest.raises(TooManyHovers):
+        _hover(hovers, "carol", 3)
+    held.go.set()
+    starting.join()
+
+
+@pytest.mark.parametrize("break_it", ["plex", "playlist"])
+def test_a_start_that_fails_is_tried_once_and_gives_its_session_back(hovers, plex, break_it):
+    if break_it == "plex":
+        plex.fail = True
+    else:
+        plex.master = "http://elsewhere.test/{}"
+
+    with pytest.raises(PlexError):
+        _hover(hovers)
+    hovers.wait(5)
+
+    actions = [action for action, _ in plex.calls]
+    assert actions.count("decision") == 1
+    assert actions[-1] == "stop"
+    assert plex.open == set()
+
+
+def test_a_start_plex_takes_too_long_over_is_given_up(hovers, plex, clock):
+    held = plex.hold("decision")
+    hover = Background(lambda: _hover(hovers))
+    assert held.reached.wait(5)
+
+    clock.now += 9
+    held.go.set()
+    hover.join()
+
+    assert isinstance(hover.error, PlexError)
+
+
+def test_two_segments_are_read_at_once_and_no_more_and_an_end_gives_them_up(hovers, plex):
+    _hover(hovers)
+    held = [plex.hold("00000.ts"), plex.hold("00000.ts")]
+    reads = [Background(lambda: hovers.segment("alice", _id(1), "00000.ts")) for _ in held]
+    assert all(h.reached.wait(5) for h in held)
+
+    with pytest.raises(TooManyReads):
+        hovers.segment("alice", _id(1), "00000.ts")
+
+    hovers.stop("alice", _id(1))
+    for h in held:
+        h.go.set()
+    for read in reads:
+        read.join()
+        assert isinstance(read.error, HoverGone)

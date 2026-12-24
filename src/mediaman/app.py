@@ -76,6 +76,8 @@ logger = logging.getLogger(__name__)
 
 # How often idle Watch streams are looked for; a stream is stopped after three idle minutes.
 _STREAM_REAP_INTERVAL_SECONDS = 30.0
+_HOVER_REAP_INTERVAL_SECONDS = 5.0
+_HOVER_STOP_WAIT_SECONDS = 0.5
 _CAST_SAVE_BUDGET_SECONDS = 2.0
 _REAPER_STOP_SECONDS = 2.0
 # One deadline for the engine and MCP stops together. With uvicorn's drain and the reaper's
@@ -419,6 +421,7 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
     """
     from mediaman.domain.downloads import _notification_claims
     from mediaman.domain.downloads._notification_claims import release_claims_on_shutdown
+    from mediaman.domain.library.metadata.plex_hover import init_hover_streams
     from mediaman.domain.library.metadata.plex_level import find_leveller
     from mediaman.domain.library.metadata.plex_stream import init_stream_manager
     from mediaman.platform.db import close_db, get_db
@@ -454,6 +457,9 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
         return stopped
 
     stop_reaper = _start_stream_reaper(reap, _STREAM_REAP_INTERVAL_SECONDS)
+    hovers = init_hover_streams(manager)
+    # A timer of its own: a round of the streams' reaper can run long.
+    stop_hover_reaper = _start_stream_reaper(hovers.reap, _HOVER_REAP_INTERVAL_SECONDS)
 
     _notification_claims._ending.clear()
 
@@ -484,7 +490,10 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
         stop_listening()
         tv.save_places()
         stop_reaper()
+        stop_hover_reaper()
+        hovers.close()
         manager.stop_all()
+        hovers.wait(_HOVER_STOP_WAIT_SECONDS)
 
     return shutdown
 
@@ -767,6 +776,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.watch.catalog_api import router as watch_catalog_api_router
     from mediaman.web.routes.watch.chapter_api import router as watch_chapter_api_router
     from mediaman.web.routes.watch.explore_api import router as watch_explore_api_router
+    from mediaman.web.routes.watch.hover_api import router as watch_hover_api_router
     from mediaman.web.routes.watch.image_api import router as watch_image_api_router
     from mediaman.web.routes.watch.languages_api import router as watch_languages_api_router
     from mediaman.web.routes.watch.library_row_api import router as watch_library_row_api_router
@@ -818,6 +828,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(watch_pages_router)
     app.include_router(watch_browse_api_router)
     app.include_router(watch_stream_api_router)
+    app.include_router(watch_hover_api_router)
     app.include_router(cast_router)
     app.include_router(tv_router)
     app.include_router(tv_images_router)
