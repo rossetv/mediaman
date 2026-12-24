@@ -11,9 +11,8 @@ Four private modules, one concept each:
   Jinja-template-ready strings and dicts.
 * `._match` — how a title is compared with what a person typed (``TitleSearch``,
   ``title_distance``, ``loosened``, ``without_article``, ``MAX_SEARCH_TERM_LEN``).
-* `._stats` — simple ``COUNT`` / ``SUM`` queries for the library stats bar
-  (``fetch_stats``, ``count_movies``, ``count_tv_shows``, ``count_anime_shows``,
-  ``count_titles``, ``sum_total_size_bytes``).
+* `._stats` — ``COUNT`` queries of the library's titles (``count_movies``,
+  ``count_tv_shows``, ``count_anime_shows``, ``count_titles``).
 
 This barrel re-exports the full public surface so callers import
 from the package, ``from mediaman.web.repository.library_query import X``.
@@ -55,8 +54,6 @@ from mediaman.web.repository.library_query._stats import (
     count_movies,
     count_titles,
     count_tv_shows,
-    fetch_stats,
-    sum_total_size_bytes,
 )
 
 __all__ = [
@@ -77,14 +74,12 @@ __all__ = [
     "display_key",
     "fetch_display_rows",
     "fetch_library",
-    "fetch_stats",
     "guesses_from",
     "loosened",
     "misspelt",
     "protection_label",
     "row_items",
     "shape_display_rows",
-    "sum_total_size_bytes",
     "title_distance",
     "title_ref",
     "type_css",

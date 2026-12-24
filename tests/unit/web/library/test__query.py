@@ -1,6 +1,6 @@
 """Tests for mediaman.web.routes.library._query.
 
-Direct unit tests against fetch_library, fetch_stats, and the private
+Direct unit tests against fetch_library, count_titles, and the private
 helper functions (days_ago, type_css, protection_label). No HTTP
 client — these are pure DB-query helpers.
 """
@@ -20,11 +20,9 @@ from mediaman.domain.library.scanner.repository import (
 )
 from mediaman.domain.library.scanner.repository.scheduled_actions import record_removed_files
 from mediaman.platform.db import init_db, set_connection
-from mediaman.shared.format import format_bytes
-from mediaman.web.repository.library_query import _match
+from mediaman.web.repository.library_query import _match, count_titles
 from mediaman.web.routes.library import (
     fetch_library,
-    fetch_stats,
     protection_label,
     type_css,
 )
@@ -263,6 +261,25 @@ class TestFetchLibrary:
             fetch_library(conn, q="name")
 
         assert len(_match._folds) <= 3
+
+    def test_an_item_carries_the_title_to_open(self, db_path):
+        conn = init_db(str(db_path))
+        set_connection(conn)
+        insert_media_item(conn, id="10", title="B", file_size_bytes=3)
+        # A show without its own key groups under its title, which may be a number.
+        for item_id, key, size in (("20", "900", 2), ("30", None, 1)):
+            insert_media_item(
+                conn,
+                id=item_id,
+                media_type="tv_season",
+                show_title="24",
+                show_rating_key=key,
+                file_size_bytes=size,
+            )
+
+        items, _ = fetch_library(conn, sort="size_desc")
+
+        assert [i["ref"] for i in items] == ["movie-10", "show-900", None]
 
     def test_type_filter_movie(self, db_path):
         conn = init_db(str(db_path))
@@ -660,39 +677,22 @@ class TestKeepsInForce:
         assert fetch_kept_show_keys(conn, ["rk1"], at) == set()
 
 
-class TestFetchStats:
-    def test_empty_db_returns_zero_counts(self, db_path):
+class TestCountTitles:
+    def test_an_empty_library_holds_none(self, db_path):
         conn = init_db(str(db_path))
         set_connection(conn)
-        stats = fetch_stats(conn)
-        assert stats["movies"] == 0
-        assert stats["tv"] == 0
-        assert stats["anime"] == 0
-        assert stats["total"] == 0
 
-    def test_movie_count_increments(self, db_path):
+        assert count_titles(conn) == {"movies": 0, "tv": 0, "anime": 0}
+
+    def test_a_show_counts_once_however_many_seasons_it_has(self, db_path):
         conn = init_db(str(db_path))
         set_connection(conn)
         _insert_movie(conn, "m1", "Dune")
         _insert_movie(conn, "m2", "Inception")
-        stats = fetch_stats(conn)
-        assert stats["movies"] == 2
-
-    def test_tv_seasons_counted_as_distinct_shows(self, db_path):
-        """Two seasons of the same show count as one TV entry."""
-        conn = init_db(str(db_path))
-        set_connection(conn)
         _insert_tv_season(conn, "s1", "Severance", "rk-sev", season=1)
         _insert_tv_season(conn, "s2", "Severance", "rk-sev", season=2)
-        stats = fetch_stats(conn)
-        assert stats["tv"] == 1
 
-    def test_total_size_is_formatted_string(self, db_path):
-        conn = init_db(str(db_path))
-        set_connection(conn)
-        _insert_movie(conn, "m1", "Dune", file_size=1_073_741_824)  # 1 GiB
-        stats = fetch_stats(conn)
-        assert "GiB" in stats["total_size"] or "GB" in stats["total_size"]
+        assert count_titles(conn) == {"movies": 2, "tv": 1, "anime": 0}
 
 
 def _schedule_deletion(conn, media_id: str, days: float, **fields) -> None:
@@ -806,16 +806,3 @@ class TestPendingDeletion:
         desc, _ = fetch_library(conn, sort="deletion_desc")
         assert [i["id"] for i in asc] == ["b", "a", "c"]
         assert [i["id"] for i in desc] == ["a", "b", "c"]
-
-
-class TestStatsSizesAndDue:
-    def test_sizes_by_type(self, db_path):
-        conn = init_db(str(db_path))
-        set_connection(conn)
-        _insert_movie(conn, "m1", file_size=2048)
-        _insert_season(conn, "s1", "Show", "k1", size=1024)
-        _insert_season(conn, "s2", "Show", "k1", size=1024)
-        stats = fetch_stats(conn)
-        assert stats["movies_size"] == format_bytes(2048)
-        assert stats["tv_size"] == format_bytes(2048)
-        assert stats["anime_size"] == format_bytes(0)

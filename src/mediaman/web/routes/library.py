@@ -1,8 +1,7 @@
 """Library page routes (GET /library, a redirect to All titles on Watch).
 
 The JSON API lives in mediaman.web.routes.library_api. Query helpers and shared constants
-live in mediaman.web.repository.library_query so library_api can import them without a
-peer-route import; this module re-exports them for external importers (tests, app).
+live in mediaman.web.repository.library_query; this module re-exports them for external importers (tests, app).
 """
 
 from __future__ import annotations
@@ -35,9 +34,6 @@ from mediaman.web.repository.library_query import (
 )
 from mediaman.web.repository.library_query import (
     fetch_library as fetch_library,
-)
-from mediaman.web.repository.library_query import (
-    fetch_stats as fetch_stats,
 )
 from mediaman.web.repository.library_query import (
     protection_label as protection_label,

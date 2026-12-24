@@ -162,9 +162,6 @@ def test_the_open_list_names_routes_that_exist_and_leaves_the_api_guarded(signed
     assert {
         ("POST", "/api/media/{media_item_id}/unprotect"),
         ("GET", "/api/show/{show_rating_key}/seasons"),
-        ("GET", "/api/library"),
-        ("GET", "/api/search"),
-        ("GET", "/api/search/discover"),
         ("GET", "/api/plex/libraries"),
         ("GET", "/api/settings/disk-usage"),
         ("DELETE", "/api/users/sessions/{public_id}"),

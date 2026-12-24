@@ -337,8 +337,8 @@ def shape_display_rows(
 
 
 # rationale: a repository may return ``list[dict]`` at a documented
-# template-feeding boundary. ``/api/library`` answers these display-ready dicts as
-# JSON and All titles puts them on its cards; the keys are display-shaped
+# template-feeding boundary. All titles puts these display-ready dicts on its cards and the
+# Claude connector reads them; the keys are display-shaped
 # (``type_label``, ``protection_label``, ...) and a dataclass would add ceremony
 # without removing that coupling.
 def fetch_library(

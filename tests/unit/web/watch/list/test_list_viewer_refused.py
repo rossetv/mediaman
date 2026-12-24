@@ -17,7 +17,6 @@ from tests.helpers.factories import insert_media_item
 _ORIGIN = {"origin": "http://testserver"}
 
 _ADMIN_CALLS = [
-    ("GET", "/api/library", None),
     ("POST", "/api/media/m1/keep", {"duration": "30 days"}),
     ("POST", "/api/media/m1/delete", None),
     ("POST", "/api/media/m1/unprotect", None),

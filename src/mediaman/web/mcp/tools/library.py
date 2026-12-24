@@ -175,7 +175,7 @@ def _day(value: str | None, name: str) -> str | None:
         raise ValueError(f"{name} must be a date such as 2024-01-31") from None
 
 
-@tool(role="admin", twin="GET /api/library", read_only=True)
+@tool(role="admin", twin="GET /library", read_only=True)
 def library_list(
     q: Annotated[str, Field(max_length=200)] = "",
     kind: Literal["movie", "tv", "anime", "kept"] | None = None,

@@ -1,26 +1,13 @@
 from __future__ import annotations
 
-import logging
 import sqlite3
-from typing import Annotated, Any, TypedDict
+from typing import Any, TypedDict
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
-from fastapi.responses import JSONResponse
-
-from mediaman.domain.auth.middleware import get_current_user
-from mediaman.domain.library import browse
 from mediaman.domain.library.catalog import download_view, tmdb_image_url
 from mediaman.domain.library.metadata.omdb import fetch_ratings
 from mediaman.domain.library.metadata.tmdb import vote_of, year_of
-from mediaman.platform.db import get_db
-from mediaman.web.routes._ids import TMDB_ID_MAX
 
 from ._enrichment import _poster_url
-from .page import respond_browse_error
-
-logger = logging.getLogger(__name__)
-
-router = APIRouter()
 
 
 def _pick_trailer(videos: list[dict[str, object]]) -> str | None:
@@ -158,24 +145,3 @@ def build_card(
         }
         out["show_tracked"], out["seasons"] = _build_seasons_block(data, show)
     return out
-
-
-@router.get("/api/search/detail/{media_type}/{tmdb_id}")
-def api_detail(
-    media_type: str,
-    tmdb_id: Annotated[int, Path(ge=1, le=TMDB_ID_MAX)],
-    request: Request,
-    username: str = Depends(get_current_user),
-) -> JSONResponse:
-    """Return the expanded detail card for one TMDB movie or TV series; 400 for any media_type
-    other than "movie" or "tv".
-    """
-    try:
-        card = browse.title_detail(
-            get_db(), request.app.state.config, media_type, tmdb_id, user=username
-        )
-    except browse.BrowseError as exc:
-        if exc.code == "bad_kind":
-            raise HTTPException(status_code=400, detail=exc.message) from None
-        return respond_browse_error(exc)
-    return JSONResponse(card)

@@ -94,7 +94,7 @@ def _paged[T](
     )
 
 
-@tool(role="any", twin="GET /api/search", read_only=True)
+@tool(role="any", twin="GET /search", read_only=True)
 def search(query: str, page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) -> CallToolResult:
     """Find movies and TV shows by title or words, such as "that space movie with the robot".
     Each result says whether it is in the library, requested or downloading."""
@@ -114,7 +114,7 @@ def search(query: str, page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) ->
     )
 
 
-@tool(role="any", twin="GET /api/search/discover", read_only=True)
+@tool(role="any", twin="GET /search", read_only=True)
 def discover(page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) -> CallToolResult:
     """What is new and popular right now: trending, popular movies and popular TV, for when
     someone asks what to watch or download."""
@@ -141,7 +141,7 @@ def discover(page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) -> CallToolR
     )
 
 
-@tool(role="any", twin="GET /api/search/detail/{media_type}/{tmdb_id}", read_only=True)
+@tool(role="any", twin="GET /search", read_only=True)
 def title_detail(
     kind: Literal["movie", "tv"], tmdb_id: Annotated[int, Field(ge=1)]
 ) -> CallToolResult:
