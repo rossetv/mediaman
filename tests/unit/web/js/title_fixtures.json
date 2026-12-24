@@ -3636,8 +3636,6 @@
   "size_bytes": 64700000000,
   "added": "2026-11-02T19:14:00+00:00",
   "last_watched": "2026-12-21T20:00:00+00:00",
-  "last_watched_by_you": false,
-  "last_watched_place": null,
   "keep": {
    "state": "none",
    "label": "Not kept"
