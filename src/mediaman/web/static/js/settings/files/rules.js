@@ -405,7 +405,7 @@
       var profile = rules();
       if (!profile) return;
       meter.sync();
-      var chosen = F.bars.pickOf(profile, list);
+      var chosen = F.bars.pickOf(profile);
       F.setSeg(picks, chosen ? chosen.id : '');
       q('cap').innerHTML = caption(profile);
       q('upnote').textContent = profile.upgrades_allowed ? 'Better copies replace what you have.'

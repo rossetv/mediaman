@@ -25,6 +25,9 @@ TV = [
 SETUP = f"{E2E}test_setup.py"
 SETTINGS = [
     SETUP,
+    f"{E2E}watch/test_downloading_order.py",
+    f"{E2E}watch/test_downloading_views.py",
+    f"{E2E}watch/test_downloading_ways.py",
     f"{E2E}watch/test_settings_ai.py",
     f"{E2E}watch/test_settings_secrets.py",
     f"{E2E}watch/test_settings_users.py",
@@ -76,8 +79,8 @@ def test_two_areas_run_both_and_nothing_else():
         (f"{W}static/js/watch/search.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_search.py"]),
         (f"{W}routes/search/detail.py", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_search.py"]),
         (f"{W}static/css/_watch_asked.css", [f"{E2E}watch/test_asked_cards.py", f"{E2E}watch/test_asked_row.py"]),
-        (f"{W}static/js/watch/you.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
-        (f"{W}static/js/account.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
+        (f"{W}static/js/watch/you.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
+        (f"{W}static/js/account.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_title_quality.py", f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
         (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_broken_pictures.py", f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_episode_rows.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_fold.py", f"{E2E}watch/test_title_presses.py", f"{E2E}watch/test_title_quality.py"]),
     ],
 )  # fmt: skip
@@ -114,6 +117,9 @@ def test_a_file_watch_features_share_runs_every_watch_test():
     [
         (f"{AUTH}tv_viewer.py", sorted([*TV, *SIGN_IN])),
         (f"{W}models/settings.py", SETTINGS),
+        (f"{W}static/js/settings/downloading/nzbget.js", SETTINGS),
+        (f"{W}templates/settings/_sec_downloading.html", SETTINGS),
+        (f"{W}routes/settings/engine_downloading.py", SETTINGS),
         ("src/mediaman/domain/tv/codes.py", TV),
         ("src/mediaman/domain/setup/code.py", [SETUP]),
     ],

@@ -17,7 +17,7 @@
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
   var UNREAD = 'This title’s quality couldn’t be read. Try again.';
 
-  var chosen = {}; // what a search or a press told of a title the read does not list, by its arg
+  var chosen = {}; // what a search, a press or its address told of a title the read does not list, by its arg
 
   function arg(t) { return t.ref.replace(/^tmdb-/, ''); }
 
@@ -28,6 +28,12 @@
 
   function saved(list, key, id) {
     return F.saved[list].filter(function (x) { return String(x[key]) === String(id); })[0] || null;
+  }
+
+  /* Whether nothing says what the title gets: neither it nor its library has rules. */
+  function unset(t) {
+    var library = libraryOf(t);
+    return !t.profile_id && !(library && library.profile_id);
   }
 
   function libraryOf(t) { return t.library ? saved('libraries', 'plex_library_id', t.library) : null; }
@@ -80,7 +86,7 @@
     var rules = Object.assign({}, set, t.overrides);
     var list = F.data.qualities[t.kind];
     var theirs = library && F.profile(library.profile_id);
-    var sub = [F.bars.word(rules, list)].concat(theirs ? beyond(rules, theirs) : []).join(', ');
+    var sub = [F.bars.word(rules)].concat(theirs ? beyond(rules, theirs) : []).join(', ');
     return titleRow(t, 'data-you-go="settings/files/title-' + F.esc(arg(t)) + '"', F.esc(sub), F.bars.mini(rules, list));
   }
 
@@ -180,7 +186,12 @@
   }
 
   function give(ref, id, overrides) {
-    return MM.api.post(F.manage(ref), choice(id, overrides)).then(F.reload);
+    return MM.api.post(F.manage(ref), choice(id, overrides)).then(function () {
+      // Its page may be on show again by now.
+      var page = MM.title && MM.title.page;
+      if (page && page.visit()) page.refresh();
+      return F.reload();
+    });
   }
 
   function failed(err) { window.UIFeedback.error(MM.api.messageOf(err, NO_ANSWER)); }
@@ -213,6 +224,7 @@
   function back(v) {
     var t = info(v.arg);
     var library = libraryOf(t);
+    v.body.querySelector('[data-unset]').textContent = unset(t) ? 'Not set yet, so nothing is downloaded. Choose a quality to set it.' : '';
     v.body.querySelector('[data-back]').innerHTML = (t.profile_id || t.overrides) && library && library.profile_id
       ? '<button type="button" class="btn yo-wide-btn" data-same-as>Same as ' + F.esc(F.libraryName(t.library)) + '</button>' : '';
   }
@@ -222,9 +234,15 @@
 
   function ladder(v) {
     v.pid = rulesFor(info(v.arg));
-    v.body.innerHTML = F.head(v) + '<div data-rules></div><div data-back></div>';
+    v.body.innerHTML = F.head(v) + '<p class="stxf-foot stxf-foot--top" data-unset></p><div data-rules></div><div data-back></div>';
     v.card = F.rulesCard({ pid: function () { return v.pid; } });
     v.body.querySelector('[data-rules]').replaceWith(v.card.el);
+    // With nothing set, a press on the choice the card starts at is a choice too.
+    v.card.el.addEventListener('click', function (e) {
+      if (!e.target.closest('[data-seg="pick"] button') || !unset(info(v.arg))) return;
+      F.profile(v.pid)._picked = true;
+      F.changed();
+    });
     v.body.querySelector('[data-back]').addEventListener('click', function (e) {
       var button = e.target.closest('[data-same-as]');
       if (button) takeBack(v, button);
@@ -238,11 +256,38 @@
     v.body.innerHTML = F.head(v) + '<p class="stxf-foot" role="status">' + UNREAD + '</p>';
   }
 
+  /* What stands in a view with no ladder, whose heading keeps the focus where the old one had it. */
+  function put(v, draw) {
+    var had = v.body.contains(document.activeElement);
+    draw();
+    if (had && !v.body.contains(document.activeElement)) v.body.querySelector('h2').focus({ preventScroll: true });
+  }
+
+  /* A title opened by its address, as its own page does, that neither the read nor a search told of. */
+  function seek(v) {
+    if (v.asking) return;
+    v.asking = true;
+    v.body.innerHTML = F.waiting(v);
+    MM.api.get('/api/engine/quality-files/titles/tmdb-' + v.arg).then(function (got) {
+      v.asking = false;
+      chosen[v.arg] = got.title;
+      put(v, function () { F.renderAll('data'); });
+    }, function (err) {
+      v.asking = false;
+      put(v, function () {
+        v.body.innerHTML = F.head(v) + (err && err.status === 404
+          ? '<p class="stxf-foot" role="status">This title isn’t in your library or asked for.</p>'
+          : '<div class="setg-card"><div class="tv-empty"><b>This title didn’t load.</b>' +
+            '<button type="button" class="setg-retry" data-view-retry>Try again</button></div></div>');
+      });
+    });
+  }
+
   F.register('title', {
-    title: function (v) { var t = F.data && info(v.arg); return t ? t.name : 'Title'; },
-    exists: function (v) { return !!info(v.arg); },
+    title: function (v) { var t = F.data && info(v.arg); return t ? t.name : F.title('settings/files'); },
     draw: function (v) {
       v.card = null;
+      if (!info(v.arg)) { seek(v); return; }
       if (!unknown(info(v.arg))) { ladder(v); return; }
       v.body.innerHTML = F.head(v);
       F.reload().then(function () {
@@ -256,6 +301,7 @@
     },
     redraw: function (v, why, ids) {
       var t = info(v.arg);
+      if (!t) { seek(v); return; }
       if (unknown(t)) { unread(v); return; }
       if (!v.card) { ladder(v); return; }
       if (ids && ids[v.pid] !== undefined) v.pid = ids[v.pid];

@@ -204,17 +204,24 @@ const scenarios = {
 
   // What there is to know of the folders chosen is said as they are saved, and nothing is asked.
   async saidOfFolders() {
-    const t = await open('plex', {
-      state: 'plex_no_folders',
-      answers: {
-        'GET /api/setup/libraries?counts=1': libraries('found'),
-        'POST /api/setup/libraries': { ...libraries('saved_reading'), said: ['/media/films is empty now.'] },
-      },
-    });
-    const told = [];
-    t.page.win.UIFeedback = { toast: (words) => told.push(words) };
-    await t.submit();
-    return { told, done: t.done.length };
+    const save = async (said) => {
+      const t = await open('plex', {
+        state: 'plex_no_folders',
+        answers: {
+          'GET /api/setup/libraries?counts=1': libraries('found'),
+          'POST /api/setup/libraries': { ...libraries('saved_reading'), said },
+        },
+      });
+      const told = [];
+      t.page.win.UIFeedback = { toast: (words) => told.push(words) };
+      await t.submit();
+      return { t, told };
+    };
+    const empty = await save(['Your library folders are empty now.']);
+    const faulty = await save(['The library folder /media/films isn’t connected.']);
+    const stays = { told: faulty.told, done: faulty.t.done.length, shown: faulty.t.q('.fs-msg span').textContent };
+    await faulty.t.press('[data-continue]');
+    return { empty: { told: empty.told, done: empty.t.done.length }, faulty: { ...stays, after: faulty.t.done.length } };
   },
 
   async overlap() {

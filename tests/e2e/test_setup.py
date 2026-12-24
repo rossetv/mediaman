@@ -6,6 +6,7 @@ opens the row its address names. plex.tv, Radarr, Sonarr and NZBGet are the stan
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -318,3 +319,157 @@ def test_before_setup_is_finished_the_overview_says_one_thing(browser, tmp_path)
         assert page.locator("#waiting-card-title").is_visible()
         assert page.locator("[data-ov-setup] [data-answer]").is_hidden()
         assert page.locator("[data-ov-downloading]").is_hidden()
+
+
+# --- read with large text -----------------------------------------------------------------------
+
+# As a style sheet would be refused by the page's rules, it is set on the element.
+_LARGE = "() => { document.documentElement.style.fontSize = '212.5%'; }"
+_WIDTHS = [390, 1280]
+_NAMES = ["Marrow Field", "Northern Bakery", "The Unposted", "Harrow Lane", "Low Tide", "Signal"]
+
+# The words of the titles' names that are split over lines, and the names cut short.
+_SPLIT = """() => [...document.querySelectorAll('.fs-title .watch-card__title')].flatMap((name) => {
+  const text = name.firstChild, split = [];
+  for (const word of text.data.matchAll(/\\S+/g)) {
+    const range = document.createRange();
+    range.setStart(text, word.index);
+    range.setEnd(text, word.index + word[0].length);
+    if (range.getClientRects().length > 1) split.push(word[0]);
+  }
+  return name.scrollHeight > name.clientHeight + 1 ? split.concat(name.textContent) : split;
+})"""
+
+# How much wider the search field's own words are than the room for them, and how far into
+# that room its icon reaches.
+_SEARCH = """(input) => {
+  const icon = input.parentNode.querySelector('.ico').getBoundingClientRect();
+  const box = input.getBoundingClientRect(), style = getComputedStyle(input);
+  const pen = document.createElement('canvas').getContext('2d');
+  const words = getComputedStyle(input, '::placeholder');
+  pen.font = `${words.fontWeight} ${words.fontSize} ${words.fontFamily}`;
+  // Not clientWidth, which WebKit and Chromium do not agree on for a search field.
+  const room = ['borderLeftWidth', 'paddingLeft', 'paddingRight', 'borderRightWidth']
+    .reduce((left, side) => left - parseFloat(style[side]), box.width);
+  return [pen.measureText(input.placeholder).width - room,
+          icon.right + 4 - (box.left + input.clientLeft + parseFloat(style.paddingLeft))];
+}"""
+
+_COLUMNS = "(g) => getComputedStyle(g).gridTemplateColumns.split(' ').length"
+_OVERFLOW = """() => Math.max(...[document.documentElement,
+  document.querySelector('#fs-row-plex')].map((e) => e.scrollWidth - e.clientWidth))"""
+
+
+def _shot(page, name: str) -> None:
+    if folder := os.environ.get("MEDIAMAN_E2E_SHOTS"):
+        engine = page.context.browser.browser_type.name
+        page.screenshot(path=f"{folder}/{engine}-{name}.png", full_page=True)
+
+
+def _part_way(browser, tmp_path, state: str, width: int) -> Iterator[tuple[WatchApp, object]]:
+    for app, page in _open(browser, tmp_path, "usual"):
+        # Applied to the running app: one started in it takes itself for set up long ago.
+        app.state(state)
+        page.set_viewport_size({"width": width, "height": 900})
+        page.context.add_cookies(
+            [{"name": "session_token", "value": app.token("amy"), "url": app.url}]
+        )
+        yield app, page
+
+
+@pytest.mark.parametrize("width", _WIDTHS)
+def test_the_first_title_card_splits_no_word_at_large_text(browser, tmp_path, width) -> None:
+    items = [
+        {"kind": "movie", "title": name, "year": 2001, "ref": f"movie-{n}", "poster_url": None}
+        for n, name in enumerate(_NAMES, start=900)
+    ]
+
+    rows = {"rows": [{"id": "popular_movies", "items": items}]}
+
+    def read(route) -> None:
+        state = route.fetch().json()
+        state["library"]["read"] = True
+        route.fulfill(json=state)
+
+    for app, page in _part_way(browser, tmp_path, "setup_library", width):
+        page.route("**/api/setup/state", read)
+        page.route("**/api/watch/discover", lambda route: route.fulfill(json=rows))
+        page.goto(f"{app.url}/setup")
+        expect(page.locator(".fs-title")).to_have_count(6, timeout=30000)
+        assert page.eval_on_selector(".fs-titles", _COLUMNS) == 3
+        _shot(page, f"title-{width}")
+
+        page.evaluate(_LARGE)
+
+        _shot(page, f"title-{width}-large")
+
+        assert page.evaluate(_SPLIT) == []
+        wider, under_icon = page.eval_on_selector(".fs-find .inp", _SEARCH)
+        assert wider <= 0 and under_icon <= 0
+
+
+_AWAY = "The library folder {} isn’t connected, so nothing is downloaded for it. Check its disk."
+
+
+def _save_libraries(app: WatchApp, page) -> None:
+    page.goto(f"{app.url}/setup#plex")
+    page.evaluate(_LARGE)
+    _press(page, "#fs-row-plex button[type=submit]")
+    password = page.locator(".reauth-sheet input")
+    password.or_(page.locator('[aria-controls="fs-row-plex"][aria-expanded="false"]')).or_(
+        page.locator("#fs-row-plex [data-continue]")
+    ).first.wait_for(timeout=20000)
+    if password.is_visible():
+        password.fill(app.people["amy"]["password"])
+        password.press("Enter")
+
+
+@pytest.mark.parametrize("width", _WIDTHS)
+def test_a_folder_to_see_to_is_said_in_the_plex_row_and_over_no_form(
+    browser, tmp_path, width
+) -> None:
+    def faulty(route) -> None:
+        if route.request.method != "POST":
+            route.fallback()
+            return
+        response = route.fetch()
+        if not response.ok:
+            route.fulfill(response=response)
+            return
+        # As the server does, of the folders that were chosen.
+        said = [_AWAY.format(c["folder"]) for c in route.request.post_data_json["libraries"][:2]]
+        route.fulfill(response=response, json={**response.json(), "said": said})
+
+    for app, page in _part_way(browser, tmp_path, "setup_libraries", width):
+        page.route("**/api/setup/libraries", faulty)
+
+        _save_libraries(app, page)
+
+        row = page.locator("#fs-row-plex")
+        expect(row).to_contain_text("…/setup-media/tv", timeout=20000)
+        expect(row.locator(".fs-msg").first).not_to_contain_text("pytest")
+        expect(page.locator(".ui-toast")).to_have_count(0)
+        assert page.evaluate(_OVERFLOW) <= 0
+        _shot(page, f"folders-{width}-large")
+
+        _press(page, "#fs-row-plex [data-continue]")
+
+        expect(_row(page, "plex")).to_have_attribute("aria-expanded", "false")
+        expect(page.locator(".ui-toast")).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", _WIDTHS)
+def test_empty_folders_hold_setup_up_for_nothing_and_their_message_soon_goes(
+    browser, tmp_path, width
+) -> None:
+    for app, page in _part_way(browser, tmp_path, "setup_libraries", width):
+        _save_libraries(app, page)
+
+        expect(_row(page, "plex")).to_have_attribute("aria-expanded", "false", timeout=20000)
+        said = page.locator(".ui-toast")
+        expect(said).to_contain_text("empty now")
+        expect(said).not_to_contain_text("/")
+        # It fades in, and the row it came from folds away.
+        page.wait_for_timeout(700)
+        _shot(page, f"empty-{width}-large")
+        expect(said).to_have_count(0, timeout=8000)

@@ -276,3 +276,38 @@ def test_a_save_tried_again_gives_the_title_the_set_already_made(api, conn, libr
     (new,) = set(after["engine_quality_profiles"]) - set(before["engine_quality_profiles"])
     assert (out["unsaved"], out["left"]) == (True, False)
     assert new in {m["profile_id"] for m in after["engine_movies"].values()}
+
+
+def test_a_title_opens_by_its_address_though_it_follows_its_library(api, conn, library) -> None:
+    before = _stored(conn)
+
+    out, written = _open_every_view(api, "title-movie-4", scenario="byAddress")
+
+    assert (out["heading"], out["says"], out["dirty"]) == ("Follows the library", [], False)
+    assert written == []
+    assert _stored(conn) == before
+
+
+def test_an_address_of_a_title_that_is_not_here_says_so(api, conn, library) -> None:
+    out, _ = _open_every_view(api, "title-movie-99", scenario="byAddress")
+
+    assert out["says"] == ["This title isn’t in your library or asked for."]
+
+
+def test_a_title_of_a_library_with_no_rules_takes_the_quality_it_opens_at(
+    api, conn, library
+) -> None:
+    conn.execute("UPDATE engine_library_settings SET profile_id = NULL WHERE plex_library_id = '1'")
+    conn.commit()
+
+    out, _ = _open_every_view(api, "title-movie-4 pick", scenario="byAddress")
+
+    assert out["on"] == "Full HD"
+    assert out["says"] == ["Not set yet, so nothing is downloaded. Choose a quality to set it."]
+    assert (out["dirty"], out["pressed"], out["left"]) == (False, True, False)
+    assert (out["after"], out["errors"]) == ([], [])
+    rules = conn.execute(
+        "SELECT p.max_quality FROM engine_movies m JOIN engine_quality_profiles p"
+        " ON p.id = m.profile_id WHERE m.tmdb_id = 4"
+    ).fetchone()
+    assert rules[0] == "Bluray-1080p"

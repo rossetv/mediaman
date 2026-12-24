@@ -92,6 +92,11 @@
     popping = false;
   });
 
+  // Loaded again with the sheet open, the page stands on an entry whose view is gone: back to its own.
+  global.addEventListener('load', function () {
+    setTimeout(function () { if (!held && here()) step(-here()); }, 0);
+  }, { once: true });
+
   function phone() { return global.matchMedia('(max-width: 699.98px)').matches; }
   function calm() { return global.MMWatch.core.reduceMotion(); }
   function top() { return stack[stack.length - 1]; }

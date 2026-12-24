@@ -222,11 +222,14 @@
 .ov-rows .is-open .btn-test { visibility: hidden; }
 
 /* ---- The first title ---- */
-.fs-find { position: relative; }
-.fs-find > .ico { position: absolute; left: 14px; top: 50%; margin-top: -7px; font-size: calc(14rem / 17); color: var(--t3); pointer-events: none; }
-.setg-pg .fs-find .inp { min-height: 44px; padding-left: 40px; border-radius: var(--r-pill); font-size: calc(15rem / 17); }
+.fs-find { position: relative; container-type: inline-size; }
+.fs-find > .ico { position: absolute; left: 14px; top: 50%; margin-top: -.5em; font-size: calc(14rem / 17); color: var(--t3); pointer-events: none; }
+.setg-pg .fs-find .inp { min-height: 44px; padding-left: calc(26px + 14rem / 17); border-radius: var(--r-pill); font-size: calc(15rem / 17); }
+/* With large text the words that say what to search for are whole all the same. */
+.setg-pg .fs-find .inp::placeholder { font-size: min(1em, 6.6cqw); }
 .setg-pg .fs-find .inp:focus-visible { border-radius: var(--r-pill); }
-.fs-titles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; align-content: start; }
+/* Three in a row, fewer where large text would split an ordinary word of a name. */
+.fs-titles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(4.4rem, (100% - 20px) / 3)), 1fr)); gap: 10px; margin-top: 14px; align-content: start; }
 .fs-title { width: auto; border-radius: var(--r-md); text-align: left; }
 .fs-title .watch-card__poster { --card-pad: 9px; }
 .fs-title .watch-card__title { font-size: calc(13rem / 17); }

@@ -210,3 +210,10 @@ def test_a_saved_folder_that_is_not_there_is_said_to_be_missing() -> None:
 
 def test_the_ladder_of_a_title_picked_from_the_search_has_the_focus_on_its_heading() -> None:
     assert _run("chosenHeading") == "Comet"
+
+
+def test_a_title_that_did_not_load_is_tried_again_where_it_stands() -> None:
+    assert _run("byAddressRetried") == {
+        "lost": "This title didn’t load.",
+        "heading": "Comet",
+    }

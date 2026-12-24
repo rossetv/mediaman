@@ -336,16 +336,17 @@ def test_undo_of_a_keep_taken_away_never_keeps_it_for_less_long() -> None:
     assert out["sent"][1][1] == "duration=30+days&read_action=none", "it had 20 days left"
 
 
-def test_undo_of_a_quality_is_for_the_title_it_was_set_on() -> None:
+def test_the_quality_row_says_what_the_title_gets_and_leads_to_its_own_place_in_settings() -> None:
     out = _run("quality")
-    assert out["set"] == "Quality4K"
-    url = "POST /api/watch/manage/show-1234/profile"
-    assert out["sent"] == [[url, {"profile_id": 3}], [url, {"profile_id": None}]]
-    assert (out["back"], out["toasts"]) == ("QualityHD 1080p", ["The download engine is starting."])
-
-
-def test_undo_of_a_quality_gives_the_focus_back_to_its_row() -> None:
-    assert _run("qualityUndoFocus") == "quality"
+    led = [["settings/files/title-tv-1234", "Harbour Lights"]]
+    assert out["set"] == ["QualityFull HD", "BUTTON", led, False]
+    assert out["own"][0] == "Quality4K, its own"
+    assert out["odd"][0] == "QualitySD to 1080p"
+    # With no rules anywhere it is where they are set, never a dead end.
+    assert out["noRules"] == ["QualityNot set", "BUTTON", led, False]
+    # Nobody has asked for it, so there is nothing to press.
+    assert out["notAsked"] == ["QualityFull HD", "DIV", [], False]
+    assert out["either"][0] == "Quality4K or SD to 1080p"
 
 
 def test_the_sheet_reads_deleting_only_while_something_is_deleted() -> None:

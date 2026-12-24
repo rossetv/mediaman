@@ -143,7 +143,7 @@ def test_a_profile_change_keeps_the_rest_of_the_titles_overrides(admin, fake, co
 
     resp = admin.post("/api/watch/manage/tmdb-tv-601/profile", json={"profile_id": 4})
 
-    assert resp.json()["engine"]["profile_id"] == 4
+    assert [r["max_quality"] for r in resp.json()["engine"]["quality"]] == ["Bluray-1080p"]
     assert fake.title_for("tv", tmdb_id=601).overrides == Overrides(  # type: ignore[union-attr]
         quality_profile_id=4, dolby_vision_allowed=False
     )
