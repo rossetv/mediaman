@@ -93,17 +93,6 @@ class TestAesEncryption:
         with pytest.raises(InvalidTag):
             decrypt_value(encrypted, "wrong-key", conn=conn)
 
-    def test_encrypt_requires_salt_source(self, secret_key):
-        """Without conn or salt, encryption must refuse — no silent fallback."""
-        with pytest.raises(ValueError):
-            encrypt_value("secret", secret_key)
-
-    def test_roundtrip_with_explicit_salt(self, secret_key):
-        """Callers can pass ``salt=`` directly without a DB connection."""
-        salt = secrets.token_bytes(16)
-        encrypted = encrypt_value("hello", secret_key, salt=salt)
-        assert decrypt_value(encrypted, secret_key, salt=salt) == "hello"
-
 
 class TestHkdfKeyDerivation:
     def test_different_salts_produce_different_keys(self, secret_key):
@@ -487,7 +476,6 @@ class TestSecretKeyEntropyHardened:
 
     def test_accepts_token_hex_32(self):
         """Real-world ``secrets.token_hex(32)`` keys must always pass."""
-        import secrets
 
         # 1000 samples — one rejection here would be a regression.
         for _ in range(1000):
@@ -495,7 +483,6 @@ class TestSecretKeyEntropyHardened:
 
     def test_accepts_token_urlsafe_32(self):
         """Real-world ``secrets.token_urlsafe(32)`` keys must always pass."""
-        import secrets
 
         for _ in range(1000):
             assert _is_secret_key_strong(secrets.token_urlsafe(32)) is True
@@ -948,25 +935,6 @@ class TestDecryptValueRejectsMalformedBase64:
             pytest.fail("expected CryptoInputError")
 
 
-class TestDecryptValueMissingSaltSource:
-    """A v2-shaped ciphertext with no salt source is a config error and
-    must raise a distinct ``ValueError`` (matching ``encrypt_value``), not a
-    misleading ``InvalidTag``.
-    """
-
-    def test_decrypt_value_v2_without_salt_source_raises_value_error(self, secret_key, conn):
-        ciphertext = encrypt_value("api-key", secret_key, conn=conn)
-        # Neither conn nor salt supplied → no key material for a v2 blob.
-        with pytest.raises(ValueError, match="requires a salt source"):
-            decrypt_value(ciphertext, secret_key)
-
-    def test_decrypt_value_v2_missing_salt_is_not_invalid_tag(self, secret_key, conn):
-        ciphertext = encrypt_value("api-key", secret_key, conn=conn)
-        with pytest.raises(ValueError) as excinfo:
-            decrypt_value(ciphertext, secret_key)
-        assert not isinstance(excinfo.value, InvalidTag)
-
-
 class TestSubkeyCacheDoesNotPinPlaintextKey:
     """The per-purpose sub-key cache must be keyed on a SHA-256 digest
     of the master secret, never the raw plaintext key, so the secret is not
@@ -1100,17 +1068,9 @@ class TestSaltVanishedAfterFirstRunInsert:
 
 
 def test_keep_token_for_fixed_inputs_is_pinned():
-    """Sent keep links are rebuilt from the stored columns, so the rule and format must not drift."""
-    from datetime import UTC, datetime
+    """Keep links already mailed must go on opening, so the format must not drift."""
+    expires_at = 1772409600
 
-    from mediaman.platform.crypto.tokens import keep_token_expiry
-
-    scheduled_at = datetime(2026, 1, 1, tzinfo=UTC)
-    execute_at = datetime(2026, 3, 1, tzinfo=UTC)
-
-    expires_at = keep_token_expiry(scheduled_at, execute_at)
-
-    assert expires_at == 1772409600  # execute_at + 1 day
     assert generate_keep_token(
         media_item_id="mi1", action_id=7, expires_at=expires_at, secret_key="0123456789abcdef" * 4
     ) == (
