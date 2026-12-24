@@ -986,5 +986,10 @@ def test_up_next_offers_no_preview_button_where_no_stream_can_play() -> None:
     }
 
 
+def test_a_preview_fading_or_handed_over_ends_its_stream_as_the_page_is_left_or_played() -> None:
+    ways = ("fadingLeft", "handedLeft", "fadingPlayed", "handedPlayed")
+    assert _run("footGoingOut") == {how: [False, True] for how in ways}
+
+
 def test_a_preview_scrolled_open_keeps_its_stream_until_the_page_has_its_picture() -> None:
     assert _run("footScrolled") == {"moved": [True, False, "/api/poster/1"], "after": True}

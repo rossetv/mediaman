@@ -81,6 +81,7 @@
   var badTrailers = new Map();
   var carried = null;  // the preview on its way to its title's page, or back: { p, motion, stage }
   var held = null;     // the one whose picture stays over the page it became
+  var shown = [];      // every one on the page, those fading or handed over with it
   var swallow = false; // the click of a press that hurried it
   var telling = false; // this preview is saying that its title was asked for
   var stream = null;   // the scroll under way: see ownerOf
@@ -477,6 +478,7 @@
     p.shell.style.height = p.h + 'px'; // what arrives later never moves it
     fold(p);
     link.classList.add('is-previewed');
+    shown.push(p);
     setLive(p);
     // Back closes what a finger opened.
     if (finger && watch.address) watch.address.push('preview', watch.address.url({}));
@@ -586,6 +588,7 @@
     stopTrailer(p);
     if (p.rating) p.rating.destroy();
     p.n.remove();
+    shown = shown.filter(function (q) { return q !== p; });
   }
 
   /* Back on the card before it has folded up: it opens again from where it is. */
@@ -1912,9 +1915,9 @@
   function cut() {
     disarm();
     if (live) close(live, 'cut');
-    // One still folding up has its stream until its timers run, which a page left may never do.
-    if (closing && closing.player) remove(closing);
     letGo();
+    // One folding, fading or handed over has its stream until its timers run, which a page left may never do.
+    shown.forEach(function (p) { if (p.player) remove(p); });
   }
 
   /* A full play begun from the page ends the preview's stream at once, not only as the page is
@@ -1924,8 +1927,8 @@
     var leaves = !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && !!e.target.closest('a[href^="/watch/play/"]');
     // Held back, it goes nowhere: what goes instead is a press of its own.
     if (leaves && e.defaultPrevented) return;
-    [live, held, closing].forEach(function (p) {
-      if (!p || !p.card.stream) return;
+    shown.forEach(function (p) {
+      if (!p.card.stream) return;
       p.spent = true;
       if (leaves && p.player) {
         p.player.freeze();

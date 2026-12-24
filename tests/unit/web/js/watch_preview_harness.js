@@ -478,6 +478,27 @@ const scenarios = {
     h.winFire('pagehide');
     return [folding, h.streams[0].stopped];
   },
+  /* A card on its way out has its stream a moment longer: leaving, or a full play, ends it too. */
+  async footGoingOut() {
+    const run = async (out, then) => {
+      const h = await foot('resume');
+      h.streams[0].playing();
+      out(h);
+      const early = h.streams[0].stopped;
+      then(h);
+      return [early, h.streams[0].stopped];
+    };
+    const fade = (h) => h.winFire('resize');
+    const hand = (h) => { h.pv().querySelector('[data-preview-more]').click(); h.doc.querySelector('.pv-menu [data-act="details"]').click(); };
+    const leave = (h) => h.winFire('pagehide');
+    const play = (h) => h.link('resume').click();
+    return {
+      fadingLeft: await run(fade, leave),
+      handedLeft: await run(hand, leave),
+      fadingPlayed: await run(fade, play),
+      handedPlayed: await run(hand, play),
+    };
+  },
   async footPlayPressedEarly() {
     const h = load();
     await h.rest('resume', 500);
