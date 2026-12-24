@@ -586,13 +586,6 @@ class TestSearchModel:
         }
 
 
-@pytest.mark.parametrize("key", ["openai_model", "openai_search_model"])
-def test_a_saved_gpt_6_2_astra_reads_as_6_3(conn, key):
-    insert_settings(conn, **{key: "gpt-6.2-astra"})
-    read = client_mod.get_openai_model if key == "openai_model" else client_mod.get_search_model
-    assert read(conn) == "gpt-6.3-astra"
-
-
 def test_each_call_logs_its_kind_model_time_and_tokens_but_not_the_prompt(
     conn, monkeypatch, caplog
 ):

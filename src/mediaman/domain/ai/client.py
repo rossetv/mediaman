@@ -27,7 +27,6 @@ from mediaman.domain.ai.models import (
     OPENAI_MODELS,
     OPENAI_SEARCH_DEFAULT,
     clamp_effort,
-    current_model,
 )
 from mediaman.domain.ai.usage import Usage, log_usage
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
@@ -105,7 +104,7 @@ def get_openai_model(conn: sqlite3.Connection | None) -> str:
         return _DEFAULT_MODEL
     from mediaman.shared.settings_reader import get_string_setting
 
-    model = current_model(get_string_setting(conn, "openai_model", default=_DEFAULT_MODEL))
+    model = get_string_setting(conn, "openai_model", default=_DEFAULT_MODEL)
     return model if model in OPENAI_MODELS else _DEFAULT_MODEL
 
 
@@ -119,8 +118,7 @@ def get_search_model(conn: sqlite3.Connection | None) -> str:
         return _DEFAULT_SEARCH_MODEL
     if row[0] == "":
         return get_openai_model(conn)
-    model = current_model(row[0])
-    return model if model in OPENAI_MODELS else _DEFAULT_SEARCH_MODEL
+    return row[0] if row[0] in OPENAI_MODELS else _DEFAULT_SEARCH_MODEL
 
 
 def _title_hostile(title: str) -> bool:

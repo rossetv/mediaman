@@ -160,15 +160,6 @@ OPENAI_MODELS: tuple[str, ...] = tuple(m.id for m in OPENAI)
 ANTHROPIC_MODELS: tuple[str, ...] = tuple(m.id for m in ANTHROPIC)
 
 
-# Models a provider has since replaced under the same name; a saved choice reads as its successor.
-_SUCCEEDED = {"gpt-6.2-astra": "gpt-6.3-astra"}
-
-
-def current_model(model: str) -> str:
-    """*model*, or the model that replaced it when a saved choice is an old one."""
-    return _SUCCEEDED.get(model, model)
-
-
 def _model(models: tuple[Model, ...], model_id: str) -> str:
     """*model_id*, checked to be in *models*, so a default cannot name a model not offered."""
     return next(m.id for m in models if m.id == model_id)

@@ -89,11 +89,6 @@ def test_a_model_or_effort_is_taken_only_from_what_is_offered(client, conn, fiel
     assert (row["value"] if row else None) == (value if status == 200 else None)
 
 
-def test_a_replaced_model_saved_earlier_reads_back_as_its_successor(client, conn):
-    insert_settings(conn, openai_model="gpt-6.2-astra")
-    assert client.get("/api/settings").json()["openai_model"] == "gpt-6.3-astra"
-
-
 def test_switching_to_a_provider_with_no_key_is_refused_and_nothing_is_saved(client, conn):
     resp = client.put("/api/settings", json={"ai_provider": "anthropic", "ai_picks_effort": "high"})
     assert resp.status_code == 422

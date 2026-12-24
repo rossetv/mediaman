@@ -924,10 +924,11 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         resp = client.put("/api/settings", json={"openai_model": "gpt-evil"})
         assert resp.status_code == 422
 
-    @pytest.mark.parametrize("sent", ["gpt-6.3-astra", "gpt-6.2-astra"])
-    def test_put_saves_astra_as_the_latest_one(self, app_factory, authed_client, conn, sent):
+    def test_put_saves_a_model_it_offers(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
-        assert client.put("/api/settings", json={"openai_model": sent}).status_code == 200
+        assert (
+            client.put("/api/settings", json={"openai_model": "gpt-6.3-astra"}).status_code == 200
+        )
         assert client.get("/api/settings").json()["openai_model"] == "gpt-6.3-astra"
 
     @pytest.mark.parametrize(("value", "status"), [("gpt-evil", 422), ("", 200)])

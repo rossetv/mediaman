@@ -25,7 +25,6 @@ from mediaman.domain.ai import client as openai_client
 from mediaman.domain.ai.budget import SETTING as BUDGET_SETTING
 from mediaman.domain.ai.budget import monthly_budget, next_month, spent, until_text, warns
 from mediaman.domain.ai.call import get_provider, key_state, provider_name
-from mediaman.domain.ai.models import current_model
 from mediaman.domain.ai.options import OPTIONS as AI_OPTIONS
 from mediaman.domain.ai.options import option
 from mediaman.domain.ai.picks.personal import picks_people
@@ -42,8 +41,8 @@ from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
 from mediaman.web.repository.settings import fetch_encrypted_key_set, load_settings
 from mediaman.web.routes.dashboard._data import storage_shape
 from mediaman.web.routes.settings.ai_budget import router as ai_budget_router
-from mediaman.web.routes.settings.api import MODEL_KEYS, service_answers
 from mediaman.web.routes.settings.api import router as api_router
+from mediaman.web.routes.settings.api import service_answers
 from mediaman.web.routes.settings.engine_allow import router as engine_allow_router
 from mediaman.web.routes.settings.engine_clients import router as engine_clients_router
 from mediaman.web.routes.settings.engine_downloading import known_body
@@ -169,11 +168,6 @@ def settings_page(request: Request) -> Response:
 
     _libs_raw = settings.get("plex_libraries") or []
     plex_libraries_selected: list[str] = list(_libs_raw) if isinstance(_libs_raw, list) else []
-
-    for model_key in MODEL_KEYS:
-        saved = settings.get(model_key)
-        if isinstance(saved, str):
-            settings[model_key] = current_model(saved)
 
     known = (
         _sent_with_pane("downloading", partial(known_body, request))

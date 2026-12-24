@@ -31,7 +31,6 @@ from mediaman.domain.ai.models import (
     EFFORT_LEVELS,
     OPENAI,
     OPENAI_MODELS,
-    current_model,
 )
 from mediaman.domain.ai.options import OPTIONS as AI_OPTIONS
 from mediaman.domain.ai.options import PICKS_EVERY_DAYS
@@ -457,8 +456,6 @@ class SettingsUpdate(BaseModel):
         offered = (
             ANTHROPIC_MODELS if (info.field_name or "").startswith("anthropic") else OPENAI_MODELS
         )
-        # A page opened before a model was replaced still posts the old name; save the new one.
-        v = current_model(v)
         if v not in offered:
             raise ValueError(f"the model must be one of {list(offered)}")
         return v
