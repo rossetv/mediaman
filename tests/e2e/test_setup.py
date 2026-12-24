@@ -348,7 +348,9 @@ _SEARCH = """(input) => {
   const pen = document.createElement('canvas').getContext('2d');
   const words = getComputedStyle(input, '::placeholder');
   pen.font = `${words.fontWeight} ${words.fontSize} ${words.fontFamily}`;
-  const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  // Not clientWidth, which WebKit and Chromium do not agree on for a search field.
+  const room = ['borderLeftWidth', 'paddingLeft', 'paddingRight', 'borderRightWidth']
+    .reduce((left, side) => left - parseFloat(style[side]), box.width);
   return [pen.measureText(input.placeholder).width - room,
           icon.right + 4 - (box.left + input.clientLeft + parseFloat(style.paddingLeft))];
 }"""
@@ -399,10 +401,11 @@ def test_the_first_title_card_splits_no_word_at_large_text(browser, tmp_path, wi
 
         page.evaluate(_LARGE)
 
+        _shot(page, f"title-{width}-large")
+
         assert page.evaluate(_SPLIT) == []
         wider, under_icon = page.eval_on_selector(".fs-find .inp", _SEARCH)
         assert wider <= 0 and under_icon <= 0
-        _shot(page, f"title-{width}-large")
 
 
 _AWAY = "The library folder {} isn’t connected, so nothing is downloaded for it. Check its disk."
