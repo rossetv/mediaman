@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS cast_tickets (
 )
 """
 
-# Each after the table, and after a table made before ``stream_id`` was has it added.
+# Each after the table.
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_cast_tickets_session ON cast_tickets (session_hash)",
     "CREATE INDEX IF NOT EXISTS idx_cast_tickets_expires ON cast_tickets (expires_at)",
