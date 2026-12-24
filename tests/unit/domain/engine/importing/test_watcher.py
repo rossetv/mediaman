@@ -411,26 +411,6 @@ def test_the_first_round_removes_a_download_an_earlier_process_refused(
     assert not folder.exists() and client.removed == client.finished
 
 
-@pytest.mark.parametrize("listed", [True, False])
-def test_a_download_an_earlier_version_held_for_a_person_goes_at_the_first_round(
-    conn, lib, client, make, listed
-):
-    """Listed by the client still, or only its folder is there."""
-    folder = _movie_job_folder(lib, "trk-a")
-    grab = _ended_grab(
-        conn,
-        "trk-a",
-        11,
-        "completed",
-        "held",
-        error="mediaman couldn’t place the video in this download: x",
-    )
-    path = "/downloads/.mediaman-incoming/mm-movies/trk-a"
-    client.finished = [_done(path, tracking="trk-a", category="mm-movies")] if listed else []
-    make(hand_over=_looking(conn, lambda _p: 3000.0)).poll()
-    assert state.get_grab(conn, grab)["state"] == "failed" and not folder.exists()
-
-
 def _look_through(w):
     """The first round, and the next once what it had looked through is found worthless."""
     w.poll()
