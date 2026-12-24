@@ -231,12 +231,3 @@ def _load_or_create_salt(conn: sqlite3.Connection) -> bytes:
     if cache_key:
         _salt_cache_put(cache_key, decoded)
     return decoded
-
-
-def _resolve_salt(conn: sqlite3.Connection | None, salt: bytes | None) -> bytes | None:
-    """Resolve the effective salt: explicit *salt* wins, else load from *conn*."""
-    if salt is not None:
-        return salt
-    if conn is not None:
-        return _load_or_create_salt(conn)
-    return None

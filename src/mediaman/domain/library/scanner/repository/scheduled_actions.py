@@ -705,7 +705,7 @@ def audit_lost_removals(
     """
     from mediaman.domain.eviction.run import PASS_LOCK
 
-    claimed = "0" if is_scan_running(conn) or PASS_LOCK.locked() else "1"
+    claimed = "0" if is_scan_running() or PASS_LOCK.locked() else "1"
     given_up = ",".join(map(str, hanging_rows()))
     # rationale: the interpolated fragments are fixed strings; every value is bound
     rows = conn.execute(  # nosec B608

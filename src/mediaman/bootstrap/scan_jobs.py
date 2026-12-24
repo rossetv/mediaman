@@ -22,16 +22,6 @@ from mediaman.domain.library.scanner.scheduler import ScanSchedule
 logger = logging.getLogger(__name__)
 
 
-class SchedulerStartupRefused(Exception):
-    """Raised when the scheduler cannot start due to a fatal pre-flight failure.
-
-    Callers (the FastAPI lifespan) catch this to record the refusal reason on
-    ``app.state.scheduler_error`` and continue serving the web UI — the
-    operator can then investigate via ``/readyz`` without having to restart
-    the container.
-    """
-
-
 # Bounded wait at shutdown so a SIGTERM can't be wedged forever by a
 # long-running scan job. 30 s is comfortably longer than the
 # inter-request work each scan loop iteration performs (DB write +
@@ -39,13 +29,6 @@ class SchedulerStartupRefused(Exception):
 # 60–90 s grace window will never escalate to SIGKILL on a healthy
 # scheduler.
 _SHUTDOWN_TIMEOUT_SECONDS = 30
-
-# Stuck-deletion recovery is best-effort at startup, but a recurring
-# failure means deletions are leaking forever. We escalate to CRITICAL
-# once the failure repeats so the noise is impossible to miss.
-# Single-process bootstrap-thread invariant — mutated only from
-# bootstrap_scheduling; no lock required.
-_stuck_deletion_failures = 0
 
 
 def _rollback_quietly(conn: sqlite3.Connection) -> None:
@@ -56,21 +39,16 @@ def _rollback_quietly(conn: sqlite3.Connection) -> None:
         logger.warning("rollback after failed job also failed", exc_info=True)
 
 
-def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
+def _run_scheduled_scan(secret_key: str) -> None:
     """Execute a scheduled scan, reading all settings fresh from the DB.
 
     Module-level so it can be unit-tested without standing up
-    an entire FastAPI app. The scheduler is in-process and the heartbeat
-    thread opens its own DB connection, so the only dependencies passed
-    in are the bootstrap DB path (for the heartbeat) and the AES secret
-    (forwarded to the scan runner so settings can be decrypted).
+    an entire FastAPI app; *secret_key* lets the scan runner decrypt settings.
     """
     from mediaman.domain.library.scanner.runner import run_scan_from_db, scan_end
     from mediaman.platform.db import (
         finish_scan_run,
         get_db,
-        heartbeat_scan_run,
-        open_thread_connection,
         start_scan_run,
     )
     from mediaman.web.repository.delete_intents import reconcile_before_scan
@@ -81,45 +59,18 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
         logger.info("Scheduled scan skipped — another scan is already running")
         return
 
-    # Heartbeat worker keeps the lease alive while the scan itself is
-    # busy with disk and Plex round-trips. Uses its own connection
-    # so it never contends with the scan's writes for the SQLite write
-    # lock.
-    stop_heartbeat = threading.Event()
-
-    def _heartbeat_loop() -> None:
-        if not db_path:
-            return
-        try:
-            hb_conn = open_thread_connection(db_path)
-        except sqlite3.Error:
-            logger.warning("scan heartbeat thread could not open DB", exc_info=True)
-            return
-        try:
-            while not stop_heartbeat.wait(60):
-                heartbeat_scan_run(hb_conn, run_id)
-        finally:
-            try:
-                hb_conn.close()
-            except sqlite3.Error:  # pragma: no cover — best-effort close
-                logger.debug("scan heartbeat close failed", exc_info=True)
-
-    heartbeat_thread = threading.Thread(target=_heartbeat_loop, name="scan-heartbeat", daemon=True)
-    heartbeat_thread.start()
+    # Whatever ends the scan, its row is closed, or no later one could start.
+    status: str = "error"
+    error: str | None = "the scan was cut off"
     try:
         reconcile_before_scan(db_conn, secret_key)
-        summary = run_scan_from_db(db_conn, secret_key)
-        finish_scan_run(db_conn, run_id, *scan_end(summary))
+        status, error = scan_end(run_scan_from_db(db_conn, secret_key))
     except Exception as exc:  # rationale: scheduler must survive a single bad row
-        _rollback_quietly(db_conn)
-        try:
-            finish_scan_run(db_conn, run_id, "error", str(exc))
-        except sqlite3.Error:  # pragma: no cover — finish is best-effort here
-            logger.debug("scan finish (error path) failed", exc_info=True)
+        error = str(exc)
         logger.exception("Scheduled scan failed")
     finally:
-        stop_heartbeat.set()
-        heartbeat_thread.join(timeout=5)
+        _rollback_quietly(db_conn)
+        finish_scan_run(db_conn, run_id, status, error)
 
 
 def _mend_plex_matches(conn: sqlite3.Connection, secret_key: str) -> None:
@@ -218,30 +169,15 @@ def _recover_stuck_deletions_at_boot(conn: sqlite3.Connection) -> None:
     Books nothing: a row whose removal finished goes back to pending, so the
     next live pass books it.
 
-    Best-effort and safe even if no scan runs this boot. A recurring
-    failure means deletions are leaking forever, so the
-    ``_stuck_deletion_failures`` counter escalates the log to CRITICAL
-    once the failure repeats.
+    Best-effort and safe even if no scan runs this boot.
     """
-    global _stuck_deletion_failures
     try:
         from mediaman.domain.library.scanner.deletions import recover_stuck_deletions
 
         recover_stuck_deletions(conn, book=False)
-        _stuck_deletion_failures = 0
     except Exception:  # rationale: cold-start recovery
         _rollback_quietly(conn)
-        _stuck_deletion_failures += 1
-        if _stuck_deletion_failures > 1:
-            logger.critical(
-                "Stuck-deletion recovery has failed %d consecutive boot(s); "
-                "deletions left in the 'deleting' state will accumulate "
-                "until the underlying error is resolved.",
-                _stuck_deletion_failures,
-                exc_info=True,
-            )
-        else:
-            logger.exception("Stuck-deletion recovery failed at startup")
+        logger.exception("Stuck-deletion recovery failed at startup")
 
 
 def look_at_start(conn: sqlite3.Connection, db_path: str | None) -> threading.Thread | None:
@@ -304,18 +240,16 @@ def _read_scheduler_config(conn: sqlite3.Connection) -> ScanSchedule:
 
 
 def _build_scheduler_callbacks(
-    db_path: str | None, secret_key: str
+    secret_key: str,
 ) -> tuple[Callable[[], None], Callable[[], None]]:
     """Build the ``(scan, sync)`` APScheduler callbacks.
 
-    The callbacks close over *db_path* and *secret_key* because they are
-    invoked from APScheduler worker threads where ``app`` is not in
-    scope — the caller captures both off ``app.state``/``config`` while
-    it still can and threads them in here.
+    The callbacks close over *secret_key* because they are invoked from
+    APScheduler worker threads where ``app`` is not in scope.
     """
 
     def scan_callback() -> None:
-        _run_scheduled_scan(db_path, secret_key)
+        _run_scheduled_scan(secret_key)
 
     def sync_callback() -> None:
         _run_library_sync_job(secret_key)
@@ -328,7 +262,7 @@ SCHEDULE_SETTING_KEYS = frozenset(
 )
 
 
-def reschedule_scan_jobs(conn: sqlite3.Connection, db_path: str | None, secret_key: str) -> bool:
+def reschedule_scan_jobs(conn: sqlite3.Connection, secret_key: str) -> bool:
     """Apply the saved scan schedule to the running scheduler.
 
     Only a job whose saved schedule differs from the live one is re-added, so a
@@ -338,7 +272,7 @@ def reschedule_scan_jobs(conn: sqlite3.Connection, db_path: str | None, secret_k
     """
     from mediaman.domain.library.scanner import scheduler as sched
 
-    scan_callback, sync_callback = _build_scheduler_callbacks(db_path, secret_key)
+    scan_callback, sync_callback = _build_scheduler_callbacks(secret_key)
     return sched.reschedule_scan_jobs(
         lambda: _read_scheduler_config(conn), scan_fn=scan_callback, sync_fn=sync_callback
     )
@@ -360,7 +294,7 @@ def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
 
     try:
         if not canary_ok:
-            raise SchedulerStartupRefused(
+            raise RuntimeError(
                 "Refusing to start scheduler: AES canary check failed. "
                 "Put the previous MEDIAMAN_SECRET_KEY back, or re-enter or "
                 "clear the encrypted settings the AES key mismatch warning "
@@ -374,12 +308,9 @@ def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
 
         sched_config = _read_scheduler_config(conn)
 
-        # Capture the secret key and the DB path now; the scheduler
-        # callbacks are invoked from APScheduler worker threads where
-        # ``app`` is not in scope.
+        # Captured now: the scheduler's worker threads have no ``app`` in scope.
         secret_key = config.secret_key
-        db_path = getattr(app.state, "db_path", None)
-        scan_callback, sync_callback = _build_scheduler_callbacks(db_path, secret_key)
+        scan_callback, sync_callback = _build_scheduler_callbacks(secret_key)
         from mediaman.web.routes.watch.ratings_warm import warm
 
         def warm_ratings(conn: sqlite3.Connection, stopped: Callable[[], bool]) -> None:
@@ -451,7 +382,6 @@ def shutdown_scheduling() -> None:
 
 
 __all__ = [
-    "SchedulerStartupRefused",
     "bootstrap_scheduling",
     "shutdown_scheduling",
 ]

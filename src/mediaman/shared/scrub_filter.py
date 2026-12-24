@@ -373,22 +373,6 @@ def is_routine_request(method: str, path: str, status: int) -> bool:
     return 200 <= status < 400 and _ROUTINE_REQUEST_RE.fullmatch(f"{method} {path}") is not None
 
 
-class RoutineAccessFilter(logging.Filter):
-    """Drop uvicorn's access line for a routine request that succeeded, so it does not bury the rest.
-
-    A routine request that fails is kept, as is every other request.
-    """
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        args = record.args
-        if not (isinstance(args, tuple) and len(args) == 5):
-            return True
-        _client, method, target, _version, status = args
-        if not isinstance(status, int):
-            return True
-        return not is_routine_request(str(method), str(target).partition("?")[0], status)
-
-
 class SaidFilter(logging.Filter):
     """Drop uvicorn's traceback of an exception raised, already said, only to break an answer off."""
 
@@ -526,8 +510,6 @@ def _install_server_filters(scrub: ScrubFilter) -> None:
     access_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, AccessLogFilter) for f in access_logger.filters):
         access_logger.addFilter(AccessLogFilter())
-    if not any(isinstance(f, RoutineAccessFilter) for f in access_logger.filters):
-        access_logger.addFilter(RoutineAccessFilter())
 
     server_logger = logging.getLogger("uvicorn")
     if server_logger.level == logging.NOTSET:

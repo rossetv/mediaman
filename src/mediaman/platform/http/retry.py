@@ -29,11 +29,10 @@ Invariants
 # rationale: this file is one cohesive concept — the outbound-retry engine — and does
 # not decompose along a clean seam. Every name is part of that one engine:
 # the retry constants, the ``Retry-After`` parser, the body-snippet / safe-
-# path log helpers, ``_compute_delay``, the cross-iteration ``_LoopState``,
-# the three per-step handlers (``_handle_transport_error``,
-# ``_handle_retryable_status``, ``_finalise_response``), and ``dispatch_loop``
-# itself. ``dispatch_loop`` is already split into the step handlers and the
-# carry-over state; splitting further (e.g. lifting the
+# path log helpers, ``_compute_delay``, the three per-step handlers
+# (``_handle_transport_error``, ``_handle_retryable_status``,
+# ``_finalise_response``), and ``dispatch_loop`` itself. ``dispatch_loop`` is
+# already split into the step handlers; splitting further (e.g. lifting the
 # ``Retry-After`` parser into a sibling module) would be a sibling-dump that
 # fragments one tightly-coupled engine across files for no navigational gain.
 # The public surface is a single function, ``dispatch_loop``; everything else
@@ -48,7 +47,6 @@ import random
 import re
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from datetime import UTC
 from typing import Literal
 from urllib.parse import quote, unquote, urlparse
@@ -194,25 +192,6 @@ def _compute_delay(
     return _RETRY_BACKOFFS[-1]
 
 
-@dataclass
-class _LoopState:
-    """Carry-over state mutated across ``dispatch_loop`` iterations.
-
-    These three fields are the only state that survives between attempts and
-    therefore must be threaded through the per-step helpers verbatim:
-
-    * ``last_exc`` — the most recent transport exception, re-raised if every
-      attempt failed at the transport layer.
-    * ``last_status`` / ``last_snippet`` — the status code and body snippet of
-      the most recent *retryable* response, used to build the final error
-      once the attempt budget is exhausted on a retryable status.
-    """
-
-    last_exc: Exception | None = None
-    last_status: int | None = None
-    last_snippet: str = ""
-
-
 def _handle_transport_error(
     exc: Exception,
     *,
@@ -223,15 +202,13 @@ def _handle_transport_error(
     jitter_strategy: Literal["fixed", "full"],
     retry_transport_error: Callable[[Exception], bool] | None,
     make_error: Callable[..., Exception],
-    state: _LoopState,
     secrets: Iterable[str] = (),
 ) -> None:
     """Handle a transport-layer exception raised by ``dispatch_fn``.
 
-    Records the exception on *state*, then either sleeps and returns — so the
-    caller's loop ``continue``s to the next attempt — or, when the attempt
-    budget is exhausted or *retry_transport_error* rejects the exception,
-    raises the ``make_error`` exception.
+    Either sleeps and returns — so the caller's loop ``continue``s to the next
+    attempt — or, when the attempt budget is exhausted or *retry_transport_error*
+    rejects the exception, raises the ``make_error`` exception.
     """
     retry = attempt + 1 < attempts and (retry_transport_error is None or retry_transport_error(exc))
     logger.warning(
@@ -241,7 +218,6 @@ def _handle_transport_error(
         type(exc).__name__,
         "retrying" if retry else f"giving up on attempt {attempt + 1}",
     )
-    state.last_exc = exc
     if retry:
         time.sleep(_compute_delay(attempt, jitter_strategy=jitter_strategy))
         return
@@ -254,22 +230,18 @@ def _handle_transport_error(
 
 def _handle_retryable_status(
     response: requests.Response,
-    body: bytes,
     *,
     method: str,
     url: str,
     attempt: int,
     attempts: int,
     jitter_strategy: Literal["fixed", "full"],
-    state: _LoopState,
     secrets: Iterable[str] = (),
 ) -> None:
     """Handle a retryable status code (429/5xx) when more attempts remain.
 
-    Honours a ``Retry-After`` header on 429/503, sleeps for the resulting delay,
-    and records ``last_status`` / ``last_snippet`` on *state* so the post-loop
-    branch can build the final error. On return the caller's loop ``continue``s
-    to the next attempt.
+    Honours a ``Retry-After`` header on 429/503 and sleeps for the resulting delay.
+    On return the caller's loop ``continue``s to the next attempt.
 
     Only called when ``response.status_code`` is in the retryable set *and*
     ``attempt + 1 < attempts``.
@@ -288,8 +260,6 @@ def _handle_retryable_status(
         if advised is not None:
             delay = advised
     time.sleep(delay)
-    state.last_status = response.status_code
-    state.last_snippet = _snippet(body)
 
 
 def _finalise_response(
@@ -377,7 +347,6 @@ def dispatch_loop(
         )
 
     retryable = _RETRYABLE_STATUSES if retryable_statuses is None else retryable_statuses
-    state = _LoopState()
 
     for attempt in range(attempts):
         try:
@@ -392,7 +361,6 @@ def dispatch_loop(
                 jitter_strategy=jitter_strategy,
                 retry_transport_error=retry_transport_error,
                 make_error=make_error,
-                state=state,
                 secrets=secrets,
             )
             continue
@@ -424,7 +392,6 @@ def dispatch_loop(
                 jitter_strategy=jitter_strategy,
                 retry_transport_error=retry_transport_error,
                 make_error=make_error,
-                state=state,
                 secrets=secrets,
             )
             continue
@@ -457,13 +424,11 @@ def dispatch_loop(
         if response.status_code in retryable and attempt + 1 < attempts:
             _handle_retryable_status(
                 response,
-                body,
                 method=method,
                 url=url,
                 attempt=attempt,
                 attempts=attempts,
                 jitter_strategy=jitter_strategy,
-                state=state,
                 secrets=secrets,
             )
             continue
@@ -486,26 +451,7 @@ def dispatch_loop(
                 )
         return _finalise_response(response, body, url=url, make_error=make_error)
 
-    # All retries exhausted on a retryable status.
-    if state.last_status is not None:
-        raise make_error(
-            status_code=state.last_status,
-            body_snippet=state.last_snippet,
-            url=url,
-        )
-    # Reached only if every attempt failed at the transport layer (so
-    # ``last_exc`` is set) — the entry guard above rules out a zero-attempt
-    # fall-through. Re-raise the last transport exception if present; if some
-    # future code path leaves both ``last_status`` and ``last_exc`` unset,
-    # fail closed with a typed error rather than ``assert`` (stripped under
-    # ``python -O``, which would turn this into a ``None`` raise → ``TypeError``).
-    if state.last_exc is not None:
-        raise state.last_exc
-    raise make_error(
-        status_code=0,
-        body_snippet="retry loop exhausted with no recorded result",
-        url=url,
-    )
+    raise AssertionError("unreachable: the last attempt returns or raises")
 
 
 # Re-export for callers that import constants directly.

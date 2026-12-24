@@ -15,13 +15,14 @@ from __future__ import annotations
 
 from .connection import (
     close_db,
+    close_open_scan_runs,
     finish_scan_run,
     get_db,
-    heartbeat_scan_run,
     init_db,
     is_scan_running,
     note_in_passing,
     open_thread_connection,
+    release_scan_run,
     reset_connection,
     set_connection,
     start_scan_run,
@@ -30,13 +31,14 @@ from .connection import (
 
 __all__ = [
     "close_db",
+    "close_open_scan_runs",
     "finish_scan_run",
     "get_db",
-    "heartbeat_scan_run",
     "init_db",
     "is_scan_running",
     "note_in_passing",
     "open_thread_connection",
+    "release_scan_run",
     "reset_connection",
     "set_connection",
     "start_scan_run",

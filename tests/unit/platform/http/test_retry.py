@@ -3,11 +3,8 @@
 ``dispatch_loop`` is exercised end-to-end through ``test_http_client.py``
 (transport-error retry, 429/5xx retry, ``Retry-After`` honouring, exhaustion)
 and through ``test_mailgun.py`` (the full-jitter, connect-only POST path).
-These tests pin the pieces those suites do not reach directly: the
-cross-iteration carry-over state (the ``last_status`` / ``last_snippet``
-values) that the retry loop threads through a ``_LoopState``, and
-the per-call retry options. If a future change mis-threads that state, the
-retry policy breaks silently — these tests fail loudly instead.
+These tests pin the pieces those suites do not reach directly: the error built
+from the last attempt and the per-call retry options.
 """
 
 from __future__ import annotations
@@ -95,7 +92,7 @@ class TestExhaustedRetries:
 
     def test_transport_error_exhaustion_raises_status_zero(self, monkeypatch):
         """Every attempt fails at the transport layer — the final raise is a
-        status-0 transport error, proving the carry-over does not mask it."""
+        status-0 transport error."""
         import requests
 
         seq = iter([requests.Timeout("slow"), requests.ConnectionError("reset")])
@@ -120,10 +117,8 @@ class TestDegenerateAttemptBudget:
     """A zero/negative ``attempts`` must fail closed, not raise ``AssertionError``."""
 
     def test_zero_attempts_raises_make_error_not_assertion(self):
-        """``attempts=0`` skips the loop entirely. The old code asserted
-        ``state.last_exc is not None`` and would raise a bare
-        ``AssertionError`` (stripped under ``python -O``). It must now raise
-        the typed ``make_error`` with status 0."""
+        """``attempts=0`` would skip the loop entirely: the caller still gets the
+        typed ``make_error`` with status 0, not a bare ``AssertionError``."""
 
         def dispatch_fn():  # pragma: no cover - never called with attempts=0
             raise AssertionError("dispatch_fn must not run with attempts=0")

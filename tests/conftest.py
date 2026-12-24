@@ -317,6 +317,12 @@ _READ_DISKS = (
 
 
 @pytest.fixture(autouse=True)
+def _no_scan_left_running(monkeypatch):
+    """A scan one test began and never ended must not refuse the next test's."""
+    monkeypatch.setattr("mediaman.platform.db.connection._running_scan", None)
+
+
+@pytest.fixture(autouse=True)
 def _reset_disk_reads():
     """A folder that failed in one test must not be reported failed, unread, in the next."""
     from mediaman.platform.storage import disk_reads

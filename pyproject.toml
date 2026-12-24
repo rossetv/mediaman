@@ -91,8 +91,8 @@ Issues = "https://github.com/rossetv/mediaman/issues"
 
 [project.scripts]
 mediaman = "mediaman.main:cli_main"
-mediaman-create-user = "mediaman.cli.accounts:create_user_cli"
-mediaman-unlock-user = "mediaman.cli.accounts:unlock_user_cli"
+mediaman-create-user = "mediaman.domain.auth.cli:create_user_cli"
+mediaman-unlock-user = "mediaman.domain.auth.cli:unlock_user_cli"
 mediaman-rotate-key = "mediaman.cli.rotate_key:rotate_key_cli"
 
 [tool.setuptools.packages.find]

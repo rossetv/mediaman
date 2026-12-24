@@ -1530,7 +1530,7 @@ def _one_pass(
     _prune(conn, now)
     with conn:
         cleanup_expired_snoozes(conn, now.isoformat())
-    if cfg.mode == "off" or engine_mode() != "on" or library_still_in_arr(conn):
+    if cfg.mode == "off" or engine_mode() != "on" or library_still_in_arr():
         _clear_notices_but_stopped(conn)
         with conn:
             save_there(conn, None)  # not followed meanwhile

@@ -38,7 +38,6 @@ import secrets
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta
 from typing import Literal, NotRequired, TypedDict, cast
 
 from ._keyring import previous_token_key
@@ -240,10 +239,6 @@ _TMDB_IMAGE_RE = re.compile(
     r"(?:(?:https://image\.tmdb\.org/t/p|/api/watch/img/tmdb|/api/img/tmdb)/[a-z0-9]{1,16})?/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))"
 )
 
-# Already-sent and pending keep links are rebuilt from these, so they must not change.
-_KEEP_TOKEN_MIN_TTL = timedelta(days=30)
-_KEEP_TOKEN_DELETION_MARGIN = timedelta(days=1)
-
 _SUBKEY_CACHE_MAX_ENTRIES = 64
 
 # Per-process HMAC sub-key cache; avoids re-deriving for every token validation.
@@ -406,60 +401,6 @@ def generate_keep_token(
 ) -> str:
     payload = {"media_item_id": media_item_id, "action_id": action_id, "exp": expires_at}
     return _encode_signed(payload, secret_key, _TOKEN_PURPOSE_KEEP)
-
-
-def keep_token_expiry(scheduled_at: datetime, execute_at: datetime) -> int:
-    """Return the ``exp`` of the keep token for a deletion scheduled at *scheduled_at*.
-
-    At least 30 days, and always a day past the deletion so the link works until then.
-    For a grace under 30 days this equals the 30-day rule.
-    """
-    return int(
-        max(
-            scheduled_at + _KEEP_TOKEN_MIN_TTL, execute_at + _KEEP_TOKEN_DELETION_MARGIN
-        ).timestamp()
-    )
-
-
-def rebuild_keep_token(
-    *,
-    media_item_id: str,
-    action_id: int,
-    scheduled_at: datetime,
-    execute_at: datetime,
-    token_hash: str | None,
-    secret_key: str,
-) -> str | None:
-    """Re-mint the keep token of a scheduled deletion from its stored columns.
-
-    Only the token's SHA-256 is stored, so the token is regenerated (keep tokens carry
-    no nonce) under the current expiry rule and then the 30-day rule, with *secret_key*
-    and then, while a key is rotated, the previous key; the one whose hash equals
-    *token_hash* is returned, or ``None`` when none matches. A token minted under the
-    previous key is returned as it was mailed, and validate_keep_token accepts it
-    while it accepts the previous key.
-    """
-    if not token_hash:
-        return None
-    candidates = dict.fromkeys(
-        (
-            keep_token_expiry(scheduled_at, execute_at),
-            int((scheduled_at + _KEEP_TOKEN_MIN_TTL).timestamp()),
-        )
-    )
-    previous = previous_token_key()
-    keys = (secret_key,) if previous is None else (secret_key, previous)
-    for key in keys:
-        for expires_at in candidates:
-            token = generate_keep_token(
-                media_item_id=media_item_id,
-                action_id=action_id,
-                expires_at=expires_at,
-                secret_key=key,
-            )
-            if hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), token_hash):
-                return token
-    return None
 
 
 def validate_keep_token(token: str, secret_key: str) -> KeepTokenPayload | None:

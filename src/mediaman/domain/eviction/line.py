@@ -584,7 +584,7 @@ def _figures(
         held_by: str | None = "untrusted"
     elif cfg.mode != "off" and engine_mode() != "on":
         held_by = "downloads_off"
-    elif library_still_in_arr(conn):
+    elif library_still_in_arr():
         held_by = "not_moved_in"
     elif conn.execute(
         "SELECT 1 FROM eviction_notices WHERE disk_key = ? AND kind = 'stopped'", (disk.disk_key,)

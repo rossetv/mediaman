@@ -877,7 +877,7 @@ def _require_admin(role: str) -> None:
 
 
 def _require_moved_in(conn: sqlite3.Connection) -> None:
-    if library_still_in_arr(conn):
+    if library_still_in_arr():
         raise DeleteRefused(MOVE_IN_FIRST, error="library_not_moved_in")
 
 

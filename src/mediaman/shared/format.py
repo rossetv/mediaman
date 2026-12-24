@@ -22,7 +22,6 @@ _AUDIT_TITLE_RE = re.compile(
 )
 # Only this wording carries a "— reason" tail; a title may itself hold an em dash.
 _AUDIT_NOT_DELETED_RE = re.compile(r"^Not deleted(?: yet)?:\s+(.+?)\s+\u2014\s+.*$")
-_AUDIT_RK_RE = re.compile(r"\[rk:([^\]]+)\]")
 
 #: Hard cap on the length of a string fed to _AUDIT_TITLE_RE.
 #: The non-greedy ``(.+?)`` followed by optional groups can exhibit
@@ -84,17 +83,6 @@ def title_from_audit_detail(detail: str | None, *, strict: bool = False) -> str:
     if m:
         return m.group(1)
     return "Unknown" if strict else capped
-
-
-def rk_from_audit_detail(detail: str | None) -> str | None:
-    """Extract the ``plex_rating_key`` from an ``[rk:...]`` tag in a detail string.
-
-    Returns ``None`` if *detail* is empty or contains no ``[rk:…]`` tag.
-    """
-    if not detail:
-        return None
-    m = _AUDIT_RK_RE.search(detail)
-    return m.group(1) if m else None
 
 
 def ensure_tz(dt: datetime | None) -> datetime:

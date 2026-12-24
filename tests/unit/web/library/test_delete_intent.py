@@ -798,7 +798,7 @@ class TestReconcileBeforeAScan:
             lambda c, *a, **k: open_at_scan.append(self._open(c)),
         )
 
-        scan_jobs._run_scheduled_scan(None, "0123456789abcdef" * 4)
+        scan_jobs._run_scheduled_scan("0123456789abcdef" * 4)
 
         assert open_at_scan == [0]
 

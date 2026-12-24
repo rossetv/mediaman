@@ -208,22 +208,7 @@ def test_every_job_has_misfire_grace_time(mock_cls):
 
 
 class TestResolveBindHost:
-    """MEDIAMAN_BIND_HOST controls the uvicorn bind address."""
-
-    def test_defaults_to_localhost(self, monkeypatch):
-        monkeypatch.delenv("MEDIAMAN_BIND_HOST", raising=False)
-        from mediaman.main import _resolve_bind_host
-
-        assert _resolve_bind_host() == "127.0.0.1"
-
-    def test_respects_env_override(self, monkeypatch):
-        monkeypatch.setenv("MEDIAMAN_BIND_HOST", "0.0.0.0")
-        from mediaman.main import _resolve_bind_host
-
-        assert _resolve_bind_host() == "0.0.0.0"
-
-    def test_empty_env_falls_back_to_localhost(self, monkeypatch):
-        monkeypatch.setenv("MEDIAMAN_BIND_HOST", "")
+    def test_defaults_to_localhost_outside_a_container(self):
         from mediaman.main import _resolve_bind_host
 
         assert _resolve_bind_host() == "127.0.0.1"

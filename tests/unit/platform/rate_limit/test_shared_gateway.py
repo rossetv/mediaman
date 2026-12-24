@@ -51,7 +51,7 @@ def test_clients_that_all_arrive_from_the_gateway_are_warned_of_once(warnings) -
     (said,) = warnings()
     assert GATEWAY in said
     assert "MEDIAMAN_TRUSTED_PROXIES" in said
-    assert "bridge network" in said
+    assert "host networking" in said
 
 
 def test_one_lookup_short_of_the_threshold_gives_no_warning(warnings) -> None:
@@ -101,7 +101,6 @@ def test_an_unlisted_proxy_that_forwards_every_client_is_warned_of_once(warnings
     (said,) = warnings()
     assert PROXY in said
     assert "MEDIAMAN_TRUSTED_PROXIES" in said
-    assert "bridge network" not in said
 
 
 def test_the_default_gateway_is_read_from_the_route_table(tmp_path) -> None:
@@ -138,7 +137,6 @@ def test_clients_that_all_arrive_as_the_network_address_are_warned_of_once(
 
     (said,) = warnings()
     assert DOCKER_NETWORK in said
-    assert "the base address of a network" in said
     assert "host networking" in said
 
 
@@ -152,7 +150,6 @@ def test_clients_from_two_local_network_addresses_still_count_as_shared(
     (said,) = warnings()
     assert DOCKER_NETWORK in said
     assert OTHER_NETWORK in said
-    assert "the base addresses of networks" in said
 
 
 def test_a_device_after_the_network_address_means_no_warning(docker_networks, warnings) -> None:

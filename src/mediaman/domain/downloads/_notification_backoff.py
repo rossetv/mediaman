@@ -11,16 +11,8 @@ from __future__ import annotations
 import threading
 from datetime import datetime, timedelta
 
-from mediaman.shared.backoff import ExponentialBackoff
-
 _BACKOFF_BASE_SECONDS = 60.0  # first retry after a failure waits 1 minute
 _BACKOFF_MAX_SECONDS = 1800.0  # cap at 30 minutes
-# rationale: _NOTIFY_BACKOFF is a module-level singleton that owns the
-# ExponentialBackoff delay schedule; a global is needed because the delay
-# function is called from two places (failure recording and poll-attempt
-# recording) and the schedule must be shared across both to remain consistent.
-_NOTIFY_BACKOFF = ExponentialBackoff(_BACKOFF_BASE_SECONDS, _BACKOFF_MAX_SECONDS)
-
 # Short fixed delay for items that are still downloading (not an error).
 _POLL_INTERVAL_SECONDS = 60.0
 
@@ -46,7 +38,8 @@ def _record_failure(row_id: int, now: datetime) -> None:
     with _backoff_state_lock:
         attempts, _next = _backoff_state.get(row_id, (0, now))
         attempts += 1
-        delay = _NOTIFY_BACKOFF.delay(attempts)
+        # The exponent is capped too: a row failing for weeks would overflow the float.
+        delay = min(_BACKOFF_BASE_SECONDS * 2 ** min(attempts - 1, 5), _BACKOFF_MAX_SECONDS)
         _backoff_state[row_id] = (attempts, now + timedelta(seconds=delay))
 
 

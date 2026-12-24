@@ -20,7 +20,6 @@ from mediaman.bootstrap.data_dir import (
     remediation_for,
 )
 from mediaman.platform.storage import disk_cache
-from mediaman.shared.arr_move import ARR_SETTING_KEYS
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -39,7 +38,7 @@ def bootstrap_db(app: FastAPI, config: Config) -> None:
     - ``app.state.db`` — the bootstrap sqlite3.Connection.
     - ``app.state.db_path`` — absolute path of the DB file.
     """
-    from mediaman.platform.db import init_db, set_connection
+    from mediaman.platform.db import close_open_scan_runs, init_db, set_connection
 
     data_dir = Path(config.data_dir)
     # ``mkdir`` precedes the writability probe — without the wrapper the
@@ -61,10 +60,7 @@ def bootstrap_db(app: FastAPI, config: Config) -> None:
     logger.info("DB initialised at %s", db_path)
     if conn.execute("SELECT 1 FROM admin_users LIMIT 1").fetchone() is None:
         logger.info("No users yet: open mediaman in a browser to set it up")
-    # mediaman replaces Sonarr and Radarr, so what an older version saved of them goes.
-    with conn:
-        marks = ",".join("?" * len(ARR_SETTING_KEYS))
-        conn.execute(f"DELETE FROM settings WHERE key IN ({marks})", ARR_SETTING_KEYS)  # nosec B608
+    close_open_scan_runs(conn)  # one process: no scan has begun yet
     set_connection(conn)
     app.state.config = config
     app.state.db = conn

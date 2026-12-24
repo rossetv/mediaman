@@ -514,7 +514,7 @@ def test_a_scheduled_scan_ends_as_it_went(db_path, monkeypatch, summary, ended):
         "mediaman.domain.library.scanner.runner.run_scan_from_db", lambda *a, **k: summary
     )
 
-    scan_jobs._run_scheduled_scan(None, "k")
+    scan_jobs._run_scheduled_scan("k")
 
     assert tuple(conn.execute("SELECT status, error FROM scan_runs").fetchone()) == ended
 
@@ -641,10 +641,7 @@ class TestJobFailureReleasesWriteLock:
         monkeypatch.setattr("mediaman.domain.library.scanner.runner.run_library_sync", failing_job)
         monkeypatch.setattr("mediaman.domain.library.scanner.runner.run_scan_from_db", failing_job)
 
-        if job_name == "_run_scheduled_scan":
-            getattr(scan_jobs, job_name)(None, "k")
-        else:
-            getattr(scan_jobs, job_name)("k")
+        getattr(scan_jobs, job_name)("k")
 
         other = sqlite3.connect(str(db_path), timeout=0.2)
         try:
@@ -669,8 +666,6 @@ def test_failed_stuck_deletion_recovery_leaves_no_open_write_transaction(db_path
     monkeypatch.setattr(
         "mediaman.domain.library.scanner.deletions.recover_stuck_deletions", failing_recovery
     )
-    monkeypatch.setattr(scan_jobs, "_stuck_deletion_failures", 0)
-
     scan_jobs._recover_stuck_deletions_at_boot(conn)
 
     other = sqlite3.connect(str(db_path), timeout=0.2)
@@ -703,3 +698,41 @@ def test_at_start_the_server_is_noted_and_a_wait_for_setup_is_logged(db_path, mo
     noted = conn.execute("SELECT value FROM settings WHERE key = 'setup_plex_server'").fetchone()
     assert noted[0] == "srv-1"
     assert "Setup is not finished" in caplog.text
+
+
+def test_no_scheduled_scan_starts_while_another_runs(db_path, monkeypatch):
+    from mediaman.bootstrap import scan_jobs
+    from mediaman.platform.db import init_db, start_scan_run
+
+    conn = init_db(str(db_path))
+    monkeypatch.setattr("mediaman.platform.db.get_db", lambda: conn)
+    scans: list[bool] = []
+    monkeypatch.setattr(
+        "mediaman.domain.library.scanner.runner.run_scan_from_db",
+        lambda *a, **k: scans.append(True),
+    )
+    start_scan_run(conn)
+
+    scan_jobs._run_scheduled_scan("k")
+
+    assert scans == []
+
+
+def test_a_scan_that_dies_of_anything_blocks_no_later_one(db_path, monkeypatch):
+    from mediaman.bootstrap import scan_jobs
+    from mediaman.platform.db import init_db, is_scan_running
+
+    class Died(BaseException):
+        pass
+
+    def die(*_a, **_k):
+        raise Died
+
+    conn = init_db(str(db_path))
+    monkeypatch.setattr("mediaman.platform.db.get_db", lambda: conn)
+    monkeypatch.setattr("mediaman.domain.library.scanner.runner.run_scan_from_db", die)
+
+    with pytest.raises(Died):
+        scan_jobs._run_scheduled_scan("k")
+
+    assert not is_scan_running()

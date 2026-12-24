@@ -34,12 +34,12 @@ _GIL_SWITCH_INTERVAL_SECONDS = 0.0005
 
 
 def cli_main() -> None:
-    if len(sys.argv) > 1 and sys.argv[1] == "create-user":
-        sys.argv = sys.argv[1:]
-        from mediaman.domain.auth.cli import create_user_cli
-
-        create_user_cli()
-        return
+    # A second app on the same database would close the live one's running scan.
+    if sys.argv[1:]:
+        print(
+            "Error: mediaman takes no arguments; mediaman-create-user adds a user", file=sys.stderr
+        )
+        sys.exit(2)
 
     enforce_single_worker()
 
@@ -180,19 +180,13 @@ def _log_unraisable(unraisable: sys.UnraisableHookArgs) -> None:
 def _resolve_bind_host() -> str:
     """Return the host address uvicorn should bind to.
 
-    Reads ``MEDIAMAN_BIND_HOST`` from the environment. On bare metal the
-    default is ``127.0.0.1`` (localhost-only) so a fresh deployment is
+    On bare metal the default is ``127.0.0.1`` (localhost-only) so a fresh deployment is
     not accidentally exposed to the network. When running inside a
     Docker container the default becomes ``0.0.0.0`` — the container's
     own loopback is not reachable from the host port forward, and the
     Docker network already isolates the service from the outside world.
-    Operators can override either default by setting ``MEDIAMAN_BIND_HOST``
-    explicitly.
+    ``MEDIAMAN_BIND_HOST``, read into the config, overrides either.
     """
-    explicit = os.environ.get("MEDIAMAN_BIND_HOST", "").strip()
-    if explicit:
-        return explicit
-
     # /.dockerenv is the canonical Docker marker file. systemd/podman/lxc set
     # the lowercase `container` env var by convention; SIM112's "use uppercase"
     # advice doesn't apply since the variable name is dictated by the runtime.
@@ -202,10 +196,3 @@ def _resolve_bind_host() -> str:
     # Inside a container the only route into the process is the published
     # port — binding to 0.0.0.0 is required, not an exposure bug.
     return "0.0.0.0" if in_container else "127.0.0.1"  # nosec B104  # rationale: bind 0.0.0.0 only inside a container; the published port is the only route into the process
-
-
-# Module-level instantiation for uvicorn targets such as
-# ``uvicorn mediaman.main:app``. Gated behind ``MEDIAMAN_EAGER_APP=1`` to
-# avoid import-time side effects for tests and CLI subcommands.
-if os.environ.get("MEDIAMAN_EAGER_APP", "").strip() == "1":
-    app = create_app()
