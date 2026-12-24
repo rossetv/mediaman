@@ -630,11 +630,6 @@
 
   /* ── Pieces ── */
 
-  function button(className, text) {
-    var b = el('button', className, text);
-    b.type = 'button';
-    return b;
-  }
 
   function orb(icon) {
     var node = el('span', 'ask__orb');
@@ -1160,7 +1155,7 @@
       if (m === 'spent') { quiet(item, 'new', reason({ error: 'limit', data: {} }, item.kind)); return; }
       var ask = null;
       if (item.kind === 'like') {
-        ask = button('chip chip--again', 'Ask AI');
+        ask = core.button('chip chip--again', 'Ask AI');
         ask.insertBefore(MM.dom.icon('i-sparkles'), ask.firstChild);
         ask.addEventListener('click', function () { start(v.item); });
       }
@@ -1188,7 +1183,7 @@
     }
 
     function thinking(item) {
-      var b = button('txt ask__stop', 'Stop');
+      var b = core.button('txt ask__stop', 'Stop');
       b.addEventListener('click', function () {
         stop(item);
         opts.stopped(item);
@@ -1268,7 +1263,7 @@
     /* What you like: the way to tell mediaman, from the answer. */
     function tasteButton() {
       if (!window.MMTaste) return null;
-      var b = button('fpill ask__taste', '');
+      var b = core.button('fpill ask__taste', '');
       b.appendChild(MM.dom.icon('i-sliders'));
       b.appendChild(el('span', '', 'What you like'));
       b.addEventListener('click', function () { window.MMTaste.openCheckin({ from: 'link', opener: b }); });
@@ -1313,7 +1308,7 @@
       node.hidden = true;
       node.appendChild(orb());
       node.appendChild(el('span', 'ask__news-words', 'What you like changed'));
-      var b = node.appendChild(button('chip ask__update', ''));
+      var b = node.appendChild(core.button('chip ask__update', ''));
       b.appendChild(MM.dom.icon('i-rotate-right'));
       b.appendChild(el('span', '', 'Update picks'));
       b.addEventListener('click', function () {
@@ -1376,7 +1371,7 @@
       }, [drawn.part.node.nextElementSibling]);
     }
 
-    function chip(text) { return button('chip', text); }
+    function chip(text) { return core.button('chip', text); }
 
     /* The ways to narrow it, and to ask for others, over the titles: by kind on the page itself,
        where the answer holds more than one, and by its own words through the AI. */

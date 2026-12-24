@@ -400,11 +400,6 @@
   var job = null;    // the one under way or shown: { coll, items: [{ film, on, state, note }], busy, count, at, run, text }
   var dialog = null; // its parts, once built
 
-  function button(cls, text) {
-    var b = el('button', cls, text);
-    b.type = 'button';
-    return b;
-  }
 
   function build() {
     var d = { root: el('div', 'keep-dialog-overlay coll-dialog') };
@@ -421,7 +416,7 @@
     d.title.setAttribute('data-modal-focus', '');
     d.lead = el('p', 'coll-dialog__lead');
     d.lead.id = 'coll-dialog-lead';
-    d.all = button('season-pick__all coll-dialog__all');
+    d.all = core.button('season-pick__all coll-dialog__all');
     d.all.addEventListener('click', function () {
       if (job.busy) return;
       var on = ticked(job).length < left(job).length;
@@ -439,8 +434,8 @@
     d.said = el('p', 'coll-dialog__said');
     d.said.setAttribute('role', 'status');
     var actions = el('div', 'keep-dialog-actions');
-    d.cancel = button('btn btn--ghost', 'Cancel');
-    d.go = button('btn btn--primary');
+    d.cancel = core.button('btn btn--ghost', 'Cancel');
+    d.go = core.button('btn btn--primary');
     actions.appendChild(d.cancel);
     actions.appendChild(d.go);
     d.body.appendChild(d.list);

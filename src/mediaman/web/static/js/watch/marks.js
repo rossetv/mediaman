@@ -1245,5 +1245,5 @@
     }
   });
 
-  window.MMWatch.marks = { paint: paint, adopt: adopt, continues: continues, showInRow: showInRow, canRate: canRate, likeRef: likeRef };
+  window.MMWatch.marks = { paint: paint, adopt: adopt, continues: continues, canRate: canRate, likeRef: likeRef };
 })();
