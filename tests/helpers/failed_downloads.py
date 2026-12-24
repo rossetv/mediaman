@@ -16,6 +16,7 @@ def fail_a_download(
         "SELECT id FROM engine_episodes WHERE series_id = ? AND season_number = ?",
         (title_id, season),
     ).fetchall()
+    assert kind == "movie" or episodes, f"season {season} of {title_id} has no episodes"
     grab = state.begin_grab(
         conn,
         tracking_id=uuid.uuid4().hex,

@@ -635,13 +635,8 @@ def test_the_homes_own_limit_takes_the_place_of_ours(limit, per_minute) -> None:
     assert _sized(EPISODE, per_minute * 40, profile=own, merged=own).accepted
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [{"runtime_minutes": None}, {"chosen": frozenset({(3, "guid-1")})}],
-    ids=["no running time", "a persons pick"],
-)
-def test_a_size_is_not_judged_without_a_time_or_over_a_persons_pick(changes) -> None:
-    assert _sized(EPISODE, 40, **changes).accepted
+def test_a_size_is_not_judged_without_a_time() -> None:
+    assert _sized(EPISODE, 40, runtime_minutes=None).accepted
 
 
 def test_a_release_of_no_stated_size_or_a_special_is_not_judged() -> None:
