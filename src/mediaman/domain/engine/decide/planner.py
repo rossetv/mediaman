@@ -180,7 +180,6 @@ def next_search_at(
     last_searched_at: datetime | None = None,
     searches: int = 0,
     gave_up_at: datetime | None = None,
-    not_before: datetime | None = None,
     out_at: datetime | None = None,
     unit: Unit | None = None,
     asked_at: datetime | None = None,
@@ -190,9 +189,8 @@ def next_search_at(
     """When a missing unit is next due; a time at or before ``now`` means it is due now.
 
     ``searches`` and ``last_searched_at`` are its searches since it was last grabbed or
-    reset, which was at ``counted_from``; ``not_before`` is a time its failure record holds it back until, and ``out_at``
-    a movie's release date. Without ``unit`` it never turns weekly for its age, nor while
-    its latest search is ``unanswered``: that one has not looked.
+    reset, which was at ``counted_from``; ``out_at`` is a movie's
+    release date. Without ``unit`` it never turns weekly for its age, nor while its latest search is ``unanswered``: that one has not looked.
     """
     if gave_up_at is not None:
         # A grab begins the count of searches anew, so it must hold the week itself.
@@ -219,8 +217,6 @@ def next_search_at(
             due = _weekly_slot(unit, last_searched_at + BACKOFF_MAX)
     if out_at is not None and out_at > now and last_searched_at is not None:
         due = max(due, min(last_searched_at + NOT_OUT_EVERY, out_at))
-    if not_before is not None and not_before > due:
-        return not_before
     return due
 
 
@@ -271,7 +267,7 @@ def asked_times(
 
 def attempts(conn: sqlite3.Connection) -> dict[Unit, sqlite3.Row]:
     rows = conn.execute(
-        "SELECT kind, title_id, season_number, failures, next_search_at,"
+        "SELECT kind, title_id, season_number, failures,"
         f" CASE WHEN {GAVE_UP_SQL} THEN gave_up_at END AS gave_up_at FROM engine_wanted_attempts a"
     ).fetchall()
     return {
@@ -296,7 +292,6 @@ def _missing_due(
             last_searched_at=progress.last_searched_at,
             searches=progress.searches,
             gave_up_at=parse_iso_utc(record["gave_up_at"]) if record else None,
-            not_before=parse_iso_utc(record["next_search_at"]) if record else None,
             out_at=item.out_at,
             unit=item.unit,
             asked_at=asked_at(item.unit),

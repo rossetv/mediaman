@@ -161,11 +161,6 @@ def test_a_copy_that_fails_after_giving_up_leaves_the_title_a_week_before_its_ne
     assert planner.due_searches(conn, NOW + 15 * day) == [DueSearch(film, "backlog")]
 
 
-def test_a_failure_record_holds_the_unit_back_until_its_time():
-    later = NOW + timedelta(hours=3)
-    assert next_search_at(NOW, not_before=later) == later
-
-
 LONG_AGO = NOW - timedelta(days=400)
 FILM = Unit("movie", 1)
 

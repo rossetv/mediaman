@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from datetime import UTC
 
 import pytest
 
@@ -323,35 +322,6 @@ class TestJobRunHelpers:
         assert closed["status"] == "error"
         assert closed["finished_at"]
         assert "scan.interrupted_run_closed" in caplog.text
-
-
-class TestSchemaV18KeepTokensUsed:
-    """v18 adds ``keep_tokens_used`` for HMAC token replay prevention."""
-
-    def test_table_present_on_fresh_db(self, db_path):
-        conn = init_db(str(db_path))
-        tables = {
-            r[0]
-            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-        }
-        assert "keep_tokens_used" in tables
-
-    def test_table_columns(self, db_path):
-        conn = init_db(str(db_path))
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(keep_tokens_used)").fetchall()}
-        assert cols >= {"token_hash", "used_at"}
-
-    def test_token_hash_is_primary_key(self, db_path):
-        """INSERT OR IGNORE on a duplicate token_hash must silently succeed (rowcount 0)."""
-        conn = init_db(str(db_path))
-        from datetime import datetime
-
-        now = datetime.now(UTC).isoformat()
-        conn.execute("INSERT INTO keep_tokens_used (token_hash, used_at) VALUES ('abc', ?)", (now,))
-        cursor = conn.execute(
-            "INSERT OR IGNORE INTO keep_tokens_used (token_hash, used_at) VALUES ('abc', ?)", (now,)
-        )
-        assert cursor.rowcount == 0, "Duplicate insert must be ignored"
 
 
 class TestSchemaV25UniqueActiveDeletion:

@@ -921,11 +921,11 @@ def _film(conn, tmdb_id: int = 900, released: str | None = None) -> int:
 
 
 def _attempted(conn, movie: int, **columns: object) -> None:
-    record = {"failures": 0, "next_search_at": None, "gave_up_at": None} | columns
+    record = {"failures": 0, "gave_up_at": None} | columns
     conn.execute(
         "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
-        " next_search_at, gave_up_at) VALUES ('movie', ?, -1, ?, ?, ?)",
-        (movie, record["failures"], record["next_search_at"], record["gave_up_at"]),
+        " gave_up_at) VALUES ('movie', ?, -1, ?, ?)",
+        (movie, record["failures"], record["gave_up_at"]),
     )
     conn.commit()
 
@@ -940,10 +940,9 @@ def _later(days: float) -> str:
         (None, None, None),
         (None, 2, None),
         (None, 2, {"gave_up_at": _at(30), "failures": 3}),
-        (None, 2, {"next_search_at": _later(3)}),
         (_later(40)[:10], 2, None),
     ],
-    ids=["never", "backing-off", "given-up", "held-back-by-a-failure", "not-out-yet"],
+    ids=["never", "backing-off", "given-up", "not-out-yet"],
 )
 def test_the_queue_says_when_the_planner_next_queues_a_search(
     conn, released, ran_hours_ago, attempt
