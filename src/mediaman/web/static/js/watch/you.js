@@ -38,7 +38,7 @@
   var address = window.MMWatch && window.MMWatch.address;
   if (!root || !address) return;
 
-  var PATHS = ['profile', 'profile/picture', 'profile/email', 'profile/password', 'profile/plex', 'profile/devices',
+  var PATHS = ['profile', 'profile/picture', 'profile/password', 'profile/plex', 'profile/devices',
     'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language', 'profile/taste',
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/users',
@@ -94,7 +94,7 @@
   var asking = null; // the question on show
   var turn = 0; // counts each show, so a group that comes in is placed for the latest only
   var pressedIn = false; // the press that ends in a click began in the panel
-  var frames = []; // drawn in the panel's place while it changes width
+  var ghost = null; // drawn in the panel's place while it changes width
   var sizing = []; // the animations of that change, under way
 
   /* ── Paths and addresses ── */
@@ -562,8 +562,8 @@
     return depth(p) >= depth(was) ? 1 : -1;
   }
 
-  function frame(i) {
-    if (!frames[i]) {
+  function frame() {
+    if (!ghost) {
       var f = document.createElement('div');
       f.className = 'you__frame';
       f.setAttribute('aria-hidden', 'true');
@@ -576,15 +576,15 @@
       fill.className = 'you__frame-fill';
       f.querySelector('.you__frame-glass').appendChild(fill);
       root.insertBefore(f, panel);
-      frames[i] = f;
+      ghost = f;
     }
-    return frames[i];
+    return ghost;
   }
 
   function endSizing() {
     sizing.splice(0).forEach(function (a) { a.onfinish = null; a.cancel(); });
     root.classList.remove('is-sizing');
-    frames.forEach(function (f) { f.classList.remove('is-on'); });
+    if (ghost) ghost.classList.remove('is-on');
   }
 
   /* A step that changes the panel's width from *w0*. Its box is held at the widest width meanwhile and
@@ -619,7 +619,7 @@
       move(f.querySelector('.you__frame-shade'), function (v) { return { transform: 'scaleX(' + (W - v) / W + ')' }; }, e, e1);
     }
     var old = root.querySelector('.you__title.is-old');
-    draw(frame(0), e0);
+    draw(frame(), e0);
     move(backBtn, by, e0, e1);
     move(title, by, e0 / 2, e1 / 2);
     move(old, by, e0 / 2, e1 / 2);
