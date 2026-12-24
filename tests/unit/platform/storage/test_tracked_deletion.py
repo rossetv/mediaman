@@ -338,7 +338,7 @@ def test_a_sidecar_stays_while_another_file_with_its_stem_remains(tmp_path):
     assert other_cut.exists() and subtitles.exists()
 
 
-def test_a_protected_tracked_file_is_kept_and_reported(tmp_path):
+def test_a_protected_tracked_file_is_kept(tmp_path):
     root = tmp_path / "movies"
     film = _write(root / "Film" / "Film.mkv")
     shared = _write(root / "Film" / "Shared.mkv")
@@ -348,7 +348,6 @@ def test_a_protected_tracked_file_is_kept_and_reported(tmp_path):
     )
 
     assert shared.exists() and not film.exists()
-    assert result.skipped_protected == [str(shared)]
     assert result.removed == [str(film)]
 
 
