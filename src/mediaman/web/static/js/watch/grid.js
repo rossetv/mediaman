@@ -71,9 +71,6 @@
     });
   }
 
-  function plainClick(e) {
-    return !(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
-  }
 
   function animate(node, frames, opts) {
     return node.animate(frames, Object.assign({ easing: core.token('--ease-out', 'ease-out') }, opts));
@@ -586,7 +583,7 @@
     });
     all.addEventListener('click', function (e) {
       var chip = e.target.closest && e.target.closest('[data-grid-filter]');
-      if (chip && plainClick(e) && now && now.opts.filter) {
+      if (chip && core.plainClick(e) && now && now.opts.filter) {
         e.preventDefault();
         var id = chip.getAttribute('data-grid-filter');
         // The link of an empty filter goes with it.
@@ -597,7 +594,7 @@
         return;
       }
       var link = e.target.closest && e.target.closest('.watch-all__back, [data-grid-back]');
-      if (!link || !plainClick(e) || !now) return;
+      if (!link || !core.plainClick(e) || !now) return;
       e.preventDefault();
       now.opts.back();
     });

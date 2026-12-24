@@ -111,9 +111,8 @@ def another_copy_state(
     request: Request, rating_key: str, username: str = Depends(get_current_user)
 ) -> Response:
     """Where the swap of the title is: ``step`` is looking, downloading, replacing, done,
-    waiting, retry, limit or not_in_arr, or null where one may be asked for: none was, a
-    person stopped its download, or mediaman gave up on the copies that came (``gave_up``); a swap that is done of a title that has had the most
-    replacements also has ``spent``;
+    waiting, retry or not_in_arr, or null where one may be asked for: none was, a
+    person stopped its download, or mediaman gave up on the copies that came (``gave_up``);
     ``reason`` says it in a person's words; ``tried`` whether a swap was asked for. A press that
     waits behind a swap of the same file is told that swap's state. Plex is asked only of a
     title with no swap, as a swap is made only for a title Plex let a person see."""
@@ -143,7 +142,7 @@ def get_another_copy(
 ) -> Response:
     """Swap the film's or the episode's file for a copy that plays, through the download engine:
     the swap as it is then, as ``another_copy_state`` gives it. Nothing is done while one of the
-    title is under way, nor once it has had the most replacements."""
+    title is under way."""
     limited = _check_rate_limits(username, request)
     if limited is not None:
         return limited

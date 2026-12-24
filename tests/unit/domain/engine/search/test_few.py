@@ -315,7 +315,7 @@ def test_a_download_not_yet_filed_keeps_its_place_and_one_held_does_not(home):
 
 @pytest.mark.parametrize(
     ("steps", "freed"),
-    [(("planned",), 4), (("recorded", "planned"), 4), (("transferring", "planned"), 0)],
+    [(("planned",), 4), (("done",), 4), (("transferring", "planned"), 0)],
     ids=["waits to go in", "waits to delete the old file", "being copied"],
 )
 def test_an_import_that_waits_for_a_viewer_holds_no_place(home, steps, freed):

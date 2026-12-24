@@ -30,8 +30,6 @@
   var REF_RE = /^[a-z]+(-[a-z]+)?-[0-9]{1,18}$/;
   var PICK_RE = /^(rec|pick)-[0-9]{1,10}$/;
   var LIBRARY_RE = /^(?:movie|show)-([0-9]+)$/;
-  var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
-  var TRAILER_ORIGIN = 'https://www.youtube-nocookie.com';
   var TRAILERS_OFF = 'mm.watch.hover-trailers';
   var SCROLLED = 'mm.watch.preview-scrolled'; // one was scrolled open, so the hint is not needed
 
@@ -815,7 +813,7 @@
       p.actions.appendChild(p.playOn);
     }
     p.trailerButton = null;
-    if (p.card.stream ? watch.hoverPlay.can() : d && trailerKey(d)) {
+    if (p.card.stream ? watch.hoverPlay.can() : d && core.trailerKey(d)) {
       p.trailerButton = p.actions.appendChild(round('', 'i-film'));
       p.trailerButton.classList.add('pv__trailerbtn');
       p.trailerButton.addEventListener('click', function () { pressTrailer(p); });
@@ -1227,10 +1225,6 @@
      lies over it: the player fades in over the art once it says it plays. A card
      that plays has its title's own stream in the trailer's place. */
 
-  function trailerKey(d) {
-    return d.trailer_key && YOUTUBE_KEY_RE.test(d.trailer_key) ? d.trailer_key : null;
-  }
-
   function planTrailer(p) {
     clearTimeout(p.trailerTimer);
     // A finger's has its still until the trailer is asked for; a title of its own plays by itself.
@@ -1240,19 +1234,15 @@
       if (p.settledAt && !p.spent && watch.hoverPlay.can()) startTrailer(p);
       return;
     }
-    if (!p.data || !trailerKey(p.data) || badTrailers.has(p.card.ref)) return;
+    if (!p.data || !core.trailerKey(p.data) || badTrailers.has(p.card.ref)) return;
     p.trailerTimer = setTimeout(function () { if (live === p && !carried) startTrailer(p); }, TRAILER_AFTER_MS);
   }
 
   function saving() { return !!(window.navigator.connection && window.navigator.connection.saveData); }
 
-  function say(frame, message) {
-    if (frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(message), TRAILER_ORIGIN);
-  }
-
   function tell(p, func) {
     if (p.player) p.player.mute(func === 'mute');
-    else if (p.frame) say(p.frame, { event: 'command', func: func, args: [] });
+    else if (p.frame) core.tellTrailer(p.frame, { event: 'command', func: func, args: [] });
   }
 
   function startStream(p) {
@@ -1288,7 +1278,7 @@
       return;
     }
     var frame = p.frame = el('iframe', 'pv__frame');
-    frame.setAttribute('src', TRAILER_ORIGIN + '/embed/' + trailerKey(p.data) +
+    frame.setAttribute('src', core.TRAILER_ORIGIN + '/embed/' + core.trailerKey(p.data) +
       '?autoplay=1&mute=1&playsinline=1&controls=0&rel=0&enablejsapi=1&origin=' + encodeURIComponent(window.location.origin));
     frame.setAttribute('title', 'Trailer: ' + p.card.title);
     frame.setAttribute('tabindex', '-1');
@@ -1298,8 +1288,8 @@
     // YouTube's player reports its state only to a page that has asked, and only once it listens.
     frame.addEventListener('load', function () {
       if (p.frame !== frame) return;
-      p.listen = setInterval(function () { say(frame, { event: 'listening' }); }, LISTEN_MS);
-      say(frame, { event: 'listening' });
+      p.listen = setInterval(function () { core.tellTrailer(frame, { event: 'listening' }); }, LISTEN_MS);
+      core.tellTrailer(frame, { event: 'listening' });
     });
     p.state = null;
     waitForTrailer(p);
@@ -1357,7 +1347,7 @@
 
   window.addEventListener('message', function (e) {
     var p = live || held;
-    if (!p || !p.frame || e.source !== p.frame.contentWindow || e.origin !== TRAILER_ORIGIN) return;
+    if (!p || !p.frame || e.source !== p.frame.contentWindow || e.origin !== core.TRAILER_ORIGIN) return;
     var m;
     try { m = JSON.parse(e.data); } catch (err) { return; }
     if (!m) return;
@@ -1552,7 +1542,7 @@
         s.owner = 'row';
         return;
       }
-      if (plain() || detailOpen()) {
+      if (core.plain() || detailOpen()) {
         // Nothing moves to show it is under way: a notch, its own scroll, is enough. A card of the open detail leads on within it.
         if (s.sum < watch.carry.OPENS && !s.notches) return;
         openPlainly(s);
@@ -1576,9 +1566,6 @@
   }
 
   /* It opens without following the hand: what it would follow with is asked not to move, or is not drawn. */
-  function plain() {
-    return core.reduceMotion() || window.matchMedia('(forced-colors: active)').matches || window.innerWidth < 700 || window.innerHeight <= 500;
-  }
 
   /* What is left of the push that opened the page stops at its top. A fresh one, or a finger that
      does not slow down, reads on: a momentum loses a third of its speed every 130 ms. Neither is

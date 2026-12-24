@@ -212,7 +212,7 @@ function load(opts = {}) {
   const card = (ref, title) => ['article', { class: 'watch-card', 'data-keep-id': '' },
     ['a', { class: 'watch-card__link', href: '/watch/movie/1', 'data-title-ref': ref },
       ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, title]]],
-    ['button', { class: 'watch-keep', 'data-watch-keep': '999', 'aria-label': 'Keep ' + title }, 'Keep']];
+    ['button', { class: 'card-tool', 'aria-label': 'Rate ' + title }]];
 
   const page = build(doc, ['div', { class: 'watch-page', id: 'watch-page' },
     ['input', { id: 'watch-search' }],
@@ -475,11 +475,11 @@ const scenarios = {
     return { failed, then: { line: p.text('.ttl__failed-line'), director: p.text('.ttl__credit') } };
   },
 
-  // Marked, kept or queued elsewhere while it is drawn from what was asked ahead: it opens as the server says now.
+  // Marked or queued elsewhere while it is drawn from what was asked ahead: it opens as the server says now.
   // Its own download state, told to the page as it is drawn, asks nothing again.
   async changedWhileDrawn() {
     const out = {};
-    for (const name of ['mm:watch-marked', 'mm:watch-kept', 'mm:title-changed']) {
+    for (const name of ['mm:watch-marked', 'mm:title-changed']) {
       let watched = false;
       const p = carried({ routes: { '/api/watch/title/movie-120': () => Promise.resolve(Object.assign({}, LIB_MOVIE, { mark_kind: 'movie', mark_key: '120', watched })) } });
       p.detail.ahead('movie-120');
@@ -618,8 +618,7 @@ const scenarios = {
     const link = p.doc.querySelector('[data-title-ref="tmdb-movie-77"]');
     const e = { target: link, button: 0, metaKey: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
     (p.doc.listeners.click || []).forEach((fn) => fn(e));
-    const keepClick = p.doc.querySelector('.watch-card .watch-keep');
-    click(p.doc, keepClick);
+    click(p.doc, p.doc.querySelector('.watch-card .card-tool'));
     const afterModifiers = { hidden: p.ttl().hidden, gets: p.gets.length };
     click(p.doc, link);
     const loading = { hidden: p.ttl().hidden, title: p.text('#ttl-title'), busy: p.ttl().getAttribute('aria-busy'),
@@ -1691,7 +1690,7 @@ const scenarios = {
     p.run();
     p.ctx.MMWatch.detail.open('movie-120', {});
     await settle();
-    return { gets: p.gets, facts: !!p.q('.ttl-facts'), keep: !!p.q('[data-watch-keep="120"]') };
+    return { gets: p.gets, facts: !!p.q('.ttl-facts') };
   },
 
   // What stands where before and after a title arrives.
@@ -2552,7 +2551,7 @@ scenarios.pressWhileGrowing = async () => {
   p = growing();
   try {
     await openCard(p, 'tmdb-movie-77');
-    p.under = [p.doc.querySelector('.watch-keep')];
+    p.under = [p.doc.querySelector('.card-tool')];
     const keepMenu = p.doc.getElementById('watch-keep-menu');
     press(p, p.ttl());
     press(p, p.q('[data-ttl-close]'));

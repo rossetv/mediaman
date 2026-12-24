@@ -22,8 +22,6 @@
 
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$|^(rec|pick)-[0-9]{1,10}$/;
   var PICK_RE = /^pick-[0-9]{1,10}$/;
-  var TRAILER_ORIGIN = 'https://www.youtube-nocookie.com';
-  var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
   var DETAIL_RETRY_MS = [3000, 8000, 20000]; // when a title that came without TMDB's details is read again
   var ASK_LATE_ASKS = 3;
   var ASK_LATE_MS = 2000; // till a title the server had not answered for is asked again, and then twice as long, ASK_LATE_ASKS times
@@ -69,11 +67,7 @@
   var body = part('body');
   var statusEl = part('status');
 
-  var isAdmin = false;
-  try {
-    var dataNode = document.getElementById('watch-page-data');
-    isAdmin = !!(dataNode && JSON.parse(dataNode.textContent).is_admin);
-  } catch (e) { isAdmin = false; }
+  var isAdmin = core.isAdmin();
 
   var thumbs = null;   // the set of thumbs on show
   var cur = null;      // the title on show: { ref, data, facts, ... }
@@ -619,7 +613,7 @@
 
   /* Something has changed that a title asked for ahead does not know of. A page drawn from
      it is asked for again as it opens; what the drawn page tells of itself is no change. */
-  ['mm:title-changed', 'mm:watch-marked', 'mm:watch-kept', 'mm:watch-admin'].forEach(function (name) {
+  ['mm:title-changed', 'mm:watch-marked', 'mm:watch-admin'].forEach(function (name) {
     document.addEventListener(name, function (e) {
       if (drawn && telling) return;
       if (name === 'mm:title-changed' && !(ahead && e.detail.ref === ahead.ref) && !(drawn && e.detail.ref === cur.ref)) return;
@@ -778,7 +772,6 @@
     cast.drop();
     if (cur && cur.ctrl) cur.ctrl.abort();
     dropRatings();
-    if (window.MMWatch.keep) window.MMWatch.keep.closeMenu(false);
     var origin = cur && cur.origin;
     seq++;
     root.classList.remove('is-entering');
@@ -1093,7 +1086,7 @@
 
   function arrive(c, data) {
     // The pick's own trailer, where what is known of the title has none.
-    if (c.withTrailer && !data.draft && !trailerKey(data) && trailerKey({ trailer_key: c.withTrailer })) data.trailer_key = c.withTrailer;
+    if (c.withTrailer && !data.draft && !core.trailerKey(data) && core.trailerKey({ trailer_key: c.withTrailer })) data.trailer_key = c.withTrailer;
     if (c.data === data) settleDrawn();
     else {
       var old = c.data && (c.data.draft || c.stale) ? leadParts() : null;
@@ -1117,7 +1110,7 @@
     }
     if (c.withTrailer && !data.draft) {
       c.withTrailer = '';
-      if (c === cur && trailerKey(data) && !trailerOn()) {
+      if (c === cur && core.trailerKey(data) && !trailerOn()) {
         address.push('trailer', address.url({}));
         keepPick();
         openTrailer();
@@ -1338,7 +1331,7 @@
     if (like) like.style.minWidth = '181px'; // as its words are on a phone
     // Most titles have a trailer: room is kept for one unless what is known of it already says not.
     var early = cur.data || (ahead && ahead.ref === cur.ref ? ahead.data : null);
-    var trailer = !early || trailerKey(early) ? actions.appendChild(skel('skel--pill', '158px')) : null;
+    var trailer = !early || core.trailerKey(early) ? actions.appendChild(skel('skel--pill', '158px')) : null;
     // Watched: round, beside the first button after Play, as fillActions puts it.
     var mark = held && skel('skel--pill mk-title');
     if (mark && (like || trailer)) (like || trailer).after(mark);
@@ -2451,15 +2444,11 @@
 
   /* ── Trailer ── */
 
-  function trailerKey(d) {
-    return d && d.trailer_key && YOUTUBE_KEY_RE.test(d.trailer_key) ? d.trailer_key : null;
-  }
-
   function trailerOn() { return root.classList.contains('is-trailer'); }
 
   /* Both its labels are laid out, so it keeps its width; the one in force shows. */
   function trailerButton(d) {
-    if (!trailerKey(d)) return null;
+    if (!core.trailerKey(d)) return null;
     var b = button('btn btn--lg watch-btn--grey ttl__trailer');
     b.setAttribute('data-ttl-act', 'trailer');
     [['ttl__trailer-off', 'Trailer', 'i-film'], ['ttl__trailer-on', 'Stop trailer', 'i-stop']].forEach(function (f) {
@@ -2495,10 +2484,6 @@
     });
   }
 
-  function tellFrame(frame, message) {
-    if (frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(message), TRAILER_ORIGIN);
-  }
-
   /* Over the frame, so its own error page never shows, until the player first speaks or the trailer ends. */
   function trailerWait() {
     var w = el('div', 'ttl__wait');
@@ -2520,12 +2505,12 @@
   /* The player takes the hero's box, so nothing below it moves; a hero too small
      for it grows. */
   function openTrailer() {
-    var key = cur && trailerKey(cur.data);
+    var key = cur && core.trailerKey(cur.data);
     if (!key || trailerOn()) return;
     dropPicture();
     player.textContent = '';
     var frame = el('iframe', 'ttl__frame');
-    frame.setAttribute('src', TRAILER_ORIGIN + '/embed/' + key + '?autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=' +
+    frame.setAttribute('src', core.TRAILER_ORIGIN + '/embed/' + key + '?autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=' +
       encodeURIComponent(window.location.origin));
     frame.setAttribute('title', 'Trailer: ' + (cur.data.title || cur.title));
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox');
@@ -2535,7 +2520,7 @@
     // YouTube's player reports its state only to a page that has asked, and may not be ready to hear it at once.
     function listen() {
       if (!trailerStuck || !player.contains(frame)) return;
-      tellFrame(frame, { event: 'listening' });
+      core.tellTrailer(frame, { event: 'listening' });
       setTimeout(listen, LISTEN_MS);
     }
     frame.addEventListener('load', function () {
@@ -2569,7 +2554,7 @@
     MM.dom.placed(root);
     var frame = player.querySelector('iframe');
     if (frame) {
-      tellFrame(frame, { event: 'command', func: 'pauseVideo', args: [] });
+      core.tellTrailer(frame, { event: 'command', func: 'pauseVideo', args: [] });
       if (refocus && !core.reduceMotion()) setTimeout(function () { frame.remove(); }, core.tokenMs('--dur', 200));
       else frame.remove();
     }
@@ -2597,7 +2582,7 @@
 
   window.addEventListener('message', function (e) {
     var frame = player.querySelector('iframe');
-    if (!frame || e.source !== frame.contentWindow || e.origin !== TRAILER_ORIGIN) return;
+    if (!frame || e.source !== frame.contentWindow || e.origin !== core.TRAILER_ORIGIN) return;
     clearTimeout(trailerStuck);
     trailerStuck = null;
     dropTrailerWait();
@@ -2658,23 +2643,6 @@
     if (!d.showRk) leftLibrary(ref);
     else get(apiUrl(ref)).catch(function (err) { if (err && err.status === 404) leftLibrary(ref); });
   });
-
-  /* ── A Keep made elsewhere (keep.js announces what it saved, such as an Undo pressed in a
-     toast from before the title was opened): the overlay loads the title again. ── */
-
-  var keptAsked = false;
-
-  /* Once for a Keep, however many ways it is heard of. */
-  function keptChanged() {
-    if (!isOpen || !cur || keptAsked) return;
-    keptAsked = true;
-    Promise.resolve().then(function () {
-      keptAsked = false;
-      refresh(true);
-    });
-  }
-
-  document.addEventListener('mm:watch-kept', keptChanged);
 
   /* ── Keys and focus ── */
 
@@ -2749,7 +2717,7 @@
     var card = t && t.closest && t.closest('[data-title-ref]');
     if (!card || root.contains(card) || !REF_RE.test(card.getAttribute('data-title-ref'))) return null;
     // A control inside the card (Keep) does its own thing.
-    var control = t.closest('button, input, select, textarea, [data-watch-keep]');
+    var control = t.closest('button, input, select, textarea');
     return control && control !== card && card.contains(control) ? null : card;
   }
 
@@ -2864,9 +2832,7 @@
 
   window.MMWatch.detail = {
     open: function (ref, opts) {
-      opts = opts || {};
-      open(ref, { origin: opts.origin, title: opts.title, kind: opts.kind, pick: opts.pick, why: opts.why,
-        season: opts.season, atEpisodes: opts.atEpisodes, grow: opts.grow, trailer: opts.trailer, push: true });
+      open(ref, Object.assign({}, opts, { push: true }));
     },
     close: requestClose,
     ahead: askAhead,

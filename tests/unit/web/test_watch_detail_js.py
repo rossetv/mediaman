@@ -425,8 +425,6 @@ def test_a_viewer_never_asks_for_admin_facts() -> None:
     out = _run("viewerNoAdmin")
     assert not any("/admin/" in g for g in out["gets"])
     assert out["facts"] is False
-    # A viewer has no Keep.
-    assert out["keep"] is False
 
 
 def test_a_title_that_arrives_moves_neither_its_name_nor_its_buttons() -> None:
@@ -752,7 +750,6 @@ def test_a_page_drawn_from_an_early_reply_opens_up_to_date_after_a_change_made_w
 ):
     assert _run("changedWhileDrawn") == {
         "mm:watch-marked": "true",
-        "mm:watch-kept": "true",
         "mm:title-changed": "true",
         "own": 1,
     }

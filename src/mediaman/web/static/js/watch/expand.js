@@ -371,14 +371,11 @@
     });
   }
 
-  function plainClick(e) {
-    return !(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
-  }
 
   document.addEventListener('click', function (e) {
     if (!e.target.closest) return;
     var opener = e.target.closest('[data-row-open]');
-    if (opener && plainClick(e) && (opener.tagName !== 'A' || opener.hasAttribute('href'))) {
+    if (opener && core.plainClick(e) && (opener.tagName !== 'A' || opener.hasAttribute('href'))) {
       var id = opener.getAttribute('data-row-open');
       if (!own(titles, id)) return;
       e.preventDefault();

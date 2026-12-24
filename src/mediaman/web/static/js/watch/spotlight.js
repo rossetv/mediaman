@@ -23,7 +23,6 @@
   var safePath = core.safePath;
 
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$|^(rec|pick)-[0-9]{1,10}$/;
-  var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
   var TMDB_RE = /^tmdb-(movie|tv)-[0-9]{1,10}$/;
   var PREVIEW_URL = '/api/watch/preview/';
   var MOST = 5;
@@ -337,7 +336,7 @@
   /* ── The rest ── */
 
   function trailer(item, title) {
-    if (!YOUTUBE_KEY_RE.test(item.trailer_key || '') || !watch.detail) return null;
+    if (!core.trailerKey(item) || !watch.detail) return null;
     var b = button('btn btn--lg watch-btn--grey rec-spot__trailer', 'Trailer', 'i-film');
     b.addEventListener('click', function () {
       watch.detail.open(item.pick_ref, { origin: title, title: item.title, kind: item.kind,

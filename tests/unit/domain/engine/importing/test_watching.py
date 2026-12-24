@@ -192,6 +192,8 @@ def test_an_old_file_someone_began_to_watch_as_it_was_replaced_is_asked_about_un
     # Asked again like one that waits to go in: so its space is still counted on.
     assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
     assert home.new(1) and home.old(1).exists() and home.state() == "importing"
+    # Nor is it forgotten as mediaman starts again.
+    assert home.importer().unfinished() == [(home.grab, "trk-1")]
 
     home.later(minutes=1)
     home.watched = []

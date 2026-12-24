@@ -634,7 +634,7 @@
       tools = el('div', 'card-tools');
       tools.setAttribute('role', 'toolbar');
       tools.setAttribute('aria-label', title);
-      card.insertBefore(tools, card.querySelector('.watch-keep'));
+      card.appendChild(tools);
     }
     var b = el('button', 'card-tool card-tool--' + kind);
     b.type = 'button';
@@ -881,23 +881,43 @@
     o.area.addEventListener('touchcancel', touchEnd);
   }
 
-  /* "Season 2", "Seasons 2–3", "Seasons 1–2, 5": the season numbers *numbers*, in runs. */
-  function seasonsText(numbers) {
-    var list = numbers.slice().sort(function (a, b) { return a - b; });
-    if (!list.length) return '';
-    var runs = [];
-    list.forEach(function (n) {
-      var last = runs[runs.length - 1];
-      if (last && n === last[1] + 1) last[1] = n;
-      else if (!last || n !== last[1]) runs.push([n, n]);
-    });
-    var said = runs.map(function (r) { return r[0] === r[1] ? String(r[0]) : r[0] + '–' + r[1]; }).join(', ');
-    return (list.length === 1 || (runs.length === 1 && runs[0][0] === runs[0][1]) ? 'Season ' : 'Seasons ') + said;
+  function button(cls, text) {
+    var b = el('button', cls, text);
+    b.type = 'button';
+    return b;
+  }
+
+  /* Where a picture is put where it goes, with nothing animated. */
+  function plain() {
+    return reduceMotion() || window.matchMedia('(forced-colors: active)').matches || window.innerWidth < 700 || window.innerHeight <= 500;
+  }
+
+  /* A click with nothing held, which the page may answer in place of the link. */
+  function plainClick(e) {
+    return !(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
+  }
+
+  /* ── A trailer, in YouTube's own player ── */
+
+  var TRAILER_ORIGIN = 'https://www.youtube-nocookie.com';
+  var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
+
+  function trailerKey(d) {
+    return d && d.trailer_key && YOUTUBE_KEY_RE.test(d.trailer_key) ? d.trailer_key : null;
+  }
+
+  function tellTrailer(frame, message) {
+    if (frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(message), TRAILER_ORIGIN);
   }
 
   window.MMWatch = window.MMWatch || {};
   window.MMWatch.core = {
-    seasonsText: seasonsText,
+    button: button,
+    plain: plain,
+    plainClick: plainClick,
+    TRAILER_ORIGIN: TRAILER_ORIGIN,
+    trailerKey: trailerKey,
+    tellTrailer: tellTrailer,
     sheetPull: sheetPull,
     markOf: markOf,
     sameById: sameById,
@@ -938,13 +958,10 @@
     toast: toast,
     sayDeleted: sayDeleted,
     sayNotDeleted: sayNotDeleted,
-    mailLine: mailLine,
     takenLine: takenLine,
     clearErrors: clearErrors,
     settingsUrl: SETTINGS_URL,
-    toastQueuedAgain: toastQueuedAgain,
     toastQueuedAgainAsking: toastQueuedAgainAsking,
-    queuedAgainOpts: queuedAgainOpts,
     viewerRefusal: viewerRefusal,
     askRequest: askRequest,
     reduceMotion: reduceMotion,

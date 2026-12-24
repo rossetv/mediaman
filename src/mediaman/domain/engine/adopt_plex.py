@@ -769,10 +769,17 @@ _OPEN_STEP = (
 
 def being_imported(conn: sqlite3.Connection, kind: str, title_id: int) -> bool:
     """Whether a download of the title (*kind* a grab's, ``"movie"`` or ``"tv"``) is being put
-    in the library now, so that its folder and its files must be left alone."""
+    in the library now, or a file it replaced is still to be deleted, so that its folder and its
+    files must be left alone."""
+    old = (
+        "engine_movie_files WHERE movie_id"
+        if kind == "movie"
+        else "engine_episode_files WHERE series_id"
+    )
     row = conn.execute(
-        f"SELECT 1 FROM engine_grabs g WHERE g.kind = ? AND g.title_id = ?"
-        f" AND (g.state = 'importing' OR {_OPEN_STEP}) LIMIT 1",
+        f"SELECT 1 FROM engine_grabs g WHERE g.kind = ?1 AND g.title_id = ?2"
+        f" AND (g.state = 'importing' OR {_OPEN_STEP})"
+        f" UNION ALL SELECT 1 FROM {old} = ?2 AND replaced_by IS NOT NULL LIMIT 1",
         (kind, title_id, *_OPEN_STEPS),
     ).fetchone()
     return row is not None

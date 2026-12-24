@@ -223,11 +223,10 @@ def _ended(conn: sqlite3.Connection, viewer: Viewer) -> Iterator[Outcome]:
 
 def _only_replaced(conn: sqlite3.Connection, ref: str) -> bool:
     """Whether every new file imported for the grab *ref* took an old one's place."""
-    # A step without a target only removes a further old file of another step's new one.
     row = conn.execute(
         "SELECT MIN(s.old_file_id IS NOT NULL) FROM engine_grabs g"
         " JOIN engine_import_steps s ON s.grab_id = g.id"
-        " WHERE g.tracking_id = ? AND s.target_path IS NOT NULL",
+        " WHERE g.tracking_id = ?",
         (ref,),
     ).fetchone()
     return bool(row[0])

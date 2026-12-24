@@ -2266,7 +2266,7 @@ const scenarios = {
   // card opens is shown as it is and nothing is asked.
   async anotherCopyEnds() {
     const out = {};
-    for (const step of ['downloading', 'waiting', 'retry', 'limit', 'not_in_arr']) {
+    for (const step of ['downloading', 'waiting', 'retry', 'not_in_arr']) {
       const p = await page();
       p.api.copySwap = { step, reason: step === 'not_in_arr' ? 'The download engine doesn’t have this film, so mediaman can’t get another copy. Nothing changed.' : null, tried: true };
       await p.open();
@@ -2319,7 +2319,7 @@ const scenarios = {
     const label = q.actionLabels[q.actionLabels.length - 1];
     q.undos[q.undos.length - 1]();
     await settle();
-    q.api.copySwap = { step: 'limit', reason: null, tried: true };
+    q.api.copySwap = { step: 'waiting', reason: null, tried: true };
     await q.pass(3100);
     return { refused, label, after: q.toasts.slice(refused.length),
       posts: q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length };

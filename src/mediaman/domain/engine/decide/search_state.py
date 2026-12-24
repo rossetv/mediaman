@@ -59,7 +59,7 @@ AT_ONCE = 4
 #: is on its way in, and one is still to go in or to take an old file's place.
 _IMPORT_STANDS_SQL = (
     "g.state = 'importing' AND EXISTS (SELECT 1 FROM engine_import_steps s WHERE s.grab_id = g.id"
-    " AND s.step IN ('planned', 'recorded', 'old_removed')) AND NOT EXISTS (SELECT 1"
+    " AND s.step IN ('planned', 'done')) AND NOT EXISTS (SELECT 1"
     " FROM engine_import_steps s WHERE s.grab_id = g.id AND s.step IN ('transferring', 'verified'))"
 )
 #: How a search ends that found a release only want of room kept out.
