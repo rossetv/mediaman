@@ -979,5 +979,12 @@ def test_a_pressed_play_preview_is_busy_until_the_stream_plays_or_fails() -> Non
     }
 
 
+def test_up_next_offers_no_preview_button_where_no_stream_can_play() -> None:
+    assert _run("footNoPlayer") == {
+        "at": ["Fieldwork", False, 0, False],
+        "late": ["Fieldwork", False, 1, False],
+    }
+
+
 def test_a_preview_scrolled_open_keeps_its_stream_until_the_page_has_its_picture() -> None:
     assert _run("footScrolled") == {"moved": [True, False, "/api/poster/1"], "after": True}

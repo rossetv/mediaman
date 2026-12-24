@@ -213,6 +213,7 @@ function load(opts = {}) {
   /* The small player (watch/hover-play.js), as far as the preview knows it. */
   const streams = [];
   ctx.MMWatch.hoverPlay = {
+    can: () => !opts.noPlayer && !h.lacks,
     start(media, o) {
       const video = media.appendChild(doc.createElement('video'));
       video.className = o.cls;
@@ -319,6 +320,15 @@ const soundButton = (h) => h.pv().querySelector('.pv__trailerbtn');
 const footLook = (h) => [h.pv().classList.contains('is-playing'), soundButton(h).getAttribute('aria-label')];
 
 const scenarios = {
+  async footNoPlayer() {
+    const look = (h) => [h.title(), !!soundButton(h), h.streams.length, !!h.frame()];
+    const h = await foot('resume', { noPlayer: true });
+    /* Learnt only from the player that was asked. */
+    const late = await foot('resume');
+    late.lacks = true;
+    late.streams[0].gone();
+    return { at: look(h), late: look(late) };
+  },
   async footPlays() {
     const h = await foot('resume');
     const first = h.pv().querySelector('.pv__first');

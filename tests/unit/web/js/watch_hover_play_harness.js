@@ -434,6 +434,17 @@ const scenarios = {
     await h.answer();
     return { scripts: h.scripts().length, hls: h.hlses.length };
   },
+  async can() {
+    const of = (h) => h.ctx.MMWatch.hoverPlay.can();
+    const managed = load();
+    managed.ctx.ManagedMediaSource = function () {};
+    const media = load();
+    media.ctx.MediaSource = function () {};
+    /* Once hls.js has come it says, whatever the browser holds. */
+    const said = load({ loaded: true, unsupported: true });
+    said.ctx.MediaSource = function () {};
+    return { neither: of(load()), managed: of(managed), media: of(media), hlsSaysNo: of(said) };
+  },
 };
 
 scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));

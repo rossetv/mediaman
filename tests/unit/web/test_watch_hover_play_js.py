@@ -191,5 +191,9 @@ def test_a_script_that_did_not_come_is_fetched_by_a_later_hover() -> None:
     assert _run("scriptTriedAgain") == {"scripts": 1, "hls": 1, "gone": 1}
 
 
+def test_a_browser_that_cannot_play_a_stream_is_known_before_one_is_asked_for() -> None:
+    assert _run("can") == {"neither": False, "managed": True, "media": True, "hlsSaysNo": False}
+
+
 def test_hls_already_on_the_page_is_not_fetched_again() -> None:
     assert _run("loadedAlready") == {"scripts": 0, "hls": 1}

@@ -812,7 +812,7 @@
       p.actions.appendChild(p.playOn);
     }
     p.trailerButton = null;
-    if (p.card.stream || d && trailerKey(d)) {
+    if (p.card.stream ? watch.hoverPlay.can() : d && trailerKey(d)) {
       p.trailerButton = p.actions.appendChild(round('', 'i-film'));
       p.trailerButton.classList.add('pv__trailerbtn');
       p.trailerButton.addEventListener('click', function () { pressTrailer(p); });
@@ -1230,7 +1230,7 @@
     if ((p.finger && !p.card.stream) || !trailersOn() || core.reduceMotion() || saving()) return;
     if (p.card.stream) {
       // Once it stands grown, so that a mouse passing along the row begins none.
-      if (p.settledAt && !p.spent) startTrailer(p);
+      if (p.settledAt && !p.spent && watch.hoverPlay.can()) startTrailer(p);
       return;
     }
     if (!p.data || !trailerKey(p.data) || badTrailers.has(p.card.ref)) return;
@@ -1262,6 +1262,11 @@
         p.player = null;
         p.spent = true;
         p.n.classList.remove('is-playing');
+        // hls.js, come since the button was made, may say it cannot play here.
+        if (p.trailerButton && !watch.hoverPlay.can()) {
+          p.trailerButton.remove();
+          p.trailerButton = null;
+        }
         faceTrailer(p);
         if (held === p) melt();
       }

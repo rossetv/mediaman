@@ -2,6 +2,7 @@
  * card's hover. hoverPlay.start(media, { href, cls, onPlaying, onGone }) puts a video into media
  * and returns { mute, freeze, stop }. A failure or the title's end calls onGone once; freeze()
  * and stop() call nothing, and freeze() leaves the picture's frame where it is until stop().
+ * hoverPlay.can() says whether this browser can play one at all.
  * It says nothing to the person, and one plays at a time.
  * hls.js is loaded here on first need, from the data-hls and data-hls-worker of the page's
  * [data-hls] element.
@@ -214,5 +215,10 @@
     };
   }
 
-  watch.hoverPlay = { start: start };
+  /* Whether one can play here: hls.js says once it has come, until then what it needs. */
+  function can() {
+    return window.Hls ? window.Hls.isSupported() : !!(window.ManagedMediaSource || window.MediaSource || window.WebKitMediaSource);
+  }
+
+  watch.hoverPlay = { start: start, can: can };
 })();
