@@ -391,8 +391,6 @@ class ImportResult:
     detail: str = ""
     #: Files left out, with why.
     flagged: tuple[Left, ...] = ()
-    #: An old file whose delete waits (its root folder was not mounted, or the delete failed).
-    old_files_waiting: bool = False
     #: The copies a COPYING import waits for, as (step id, source, target, aside): aside is
     #: where the old file at the target goes just before the copy takes its name, or None.
     copies: tuple[tuple[int, str, str, str | None], ...] = ()
@@ -1372,7 +1370,7 @@ class Importer:
         cancelled = _grab_state(conn, grab.grab_id) in ("cancelled", "failed")
         title = _title(conn, grab)
         held = stopped = ""
-        waiting = watched = False
+        watched = False
         copies: list[tuple[int, str, str, str | None]] = []
         mains = [s for s in steps if s["target_path"] is not None]
         items = _items(grab, [s["source_path"] for s in mains])
@@ -1381,7 +1379,7 @@ class Importer:
                 if title is None:
                     raise _Hold(NO_ROOT)
                 outcome = (copied or {}).get(step["id"])
-                waiting |= not self._run_main(conn, grab, title, step, items, cancelled, outcome)
+                self._run_main(conn, grab, title, step, items, cancelled, outcome)
             except _Watched:
                 watched = True
                 state.wait_import_step(conn, step["id"])
@@ -1405,7 +1403,7 @@ class Importer:
                 self._fail(conn, step, "the file it was to be replaced by was not imported")
             elif parent["step"] in _RECORDED and title is not None:
                 try:
-                    waiting |= not self._run_delete_only(conn, grab, title, step)
+                    self._run_delete_only(conn, grab, title, step)
                 except _Watched:
                     watched = True
         if copies and not stopped:
@@ -1422,7 +1420,7 @@ class Importer:
             _move_grab(conn, grab.grab_id, "importing", self._clock(), None)
             return ImportResult(Result.WATCHED, grab.grab_id, flagged=tuple(flagged))
         self._waiting.pop(grab.grab_id, None)
-        return self._settle(conn, grab, flagged, held=held, stopped=stopped, waiting=waiting)
+        return self._settle(conn, grab, flagged, held=held, stopped=stopped)
 
     def _run_main(
         self,
@@ -1887,7 +1885,6 @@ class Importer:
         *,
         held: str,
         stopped: str,
-        waiting: bool,
     ) -> ImportResult:
         grab_id = grab.grab_id
         if stopped:
@@ -1899,9 +1896,7 @@ class Importer:
             return self._held(conn, grab_id, left)
         _move_grab(conn, grab_id, "importing", self._clock(), None)
         _move_grab(conn, grab_id, "imported", self._clock(), None)
-        return ImportResult(
-            Result.IMPORTED, grab_id, flagged=tuple(flagged), old_files_waiting=waiting
-        )
+        return ImportResult(Result.IMPORTED, grab_id, flagged=tuple(flagged))
 
     def _held(self, conn: sqlite3.Connection, grab_id: int, detail: str) -> ImportResult:
         if ending(detail) is Ending.FAILS:
