@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -12,9 +13,10 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, TitleKey, TitleStatus
 from mediaman.domain.engine.config_store import add_client, add_indexer
 from mediaman.platform.crypto import generate_download_token, validate_poll_token
+from mediaman.platform.db import init_db, reset_connection, set_connection
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
-from mediaman.web.routes.download import reset_used_tokens
+from mediaman.web.routes.download import _tokens, reset_used_tokens
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
 from tests.helpers.fake_engine import FakeEngine
@@ -71,6 +73,53 @@ def test_a_link_works_once(app_factory, conn, secret_key):
     second = _post(app_factory, conn, token)
     assert second.status_code == 409
     assert "already been used" in second.json()["error"]
+
+
+def test_two_presses_at_the_same_instant_use_a_link_once(
+    app_factory, conn, secret_key, monkeypatch
+):
+    together = threading.Barrier(2, timeout=10)
+    claim = _tokens.claim_download_token
+
+    def claim_together(*args, **kwargs):
+        together.wait()
+        return claim(*args, **kwargs)
+
+    monkeypatch.setattr(_tokens, "claim_download_token", claim_together)
+    app = _app(app_factory, conn)
+    token = _make_token(secret_key)
+    answers: list[tuple[int, str]] = []
+
+    def press_once():
+        answer = TestClient(app).post(f"/download/{token}")
+        answers.append((answer.status_code, answer.json().get("error", "")))
+
+    presses = [threading.Thread(target=press_once) for _ in range(2)]
+    for press in presses:
+        press.start()
+    for press in presses:
+        press.join(timeout=20)
+
+    assert sorted(answers) == [(200, ""), (409, "This download link has already been used")]
+
+
+def test_a_used_link_stays_used_after_a_restart(app_factory, conn, secret_key, db_path):
+    token = _make_token(secret_key)
+    assert _post(app_factory, conn, token).status_code == 200
+    app = _app(app_factory, conn)
+    conn.close()
+    reset_connection()
+    reset_used_tokens()
+    reopened = init_db(str(db_path))
+    set_connection(reopened)
+    app.state.db = reopened
+
+    again = TestClient(app).post(f"/download/{token}")
+    assert (again.status_code, again.json()["error"]) == (
+        409,
+        "This download link has already been used",
+    )
+    reopened.close()
 
 
 def test_a_link_pressed_before_setup_is_finished_does_not_promise_a_download(
