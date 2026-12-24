@@ -83,14 +83,6 @@ _FINISHED = frozenset({"imported", "failed", "cancelled"})
 _SENT = frozenset({"queued", "downloading", "completed"})
 
 FAILURE_CAP = 8
-#: How the reasons start for which earlier versions held a download for a person.
-_ONCE_KEPT = (
-    "mediaman couldn’t place the video in this download%",
-    "The videos’ names don’t say which episode each one is%",
-    "The video’s name doesn’t say which episode it is%",
-    "NZBGet kept 1 of the %",
-    "It’s being put in its place%",
-)
 _WRONG_SQL = f"(b.reason LIKE '{OTHER_SHOW}%' OR b.reason LIKE '{MAYBE_OTHER_SHOW}%')"
 #: The downloads behind the title's entries b of the blocklist, with their episodes.
 _BLOCKED_SQL = (
@@ -581,27 +573,6 @@ def free_length(conn: sqlite3.Connection, grab_id: int) -> bool:
             (f"{NOTHING_TO_IMPORT}%", grab_id),
         )
     return freed.rowcount > 0
-
-
-def fail_kept(conn: sqlite3.Connection, now: str) -> int:
-    """Fail for good the downloads an earlier version held for a person to say what is in them; how
-    many. Their releases are blocked already, and the watcher removes them as any that failed."""
-    # Imported here: it writes through this module.
-    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
-
-    held = " OR ".join("last_error LIKE ?" for _ in _ONCE_KEPT)
-    with own_transaction(conn):
-        grabs = conn.execute(
-            f"SELECT id FROM engine_grabs WHERE state = 'held' AND ({held})", _ONCE_KEPT
-        ).fetchall()
-        for (grab_id,) in grabs:
-            conn.execute(
-                "UPDATE engine_grabs SET state = 'failed', our_fault = 0, last_error = ?,"
-                " updated_at = ? WHERE id = ?",
-                (NOTHING_TO_IMPORT, now, grab_id),
-            )
-            conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
-    return len(grabs)
 
 
 def grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:

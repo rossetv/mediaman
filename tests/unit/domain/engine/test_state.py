@@ -328,7 +328,6 @@ _WRITES = {
     "take_back_grab": lambda c: state.take_back_grab(c, 1, NOW, client_job_id="7"),
     "keep_lengths": lambda c: state.keep_lengths(c, 1, []),
     "free_length": lambda c: state.free_length(c, 1),
-    "fail_kept": lambda c: state.fail_kept(c, NOW),
     "refuse_file": lambda c: state.refuse_file(c, "tv", 1, "r", NOW),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
     "mark_retrying": lambda c: state.mark_retrying(c, 1),

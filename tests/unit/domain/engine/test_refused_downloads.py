@@ -159,63 +159,6 @@ def test_copies_cut_short_beside_a_whole_file_do_not_vouch_for_one_another(show)
     assert _file_of(show) == whole
 
 
-def _once_held(show, group, minutes, why="mediaman couldn’t place the video in this download: x"):
-    """A download that an earlier version held for a person, and what hands it over again."""
-    _, grab = _comes(show, minutes, release=EPISODE.format(group), size=len(group))
-    show.conn.execute(
-        "UPDATE engine_grabs SET state = 'held', our_fault = 1, last_error = ?, ran = NULL"
-        " WHERE id = ?",
-        (why, grab["id"]),
-    )
-    show.conn.commit()
-    [file], again = show.job.iterdir(), show.again
-    held = file.read_bytes()
-
-    def hand_over():
-        for old in show.job.iterdir():
-            old.unlink()
-        file.write_bytes(held)
-        return again()
-
-    return grab["id"], hand_over
-
-
-def test_what_was_held_before_goes_and_two_that_agree_may_be_fetched_again(show):
-    held = [_once_held(show, group, 29) for group in ("ONE", "THREE")]
-    assert _blocked(show) == {EPISODE.format("ONE"), EPISODE.format("THREE")}
-    assert state.fail_kept(show.conn, ISO) == 2
-    for grab, hand_over in held:
-        done = hand_over()
-        assert (done.result, done.folder) == (Result.FAILED, Folder.MAY_GO)
-        assert state.get_grab(show.conn, grab)["state"] == "failed"
-    assert failures.lift_refusals(show.conn, ISO) == 2
-    # Neither is there any more, but each may be fetched, and then goes in.
-    assert _blocked(show) == set() and _file_of(show) is None
-    assert show.search(EPISODE.format("ONE")) == [EPISODE.format("ONE")]
-    assert _comes(show, 29, release=EPISODE.format("ONE"), size=9)[0].result is Result.IMPORTED
-
-
-@pytest.mark.parametrize(
-    "why",
-    [
-        "The videos’ names don’t say which episode each one is",
-        "The video’s name doesn’t say which episode it is",
-        "NZBGet kept 1 of the 4 videos: it gave them all one name",
-        "It’s being put in its place",
-    ],
-)
-def test_every_hold_for_a_person_ends(show, why):
-    grab, _ = _once_held(show, "ONE", 29, why)
-    assert state.fail_kept(show.conn, ISO) == 1
-    assert state.get_grab(show.conn, grab)["state"] == "failed"
-
-
-def test_a_download_held_for_a_disk_is_left_as_it_is(show):
-    grab, _ = _once_held(show, "ONE", 29, "the root folder /tv is not mounted")
-    assert state.fail_kept(show.conn, ISO) == 0
-    assert state.get_grab(show.conn, grab)["state"] == "held"
-
-
 # --- Nothing is fetched without end ------------------------------------------
 
 
