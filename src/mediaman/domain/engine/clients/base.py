@@ -240,8 +240,3 @@ class DownloadClient(Protocol):
         name, each over the one before; 0 when it did not, None when its log of the job says
         nothing of names. Raises DownloadClientError."""
         ...
-
-    def test(self, category: str | None = None) -> None:
-        """Raise DownloadClientError when the client cannot be used, or does not have the
-        given category."""
-        ...

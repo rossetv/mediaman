@@ -685,40 +685,9 @@ class TestConfigAndTest:
         rpc.results["config"] = [{"Name": "InterDir", "Value": "  "}]
         assert client.inter_dir() == ""
 
-    def test_test_rejects_a_client_older_than_16(self, client, rpc):
-        rpc.results["version"] = "15.0"
-        with pytest.raises(DownloadClientError):
-            client.test()
-
     def test_keep_history_defaults_to_seven_days_when_the_setting_is_missing(self, client, rpc):
         rpc.results["config"] = [{"Name": "MainDir", "Value": "/dl"}]
         assert client.keep_history_days() == 7
-
-    def test_test_refuses_keep_history_of_zero(self, client, rpc):
-        rpc.results["version"] = "21.1"
-        rpc.results["config"] = [{"Name": "KeepHistory", "Value": "0"}]
-        with pytest.raises(DownloadClientError, match="KeepHistory"):
-            client.test()
-
-    def test_test_refuses_a_category_that_does_not_exist(self, client, rpc):
-        rpc.results["version"] = "21.1"
-        rpc.results["config"] = [{"Name": "Category1.Name", "Value": "tv"}]
-        with pytest.raises(DownloadClientError, match="movies"):
-            client.test(category="movies")
-
-    def test_test_accepts_an_existing_category_and_a_missing_one_when_none_is_asked(
-        self, client, rpc
-    ):
-        rpc.results["version"] = "21.1"
-        rpc.results["config"] = [{"Name": "Category1.Name", "Value": "tv"}]
-        client.test(category="tv")
-        client.test(category=" ")
-        client.test()
-
-    def test_test_accepts_a_current_client_with_a_suffixed_version(self, client, rpc):
-        rpc.results["version"] = "21.1-testing"
-        rpc.results["config"] = [{"Name": "Category1.Name", "Value": "tv"}]
-        client.test()
 
     def test_error_object_in_reply_is_a_client_error(self, client, fake_http, fake_response):
         fake_http.default(fake_response(json_data={"error": {"message": "denied"}}))
