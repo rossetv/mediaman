@@ -253,7 +253,7 @@ class Mediaman:
         def answers() -> bool:
             assert self.process.poll() is None, self.log.read_text()[-4000:]
             try:
-                return self.get("/api/engine/clients")[0] == 200
+                return self.get("/api/engine/downloading")[0] == 200
             except (OSError, http.client.HTTPException):
                 return False
 
