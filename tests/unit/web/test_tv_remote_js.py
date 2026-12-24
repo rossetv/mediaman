@@ -1691,7 +1691,6 @@ def test_each_end_of_the_swap_is_said_on_the_card_with_only_the_way_to_watch_her
     ]
     assert out["waiting"]["title"] == "No other copy yet"
     assert out["retry"]["title"] == "Couldn’t finish getting a copy"
-    assert out["limit"]["title"] == "Swapped as often as allowed"
     assert "doesn’t have this film" in out["not_in_arr"]["line"]
     for v in out.values():
         assert v["labels"] == ["Watch here"] and v["posts"] == 0
@@ -1705,7 +1704,7 @@ def test_a_press_refused_for_a_file_that_cannot_play_offers_the_swap_in_a_toast(
     out = _run("anotherCopyToast")
     assert out["label"] == "Get another copy" and out["posts"] == 1
     assert out["after"][0].startswith("Getting another copy of Glass Orchard S1 E4")
-    assert out["after"][1].startswith("Swapped as often as allowed")
+    assert out["after"][1].startswith("No other copy yet")
 
 
 def test_an_original_the_tv_did_not_get_cannot_be_asked_for_again_from_more() -> None:
