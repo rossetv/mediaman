@@ -154,8 +154,9 @@ class World:
             for i, s in self.sources.items()
         }
         pacer = HostPacer(clock=lambda: 0.0, sleep=self.slept.append)
-        options = {"connect": lambda: self.conn, "clock": lambda: self.now, **options}
-        return Grabber(self.client, slots, self.status, pacer=pacer, **options)
+        options = {"pacer": pacer, "clock": lambda: self.now, **options}
+        options.setdefault("connect", lambda: self.conn)
+        return Grabber(self.client, slots, self.status, **options)
 
     def tv(self, **changes) -> TitleContext:  # type: ignore[no-untyped-def]
         fields = {
@@ -1113,6 +1114,42 @@ def test_a_release_a_person_chose_before_is_sent_as_picked_and_the_choice_is_the
     (grab,) = world.conn.execute("SELECT picked, asked, unsure FROM engine_grabs").fetchall()
     assert tuple(grab) == (1, 1, 0)
     assert state.chosen_releases(world.conn, ctx.unit.kind, ctx.unit.title_id) == []
+
+
+def _sleeps_of_a_grab_behind_one_waiting(world, ctx, release, **grab) -> list[float]:
+    """The sleeps at the release's host, the clock still, of an automatic fetch waiting for the
+    turn after this one and of a grab that comes while it waits."""
+
+    def sleep(seconds: float) -> None:
+        world.slept.append(seconds)
+        if len(world.slept) == 1:
+            grabber.grab(Verdict(release), ctx, **grab)
+
+    pacer = HostPacer(clock=lambda: 0.0, sleep=sleep)
+    grabber = world.grabber(pacer=pacer)
+    pacer.wait("dl.example.invalid")
+    pacer.wait("dl.example.invalid")
+    return world.slept
+
+
+@pytest.mark.parametrize(("origin", "asked"), [("press", False), ("retry", True)])
+def test_a_grab_a_person_waits_for_is_fetched_before_a_waiting_automatic_one(world, origin, asked):
+    ctx = world.tv()
+    release = world.release(ctx)
+
+    slept = _sleeps_of_a_grab_behind_one_waiting(world, ctx, release, origin=origin, asked=asked)
+
+    assert slept == [2.0, 2.0, 2.0]
+
+
+def test_a_feeds_grab_of_a_release_a_person_chose_before_waits_its_turn(world):
+    ctx = world.tv()
+    release = world.release(ctx)
+    ctx = replace(ctx, chosen=frozenset({(release.indexer_id, release.guid)}))
+
+    slept = _sleeps_of_a_grab_behind_one_waiting(world, ctx, release, origin="rss")
+
+    assert slept == [2.0, 4.0]
 
 
 def test_a_release_a_person_chose_before_takes_no_files_place(world):

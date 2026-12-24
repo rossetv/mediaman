@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -86,6 +88,131 @@ def test_one_host_is_fetched_from_once_every_two_seconds_and_other_hosts_are_not
     pacer.wait("a.example.invalid")
     pacer.wait("a.example.invalid")
     assert pacer.slept == [1.5, 3.5]
+
+
+class _Line:
+    """Fetches from one host that arrive one during another's sleep, the clock standing still
+    unless a test moves it, so each one's turn is all it slept."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.turns: dict[str, float] = {}
+        self.arriving: list[str] = []
+        self.on_sleep = self._arrive
+        self.pacer = HostPacer(clock=lambda: self.now, sleep=self._sleep)
+        self._who = ""
+
+    def fetch(self, *names: str) -> None:
+        """A name that starts with "press" is pressed for."""
+        self.pacer.wait("a.example.invalid")
+        self.arriving = list(names)
+        self._arrive()
+
+    def _arrive(self) -> None:
+        if not self.arriving:
+            return
+        before, self._who = self._who, self.arriving.pop(0)
+        self.turns[self._who] = self.now
+        self.pacer.wait("a.example.invalid", pressed=self._who.startswith("press"))
+        self._who = before
+
+    def _sleep(self, seconds: float) -> None:
+        self.turns[self._who] += seconds
+        assert self.turns[self._who] < 60, "a fetch sleeps for ever while the clock stands still"
+        self.on_sleep()
+
+
+def test_a_press_takes_the_next_turn_and_those_waiting_each_move_back_one() -> None:
+    line = _Line()
+    line.fetch("first", "second", "third", "press")
+    assert line.turns == {"press": 2.0, "first": 4.0, "second": 6.0, "third": 8.0}
+    assert not line.pacer._waiting
+
+
+def test_presses_keep_their_own_order_ahead_of_the_automatic_ones() -> None:
+    line = _Line()
+    line.fetch("first", "second", "press one", "press two")
+    assert line.turns == {"press one": 2.0, "press two": 4.0, "first": 6.0, "second": 8.0}
+
+
+def test_a_turn_that_has_begun_is_not_taken_from_the_fetch_that_has_it() -> None:
+    line = _Line()
+
+    def arrive_as_the_first_falls_due() -> None:
+        if line.now == 0.0:
+            line.now = 2.0
+            line._arrive()
+
+    line.on_sleep = arrive_as_the_first_falls_due
+    line.pacer.wait("a.example.invalid")
+    line.arriving = ["first", "press"]
+    line._arrive()
+    assert line.turns == {"first": 2.0, "press": 4.0}
+
+
+def test_a_fetch_that_wakes_while_a_press_is_taking_its_turn_waits_for_the_next() -> None:
+    now = [0.0]
+    woken = threading.Event()
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        if threading.current_thread() is automatic:
+            slept.append(seconds)
+            woken.wait(timeout=5)
+
+    def clock() -> float:
+        if slept and threading.current_thread() is not automatic:
+            # The press has read the time and not yet moved the turn about to fall due.
+            woken.set()
+            automatic.join(timeout=0.1)
+            return 1.9
+        return now[0]
+
+    pacer = HostPacer(clock=clock, sleep=sleep)
+    pacer.wait("a.example.invalid")
+    automatic = threading.Thread(target=pacer.wait, args=("a.example.invalid",))
+    automatic.start()
+    while not slept:
+        time.sleep(0.001)
+    pacer.wait("a.example.invalid", pressed=True)
+    automatic.join(timeout=5)
+
+    assert slept == [2.0, 2.0]
+
+
+def test_no_two_fetches_from_one_host_share_a_turn_while_presses_come_in_across_threads() -> None:
+    interval = 0.04
+    pacer = HostPacer(interval)
+    went: list[float] = []
+
+    def fetch(pressed: bool) -> None:
+        pacer.wait("a.example.invalid", pressed=pressed)
+        went.append(time.monotonic())
+
+    threads = [threading.Thread(target=fetch, args=(n > 3,)) for n in range(8)]
+    began = time.monotonic()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    # A busy machine only makes a fetch later, so the n-th to go is never before the n-th turn.
+    assert len(went) == len(threads)
+    assert all(at - began >= n * interval - 0.005 for n, at in enumerate(sorted(went)))
+
+
+def test_a_fetch_a_person_waits_for_takes_its_turn_as_a_press() -> None:
+    asked: list[bool] = []
+
+    class _Asked(HostPacer):
+        def wait(self, host: str, *, pressed: bool = False) -> None:
+            asked.append(pressed)
+
+    for waited_for in (False, True):
+        sources = _slots(a=_Source(NZB))
+        fetch_first(_candidate(1), sources, _status(), _Asked(), waited_for=waited_for)
+
+    assert asked == [False, True]
 
 
 def test_a_fallback_is_fetched_when_the_first_indexer_says_the_release_is_gone() -> None:

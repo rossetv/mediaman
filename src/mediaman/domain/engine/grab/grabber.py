@@ -372,6 +372,8 @@ class Grabber:
                 raise LibraryShut(presence.why_away(conn, folder), asks)
             raise LibraryAway(presence.why_away(conn, folder))
 
+        # From the caller's own word: a release chosen once does not put a feed's grab ahead.
+        waited_for = origin == "press" or asked
         asked = asked or picked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
         # The right copy of what is there as another show's file is no more urgent than a better
@@ -452,7 +454,7 @@ class Grabber:
         try:
             fetched = fetch_first(
                 candidate, self._indexers, self._status, self._pacer, on_gone=gone.append,
-                pressed=pressed,
+                pressed=pressed, waited_for=waited_for,
             )  # fmt: skip
         except Exception as exc:
             # A link may sit in an error this module did not raise, so only ours are kept.

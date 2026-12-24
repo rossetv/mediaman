@@ -62,16 +62,51 @@ class HostPacer:
         self._clock = clock
         self._sleep = sleep
         self._next: dict[str, float] = {}
+        #: The turns of the automatic fetches still waiting, earliest first, for a press to move.
+        self._waiting: dict[str, list[list[float]]] = {}
         self._lock = threading.Lock()
 
-    def wait(self, host: str) -> None:
-        """Return when *host* may be fetched from; the turn is taken as it is given."""
+    def wait(self, host: str, *, pressed: bool = False) -> None:
+        """Return when *host* may be fetched from. A fetch a person *pressed* for takes the
+        next turn not yet begun, and each automatic one still waiting moves back by one."""
         with self._lock:
             now = self._clock()
-            turn = max(now, self._next.get(host, now))
-            self._next[host] = turn + self._interval
-        if turn > now:
-            self._sleep(turn - now)
+            last = max(now, self._next.get(host, now))
+            self._next[host] = last + self._interval
+            waiting = self._waiting.get(host, [])
+            ahead = [other for other in waiting if other[0] > now] if pressed else []
+            mine = [ahead[0][0] if ahead else last]
+            for other in ahead:
+                other[0] += self._interval
+            queued = not pressed and last > now
+            if queued:
+                self._waiting.setdefault(host, []).append(mine)
+
+        def leave() -> None:
+            """Take *mine* off the waiting list; the caller holds the lock."""
+            nonlocal queued
+            if queued:
+                queued = False
+                self._waiting[host].remove(mine)
+                if not self._waiting[host]:
+                    del self._waiting[host]
+
+        slept_to = now
+        try:
+            while True:
+                # Read and leave in one locked step: a press half way through moving it is
+                # waited out, and none can move a turn that has been gone by.
+                with self._lock:
+                    turn = mine[0]
+                    # Against what was slept to, not the clock, which a test may hold still.
+                    if turn <= slept_to:
+                        leave()
+                        return
+                self._sleep(turn - slept_to)
+                slept_to = turn
+        finally:
+            with self._lock:
+                leave()
 
 
 @dataclass(frozen=True)
@@ -90,6 +125,7 @@ def fetch_first(
     clock: Callable[[], float] = time.monotonic,
     on_gone: Callable[[Candidate], object] = lambda _copy: None,
     pressed: bool = False,
+    waited_for: bool = False,
 ) -> Fetched:
     """The NZB of the first copy of *candidate*, itself or a fallback, that serves one, the
     copies taken as ``_in_turn`` puts them.
@@ -102,6 +138,7 @@ def fetch_first(
 
     A release a person *pressed* for is asked for from an indexer that is backing off too, whose rest
     neither ends nor grows by the answer; what keeps it from them is told as ``PickNotServed``.
+    One *waited_for* by a person goes ahead of the automatic fetches waiting for the same host.
     """
     gone: list[str] = []
     unavailable: list[str] = []
@@ -122,7 +159,7 @@ def fetch_first(
             unavailable.append(f"{slot.name} is backing off or over its daily grab limit")
             continue
         host = _host(copy.item.link)
-        pacer.wait(host)
+        pacer.wait(host, pressed=waited_for)
         try:
             nzb = cast(NzbSource, slot.client).fetch_nzb(copy.item.link)
         except (NewznabError, SafeHTTPRateLimited) as exc:

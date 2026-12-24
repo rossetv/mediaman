@@ -299,6 +299,17 @@ class TestHistory:
         assert job.tracking_id == "tid"
         assert job.in_history
 
+    @pytest.mark.parametrize(
+        ("final", "files"),
+        [("/dl/completed/Show", "/dl/completed/Show"), ("", "/dl/intermediate/Show.#7")],
+        ids=["moved", "no final dir"],
+    )
+    def test_the_jobs_own_folder_is_told_apart_from_where_the_files_are(
+        self, client, rpc, final, files
+    ):
+        job = one_history(client, rpc, DestDir="/dl/intermediate/Show.#7", FinalDir=final)
+        assert (job.output_path, job.dest_dir) == (files, "/dl/intermediate/Show.#7")
+
     def test_dest_dir_used_when_no_final_dir(self, client, rpc):
         assert one_history(client, rpc).output_path == "/dl/intermediate/Show"
 
