@@ -8,13 +8,12 @@ import pytest
 
 from mediaman.domain.library.personal import (
     NotAllowed,
-    admin_library,
     history,
     recommendations,
     taste,
 )
 from mediaman.web.repository.history import viewer_for
-from tests.helpers.factories import insert_media_item, insert_user_pick
+from tests.helpers.factories import insert_user_pick
 
 NOW = datetime(2026, 3, 1, 12, tzinfo=UTC)
 CREATED = (NOW - timedelta(days=30)).isoformat()
@@ -113,55 +112,6 @@ def test_history_pages_follow_each_other_and_a_page_past_the_last_reads_the_last
     assert history(db, viewer, page=9, per_page=2).page == 2
 
 
-# --- the library ---
-
-
-def _movie(db, mid, year, size, added):
-    insert_media_item(db, id=mid, title=f"Movie {mid}", file_size_bytes=size, added_at=added)
-    db.execute("UPDATE media_items SET year = ? WHERE id = ?", (year, mid))
-
-
-def _library(db, **kw):
-    items, total = admin_library(db, role="admin", **kw)
-    return sorted(i["title"] for i in items), total
-
-
-def test_the_library_is_an_admins(db):
-    with pytest.raises(NotAllowed):
-        admin_library(db, role="viewer")
-
-
-def test_year_size_and_age_bounds_narrow_the_library(db):
-    _movie(db, "a", 1990, 100, "2020-01-01T00:00:00+00:00")
-    _movie(db, "b", 2005, 500, "2022-01-01T00:00:00+00:00")
-    _movie(db, "c", 2020, 900, "2024-01-01T00:00:00+00:00")
-    assert _library(db)[1] == 3
-    assert _library(db, year_from=2000, year_to=2010) == (["Movie b"], 1)
-    assert _library(db, min_bytes=500)[0] == ["Movie b", "Movie c"]
-    assert _library(db, max_bytes=500)[0] == ["Movie a", "Movie b"]
-    assert _library(db, added_after="2023-01-01")[0] == ["Movie c"]
-    assert _library(db, added_before="2021-01-01")[0] == ["Movie a"]
-
-
-def test_a_show_meets_the_bounds_as_a_whole(db):
-    for n, (year, size) in enumerate([(2010, 300), (2012, 400)]):
-        insert_media_item(
-            db,
-            id=f"s{n}",
-            title=f"S{n}",
-            media_type="tv_season",
-            show_title="Show",
-            show_rating_key="sk",
-            season_number=n + 1,
-            file_size_bytes=size,
-        )
-        db.execute("UPDATE media_items SET year = ? WHERE id = ?", (year, f"s{n}"))
-    assert _library(db, min_bytes=600)[1] == 1
-    assert _library(db, min_bytes=800)[1] == 0
-    assert _library(db, year_to=2010)[1] == 1
-    assert _library(db, year_from=2011)[1] == 0
-
-
 # --- paging bounds ---
 
 
@@ -170,15 +120,6 @@ def test_a_zero_or_negative_page_and_size_read_the_first_page_of_one(db):
     got = history(db, viewer_for(db, "ana"), page=0, per_page=-1)
     assert got.page == 1
     assert [e.id for e in got.entries] == [ids[2]]
-
-
-def test_history_and_library_sizes_are_cut_to_a_hundred(db):
-    for m in range(101):
-        _movie(db, f"m{m}", 2000, 1, "2026-01-01T00:00:00+00:00")
-    db.commit()
-    assert len(admin_library(db, role="admin", per_page=500)[0]) == 100
-    assert len(admin_library(db, role="admin", per_page=-1)[0]) == 1
-    assert admin_library(db, role="admin", page=-4)[1] == 101
 
 
 def test_a_cancelled_download_has_a_history_label_in_the_downloads_group():

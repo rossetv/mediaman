@@ -180,7 +180,7 @@ class TestRow:
 
         assert own_card["ref"] == "movie-9"
         assert own_card["pick_ref"] == f"pick-{pick}"
-        assert (own_card["ai_pick"], own_card["own"], own_card["rec_id"]) == (True, True, None)
+        assert (own_card["ai_pick"], own_card["own"]) == (True, True)
 
     def test_the_titles_that_led_to_a_pick_are_not_in_the_row(self, people, conn):
         insert_user_pick(conn, "amy", batch_id=DAY, because_of='["Secret Film"]')

@@ -2604,12 +2604,7 @@ def _me(held: repo.Tv, request: Request) -> dict[str, Any]:
         "name": held.name,
         "people": people,
         "viewer": _viewer_of(held),
-        "capabilities": {
-            "ai": _has_ai_key(request),
-            "requests": True,
-            "voice_openai": False,
-            "pin": False,
-        },
+        "capabilities": {"ai": _has_ai_key(request)},
     }
 
 

@@ -422,9 +422,9 @@ class NzbgetClient:
         ):
             delete_status = str(h.get("DeleteStatus") or "")
             if delete_status == "MANUAL" and h.get("MarkStatus") != "BAD":
-                status, message, our_fault = JobStatus.DELETED, "deleted by hand", False
+                status, message = JobStatus.DELETED, "deleted by hand"
             else:
-                status, message, our_fault = self._history_status(h, delete_status)
+                status, message = self._history_status(h, delete_status)
             jobs.append(
                 DownloadJob(
                     client_id=str(h.get("NZBID", h.get("ID"))),
@@ -438,7 +438,6 @@ class NzbgetClient:
                     output_path=str(h.get("FinalDir") or h.get("DestDir") or "") or None,
                     dest_dir=str(h.get("DestDir") or "") or None,
                     message=message,
-                    our_fault=our_fault,
                     duplicate=status is JobStatus.WARNING and delete_status in _DELETE_DUPLICATE,
                     unpacked=h.get("UnpackStatus") == "SUCCESS",
                     nothing_downloaded=h.get("SuccessArticles") == 0,
@@ -455,10 +454,9 @@ class NzbgetClient:
         return jobs
 
     @staticmethod
-    def _history_status(h: dict[str, object], delete_status: str) -> tuple[JobStatus, str, bool]:
+    def _history_status(h: dict[str, object], delete_status: str) -> tuple[JobStatus, str]:
         failed: list[str] = []
         warned: list[str] = []
-        ours: list[str] = []
 
         def bad(field: str) -> bool:
             return h.get(field) not in _OK
@@ -468,28 +466,22 @@ class NzbgetClient:
         if bad("ParStatus"):
             failed.append(f"par {h.get('ParStatus')}")
         if h.get("UnpackStatus") == "SPACE":
-            ours.append("disk full")
             warned.append("disk full")
         elif bad("UnpackStatus"):
             failed.append(f"unpack {h.get('UnpackStatus')}")
         if bad("MoveStatus"):
             warned.append(f"move {h.get('MoveStatus')}")
         if bad("ScriptStatus"):
-            # A post-processing script is ours to fix: blaming the release would blocklist
-            # one good release after another.
-            ours.append(f"script {h.get('ScriptStatus')}")
             warned.append(f"script {h.get('ScriptStatus')}")
         if delete_status and delete_status not in _OK and delete_status != "MANUAL":
             (failed if delete_status in _DELETE_FAILED else warned).append(
                 f"deleted {delete_status}"
             )
-            if delete_status in _DELETE_DUPLICATE:
-                ours.append(f"deleted {delete_status}")
         if failed:
-            return JobStatus.FAILED, "; ".join(failed + warned), False
+            return JobStatus.FAILED, "; ".join(failed + warned)
         if warned:
-            return JobStatus.WARNING, "; ".join(warned), warned == ours
-        return JobStatus.COMPLETED, "", False
+            return JobStatus.WARNING, "; ".join(warned)
+        return JobStatus.COMPLETED, ""
 
     def remove(self, job: DownloadJob) -> None:
         """Delete the job from the queue or history. With a history entry NZBGet deletes the

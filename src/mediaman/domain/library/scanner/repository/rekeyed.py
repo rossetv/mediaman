@@ -27,7 +27,6 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
 
-from mediaman.domain.library.scanner._eligibility import is_inactive
 from mediaman.domain.library.scanner.repository._protection import (
     HELD,
     follow_taken_keep,
@@ -56,6 +55,9 @@ _PROGRESS_COLUMNS = (
 
 # media_items.unlisted: Plex lists the title; lists it no more; lists it with none of its files there.
 _THERE, _UNLISTED, _WITHOUT_FILES = 0, 1, 2
+
+#: Days without a watch before a title counts as idle.
+INACTIVITY_DAYS = 30
 
 # A file of a title: its path, and the episode's number when it is an episode.
 Place = tuple[str, int | None]
@@ -329,7 +331,6 @@ def note_listing(
     *,
     trusted: bool = True,
     without_files: Collection[str] = (),
-    inactivity_days: int = 30,
 ) -> None:
     """Note which titles of a library are there, as it was read in the run begun at *since*.
 
@@ -358,12 +359,10 @@ def note_listing(
         elif row["unlisted"] != state:
             conn.execute("UPDATE media_items SET unlisted = ? WHERE id = ?", (state, row["id"]))
             if not row["unlisted"]:
-                _unschedule_copies(conn, row["id"], since, inactivity_days)
+                _unschedule_copies(conn, row["id"], since)
 
 
-def _unschedule_copies(
-    conn: sqlite3.Connection, media_id: str, since: str, inactivity_days: int
-) -> None:
+def _unschedule_copies(conn: sqlite3.Connection, media_id: str, since: str) -> None:
     """Cancel the deletions the copies of a title found gone were given as if it were there.
 
     Those of this run, which the next decides. An older one too, if the title
@@ -378,7 +377,7 @@ def _unschedule_copies(
     watched = conn.execute(  # nosec B608
         f"SELECT {LATEST_WATCH} AS at FROM media_items o WHERE o.id = ?", (media_id,)
     ).fetchone()["at"]
-    lately = _is_lately(watched, inactivity_days)
+    lately = _is_lately(watched)
     for other in _in_other_libraries(conn, title):
         same_season = other["season_number"] == title["season_number"]
         if not whole_show and not same_season:
@@ -454,19 +453,19 @@ def other_keys(
     ]
 
 
-def is_watched_lately(conn: sqlite3.Connection, media_id: str, inactivity_days: int) -> bool:
+def is_watched_lately(conn: sqlite3.Connection, media_id: str) -> bool:
     """Return True if the last watch of the title would keep it from being scheduled today."""
     # rationale: the interpolated expression is a fixed string; every value is bound
     watched = conn.execute(  # nosec B608
         f"SELECT {LATEST_WATCH} AS at FROM media_items o WHERE o.id = ?", (media_id,)
     ).fetchone()
-    return watched is not None and _is_lately(watched["at"], inactivity_days)
+    return watched is not None and _is_lately(watched["at"])
 
 
-def _is_lately(watched: str | None, inactivity_days: int) -> bool:
+def _is_lately(watched: str | None) -> bool:
     """Return True if a title last watched at *watched* would not be scheduled today."""
     watched_at = parse_iso_utc(watched)
-    return watched_at is not None and not is_inactive([{"viewed_at": watched_at}], inactivity_days)
+    return watched_at is not None and (now_utc() - watched_at).days < INACTIVITY_DAYS
 
 
 # --- Keeps of one film or season ----------------------------------------------
@@ -538,7 +537,7 @@ def _any_keep_stands(conn: sqlite3.Connection, now: str) -> bool:
     return row is not None
 
 
-def files_held_for_gone_titles(conn: sqlite3.Connection, inactivity_days: int) -> dict[str, bool]:
+def files_held_for_gone_titles(conn: sqlite3.Connection) -> dict[str, bool]:
     """Return the files of titles removed from the library that a keep or a watch still holds.
 
     True for one hold_files_of_kept_titles set aside, while the keep it was
@@ -554,7 +553,7 @@ def files_held_for_gone_titles(conn: sqlite3.Connection, inactivity_days: int) -
     for watch in conn.execute(
         "SELECT * FROM pruned_watches WHERE tracked_files IS NOT NULL"
     ).fetchall():
-        if _is_lately(watch["last_watched_at"], inactivity_days):
+        if _is_lately(watch["last_watched_at"]):
             held.update(dict.fromkeys(_held_places(watch), False))
     for kept in conn.execute("SELECT * FROM pruned_keeps WHERE action = ?", (HELD,)).fetchall():
         kept_as = _owners(kept["given_to"])

@@ -410,11 +410,9 @@ def get_indexer(
     return None if row is None else _shape_indexer(conn, secret_key, row, with_secret)
 
 
-def list_indexers(
-    conn: sqlite3.Connection, secret_key: str, *, with_secret: bool = False
-) -> list[dict[str, Any]]:
+def list_indexers(conn: sqlite3.Connection, secret_key: str) -> list[dict[str, Any]]:
     rows = conn.execute("SELECT * FROM engine_indexers ORDER BY id").fetchall()
-    return [_shape_indexer(conn, secret_key, dict(r), with_secret) for r in rows]
+    return [_shape_indexer(conn, secret_key, dict(r), False) for r in rows]
 
 
 def _shape_indexer(
@@ -639,13 +637,10 @@ def get_client(
     return _open(conn, secret_key, "engine_download_clients", "password", row, with_secret)
 
 
-def list_clients(
-    conn: sqlite3.Connection, secret_key: str, *, with_secret: bool = False
-) -> list[dict[str, Any]]:
+def list_clients(conn: sqlite3.Connection, secret_key: str) -> list[dict[str, Any]]:
     rows = conn.execute("SELECT * FROM engine_download_clients ORDER BY id").fetchall()
     return [
-        _open(conn, secret_key, "engine_download_clients", "password", dict(r), with_secret)
-        for r in rows
+        _open(conn, secret_key, "engine_download_clients", "password", dict(r), False) for r in rows
     ]
 
 

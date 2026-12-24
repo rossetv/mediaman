@@ -62,10 +62,10 @@ EMPTY = "{which} empty now. New titles go there."
 _SEEN = "library_seen:"
 #: Seen with something in it; seen empty; chosen empty, and chosen so once more.
 _WAS_SEEN, _WAS_EMPTY, _CHOSEN, _CHOSEN_AGAIN = "1", "empty", "chosen", "again"
-#: Chosen while it took no writing, the second by an earlier version.
-_NOT_MARKED, _SAID_NOT_MARKED = "unmarked", "said_unmarked"
+#: Chosen while it took no writing.
+_NOT_MARKED = "unmarked"
 #: What a first choice may still follow.
-_NEW = ("", _WAS_EMPTY, _NOT_MARKED, _SAID_NOT_MARKED)
+_NEW = ("", _WAS_EMPTY, _NOT_MARKED)
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 
 #: A disk that gives no answer is waking, or slow, until it has given none for this long.
@@ -160,7 +160,7 @@ def _noted(conn: sqlite3.Connection, folder: str) -> tuple[str, str | None]:
 
 def is_unmarked(conn: sqlite3.Connection, folder: str) -> bool:
     """Whether mediaman could not write its marker into the folder when it was chosen."""
-    return _noted(conn, folder)[0] in (_NOT_MARKED, _SAID_NOT_MARKED)
+    return _noted(conn, folder)[0] == _NOT_MARKED
 
 
 def may_try_again(conn: sqlite3.Connection, folder: str) -> bool:

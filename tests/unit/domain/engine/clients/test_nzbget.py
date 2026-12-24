@@ -317,7 +317,6 @@ class TestHistory:
     def test_failed_par_or_unpack_fails_the_job(self, client, rpc, field):
         job = one_history(client, rpc, **{field: "FAILURE"})
         assert job.status is JobStatus.FAILED
-        assert not job.our_fault
 
     @pytest.mark.parametrize(
         ("over", "deletes"),
@@ -342,19 +341,17 @@ class TestHistory:
     def test_a_job_says_whether_nzbget_unpacked_it(self, client, rpc, status, unpacked):
         assert one_history(client, rpc, UnpackStatus=status).unpacked is unpacked
 
-    def test_a_failed_post_processing_script_is_our_fault_not_the_releases(self, client, rpc):
+    def test_a_failed_post_processing_script_is_a_warning(self, client, rpc):
         job = one_history(client, rpc, ScriptStatus="FAILURE")
         assert job.status is JobStatus.WARNING
-        assert job.our_fault
 
     def test_a_failed_script_does_not_excuse_a_failed_par(self, client, rpc):
         job = one_history(client, rpc, ParStatus="FAILURE", ScriptStatus="FAILURE")
         assert job.status is JobStatus.FAILED
 
-    def test_unpack_space_is_a_warning_that_is_our_fault(self, client, rpc):
+    def test_unpack_space_is_a_warning(self, client, rpc):
         job = one_history(client, rpc, UnpackStatus="SPACE")
         assert job.status is JobStatus.WARNING
-        assert job.our_fault
         assert "disk full" in job.message
 
     def test_failed_par_is_not_softened_by_a_move_warning(self, client, rpc):
@@ -364,12 +361,6 @@ class TestHistory:
     def test_space_does_not_excuse_a_failed_par(self, client, rpc):
         job = one_history(client, rpc, ParStatus="FAILURE", UnpackStatus="SPACE")
         assert job.status is JobStatus.FAILED
-        assert not job.our_fault
-
-    def test_space_with_a_move_warning_is_not_our_fault(self, client, rpc):
-        job = one_history(client, rpc, UnpackStatus="SPACE", MoveStatus="FAILURE")
-        assert job.status is JobStatus.WARNING
-        assert not job.our_fault
 
     @pytest.mark.parametrize("delete_status", ["NONE", "", "MANUAL"])
     def test_marked_bad_fails_the_job_whatever_the_delete_status(self, client, rpc, delete_status):
@@ -380,7 +371,6 @@ class TestHistory:
     def test_move_failure_is_a_warning(self, client, rpc):
         job = one_history(client, rpc, MoveStatus="FAILURE")
         assert job.status is JobStatus.WARNING
-        assert not job.our_fault
 
     def test_a_history_past_the_cap_of_other_replies_is_still_read(self, client, rpc):
         stats = [{"ServerID": i, "SuccessArticles": 1000, "FailedArticles": 0} for i in range(40)]
@@ -397,12 +387,10 @@ class TestHistory:
         assert one_history(client, rpc, DeleteStatus=status).status is JobStatus.FAILED
 
     @pytest.mark.parametrize("status", ["DUPE", "COPY", "GOOD"])
-    def test_a_job_nzbget_skips_as_a_duplicate_is_our_fault_not_the_releases(
-        self, client, rpc, status
-    ):
+    def test_a_job_nzbget_skips_as_a_duplicate_is_told_as_one(self, client, rpc, status):
         job = one_history(client, rpc, DeleteStatus=status)
         assert job.status is JobStatus.WARNING
-        assert job.our_fault and job.duplicate
+        assert job.duplicate
 
     def test_the_articles_a_job_got_and_failed_are_counted_in_the_queue_and_the_history(
         self, client, rpc

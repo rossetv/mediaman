@@ -99,7 +99,6 @@ class EpisodeGroupSummary:
     name: str
     type: int | None
     episode_count: int
-    group_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -486,7 +485,6 @@ class TmdbMetadataClient:
                 name=_text(entry.get("name")) or "",
                 type=_int(entry.get("type")),
                 episode_count=_int(entry.get("episode_count")) or 0,
-                group_count=_int(entry.get("group_count")) or 0,
             )
             for entry in dicts_in(payload, "results")
             if (group_id := _text(entry.get("id"))) is not None

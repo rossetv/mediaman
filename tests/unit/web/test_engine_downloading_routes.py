@@ -938,7 +938,10 @@ def _add_indexer(api, host="two.example", **body):
 
 
 def _saved(conn, secret_key):
-    return config_store.list_indexers(conn, secret_key, with_secret=True)
+    return [
+        config_store.get_indexer(conn, secret_key, row["id"], with_secret=True)
+        for row in config_store.list_indexers(conn, secret_key)
+    ]
 
 
 def test_a_wrong_key_saves_nothing_and_a_retry_leaves_one_indexer(api, conn, secret_key, net):

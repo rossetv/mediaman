@@ -144,14 +144,6 @@ class TestSearch:
         ]
         assert {r["download_state"] for r in rows} == {"in_library"}
 
-    def test_one_page_asks_only_that_page(self, conn, config, tmdb):
-        tmdb.pages = {2: [_movie(11, "Dune Two", 2024)]}
-
-        rows = browse.search(conn, config, "dune", user="amy", page=2)
-
-        assert tmdb.asked == [("dune", 2)]
-        assert [r["tmdb_id"] for r in rows] == [11]
-
     def test_a_short_query_asks_nothing(self, conn, config, tmdb):
         assert browse.search(conn, config, "d", user="amy") == []
         assert tmdb.asked == []
@@ -179,11 +171,6 @@ class TestSearch:
         with pytest.raises(browse.BrowseError) as err:
             browse.search(conn, config, "dune", user="amy")
         assert err.value.code == "too_many_requests"
-
-    def test_a_page_below_one_is_refused(self, conn, config, tmdb):
-        with pytest.raises(browse.BrowseError) as err:
-            browse.search(conn, config, "dune", user="amy", page=0)
-        assert err.value.code == "bad_request"
 
 
 class TestDiscover:

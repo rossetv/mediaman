@@ -16,7 +16,6 @@ import pytest
 from plexapi.exceptions import NotFound
 
 from mediaman.domain.auth.password_hash import create_user, delete_user
-from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.engine import config_store, current, news_server
 from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
@@ -333,8 +332,8 @@ def test_a_copy_a_person_stopped_is_closed_and_no_other_is_looked_for(
     else:
         ref = run(conn, follow=False).download_id
         fake.hold(ref, "no_room: 4000 bytes needed, 0 free")
-        card = jobs.find_item(build_downloads_response(conn), f"engine:{ref}")
-        jobs.cancel_item(conn, card, user="admin", via="web")
+        job_ref = jobs._mint({"id": f"engine:{ref}"})
+        jobs.cancel(conn, "0" * 64, job_ref, user="admin", role="admin", via="web")
 
     after = run(conn)
 

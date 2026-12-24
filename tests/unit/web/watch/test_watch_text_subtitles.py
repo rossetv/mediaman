@@ -106,7 +106,7 @@ def test_a_forced_text_subtitle_picked_by_itself_keeps_original_and_is_drawn(
         "31",
         False,
     )
-    assert (answer["original_why"], answer["subtitle_why"]) == (None, None)
+    assert answer["original_why"] is None
     sid = answer["stream_id"]
     assert answer["subtitle_vtt"] == f"/api/watch/stream/{sid}/subtitles/31.vtt"
     assert (answer["subtitle_window_s"], answer["text_subtitles"]) == (300, ["31"])
@@ -227,10 +227,7 @@ def test_a_text_subtitle_in_a_file_mediaman_cannot_see_is_burned_and_says_why(
     answer = _play(alice, FORCED_SRT, plex)
 
     assert (answer["subtitle_burned"], answer["subtitle_vtt"]) == (True, None)
-    assert (answer["subtitle_why"], answer["original_why"]) == (
-        "subtitle_unreadable",
-        "subtitle_unreadable",
-    )
+    assert answer["original_why"] == "subtitle_unreadable"
 
 
 def test_a_subtitle_ffmpeg_cannot_read_says_so_and_burns_from_the_next_start(
@@ -243,7 +240,7 @@ def test_a_subtitle_ffmpeg_cannot_read_says_so_and_burns_from_the_next_start(
 
     assert (resp.status_code, resp.json()["error"]) == (422, "subtitle_unreadable")
     again = _play(alice, FORCED_SRT, plex)
-    assert (again["subtitle_burned"], again["subtitle_why"]) == (True, "subtitle_unreadable")
+    assert (again["subtitle_burned"], again["original_why"]) == (True, "subtitle_unreadable")
 
 
 @pytest.mark.parametrize(

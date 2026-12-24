@@ -1,5 +1,5 @@
 """What a person may read of their own: their taste portrait, ratings and seen list, their picks,
-their watch history (everyone's, for an admin), and, for an admin, the whole library list.
+and their watch history (everyone's, for an admin).
 
 These take a connection and plain arguments, never a request. A person's taste, ratings, seen
 list and picks are only ever their own: no argument names anyone else's.
@@ -18,7 +18,6 @@ from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.shared.format import format_day_month
 from mediaman.shared.time import parse_iso_strict_utc
 from mediaman.web.repository import history as repo
-from mediaman.web.repository.library_query import fetch_library
 from mediaman.web.repository.ratings import levels_for
 from mediaman.web.repository.recommended import fetch_recommendations, group_into_batches
 from mediaman.web.repository.search_assist import user_id_of
@@ -231,40 +230,3 @@ def history(
     listing = read_page(conn, viewer, filters, page, per_page)
     last = pages(listing.total, per_page)
     return read_page(conn, viewer, filters, last, per_page) if listing.page > last else listing
-
-
-def admin_library(
-    conn: sqlite3.Connection,
-    *,
-    role: str,
-    q: str = "",
-    kind: str = "",
-    year_from: int | None = None,
-    year_to: int | None = None,
-    min_bytes: int | None = None,
-    max_bytes: int | None = None,
-    added_after: str | None = None,
-    added_before: str | None = None,
-    sort: str = "added_desc",
-    page: int = 1,
-    per_page: int = 20,
-) -> tuple[list[dict[str, object]], int]:
-    """A page of the library as its page shows it, and how many items match; an admin's only."""
-    if role != "admin":
-        raise NotAllowed("only an admin may read the library")
-    page = max(1, page)
-    per_page = max(1, min(per_page, 100))
-    return fetch_library(
-        conn,
-        q=q,
-        media_type=kind,
-        sort=sort,
-        page=page,
-        per_page=per_page,
-        year_from=year_from,
-        year_to=year_to,
-        min_bytes=min_bytes,
-        max_bytes=max_bytes,
-        added_after=added_after,
-        added_before=added_before,
-    )

@@ -121,7 +121,6 @@ def test_a_row_does_not_show_its_secret_unless_asked(conn):
     assert "api_key" not in plain
     assert "plain-api-key" not in repr(plain) + repr(cs.list_indexers(conn, KEY))
     assert cs.get_indexer(conn, KEY, iid, with_secret=True)["api_key"] == "plain-api-key"
-    assert cs.list_indexers(conn, KEY, with_secret=True)[0]["api_key"] == "plain-api-key"
 
 
 def test_a_ciphertext_moved_to_another_row_does_not_decrypt(conn):

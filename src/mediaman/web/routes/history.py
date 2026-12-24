@@ -115,47 +115,6 @@ _GROUP_COVERING = {
     "removed_show_keep": "keeps",
 }
 
-ACTION_BADGE_CLASS = {
-    ACTION_SCHEDULED_DELETION: "badge-action-scheduled",
-    ACTION_SNOOZED: "badge-action-protected",
-    "kept": "badge-action-protected",
-    "deleted": "badge-action-deleted",
-    "delete_failed": "badge-action-deleted",
-    "downloaded": "badge-action-downloaded",
-    "re_downloaded": "badge-action-redownloaded",
-    "import_retried": "badge-action-redownloaded",
-    "import_renamed": "badge-action-redownloaded",
-    "import_imported": "badge-action-redownloaded",
-    "search_stopped": "badge-action-deleted",
-    "download_cancelled": "badge-action-deleted",
-    "copy_given_up": "badge-action-deleted",
-    "plex_match_mended": "badge-action-scanned",
-    "copy_chosen": "badge-action-downloaded",
-    "unprotected": "badge-action-unprotected",
-    "kept_show": "badge-action-protected",
-    "removed_show_keep": "badge-action-unprotected",
-    "dry_run_skip": "badge-action-scanned",
-    "delete_failed_permanent": "badge-action-deleted",
-    "delete_replaced": "badge-action-deleted",
-    "delete_refused": "badge-action-deleted",
-    "delete_root_unavailable": "badge-action-deleted",
-    "delete_root_available": "badge-action-scanned",
-    "delete_incomplete": "badge-action-deleted",
-    "delete_folders_failed": "badge-action-deleted",
-    "delete_awaiting_scan": "badge-action-scanned",
-    "library_left_out": "badge-action-deleted",
-    "library_disk_unread": "badge-action-deleted",
-    "evicted": "badge-action-deleted",
-    "evicted_trial": "badge-action-scanned",
-    "eviction_stopped": "badge-action-deleted",
-    "eviction_waiting": "badge-action-scanned",
-    "eviction_limit": "badge-action-scanned",
-    "eviction_resumed": "badge-action-protected",
-    "eviction_allowed": "badge-action-protected",
-    "room_asked": "badge-action-deleted",
-    "deletions_called_off": "badge-action-protected",
-}
-
 ACTION_LABELS = {
     # A snooze is recorded when an admin or viewer keeps an item for a while.
     ACTION_SNOOZED: "kept",
@@ -285,7 +244,6 @@ def _build_item(
     if is_security:
         title = line_title = _security_label(action[4:])
         action_label = "security"
-        badge = "badge-action-security"
     else:
         resolved_title = r.mi_title or r.ks_title
         line_title = resolved_title or event_title(action, r.media_item_id, r.detail)
@@ -312,7 +270,6 @@ def _build_item(
             action_label = "asked for another copy of"
         elif action == cancelled.CANCELLED and (r.detail or "").startswith(cancelled.OF_A_COPY):
             action_label = "cancelled a new copy of"
-        badge = ACTION_BADGE_CLASS.get(action, "badge-action-scanned")
 
     space_impact = format_bytes(r.space_reclaimed_bytes) if r.space_reclaimed_bytes else ""
     view = describe(
@@ -336,7 +293,6 @@ def _build_item(
         "media_item_id": r.media_item_id,
         "action": action,
         "action_label": action_label,
-        "badge_class": badge,
         "detail": _security_detail(r.detail, r.actor)
         if is_security
         else redact_text(scrub_control(shown_detail(action, r.detail))),

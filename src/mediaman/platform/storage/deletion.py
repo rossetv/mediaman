@@ -432,15 +432,13 @@ class TrackedFilesResult:
 
     ``removed`` lists every file unlinked (tracked files and their sidecars),
     ``bytes_freed`` sums only their sizes, ``not_found`` lists the tracked
-    files that were not on disk, ``skipped_protected`` the tracked files
-    kept because another item tracks them, and ``failed`` each file whose
-    removal failed, with the reason.
+    files that were not on disk, and ``failed`` each file whose removal
+    failed, with the reason.
     """
 
     removed: list[str]
     bytes_freed: int
     not_found: list[str]
-    skipped_protected: list[str] = field(default_factory=list)
     failed: list[tuple[str, str]] = field(default_factory=list)
 
 
@@ -472,8 +470,7 @@ def delete_tracked_files(
     belongs to that file). A path in
     *protected_paths* (tracked by other items) is never removed, whether it
     is spelled as given or reached through a symlinked folder: a protected
-    tracked file is kept, with its sidecars, and reported in
-    ``skipped_protected``. A tracked file that is missing is reported in
+    tracked file is kept, with its sidecars. A tracked file that is missing is reported in
     ``not_found`` and its sidecars are left alone, unless its path is in
     *sweep_sidecars_of*: a video already removed whose sidecars may have
     failed to go, so they are looked for and removed by the same rules. A
@@ -499,7 +496,6 @@ def delete_tracked_files(
     sweep = {os.path.normpath(path) for path in sweep_sidecars_of}
     removed: list[str] = []
     not_found: list[str] = []
-    skipped: list[str] = []
     failed: list[tuple[str, str]] = []
     freed = 0
     seen: set[Path] = set()
@@ -514,7 +510,6 @@ def delete_tracked_files(
             continue
         seen.add(real)
         if _is_protected(target, protected):
-            skipped.append(str(target))
             continue
         try:
             links: list[str] = []
@@ -568,7 +563,6 @@ def delete_tracked_files(
         removed=removed,
         bytes_freed=freed,
         not_found=not_found,
-        skipped_protected=skipped,
         failed=failed,
     )
 

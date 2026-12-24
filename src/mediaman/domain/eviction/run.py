@@ -908,11 +908,8 @@ def _named(candidate: Candidate) -> str:
     )
 
 
-def _held_json(
-    plan: _Plan, look: _Look, named: Landing | None, *, with_landings: bool = False
-) -> str | None:
-    """The downloads the disk leaves waiting or held by the limit, but the one its notice names;
-    with *with_landings*, those room was to be made for too."""
+def _held_json(plan: _Plan, look: _Look, named: Landing | None) -> str | None:
+    """The downloads the disk leaves waiting or held by the limit, but the one its notice names."""
     held = [
         {
             "title": landing.title,
@@ -921,7 +918,7 @@ def _held_json(
             "need": plan.short_for(landing, look),
         }
         for kind, landings in (
-            ("waiting", plan.landings + plan.waiting if with_landings else plan.waiting),
+            ("waiting", plan.waiting),
             ("limit", plan.held),
         )
         for landing in landings

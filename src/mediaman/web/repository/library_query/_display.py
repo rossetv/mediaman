@@ -12,7 +12,6 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from mediaman.domain.scheduled_actions.days_left import days_left
 from mediaman.shared.format import days_ago as _days_ago_fmt
 from mediaman.shared.format import format_bytes
 from mediaman.shared.scheduled_action_kinds import ACTION_PROTECTED_FOREVER, ACTION_SNOOZED
@@ -34,14 +33,6 @@ def days_ago(dt_str: str | None) -> str:
     if delta > 3650:
         return ""
     return _days_ago_fmt(dt_str)
-
-
-def type_css(media_type: str) -> str:
-    if media_type in ("tv_season", "season", "tv"):
-        return "type-tv"
-    if media_type in ("anime_season", "anime"):
-        return "type-anime"
-    return "type-mov"
 
 
 def protection_label(sa_action: str | None, sa_execute_at: str | None) -> str | None:
@@ -114,7 +105,6 @@ def _shape_rows(
     # the output dict is the natural seam and cannot be split further.
     """
     items = []
-    now = now_utc()
     for r in rows:
         display_type = r["display_type"]
         is_tv = display_type in ("tv", "anime")
@@ -131,39 +121,15 @@ def _shape_rows(
         )
 
         season_count = r["season_count"]
-        if is_tv:
-            if season_count and season_count > 1:
-                type_label = f"{season_count} seasons"
-            else:
-                type_label = "1 season"
-        else:
-            type_label = "MOVIE"
-
-        deletion_at = parse_iso_strict_utc(r["deletion_at"])
-
-        added_ago = days_ago(r["added_at"])
-        subtitle_parts = []
-        if added_ago:
-            prefix = "Last added" if is_tv else "Added"
-            subtitle_parts.append(f"{prefix} {added_ago}")
 
         items.append(
             {
                 "id": r["id"],
-                "ref": (
-                    title_ref("show", show_rk if r["has_rating_key"] else None)
-                    if is_tv
-                    else title_ref("movie", str(r["id"]))
-                ),
                 "title": r["title"],
-                "subtitle": " · ".join(subtitle_parts),
                 "media_type": display_type,
-                "type_label": type_label,
                 "season_count": season_count if is_tv else None,
-                "type_css": type_css(display_type),
                 "plex_rating_key": r["plex_rating_key"],
                 "added_at": r["added_at"],
-                "added_ago": added_ago,
                 "file_size": format_bytes(r["file_size_bytes"] or 0),
                 "file_size_bytes": r["file_size_bytes"] or 0,
                 "last_watched": days_ago(r["last_watched_at"]),
@@ -174,8 +140,6 @@ def _shape_rows(
                 "protected": protected,
                 "protection_label": prot_label,
                 "show_kept": show_kept,
-                "deletion_at": r["deletion_at"] if deletion_at else None,
-                "deletion_days": days_left(deletion_at, now) if deletion_at else None,
             }
         )
     return items

@@ -81,28 +81,25 @@ def api_watch_library_row(
 def api_watch_again(
     request: Request,
     movie: str = "",
-    show: str = "",
     tvdb: str = "",
     username: str = Depends(get_current_user),
 ) -> JSONResponse:
-    """Where each evicted film and season of these ids is on its way back: films by *movie*,
-    shows by *show* (TMDB ids), shows by *tvdb*, each a comma-separated list. One the library
-    holds again is not among them, so a title asked after and not answered is back, unless it is
-    a show named in "unresolved", which the engine could not tie to the ids its seasons were
-    evicted under; one an admin has deleted since is among them, at the step "gone"."""
-    movies, shows, tvdbs = _ids(movie), _ids(show), _ids(tvdb)
-    if movies is None or shows is None or tvdbs is None:
+    """Where each evicted film and season of these ids is on its way back: films by *movie*
+    (TMDB ids), shows by *tvdb*, each a comma-separated list. One the library holds again is
+    not among them, so a title asked after and not answered is back; one an admin has deleted
+    since is among them, at the step "gone"."""
+    movies, tvdbs = _ids(movie), _ids(tvdb)
+    if movies is None or tvdbs is None:
         return respond_err("invalid_request", status=400)
-    if not (movies or shows or tvdbs):
+    if not (movies or tvdbs):
         return respond_ok({"titles": []})
     conn = get_db()
     view = catalog.download_view()
-    show_of_tvdb = {t: s for s in shows if (t := view.tvdb_id(s))}
     found = lib.evicted_titles(
         conn,
         lib.scanned_library_ids(conn),
-        tmdb_ids=movies | shows,
-        tvdb_ids=tvdbs | show_of_tvdb.keys(),
+        tmdb_ids=movies,
+        tvdb_ids=tvdbs,
         gone=True,
     )
     keep_free_gb = read_eviction_config(conn).keep_free_gb
@@ -116,7 +113,7 @@ def api_watch_again(
         )
         tmdb_id = e.tmdb_id
         if e.season_number is not None and e.tvdb_id:
-            tmdb_id = tmdb_id or show_of_tvdb.get(e.tvdb_id) or view.tmdb_id_for_tvdb(e.tvdb_id)
+            tmdb_id = tmdb_id or view.tmdb_id_for_tvdb(e.tvdb_id)
         titles.append(
             {
                 "tmdb_id": tmdb_id,
@@ -129,9 +126,7 @@ def api_watch_again(
     if any(t["step"] == "arriving" for t in titles):
         # The file is in: the library shows it once it has synced, so that is not left to its turn.
         bring_library_sync_forward()
-    named = {t["tmdb_id"] for t in titles}
-    unresolved = sorted(s for s in shows if not view.tvdb_id(s) and s not in named)
-    return respond_ok({"titles": titles, "unresolved": unresolved})
+    return respond_ok({"titles": titles})
 
 
 def _ids(value: str) -> set[int] | None:
