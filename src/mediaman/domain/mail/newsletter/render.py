@@ -1,13 +1,10 @@
-"""Jinja2 environment, size fitting, and the subject and preheader of one person's weekly mail."""
+"""Size fitting, and the subject and preheader of one person's weekly mail."""
 
 from __future__ import annotations
 
-import logging
 import re
-import threading
 from dataclasses import replace
 from datetime import date
-from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
 from mediaman.domain.mail.sending import one_line
@@ -17,52 +14,6 @@ from ._types import Arrived, Pick, Trending, UpNext, Week
 
 if TYPE_CHECKING:
     from jinja2 import Template
-
-logger = logging.getLogger(__name__)
-
-# Lazy Jinja2 environment — built once on the first call to send_newsletter,
-# not at module import time.  This avoids touching the filesystem during
-# import (beneficial for tests and CLI subcommands that never send mail) while
-# still sharing the compiled environment across all subsequent calls.
-_TEMPLATE_DIR = Path(__file__).parent / "templates"
-
-try:
-    from jinja2 import Environment, FileSystemLoader
-    from jinja2 import TemplateError as _TemplateError
-except ImportError:  # pragma: no cover
-    Environment = None  # type: ignore[assignment,misc]
-    FileSystemLoader = None  # type: ignore[assignment,misc]
-    _TemplateError = Exception  # type: ignore[assignment,misc]
-
-# Shared environment rebuilt only once per process lifetime.
-# The lock prevents a data race when the scheduler and FastAPI thread-pool
-# both call send_newsletter concurrently and each see _JINJA_ENV is None.
-_JINJA_ENV: Environment | None = None
-_JINJA_ENV_LOCK = threading.Lock()
-
-
-def _get_jinja_env() -> Environment | None:
-    """Return the shared Jinja2 environment, built on first call, or None when Jinja2 or
-    the template directory is unavailable so callers can degrade.
-    """
-    global _JINJA_ENV
-    # Fast path — no lock needed for the read once the env is built.
-    if _JINJA_ENV is not None:
-        return _JINJA_ENV
-    with _JINJA_ENV_LOCK:
-        # Re-check inside the lock to avoid double-init if two threads
-        # raced past the fast-path check above.
-        if _JINJA_ENV is not None:
-            return _JINJA_ENV
-        if Environment is None:  # pragma: no cover
-            return None
-        try:
-            _JINJA_ENV = Environment(loader=FileSystemLoader(str(_TEMPLATE_DIR)), autoescape=True)
-        except (FileNotFoundError, _TemplateError):  # pragma: no cover
-            logger.exception("Jinja2 environment could not be initialised")
-            return None
-    return _JINJA_ENV
-
 
 # Gmail cuts a mail at 102 KB, and the unsubscribe link is at its end.
 _MAX_BYTES = 102_000

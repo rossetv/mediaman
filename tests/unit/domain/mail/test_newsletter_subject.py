@@ -255,7 +255,7 @@ def test_a_mail_too_big_for_gmail_is_drawn_with_less_and_still_counts_all():
 
 
 def test_no_title_or_reason_from_outside_becomes_markup():
-    from mediaman.domain.mail.newsletter.render import _get_jinja_env
+    from mediaman.domain.mail.email_change import mail_template
 
     bad = '<script>alert(1)</script>" onmouseover="x'
     week = _week(
@@ -264,10 +264,7 @@ def test_no_title_or_reason_from_outside_becomes_markup():
         picks=(_pick(bad, reason=bad),),
         trending=(Trending(bad, 2026, "tv", f"{SITE}/show/loud", ""),),
     )
-    env = _get_jinja_env()
-    assert env is not None
-
-    html, _ = render_week(env.get_template("newsletter.html"), week, site=SITE)
+    html, _ = render_week(mail_template("newsletter.html"), week, site=SITE)
 
     assert "<script" not in html and ' onmouseover="x' not in html
     assert html.count("&lt;script&gt;") >= 6

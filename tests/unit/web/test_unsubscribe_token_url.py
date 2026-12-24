@@ -57,10 +57,10 @@ class TestUnsubscribeUrlFormat:
     def test_unsub_url_contains_token_not_email(self, conn, secret_key):
         from datetime import UTC, datetime
 
+        from mediaman.domain.mail.email_change import mail_template
         from mediaman.domain.mail.newsletter._types import Trending
         from mediaman.domain.mail.newsletter.personal import Library
         from mediaman.domain.mail.newsletter.recipients import Shared, _send_to_recipients
-        from mediaman.domain.mail.newsletter.render import _get_jinja_env
 
         now = datetime(2026, 12, 21, 9, tzinfo=UTC)
         mailer = MagicMock()
@@ -83,7 +83,7 @@ class TestUnsubscribeUrlFormat:
             recipient_emails=["user@example.com"],
             shared=shared,
             persons={},
-            template=_get_jinja_env().get_template("newsletter.html"),
+            template=mail_template("newsletter.html"),
             mailer=mailer,
             weekly=False,
             write_down=lambda *_: None,
