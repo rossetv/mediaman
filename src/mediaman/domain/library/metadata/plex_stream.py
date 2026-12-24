@@ -2337,8 +2337,9 @@ class StreamManager:
         finally:
             _reading.read = read
 
-    def _call_quietly(self, action: str, session_id: str) -> bool:
-        """Call *action* on Plex, never raising; return whether Plex answered 404 for the session."""
+    def _call_quietly(self, action: str, session_id: str, op: str = "") -> bool:
+        """Call *action* on Plex, never raising, logged as *op* where given; return whether Plex
+        answered 404 for the session."""
         if action == "stop":
             with self._lock:
                 self._issued.discard(session_id)
@@ -2350,7 +2351,7 @@ class StreamManager:
                 base,
                 token,
                 f"{_TRANSCODE}/{action}",
-                op=action,
+                op=op or action,
                 params={"session": session_id},
                 max_bytes=_PLAYLIST_MAX_BYTES,
                 timeout=_QUIET_TIMEOUT,
@@ -2443,10 +2444,10 @@ class StreamManager:
             ):
                 return response, go_on
             response.close()
-            # A ping for a session Plex let expire is an end, which the reaper logs once.
-            level = (
-                logging.INFO if op == "ping" and response.status_code == 404 else logging.WARNING
-            )
+            # A ping for a session Plex let expire is an end, which the reaper logs once; a
+            # hover's stop may name a session Plex has not opened.
+            unknown = response.status_code == 404 and op in ("ping", "hover stop")
+            level = logging.INFO if unknown else logging.WARNING
             logger.log(level, "plex_stream: %s answered HTTP %s", op, response.status_code)
             raise _Answered(f"Plex answered HTTP {response.status_code}", response.status_code)
         # Outside the handler, so that what is raised here does not hold the requests error.

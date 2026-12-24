@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from urllib.parse import urlsplit
@@ -74,6 +75,8 @@ class HoverPlex:
         self.refusals = 0
         #: What a decision raises instead of answering.
         self.silent: type[requests.RequestException] | None = None
+        #: Set, a stop is answered 404: Plex does not know the session.
+        self.unknown = False
         #: Set, a start is not answered in time: it is run, then the call gives up.
         self.too_slow: Callable[[], None] | None = None
         #: Sessions Plex has yet to open.
@@ -117,6 +120,8 @@ class HoverPlex:
             return FakeResponse(200, f"#EXTM3U\n{self.master.format(session)}\n".encode())
         if path == f"{TRANSCODE}/stop":
             self.open.discard(session)
+            if self.unknown:
+                return FakeResponse(404)
         if action == "index.m3u8":
             return FakeResponse(200, CHILD.encode())
         if action.endswith(".ts"):
@@ -478,13 +483,49 @@ def test_the_stop_of_a_given_up_start_is_sent_again_for_about_a_minute_only(hove
     for _ in range(14):
         clock.now += 5
         hovers.reap()
-    hovers.wait(5)
+        hovers.wait(5)
     sent = plex.stops()
     hovers.reap()
     hovers.wait(5)
 
     assert sent > 10
     assert plex.stops() == sent
+
+
+def test_no_new_stop_is_sent_while_the_last_one_is_under_way(hovers, plex, clock):
+    _given_up(hovers, plex, clock)
+    sent = plex.stops()
+    held = plex.hold("stop")
+    hovers.reap()
+    assert held.reached.wait(5)
+
+    hovers.reap()
+    clock.now += 90
+    hovers.reap()
+    held.go.set()
+    hovers.wait(5)
+    assert plex.stops() == sent + 1
+
+    # The minute ran out while Plex hung: the stop still goes once more.
+    hovers.reap()
+    hovers.wait(5)
+    assert plex.stops() == sent + 2
+
+
+def test_a_hover_stop_plex_does_not_know_is_no_warning_but_a_play_s_is(
+    manager, hovers, plex, caplog
+):
+    plex.unknown = True
+    _hover(hovers)
+    hovers.stop("alice", _id(1))
+    hovers.wait(5)
+
+    assert plex.stops() == 1
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+    manager.stop(_play(manager), "alice")
+
+    assert any(r.levelno >= logging.WARNING and "404" in r.getMessage() for r in caplog.records)
 
 
 def test_only_so_many_given_up_starts_are_remembered(hovers, plex, clock):
