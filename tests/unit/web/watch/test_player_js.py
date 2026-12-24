@@ -4676,3 +4676,22 @@ def test_audio_and_subtitles_open_where_the_phone_turns_away_from_close_with_foc
 ):
     out = run(markup, "chooser_turned_away", saved=_SAVED)
     assert out == {"open": False, "expanded": ["false", "false"], "html": False, "focus": True}
+
+
+def test_a_film_cast_from_the_player_changes_a_text_subtitle_on_the_tv_as_it_plays(markup):
+    out = run(markup, "away_cast_text")
+    assert out["given"] == [["71", "72"], [], 2]
+    assert out["shown"] == ["71"]
+    assert (out["starts"], out["loads"]) == (1, 0)
+    assert out["kept"] == ["71", "71"]
+    assert any("English subtitles" in text for text in out["said"])
+    # The stream stopped by the next change is the one that played.
+    assert out["stopped"].endswith("/burned/stop")
+
+
+def test_a_track_saved_while_a_chromecast_starts_does_not_start_the_video_here_again(markup):
+    assert run(markup, "away_track_saved_while_starting") == {"again": 0, "away": True}
+
+
+def test_the_players_own_sheet_says_what_a_change_restarts_while_casting(markup):
+    assert "Another audio track restarts the picture" in run(markup, "away_cast_sheet")

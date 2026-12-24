@@ -525,6 +525,12 @@
       media: media,
       carriesOn: true,
       load: function (stream) { return load(p, stream); },
+      /* Shows another subtitle as the stream plays on; null where only another stream can. */
+      retrack: function (subtitle) {
+        var ids = p.ms && !p.changing ? tracksFor(p, subtitle) : null;
+        return ids && showSubtitle(p, subtitle, ids);
+      },
+      tracked: function () { return tracked(p); },
       stop: function () { return finish(p); },
       leave: function () {
         p.followed = false;
@@ -691,6 +697,8 @@
   /* The id of the TV's track that shows subtitle `id`: one given beside the stream, or one of
      its master playlist's group; null where the TV lists none. */
   function trackOf(p, id) {
+    // A play taken up after a reload may have no address to name them by.
+    if (!p.stream.url) return null;
     var urls = [subtitleUrl(p, id), new URL('subtitles/' + id + '.m3u8', p.stream.url).href];
     var tracks = safely(function () { return p.ms.media.tracks || []; }, []);
     var track = tracks.filter(function (t) {
@@ -704,12 +712,22 @@
     var old = p.stream.stream_id;
     return openStream(p.title.rating_key, stream.quality || 'auto', stream.subtitle, stream.audio, true).then(function (data) {
       stopOnServer(old);
-      return load(p, Object.assign({}, stream, {
+      // The caller's own object, so that it hears which stream plays.
+      return load(p, Object.assign(stream, {
         stream_id: data.stream_id, url: data.url, expires_in_s: data.expires_in_s, position_s: p.at(),
         text_subtitles: data.text_subtitles, text_subtitles_windowed: data.text_subtitles_windowed,
         subtitle_vtt: data.subtitle_vtt,
       }));
     });
+  }
+
+  /* Which subtitles the TV lists as tracks, and whether the one that plays is in the picture. */
+  function tracked(p) {
+    var given = p.keep && p.keep.given || {};
+    return {
+      text_subtitles: p.ms ? (given.subtitle_tracks || []).map(function (t) { return t.id; }).filter(function (id) { return trackOf(p, id) !== null; }) : null,
+      subtitle_burned: !!given.subtitle && trackOf(p, given.subtitle) === null,
+    };
   }
 
   /* The ids of the TV's tracks that show `subtitle` ("off" for none) as the stream plays on, or
@@ -1048,7 +1066,8 @@
     }
     var said = plays && ms.media.metadata || {};
     var p = makePlay(session, kept.title || { rating_key: rec.key, title: said.seriesTitle || said.title || '', subtitle: said.subtitle || '' }, followed);
-    p.stream = { stream_id: rec.stream, until: rec.until };
+    // The address the TV says it plays is the one it was sent, which names its subtitle tracks.
+    p.stream = { stream_id: rec.stream, url: plays ? ms.media.contentId : undefined, until: rec.until };
     p.keep = kept.keep || null;
     p.played = Number(rec.played) || 0;
     p.auto = Number(rec.auto) || 0;
@@ -1147,6 +1166,7 @@
   function describe(p) {
     var keep = p.keep || {};
     var given = keep.given || {};
+    var shows = tracked(p);
     var line = p.title.subtitle || '';
     /* As the player names an episode; of a film the line is its year. */
     var ep = episodeOf(line);
@@ -1176,6 +1196,8 @@
       quality: keep.quality || 'auto',
       subtitle_id: keep.subtitle || given.subtitle || null,
       subtitle_tracks: given.subtitle_tracks || [],
+      text_subtitles: shows.text_subtitles,
+      subtitle_burned: shows.subtitle_burned,
       audio_id: given.audio || null,
       audio_tracks: given.audio_tracks || [],
       next: keep.next || null,
