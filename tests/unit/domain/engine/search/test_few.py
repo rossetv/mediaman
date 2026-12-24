@@ -135,7 +135,7 @@ def test_four_of_a_title_are_fetched_at_a_time_and_the_rest_waits_its_turn(home)
     # looked for, has failed or was searched for in vain.
     for season in (1, 2, 3):
         told = search_state.search_progress(home.conn, Unit("tv", show, season))
-        assert (told.in_line, told.looking, told.outcome) == (True, False, "in_line")
+        assert (told.looking, told.outcome) == (False, "in_line")
     assert planner.due_searches(home.conn, home.now + timedelta(hours=1)) == []
 
     assert _all_arrive(home) == 4
@@ -559,7 +559,7 @@ def test_the_feed_sends_four_and_queues_a_search_for_the_rest(home):
 
     assert len(_under_way(home)) == 4
     told = search_state.search_progress(home.conn, Unit("tv", show, 1))
-    assert (told.in_line, told.looking) == (True, False)
+    assert (told.outcome, told.looking) == ("in_line", False)
     assert _all_arrive(home) == 4
     assert _files(home) == 8
 
