@@ -59,11 +59,8 @@ def test_a_poster_fills_with_colour_and_has_no_bar() -> None:
     assert out["bars"] == 0
 
 
-def test_a_title_that_is_there_has_its_play_button_on_the_poster() -> None:
-    out = _run("drawn")
-    assert out["plays"][:6] == [f"/watch/play/{n}?resume=1" for n in (1, 2, 3, 4, 5, 12)]
-    assert out["plays"][6:] == [None] * 7
-    assert out["playName"] == "Play Film 1"
+def test_only_a_title_that_is_there_counts_as_one_to_watch() -> None:
+    assert _run("drawn")["playable"] == [True] * 6 + [False] * 7
 
 
 def test_what_was_just_asked_for_stands_first_at_once() -> None:
@@ -79,28 +76,22 @@ def test_a_poster_fills_as_the_strip_says_and_the_card_keeps_its_place_and_focus
     assert (out["gets"], out["polls"]) == (2, 0)
 
 
-def test_a_card_of_something_ready_plays_and_one_still_to_come_opens_downloads_at_it() -> None:
+def test_a_card_leaves_its_press_to_the_page_and_leads_only_to_its_title() -> None:
     out = _run("press")
-    # One with nothing to play, and a press for a new tab, go where the link leads.
-    assert out["taken"] == [True, True, False, False]
-    assert out["went"] == [
-        "/watch/play/1?resume=1",
-        {"admin": True, "key": "movie-2", "from": "watch-card__link"},
-    ]
-    assert out["hrefs"][0] == "/watch/play/1?resume=1"
+    # The page opens the title of a press that nothing has taken.
+    assert (out["taken"], out["went"]) == ([False] * 3, [])
+    assert out["links"] == [["/title/movie-1"], ["/title/tmdb-movie-2"], ["/title/movie-3"]]
 
 
 def test_a_show_only_partly_here_never_says_it_is_plainly_ready() -> None:
     out = _run("part_here")
     assert out["row"] == out["grid"] == ["3 of 6 ready", "3 of 10 ready", "Started"]
     assert out["read"] == "3 of 10 episodes are ready"
-    assert (out["pressed"], out["went"]) == (True, ["/watch/play/1"])
 
 
 def test_see_all_says_the_same_as_the_row_however_long_it_stands_open() -> None:
     out = _run("grid_follows")
     assert out["heard"]["grid"] == out["heard"]["row"] == ["3 ready · Still looking", "9 min"]
-    assert [went["key"] for went in out["went"]] == ["movie-2"]
     after = out["after"]
     # The grid keeps the order it was drawn in; the row puts what is there first.
     assert (
@@ -108,7 +99,6 @@ def test_see_all_says_the_same_as_the_row_however_long_it_stands_open() -> None:
         == sorted(after["row"])
         == ["3 ready · Still looking", "Arrived today"]
     )
-    assert after["plays"] == "/watch/play/3?resume=1"
 
 
 def test_a_season_says_how_many_play_and_is_ready_with_what_is_there_once_stopped() -> None:
@@ -116,10 +106,8 @@ def test_a_season_says_how_many_play_and_is_ready_with_what_is_there_once_stoppe
     some = out["some"]
     assert some["lines"] == ["3 ready · 25 min"]
     assert (some["fills"], some["greys"]) == (["50"], [True])
-    # What is there of it plays from the poster; the card itself opens Downloads.
-    assert some["plays"] == ["/watch/play/21"]
-    assert some["went"][0]["key"] == "movie-2"
-    assert out["stopped"] == {"lines": ["Ready"], "greys": [False], "plays": ["/watch/play/21"]}
+    assert some["playable"] == [True]
+    assert out["stopped"] == {"lines": ["Ready"], "greys": [False], "playable": [True]}
 
 
 def test_a_title_the_strip_does_not_list_is_never_guessed_to_be_on_its_way() -> None:
@@ -187,7 +175,7 @@ def test_a_title_that_arrives_is_lit_said_and_playable() -> None:
     assert (out["asked"], out["keys"], out["focused"]) == (1, ["movie-2", "movie-1"], True)
     assert out["lines"] == ["Arrived today", "Arrived 3 days ago"]
     assert (out["greys"], out["news"]) == ([False, False], [True, True])
-    assert (out["plays"][0], out["lit"]) == ("/watch/play/2?resume=1", ["movie-2"])
+    assert (out["playable"][0], out["lit"]) == (True, ["movie-2"])
     assert (out["said"], out["after"]) == ("Film 2 is ready to watch.", [0, 0])
 
 
