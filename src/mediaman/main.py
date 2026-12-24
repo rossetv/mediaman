@@ -34,6 +34,13 @@ _GIL_SWITCH_INTERVAL_SECONDS = 0.0005
 
 
 def cli_main() -> None:
+    # A second app on the same database would close the live one's running scan.
+    if sys.argv[1:]:
+        print(
+            "Error: mediaman takes no arguments; mediaman-create-user adds a user", file=sys.stderr
+        )
+        sys.exit(2)
+
     enforce_single_worker()
 
     import uvicorn
