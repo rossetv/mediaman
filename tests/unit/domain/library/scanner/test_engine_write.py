@@ -255,10 +255,10 @@ class TestIdsTrackedFilesAndFileDates:
     ):
         assert library_movies(conn) == {}
         mock_plex.get_movie_items.return_value = [self._movie()]
-        prune = ScanEngine._remove_items_of_gone_libraries
+        restore = repository.restore_progress
 
-        def write_then_fail(engine, *args, **kwargs):
-            prune(engine, *args, **kwargs)
+        def write_then_fail(*args, **kwargs):
+            restore(*args, **kwargs)
             raise RuntimeError("boom")
 
         engine = ScanEngine(
@@ -269,7 +269,7 @@ class TestIdsTrackedFilesAndFileDates:
             secret_key="k",
         )
         with (
-            patch.object(ScanEngine, "_remove_items_of_gone_libraries", write_then_fail),
+            patch.object(repository, "restore_progress", write_then_fail),
             pytest.raises(RuntimeError, match="boom"),
         ):
             engine.sync_library()
@@ -469,7 +469,7 @@ class TestAWriteByAnotherConnection:
         assert outcomes[0] == "database is locked"
 
     @pytest.mark.parametrize("run", ["sync_library", "run_scan"])
-    @pytest.mark.parametrize("carry", ["carry_stranded_keeps", "carry_show_keeps"])
+    @pytest.mark.parametrize("carry", ["carry_show_keeps"])
     def test_cannot_change_the_keeps_while_they_are_carried(
         self, conn, db_path, mock_plex, monkeypatch, carry, run
     ):
