@@ -473,7 +473,7 @@ class TestDiskUsageAPI:
     ):
         media = tmp_path / "media"
         (media / "movies").mkdir(parents=True)
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{media},{media / 'movies'}")
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{media}:{media / 'movies'}")
         monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
         _on_other_device(monkeypatch, media / "movies")
         client = _client(app_factory, authed_client, conn)
