@@ -157,7 +157,6 @@ def open_search_job(
     *,
     season_number: int | None = None,
     priority: int = 0,
-    requested_by: int | None = None,
 ) -> int:
     """Record that a search is starting and return its id."""
     _check(kind, _KINDS, "kind")
@@ -165,8 +164,8 @@ def open_search_job(
     with own_transaction(conn):
         cur = conn.execute(
             "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
-            " requested_by, created_at, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (kind, title_id, season_number, reason, priority, requested_by, now, now),
+            " created_at, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (kind, title_id, season_number, reason, priority, now, now),
         )
     return int(cur.lastrowid or 0)
 
@@ -1310,14 +1309,6 @@ def forget_chosen(
 
 #: What tells a post of a release from another.
 _POST = ("guid", "indexer_id", "release_title", "published_at")
-
-
-def _copies(conn: sqlite3.Connection, job_id: int, rank: int) -> list[sqlite3.Row]:
-    return conn.execute(
-        f"SELECT {', '.join(_POST)}, size_bytes, parsed FROM engine_release_candidates"  # nosec B608
-        " WHERE search_job_id = ? AND rank = ?",
-        (job_id, rank),
-    ).fetchall()
 
 
 def _without(
