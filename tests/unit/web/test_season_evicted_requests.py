@@ -27,8 +27,8 @@ def _removal(conn, season, *, media_item_id="502", action="deleted", actor=None,
 
 def _intent(conn, media_item_id):
     conn.execute(
-        "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at)"
-        " VALUES (?, 'season', 'x', '2026-01-01')",
+        "INSERT INTO delete_intents (media_item_id, target_id, started_at)"
+        " VALUES (?, 'x', '2026-01-01')",
         (media_item_id,),
     )
     conn.commit()

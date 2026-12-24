@@ -26,7 +26,7 @@ from pathlib import Path
 
 from mediaman.shared.time import now_iso
 
-from .engine_schema import apply_engine_schema, check_engine_schema
+from .engine_schema import ENGINE_SCHEMA, add_default_profiles
 from .schema_definition import SCHEMA
 
 logger = logging.getLogger(__name__)
@@ -89,42 +89,57 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
         yield
 
 
-# The removed migration runner stamped PRAGMA user_version; today's code
-# never does, so a database it creates stays at 0. A stamp between 1 and
-# 35 means the runner last saw it before the v36 schema and its upgrade
-# never ran. These images are the last that still shipped each runner.
-_LAST_SCHEMA_VERSION = 36
-_LAST_PRE_SQUASH_VERSION = 34
-_V36_RUNNER_IMAGE = "rossetv/mediaman:sha-8414ba2fff2979d5da43c5d37c4652057e9eecb6"
-_V34_RUNNER_IMAGE = "rossetv/mediaman:sha-7fc9dcbb787b841c02d3ded522f7fbf67f3e41f1"
+# The version PRAGMA user_version holds. Raise it with each change to a table that exists, and
+# write the step that makes it in _step_up.
+SCHEMA_VERSION = 37
+
+# The last images that open a database of each age, and bring it on to what the next one opens:
+# below version 34, below 36, and at 36 or never stamped but without its newest columns.
+_V34_IMAGE = "rossetv/mediaman:sha-7fc9dcbb787b841c02d3ded522f7fbf67f3e41f1"
+_V36_IMAGE = "rossetv/mediaman:sha-8414ba2fff2979d5da43c5d37c4652057e9eecb6"
+_LAST_V36_IMAGE = "ghcr.io/rossetv/mediaman:sha-04ad695443fb463900d94810cfba16f024f056d9"
+# Columns came to version 36 without a new number, at a start and in one order: a database with
+# these, one of a new table and the last of the added ones, has them all.
+_NEWEST_V36_COLUMNS = {("asks", "ended_at"), ("download_notifications", "ready_sent_at")}
 
 
 class SchemaTooOldError(RuntimeError):
-    """The database predates schema v36 and this version cannot upgrade it."""
+    """The database is too old for this version to step up."""
 
 
-def _refuse_old_schema(db_path: str, version: int) -> None:
-    if not 0 < version < _LAST_SCHEMA_VERSION:
+def _columns(conn: sqlite3.Connection) -> set[tuple[str, str]]:
+    rows = conn.execute(
+        "SELECT m.name, c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c"
+        " WHERE m.type = 'table'"
+    )
+    return {(table, column) for table, column in rows}
+
+
+def _refuse_old_schema(conn: sqlite3.Connection, db_path: str) -> None:
+    (version,) = conn.execute("PRAGMA user_version").fetchone()
+    if version >= SCHEMA_VERSION:
         return
-    if version < _LAST_PRE_SQUASH_VERSION:
-        steps = f"{_V34_RUNNER_IMAGE} and then {_V36_RUNNER_IMAGE}, once each,"
-        each, images = "each", "Those images are"
-    else:
-        steps = f"{_V36_RUNNER_IMAGE} once"
-        each, images = "it", "That image is"
+    if version in (0, 36):
+        stored = _columns(conn)
+        if not stored or stored >= _NEWEST_V36_COLUMNS:
+            return
+    images = [_LAST_V36_IMAGE]
+    if 0 < version < 36:
+        images.insert(0, _V36_IMAGE)
+    if 0 < version < 34:
+        images.insert(0, _V34_IMAGE)
     raise SchemaTooOldError(
-        f"Database {db_path} is at schema version {version}, older than "
-        f"{_LAST_SCHEMA_VERSION}, and this version of mediaman cannot upgrade it. "
-        f"It has not been changed. To upgrade it, start {steps} on the same "
-        f"data folder, stopping {each} once it has finished starting up, then "
-        f"start this version again. {images} built for amd64 only."
+        f"Database {db_path} (schema version {version}) was last used by a mediaman too old for"
+        " this version to upgrade from. It has not been changed. To upgrade it, start"
+        f" {', then '.join(images)} on the same data folder, stopping"
+        f" {'each' if len(images) > 1 else 'it'} once it has finished starting up, then start this"
+        " version again."
+        + (" The rossetv/mediaman images are for amd64 only." if len(images) > 1 else "")
     )
 
 
 def check_schema_version(db_path: str) -> None:
-    """Raise ``SchemaTooOldError`` if the file at ``db_path`` is stamped 1-35.
-
-    Also raises ``EngineSchemaChangedError`` where opening it would.
+    """Raise ``SchemaTooOldError`` where ``init_db`` would refuse the file at ``db_path``.
 
     Opens the file read-only, so nothing is written. A missing file is a
     new install and passes.
@@ -132,275 +147,13 @@ def check_schema_version(db_path: str) -> None:
     path = Path(db_path)
     if not path.exists():
         return
-    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
-    try:
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
-        _refuse_old_schema(db_path, version)
-        check_engine_schema(conn)
-    finally:
-        conn.close()
+    with contextlib.closing(
+        sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    ) as conn:
+        _refuse_old_schema(conn, db_path)
 
 
-# Columns added to existing tables after the baseline schema. CREATE TABLE IF
-# NOT EXISTS leaves an older table as it was, so each is added when missing.
-_ADDED_COLUMNS = (
-    ("media_items", "tmdb_id", "INTEGER"),
-    ("media_items", "tvdb_id", "INTEGER"),
-    ("media_items", "tracked_files", "TEXT"),
-    ("media_items", "episode_count", "INTEGER"),
-    ("media_items", "episode_keys", "TEXT"),
-    ("media_items", "year", "INTEGER"),
-    ("watch_progress", "seen_at", "TEXT"),
-    ("watch_progress", "marked_at", "TEXT"),
-    ("suggestions", "backdrop_url", "TEXT"),
-    ("scheduled_actions", "removed_files", "TEXT"),
-    ("admin_users", "role", "TEXT NOT NULL DEFAULT 'admin'"),
-    ("download_notifications", "season_number", "INTEGER"),
-    ("download_notifications", "username", "TEXT"),
-    ("delete_intents", "confirmed_at", "TEXT"),
-    ("delete_intents", "files", "TEXT"),
-    ("plex_links", "libraries", "TEXT"),
-    ("plex_links", "last_tried_at", "TEXT"),
-    ("plex_plays", "library_id", "TEXT"),
-    ("suggestions", "adult_checked", "INTEGER"),
-    ("user_picks", "adult_checked", "INTEGER"),
-    ("pruned_keeps", "tmdb_id", "INTEGER"),
-    ("pruned_keeps", "plex_library_id", "INTEGER"),
-    ("media_items", "last_tmdb_id", "INTEGER"),
-    ("pruned_keeps", "tvdb_id", "INTEGER"),
-    ("pruned_keeps", "given_libraries", "TEXT"),
-    ("pruned_show_seasons", "tmdb_id", "INTEGER"),
-    ("pruned_show_seasons", "tvdb_id", "INTEGER"),
-    ("pruned_show_seasons", "plex_library_id", "INTEGER"),
-    ("pruned_show_seasons", "given_libraries", "TEXT"),
-    ("tvs", "resume_play_id", "TEXT"),
-    ("pruned_progress", "tmdb_id", "INTEGER"),
-    ("pruned_progress", "tvdb_id", "INTEGER"),
-    ("pruned_watches", "last_tmdb_id", "INTEGER"),
-    ("media_items", "last_tvdb_id", "INTEGER"),
-    ("media_items", "first_listed_at", "TEXT"),
-    ("media_items", "unlisted", "INTEGER NOT NULL DEFAULT 0"),
-    ("pruned_watches", "last_tvdb_id", "INTEGER"),
-    ("pruned_keeps", "given_to", "TEXT"),
-    ("pruned_show_seasons", "given_to", "TEXT"),
-    ("pruned_keeps", "tracked_files", "TEXT"),
-    ("pruned_show_seasons", "tracked_files", "TEXT"),
-    ("pruned_watches", "tracked_files", "TEXT"),
-    ("admin_users", "ai_history", "INTEGER NOT NULL DEFAULT 1"),
-    ("user_pick_runs", "intro", "TEXT"),
-    ("admin_sessions", "device_label", "TEXT"),
-    ("admin_sessions", "public_id", "TEXT"),
-    ("admin_sessions", "remembered", "INTEGER NOT NULL DEFAULT 0"),
-    ("admin_sessions", "lax_cookie", "INTEGER NOT NULL DEFAULT 0"),
-    ("audit_log", "actor_id", "INTEGER"),
-    ("admin_users", "ai_auto_ask", "INTEGER NOT NULL DEFAULT 1"),
-    ("admin_users", "audio_lang", "TEXT"),
-    ("admin_users", "subtitle_lang", "TEXT"),
-    ("admin_users", "tv_auto_skip", "INTEGER NOT NULL DEFAULT 1"),
-    ("admin_users", "reduce_loud", "INTEGER NOT NULL DEFAULT 0"),
-    ("tvs", "resume_state", "TEXT"),
-    ("admin_users", "search_tonight", "INTEGER NOT NULL DEFAULT 1"),
-    ("tvs", "viewer_id", "INTEGER REFERENCES admin_users(id) ON DELETE SET NULL"),
-    ("tvs", "viewer_gone", "INTEGER NOT NULL DEFAULT 0"),
-    ("tvs", "hdr_surround", "INTEGER NOT NULL DEFAULT 1"),
-    ("tvs", "adapt_quality", "TEXT"),
-    ("tvs", "hevc_off_ua", "TEXT"),
-    ("tv_people", "quality", "TEXT"),
-    ("eviction_notices", "free_bytes", "INTEGER"),
-    ("eviction_facts", "evicted_title", "TEXT"),
-    ("eviction_notices", "for_key", "TEXT"),
-    ("eviction_notices", "next_bytes", "INTEGER"),
-    ("download_notifications", "looking_sent_at", "TEXT"),
-    ("download_notifications", "gave_up_at", "TEXT"),
-    ("download_notifications", "gave_up_seasons", "TEXT"),
-    ("download_notifications", "gave_up_sent_at", "TEXT"),
-    ("user_download_requests", "started", "INTEGER NOT NULL DEFAULT 0"),
-    ("user_download_requests", "started_seasons", "TEXT"),
-    ("user_download_requests", "asked_seasons", "TEXT"),
-    # Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
-    ("download_notifications", "unread_ask", "TEXT"),
-    # The years of a film's premiere and cinema dates, as "2014,2015"; NULL until a refresh
-    # fills it, empty when TMDB has none.
-    ("engine_movies", "release_years", "TEXT"),
-    ("admin_users", "notify_weekly", "INTEGER"),
-    ("admin_users", "notify_ready", "INTEGER NOT NULL DEFAULT 1"),
-    ("admin_users", "notify_updates", "INTEGER NOT NULL DEFAULT 1"),
-    ("admin_sessions", "email_prompt_done", "INTEGER NOT NULL DEFAULT 0"),
-    ("admin_users", "pending_email", "TEXT"),
-    ("admin_users", "pending_email_at", "TEXT"),
-    ("admin_users", "pending_email_nonce", "TEXT"),
-    ("ai_budget_mails", "tries", "INTEGER NOT NULL DEFAULT 0"),
-    ("admin_users", "last_active_at", "TEXT"),
-    ("user_picks", "fit_score", "INTEGER"),
-    ("user_picks", "fit_parts", "TEXT"),
-    ("user_picks", "fit_at", "TEXT"),
-    ("taste_portraits", "prev_shares", "TEXT"),
-    ("taste_portraits", "seen_made_at", "TEXT"),
-    ("taste_portraits", "made_by", "TEXT"),
-    ("admin_users", "taste_invite_seen_at", "TEXT"),
-    ("admin_users", "taste_invite_later_until", "TEXT"),
-    # 1 for rules made for single titles, which stay a named set while one library uses them.
-    ("engine_quality_profiles", "for_titles", "INTEGER NOT NULL DEFAULT 0"),
-    # 1 while rules are as the Quality & Files page made them for a library: only those are
-    # deleted when no one uses them any more.
-    ("engine_quality_profiles", "page_made", "INTEGER NOT NULL DEFAULT 0"),
-    ("engine_indexers", "expires_on", "TEXT"),
-    # The nearest of the 30, 14 and 7 day marks mailed, or passed when the date was typed.
-    ("engine_indexers", "expiry_notice", "INTEGER"),
-    # 1 when the address led to this machine or its network when first asked; NULL until then.
-    ("engine_indexers", "inside_address", "INTEGER"),
-    # 1 when a person asked for the download, so that fetching its next copy is theirs too.
-    ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
-    # 1 when a person chose this very release, and so said that it is the title's.
-    ("engine_grabs", "picked", "INTEGER NOT NULL DEFAULT 0"),
-    # How long each video ran that was refused for its length alone, as JSON: its episodes, the
-    # seconds and its size.
-    ("engine_grabs", "ran", "TEXT"),
-    # 1 when its name left open whether it is the title's, and no person chose it: no title goes
-    # for its room.
-    ("engine_grabs", "unsure", "INTEGER NOT NULL DEFAULT 0"),
-    # Since when its import waits for someone who may only be watching the file it replaces.
-    ("engine_grabs", "doubted_since", "TEXT"),
-    # The size of the file to import: what a stopped import may take back out of the library.
-    ("engine_import_steps", "size_bytes", "INTEGER"),
-    # 1 while nothing is to take the file's place by itself: a person stopped a copy of it.
-    ("engine_movie_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
-    ("engine_episode_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
-    # The show of the same name a file turned out to be of, and what is done about it.
-    ("engine_episode_files", "other_show", "TEXT"),
-    ("engine_episode_files", "other_show_state", "TEXT"),
-    ("engine_movie_files", "other_show", "TEXT"),
-    ("engine_movie_files", "other_show_state", "TEXT"),
-    # Its state from before a person answered: what was known of it, whatever is done about it.
-    ("engine_episode_files", "other_show_why", "TEXT"),
-    ("engine_movie_files", "other_show_why", "TEXT"),
-    # How long the file runs, read once where that may tell two shows of one name apart.
-    ("engine_episode_files", "length_seconds", "REAL"),
-    # The size and the time of the last change of the file whose length that is.
-    ("engine_episode_files", "length_stamp", "TEXT"),
-    # The night the episode aired where it was shown, an ISO date and as its releases are named;
-    # air_date_utc may be on the day after. NULL when that night is unsure.
-    ("engine_episodes", "aired_on", "TEXT"),
-    ("download_notifications", "ready_sent_at", "TEXT"),
-)
-
-# Not in SCHEMA, which runs before an older table has these columns.
-_ADDED_INDEXES = """
-CREATE INDEX IF NOT EXISTS idx_media_items_tvdb_id
-    ON media_items(COALESCE(tvdb_id, last_tvdb_id));
-CREATE INDEX IF NOT EXISTS idx_media_items_tmdb_id
-    ON media_items(COALESCE(tmdb_id, last_tmdb_id));
-CREATE INDEX IF NOT EXISTS idx_pruned_watches_tvdb_id
-    ON pruned_watches(COALESCE(tvdb_id, last_tvdb_id));
-CREATE INDEX IF NOT EXISTS idx_pruned_watches_tmdb_id
-    ON pruned_watches(COALESCE(tmdb_id, last_tmdb_id));
-CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_sessions_public_id
-    ON admin_sessions(public_id);
-CREATE INDEX IF NOT EXISTS idx_audit_log_actor_id_created
-    ON audit_log(actor_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_audit_log_action_created
-    ON audit_log(action, created_at);
-CREATE INDEX IF NOT EXISTS idx_engine_episode_files_other_show
-    ON engine_episode_files(other_show_state) WHERE other_show_state IS NOT NULL;
-CREATE TRIGGER IF NOT EXISTS tv_people_viewer_left
-AFTER DELETE ON tv_people
-BEGIN
-    UPDATE tvs SET viewer_id = NULL, viewer_gone = 1
-        WHERE id = OLD.tv_id AND viewer_id = OLD.user_id;
-END;
-"""
-
-
-def _fill_asks(conn: sqlite3.Connection) -> None:
-    """Take over the requests an earlier version noted, but those that do not say which seasons,
-    and what was taken back while it ran."""
-    conn.execute(
-        "INSERT INTO asks (user_id, media_type, tmdb_id, seasons, asked_at)"
-        " SELECT user_id, media_type, tmdb_id, COALESCE(asked_seasons, '[-1]'), requested_at"
-        " FROM user_download_requests r"
-        " WHERE (asked_seasons IS NOT NULL OR media_type = 'movie') AND NOT EXISTS ("
-        "SELECT 1 FROM asks a WHERE a.user_id = r.user_id AND a.media_type = r.media_type"
-        " AND a.tmdb_id = r.tmdb_id AND a.asked_at >= r.requested_at)"
-    )
-    conn.execute(
-        "UPDATE asks SET ended_at = c.cancelled_at FROM cancelled_requests c"
-        " WHERE c.user_id = asks.user_id AND c.media_type = asks.media_type"
-        " AND c.tmdb_id = asks.tmdb_id AND c.cancelled_at >= asks.asked_at"
-        " AND asks.ended_at IS NULL"
-    )
-
-
-def _add_missing_columns(conn: sqlite3.Connection) -> None:
-    for table, column, sql_type in _ADDED_COLUMNS:
-        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-        if column not in existing:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
-            if (table, column) == ("engine_grabs", "asked"):
-                # Only a person's press was stored at this priority.
-                conn.execute("UPDATE engine_grabs SET asked = 1 WHERE priority = 100")
-            if (table, column) == ("download_notifications", "ready_sent_at"):
-                # The older version gave a row a stamp of its own just before its mail went: such a
-                # row may have been mailed as it ended, so it counts as mailed. Rows that share a
-                # stamp were claimed by one check and not mailed yet: they wait again.
-                conn.execute(
-                    "UPDATE download_notifications SET ready_sent_at = claimed_at"
-                    " WHERE notified IN (1, 2) AND gave_up_at IS NULL AND claimed_at IN ("
-                    "SELECT claimed_at FROM download_notifications WHERE claimed_at IS NOT NULL"
-                    " GROUP BY claimed_at HAVING COUNT(*) = 1)"
-                )
-                conn.execute(
-                    "UPDATE download_notifications SET notified = 0, claimed_at = NULL"
-                    " WHERE notified = 2 AND ready_sent_at IS NULL"
-                )
-
-
-def _fill_first_listed(conn: sqlite3.Connection) -> None:
-    """Take an item stored without it as first listed when it was last seen.
-
-    At every start: an older version that runs again stores items without it.
-    """
-    conn.execute(
-        "UPDATE media_items SET first_listed_at = last_scanned_at WHERE first_listed_at IS NULL"
-    )
-
-
-def _fill_marked_at(conn: sqlite3.Connection) -> None:
-    """Take a row that only holds a mark, stored before marks were dated, as marked when seen."""
-    conn.execute(
-        "UPDATE watch_progress SET marked_at = seen_at"
-        " WHERE marked_at IS NULL AND seen_at IS NOT NULL AND updated_at <= '1971'"
-    )
-
-
-def _fill_session_ids(conn: sqlite3.Connection) -> None:
-    """Give each session stored without a public id one, at every start."""
-    conn.execute(
-        "UPDATE admin_sessions SET public_id = lower(hex(randomblob(16))) WHERE public_id IS NULL"
-    )
-
-
-def _drop_guest_list(conn: sqlite3.Connection) -> None:
-    """Drop the old guest list, first turning the weekly email off for each user who never
-    chose it and whose address had left that list, since that was what kept it off.
-
-    At every start: an older version that runs again makes the table anew.
-    """
-    listed = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'subscribers'"
-    ).fetchone()
-    if listed is None:
-        return
-    turned_off = conn.execute(
-        "UPDATE admin_users SET notify_weekly = 0"
-        " WHERE notify_weekly IS NULL AND email IS NOT NULL AND EXISTS (SELECT 1 FROM subscribers s"
-        " WHERE s.email = admin_users.email COLLATE NOCASE AND s.active = 0)"
-    ).rowcount
-    guests = conn.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
-    conn.execute("DROP TABLE subscribers")
-    logger.info("db.guest_list_dropped guests=%d weekly_turned_off=%d", guests, turned_off)
-
-
-#: Tables that only held the bookkeeping of the Sonarr and Radarr clients.
+#: Tables nothing uses any more; a table comes before the one it refers to.
 _GONE_TABLES = (
     "activity_samples",
     "arr_search_throttle",
@@ -408,6 +161,13 @@ _GONE_TABLES = (
     "arr_import_retries",
     "arr_care",
     "arr_partial_stopped",
+    "pending_unmonitors",
+    "recent_downloads",
+    "refresh_runs",
+    "newsletter_deliveries",
+    "show_move_files",
+    "show_moves",
+    "engine_shadow_decisions",
 )
 
 
@@ -417,69 +177,97 @@ def _drop_gone_tables(conn: sqlite3.Connection) -> None:
         conn.execute(f"DROP TABLE IF EXISTS {table}")
 
 
-def _fill_last_active(conn: sqlite3.Connection) -> None:
-    """Give each person stored without the time they last used mediaman the latest of what
-    shows it: a session used, a play here, a download asked for or a pick opened."""
-    conn.execute(
-        "UPDATE admin_users SET last_active_at = (SELECT MAX(t) FROM ("
-        " SELECT MAX(COALESCE(s.last_used_at, s.created_at)) AS t FROM admin_sessions s"
-        "  WHERE s.username = admin_users.username"
-        " UNION ALL SELECT MAX(w.updated_at) FROM watch_progress w"
-        "  WHERE w.username = admin_users.username"
-        " UNION ALL SELECT MAX(d.requested_at) FROM user_download_requests d"
-        "  WHERE d.user_id = admin_users.id"
-        " UNION ALL SELECT MAX(o.opened_at) FROM user_picks p"
-        "  JOIN user_pick_opens o ON o.pick_id = p.id WHERE p.username = admin_users.username))"
-        " WHERE last_active_at IS NULL"
-    )
-
-
-#: ``eviction_meta`` key set by the first start that checked whether setup was already done.
-_SETUP_CHECKED_KEY = "setup_finished_checked"
-#: What that row's value starts with once use is counted too; a row without it is looked at
-#: once more.
-_SETUP_CHECK_RULE = "2 "
-#: Any of these and an install has been used for more than setting it up.
-_IN_USE = (
-    "SELECT 1 WHERE (SELECT COUNT(*) FROM admin_users) > 1"
-    " OR EXISTS (SELECT 1 FROM watch_progress) OR EXISTS (SELECT 1 FROM user_download_requests)"
-    " OR EXISTS (SELECT 1 FROM recent_downloads) OR EXISTS (SELECT 1 FROM engine_grabs)"
-    " OR EXISTS (SELECT 1 FROM deleted_media) OR EXISTS (SELECT 1 FROM download_notifications)"
-    # Cleanup switched on deletes by itself, so such an install must not be held back.
-    " OR EXISTS (SELECT 1 FROM settings WHERE key = 'eviction_mode' AND value = 'on')"
-    # So do a setup that can download, a library in the engine and a scan that ran.
-    " OR (EXISTS (SELECT 1 FROM engine_indexers) AND EXISTS (SELECT 1 FROM engine_download_clients))"
-    " OR EXISTS (SELECT 1 FROM engine_series) OR EXISTS (SELECT 1 FROM engine_movies)"
-    " OR EXISTS (SELECT 1 FROM scan_runs WHERE status = 'done')"
+# What nothing uses of the tables that stay, dropped by the step to version 37.
+_V37_INDEXES = (
+    # Each is the start of another index.
+    "idx_scheduled_actions_token",
+    "idx_audit_log_action",
+    "idx_user_picks_user_batch",
+    "idx_engine_title_aliases_title",
+    # No query looks anything up by these.
+    "idx_admin_sessions_expires",
+    "idx_engine_wanted_attempts_next",
+    "idx_engine_plex_scans_requested_at",
+    "idx_engine_events_title",
+    # A column with an index cannot be dropped.
+    "idx_engine_series_added_by",
+    "idx_engine_movies_added_by",
+)
+_V37_COLUMNS = (
+    ("media_items", "sonarr_id"),
+    ("media_items", "radarr_id"),
+    ("tvs", "udn"),
+    ("title_swaps", "command_id"),
+    ("title_swap_marks", "sent"),
+    ("title_swap_marks", "sent_at"),
+    ("scan_runs", "error"),
+    ("scan_runs", "owner_id"),
+    ("scan_runs", "heartbeat_at"),
+    ("delete_intents", "target_kind"),
+    ("engine_series", "sort_title"),
+    ("engine_series", "added_by"),
+    ("engine_seasons", "evicted_by_audit_id"),
+    ("engine_movies", "sort_title"),
+    ("engine_movies", "added_by"),
+    ("engine_movies", "evicted_by_audit_id"),
+    ("engine_episodes", "numbering_review"),
+    ("engine_episodes", "review_set_by_refresh"),
+    ("engine_episodes", "source_season"),
+    ("engine_episodes", "source_episode"),
+    # Only in a database that ran one of the builds that had them.
+    ("engine_grabs", "in_doubt"),
+    ("engine_grabs", "used"),
+    ("engine_grabs", "kept_file"),
+)
+_V37_ROWS = (
+    "DELETE FROM settings WHERE key IN ('tmdb_api_key', 'plex_public_url',"
+    " 'openai_web_search_enabled', 'gone_libraries', 'nzbget_password')",
+    "DELETE FROM eviction_meta WHERE key = 'setup_finished_checked'",
+    # Without its schema_version an older version refuses to open the database, rather than
+    # fail on the columns it misses.
+    "DELETE FROM engine_meta WHERE key IN ('client_categories_in_use', 'schema_version')",
 )
 
 
-def _finish_setup_once(conn: sqlite3.Connection) -> None:
-    """Mark an install already in use as finished, once, so it is never sent to setup.
-
-    At the first check ever, an install that already has people was set up before setup was
-    saved as finished. One checked by an earlier version, which asked only that, is finished
-    where it has been used since: its setup's last page may never have been sent. A new
-    install restarted part-way through setup keeps going.
-    """
-    row = conn.execute(
-        "SELECT value FROM eviction_meta WHERE key = ?", (_SETUP_CHECKED_KEY,)
-    ).fetchone()
-    if row is not None and str(row[0]).startswith(_SETUP_CHECK_RULE):
+def _step_up(conn: sqlite3.Connection) -> None:
+    """Bring a database at version 36, or a new one, to SCHEMA_VERSION, in the caller's
+    transaction: a start cut short leaves it as it was, and the next one does it again."""
+    # Read again under the write lock: another process may have done it meanwhile.
+    (version,) = conn.execute("PRAGMA user_version").fetchone()
+    if version >= SCHEMA_VERSION:
         return
-    now = now_iso()
-    used = "SELECT 1 FROM admin_users LIMIT 1" if row is None else _IN_USE
-    if conn.execute(used).fetchone():
-        conn.execute(
-            "INSERT OR IGNORE INTO settings (key, value, encrypted, updated_at)"
-            " VALUES ('setup_finished', 'true', 0, ?)",
-            (now,),
-        )
-        logger.info("db.setup_marked_finished")
+    conn.execute("DROP TRIGGER IF EXISTS tv_people_handed_over")
+    for index in _V37_INDEXES:
+        conn.execute(f"DROP INDEX IF EXISTS {index}")
+    stored = _columns(conn)
+    for table, column in _V37_COLUMNS:
+        if (table, column) in stored:
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    for statement in _V37_ROWS:
+        conn.execute(statement)
+    # Deletions booked by date, from before titles were only evicted for room: where one is due,
+    # evicting a title from the same folder would take its files along, which nobody chose now.
+    called_off = conn.execute(
+        "DELETE FROM scheduled_actions WHERE action = 'scheduled_deletion' AND NOT EXISTS"
+        " (SELECT 1 FROM eviction_meta WHERE key = 'evicting:' || scheduled_actions.id)"
+    ).rowcount
+    # What an older version held a download for may be nothing this one settles, and room could be
+    # made for it: each ends, is cleaned up after, and what it was for is searched for again.
     conn.execute(
-        "INSERT INTO eviction_meta (key, value) VALUES (?, ?)"
-        " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (_SETUP_CHECKED_KEY, _SETUP_CHECK_RULE + now),
+        "UPDATE engine_grab_items SET active = 0"
+        " WHERE grab_id IN (SELECT id FROM engine_grabs WHERE state = 'held')"
+    )
+    given_up = conn.execute(
+        "UPDATE engine_grabs SET state = 'failed', our_fault = 0, state_since = ?1,"
+        " updated_at = ?1 WHERE state = 'held'",
+        (now_iso(),),
+    ).rowcount
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    logger.info(
+        "db.stepped_up version=%d deletions_called_off=%d downloads_given_up=%d",
+        SCHEMA_VERSION,
+        called_off,
+        given_up,
     )
 
 
@@ -495,58 +283,30 @@ def _note_unnoted_plex_address(conn: sqlite3.Connection) -> None:
     )
 
 
-def _take_over_plays(conn: sqlite3.Connection) -> None:
-    """Fill played_titles from the plays of a database made before it."""
-    rows = conn.execute(
-        "SELECT wp.username, CASE WHEN wp.show_rating_key IS NULL THEN 'movie' ELSE 'tv' END,"
-        " CASE WHEN wp.show_rating_key IS NULL THEN mi.title"
-        " ELSE COALESCE(mi.show_title, mi.title) END,"
-        " MAX(mi.tmdb_id), MAX(wp.credited_at)"
-        " FROM watch_progress wp JOIN media_items mi ON mi.id = wp.media_item_id"
-        " JOIN admin_users u ON u.username = wp.username"
-        " WHERE wp.credited_at IS NOT NULL GROUP BY 1, 2, 3"
-    ).fetchall()
-    if rows:
-        conn.executemany(
-            "INSERT INTO played_titles (username, media_type, title, tmdb_id, played_at)"
-            " VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-            rows,
-        )
-
-
 def init_db(db_path: str) -> sqlite3.Connection:
-    """Initialise the database, creating tables if needed.
+    """Open the database, creating it if needed and stepping it up from version 36.
 
-    The full schema is applied unconditionally via
-    ``CREATE … IF NOT EXISTS``, so the call is idempotent on an
-    existing database.
+    The full schema is run on every open via ``CREATE … IF NOT EXISTS``, so the
+    call is idempotent on an existing database.
 
     Raises:
-        SchemaTooOldError: The database was last upgraded to a schema
-            before v36. Nothing is written to it.
+        SchemaTooOldError: The database is older than this version can step up.
+            Nothing is written to it.
     """
     conn = sqlite3.connect(db_path)
     try:
         # Read before _configure_connection or the DDL, so a refused file is
         # not changed. Read-write, so a leftover rollback journal is replayed.
-        _refuse_old_schema(db_path, conn.execute("PRAGMA user_version").fetchone()[0])
+        _refuse_old_schema(conn, db_path)
         _configure_connection(conn)
         _set_db_path(db_path)
-        conn.executescript(SCHEMA)
-        apply_engine_schema(conn)
-        _add_missing_columns(conn)
-        conn.executescript(_ADDED_INDEXES)
-        _fill_first_listed(conn)
-        _fill_marked_at(conn)
-        _fill_session_ids(conn)
-        _fill_last_active(conn)
-        _take_over_plays(conn)
-        _fill_asks(conn)
-        _drop_guest_list(conn)
-        _drop_gone_tables(conn)
-        _finish_setup_once(conn)
-        _note_unnoted_plex_address(conn)
-        conn.commit()
+        # All of it or nothing: a new database cut short would be refused as one lacking tables.
+        conn.executescript(f"BEGIN IMMEDIATE;{SCHEMA}{ENGINE_SCHEMA}COMMIT;")
+        with write_transaction(conn):
+            _drop_gone_tables(conn)
+            _step_up(conn)
+            _note_unnoted_plex_address(conn)
+            add_default_profiles(conn)
     except Exception:
         conn.close()
         raise
@@ -701,10 +461,9 @@ def release_scan_run(run_id: int) -> None:
         _running_scan = None
 
 
-def _close_open_rows(conn: sqlite3.Connection, error: str) -> int:
+def _close_open_rows(conn: sqlite3.Connection) -> int:
     return conn.execute(
-        "UPDATE scan_runs SET finished_at=?, status='error', error=? WHERE finished_at IS NULL",
-        (now_iso(), error),
+        "UPDATE scan_runs SET finished_at=?, status='error' WHERE finished_at IS NULL", (now_iso(),)
     ).rowcount
 
 
@@ -715,7 +474,7 @@ def start_scan_run(conn: sqlite3.Connection) -> int | None:
         if is_scan_running():
             return None
         with conn:
-            if _close_open_rows(conn, "the scan was interrupted"):
+            if _close_open_rows(conn):
                 logger.warning("scan.interrupted_run_closed")
             cursor = conn.execute(
                 "INSERT INTO scan_runs (started_at, status) VALUES (?, 'running')", (now_iso(),)
@@ -724,18 +483,13 @@ def start_scan_run(conn: sqlite3.Connection) -> int | None:
         return cursor.lastrowid
 
 
-def finish_scan_run(
-    conn: sqlite3.Connection,
-    run_id: int,
-    status: str,
-    error: str | None = None,
-) -> None:
+def finish_scan_run(conn: sqlite3.Connection, run_id: int, status: str) -> None:
     """Complete a scan run row. The run counts as over even if that cannot be written."""
     try:
         with conn:
             conn.execute(
-                "UPDATE scan_runs SET finished_at=?, status=?, error=? WHERE id=?",
-                (now_iso(), status, error, run_id),
+                "UPDATE scan_runs SET finished_at=?, status=? WHERE id=?",
+                (now_iso(), status, run_id),
             )
     finally:
         release_scan_run(run_id)
@@ -747,4 +501,4 @@ def close_open_scan_runs(conn: sqlite3.Connection) -> None:
     global _running_scan
     _running_scan = None
     with conn:
-        _close_open_rows(conn, "the app stopped during the scan")
+        _close_open_rows(conn)

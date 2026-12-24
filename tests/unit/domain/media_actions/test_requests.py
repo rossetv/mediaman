@@ -383,7 +383,7 @@ def test_what_is_being_deleted_is_not_said_to_be_here(conn, users, fake, kind):
     )  # fmt: skip
     conn.execute("UPDATE media_items SET tmdb_id = ?", (media.tmdb_id,))
     conn.commit()
-    _record_delete_intent(conn, "m1", "engine", "x", {})
+    _record_delete_intent(conn, "m1", "x", {})
 
     for user in ("guest", "boss"):
         if kind == "movie":
@@ -453,8 +453,8 @@ def test_an_eviction_after_an_admins_delete_failed_is_anyones_to_undo(conn, user
     fake.add_title(FILM)
     fake.forget_files(FILM)
     conn.execute(
-        "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at,"
-        " completed_at, last_error) VALUES ('10', 'engine', '10', 'then', 'then', 'disk busy')"
+        "INSERT INTO delete_intents (media_item_id, target_id, started_at,"
+        " completed_at, last_error) VALUES ('10', '10', 'then', 'then', 'disk busy')"
     )
     _evicted(conn, "deleted")
     assert _add(conn, user="guest").outcome == "added"

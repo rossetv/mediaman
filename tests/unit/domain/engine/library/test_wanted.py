@@ -139,22 +139,13 @@ def test_an_evicted_episode_renumbered_into_a_monitored_season_is_still_not_want
 
 
 def test_only_a_redownload_clears_eviction(conn, series):
-    wanted.mark_evicted(conn, "series", series, 1, LATER, audit_id=42)
+    wanted.mark_evicted(conn, "series", series, 1, LATER)
     store.refresh_episodes(conn, series, [_ep(10, 1, 1), _ep(11, 1, 2), _ep(20, 2, 1)], LATER)
     assert len(wanted.wanted_episodes(conn, _never)) == 1
     wanted.redownload(conn, "series", series, 1, now=LATER)
     assert len(wanted.wanted_episodes(conn, _never)) == 3
     seasons = store.get_seasons(conn, series)
-    assert all(s["evicted_at"] is None and s["evicted_by_audit_id"] is None for s in seasons)
-
-
-def test_an_eviction_records_its_audit_entry(conn, series):
-    mid = store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW)
-    wanted.mark_evicted(conn, "series", series, 1, LATER, audit_id=42)
-    wanted.mark_evicted(conn, "movie", mid, None, LATER, audit_id=43)
-    season = next(s for s in store.get_seasons(conn, series) if s["season_number"] == 1)
-    assert season["evicted_by_audit_id"] == 42
-    assert store.get_movie(conn, mid)["evicted_by_audit_id"] == 43
+    assert all(s["evicted_at"] is None for s in seasons)
 
 
 def test_a_redownload_monitors_the_series_again_with_that_season_alone(conn, series):
@@ -595,15 +586,6 @@ def test_stopping_an_episode_returns_only_the_grabs_left_with_nothing_wanted(con
 
     assert stopped == [alone] and both not in stopped
     assert _wanted_pairs(conn) == [(1, 2)]
-
-
-def test_asking_again_wants_an_episode_with_no_source_number_recorded(conn, series):
-    wanted.mark_evicted(conn, "series", series, 1, LATER)
-    # A row a refresh added has no source number until the next one.
-    conn.execute("UPDATE engine_episodes SET source_season = NULL, source_episode = NULL")
-    conn.commit()
-    wanted.redownload(conn, "series", series, 1, now=LATER)
-    assert len(wanted.wanted_episodes(conn, _never)) == 3
 
 
 @pytest.mark.parametrize("want_again", ["redownload", "want"])

@@ -592,8 +592,8 @@ class TestRemovalWithNoRecordedOutcome:
                 tracked_files=None,
             )
             intent = conn.execute(
-                "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at) "
-                "VALUES ('m1', 'radarr', '1', '2026')"
+                "INSERT INTO delete_intents (media_item_id, target_id, started_at) "
+                "VALUES ('m1', '1', '2026')"
             )
             conn.commit()
             finalise_delete_in_tx(
@@ -657,8 +657,8 @@ class TestRemovalWithNoRecordedOutcome:
             film.write_bytes(b"new")
         conn.execute(
             "INSERT INTO delete_intents "
-            "(media_item_id, target_kind, target_id, started_at, confirmed_at) "
-            "VALUES ('m1', 'radarr', '1', '2026', '2026')"
+            "(media_item_id, target_id, started_at, confirmed_at) "
+            "VALUES ('m1', '1', '2026', '2026')"
         )
         conn.commit()
 

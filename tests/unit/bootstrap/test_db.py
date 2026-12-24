@@ -211,39 +211,6 @@ def test_startup_with_a_user_says_nothing_about_creating_one(tmp_path, caplog):
     assert _bootstrap(tmp_path, caplog) == []
 
 
-def test_lifespan_logs_a_changed_engine_schema_without_a_traceback_and_exits(
-    monkeypatch, tmp_path, caplog
-):
-    import logging
-
-    from fastapi import FastAPI
-
-    from mediaman.app import lifespan
-    from mediaman.platform.db import init_db
-
-    monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "0123456789abcdef" * 4)
-    monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
-    conn = init_db(str(tmp_path / "mediaman.db"))
-    conn.execute(
-        "INSERT INTO engine_root_folders (kind, path, added_at) VALUES ('movie', '/media/films', 'x')"
-    )
-    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
-    conn.commit()
-    conn.close()
-
-    async def start():
-        async with lifespan(FastAPI()):
-            pass
-
-    with caplog.at_level(logging.CRITICAL), pytest.raises(SystemExit) as excinfo:
-        asyncio.run(start())
-
-    assert excinfo.value.code == 1
-    [record] = [r for r in caplog.records if r.levelno == logging.CRITICAL]
-    assert "engine schema changed" in record.getMessage()
-    assert record.exc_info is None
-
-
 def test_a_scan_starts_after_a_restart_in_the_middle_of_one(tmp_path, caplog):
     from mediaman.platform.db import init_db, start_scan_run
 

@@ -16,12 +16,7 @@ from tests.e2e.watch import library as lib
 
 
 def _unfinished(conn: sqlite3.Connection) -> None:
-    """A new install part way through setup: marked checked, so it is not taken for an older
-    one that finished before that was saved."""
-    conn.execute(
-        "INSERT OR IGNORE INTO eviction_meta (key, value) VALUES ('setup_finished_checked', ?)",
-        (lib.NOW,),
-    )
+    """A new install part way through setup."""
     _forget(conn, "setup_finished", "setup_source", "setup_skipped")
 
 

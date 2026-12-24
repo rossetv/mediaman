@@ -153,14 +153,12 @@ class TestIdsTrackedFilesAndFileDates:
 
     def _row(self, conn, rk):
         return conn.execute(
-            "SELECT radarr_id, sonarr_id, tmdb_id, tracked_files FROM media_items WHERE id=?",
+            "SELECT tmdb_id, tracked_files FROM media_items WHERE id=?",
             (rk,),
         ).fetchone()
 
-    def test_a_library_sync_updates_the_row_and_leaves_its_old_arr_ids(self, conn, mock_plex):
-        insert_media_item(
-            conn, id="100", plex_rating_key="100", radarr_id=7, sonarr_id=3, file_path="/old"
-        )
+    def test_a_library_sync_updates_the_row(self, conn, mock_plex):
+        insert_media_item(conn, id="100", plex_rating_key="100", file_path="/old")
         mock_plex.get_movie_items.return_value = [self._movie()]
         ScanEngine(
             conn=conn,
@@ -170,7 +168,6 @@ class TestIdsTrackedFilesAndFileDates:
             secret_key="k",
         ).sync_library()
         row = self._row(conn, "100")
-        assert (row["radarr_id"], row["sonarr_id"]) == (7, 3)
         assert row["tmdb_id"] == 603
         assert json.loads(row["tracked_files"]) == self._movie()["tracked_files"]
 

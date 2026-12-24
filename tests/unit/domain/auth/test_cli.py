@@ -238,27 +238,6 @@ class TestCreateUserCli:
         assert "configuration is invalid" in err
 
 
-def test_a_configured_engine_at_another_schema_version_exits_one_without_a_traceback(
-    monkeypatch, tmp_path, capsys
-):
-    _enable_config(monkeypatch, tmp_path)
-    conn = init_db(str(tmp_path / "mediaman.db"))
-    conn.execute(
-        "INSERT INTO engine_root_folders (kind, path, added_at) VALUES ('movie', '/media/films', 'x')"
-    )
-    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(sys, "argv", ["mediaman-unlock-user", "alice"])
-
-    with pytest.raises(SystemExit) as excinfo:
-        cli_mod.unlock_user_cli()
-
-    assert excinfo.value.code == 1
-    err = capsys.readouterr().err
-    assert "engine schema changed" in err and "Traceback" not in err
-
-
 class TestUnlockUserCli:
     """``mediaman-unlock-user <name>`` clears a login lockout without a prompt."""
 

@@ -80,7 +80,7 @@ def viewer(app_factory, library, plex):
 
 def _delete_by_hand(conn: sqlite3.Connection, key: str) -> None:
     snapshot = library_api.snapshot_media_for_delete(conn, key)
-    intent = delete_intents._record_delete_intent(conn, key, "engine", key)
+    intent = delete_intents._record_delete_intent(conn, key, key)
     library_api.finalise_delete_in_tx(
         conn, snapshot, media_id=key, intent_id=intent, audit_detail="Deleted", actor="admin"
     )
@@ -249,7 +249,7 @@ def test_a_delete_cut_short_and_confirmed_later_asks_for_the_scan_too(library, m
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
     monkeypatch.setattr(current, "_published", [engine])
-    delete_intents._record_delete_intent(library, "501", "plex", "501")
+    delete_intents._record_delete_intent(library, "501", "501")
 
     delete_intents.reconcile_pending_delete_intents(library, lambda _intent: True)
 

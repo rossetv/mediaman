@@ -1,9 +1,8 @@
-"""Full schema for a fresh mediaman database.
+"""Full schema for a fresh mediaman database, but for the engine's tables (engine_schema).
 
-A single script applied by mediaman.platform.db.init_db on every open. Its
-``CREATE … IF NOT EXISTS`` statements leave an already-populated
-database as it is; its one ``INSERT OR IGNORE`` gives each TV page
-without a person its owner, and adds nothing once every one has one.
+A script run by mediaman.platform.db.init_db on every open. Its ``CREATE … IF NOT EXISTS``
+statements leave a table that exists as it is: a new column or a removed part needs a step
+in mediaman.platform.db.connection, and SCHEMA_VERSION raised.
 """
 
 from __future__ import annotations
@@ -130,8 +129,8 @@ CREATE INDEX IF NOT EXISTS idx_language_copies_season ON language_copies(season_
 -- once it is in, its height and whether it could not play for its Dolby Vision. step is where
 -- the swap is, with reason in a person's words; done_count the replacements completed. Of the
 -- copy under way: the marks of the releases grabbed for the title or refused for it, the
--- release, its download, when it was grabbed, the file it replaces (as the swap first saw it),
--- the safety link to that file and the import command.
+-- release, its download, when it was grabbed, the file it replaces (as the swap first saw it)
+-- and the safety link to that file.
 CREATE TABLE IF NOT EXISTS title_swaps (
     rating_key TEXT PRIMARY KEY,
     username TEXT NOT NULL,
@@ -155,7 +154,6 @@ CREATE TABLE IF NOT EXISTS title_swaps (
     old_file_id INTEGER,
     old_path TEXT,
     safety_link TEXT,
-    command_id INTEGER,
     pressed_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -163,16 +161,12 @@ CREATE INDEX IF NOT EXISTS idx_title_swaps_target ON title_swaps(service, arr_id
 CREATE INDEX IF NOT EXISTS idx_title_swaps_step ON title_swaps(step);
 
 -- More of a title swap, by its rating key: old_size is the size of the file it replaces, as the
--- service gives it; sent what the swap sent that may take that file away, until the title is
--- seen with a file again: 'grab', 'import', or 'lost' where it was taken and not put back;
--- mark_pending is 1 while the title is still to be marked to refuse Dolby Vision; sent_at is
--- when the last import was sent.
+-- service gives it; mark_pending is 1 while the title is still to be marked to refuse Dolby
+-- Vision.
 CREATE TABLE IF NOT EXISTS title_swap_marks (
     rating_key TEXT PRIMARY KEY,
     old_size INTEGER,
-    sent TEXT CHECK (sent IN ('grab', 'import', 'lost')),
-    mark_pending INTEGER NOT NULL DEFAULT 0,
-    sent_at TEXT
+    mark_pending INTEGER NOT NULL DEFAULT 0
 );
 
 -- Each safety link a swap made, with the path on mediaman's disk of the library file it links
@@ -238,7 +232,6 @@ CREATE TABLE IF NOT EXISTS tvs (
     name TEXT NOT NULL,
     token_hash TEXT UNIQUE,
     address TEXT,
-    udn TEXT,
     created_at TEXT NOT NULL,
     last_seen_at TEXT,
     -- The play a restart may let it go on with: the last begun on it, until it ended.
@@ -270,24 +263,17 @@ CREATE TABLE IF NOT EXISTS tv_people (
     PRIMARY KEY (tv_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_tv_people_user ON tv_people(user_id);
-INSERT OR IGNORE INTO tv_people (tv_id, user_id, paired_at)
-    SELECT id, owner_id, created_at FROM tvs WHERE kind = 'page'
-    AND NOT EXISTS (SELECT 1 FROM tv_people p WHERE p.tv_id = tvs.id);
 CREATE TRIGGER IF NOT EXISTS tv_people_first
 AFTER INSERT ON tvs WHEN NEW.kind = 'page'
 BEGIN
     INSERT OR IGNORE INTO tv_people (tv_id, user_id, paired_at)
         VALUES (NEW.id, NEW.owner_id, NEW.created_at);
 END;
--- An image from before several people could share a TV hands it over by changing both at once.
-CREATE TRIGGER IF NOT EXISTS tv_people_handed_over
-AFTER UPDATE OF token_hash, owner_id ON tvs
-WHEN NEW.kind = 'page' AND NEW.token_hash IS NOT OLD.token_hash
-    AND NEW.owner_id IS NOT OLD.owner_id
+CREATE TRIGGER IF NOT EXISTS tv_people_viewer_left
+AFTER DELETE ON tv_people
 BEGIN
-    DELETE FROM tv_people WHERE tv_id = NEW.id;
-    INSERT INTO tv_people (tv_id, user_id, paired_at)
-        VALUES (NEW.id, NEW.owner_id, COALESCE(NEW.last_seen_at, NEW.created_at));
+    UPDATE tvs SET viewer_id = NULL, viewer_gone = 1
+        WHERE id = OLD.tv_id AND viewer_id = OLD.user_id;
 END;
 
 -- Here and not where passwords change, so that none of the ways to change one leaves a TV paired.
@@ -400,8 +386,6 @@ CREATE TABLE IF NOT EXISTS media_items (
     season_number INTEGER,
     plex_library_id INTEGER NOT NULL,
     plex_rating_key TEXT NOT NULL,
-    sonarr_id INTEGER,
-    radarr_id INTEGER,
     show_rating_key TEXT,
     added_at TEXT NOT NULL,
     file_path TEXT NOT NULL,
@@ -451,16 +435,6 @@ CREATE TABLE IF NOT EXISTS scheduled_actions (
     delete_status TEXT NOT NULL DEFAULT 'pending',
     token_hash TEXT,
     -- JSON {"paths": [...], "bytes": n}: what earlier passes of this deletion removed.
-    removed_files TEXT
-);
-
--- Booked deletions Radarr/Sonarr was still to be told of when the library moved into the engine,
--- by their audit entry. Read once, to mark their titles evicted, and kept for a rollback.
-CREATE TABLE IF NOT EXISTS pending_unmonitors (
-    audit_id INTEGER PRIMARY KEY,
-    radarr_id INTEGER,
-    sonarr_id INTEGER,
-    tracked_files TEXT,
     removed_files TEXT
 );
 
@@ -637,7 +611,6 @@ CREATE TABLE IF NOT EXISTS user_picks (
     fit_at TEXT,
     UNIQUE (username, batch_id, media_type, tmdb_id)
 );
-CREATE INDEX IF NOT EXISTS idx_user_picks_user_batch ON user_picks(username, batch_id);
 
 -- Each person's visits to their picks: when the last page load began (a load within 30
 -- minutes of it is the same sitting), when the picks were last read (picks made after that
@@ -954,15 +927,6 @@ CREATE TABLE IF NOT EXISTS cancelled_requests (
     PRIMARY KEY (user_id, media_type, tmdb_id)
 );
 
-CREATE TABLE IF NOT EXISTS recent_downloads (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    dl_id TEXT NOT NULL UNIQUE,
-    title TEXT NOT NULL,
-    media_type TEXT NOT NULL DEFAULT 'movie',
-    poster_url TEXT DEFAULT '',
-    completed_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
 -- === Throttles and tokens ===
 CREATE TABLE IF NOT EXISTS login_failures (
     username TEXT PRIMARY KEY,
@@ -972,8 +936,7 @@ CREATE TABLE IF NOT EXISTS login_failures (
 );
 
 -- Which engine row each Sonarr or Radarr record became when the library moved into the
--- engine, so tables keyed by arr ids can be rebuilt. Not an engine_ table: those are
--- dropped and rebuilt when the engine schema changes.
+-- engine, so tables keyed by arr ids can be rebuilt.
 CREATE TABLE IF NOT EXISTS arr_id_map (
     service TEXT NOT NULL CHECK (service IN ('sonarr', 'radarr')),
     arr_kind TEXT NOT NULL
@@ -998,29 +961,7 @@ CREATE TABLE IF NOT EXISTS scan_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at TEXT NOT NULL,
     finished_at TEXT,
-    status TEXT NOT NULL DEFAULT 'running',
-    error TEXT,
-    owner_id TEXT,
-    heartbeat_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS refresh_runs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    started_at TEXT NOT NULL,
-    finished_at TEXT,
-    status TEXT NOT NULL DEFAULT 'running',
-    error TEXT,
-    owner_id TEXT,
-    heartbeat_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS newsletter_deliveries (
-    scheduled_action_id INTEGER NOT NULL,
-    recipient TEXT NOT NULL,
-    sent_at TEXT,
-    error TEXT,
-    attempted_at TEXT NOT NULL,
-    PRIMARY KEY (scheduled_action_id, recipient)
+    status TEXT NOT NULL DEFAULT 'running'
 );
 
 CREATE TABLE IF NOT EXISTS reauth_tickets (
@@ -1033,7 +974,6 @@ CREATE TABLE IF NOT EXISTS reauth_tickets (
 CREATE TABLE IF NOT EXISTS delete_intents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     media_item_id TEXT NOT NULL,
-    target_kind TEXT NOT NULL,
     target_id TEXT NOT NULL,
     started_at TEXT NOT NULL,
     completed_at TEXT,
@@ -1128,7 +1068,6 @@ CREATE TABLE IF NOT EXISTS eviction_meta (
 
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_media ON scheduled_actions(media_item_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_execute ON scheduled_actions(execute_at);
-CREATE INDEX IF NOT EXISTS idx_scheduled_actions_token ON scheduled_actions(token);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_actions_token_hash ON scheduled_actions(token_hash) WHERE token_hash IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_actions_unique_active_deletion ON scheduled_actions(media_item_id) WHERE action='scheduled_deletion' AND token_used=0 AND (delete_status IS NULL OR delete_status='pending');
 -- === Claude (MCP) connections: an OAuth authorisation server for public clients ===
@@ -1196,8 +1135,7 @@ CREATE TABLE IF NOT EXISTS mcp_confirmations (
     used INTEGER NOT NULL DEFAULT 0
 );
 -- A release the quality rules refused, one row a title, episode and quality. season and
--- episode are -1 for a film, episode alone for a whole season. Not named engine_: the engine's
--- schema drops such a table from a database it has not stamped yet.
+-- episode are -1 for a film, episode alone for a whole season.
 CREATE TABLE IF NOT EXISTS turned_down (
     kind TEXT NOT NULL,
     title_id INTEGER NOT NULL,
@@ -1211,53 +1149,6 @@ CREATE TABLE IF NOT EXISTS turned_down (
     languages TEXT NOT NULL,
     at TEXT NOT NULL,
     PRIMARY KEY (kind, title_id, season, episode, quality)
-);
--- The move of files that lie under one show to the other show of its name that they are of. Not
--- named engine_ either, though its ids are the engine's. state is running, stopped, done or
--- closed; back is 1 once what was moved goes back; waiting is why it cannot go on now, as JSON;
--- doubted_since is since when Plex does not say who watches.
-CREATE TABLE IF NOT EXISTS show_moves (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    series_id INTEGER NOT NULL,
-    -- NULL until the other show is in the library.
-    other_id INTEGER,
-    other_tmdb_id INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    other TEXT NOT NULL,
-    state TEXT NOT NULL,
-    back INTEGER NOT NULL DEFAULT 0,
-    waiting TEXT,
-    doubted_since TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_show_moves_open ON show_moves(series_id)
-    WHERE state IN ('running', 'stopped');
--- One file of a move. Its step goes from planned over moving and recorded to moved, and the same
--- again with back = 1; or it is left, for the reason. Paths are relative to their show's folder.
--- from_episodes holds [id, monitored] pairs and to_episodes ids; shown_at is the [season, number]
--- of each episode it was to be in the other show, as a person was told; marks is what was known of it.
--- waiting is why it alone cannot go on, as in show_moves, tried so often and again at retry_at.
--- doubted_since is since when it waits for someone who may only be watching it.
-CREATE TABLE IF NOT EXISTS show_move_files (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    move_id INTEGER NOT NULL REFERENCES show_moves(id) ON DELETE CASCADE,
-    file_id INTEGER NOT NULL,
-    step TEXT NOT NULL DEFAULT 'planned',
-    back INTEGER NOT NULL DEFAULT 0,
-    source_path TEXT NOT NULL,
-    target_path TEXT,
-    size_bytes INTEGER,
-    from_episodes TEXT NOT NULL,
-    to_episodes TEXT,
-    shown_at TEXT NOT NULL,
-    marks TEXT NOT NULL,
-    reason TEXT,
-    waiting TEXT,
-    tries INTEGER NOT NULL DEFAULT 0,
-    retry_at TEXT,
-    doubted_since TEXT,
-    UNIQUE (move_id, file_id)
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_connections_user ON mcp_connections(user_id);
 CREATE INDEX IF NOT EXISTS idx_mcp_connections_prev ON mcp_connections(prev_refresh_hash);
@@ -1280,17 +1171,23 @@ END;
 
 CREATE INDEX IF NOT EXISTS idx_audit_log_media ON audit_log(media_item_id);
 CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at);
-CREATE INDEX IF NOT EXISTS idx_audit_log_action ON audit_log(action);
+CREATE INDEX IF NOT EXISTS idx_audit_log_action_created ON audit_log(action, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_log_actor_id_created ON audit_log(actor_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_actor ON audit_log(actor) WHERE actor IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_sessions_public_id ON admin_sessions(public_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_sessions_token_hash ON admin_sessions(token_hash);
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_username ON admin_sessions(username);
 CREATE INDEX IF NOT EXISTS idx_media_items_plex_library_id ON media_items(plex_library_id);
 CREATE INDEX IF NOT EXISTS idx_media_items_media_type ON media_items(media_type);
 CREATE INDEX IF NOT EXISTS idx_media_items_file_path ON media_items(file_path);
 CREATE INDEX IF NOT EXISTS idx_media_items_show_rating_key ON media_items(show_rating_key);
+CREATE INDEX IF NOT EXISTS idx_media_items_tvdb_id ON media_items(COALESCE(tvdb_id, last_tvdb_id));
+CREATE INDEX IF NOT EXISTS idx_media_items_tmdb_id ON media_items(COALESCE(tmdb_id, last_tmdb_id));
+CREATE INDEX IF NOT EXISTS idx_pruned_watches_tvdb_id
+    ON pruned_watches(COALESCE(tvdb_id, last_tvdb_id));
+CREATE INDEX IF NOT EXISTS idx_pruned_watches_tmdb_id
+    ON pruned_watches(COALESCE(tmdb_id, last_tmdb_id));
 CREATE INDEX IF NOT EXISTS idx_used_download_tokens_expires ON used_download_tokens(expires_at);
-CREATE INDEX IF NOT EXISTS idx_newsletter_deliveries_action ON newsletter_deliveries(scheduled_action_id);
 CREATE INDEX IF NOT EXISTS idx_reauth_tickets_username ON reauth_tickets(username);
 CREATE INDEX IF NOT EXISTS idx_delete_intents_completed ON delete_intents(completed_at) WHERE completed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_download_notifications_claimed ON download_notifications(claimed_at) WHERE notified=2;

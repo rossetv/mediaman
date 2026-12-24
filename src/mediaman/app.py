@@ -64,7 +64,6 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.setup import guard as setup_guard
 from mediaman.platform.crypto.canary import bootstrap_crypto
 from mediaman.platform.db.connection import SchemaTooOldError
-from mediaman.platform.db.engine_schema import EngineSchemaChangedError
 from mediaman.shared.scrub_filter import install_root_filter
 from mediaman.shared.time import now_utc
 from mediaman.web.bundles import build_bundles, minify, preload_link
@@ -656,7 +655,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except DataDirNotWritableError as exc:
         logger.critical("%s", exc)
         sys.exit(1)
-    except (SchemaTooOldError, EngineSchemaChangedError) as exc:
+    except SchemaTooOldError as exc:
         logger.critical("Database bootstrap failed at startup: %s", exc)
         sys.exit(1)
     # rationale: any further bootstrap failure

@@ -22,7 +22,6 @@ from mediaman.platform.crypto import CryptoError, RotationError, RotationReport,
 from mediaman.platform.crypto._keyring import KEEP_PREVIOUS_DAYS
 from mediaman.platform.db import init_db
 from mediaman.platform.db.connection import SchemaTooOldError
-from mediaman.platform.db.engine_schema import EngineSchemaChangedError
 from mediaman.shared.audit import security_event
 
 
@@ -89,7 +88,7 @@ def rotate_key_cli() -> None:
         _fail(f"no database at {db_path}. Check MEDIAMAN_DATA_DIR.")
     try:
         conn = init_db(str(db_path))
-    except (SchemaTooOldError, EngineSchemaChangedError) as exc:
+    except SchemaTooOldError as exc:
         _fail(str(exc))
     except sqlite3.Error as exc:
         _fail(f"the database at {db_path} could not be opened ({exc}).")

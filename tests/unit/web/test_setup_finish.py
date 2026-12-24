@@ -14,12 +14,10 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import store
 from mediaman.domain.setup import adopt_run, code, guard
-from mediaman.platform.db import init_db
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
 from mediaman.web.routes.auth import _limiter
-from mediaman.web.routes.auth import router as auth_router
 from tests.helpers.factories import insert_settings
 from tests.unit.domain.setup import test_adopt_run as plex_fakes
 
@@ -106,57 +104,11 @@ def test_only_an_admin_is_told_more_than_whether_an_account_can_be_made(client_f
 # An install already in use
 
 
-def _as_the_previous_version_left_it(conn, db_path):
-    """Its setup never saved its end, and that version has looked at it once; then this one starts."""
-    conn.execute(
-        "UPDATE eviction_meta SET value = '2026-01-01T00:00:00+00:00'"
-        " WHERE key = 'setup_finished_checked'"
-    )
-    conn.commit()
-    init_db(str(db_path)).close()
-
-
 def _sign_in(client, username):
     _limiter.reset()
     return client.post(
         "/login", data={"username": username, "password": "password1234"}, follow_redirects=False
     ).headers["location"]
-
-
-@pytest.mark.parametrize("used", ["a second person", "a title asked for", "a title", None])
-def test_an_install_in_use_is_never_sent_to_setup(app_factory, conn, db_path, templates_stub, used):
-    app = app_factory(
-        auth_router, setup_routes.router, conn=conn, state_extras={"templates": templates_stub}
-    )
-    create_user(conn, "amy", "password1234", enforce_policy=False)
-    _plex_is_connected(conn)
-    if used == "a title":
-        store.add_movie(conn, tmdb_id=1, title="Film", now="2026-01-01T00:00:00+00:00")
-    if used == "a second person":
-        create_user(conn, "bob", "password1234", enforce_policy=False, role="viewer")
-    if used == "a title asked for":
-        conn.execute(
-            "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
-            " SELECT id, 'movie', 1, '2026-01-02T00:00:00+00:00' FROM admin_users"
-        )
-    _as_the_previous_version_left_it(conn, db_path)
-    client = TestClient(app, base_url=_HTTPS, client=_HOME)
-
-    landed = _sign_in(client, "amy")
-
-    assert landed == ("/" if used else "/setup")
-    assert client.get("/api/setup/state").json()["finished"] is bool(used)
-    if used == "a second person":
-        assert _sign_in(TestClient(app, base_url=_HTTPS, client=_HOME), "bob") == "/"
-
-
-def test_an_install_is_looked_at_once_so_a_setup_under_way_stays_open(conn, db_path):
-    create_user(conn, "amy", "password1234", enforce_policy=False)
-    create_user(conn, "bob", "password1234", enforce_policy=False, role="viewer")
-
-    init_db(str(db_path)).close()
-
-    assert _setting(conn, "setup_finished") is None
 
 
 # The setup code

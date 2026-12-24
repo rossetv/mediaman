@@ -96,9 +96,6 @@ def test_each_fold_button_is_described_by_its_cards_subtitle() -> None:
         assert fold["aria-describedby"] in subs
 
 
-# What a save keeps
-
-
 # Sync now's toasts
 
 
