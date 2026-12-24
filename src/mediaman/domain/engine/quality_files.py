@@ -376,9 +376,12 @@ def _laid_over(raw: str | None) -> dict[str, Any]:
     return {k: changes[k] for k in ("refused_terms", "dolby_vision_allowed") if k in changes}
 
 
-def titles(conn: sqlite3.Connection, term: str | None = None) -> list[dict[str, Any]]:
+def titles(
+    conn: sqlite3.Connection, term: str | None = None, *, ref: str | None = None
+) -> list[dict[str, Any]]:
     """The titles whose rules, or what is laid over them, are not their library's; with *term*,
-    instead, up to twenty of all the titles whose name holds it, those that start with it first.
+    instead, up to twenty of all the titles whose name holds it, those that start with it first,
+    and with *ref* that title alone.
     ``profile_id`` is None for a title that follows its library, ``overrides`` for one with
     nothing laid over."""
     libraries = {
@@ -392,6 +395,9 @@ def titles(conn: sqlite3.Connection, term: str | None = None) -> list[dict[str, 
         " FROM engine_series UNION ALL SELECT 'movie', tmdb_id, title, year, plex_library_id,"
         " profile_id, profile_overrides FROM engine_movies"
     ):
+        its_ref = f"tmdb-{row['kind']}-{row['tmdb_id']}"
+        if ref is not None and its_ref != ref:
+            continue
         followed = libraries.get(row["plex_library_id"])
         own = row["profile_id"]
         if own == followed:
@@ -401,11 +407,13 @@ def titles(conn: sqlite3.Connection, term: str | None = None) -> list[dict[str, 
         differs = own is not None or (
             library is not None and any(library[k] != v for k, v in overrides.items())
         )
-        if not differs if term is None else wanted_name not in row["title"].casefold():
+        if ref is None and (
+            not differs if term is None else wanted_name not in row["title"].casefold()
+        ):
             continue
         out.append(
             {
-                "ref": f"tmdb-{row['kind']}-{row['tmdb_id']}",
+                "ref": its_ref,
                 "kind": row["kind"],
                 "name": row["title"],
                 "year": row["year"],

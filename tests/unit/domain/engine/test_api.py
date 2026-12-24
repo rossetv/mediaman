@@ -42,6 +42,7 @@ from mediaman.domain.engine.api import (
     RejectionKind,
     Release,
     ReleaseGone,
+    SearchAgain,
     TitleKey,
     TitleStatus,
     UnknownDownload,
@@ -878,6 +879,31 @@ def test_title_overrides_reject_refused_terms_and_dolby_vision_everywhere(world)
     assert engine.queue()[0].release_name == _film("plain").name
     with pytest.raises(GrabRefused):
         engine.grab(_film("dv"), replace_existing=True)
+
+
+def test_the_offers_last_found_are_known_for_some_minutes_and_judged_as_things_stand(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    driver.offer(_film("one"))
+    assert engine.known_offers(FILM) is None
+    engine.offers(FILM)
+    driver.offer(_film("two"))
+
+    def known():
+        offers = engine.known_offers(FILM)
+        return offers and [(r.guid, r.can_choose) for r in offers.releases]
+
+    assert known() == [("one", True)]
+    ref = engine.grab(_film("one"))
+    driver.fail(ref, "it broke")
+    assert known() == [("one", False)]
+
+    with pytest.raises(SearchAgain):
+        engine.choose(FILM, "0" * 16)
+    assert known() is None
+    assert len(engine.offers(FILM).releases) == 2
+    driver.advance(timedelta(minutes=10))
+    assert known() is None
 
 
 def test_events_after_a_seq_are_the_newer_ones_in_order(world):

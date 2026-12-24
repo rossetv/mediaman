@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.engine import current, state
+from mediaman.domain.engine import current, failures, state
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.planner import DueSearch, next_search_at
 from mediaman.domain.engine.decide.types import Unit
@@ -132,6 +132,34 @@ def test_a_unit_never_searched_is_due_now_and_one_that_gave_up_weekly():
         last + timedelta(days=7)
     )
     assert next_search_at(NOW, pressed=True, gave_up_at=gave_up) == NOW
+
+
+def _fails(conn, film, n, when):
+    gid = state.begin_grab(
+        conn, tracking_id=f"trk-{n}", kind="movie", title_id=film.title_id, guid=f"g-{n}",
+        release_title=f"Example.Film.{n}.1080p.WEB-DL.x264-GRP", origin="backlog",
+        now=_iso(when), movie_id=film.title_id, size_bytes=2_000_000_000,
+    )  # fmt: skip
+    state.set_grab_state(conn, gid, "queued", _iso(when))
+    state.set_grab_state(conn, gid, "downloading", _iso(when))
+    return failures.release_failed(
+        conn, gid, "par failure", now=_iso(when), next_release=lambda unit: None
+    )
+
+
+def test_a_copy_that_fails_after_giving_up_leaves_the_title_a_week_before_its_next_search(conn):
+    film = Unit("movie", _movie(conn, 1))
+    for n in range(state.FAILURE_CAP):
+        gave_up = _fails(conn, film, n, NOW)
+    assert gave_up == [-1]
+    day = timedelta(days=1)
+    assert planner.due_searches(conn, NOW + 8 * day) == [DueSearch(film, "backlog")]
+
+    _fails(conn, film, state.FAILURE_CAP, NOW + 8 * day)
+
+    for later in (8, 12, 14):
+        assert planner.due_searches(conn, NOW + later * day) == []
+    assert planner.due_searches(conn, NOW + 15 * day) == [DueSearch(film, "backlog")]
 
 
 def test_a_failure_record_holds_the_unit_back_until_its_time():

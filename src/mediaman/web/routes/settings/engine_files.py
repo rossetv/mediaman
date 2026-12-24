@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -18,7 +18,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.time import now_iso
-from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import require_engine, throttled
 from mediaman.web.routes.settings.engine_media import library_names
 
@@ -125,6 +125,17 @@ def find_titles(
     from mediaman.domain.engine import quality_files
 
     return respond_ok({"titles": _with_posters(request, quality_files.titles(get_db(), q))})
+
+
+@router.get("/quality-files/titles/{ref}")
+def read_title(
+    request: Request, ref: Annotated[str, Path(pattern=r"^tmdb-(movie|tv)-[0-9]{1,18}$")]
+) -> JSONResponse:
+    """One tracked title, as the search gives it, whether or not its quality is its own."""
+    from mediaman.domain.engine import quality_files
+
+    found = _with_posters(request, quality_files.titles(get_db(), ref=ref))
+    return respond_ok({"title": found[0]}) if found else not_found()
 
 
 @router.get("/folder")

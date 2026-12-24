@@ -151,7 +151,7 @@ const held = (n) => ({ key: String(7000 + n), number: n, title: 'Part ' + n, hre
 const miss = (n, state = 'looking', wanted = true) => ({ number: n, title: 'Part ' + n, day: '2026-10-17', state, wanted });
 const answer = (held_, missing) => ({ ok: true, key: '4403', watched: false, summary: '', year: 2026, episode_count: held_.length, episodes: held_, missing, words_pending: false });
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
-const FACTS = { engine: { profile_id: null, library_profile: 'HD', profiles: [{ id: 1, name: 'HD', upgrades: false }], seasons: [{ number: 3, wanted: true, id: '4403', keep: null }] } };
+const FACTS = { engine: { quality: [], quality_page: null, seasons: [{ number: 3, wanted: true, id: '4403', keep: null }] } };
 
 const scenarios = {
   /* Sixty seasons: how they fold, what a run opens to, and what a tile opens. */

@@ -197,6 +197,10 @@ class FakeEngine:
         self._removable: int | None = None
         #: The indexers ``offers`` says it has no full answer from.
         self.unheard: tuple[Unheard, ...] = ()
+        #: What ``offers`` last listed for each title, season and episode, by post, and when.
+        self._looks: dict[
+            tuple[TitleKey, int | None, int | None], tuple[datetime, set[tuple[int, str]]]
+        ] = {}
         self._disk: set[str] = set()
         self._next_ref = itertools.count(1)
 
@@ -653,6 +657,25 @@ class FakeEngine:
     def offers(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> Offers:
+        found = self._listed(key, season, episode)
+        self._looks.pop((key, season, episode), None)
+        if all(u.why == "day_used" for u in self.unheard):
+            posts = {(r.indexer_id, r.guid) for r in found.releases}
+            self._looks[key, season, episode] = self._now, posts
+        return found
+
+    def known_offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> Offers | None:
+        self._answering()
+        at, posts = self._looks.get((key, season, episode), (None, set()))
+        if at is None or self._now - at >= timedelta(minutes=10):
+            return None
+        listed = self._listed(key, season, episode)
+        releases = tuple(r for r in listed.releases if (r.indexer_id, r.guid) in posts)
+        return replace(listed, releases=releases)
+
+    def _listed(self, key: TitleKey, season: int | None, episode: int | None) -> Offers:
         found = []
         for release in self.search_releases(key, season, episode):
             said = tuple(r for r in release.rejections if r.reason is not Reason.NO_SPACE)
@@ -704,9 +727,10 @@ class FakeEngine:
         self._answering()
         tracked = self._tracked(key)
         offered = next(
-            (r for r in self.offers(key, season, episode).releases if r.id == copy_id), None
+            (r for r in self._listed(key, season, episode).releases if r.id == copy_id), None
         )
         if offered is None:
+            self._looks = {part: look for part, look in self._looks.items() if part[0] != key}
             raise SearchAgain
         if key.kind == "tv" and offered.season_pack:
             offered = replace(offered, episodes=offered.takes)

@@ -53,7 +53,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
@@ -170,6 +170,8 @@ logger = logging.getLogger(__name__)
 PER_INDEXER_S = 8.0
 DEADLINE_S = 10.0
 CANDIDATES_KEPT = timedelta(hours=6)
+#: How long what a look at the copies found is shown again without asking the indexers.
+LOOK_KEPT = timedelta(minutes=10)
 #: The share of each of an indexer's daily limits all that nobody pressed for may use together.
 AUTOMATIC_SHARE = 0.5
 #: The feed's part of the daily queries, out of that share: the other searches have as much.
@@ -256,6 +258,25 @@ class _Found:
         silent = {o.indexer_id for o in self.outcomes if o.status != "ok" or o.hollow}
         asked = {o.indexer_id for o in self.outcomes}
         return frozenset(asked) - silent - self.limited - self.unheard
+
+
+class _Look(NamedTuple):
+    """What a look at the copies of a title, or of a part of it, found, and who answered."""
+
+    at: datetime
+    hits: list[SearchHit]
+    heard: frozenset[int]
+
+
+class _Asked(NamedTuple):
+    """What a look is for: the title, or one season or episode of it, as things stand now."""
+
+    conn: sqlite3.Connection
+    now: datetime
+    ctx: TitleContext
+    aired: frozenset[int]
+    episodes: list[Episode]
+    requests: list[SearchRequest]
 
 
 def _read(outcomes: Iterable[IndexerOutcome]) -> frozenset[tuple[int, str]]:
@@ -433,6 +454,8 @@ class SearchRunner:
         self._kept: OrderedDict[tuple[str, int], list[tuple[datetime, list[SearchHit]]]] = (
             OrderedDict()
         )
+        #: The last look at the copies of each part of those titles, by its season and episode.
+        self._looks: dict[tuple[str, int], dict[tuple[int | None, int | None], _Look]] = {}
         self._kept_lock = threading.Lock()
 
     def start(self) -> None:
@@ -446,6 +469,9 @@ class SearchRunner:
         """Search these indexers from now on; a search already asking keeps the ones it began
         with."""
         slots = list(indexers)
+        if slots != self._indexers:
+            with self._kept_lock:
+                self._looks.clear()
         self._indexers, self._names = slots, {s.id: s.name for s in slots}
 
     def stop(self) -> None:
@@ -1378,7 +1404,8 @@ class SearchRunner:
                 expired = now - oldest[-1][0] >= CANDIDATES_KEPT
                 if not (expired or len(self._kept) > KEPT_TITLES or total > KEPT_HITS):
                     break
-                _, dropped = self._kept.popitem(last=False)
+                gone, dropped = self._kept.popitem(last=False)
+                self._looks.pop(gone, None)
                 total -= sum(len(hits) for _, hits in dropped)
 
     def _drop_expired(self) -> None:
@@ -1390,6 +1417,12 @@ class SearchRunner:
                     self._kept[key] = fresh
                 else:
                     del self._kept[key]
+            for key, looks in list(self._looks.items()):
+                recent = {part: k for part, k in looks.items() if now - k.at < LOOK_KEPT}
+                if recent:
+                    self._looks[key] = recent
+                else:
+                    del self._looks[key]
 
     def _kept_hits(self, unit: Unit, now: datetime) -> list[SearchHit]:
         with self._kept_lock:
@@ -1569,13 +1602,49 @@ class SearchRunner:
     ) -> tuple[Release, ...]:
         """What the indexers offer, as ``offers`` finds it, each with what the engine says of
         it now, want of room among it."""
-        return self._offered(key, season, episode)[2].releases
+        return self._offered(key, season, episode, self._asked(key, season, episode)).releases
 
     def offers(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> Offers:
         """What ``Engine.offers`` answers."""
-        conn, ctx, offers = self._offered(key, season, episode, by_hand=True)
+        asked = self._asked(key, season, episode)
+        return self._with_room(key, asked, self._offered(key, season, episode, asked, by_hand=True))
+
+    def known_offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> Offers | None:
+        """What ``Engine.known_offers`` answers."""
+        asked = self._asked(key, season, episode)
+        if not asked.requests:
+            return Offers()
+        with self._kept_lock:
+            looks = self._looks.get((asked.ctx.unit.kind, asked.ctx.unit.title_id), {})
+            look = looks.get((season, episode))
+        if look is None or asked.now - look.at >= LOOK_KEPT:
+            return None
+        # One that may still answer could have more; one used up for the day has no more to say.
+        silent = [slot for slot in self._searching() if slot.id not in look.heard]
+        if not all(map(self._used_up, silent)):
+            return None
+        unheard = tuple(Unheard(slot.name, "day_used") for slot in silent)
+        offers = self._judged(key, season, episode, asked, look.hits, unheard, by_hand=True)
+        return self._with_room(key, asked, offers)
+
+    @contextlib.contextmanager
+    def forgets_a_look_past(self, key: TitleKey) -> Iterator[None]:
+        """Where a copy listed turns out to be gone, the next look at the title's asks anew."""
+        try:
+            yield
+        except (ReleaseGone, SearchAgain):
+            unit = unit_for(self._connect(), key, None)
+            with self._kept_lock:
+                self._looks.pop((unit.kind, unit.title_id), None)
+            raise
+
+    def _with_room(self, key: TitleKey, asked: _Asked, offers: Offers) -> Offers:
+        """*offers* with those that only lack room told as waiting for it, or as never getting it."""
+        conn, ctx = asked.conn, asked.ctx
         lacking = [
             r for r in offers.releases if any(x.reason is Reason.NO_SPACE for x in r.rejections)
         ]
@@ -1630,19 +1699,7 @@ class SearchRunner:
         replaces = any(slot in ctx.standings for slot in _slots(candidate, ctx))
         return ToTake(release, ctx.unit, asked, free, replaces)
 
-    def _offered(
-        self,
-        key: TitleKey,
-        season: int | None = None,
-        episode: int | None = None,
-        *,
-        by_hand: bool = False,
-    ) -> tuple[sqlite3.Connection, TitleContext, Offers]:
-        """What the indexers offer for the title, or one season or episode of it: what the
-        engine would take first, best first, then the rest with every rejection, and which
-        indexers have not been heard in full. Eviction, wanting and downloads under way are left
-        to ``grab``, as the contract has it. Only a list to choose from *by_hand* says of a pack
-        that it would bring nothing: whoever asks for another language wants the files it has."""
+    def _asked(self, key: TitleKey, season: int | None, episode: int | None) -> _Asked:
         if episode is not None and season is None:
             raise ValueError("an episode needs its season")
         conn, now, ctx = self._looking(key, season)
@@ -1658,8 +1715,22 @@ class SearchRunner:
             requests = episode_queries(ctx, episodes)
         else:
             requests = season_queries(ctx, episodes)
+        return _Asked(conn, now, ctx, aired, episodes, requests)
+
+    def _offered(
+        self,
+        key: TitleKey,
+        season: int | None,
+        episode: int | None,
+        asked: _Asked,
+        *,
+        by_hand: bool = False,
+    ) -> Offers:
+        """What the indexers offer now for what was *asked*, as ``_judged`` has it, and which
+        indexers have not been heard in full. It is remembered for ``known_offers``."""
+        conn, now, ctx, aired, episodes, requests = asked
         if not requests:
-            return conn, ctx, Offers()
+            return Offers()
         found = self._answered(requests)
         found, _ = self._look_further(
             conn, found, ctx, aired, [e for e in episodes if e.id in aired], asked=True
@@ -1670,6 +1741,35 @@ class SearchRunner:
             second = self._answered([again])
             hits, heard = [*hits, *second.hits], heard & second.heard
         self._keep(ctx.unit, hits, now)
+        unheard = tuple(
+            Unheard(
+                slot.name,
+                "day_used" if slot.id in found.limited or self._used_up(slot) else "no_answer",
+            )
+            for slot in self._searching()
+            if slot.id not in heard
+        )
+        with self._kept_lock:
+            looks = self._looks.setdefault((ctx.unit.kind, ctx.unit.title_id), {})
+            looks[season, episode] = _Look(now, hits, heard)
+        return self._judged(key, season, episode, asked, hits, unheard, by_hand=by_hand)
+
+    def _judged(
+        self,
+        key: TitleKey,
+        season: int | None,
+        episode: int | None,
+        asked: _Asked,
+        hits: list[SearchHit],
+        unheard: tuple[Unheard, ...],
+        *,
+        by_hand: bool,
+    ) -> Offers:
+        """Of *hits*, what the engine would take first, best first, then the rest with every
+        rejection. Eviction, wanting and downloads under way are left to ``grab``, as the contract
+        has it. Only a list to choose from *by_hand* says of a pack that it would bring nothing:
+        whoever asks for another language wants the files it has."""
+        conn, now, ctx, aired, episodes, _ = asked
         verdicts = [
             v
             for v in self._judge(conn, hits, ctx, aired, every=True)
@@ -1695,15 +1795,7 @@ class SearchRunner:
             )
             release = self._release(key, c, said, numbers, now)
             releases.append(_with_takes(release, taken, ctx, free))
-        unheard = tuple(
-            Unheard(
-                slot.name,
-                "day_used" if slot.id in found.limited or self._used_up(slot) else "no_answer",
-            )
-            for slot in self._searching()
-            if slot.id not in heard
-        )
-        return conn, ctx, Offers(tuple(releases), unheard)
+        return Offers(tuple(releases), unheard)
 
     def _beside_its_year(
         self,

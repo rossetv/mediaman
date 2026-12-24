@@ -454,7 +454,7 @@ def test_an_empty_folder_saved_is_used_at_once_with_a_sentence_and_no_question(a
     [root] = saved["roots"]
     assert (films / presence.MARKER).is_file() and presence.away(conn) == []
     assert not (root["unmarked"] or root["away"])
-    assert len(saved["said"]) == 1 and str(films) in saved["said"][0]
+    assert saved["said"] == ["Your library folder is empty now. New titles go there."]
 
 
 def test_a_folder_emptied_by_hand_is_used_again_once_it_is_saved_again(api, conn, tmp_path):
@@ -684,3 +684,16 @@ def test_a_search_finds_any_tracked_title_and_says_which_has_its_own_rules(api, 
         ("tmdb-movie-1", None),
     ]
     assert api.get(f"{URL}/titles", params={"q": ""}).status_code == 422
+    # Its address alone finds it too, with rules of its own or without.
+    for title in found:
+        assert api.get(f"{URL}/titles/{title['ref']}").json()["title"] == title
+    assert api.get(f"{URL}/titles/tmdb-movie-3").status_code == 404
+
+
+def test_only_an_admin_reads_a_title_s_quality(app_factory, viewer_client, conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    store.add_movie(conn, tmdb_id=1, title="The Salt Road", now=NOW)
+    viewer = viewer_client(app_factory(router, conn=conn), conn)
+
+    assert viewer.get(f"{URL}/titles/tmdb-movie-1").status_code == 403
+    assert viewer.get(URL).status_code == 403

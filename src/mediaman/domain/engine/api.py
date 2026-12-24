@@ -1038,6 +1038,14 @@ class Engine(Protocol):
         refused for ``Reason.NO_ROOM``. Raises ``EngineUnavailable``."""
         ...
 
+    def known_offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> Offers | None:
+        """What the last ``offers`` for the same found, judged anew as things stand now, without
+        asking the indexers; None when it has to be asked: that was some minutes ago, a copy it
+        listed was gone, or an indexer that may still answer had not been heard."""
+        ...
+
     def choose(
         self,
         key: TitleKey,

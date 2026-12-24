@@ -2,9 +2,12 @@
  *
  *   MM.you.shown(group)          whether the pane is open on that group: profile, history (Activity) or settings
  *   MM.you.scroller(view)        the element that scrolls that view, in place of the window
- *   MM.you.go(path, {replace})   opens the pane at a path, or steps to it, as one entry of the history
+ *   MM.you.go(path, {replace, from})
+ *                                opens the pane at a path, or steps to it, as one entry of the history;
+ *                                *from* names the title whose page it leaves, which the pane's Back leads to
  *   MM.you.close()               a Promise of whether the pane goes (false: kept for unsaved changes)
- *   MM.you.up()                  one view back within a section that has views of its own
+ *   MM.you.up(within)            one view back within a section that has views of its own; to the title
+ *                                its view was opened from, unless *within*
  *   MM.you.retitle()             the bar again, once such a view knows its name
  *   MM.you.guard(group, {dirty(from, to), discard(to), title, body})
  *                                asked before every way out of a view of the group; *to* is the
@@ -192,6 +195,15 @@
   function entryId() {
     var state = window.history.state;
     return state && state.mm ? state.mm.id : null;
+  }
+
+  /* The title whose page this entry was opened from, by name: kept with the entry, so a reload knows it. */
+  function overTitle() { return (window.history.state || {}).mmFrom || null; }
+
+  function pushTo(p, was, from) {
+    address.push('you', addressOf(p));
+    cameFrom[entryId()] = was;
+    if (from) window.history.replaceState(Object.assign({}, window.history.state, { mmFrom: from }), '', window.location.href);
   }
 
   /* ── The guard ── */
@@ -477,11 +489,13 @@
   }
 
   function drawBar(p, dir) {
-    var up = parent(p);
+    var over = overTitle();
+    var up = over || parent(p);
     // Faded by a class, as the page's [hidden] would cut it; its label stays while it fades.
     backBtn.classList.toggle('is-off', !up);
     backBtn.inert = !up;
-    if (up) say(backLabel, titleOf(up), dir, false);
+    // On a narrow pane the view beside it is called after the title already.
+    if (up) say(backLabel, over ? (wide() ? over : 'Back') : titleOf(up), dir, false);
     say(title, titleOf(p), dir, true);
   }
   // Up and the title of a Settings section depend on the width.
@@ -746,8 +760,7 @@
     if (!allowed(p)) return;
     if (!openNow) {
       opener = document.activeElement;
-      address.push('you', addressOf(p));
-      cameFrom[entryId()] = null;
+      pushTo(p, null, opts.from);
       show(p, 'push');
       return;
     }
@@ -755,10 +768,7 @@
     then(ask(p), function () {
       var from = path;
       if (opts.replace) address.replace('you', addressOf(p));
-      else {
-        address.push('you', addressOf(p));
-        cameFrom[entryId()] = from;
-      }
+      else pushTo(p, from, opts.from);
       show(p, opts.replace ? 'replace' : 'push');
     });
   }
@@ -773,6 +783,10 @@
 
   /* Up goes back, where the entry before is where it leads; else it takes this entry's place. */
   function up(to) {
+    if (!to && overTitle()) {
+      then(ask(null), function () { window.history.back(); });
+      return;
+    }
     to = to || (path && parent(path));
     if (!to) return;
     then(ask(to), function () {
@@ -866,7 +880,8 @@
   window.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || !openNow || e.defaultPrevented) return;
     e.preventDefault();
-    if (above(path)) up(above(path));
+    if (overTitle()) up();
+    else if (above(path)) up(above(path));
     else if (depth(path) === 2) up();
     else close();
   });
@@ -1008,7 +1023,10 @@
     scroller: function (view) { return viewOf(view || path || 'profile'); },
     go: go,
     close: close,
-    up: function () { if (path && above(path)) up(above(path)); },
+    up: function (within) {
+      if (path && !within && overTitle()) up();
+      else if (path && above(path)) up(above(path));
+    },
     retitle: function () { if (openNow && path) drawBar(path); },
     guard: function (g, def) { guards[g] = def; },
     insert: insert

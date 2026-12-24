@@ -257,6 +257,27 @@ def test_the_pane_opened_over_a_title_closes_it() -> None:
     assert _run("overATitle") == "/profile"
 
 
+def test_every_way_back_from_a_view_opened_from_a_title_leads_to_the_title() -> None:
+    out = _run("fromATitle")
+    # Beside the list it is named after the title; a narrow pane is called that itself.
+    for width, name in (("", "Back"), (" wide", "Quarry")):
+        for way in ("up", "escape", "view", "x"):
+            # There again, the pane shut, and no entry left behind to step through.
+            assert out[way + width] == [name, True, False, 3], way + width
+        assert out["within" + width] == ["/settings/files", name, True]
+
+
+def test_unsaved_changes_are_asked_about_on_the_way_back_to_a_title() -> None:
+    assert _run("fromATitleUnsaved") == {"asked": [True, False], "back": True}
+
+
+def test_a_view_opened_from_a_title_s_sheet_leaves_no_entry_of_the_sheet() -> None:
+    out = _run("fromATitlesSheet")
+    assert (out["entries"], out["back"], out["sheet"]) == (3, True, None)
+    # One press leads to where the page stood before that sheet, however it is counted.
+    assert out["reloaded"] == [True, 1]
+
+
 def test_a_narrow_pane_titles_an_open_settings_section_by_its_own_name_and_follows_the_width() -> (
     None
 ):

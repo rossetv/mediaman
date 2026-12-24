@@ -55,10 +55,8 @@ READ_ONLY = (
     "mediaman can’t write to the library folder {folder}, so nothing new can be added to it."
     " What is in it still plays."
 )
-#: Said as folders are chosen that are on the disk of the system or of mediaman's database.
-SHARED = "{folders} {verb} on the same disk as mediaman itself. That works: they share the space."
-#: Said as folders are chosen that hold nothing.
-EMPTY = "{folders} {verb} empty now. New titles go there."
+#: Said as folders are chosen that hold nothing, of ``{which}``: no path, as nothing is wrong.
+EMPTY = "{which} empty now. New titles go there."
 # The ``engine_meta`` key, before the path, of what is known of a folder: one of these words, with
 # ``:`` and what its marker said then, where that is known.
 _SEEN = "library_seen:"
@@ -79,7 +77,6 @@ _looks: DiskReads[Look] = DiskReads(16, late_ttl=150.0)
 # Since when each folder has given no answer.
 _silent: dict[str, float] = {}
 _written: DiskReads[tuple[bool, str]] = DiskReads(16, keeps=False)
-_devices: DiskReads[int] = DiskReads(16)
 
 
 class Look(NamedTuple):
@@ -310,23 +307,24 @@ def choose(
 
 def said_of_choice(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str]:
     """What to tell a person of the library *folders* they have just chosen: a sentence for each
-    that cannot be used, and at most one for all the others."""
-    said, shared, empty = [], [], []
-    for folder, found in _looks.read_all(folders, _look).items():
+    that cannot be used, and one more where some of the others are empty."""
+    said, empty = [], 0
+    looks = _looks.read_all(folders, _look)
+    for folder, found in looks.items():
         if found is None or _is_unanswered(conn, folder, found):
             said.append(WAKING.format(folder=folder))
         elif is_away(conn, folder, found):
             said.append(why_away(conn, folder))
         elif not found.writable:
             said.append((READ_ONLY if found.holds else UNMARKED).format(folder=folder))
-        elif _is_on_our_disk(conn, folder):
-            shared.append(folder)
         elif not found.holds:
-            empty.append(folder)
-    if these := shared or empty:
-        words = SHARED if shared else EMPTY
-        verb = "is" if len(these) == 1 else "are"
-        said.append(words.format(folders=" and ".join(these), verb=verb))
+            empty += 1
+    if empty:
+        if empty == len(looks):
+            which = "Your library folder is" if empty == 1 else "Your library folders are"
+        else:
+            which = f"{'One' if empty == 1 else 'Some'} of your library folders {'is' if empty == 1 else 'are'}"
+        said.append(EMPTY.format(which=which))
     return said
 
 
@@ -334,17 +332,6 @@ def _is_unanswered(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     """Whether *folder*, just chosen, is still without its marker as its disk is slow to write."""
     noted = _noted(conn, folder)[0]
     return noted in ("", _WAS_EMPTY) and _is_empty(seen) and not seen.marked
-
-
-def _is_on_our_disk(conn: sqlite3.Connection, folder: str) -> bool:
-    database = next(
-        (row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main"), ""
-    )
-    found = _devices.read(folder, lambda path: os.stat(path).st_dev)
-    try:
-        return found in [os.stat(path).st_dev for path in ("/", database or "/")]
-    except OSError:
-        return False
 
 
 def _note(conn: sqlite3.Connection, folder: str, value: str) -> None:

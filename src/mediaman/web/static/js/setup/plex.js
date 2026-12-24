@@ -47,6 +47,18 @@
   /* What is saved stands even where reading it back fails. */
   function reread(ctx) { return ctx.reload().catch(function () {}); }
 
+  /* A sentence of a saved folder names it only where a person has to act on it. */
+  function namesFolder(words) { return words.indexOf('/') > -1; }
+
+  /* The end of a long path says which folder it is, and fits a phone. */
+  function shortly(words, libraries) {
+    libraries.forEach(function (l) {
+      var folder = l.folder.replace(/\/+$/, ''), parts = folder.split('/').filter(Boolean);
+      if (parts.length > 2) words = words.split(folder).join('…/' + parts.slice(-2).join('/'));
+    });
+    return words;
+  }
+
   function button(words, cls, attrs) {
     return '<button type="' + (attrs ? 'button' : 'submit') + '" class="btn btn--' + cls + ' btn--lg"' + (attrs || '') + '>' + words + '</button>';
   }
@@ -318,7 +330,19 @@
       (l.seen && !l.typed ? '' : '<div class="fs-lib__lost"' + (l.on ? '' : ' hidden') + '>' + folderField(l, !l.seen, l.typed || '') + '</div>') + '</div>';
   }
 
+  /* Saved, with folders to see to: they stand in the row, over no form, until it is gone on from. */
+  function saved(body, d) {
+    return {
+      html: d.kept.map(function (words) { return ui.msg('Check this folder', esc(words)); }).join(''),
+      acts: button('Continue', 'primary', ' data-continue'),
+      wire: function (form) {
+        form.querySelector('[data-continue]').addEventListener('click', function () { body.done(d.done); });
+      },
+    };
+  }
+
   function libs(body, d) {
+    if (d.kept) return saved(body, d);
     var other = button('Use another server', 'ghost', ' data-go="ask" data-dir="-1"');
     var again = button('Look again', 'primary', ' data-go="libs"');
     if (!d.got && !d.err) {
@@ -389,10 +413,17 @@
       var chosen = { libraries: on.map(function (l) { return { id: l.id, kind: l.kind, folder: l.typed || l.folder }; }) };
       reauth(function () { return MM.api.post('/api/setup/libraries', chosen); }, KEEP).then(function (got) {
         folders = {};
+        var said = got.said || [], done = (got.server || 'Plex') + ' is connected';
+        var kept = live() && body.ctx.place === 'setup' ? said.filter(namesFolder) : [];
+        said.forEach(function (words) { if (kept.indexOf(words) < 0) window.UIFeedback.toast(words); });
+        if (kept.length) {
+          move(body, 'libs', { kept: kept.map(function (words) { return shortly(words, chosen.libraries); }), done: done });
+          reread(body.ctx);
+          return;
+        }
         /* The page reads its state again as the part is done. */
-        if (live()) body.done((got.server || 'Plex') + ' is connected');
+        if (live()) body.done(done);
         else reread(body.ctx);
-        (got.said || []).forEach(function (words) { window.UIFeedback.toast(words); });
       }, function (err) {
         if (!live()) return;
         undo();

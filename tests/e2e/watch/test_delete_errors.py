@@ -132,20 +132,18 @@ def test_a_refused_delete_is_still_told_where_its_title_was_closed_meanwhile(
         capture.close(page)
 
 
-# Its quality can be chosen only where a library has rules.
-@pytest.mark.parametrize("watch_state", ["files"], indirect=True)
 @pytest.mark.parametrize("viewport", ["768", "1280"])
 def test_messages_on_a_title_stay_where_they_stand(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
     page = _open(browser, watch_state, viewport, FILM)
     try:
-        page.wait_for_selector(".adm-side :is([data-k='manage'], [data-k='quality']):visible")
+        page.wait_for_selector(".adm-side :is([data-k='manage'], [data-k='keep']):visible")
         # With the title's sheet open, as after a choice made in it.
         if page.locator(".adm-one").is_visible():
             page.locator(".adm-one").click()
         else:
-            page.locator(".adm-card [data-k='quality']").click()
+            page.locator(".adm-card [data-k='keep']").click()
         page.wait_for_selector("#title-sheet")
         page.evaluate(_UNDO)
         page.wait_for_selector(".ui-toast--undo.is-visible")

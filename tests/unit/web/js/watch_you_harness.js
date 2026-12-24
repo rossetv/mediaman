@@ -529,6 +529,68 @@ const scenarios = {
     await p.settle();
     return p.at();
   },
+  // A view opened from a title's page: the bar names the title, and each way back leads to it.
+  async fromATitle() {
+    const view = 'settings/files/title-movie-1';
+    const out = {};
+    for (const wide of [false, true]) {
+      const p = open('/', { wide });
+      p.ctx.MM.settings = { files: { title: (path) => 'View ' + path.split('/').pop() } };
+      p.ctx.MMWatch.address.push(null, '/#title=movie-1');
+      const at = p.at();
+      const ways = { up: () => p.click('up'), escape: () => p.key('Escape'), view: () => p.you.up(), x: () => p.click('x') };
+      for (const name of Object.keys(ways)) {
+        p.you.go(view, { from: 'Quarry' });
+        await p.settle();
+        const label = p.$('up-label').textContent;
+        await ways[name]();
+        await p.settle();
+        out[name + (wide ? ' wide' : '')] = [label, p.at() === at, p.you.shown('settings'), p.tab.entries.length];
+      }
+      // Within the section it goes one view up, and Back still leads to the title.
+      p.you.go(view, { from: 'Quarry' });
+      await p.settle();
+      p.you.up(true);
+      await p.settle();
+      const above = [p.at(), p.$('up-label').textContent];
+      await p.click('up');
+      out['within' + (wide ? ' wide' : '')] = above.concat(p.at() === at);
+    }
+    return out;
+  },
+  // What is unsaved is asked about on the way back to the title too.
+  async fromATitleUnsaved() {
+    const p = open('/');
+    p.ctx.MMWatch.address.push(null, '/#title=movie-1');
+    const at = p.at();
+    let dirty = true;
+    p.you.guard('settings', { dirty: () => dirty, discard: () => { dirty = false; } });
+    p.you.go('settings/files/title-movie-1', { from: 'Quarry' });
+    await p.settle();
+    await p.click('up');
+    const asked = [!!p.asked(), p.at() === at];
+    await p.answer(true);
+    return { asked, back: p.at() === at };
+  },
+  // Opened from the sheet of a title's page on a phone, whose entry of the history it takes.
+  async fromATitlesSheet() {
+    const p = open('/');
+    p.ctx.MMWatch.address.push(null, '/#title=movie-1');
+    const at = p.at();
+    p.ctx.history.pushState({ ...p.ctx.history.state, mmSheet: 1 }, '', at);
+    p.you.go('settings/files/title-movie-1', { from: 'Quarry' });
+    await p.settle();
+    const entries = p.tab.entries.length;
+    await p.click('up');
+    // Loaded again with its sheet open, a page stands on that sheet's entry, and its next sheet counts on from it.
+    const q = open('/');
+    q.ctx.MMWatch.address.push(null, '/#title=movie-1');
+    for (const n of [1, 2]) q.ctx.history.pushState({ ...q.ctx.history.state, mmSheet: n }, '', at);
+    q.you.go('settings/files/title-movie-1', { from: 'Quarry' });
+    await q.settle();
+    await q.click('up');
+    return { entries, back: p.at() === at, sheet: p.ctx.history.state.mmSheet || null, reloaded: [q.at() === at, q.ctx.history.state.mmSheet] };
+  },
   // A press that starts in the panel and ends on the veil is a drag, not a way out; one on the veil is.
   async veilDrag() {
     const p = open('/');

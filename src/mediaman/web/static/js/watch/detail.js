@@ -636,6 +636,7 @@
     cur.at = root.scrollTop;
     cur.seasonsOpen = window.MM.title.seasons.kept();
     cur.focus = focusKey();
+    cur.row = focused() && focused().getAttribute('data-k');
     cur.ring = !!document.activeElement && document.activeElement.matches(':focus-visible');
     delete kept[cur.ref];
     kept[cur.ref] = cur;
@@ -691,6 +692,7 @@
     root.classList.remove('is-aside');
     cast.land(c.focus);
     if (c.focus) restoreFocus(c.focus, c.ring);
+    else if (byRow(c.row)) byRow(c.row).focus({ preventScroll: true, focusVisible: c.ring });
     else titleEl.focus({ preventScroll: true });
     watchNow(c);
     refresh(true);
@@ -2260,9 +2262,13 @@
   function refocus(was) {
     if (!was || was === root || !root.hidden && root.contains(document.activeElement)) return;
     function shown(n) { return n && root.contains(n) && n.getClientRects().length ? n : null; }
-    var k = was.getAttribute && was.getAttribute('data-k');
-    var to = shown(was) || (k && toArray(root.querySelectorAll('[data-k="' + k + '"]')).filter(shown)[0]) || titleEl;
+    var to = shown(was) || byRow(was.getAttribute && was.getAttribute('data-k')) || titleEl;
     to.focus({ preventScroll: true });
+  }
+
+  /* The control with the data-k *k* that is on show, as both an admin's list and its one row can be drawn. */
+  function byRow(k) {
+    return k && toArray(root.querySelectorAll('[data-k="' + k + '"]')).filter(function (n) { return n.getClientRects().length; })[0];
   }
 
   function focused() { return root.contains(document.activeElement) ? document.activeElement : null; }

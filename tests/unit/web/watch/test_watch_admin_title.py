@@ -523,10 +523,14 @@ def test_the_card_lists_every_season_the_library_or_the_engine_has(admin, librar
     assert told["files"] == 1
 
 
+def _highest(told):
+    return [rules["max_quality"] for rules in told["engine"]["quality"]]
+
+
 def test_every_title_says_its_quality_before_it_is_asked_for_too(admin, library, engine):
     film = _facts(admin, "tmdb-movie-88")
-    assert (film["engine"]["library_profile"], film["engine"]["profiles"]) == ("Films HD", [])
-    assert _facts(admin, "tmdb-tv-70")["engine"]["library_profile"] == "Shows HD"
+    assert (_highest(film), film["engine"]["quality_page"]) == (["Bluray-1080p"], None)
+    assert _highest(_facts(admin, "tmdb-tv-70")) == ["Bluray-1080p"]
     # Only its asking settles whether a show goes with the anime.
     library.execute(
         "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id, root_folder_id)"
@@ -536,37 +540,50 @@ def test_every_title_says_its_quality_before_it_is_asked_for_too(admin, library,
     genres = {"genres": ["Animation"], "tmdb_seasons": []}
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(catalog, "held_details", lambda *_a: genres)
-        told = _facts(admin, "tmdb-tv-70")["engine"]["library_profile"]
-    assert told == "Shows HD or Shows small"
+        told = _facts(admin, "tmdb-tv-70")
+    assert _highest(told) == ["Bluray-1080p", "WEBDL-1080p"]
 
 
-def test_the_card_names_the_rules_a_title_may_take(admin, library, engine):
-    library.execute(
-        "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id) VALUES"
-        " ('2', 'tv', 42)"
-    )
+def test_the_card_says_the_quality_a_title_gets_and_where_it_is_set(admin, library, engine):
+    told = _facts(admin, "show-500")
+    assert told["engine"]["quality"] == [
+        {"min_quality": "HDTV-720p", "cutoff_quality": "WEBDL-1080p",
+         "max_quality": "Bluray-1080p", "upgrades_allowed": True}
+    ]  # fmt: skip
+    assert told["engine"]["quality_page"] == "settings/files/title-tv-601"
+    assert told["engine"]["own_quality"] is False
+
+    engine.set_overrides(TitleKey("tv", 601), Overrides(quality_profile_id=42))
+    told = _facts(admin, "show-500")
+    assert (_highest(told), told["engine"]["own_quality"]) == (["WEBDL-1080p"], True)
+
+    engine.set_overrides(TitleKey("tv", 601), Overrides())
+    library.execute("UPDATE engine_library_settings SET profile_id = NULL")
     library.commit()
-
-    told = _facts(admin, "show-500")["engine"]
-
-    assert (told["profile_id"], told["library_profile"]) == (None, "Shows HD")
-    assert told["profiles"] == [
-        {"id": 41, "name": "Shows HD", "upgrades": True},
-        {"id": 42, "name": "Shows small", "upgrades": False},
-    ]
+    told = _facts(admin, "show-500")
+    assert (_highest(told), told["engine"]["quality_page"]) == ([], "settings/files/title-tv-601")
 
 
-def test_the_card_offers_a_set_no_library_uses_only_to_the_title_that_has_it(
-    admin, library, engine
+@pytest.mark.parametrize(
+    ("overrides", "own"),
+    [
+        # Its library's own rules by name, or what they say already, change nothing.
+        (Overrides(quality_profile_id=41), False),
+        (Overrides(dolby_vision_allowed=True), False),
+        (Overrides(dolby_vision_allowed=False), True),
+        (Overrides(refused_terms=("dubbed",)), True),
+    ],
+)
+def test_a_quality_is_the_titles_own_where_it_differs_from_its_librarys(
+    admin, library, engine, overrides, own
 ):
-    def offered():
-        return [p["id"] for p in _facts(admin, "show-500")["engine"]["profiles"]]
+    library.execute("UPDATE engine_quality_profiles SET dolby_vision_allowed = 1")
+    library.commit()
+    engine.set_overrides(TitleKey("tv", 601), overrides)
 
-    # 42 is what one other title was given.
-    assert offered() == [41]
-    key = TitleKey("tv", 601)
-    engine.set_overrides(key, Overrides(quality_profile_id=42))
-    assert offered() == [41, 42]
+    told = _facts(admin, "show-500")
+
+    assert (_highest(told), told["engine"]["own_quality"]) == (["Bluray-1080p"], own)
 
 
 def test_seasons_of_a_show_whose_title_is_this_shows_key_are_not_offered(admin, library, engine):

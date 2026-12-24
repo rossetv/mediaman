@@ -1,6 +1,6 @@
 /**
- * settings/files/meter.js — the qualities as the page draws them: their plain names, a bar for
- * each name, the four quick choices and the picture of a range that can be dragged.
+ * settings/files/meter.js — the qualities as the page draws them: a bar for each of their plain
+ * names (core/quality-words.js) and the picture of a range that can be dragged.
  *
  * A bar can stand for several of the server's qualities. Rules keep the exact one they have
  * while their grip stays on its bar, so an imported value is never rewritten by a look.
@@ -13,51 +13,18 @@
   'use strict';
 
   var F = window.MM.settings.files;
-  var CINEMA = ['Filmed in a cinema', 'SD'];
-  var NAMES = {
-    'WORKPRINT': CINEMA, 'CAM': CINEMA, 'TELESYNC': CINEMA, 'TELECINE': CINEMA, 'REGIONAL': CINEMA, 'DVDSCR': CINEMA,
-    'SDTV': ['SD TV recording', 'SD'],
-    'WEBRip-480p': ['480p streaming', 'SD'], 'WEBDL-480p': ['480p streaming', 'SD'],
-    'DVD': ['DVD', 'SD'],
-    'DVD-R': ['DVD, untouched', 'SD'],
-    'Bluray-480p': ['480p Blu-ray', 'SD'],
-    'Bluray-576p': ['576p Blu-ray', 'SD'],
-    'HDTV-720p': ['720p TV recording', '720p'],
-    'WEBRip-720p': ['720p streaming', '720p'], 'WEBDL-720p': ['720p streaming', '720p'],
-    'Bluray-720p': ['720p Blu-ray', '720p'],
-    'HDTV-1080p': ['1080p TV recording', '1080p'],
-    'WEBRip-1080p': ['1080p streaming', '1080p'], 'WEBDL-1080p': ['1080p streaming', '1080p'],
-    'Bluray-1080p': ['1080p Blu-ray', '1080p'],
-    'Remux-1080p': ['1080p untouched', '1080p'],
-    'HDTV-2160p': ['4K TV recording', '4K'],
-    'WEBRip-2160p': ['4K streaming', '4K'], 'WEBDL-2160p': ['4K streaming', '4K'],
-    'Bluray-2160p': ['4K Blu-ray', '4K'],
-    'Remux-2160p': ['4K untouched', '4K']
-  };
+  var words = window.MM.quality;
   var GROUPS = ['SD', '720p', '1080p', '4K'];
   var FIELDS = ['min_quality', 'cutoff_quality', 'max_quality'];
-
-  function choice(id, name, min, stop, max) {
-    return { id: id, name: name, min_quality: min, cutoff_quality: stop, max_quality: max };
-  }
-
-  var PICKS = [
-    choice('small', 'Small', 'DVD', 'WEBDL-720p', 'Bluray-720p'),
-    choice('hd', 'Full HD', 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p'),
-    choice('uhd', '4K', 'WEBDL-1080p', 'Bluray-2160p', 'Bluray-2160p'),
-    choice('best', 'Best', 'Bluray-1080p', 'Remux-2160p', 'Remux-2160p')
-  ];
-
-  function qualityName(name) { return (NAMES[name] || [name])[0]; }
 
   /* The bars of *list* (worst first): {label, group, names}. */
   function of(list) {
     var out = [];
     list.forEach(function (q) {
-      var label = qualityName(q.name);
+      var label = words.name(q.name);
       var last = out[out.length - 1];
       if (last && last.label === label) last.names.push(q.name);
-      else out.push({ label: label, group: (NAMES[q.name] || [label, '1080p'])[1], names: [q.name] });
+      else out.push({ label: label, group: words.group(q.name), names: [q.name] });
     });
     return out;
   }
@@ -109,27 +76,8 @@
   }
 
   function pick(rules, list, id) {
-    var chosen = PICKS.filter(function (p) { return p.id === id; })[0];
+    var chosen = words.picks.filter(function (p) { return p.id === id; })[0];
     return place(rules, list, places(chosen, of(list)));
-  }
-
-  /* The quick choice the rules are, or null. */
-  function pickOf(rules, list) {
-    var bars = of(list);
-    var at = places(rules, bars);
-    return PICKS.filter(function (p) {
-      var its = places(p, bars);
-      return its[0] === at[0] && its[2] === at[2] && (!rules.upgrades_allowed || its[1] === at[1]);
-    })[0] || null;
-  }
-
-  function word(rules, list) {
-    var chosen = pickOf(rules, list);
-    if (chosen) return chosen.name;
-    var bars = of(list);
-    var low = bars[index(bars, rules.min_quality)].group;
-    var high = bars[index(bars, rules.max_quality)].group;
-    return low === high ? low : low + ' to ' + high;
   }
 
   function height(i, n) { return Math.round(24 + 76 * Math.pow(i / (n - 1), 1.1)); }
@@ -283,7 +231,7 @@
     return { el: el, sync: sync };
   }
 
-  F.qualityName = qualityName;
-  F.bars = { of: of, index: index, picks: PICKS, pick: pick, pickOf: pickOf, move: move, word: word, mini: mini, options: options };
+  F.qualityName = words.name;
+  F.bars = { of: of, index: index, picks: words.picks, pick: pick, pickOf: words.pickOf, move: move, word: words.word, mini: mini, options: options };
   F.meter = meter;
 })();

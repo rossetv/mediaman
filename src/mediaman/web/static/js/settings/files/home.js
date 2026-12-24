@@ -134,7 +134,7 @@
     var at = entry ? folder(entry) : as.path && { path: as.path, root: null };
     var wrong = trouble(id);
     var sub = wrong ? '<span class="' + (wrong.bad ? 'stxf-bad' : 'stxf-warn') + '">' + F.esc(wrong.bad || wrong.warn) + '</span>'
-      : F.esc(F.bars.word(rules, F.data.qualities[kind]) + ' · ' + (at ? at.path : ''));
+      : F.esc(F.bars.word(rules) + ' · ' + (at ? at.path : ''));
     var root = at && at.root;
     var free = !wrong && root && root.free_bytes !== null ? '<span class="stxf-free">' + F.effect.size(root.free_bytes) + ' free</span>' : '';
     var look = TILES[as.kind] || TILES.tv;
