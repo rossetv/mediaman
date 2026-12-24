@@ -348,8 +348,8 @@ const scenarios = {
       section: at('/?you=settings#setg-libraries'),
       card: at('/?you=settings#intg-openai'),
       plex: at('/?you=profile#plex'),
-      unknown: at('/?you=nowhere'),
-      history: at('/?you=history'),
+      unknown: at('/?you=nowhere&h=q%3Dx'),
+      history: at('/?you=history&h=action%3Dplays'),
       viewer: at('/?you=settings&q=dune#setg-users', { viewer: true }),
     };
   },
@@ -440,7 +440,7 @@ const scenarios = {
       await p.settle();
       return p.assigned;
     };
-    return { plain: await at('/?you=settings/libraries'), hash: await at('/?you=settings/libraries#title=movie-1') };
+    return { plain: await at('/?you=settings/libraries'), hash: await at('/?you=settings/libraries&h=q%3Dx#title=movie-1') };
   },
 
   async didNotLoad() {
@@ -741,8 +741,15 @@ const scenarios = {
     return { assets: p.assets, lost: p.lost() };
   },
 
+  // History is asked for with only its own keys from h.
+  async historyKeys() {
+    const p = open('/?you=history&h=action%3Dplays%26pane%3D0%26evil%3D1');
+    await p.settle();
+    return p.fetched;
+  },
+
   // Profile is fetched once the page is idle, and History and Settings once the hub is on show; each
-  // fetched ahead is used, not fetched again.
+  // fetched ahead is used, not fetched again, unless History's filters changed meanwhile.
   async prefetch() {
     const run = async (viewer) => {
       const p = open('/', { viewer });

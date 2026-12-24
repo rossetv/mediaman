@@ -10,6 +10,7 @@ from tests.unit.web._css import rules, style, token
 
 FLOORED_SHEETS = [
     "_watch_detail.css",
+    "_history.css",
     "_settings_pg_panels.css",
     "_profile.css",
     "_watch_space.css",
@@ -75,7 +76,7 @@ SHEET_ORDER = [
     "_base",
     "_forms",
     "_search_field",
-    "_activity",
+    "_history",
     "_modal",
     "_login",
     "_nav",
@@ -128,6 +129,11 @@ FLOORS = {
         "ttl-rating--meta",
     ],
     (".ttl .watch-ep__state", "_watch_detail.css"): ["watch-ep__state--active"],
+    (".hx-day__top.is-stuck", "_history.css"): ["is-pushed"],
+    (
+        '.hx-tools.is-stuck :is(.hx-search input, .hx-group:not([aria-pressed="true"]), .hx-chip)',
+        "_history.css",
+    ): ["hx-group", "hx-chip", "is-set"],
     (".setg-pg .glyph", "_settings_pg_panels.css"): [
         f"gy-{brand}"
         for brand in (
@@ -225,3 +231,9 @@ def test_no_rule_for_a_floored_chip_s_own_classes_wipes_the_floor(floored: str, 
         and (_specificity(selector), pos) > (weight, where)
     ]
     assert not wiping, wiping
+
+
+def test_a_filter_chip_button_answers_a_tap_over_the_chip_s_own_rim() -> None:
+    rim = style(".hx-chip > button::after", "_history.css", "(pointer: coarse)")
+    assert rim["position"] == "absolute"
+    assert rim["inset"] == "-1px 0"

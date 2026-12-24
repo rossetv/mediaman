@@ -19,8 +19,7 @@ from mediaman.domain.library.metadata import _plex_session
 from mediaman.domain.library.metadata import plex as plex_module
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
-from mediaman.web.repository import activity
-from mediaman.web.repository.history import Viewer
+from mediaman.web.repository.history import Filters, Viewer, history_page
 from mediaman.web.routes import history
 from tests.helpers.factories import insert_settings
 
@@ -501,11 +500,9 @@ def test_activity_and_the_events_say_what_was_put_right(conn, film, run):
     row = conn.execute("SELECT * FROM audit_log WHERE action = 'plex_match_mended'").fetchone()
 
     viewer = Viewer(1, "ann", STAMP, is_admin=True)
-    [day] = activity.days(conn, viewer, datetime.now(UTC), UTC)
-    [line] = day.lines
-    assert f"{line.before} {line.title} {line.after}" == (
-        "Plex had Salt Road under another title. Put right."
-    )
+    assert [e.id for e in history_page(conn, viewer, Filters(action="scans")).entries] == [
+        row["id"]
+    ]
     said = history.describe(
         event_id=row["id"], action=row["action"], detail=row["detail"], actor=None,
         action_label=history.ACTION_LABELS[row["action"]], created_at=row["created_at"],

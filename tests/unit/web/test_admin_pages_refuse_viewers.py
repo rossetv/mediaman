@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.web.routes.activity import router as activity_router
 from mediaman.web.routes.dashboard import router as dashboard_router
+from mediaman.web.routes.history import router as history_router
 from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.settings import router as settings_router
 
 
 @pytest.mark.parametrize("path", ["/library", "/settings"])
 def test_a_viewer_is_sent_to_watch_from_each_admin_page(app_factory, viewer_client, conn, path):
-    app = app_factory(dashboard_router, library_router, activity_router, settings_router, conn=conn)
+    app = app_factory(dashboard_router, library_router, history_router, settings_router, conn=conn)
 
     resp = viewer_client(app, conn).get(path, follow_redirects=False)
 
@@ -30,7 +30,7 @@ def test_a_viewer_is_sent_to_watch_from_each_admin_page(app_factory, viewer_clie
 def test_no_session_still_goes_to_login(app_factory, conn, path, login):
     from fastapi.testclient import TestClient
 
-    app = app_factory(dashboard_router, library_router, activity_router, settings_router, conn=conn)
+    app = app_factory(dashboard_router, library_router, history_router, settings_router, conn=conn)
 
     resp = TestClient(app).get(path, follow_redirects=False)
 

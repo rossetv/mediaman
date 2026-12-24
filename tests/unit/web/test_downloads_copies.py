@@ -573,13 +573,11 @@ def test_a_chosen_copy_is_on_record_and_so_is_its_failing(home, conn, engine, ad
 
     def lines():
         viewer = Viewer(1, "alex", "2026-01-01", is_admin=True)
-        days = activity.days(conn, viewer, NOW, UTC)
-        return {(line.before, line.more) for day in days for line in day.lines}
+        return {(line.before, line.why) for line in activity.outcomes(conn, viewer, UTC)}
 
-    assert ("You chose a copy of", OTHER) in lines()
     history = history_page(conn, viewer_for(conn, "alex"), Filters(action="downloads"))
-    (told,) = [_build_item(entry)["detail"] for entry in history.entries]
-    assert OTHER in told and "[ref" not in told
+    (told,) = [_build_item(entry) for entry in history.entries]
+    assert told["summary"] == OTHER and "[ref" not in told["detail"]
     choice = engine().last_choice(title)
     assert (choice.release, choice.here, choice.no_good) == (OTHER, False, "")
 
@@ -665,8 +663,5 @@ def test_a_stop_of_a_copy_chosen_by_hand_is_one_line_in_activity(
     stopped = admin.post(f"/api/downloads/{key}/stop", json={})
 
     assert stopped.status_code == 200, stopped.text
-    days = activity.days(conn, viewer_for(conn, "alex"), datetime.now(UTC), UTC)
-    assert sorted(line.before for day in days for line in day.lines) == [
-        "You cancelled",
-        "You chose a copy of",
-    ]
+    told = history_page(conn, viewer_for(conn, "alex"), Filters(action="downloads"))
+    assert sorted(entry.action for entry in told.entries) == ["copy_chosen", "download_cancelled"]

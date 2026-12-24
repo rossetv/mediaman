@@ -14,6 +14,7 @@ from typing import Literal
 
 from mediaman.domain.ai.picks.styles import Choice, read_choices
 from mediaman.domain.ai.picks.taste_portrait import Lane, Offer, Stored, read_portrait, taken_in
+from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.shared.format import format_day_month
 from mediaman.shared.time import parse_iso_strict_utc
 from mediaman.web.repository import history as repo
@@ -139,6 +140,8 @@ class Listing:
     total: int
     entries: list[repo.Entry]
     next_cursor: str | None
+    #: The event asked for, when it is on this page.
+    open_id: int | None = None
 
 
 def pages(total: int, per_page: int) -> int:
@@ -164,6 +167,31 @@ def read_page(
     return Listing(page, total, found.entries, found.next_cursor)
 
 
+def _page_of_event(
+    conn: sqlite3.Connection,
+    viewer: repo.Viewer,
+    filters: repo.Filters,
+    event_id: int,
+    per_page: int,
+) -> int | None:
+    """The page that holds *event_id*; None when *viewer* may not see it or a filter hides it."""
+    event = repo.event_for(conn, viewer, event_id)
+    if event is None:
+        return None
+    since = repo.parse_filters(since=event.created_at).since
+    if since is None:
+        return None
+    from_then = replace(filters, since=since)
+    before = repo.history_page(conn, viewer, from_then, per_page=1).total or 0
+    # Less what shares the event's moment and is listed from it on.
+    cursor: str | None = repo.cursor_of(event)
+    while cursor:
+        rest = repo.history_page(conn, viewer, from_then, cursor=cursor, per_page=repo.PER_PAGE_MAX)
+        before -= len(rest.entries)
+        cursor = rest.next_cursor
+    return before // per_page + 1
+
+
 def history(
     conn: sqlite3.Connection,
     viewer: repo.Viewer,
@@ -172,12 +200,14 @@ def history(
     scope: HistoryScope = "own",
     per_page: int = 25,
     filters: repo.Filters | None = None,
+    event: str = "",
 ) -> Listing:
     """A page of what *viewer* did, newest first; with scope "everyone", of everyone: an admin's
     only. A page past the last reads the last.
 
     *filters*: the caller's own, in place of the scope's; the role check holds with them, and
-    the repository shows a non-admin only their own rows whatever the filters say."""
+    the repository shows a non-admin only their own rows whatever the filters say. *event*: an event's id, to read the page that holds it when there is
+    one."""
     page = max(1, page)
     per_page = max(1, min(per_page, repo.PER_PAGE_MAX))
     if scope == "everyone" and not viewer.is_admin:
@@ -186,6 +216,12 @@ def history(
         filters = repo.Filters()
         if scope == "own":
             filters = replace(filters, user=repo.Who("account", viewer.username).value)
+    event_id = int(event) if event.isdecimal() and len(event) < 19 else None
+    held = event_id and _page_of_event(conn, viewer, filters, event_id, per_page)
+    if held:
+        listing = read_page(conn, viewer, filters, held, per_page)
+        if any(isinstance(e, AuditRow) and e.id == event_id for e in listing.entries):
+            return replace(listing, open_id=event_id)
     listing = read_page(conn, viewer, filters, page, per_page)
     last = pages(listing.total, per_page)
     return read_page(conn, viewer, filters, last, per_page) if listing.page > last else listing

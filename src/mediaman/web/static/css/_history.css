@@ -1,0 +1,570 @@
+/* ACTIVITY — the pane over Watch (panes/_history.html): its search and filters (`.hx-*`), and the rows
+   (`.hist*`), each a line that opens into the full event details. The pane's view scrolls;
+   the tools stick to its top. */
+
+/* Clear of the tools and of a day's head stuck under them. --hx-tools is the tools' height, which history.js keeps; the fallback is their height on one line of pills. */
+.you-view[data-view="history"] { padding-top: 0; scroll-padding-top: calc(var(--hx-tools, 160px) + 48px); }
+/* What the keyboard comes to clears the tools; while the focus is in them, nothing moves. */
+.you-view[data-view="history"]:has(.hx-tools:focus-within) { scroll-padding-top: 0; }
+/* The view sets the sides; the page's container adds none of its own. */
+.you-view[data-view="history"] > .container { max-width: none; margin: 0; padding: 0; }
+
+/* No fill over its card's: on glass nothing is opaque, and a second veil only greys its quiet words. */
+.hist { position: relative; }
+.hist + .hist::before { content: ""; position: absolute; z-index: 1; top: 0; right: 0; left: 70px; border-top: 1px solid var(--hair); }
+.hist-sum { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px; cursor: pointer; list-style: none; -webkit-tap-highlight-color: transparent; transition: background-color var(--dur-fast) var(--ease-out); }
+.hist-sum::-webkit-details-marker { display: none; }
+.hist-sum:focus-visible { outline-offset: -2px; }
+/* A touch leaves no hover behind; a press shows at once and lets go slowly. */
+@media (hover: hover) {
+  .hist-sum:hover { background: var(--s2); }
+}
+/* A row lights one step over its card's glass, open or pressed: a second step would be too light
+   for its quiet and red words over a white page. */
+.hist[open] > .hist-sum { background: var(--s2); }
+.hist-sum:active { background: var(--s2); transition-duration: 0s; }
+.hist-date { flex: none; font-size: calc(13rem / 17); color: var(--t3); letter-spacing: -.01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hist-msg { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; line-height: 1.3; color: var(--t2); }
+.hist-msg b { color: var(--t1); font-weight: 600; }
+.hist-chev { flex: none; display: grid; place-items: center; width: 14px; margin-left: -4px; font-size: 11px; color: var(--t4); transition: transform var(--dur) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.hist[open]:not(.is-closing) > .hist-sum .hist-chev { transform: rotate(180deg); color: var(--t2); }
+.hist[open] > .hist-sum .hist-date { color: var(--t2); }
+
+.hist-body { padding: 4px 14px 14px 70px; background: var(--s2); }
+.hist[open] > .hist-body { animation: hist-open var(--dur) var(--ease-out); }
+.hist.is-closing > .hist-body { animation: hist-close var(--dur-fast) ease-in forwards; }
+/* The rows below slide by the body's height on this same timing (history.js), and draw no fill: so
+   the body is uncovered from its top down as they go, its foot always level with their top, and
+   never shows through them. */
+@keyframes hist-open  { from { opacity: 0; clip-path: inset(0 0 100% 0); } to { opacity: 1; clip-path: inset(0); } }
+@keyframes hist-close { from { opacity: 1; clip-path: inset(0); } to { opacity: 0; clip-path: inset(0 0 100% 0); } }
+
+.hist-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: calc(13rem / 17); }
+.hist-field { display: contents; }
+.hist-field dt { color: var(--t3); }
+.hist-field dd { margin: 0; color: var(--t1); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.hist-field dd.is-empty { color: var(--t3); }
+/* What was stored, as it was stored. */
+.hx-rec {
+  display: block;
+  max-height: 14em;
+  margin-top: 2px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--s2);
+  color: var(--t2);
+  font: calc(12rem / 17)/1.5 'SF Mono', Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The tools: the search, the kinds of event, the filters and the count. */
+.hx-tools {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 -20px;
+  padding: 4px 20px 12px;
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur) var(--ease-out), -webkit-backdrop-filter var(--dur) var(--ease-out), backdrop-filter var(--dur) var(--ease-out);
+}
+.hx-tools[hidden] { display: none; }
+/* Once the list passes under them, the tools and a day's head stuck below them blur it, so its words
+   never show through theirs. Blur alone, as the save bar: the pane's glass under them is already
+   darkened once, and a tint here would darken it twice into a band. The blur eases in from none. */
+.hx-tools.is-stuck,
+.hx-day__top.is-stuck {
+  background-color: var(--g-stuck);
+  -webkit-backdrop-filter: blur(var(--g-blur));
+  backdrop-filter: blur(var(--g-blur));
+}
+.hx-tools.is-stuck { border-bottom-color: var(--hair); }
+/* A day's head is words alone, and a picture blurred under them can be near white: they sit on a floor. */
+.hx-day__top.is-stuck { background-image: var(--g-chip-floor); background-repeat: no-repeat; }
+/* What passes under is lighter than the glass, the blur being all the band adds: the field and the
+   pills, whose words sit on a veil, take a floor under it there, so those words still hold. */
+.hx-tools.is-stuck :is(.hx-search input, .hx-group:not([aria-pressed="true"]), .hx-chip) { background-image: var(--g-chip-floor); background-repeat: no-repeat; }
+/* A day's head stuck under the tools draws the line instead. */
+.hx-tools.is-stuck.has-day { border-bottom-color: transparent; }
+.hx-groups {
+  display: flex;
+  gap: 6px;
+  /* Room above and below for the keyboard's ring (2 px, 2 px out), which the sideways scroll would cut. */
+  margin: -4px -20px;
+  padding: 4px 20px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  /* The kinds fade out at the sides rather than end cut flat. */
+  -webkit-mask-image: linear-gradient(90deg, transparent var(--hx-clear-l, 0px), #000 var(--hx-fade-l, 16px), #000 calc(100% - var(--hx-fade-r, 20px)), transparent calc(100% - var(--hx-clear-r, 0px)));
+  mask-image: linear-gradient(90deg, transparent var(--hx-clear-l, 0px), #000 var(--hx-fade-l, 16px), #000 calc(100% - var(--hx-fade-r, 20px)), transparent calc(100% - var(--hx-clear-r, 0px)));
+}
+.hx-groups::-webkit-scrollbar { display: none; }
+/* A mouse's arrows at the ends of the row, where more kinds are past its fade; touch swipes. */
+.hx-kinds-arrow { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  /* Under an arrow the pills have faded out by its middle, so its chevron stands clear. */
+  .hx-groups.has-prev { --hx-clear-l: 36px; --hx-fade-l: 76px; }
+  .hx-groups.has-next { --hx-clear-r: 36px; --hx-fade-r: 76px; }
+  .hx-kinds-arrow {
+    position: absolute;
+    z-index: 1;
+    top: calc(var(--hx-kinds, 54px) + 6px);
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--hair-strong);
+    border-radius: 50%;
+    /* Solid: over the stuck tools' blur and the pane's glass, a blur of its own would be a third layer. */
+    background: var(--g-tip);
+    color: var(--t1);
+    font-size: 12px;
+    cursor: pointer;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  }
+  .hx-kinds-arrow--prev { left: 20px; }
+  .hx-kinds-arrow--next { right: 20px; }
+  .hx-groups.has-prev ~ .hx-kinds-arrow--prev,
+  .hx-groups.has-next ~ .hx-kinds-arrow--next { opacity: 1; visibility: visible; transition-delay: 0s; }
+  .hx-tools.is-tucked > .hx-kinds-arrow { opacity: 0; visibility: hidden; pointer-events: none; transition-duration: var(--dur-fast); transition-delay: 0s, var(--dur-fast), 0s, 0s; }
+  .hx-kinds-arrow:hover { background: color-mix(in srgb, var(--g-tip), #fff 10%); }
+  .hx-kinds-arrow:active { transform: scale(.94); }
+}
+.hx-group {
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--s2);
+  color: var(--t2);
+  font-size: calc(14rem / 17);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+.hx-group { display: inline-flex; align-items: center; gap: 6px; }
+.hx-group small { font-size: calc(13rem / 17); font-weight: 400; color: var(--t2); font-variant-numeric: tabular-nums; }
+.hx-group small:empty { display: none; }
+.hx-group[aria-pressed="true"] small { color: rgba(0,0,0,.6); }
+@media (hover: hover) {
+  .hx-group:hover { background: var(--s3); color: var(--t1); }
+}
+.hx-group[aria-pressed="true"] { background: var(--t1); color: #000; }
+
+.hx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.hx-chips { display: flex; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.hx-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 36px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-pill);
+  color: var(--t2);
+  font-size: calc(13rem / 17);
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+.hx-chip > button { min-height: 34px; border-radius: var(--r-pill); }
+.hx-chip__open { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 230px; padding: 0 12px; }
+.hx-chip__open > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hx-chip__open > .ico { font-size: 12px; color: var(--t3); }
+.hx-chip__open > .ico:last-child { font-size: 9px; transition: transform var(--dur-fast) var(--ease-out); }
+.hx-chip__open[aria-expanded=true] > .ico:last-child { transform: rotate(180deg); }
+.hx-chip__open .avatar { width: 22px; height: 22px; margin-left: -5px; font-size: 9px; border: 0; }
+.hx-chip:has([aria-expanded=true]) { background: var(--s2); color: var(--t1); }
+@media (hover: hover) {
+  .hx-chip:hover { background: var(--s2); color: var(--t1); }
+}
+.hx-chip.is-set { border-color: transparent; background: var(--rgba-accent-bg); color: var(--t1); }
+.hx-chip.is-set .hx-chip__open { padding-right: 2px; }
+.hx-chip.is-set .hx-chip__open > .ico:last-child { display: none; }
+.hx-chip__clear { width: 34px; display: grid; place-items: center; font-size: calc(11rem / 17); color: var(--t2); }
+@media (hover: hover) {
+  .hx-chip__clear:hover { color: var(--t1); }
+}
+.hx-sum {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  margin-left: auto;
+  font-size: calc(13rem / 17);
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+.hx-sum[hidden] { display: none; }
+.hx-sum.is-waiting { visibility: hidden; }
+/* Among the filters it only waits for the list: it takes no line of its own. */
+.hx-filters > .hx-sum.is-waiting { display: none; }
+.hx-sum button,
+.hx-newest { position: relative; min-height: 32px; padding: 0 4px; font-size: calc(13rem / 17); color: var(--accent-text); }
+.hx-sum button::after { content: ""; position: absolute; inset: -6px -4px; }
+@media (hover: hover) {
+  .hx-sum button:hover { color: var(--accent-hi); }
+}
+.hx-newest { display: inline-flex; align-items: center; }
+
+/* The list: a day's heading over a card of its events. */
+.hx-list { display: flex; flex-direction: column; gap: 10px; transition: opacity var(--dur-fast) var(--ease-out); }
+.hx-list > * { flex-shrink: 0; }
+.hx-list:focus { outline: 0; }
+.hx-list.is-old { opacity: .4; }
+/* A day's head sticks under the tools until its last event has passed. */
+.hx-day__top {
+  position: sticky;
+  top: var(--hx-tools, 160px);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin: 0 -20px;
+  padding: 8px 24px 7px;
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), -webkit-backdrop-filter var(--dur) var(--ease-out), backdrop-filter var(--dur) var(--ease-out);
+}
+.hx-day__top.is-stuck { border-bottom-color: var(--hair); }
+.hx-day__h { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: calc(15rem / 17); font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
+.hx-day__h small { font-size: calc(13rem / 17); font-weight: 400; color: var(--t3); }
+.hx .hx-card { padding: 0; border: 0; border-radius: 14px; background: var(--s2); overflow: clip; }
+
+.hx-who { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; }
+.hx-who .avatar { width: 40px; height: 40px; font-size: 14px; }
+.hx-act {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--g-tip);
+  box-shadow: 0 0 0 1px var(--g-edge);
+  color: #fff;
+  font-size: calc(8rem / 17);
+}
+.hx-act--play { background: var(--accent-cta); }
+.hx-act--download { background: #248a3d; }
+.hx-act--keep,
+.hx-act--miss { background: #a05a00; }
+.hx-act--bad,
+.hx-act--del { background: var(--danger-solid); }
+/* Waiting is never red: its mark is as calm as an eviction's. */
+.hx-act--wait { background: color-mix(in srgb, var(--t1) 30%, var(--s3)); }
+.hx-l1 { display: block; font-size: calc(15rem / 17); overflow-wrap: anywhere; text-wrap: pretty; }
+.hx-l2 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13rem / 17); color: var(--t3); text-wrap: pretty; }
+/* What a fault needs is said whole. */
+.hx-l2.is-bad { color: var(--danger-text); white-space: normal; overflow-wrap: anywhere; }
+/* Faint enough that the white word on it holds over a white page; fainter still on a lit row or an
+   open one's details, whose own veil is under it. */
+.hx mark { background: color-mix(in srgb, var(--warning) 28%, transparent); color: inherit; border-radius: 3px; }
+.hist[open] mark,
+.hist-sum:active mark { background: color-mix(in srgb, var(--warning) 20%, transparent); }
+@media (hover: hover) {
+  .hist-sum:hover mark { background: color-mix(in srgb, var(--warning) 20%, transparent); }
+}
+.hx-bar { display: block; width: min(160px, 70%); height: 3px; margin-top: 3px; border-radius: var(--r-pill); background: var(--s5); overflow: hidden; }
+.hx-bar i { display: block; height: 100%; background: var(--accent); }
+.hx-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.hx-acts .btn { min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--s3); color: var(--t1); font-size: calc(13rem / 17); }
+/* One step up on the open row's veil, no more: white on --s5 there is under 4.5:1 over a white page. */
+@media (hover: hover) {
+  .hx-acts .btn:hover { background: var(--s4); }
+}
+
+.hx-in { animation: fade-in var(--dur-slow) var(--ease-out) backwards; }
+.hx .skel { background: var(--s3); border-radius: var(--r-pill); }
+.hx-skel { display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 14px; }
+.hx-skel + .hx-skel { border-top: 1px solid var(--hair); }
+.hx-skel > :first-child { flex: none; width: 40px; height: 40px; border-radius: 50%; }
+.hx-skel div { flex: 1; min-width: 0; }
+.hx-skel div i { display: block; height: 12px; max-width: 100%; }
+.hx-skel div i + i { height: 10px; margin-top: 9px; }
+.hx-skel > :last-child { flex: none; width: 40px; height: 10px; }
+.hx-day__h .skel { width: 120px; height: 15px; margin: 2px 0; }
+.hx-end { margin: 0; padding: 4px 0 8px; text-align: center; font-size: calc(13rem / 17); color: var(--t4); }
+.hx-fail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  min-height: 64px;
+  padding: 10px 16px;
+  border: 1px dashed var(--hair-strong);
+  border-radius: 14px;
+  font-size: calc(14rem / 17);
+  color: var(--t2);
+}
+.hx .empty { padding: 56px 20px; }
+.hx .empty .btn { margin-top: 18px; }
+.hx .empty p { max-width: 52ch; margin-inline: auto; overflow-wrap: anywhere; }
+.hx .avatar.is-mm,
+.hx-menu .avatar.is-mm { background: var(--s4); color: var(--t2); }
+.hx .avatar.is-gone,
+.hx-menu .avatar.is-gone { background: var(--s4); color: var(--t3); }
+.hx .avatar img[data-broken] { visibility: hidden; }
+/* The list the server sends, held back while the script may still come. */
+.hx-plain { animation: fade-in var(--dur) var(--ease-out) backwards; animation-delay: 1.5s; }
+/* For the keyboard and for where scrolling does not bring more. */
+.hx-more__btn { display: block; margin: 12px auto 0; }
+.hx-more__btn:not(:focus) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+.hx-more { padding-top: 12px; }
+
+/* The filter's menu: under its chip; on a phone a sheet. */
+.hx-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease-out), visibility 0s var(--dur);
+}
+.hx-veil.on { visibility: visible; opacity: 1; transition-delay: 0s; }
+.hx-menu {
+  position: fixed;
+  z-index: 71;
+  width: 300px;
+  max-height: min(440px, calc(100dvh - 90px));
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  /* Glass, as the profile and keep menus: the pane's and its own are the two layers there. */
+  background: var(--g-regular);
+  -webkit-backdrop-filter: var(--g-filter);
+  backdrop-filter: var(--g-filter);
+  border: 1px solid var(--g-edge);
+  border-top-color: var(--g-lit);
+  border-radius: 14px;
+  box-shadow: var(--g-inset), var(--g-shadow);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-4px) scale(.97);
+  transform-origin: var(--ox, 30px) 0;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), visibility 0s var(--dur-fast);
+}
+.hx-menu.on {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
+}
+.hx-menu__scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--s5) transparent;
+}
+.hx-menu__h { display: none; }
+.hx-menu__f { position: relative; padding: 4px 4px 8px; }
+.hx-menu__f input {
+  width: 100%;
+  height: 40px;
+  border: 1px solid var(--hair);
+  border-radius: 9px;
+  background: var(--s2);
+  color: var(--t1);
+  padding: 0 44px 0 12px;
+  font: inherit;
+  font-size: calc(14rem / 17);
+  outline: 0;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.hx-menu__f input::-webkit-search-cancel-button { display: none; }
+.hx-menu__f .hx-x { right: 4px; top: 2px; }
+.hx-none .btn { margin-left: 12px; }
+.hx-menu__f input::placeholder { color: var(--t3); }
+.hx-menu__f input:focus { border-color: var(--g-focus); }
+.hx-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: calc(14rem / 17);
+  color: var(--t2);
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+/* A light step over the menu's glass, as the keep menu's: its quiet counts hold over a white page. */
+.hx-opt:focus-visible { background: var(--s2); color: var(--t1); }
+@media (hover: hover) {
+  .hx-opt:hover { background: var(--s2); color: var(--t1); }
+}
+.hx-opt:focus-visible { outline-offset: -2px; }
+.hx-opt .avatar { width: 24px; height: 24px; font-size: 10px; }
+.hx-opt > span.n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-opt small { min-width: 3ch; font-size: calc(12rem / 17); color: var(--t3); text-align: right; font-variant-numeric: tabular-nums; }
+/* Its list changes as it is typed in: the menu keeps its height. */
+.hx-menu--titles { height: min(440px, calc(100dvh - 90px)); }
+.hx-opt-skel { display: flex; align-items: center; height: 40px; padding: 0 10px; }
+.hx-opt-skel .skel { width: 55%; height: 12px; border-radius: var(--r-pill); background: var(--s4); }
+/* Not shown for an answer that comes soon. */
+.hx-opt-skel.is-late { animation: fade-in var(--dur) var(--ease-out) backwards; animation-delay: .35s; }
+.hx-opt-skel:nth-child(even) .skel { width: 40%; }
+.hx-opt .k { width: 20px; text-align: center; color: var(--t3); }
+.hx-opt[aria-checked=true] { color: var(--t1); }
+.hx-opt > .tick { font-size: calc(12rem / 17); color: var(--accent-text); visibility: hidden; margin-right: -4px; }
+.hx-opt[aria-checked=true] > .tick { visibility: visible; }
+.hx-dates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 10px 8px 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--hair);
+}
+.hx-dates label { font-size: calc(12rem / 17); color: var(--t3); display: grid; gap: 4px; min-width: 0; }
+.hx-dates input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--hair);
+  font-size: calc(14rem / 17);
+  text-align: left;
+  color-scheme: dark;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.hx-dates input::-webkit-date-and-time-value { text-align: left; }
+.hx-dates input::-webkit-calendar-picker-indicator { opacity: .55; cursor: pointer; }
+.hx-dates .btn { grid-column: 1/-1; width: 100%; min-height: 44px; margin-top: 4px; }
+.hx-dates__e { grid-column: 1/-1; font-size: calc(12rem / 17); color: var(--danger-text); }
+/* 16px stops iOS zooming the page when a field is focused, on a tablet's menu too. */
+@media (pointer: coarse) {
+  .hx-menu__f input,
+  .hx-dates input { font-size: max(16px, calc(16rem / 17)); }
+}
+.hx-none { padding: 14px 12px; font-size: calc(13rem / 17); color: var(--t3); }
+
+/* A wide pane: the kinds stay on one line, which scrolls sideways where it needs to. */
+@media (min-width: 700px) {
+  .hx-group { padding-inline: 12px; }
+}
+
+/* A phone: the pane is a sheet, with less room at its sides. */
+@media (max-width: 699.98px) {
+  .hx-tools,
+  .hx-groups { margin-inline: -16px; padding-inline: 16px; }
+  .hx-day__top { margin-inline: -16px; padding-inline: 20px; }
+  /* Going down, the pills and chips tuck up under the search, which stays: the tools move up
+     by --hx-fold as the search moves down by as much, so nothing under them is laid out again. */
+  .hx-tools { transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur) var(--ease-out), -webkit-backdrop-filter var(--dur) var(--ease-out), backdrop-filter var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
+  .hx-line { position: relative; z-index: 1; transition: transform var(--dur-slow) var(--ease-out); }
+  .hx-groups,
+  .hx-filters { transition: opacity var(--dur) var(--ease-out); }
+  .hx-tools.is-tucked { transform: translateY(calc(-1 * var(--hx-fold, 0px))); }
+  .hx-tools.is-tucked > .hx-line { transform: translateY(var(--hx-fold, 0px)); }
+  .hx-tools.is-tucked > .hx-groups,
+  .hx-tools.is-tucked > .hx-filters { opacity: 0; pointer-events: none; transition-duration: var(--dur-fast); }
+  /* The heads stick under the search alone; the pills coming back cover them. */
+  .hx-day__top { top: calc(var(--hx-tools, 192px) - var(--hx-fold, 0px)); }
+  .hx-tools.is-stuck.has-day:not(.is-tucked) { border-bottom-color: var(--hair); }
+  /* Under them a head's blur would stack a third layer on the pane's glass and theirs: under the
+     pills come back, or pushed up under the search by the next day's head. It goes at once. */
+  .hx-tools.has-day:not(.is-tucked) ~ .hx-list .hx-day__top.is-stuck,
+  .hx-day__top.is-pushed { -webkit-backdrop-filter: none; backdrop-filter: none; transition-property: border-color, background-color, box-shadow; }
+  /* What shows of a pushed head is opaque, so no row under it shows through its words at all. */
+  .hx-day__top.is-pushed { background-color: rgb(var(--g-tint)); transition-property: border-color, box-shadow; }
+  .you-view[data-view="history"] { scroll-padding-top: calc(var(--hx-tools, 192px) + 48px); }
+  .hist-body { padding-left: 14px; }
+  .hist-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .hist-field dd { margin-bottom: 8px; }
+  .hx-l2 { white-space: normal; overflow-wrap: anywhere; }
+  .hx-chip__clear { width: 40px; }
+  .hx-chip__open { gap: 6px; padding-inline: 10px; }
+}
+
+/* A phone, or a screen too low for a menu under its filter: a sheet. */
+@media (max-width: 699.98px), (max-height: 519.98px) {
+  .hx-veil { background: color-mix(in srgb, var(--scrim) 55%, transparent); }
+  /* A sheet covers the stuck tools, which blur too: solid, so no third layer of glass stacks there. */
+  .hx-menu {
+    background: var(--g-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    left: 0!important;
+    right: 0;
+    top: auto!important;
+    bottom: 0;
+    width: auto;
+    max-width: 640px;
+    max-height: 80dvh;
+    margin-inline: auto;
+    padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-width: 1px 1px 0;
+    border-radius: 20px 20px 0 0;
+    transform: translateY(24px);
+  }
+  .hx-menu__h {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 12px;
+    font-size: calc(16rem / 17);
+    font-weight: 600;
+  }
+  .hx-menu__h button { width: 44px; height: 44px; font-size: calc(15rem / 17); color: var(--t2); }
+  .hx-menu--titles { height: 80dvh; }
+  .hx-opt, .hx-opt-skel { min-height: 50px; font-size: calc(16rem / 17); }
+  .hx-menu__f input,
+  .hx-dates input { font-size: max(16px, calc(16rem / 17)); height: 44px; }
+}
+
+/* Little height: the tools go with the list. */
+@media (max-height: 500px) and (min-width: 700px) {
+  .hx-tools { position: relative; top: auto; }
+  .hx-day__top { top: 0; }
+  .you-view[data-view="history"] { scroll-padding-top: 0; }
+}
+
+@media (max-height: 519.98px) {
+  .hx-menu,
+  .hx-menu--titles { max-height: 94dvh; }
+  .hx-menu--titles { height: 94dvh; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-menu,
+  .hx-menu.on { transform: none; }
+  /* The tools tuck at once; only the pills and chips fade. */
+  .hx-tools,
+  .hx-line,
+  .hist-chev { transition-property: opacity, border-color, color; }
+  /* A fade is not motion, so it outlasts the base rule that cuts every transition short. */
+  .hx-groups,
+  .hx-filters { transition-property: opacity !important; transition-duration: var(--dur-fast) !important; }
+}
+
+@media (pointer: coarse) {
+  .hist-body .btn { position: relative; }
+  .hist-body .btn::after { content: ""; position: absolute; inset: -4px 0; }
+  .hx-group, .hx-chip { min-height: 44px; }
+  .hx-chip > button { position: relative; min-height: 42px; }
+  /* Out over the chip's own 1px rim, so the whole outline answers a tap. */
+  .hx-chip > button::after { content: ""; position: absolute; inset: -1px 0; }
+  .hx-chip__clear { width: 44px; }
+}
+
+@media (forced-colors: active) {
+  .hist + .hist::before { border-top-color: CanvasText; }
+  .hist-sum:focus-visible { outline: 2px solid Highlight; }
+  .hist-field dt, .hist-field dd.is-empty, .hist-date, .hx-l2 { color: CanvasText; }
+  .hx-chip, .hx-group, .hx-menu, .hx-act, .hx-skel .skel { border: 1px solid ButtonText; }
+  .hx-group[aria-pressed="true"], .hx-chip.is-set { border-color: Highlight; }
+  .hx-bar { border: 1px solid CanvasText; }
+  .hx-bar i { background: Highlight; }
+}

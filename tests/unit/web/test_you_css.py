@@ -78,19 +78,19 @@ def test_watch_loads_the_pane_s_script_before_the_one_that_starts_the_address() 
     assert '{% include "_you.html" %}' in WATCH.split("{% block overlays %}")[1]
 
 
-def test_settings_opens_wider_than_activity_and_profile_keeps_the_narrow_panel() -> None:
+def test_settings_opens_wider_than_history_and_profile_keeps_the_narrow_panel() -> None:
     sizes = ("--you-narrow", "--you-wide", "--you-wider")
     at = {k: px(v) for k, v in style(".you", "_you.css").items() if k in sizes}
     assert at["--you-narrow"] < at["--you-wide"] < at["--you-wider"] <= 1100
     panes = WEB / "templates/panes"
     widths = {}
-    for name, view in (("profile", "profile"), ("activity", "history"), ("settings", "settings")):
+    for name in ("profile", "history", "settings"):
         tag = re.search(
-            r'<div class="you-view" data-view="' + view + r'"[^>]*>',
+            r'<div class="you-view" data-view="' + name + r'"[^>]*>',
             (panes / f"_{name}.html").read_text(),
         )
         widths[name] = re.findall(r"\sdata-(wide|wider)\b", tag.group(0))  # type: ignore[union-attr]
-    assert widths == {"profile": [], "activity": ["wide"], "settings": ["wider"]}
+    assert widths == {"profile": [], "history": ["wide"], "settings": ["wider"]}
 
 
 def test_dragging_the_sheet_by_its_bar_or_handle_selects_no_text() -> None:

@@ -410,6 +410,21 @@ def test_no_result_carries_a_plex_address_or_token(conn, tmdb, as_user):
         assert word not in everything
 
 
+def test_what_came_of_a_download_is_a_line_of_everyone_s_history(conn, as_user):
+    conn.execute(
+        "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title, episodes)"
+        " VALUES ('2026-01-05T10:00:00+00:00', 'imported', 'r', 'tv', 7, 'Orchard', '[[2, 1]]')"
+    )
+    conn.commit()
+
+    as_user("alice")
+    items = _data(discover.history(everyone=True))["items"]
+    (line,) = [item for item in items if item.get("title") == "Orchard"]
+
+    assert (line["what"], line["part"]) == ("Orchard came in", "Season 2, episode 1")
+    assert line["user"] == "mediaman"
+
+
 def test_a_deleted_season_is_a_line_that_names_its_season_and_the_client(conn, as_user):
     for number in (2, 3):
         _history(

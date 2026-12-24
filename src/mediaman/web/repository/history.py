@@ -1,4 +1,5 @@
-"""Reads for the History page: what was recorded and what was played, as one ordered list.
+"""Reads for Activity: what was recorded, what was played and what came of the requests, as one
+ordered list.
 
 Every read takes a Viewer. An admin sees every row; anyone else only what their own account
 did, which the SQL itself holds them to.
@@ -17,10 +18,12 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Literal, cast
 
 from mediaman.domain.downloads import cancelled
+from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP, SHOW_ACTIONS, AuditRow
 from mediaman.shared.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
 from mediaman.shared.time import parse_iso_strict_utc
 from mediaman.web.history_text import HIDDEN, event_title
+from mediaman.web.repository.activity import Outcome, outcomes
 
 PLAYS = "plays"
 #: What each filter group holds beside plays, which are no events: actions, and the beginnings
@@ -76,11 +79,15 @@ GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "newsletter": ("sec:newsletter.", "sec:subscriber."),
 }
+#: The groups that can hold what a person who is no admin did.
+OWN_GROUPS = (PLAYS, "downloads", "keeps", "sign_ins")
 PER_PAGE_MAX = 100
 #: What a filter or a search is cut to.
 TEXT_MAX = 200
 _TITLE_MAX = 1000
 _NAME_MAX = 300
+#: The most titles a menu lists.
+TITLES_MAX = 100
 _CURSOR_MAX = 300
 _ID_MAX = 2**63 - 1
 #: Plays of one title further apart than this are two sittings.
@@ -88,8 +95,8 @@ _SITTING_DAYS = 4 / 24
 _WINDOW_MARGIN = timedelta(hours=5)
 _WINDOW_DAYS = (30, 180)
 
-# At the same moment an event is listed before a play.
-_EVENT, _PLAY = 1, 0
+# At the same moment an event is listed before a play, and a play before an outcome.
+_EVENT, _PLAY, _OUTCOME = 1, 0, -1
 
 
 class BadCursor(ValueError):
@@ -152,7 +159,7 @@ class Play:
     runtime_s: float | None = None
 
 
-Entry = AuditRow | Play
+Entry = AuditRow | Play | Outcome
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +232,19 @@ def account_names(conn: sqlite3.Connection, viewer: Viewer) -> list[str]:
     return [r["username"] for r in rows]
 
 
+def people(conn: sqlite3.Connection, viewer: Viewer) -> list[Who]:
+    """Whom *viewer* may filter by: for an admin every account, then the former users who left
+    events, then mediaman."""
+    found = [Who("account", name) for name in account_names(conn, viewer)]
+    if not viewer.is_admin:
+        return found
+    rows = conn.execute(
+        f"SELECT DISTINCT al.actor FROM audit_log al {_WHO_JOIN}"
+        f" WHERE al.actor IS NOT NULL AND {_WHO_KIND} = 'former' ORDER BY al.actor COLLATE NOCASE"
+    )
+    return [*found, *(Who("former", r["actor"]) for r in rows), SYSTEM]
+
+
 def parse_filters(
     *,
     q: str = "",
@@ -286,8 +306,8 @@ def _decode(cursor: str) -> _Cursor:
     except (ValueError, TypeError, RecursionError):
         raise BadCursor from None
     event = type(ref) is int and rank == _EVENT and 0 <= ref <= _ID_MAX
-    play = isinstance(ref, str) and rank == _PLAY
-    if not isinstance(at, str) or type(rank) is not int or not (event or play):
+    named = isinstance(ref, str) and rank in (_PLAY, _OUTCOME)
+    if not isinstance(at, str) or type(rank) is not int or not (event or named):
         raise BadCursor
     try:
         f"{at}{ref}".encode()
@@ -296,9 +316,16 @@ def _decode(cursor: str) -> _Cursor:
     return _Cursor(at, rank, ref)
 
 
+def cursor_of(event: AuditRow) -> str:
+    """The cursor of the page that starts with *event*."""
+    return _encode(event.created_at, _EVENT, event.id + 1)
+
+
 def _order(entry: Entry) -> tuple[str, int, int | str]:
     if isinstance(entry, Play):
         return entry.created_at, _PLAY, entry.ref
+    if isinstance(entry, Outcome):
+        return entry.created_at, _OUTCOME, entry.ref
     return entry.created_at, _EVENT, entry.id
 
 
@@ -357,13 +384,14 @@ LEFT JOIN media_items mi
     AND al.media_item_id != '_security'
 LEFT JOIN kept_shows ks
   ON ks.show_rating_key = al.media_item_id AND al.action IN ({_SHOW_ACTIONS_SQL})
-LEFT JOIN deleted_media dm ON dm.audit_id = al.id AND al.action = 'evicted'
+LEFT JOIN deleted_media dm ON dm.audit_id = al.id AND al.action IN ('evicted', 'deleted')
 """
 
-# An evicted title's name, with its season: the library row is gone once the scan has pruned it,
+# An evicted title's name, or a deleted season's, with its season: the library row is gone once the scan has pruned it,
 # and the identity row written with the eviction is what is left.
 _EVICTED_TITLE = (
-    "CASE WHEN al.action IN ('evicted', 'evicted_trial') THEN"
+    "CASE WHEN al.action IN ('evicted', 'evicted_trial')"
+    " OR (al.action = 'deleted' AND dm.season_number IS NOT NULL) THEN"
     " COALESCE(NULLIF(TRIM(mi.title), ''), NULLIF(TRIM(dm.title), '')) ||"
     " CASE WHEN COALESCE(mi.season_number, dm.season_number) IS NOT NULL"
     " THEN CASE WHEN COALESCE(mi.season_number, dm.season_number) = 0 THEN ' · Specials'"
@@ -408,7 +436,7 @@ _WHO_KIND = (
 )
 
 
-def scopes(viewer: Viewer) -> list[_Where]:
+def _scopes(viewer: Viewer) -> list[_Where]:
     """The events *viewer* may see, as conditions that never match the same row."""
     return [_Where()] if viewer.is_admin else _account_scopes(viewer)
 
@@ -429,7 +457,7 @@ def _account_scopes(account: Viewer) -> list[_Where]:
 def _filtered_scopes(conn: sqlite3.Connection, viewer: Viewer, filters: Filters) -> list[_Where]:
     """The scopes of *viewer*, narrowed to the user filtered by."""
     if not filters.user:
-        return scopes(viewer)
+        return _scopes(viewer)
     who = who_of(conn, filters.user)
     if who is None or (not viewer.is_admin and who != Who("account", viewer.username)):
         return []
@@ -445,8 +473,12 @@ def _filtered_scopes(conn: sqlite3.Connection, viewer: Viewer, filters: Filters)
 
 
 def _event_filters(where: _Where, viewer: Viewer, filters: Filters) -> None:
-    # Activity's own notes of who is to be told: the cancel has its own line.
-    where.add("al.action NOT IN (?, ?)", cancelled.YOURS, cancelled.RESTORED)
+    # Notes of who is to be told of a cancel: whom it concerns reads it as an outcome.
+    hidden = [cancelled.YOURS, cancelled.RESTORED]
+    if not viewer.is_admin:
+        # The copies chosen by hand are an admin's.
+        hidden += ["copy_chosen", "copy_given_up"]
+    where.add(f"al.action NOT IN ({','.join('?' * len(hidden))})", *hidden)
     if filters.action == "security":
         where.add("al.action >= 'sec:' AND al.action < 'sec;'")
     elif filters.action in GROUPS:
@@ -520,6 +552,18 @@ def _read_events(
         (*where.params, limit),
     )
     return [_audit_row(r) for r in rows]
+
+
+def event_for(conn: sqlite3.Connection, viewer: Viewer, event_id: int) -> AuditRow | None:
+    """Event *event_id*, or None when there is none or *viewer* may not see it."""
+    if not 0 < event_id <= _ID_MAX:
+        return None
+    for where in _scopes(viewer):
+        where.add("al.id = ?", event_id)
+        found = _read_events(conn, where, None, 1)
+        if found:
+            return found[0]
+    return None
 
 
 # --- plays ---
@@ -683,11 +727,6 @@ def _read_plays(
     return plays
 
 
-def plays_since(conn: sqlite3.Connection, viewer: Viewer, since: datetime) -> list[Play]:
-    """What *viewer* played from *since* on, a sitting each, the newest first."""
-    return _read_window(conn, viewer, Filters(since=since), None, -1, None)
-
-
 def _read_window(
     conn: sqlite3.Connection,
     viewer: Viewer,
@@ -702,8 +741,10 @@ def _read_window(
     sql, params, where = query
     if cursor is not None and cursor.rank == _EVENT:
         where.add("at <= ?", cursor.at)
-    elif cursor is not None:
+    elif cursor is not None and cursor.rank == _PLAY:
         where.add("(at, ref) < (?, ?)", cursor.at, cursor.ref)
+    elif cursor is not None:
+        where.add("at < ?", cursor.at)
     condition, params = _bind(where, params)
     # rationale: *condition* is made of fixed fragments; every value is bound
     rows = conn.execute(  # nosec B608
@@ -807,6 +848,26 @@ def _seconds(value: object) -> float | None:
     return float(value) if isinstance(value, int | float) else None
 
 
+# --- what came of the requests ---
+
+
+def _read_outcomes(conn: sqlite3.Connection, viewer: Viewer, filters: Filters) -> list[Outcome]:
+    """The outcomes *filters* match, the newest first: mediaman's own doing for an admin, and
+    anyone else's own."""
+    if filters.action not in ("", "downloads"):
+        return []
+    if filters.user:
+        theirs = SYSTEM if viewer.is_admin else Who("account", viewer.username)
+        if who_of(conn, filters.user) != theirs:
+            return []
+    find, title = _ascii_lower(filters.q), _ascii_lower(filters.title)
+    return [
+        outcome
+        for outcome in outcomes(conn, viewer, scan_zone(conn), filters.since, filters.until)
+        if find in _ascii_lower(outcome.title) and title in ("", _ascii_lower(outcome.title))
+    ]
+
+
 # --- the list ---
 
 
@@ -853,21 +914,152 @@ def history_page(
         for where in _event_sources(conn, viewer, filters)
     ]
     sources.append(list(_read_plays(conn, viewer, filters, after, per_page + 1)))
+    came = _read_outcomes(conn, viewer, filters)
+    place = (after.at, after.rank, after.ref) if after else None
+    rest: list[Entry] = [o for o in came if place is None or _order(o) < place]
+    sources.append(rest[: per_page + 1])
     merged = list(heapq.merge(*sources, key=_order, reverse=True))
     entries = merged[:per_page]
     return Page(
         entries=entries,
         next_cursor=_encode(*_order(entries[-1])) if len(merged) > per_page else None,
-        total=_count(conn, viewer, filters) if after is None else None,
+        total=_count(conn, viewer, filters) + len(came) if after is None else None,
     )
 
 
+# --- the filters' menus ---
+
+
+@dataclass(frozen=True, slots=True)
+class TitleCount:
+    title: str
+    count: int
+
+
+def _tally(
+    conn: sqlite3.Connection, viewer: Viewer, filters: Filters, key: str, join: str = ""
+) -> list[sqlite3.Row]:
+    """The events *filters* match, counted by *key*: two columns named k1 and k2."""
+    rows: list[sqlite3.Row] = []
+    joins = _joins(filters)
+    for where in _event_sources(conn, viewer, filters):
+        # rationale: every fragment is fixed; every value is bound
+        rows += conn.execute(  # nosec B608
+            f"SELECT {key}, COUNT(*) AS n FROM audit_log al {joins} {join} WHERE {where}"
+            " GROUP BY k1, k2",
+            where.params,
+        ).fetchall()
+    return rows
+
+
+def _tally_plays(
+    conn: sqlite3.Connection, viewer: Viewer, filters: Filters, key: str
+) -> list[sqlite3.Row]:
+    query = _plays_query(conn, viewer, filters)
+    if query is None:
+        return []
+    condition, params = _bind(query[2], query[1])
+    # rationale: every fragment is fixed; every value is bound
+    return conn.execute(  # nosec B608
+        f"{query[0]} SELECT {key} AS k1, COUNT(*) AS n FROM marked WHERE ends AND {condition}"
+        " GROUP BY k1",
+        params,
+    ).fetchall()
+
+
+def user_counts(
+    conn: sqlite3.Connection, viewer: Viewer, filters: Filters
+) -> list[tuple[Who, int]]:
+    """Everyone *viewer* may filter by, with how many rows are theirs."""
+    filters = replace(filters, user="")
+    counts: dict[Who, int] = {}
+    rows = _tally(conn, viewer, filters, f"{_WHO_KIND} AS k1, al.actor AS k2", _WHO_JOIN)
+    for row in rows:
+        kind = cast(Kind, row["k1"])
+        who = SYSTEM if kind == "system" else Who(kind, row["k2"])
+        counts[who] = counts.get(who, 0) + row["n"]
+    for row in _tally_plays(conn, viewer, filters, "username"):
+        who = Who("account", row["k1"])
+        counts[who] = counts.get(who, 0) + row["n"]
+    theirs = SYSTEM if viewer.is_admin else Who("account", viewer.username)
+    counts[theirs] = counts.get(theirs, 0) + len(_read_outcomes(conn, viewer, filters))
+    return [(who, counts.get(who, 0)) for who in people(conn, viewer)]
+
+
+def action_counts(conn: sqlite3.Connection, viewer: Viewer, filters: Filters) -> dict[str, int]:
+    """Each group *viewer* may filter by, with how many rows it holds."""
+    filters = replace(filters, action="")
+    groups = GROUPS if viewer.is_admin else OWN_GROUPS
+    counts = dict.fromkeys(groups, 0)
+    for row in _tally(conn, viewer, filters, "al.action AS k1, NULL AS k2"):
+        group = group_of(row["k1"])
+        if group in counts:
+            counts[group] += row["n"]
+    counts["downloads"] += len(_read_outcomes(conn, viewer, filters))
+    counts[PLAYS] = sum(r["n"] for r in _tally_plays(conn, viewer, filters, "username"))
+    return counts
+
+
+def group_of(action: str) -> str | None:
+    for group, actions in GROUPS.items():
+        if any(action.startswith(a) if a[-1] in "._" else action == a for a in actions):
+            return group
+    return None
+
+
+def title_counts(
+    conn: sqlite3.Connection, viewer: Viewer, filters: Filters, find: str = ""
+) -> list[TitleCount]:
+    """The titles with the most rows, at most TITLES_MAX of them, that hold *find*."""
+    filters = replace(filters, title="")
+    _add_functions(conn)
+    find = _text(find)
+    rows: list[sqlite3.Row] = []
+    for where in _event_sources(conn, viewer, filters):
+        # rationale: every fragment is fixed; every value is bound
+        rows += conn.execute(  # nosec B608
+            "SELECT LOWER(name) AS k1, name, COUNT(*) AS n FROM ("
+            f"SELECT {_TITLE} AS name FROM audit_log al {_JOINS} WHERE {where}"
+            " AND al.media_item_id != '_security'"
+            " AND al.action NOT IN ('library_left_out', 'library_disk_unread')"
+            # What keeps the title from being worked out again for each use of it.
+            " LIMIT -1) WHERE name != '' AND name LIKE ? ESCAPE '\\' GROUP BY k1",
+            (*where.params, _like(find)),
+        ).fetchall()
+    counts: dict[str, int] = {}
+    names: dict[str, str] = {}
+    for row in rows:
+        counts[row["k1"]] = counts.get(row["k1"], 0) + row["n"]
+        names.setdefault(row["k1"], row["name"])
+    play_rows = _tally_plays(conn, viewer, filters, "TRIM(title)")
+    for row in play_rows:
+        key = _ascii_lower(row["k1"])
+        if _ascii_lower(find) not in key:
+            continue
+        counts[key] = counts.get(key, 0) + row["n"]
+        names.setdefault(key, row["k1"])
+    for outcome in _read_outcomes(conn, viewer, filters):
+        key = _ascii_lower(outcome.title)
+        if _ascii_lower(find) in key:
+            counts[key] = counts.get(key, 0) + 1
+            names.setdefault(key, outcome.title)
+    best = sorted(counts, key=lambda k: (-counts[k], k))[:TITLES_MAX]
+    return [TitleCount(names[k], counts[k]) for k in best]
+
+
+def _ascii_lower(text: str) -> str:
+    """As SQLite folds case, so that a count and the filter it stands for agree."""
+    return "".join(c.lower() if c.isascii() else c for c in text)
+
+
 def whose(conn: sqlite3.Connection, entries: Sequence[Entry]) -> dict[int | str, Who]:
-    """Whose each of these entries is, by an event's id or a play's ref."""
+    """Whose each of these entries is, by an event's id or another entry's ref."""
     found: dict[int | str, Who] = {
-        e.ref: Who("account", e.username) for e in entries if isinstance(e, Play)
+        e.ref: Who("account", e.username) if isinstance(e, Play) else SYSTEM
+        for e in entries
+        if not isinstance(e, AuditRow)
     }
-    ids = [e.id for e in entries if not isinstance(e, Play)]
+    ids = [e.id for e in entries if isinstance(e, AuditRow)]
     rows = conn.execute(
         f"SELECT al.id, al.actor, {_WHO_KIND} AS kind FROM audit_log al {_WHO_JOIN}"
         " WHERE al.id IN (SELECT value FROM json_each(?))",

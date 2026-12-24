@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from mediaman.domain.eviction import playing
+from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.shared.audit import log_audit, security_event
 from mediaman.web.repository.history import (
     GROUPS,
@@ -17,8 +19,14 @@ from mediaman.web.repository.history import (
     Filters,
     Play,
     Who,
+    action_counts,
+    cursor_of,
+    event_for,
     history_page,
     parse_filters,
+    people,
+    title_counts,
+    user_counts,
     viewer_for,
     who_of,
     whose,
@@ -145,18 +153,24 @@ def test_an_admin_sees_every_row_and_anyone_else_only_their_own(db):
     assert _read(db, "ana").total == 1
 
 
-def test_another_persons_event_cannot_be_filtered_to(db):
-    _event(db, owner="bob", item="Dune")
-    _event(db, owner="ana")
+def test_another_persons_event_cannot_be_opened_or_filtered_to(db):
+    bob = _event(db, owner="bob", item="Dune")
+    ana = _event(db, owner="ana")
+    viewer = viewer_for(db, "ana")
+    assert event_for(db, viewer, bob) is None
+    assert event_for(db, viewer, ana).id == ana
+    assert event_for(db, viewer_for(db, "root"), bob).id == bob
     for filters in (Filters(user="bob"), Filters(q="Dune"), Filters(q="bob")):
         assert _ids(_read(db, "ana", filters)) == []
+    assert people(db, viewer) == [Who("account", "ana")]
 
 
 def test_an_old_row_is_a_persons_by_name_only_from_when_their_account_was_made(db):
-    insert_audit_log(db, action="snoozed", actor="ana", created_at=_at(-60 * 24 * 40))
+    old = insert_audit_log(db, action="snoozed", actor="ana", created_at=_at(-60 * 24 * 40))
     own = insert_audit_log(db, action="snoozed", actor="ana", created_at=_at(0))
     insert_audit_log(db, action="sec:login.failed", actor="ana", created_at=_at(1))
     assert _ids(_read(db, "ana")) == [own]
+    assert event_for(db, viewer_for(db, "ana"), old) is None
 
 
 def test_a_row_of_a_deleted_account_is_not_the_next_ones_of_its_name(db):
@@ -320,6 +334,13 @@ def test_new_rows_neither_skip_nor_double_a_row_between_pages(db):
             assert _walk(db, name, per_page=per_page) == expected
     add = lambda: _event(db, owner="ana", minutes=9)  # noqa: E731
     assert _walk(db, "ana", between=add) == expected
+
+
+def test_a_page_can_start_at_an_event(db):
+    first, second = _event(db, owner="ana"), _event(db, owner="ana", minutes=1)
+    _event(db, owner="ana", minutes=2)
+    cursor = cursor_of(event_for(db, viewer_for(db, "ana"), second))
+    assert _ids(_read(db, "ana", cursor=cursor)) == [second, first]
 
 
 @pytest.mark.parametrize(
@@ -579,6 +600,12 @@ def test_former_users_and_mediaman_can_be_filtered_by(db):
     petra = _event(db, actor="petra", minutes=2)
     system = _event(db, "deleted", minutes=3)
     failed = _event(db, "sec:login.failed", "_security", actor="ghost", minutes=4)
+    found = people(db, viewer_for(db, "root"))
+    assert found == [
+        *(Who("account", n) for n in ("ana", "bob", "root")),
+        Who("former", "petra"),
+        SYSTEM,
+    ]
     assert _ids(_read(db, "root", Filters(user=Who("former", "petra").value))) == [petra]
     assert _ids(_read(db, "root", Filters(user=SYSTEM.value))) == [failed, system]
 
@@ -589,6 +616,7 @@ def test_a_new_account_of_a_former_users_name_is_another_choice(db):
     _recreate(db, "bob")
     new = _event(db, owner="bob", minutes=200)
     former, account = Who("former", "bob"), Who("account", "bob")
+    assert {former, account} <= set(people(db, viewer_for(db, "root")))
     for who, ids in ((former, [old_by_name, old]), (account, [new])):
         page = _read(db, "root", Filters(user=who.value))
         assert (_ids(page), page.total) == (ids, len(ids))
@@ -622,6 +650,87 @@ def test_a_person_who_is_no_admin_cannot_filter_to_anyone_else(db):
 # --- counts ---
 
 
+def _many(db):
+    insert_media_item(db, id="d", title="Dune")
+    _event(db, owner="ana", item="d", minutes=1)
+    _event(db, "deleted", item="d", minutes=2)
+    _event(db, "deleted", item="z", minutes=3, detail="Deleted 'Heat'")
+    _event(db, "sec:login.success", "_security", owner="bob", minutes=4)
+    _event(db, actor="petra", item="d", minutes=5)
+    _plex(db, "bob", "1", 600, title="dune")
+    _plex(db, "ana", "2", 600, title="Alien")
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        Filters(),
+        Filters(q="d"),
+        Filters(action="keeps"),
+        Filters(title="Dune"),
+        Filters(user="ana"),
+        Filters(user=SYSTEM.value, action="deletions"),
+        Filters(since=NOON + timedelta(minutes=2)),
+        Filters(title="Heat", user=SYSTEM.value),
+    ],
+)
+@pytest.mark.parametrize("name", ["root", "ana"])
+def test_each_count_is_how_many_rows_that_choice_lists(db, name, filters):
+    _many(db)
+    viewer = viewer_for(db, name)
+    users = user_counts(db, viewer, filters)
+    actions = action_counts(db, viewer, filters)
+    titles = title_counts(db, viewer, filters)
+    for who, count in users:
+        assert count == len(_ids(_read(db, name, replace(filters, user=who.value)))), who
+    for action, count in actions.items():
+        assert count == len(_ids(_read(db, name, replace(filters, action=action)))), action
+    for title in titles:
+        page = _read(db, name, replace(filters, title=title.title))
+        assert title.count == page.total == len(_ids(page)) > 0, title
+
+
+def test_titles_are_listed_by_count_and_found_by_part_of_their_name(db):
+    _many(db)
+    root = viewer_for(db, "root")
+    assert [(t.title, t.count) for t in title_counts(db, root, Filters())] == [
+        ("Dune", 4),
+        ("Alien", 1),
+        ("Heat", 1),
+    ]
+    assert [t.title for t in title_counts(db, root, Filters(), "EA")] == ["Heat"]
+    assert title_counts(db, root, Filters(), "%") == []
+    assert len(title_counts(db, root, Filters(title="Heat"))) == 3
+
+
+def test_a_menu_tells_a_person_who_is_no_admin_only_of_their_own(db):
+    _many(db)
+    ana = viewer_for(db, "ana")
+    assert user_counts(db, ana, Filters()) == [(Who("account", "ana"), 2)]
+    assert action_counts(db, ana, Filters()) == {
+        "plays": 1,
+        "downloads": 0,
+        "keeps": 1,
+        "sign_ins": 0,
+    }
+    assert {t.title for t in title_counts(db, ana, Filters())} == {"Dune", "Alien"}
+    assert {t.count for t in title_counts(db, ana, Filters())} == {1}
+
+
+def test_a_title_stored_with_spaces_around_it_is_counted_and_listed_alike(db):
+    insert_media_item(db, id="d", title=" Dune  ")
+    insert_media_item(db, id="t", title="\tHeat")
+    _event(db, "deleted", item="d")
+    _event(db, "deleted", item="e", detail="Deleted 'Dune'")
+    _event(db, "deleted", item="t")
+    _plex(db, "ana", "1", 0, title="Dune ")
+    root = viewer_for(db, "root")
+    counts = [(t.title, t.count) for t in title_counts(db, root, Filters())]
+    assert dict(counts)["Dune"] == 3
+    for title, count in counts:
+        assert len(_ids(_read(db, "root", parse_filters(title=title)))) == count
+
+
 def test_a_title_filter_is_the_whole_title(db):
     dune = _event(db, "deleted", detail="Deleted 'Dune'", item="a")
     _event(db, "deleted", detail="Deleted 'Dune: Part Two'", item="b")
@@ -642,12 +751,7 @@ def test_a_title_filter_is_the_whole_title(db):
 def test_a_page_is_read_through_an_index(db, name, index):
     statements = []
     db.set_trace_callback(statements.append)
-    _event(db, owner=name)
-    _event(db, owner=name)
-    db.set_trace_callback(None)
-    cursor = _read(db, name, per_page=1).next_cursor
-    db.set_trace_callback(statements.append)
-    _read(db, name, cursor=cursor)
+    _read(db, name, cursor=cursor_of(AuditRow(9, "", "", None, None, _at(0), None, None, None)))
     db.set_trace_callback(None)
     plans = [
         row[3] + " "

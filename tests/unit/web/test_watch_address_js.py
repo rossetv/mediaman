@@ -377,13 +377,14 @@ def test_panes_and_pages_read_as_their_old_addresses_and_back_again() -> None:
     assert _run("paneAndPagePaths") == [
         ["/downloads", "/?dl=1", "/downloads"],
         ["/library", "/?all=library", "/all/library"],
-        ["/history?user=4&page=2", "/?you=history&user=4&page=2", "/history?user=4&page=2"],
+        ["/history?user=4&page=2", "/?you=history&h=user%3D4%26page%3D2", "/history?user=4&page=2"],
         [
             "/settings/integrations/plex",
             "/?you=settings%2Fintegrations%2Fplex",
             "/settings/integrations/plex",
         ],
         ["/account", "/?you=profile", "/profile"],
+        ["/profile?h=x", "/?you=profile&h=x", "/profile"],
     ]
 
 
@@ -394,7 +395,7 @@ def test_an_old_link_opens_as_before_and_the_bar_then_shows_its_path() -> None:
         [["open search heat start"], "/search?q=heat", 1],
         [["open explore action movie start"], "/genre/action?type=movie", 1],
         # a pane gets the page under it, as a deep link to it always did
-        [["open pane history start"], "/history", 2],
+        [["open pane history start"], "/history?user=4", 2],
     ]
 
 

@@ -28,7 +28,7 @@ def test_a_page_marks_the_page_wide_classes_its_styles_need(env, page, classes) 
     assert block.strip() == f'class="{classes}"'
 
 
-@pytest.mark.parametrize("pane", ["_profile.html", "_activity.html", "_settings.html"])
+@pytest.mark.parametrize("pane", ["_profile.html", "_history.html", "_settings.html"])
 def test_a_pane_over_watch_puts_no_class_on_html_and_leaves_watch_its_own(env, pane) -> None:
     template = env.get_template(f"panes/{pane}")
     assert "html_class" not in template.blocks

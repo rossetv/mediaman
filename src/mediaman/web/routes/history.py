@@ -6,18 +6,24 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, tzinfo
+from typing import Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import (
     get_current_user,
+    resolve_page_session,
 )
+from mediaman.domain.downloads import cancelled
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.eviction.playing import own_plays
 from mediaman.domain.library.personal import history, pages
+from mediaman.domain.library.plex_link import sync
 from mediaman.domain.library.scanner.repository.audit import (
     AuditRow,
 )
@@ -38,6 +44,7 @@ from mediaman.web.history_text import (
 )
 from mediaman.web.models import ACTION_PROTECTED_FOREVER, ACTION_SCHEDULED_DELETION, ACTION_SNOOZED
 from mediaman.web.repository import history as repo
+from mediaman.web.repository.activity import Outcome
 from mediaman.web.repository.avatars import avatar_url
 from mediaman.web.responses import respond_err
 from mediaman.web.routes._history_view import (
@@ -45,11 +52,14 @@ from mediaman.web.routes._history_view import (
     describe,
     eviction_facts,
     eviction_object,
+    outcome_item,
     own_item,
     play_item,
+    shown_name,
     split_security_body,
     with_who,
 )
+from mediaman.web.routes.watch.pages import watch_shell
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +84,36 @@ ACTION_TYPES = [
     "security",
     *repo.GROUPS,
 ]
+
+# The groups offered, by name. The other filters above stay for old links.
+_GROUP_LABELS = {
+    repo.PLAYS: "Plays",
+    "downloads": "Downloads",
+    "keeps": "Keeps",
+    "evictions": "Evictions",
+    "deletions": "Deletions",
+    "sign_ins": "Sign-ins",
+    "people": "People",
+    "settings": "Settings",
+    "scans": "Scans",
+    "newsletter": "Weekly email",
+}
+
+_FILTER_NAMES = ("q", "user", "action", "title", "since", "until")
+
+# The group that lights for an old link's filter; "security" spans several.
+_GROUP_COVERING = {
+    "scheduled": "deletions",
+    ACTION_SNOOZED: "keeps",
+    "kept": "keeps",
+    "deleted": "deletions",
+    "delete_failed": "deletions",
+    "downloaded": "downloads",
+    "re_downloaded": "downloads",
+    "unkept": "keeps",
+    "kept_show": "keeps",
+    "removed_show_keep": "keeps",
+}
 
 ACTION_BADGE_CLASS = {
     "scanned": "badge-action-scanned",
@@ -237,6 +277,9 @@ SECURITY_EVENT_LABELS = {
     "user.email_update.rate_limited": "User email change throttled",
 }
 
+# How the text of a request starts where the title is here already.
+_ANOTHER_COPY = "Asked for a copy of "
+
 # The library a scan left out, whose name may hold a quote or a slash.
 _LEFT_OUT_RE = re.compile(r"Plex library '(.*)' was (?:not scanned|scanned anyway)", re.S)
 
@@ -288,6 +331,10 @@ def _build_item(
         if action == "delete_awaiting_scan":
             waits = (label for words, label in _WAIT_LABELS if words in (r.detail or ""))
             action_label = next(waits, action_label)
+        elif action == "downloaded" and (r.detail or "").startswith(_ANOTHER_COPY):
+            action_label = "asked for another copy of"
+        elif action == cancelled.CANCELLED and (r.detail or "").startswith(cancelled.OF_A_COPY):
+            action_label = "cancelled a new copy of"
         badge = ACTION_BADGE_CLASS.get(action, "badge-action-scanned")
 
     space_impact = format_bytes(r.space_reclaimed_bytes) if r.space_reclaimed_bytes else ""
@@ -348,11 +395,20 @@ def _avatars(conn: sqlite3.Connection, viewer: repo.Viewer) -> dict[str, str | N
     return {name: avatar_url(conn, name) for name in repo.account_names(conn, viewer)}
 
 
+def _person(who: repo.Who, avatars: dict[str, str | None]) -> dict[str, object]:
+    return {
+        "value": who.value,
+        "username": shown_name(who),
+        "kind": who.kind,
+        "avatar": avatars.get(who.name) if who.kind == "account" else None,
+    }
+
+
 def _keep_free_gb(conn: sqlite3.Connection, entries: Sequence[repo.Entry]) -> int | None:
     """The room mediaman keeps free on a disk now, for a line of *entries* that says what it was
     kept for and was written before the room kept then was recorded with it."""
     named = EVICTED_ACTIONS + EVICTION_DISK_ACTIONS
-    if any(not isinstance(e, repo.Play) and e.action in named for e in entries):
+    if any(isinstance(e, AuditRow) and e.action in named for e in entries):
         return read_eviction_config(conn).keep_free_gb
     return None
 
@@ -377,7 +433,7 @@ def _eviction_facts(
     """What the records hold beside each evicted title's event and each download that waited,
     with where *username* had got to in an evicted title, and when a title that was downloaded
     again had been evicted."""
-    rows = [e for e in entries if not isinstance(e, repo.Play)]
+    rows = [e for e in entries if isinstance(e, AuditRow)]
     out: dict[int, EvictionFacts] = {}
     evicted = [e for e in rows if e.action in EVICTED_ACTIONS]
     waited = [
@@ -418,7 +474,7 @@ def _items(
     named = EVICTED_ACTIONS + EVICTION_DISK_ACTIONS
     disks = (
         library_disks(conn)
-        if any(not isinstance(e, repo.Play) and e.action in named for e in entries)
+        if any(isinstance(e, AuditRow) and e.action in named for e in entries)
         else []
     )
     zone = scan_zone(conn)
@@ -429,6 +485,8 @@ def _items(
     for entry in entries:
         if isinstance(entry, repo.Play):
             item, who = play_item(entry, playing, now), whose[entry.ref]
+        elif isinstance(entry, Outcome):
+            item, who = outcome_item(entry, in_full=viewer.is_admin), whose[entry.ref]
         else:
             fact = facts.get(entry.id)
             kept = fact.keep_free_gb if fact and fact.keep_free_gb is not None else keep_free_gb
@@ -441,6 +499,66 @@ def _items(
     return items
 
 
+@router.get("/history", response_class=HTMLResponse)
+def history_page(request: Request) -> Response:
+    resolved = resolve_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    username, conn = resolved
+    viewer = repo.viewer_for(conn, username)
+    if viewer is None:
+        return RedirectResponse("/login", status_code=302)
+
+    params = request.query_params
+    if params.get("pane") != "1" or request.headers.get("sec-fetch-mode") == "navigate":
+        return watch_shell(request, username, conn)
+    sync.read_when_opened(conn, request.app.state, username)
+    filters = _filters(viewer, **{k: params.get(k, "") for k in _FILTER_NAMES})
+    try:
+        page = min(max(1, int(params.get("page", 1))), _PAGE_MAX)
+    except ValueError:
+        page = 1
+
+    per_page = _PER_PAGE_DEFAULT
+    event = params.get("event", "")
+    listing = history(conn, viewer, page=page, per_page=per_page, filters=filters, event=event)
+    total_pages = pages(listing.total, per_page)
+
+    avatars = _avatars(conn, viewer)
+    action = filters.action
+    templates = cast(Jinja2Templates, request.app.state.templates)
+    response = templates.TemplateResponse(
+        request,
+        "panes/_history.html",
+        {
+            "username": username,
+            "is_admin": viewer.is_admin,
+            "items": _items(conn, viewer, listing.entries),
+            "people": [_person(who, avatars) for who in repo.people(conn, viewer)],
+            "open_id": listing.open_id,
+            "action_types": [
+                (name, label)
+                for name, label in _GROUP_LABELS.items()
+                if viewer.is_admin or name in repo.OWN_GROUPS
+            ],
+            "filters": {k: params.get(k, "") for k in ("since", "until")}
+            | {"q": filters.q, "user": filters.user, "action": action, "title": filters.title},
+            "action_filter": action,
+            "pill_on": _GROUP_COVERING.get(action, action),
+            "filter_label": _GROUP_LABELS.get(
+                action, ACTION_LABELS.get(action, action.replace("_", " "))
+            ),
+            "page": listing.page,
+            "per_page": per_page,
+            "total": listing.total,
+            "total_pages": total_pages,
+            "next_cursor": listing.next_cursor,
+        },
+    )
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
+
+
 @router.get("/api/history")
 def api_history(
     q: str = "",
@@ -450,12 +568,13 @@ def api_history(
     since: str = "",
     until: str = "",
     cursor: str = "",
+    event: str = "",
     page: int = Query(default=1, ge=1, le=_PAGE_MAX),
     per_page: int = Query(default=_PER_PAGE_DEFAULT, ge=1, le=_PER_PAGE_MAX),
     username: str = Depends(get_current_user),
 ) -> JSONResponse:
-    """What this person may see, newest first: by *page*, or what follows *cursor*, where
-    nothing is counted."""
+    """What this person may see, newest first: by *page*, the page of *event*, or what follows
+    *cursor*, where nothing is counted."""
     conn = get_db()
     viewer = repo.viewer_for(conn, username)
     if viewer is None:
@@ -467,14 +586,15 @@ def api_history(
         except repo.BadCursor:
             return respond_err("bad_cursor", status=400)
         entries, next_cursor = after.entries, after.next_cursor
-        place: dict[str, object] = dict.fromkeys(("page", "total", "total_pages"))
+        place: dict[str, object] = dict.fromkeys(("page", "total", "total_pages", "open_id"))
     else:
-        listing = history(conn, viewer, page=page, per_page=per_page, filters=filters)
+        listing = history(conn, viewer, page=page, per_page=per_page, filters=filters, event=event)
         entries, next_cursor = listing.entries, listing.next_cursor
         place = {
             "page": listing.page,
             "total": listing.total,
             "total_pages": pages(listing.total, per_page),
+            "open_id": listing.open_id,
         }
     return JSONResponse(
         {
@@ -484,3 +604,42 @@ def api_history(
             **place,
         }
     )
+
+
+@router.get("/api/history/menu")
+def api_history_menu(
+    menu: Literal["user", "action", "title"],
+    find: str = "",
+    q: str = "",
+    user: str = "",
+    action: str = "",
+    title: str = "",
+    since: str = "",
+    until: str = "",
+    username: str = Depends(get_current_user),
+) -> JSONResponse:
+    """The choices of one filter's menu, each with how many rows it would show while the other
+    filters stay as they are. *find* narrows the titles."""
+    conn = get_db()
+    viewer = repo.viewer_for(conn, username)
+    if viewer is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    filters = _filters(viewer, q=q, user=user, action=action, title=title, since=since, until=until)
+    if menu == "user":
+        avatars = _avatars(conn, viewer)
+        options: list[dict[str, object]] = [
+            {**_person(who, avatars), "count": n}
+            for who, n in repo.user_counts(conn, viewer, filters)
+        ]
+    elif menu == "action":
+        options = [
+            {"value": name, "label": _GROUP_LABELS[name], "count": n}
+            for name, n in repo.action_counts(conn, viewer, filters).items()
+        ]
+    else:
+        options = [
+            {"value": t.title, "label": t.title, "count": t.count}
+            for t in repo.title_counts(conn, viewer, filters, find)
+        ]
+    more = menu == "title" and len(options) == repo.TITLES_MAX
+    return JSONResponse({"menu": menu, "options": options, "more": more})

@@ -23,6 +23,7 @@ from mediaman.web.mcp.tools import _shared
 from mediaman.web.repository import history as repo
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
+from mediaman.web.repository.activity import Outcome
 from mediaman.web.routes._history_view import shown_name, split_security_body
 from mediaman.web.routes.history import _build_item
 
@@ -285,6 +286,8 @@ def _event_words(entry: AuditRow, seasons: dict[int, int | None]) -> dict[str, o
         shown["title"] = item["line_title"]
     if seasons.get(entry.id) is not None:
         shown["season"] = seasons[entry.id]
+        if action == "deleted":
+            shown["title"] = str(item["line_title"]).rpartition(" · ")[0] or item["line_title"]
     shown |= _via(entry)
     if action in _KEEP_ACTIONS:
         how = str(item["summary"])
@@ -307,6 +310,15 @@ def _history_line(
             "finished": entry.finished,
             "parts": len(entry.parts),
         }
+    elif isinstance(entry, Outcome):
+        line = {
+            "type": "event",
+            "what": f"{entry.before} {entry.title} {entry.after}".strip(),
+            "title": entry.title,
+            "when": entry.created_at,
+        }
+        if entry.part:
+            line["part"] = entry.part
     else:
         line = {"type": "event", **_event_words(entry, seasons), "when": entry.created_at}
     return line | {"user": shown_name(who)} if who else line
@@ -337,12 +349,10 @@ def history(
     except personal.NotAllowed:
         return refusal("Only an admin can read everyone's history. Ask for your own instead.")
     whose = repo.whose(conn, listing.entries) if everyone else {}
-    deleted = fetch_deleted_media(
-        conn, [e.id for e in listing.entries if not isinstance(e, repo.Play)]
-    )
+    deleted = fetch_deleted_media(conn, [e.id for e in listing.entries if isinstance(e, AuditRow)])
     seasons = {each: found.season_number for each, found in deleted.items()}
     items = [
-        _history_line(e, whose.get(e.ref if isinstance(e, repo.Play) else e.id), seasons)
+        _history_line(e, whose.get(e.id if isinstance(e, AuditRow) else e.ref), seasons)
         for e in listing.entries
     ]
     last = personal.pages(listing.total, per_page)

@@ -1,9 +1,8 @@
-"""Activity: what was done over 30 days, as an admin and anyone else read it."""
+"""What came of requests and downloads in Activity, as an admin and anyone else read it."""
 
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -12,10 +11,20 @@ import pytest
 from fastapi.templating import Jinja2Templates
 
 from mediaman.domain.downloads import requested
+from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.web.repository import activity
-from mediaman.web.repository.history import viewer_for
-from mediaman.web.routes.activity import router
-from tests.helpers.factories import insert_audit_log, insert_media_item
+from mediaman.web.repository.history import (
+    SYSTEM,
+    Filters,
+    action_counts,
+    history_page,
+    title_counts,
+    user_counts,
+    viewer_for,
+)
+from mediaman.web.routes._history_view import outcome_item
+from mediaman.web.routes.history import _build_item, router
+from tests.helpers.factories import insert_audit_log
 
 NOW = datetime(2026, 6, 20, 15, tzinfo=UTC)
 _TEMPLATES = Jinja2Templates(
@@ -79,75 +88,55 @@ def _deed(conn, action, detail, *, hours=1.0, **fields):
     )
 
 
-def _told(conn, name="root", zone=UTC):
-    """Each line as it reads, with what stands under it, by its day."""
-    return [
-        (day.name, [" ".join(f"{x.before} {x.title} {x.after}".split()) for x in day.lines])
-        for day in activity.days(conn, viewer_for(conn, name), NOW, zone)
-    ]
+def _outcomes(conn, name="root", zone=UTC, **window):
+    return activity.outcomes(conn, viewer_for(conn, name), zone, **window)
 
 
-def _under(conn, name="root"):
-    [day] = activity.days(conn, viewer_for(conn, name), NOW, UTC)
-    return [line.more for line in day.lines]
+def _said(conn, name="root"):
+    """Each line as it reads, the newest first."""
+    return [" ".join(f"{o.before} {o.title} {o.after}".split()) for o in _outcomes(conn, name)]
 
 
-def test_an_admin_is_told_what_came_in_was_replaced_removed_or_not_got_and_who_asked(people):
+def _entry_id(entry):
+    return entry.id if isinstance(entry, AuditRow) else entry.ref
+
+
+def test_what_came_of_a_download_is_told_and_what_goes_on_is_not(people):
     _event(people, "imported", "Glass Harbour", hours=1)
     _event(people, "imported", "Dry Coast", hours=2, replaced=True)
     _event(people, "gave_up", "Lost Reel", hours=3)
-    _deed(people, "deleted", "Deleted 'Old Tide' by ana", hours=4, media_item_id="x", actor="ana")
-    _deed(people, "evicted", "for:Glass Harbour", hours=5, media_item_id="y")
-    people.execute(
-        "INSERT INTO deleted_media (audit_id, media_type, season_number, title)"
-        " SELECT id, 'tv_season', 2, 'Night Ferry' FROM audit_log WHERE action = 'evicted'"
-    )
-    _deed(people, "downloaded", "Added film 'Glass Harbour' by bob [tmdb:7]", hours=6, actor="bob")
-    _deed(people, "downloaded", "Asked for a copy of 'Dry Coast' by root", hours=7, actor="root")
-
-    assert _told(people) == [
-        (
-            "Today",
-            [
-                "Glass Harbour came in",
-                "A new copy of Dry Coast replaced the old one",
-                "No working copy of Lost Reel was found",
-                "ana removed Old Tide",
-                "Night Ferry was removed",
-                "bob asked for Glass Harbour",
-                "You asked for another copy of Dry Coast",
-            ],
-        )
-    ]
-    assert _under(people)[4] == "Season 2 · To make room"
-
-
-def test_what_is_not_over_or_no_fact_of_the_library_is_not_told(people):
-    _deed(people, "downloaded", "Added film 'Glass Harbour' by bob", hours=2, actor="bob")
     _event(people, "grabbed", "Glass Harbour")
     _event(people, "failed", "Glass Harbour")
-    _event(people, "imported", "Long Ago", hours=24 * 30 + 1)
-    _deed(people, "sec:login.success", "", actor="bob", media_item_id="_security")
-    _deed(people, "eviction_stopped", "no_rise", media_item_id="_disk:1")
-    _deed(people, "delete_failed", "Failed 'Old Tide'")
 
-    assert _told(people) == [("Today", ["bob asked for Glass Harbour"])]
+    assert _said(people) == [
+        "Glass Harbour came in",
+        "A new copy of Dry Coast replaced the old one",
+        "No working copy of Lost Reel was found",
+    ]
 
 
-def test_a_season_that_came_an_episode_at_a_time_is_one_line_a_day(people):
+def test_a_season_that_came_an_episode_at_a_time_is_one_line_a_day_of_the_home(people):
     for n in (1, 2, 3, 5):
         _event(people, "imported", "Night Ferry", hours=n, episodes=[[2, n]])
-    _event(people, "imported", "Night Ferry", hours=20, episodes=[[1, 1], [2, 4]])
+    # 01:00 UTC, the evening before in New York.
+    _event(people, "imported", "Night Ferry", hours=14, episodes=[[1, 1], [2, 4]])
 
-    assert _told(people) == [
-        ("Today", ["Night Ferry came in"]),
-        ("Yesterday", ["Night Ferry came in"]),
+    assert [o.part for o in _outcomes(people)] == [
+        "Season 1, episode 1; Season 2, episodes 1 to 5",
     ]
-    days = activity.days(people, viewer_for(people, "root"), NOW, UTC)
-    assert [day.lines[0].more for day in days] == [
+    assert [o.part for o in _outcomes(people, zone=ZoneInfo("America/New_York"))] == [
         "Season 2, episodes 1 to 3 and 5",
         "Season 1, episode 1; Season 2, episode 4",
     ]
+
+
+def test_only_what_came_between_two_moments_is_named_in_a_day_s_line(people):
+    for n in (1, 3, 5):
+        _event(people, "imported", "Night Ferry", hours=n, episodes=[[2, n]])
+
+    window = {"since": NOW - timedelta(hours=3), "until": NOW - timedelta(hours=1)}
+
+    assert [o.part for o in _outcomes(people, **window)] == ["Season 2, episode 3"]
 
 
 @pytest.mark.parametrize("files", [0, 1])
@@ -157,7 +146,7 @@ def test_a_pack_that_swapped_only_some_files_is_not_said_to_replace_the_season(p
     _event(people, "imported", "Night Ferry", hours=2, tmdb_id=9, episodes=season, replaced=True)
     _swapped(people, files, of=6)
 
-    assert _came(people, "root") == [("came in", "Season 1, episodes 1 to 6")]
+    assert _came(people, "root")[1:] == [("came in", "Season 1, episodes 1 to 6")]
 
 
 @pytest.mark.parametrize(("episodes", "files"), [(2, 1), (8, 7)])
@@ -195,43 +184,7 @@ def test_a_whole_season_replaced_is_said_to_be_though_it_came_in_long_ago(people
     _event(people, "imported", "Night Ferry", hours=2, tmdb_id=9, episodes=season, replaced=True)
     _swapped(people, 8)
 
-    assert _came(people, name) == [("replaced the old one", "Season 1, episodes 1 to 8")]
-
-
-def test_the_days_are_those_of_the_home_s_time_zone(people):
-    _event(people, "imported", "Glass Harbour", hours=14)  # 01:00 UTC
-
-    assert [day for day, _ in _told(people)] == ["Today"]
-    assert [day for day, _ in _told(people, zone=ZoneInfo("America/New_York"))] == ["Yesterday"]
-
-
-def test_anyone_else_is_told_only_what_they_did_and_what_came_of_it(people):
-    insert_media_item(people, id="m1", title="Dry Coast", plex_rating_key="m1")
-    _event(people, "imported", "Glass Harbour", hours=1, tmdb_id=7)
-    _event(people, "imported", "Not Theirs", hours=1, tmdb_id=8)
-    _deed(people, "downloaded", "Added film 'Glass Harbour' by ana", hours=3, actor="ana")
-    _deed(people, "downloaded", "Added film 'Not Theirs' by bob", hours=3, actor="bob")
-    _deed(people, "snoozed", "Kept for 30 days by ana", hours=4, media_item_id="m1", actor="ana")
-    requested.record(people, "ana", "movie", 7, NOW - timedelta(hours=3))
-    for name, title in (("ana", "Old Tide"), ("bob", "Lost Reel")):
-        people.execute(
-            "INSERT INTO played_titles (username, media_type, title, played_at)"
-            " VALUES (?, 'movie', ?, ?)",
-            (name, title, (NOW - timedelta(hours=2)).isoformat()),
-        )
-    people.commit()
-
-    assert _told(people, "ana") == [
-        (
-            "Today",
-            [
-                "Glass Harbour came in",
-                "You started Old Tide",
-                "You asked for Glass Harbour",
-                "You kept Dry Coast",
-            ],
-        )
-    ]
+    assert _came(people, name)[-1:] == [("replaced the old one", "Season 1, episodes 1 to 8")]
 
 
 def _ask(conn, name, seasons=None, *, hours, kind="tv", tmdb_id=9, copy_of=()):
@@ -243,10 +196,9 @@ def _ask(conn, name, seasons=None, *, hours, kind="tv", tmdb_id=9, copy_of=()):
 def _came(conn, name):
     """What *name* is told came in or could not be got, with its part, the oldest first."""
     return [
-        (line.after, line.more)
-        for day in reversed(activity.days(conn, viewer_for(conn, name), NOW, UTC))
-        for line in reversed(day.lines)
-        if line.what in ("came_in", "not_got", "replaced")
+        (o.after, o.part)
+        for o in reversed(_outcomes(conn, name))
+        if o.what in ("came_in", "not_got", "replaced")
     ]
 
 
@@ -376,28 +328,164 @@ def test_who_asked_for_another_copy_of_a_film_is_told_it_replaced_the_old_one(pe
     assert _came(people, "ana") == [("replaced the old one", "")]
 
 
-def test_the_page_holds_facts_alone(app_factory, authed_client, conn):
-    _deed(conn, "deleted", "Deleted '<b>Old</b> Tide' by bob", actor="bob", hours=-24 * 365)
-    app = app_factory(router, conn=conn, state_extras={"templates": _TEMPLATES})
+@pytest.fixture
+def mixed(people):
+    """Events, plays and outcomes in turn, two of them at the same moment as an event."""
+    for n in range(6):
+        _event(people, "imported", f"Film {n}", hours=n, tmdb_id=n)
+        _deed(people, "downloaded", f"Added film 'Film {n}' by ana", hours=n + (n % 3) / 2,
+              media_item_id=f"Film {n}", actor="ana")  # fmt: skip
+        people.execute(
+            "INSERT INTO played_titles (username, media_type, title, played_at)"
+            " VALUES ('ana', 'movie', ?, ?)",
+            (f"Seen {n}", (NOW - timedelta(hours=n)).isoformat()),
+        )
+    people.commit()
+    return people
 
-    page = authed_client(app, conn).get("/history?pane=1&action=deletions").text
 
-    assert "<b>&lt;b&gt;Old&lt;/b&gt; Tide</b>" in page
-    assert not re.search(r"<(a|button|input|form)\b", page)
+@pytest.mark.parametrize("per_page", [1, 2, 5, 25])
+def test_pages_of_events_plays_and_outcomes_follow_each_other_and_lose_none(mixed, per_page):
+    root = viewer_for(mixed, "root")
+    whole = history_page(mixed, root, Filters(), per_page=100)
+    seen, cursor = [], None
+    while cursor or not seen:
+        page = history_page(mixed, root, Filters(), cursor=cursor, per_page=per_page)
+        seen += page.entries
+        cursor = page.next_cursor
+
+    assert whole.total == len(whole.entries) == 18
+    assert [*map(_entry_id, seen)] == [*map(_entry_id, whole.entries)]
+    assert [e.created_at for e in seen] == sorted((e.created_at for e in seen), reverse=True)
 
 
-def test_a_choice_mediaman_stopped_waiting_for_is_shown_with_why(app_factory, authed_client, conn):
-    _deed(
-        conn,
-        "copy_given_up",
-        "Stopped waiting for room for a copy of 'Old Tide': Old.Tide.2019.1080p.WEB-DL-GRP."
-        " It could no longer be had.",
-        media_item_id="Old Tide",
-        hours=-24 * 365,
+@pytest.mark.parametrize(
+    ("filters", "titles"),
+    [
+        (Filters(action="downloads"), 6),
+        (Filters(action="plays"), 0),
+        (Filters(action="keeps"), 0),
+        (Filters(user=SYSTEM.value), 6),
+        (Filters(user="ana"), 0),
+        (Filters(q="film 3"), 1),
+        (Filters(title="FILM 3"), 1),
+        (Filters(title="Film"), 0),
+        (Filters(since=NOW - timedelta(hours=2)), 3),
+        (Filters(until=NOW - timedelta(hours=2)), 3),
+    ],
+)
+def test_the_filters_and_the_counts_hold_for_outcomes_too(mixed, filters, titles):
+    root = viewer_for(mixed, "root")
+
+    page = history_page(mixed, root, filters, per_page=100)
+
+    assert sum(isinstance(e, activity.Outcome) for e in page.entries) == titles
+    assert page.total == len(page.entries)
+
+
+def test_each_menu_counts_the_rows_its_choice_would_show(mixed):
+    root = viewer_for(mixed, "root")
+
+    def total(**chosen):
+        return history_page(mixed, root, Filters(**chosen), per_page=100).total
+
+    for who, n in user_counts(mixed, root, Filters()):
+        assert n == total(user=who.value), who
+    for group, n in action_counts(mixed, root, Filters()).items():
+        assert n == total(action=group), group
+    counted = title_counts(mixed, root, Filters())
+    assert {"Film 0", "Seen 0"} <= {t.title for t in counted}
+    for title in counted:
+        assert title.count == total(title=title.title), title
+
+
+def test_anyone_else_reads_the_outcomes_of_their_own_asks_alone(people):
+    _event(people, "imported", "Glass Harbour", tmdb_id=7)
+    _event(people, "imported", "Not Theirs", tmdb_id=8)
+    _ask(people, "ana", kind="movie", hours=3, tmdb_id=7)
+
+    def read(name, **chosen):
+        page = history_page(people, viewer_for(people, name), Filters(**chosen))
+        return [e.title for e in page.entries]
+
+    assert read("ana") == read("ana", user="ana") == ["Glass Harbour"]
+    assert read("bob") == read("ana", user="bob") == read("ana", user=SYSTEM.value) == []
+
+
+def _details(item):
+    return {f["key"]: f["value"] for f in item["fields"] if not f["empty"]}
+
+
+def test_an_outcome_s_details_name_its_releases_to_an_admin_alone(people):
+    _event(people, "imported", "Night Ferry", hours=2, tmdb_id=9, episodes=[[1, 1]])
+    _event(people, "imported", "Night Ferry", hours=1, tmdb_id=9, episodes=[[1, 2]])
+    people.execute(
+        "UPDATE engine_events SET release_name = 'Night.Ferry.' || id, quality = 'WEBDL-1080p'"
     )
+    _ask(people, "ana", [1], hours=5)
+
+    (shown,) = _outcomes(people, "root")
+    full = _details(outcome_item(shown, in_full=True))
+    (own,) = _outcomes(people, "ana")
+
+    assert full["release"].split("\n") == ["Night.Ferry.2", "Night.Ferry.1"]
+    assert (full["quality"], full["episodes"]) == ("WEBDL-1080p", "Season 1, episodes 1 and 2")
+    assert not {"release", "quality"} & set(_details(outcome_item(own, in_full=False)))
+
+
+@pytest.mark.parametrize("action", ["copy_chosen", "copy_given_up"])
+def test_a_copy_chosen_by_hand_is_an_admin_s_to_read_alone(people, action):
+    _deed(people, action, "Chose a copy of 'Old Tide': Old.Tide-GRP.", actor="ana")
+
+    def read(name):
+        return [e.action for e in history_page(people, viewer_for(people, name), Filters()).entries]
+
+    assert (read("root"), read("ana")) == ([action], [])
+
+
+@pytest.mark.parametrize(
+    ("action", "item", "detail", "label", "under"),
+    [
+        ("downloaded", "tvdb:5:s2", "Added 'Night Ferry' by ana", "downloaded", "Season 2"),
+        ("downloaded", "Dry Coast", "Asked for a copy of 'Dry Coast' by ana",
+         "asked for another copy of", ""),
+        ("download_cancelled", "tmdb:9:s0", "Cancelled 'Night Ferry' by ana via web",
+         "download cancelled", "Specials"),
+        ("download_cancelled", "tmdb:9", "Cancelled a new copy of 'Night Ferry' by ana via web",
+         "cancelled a new copy of", ""),
+        ("copy_chosen", "Old Tide", "Chose a copy of 'Old Tide': Old.Tide.2019-GRP.",
+         "chose a copy of", "Old.Tide.2019-GRP"),
+        ("copy_given_up", "Old Tide",
+         "Stopped waiting for room for a copy of 'Old Tide': Old.Tide.2019-GRP."
+         " It could no longer be had.",
+         "stopped waiting for room for a copy of", "It could no longer be had"),
+    ],
+)  # fmt: skip
+def test_a_row_says_which_part_and_why(people, action, item, detail, label, under):
+    _deed(people, action, detail, media_item_id=item, actor="ana")
+
+    (entry,) = history_page(people, viewer_for(people, "root"), Filters()).entries
+    row = _build_item(entry)
+
+    assert (row["action_label"], row["summary"]) == (label, under)
+
+
+def test_a_deleted_season_is_named_with_its_title(people):
+    _deed(people, "deleted", "Deleted 'Old Tide' by ana", media_item_id="x", actor="ana")
+    people.execute(
+        "INSERT INTO deleted_media (audit_id, media_type, season_number, title)"
+        " SELECT id, 'tv_season', 2, 'Old Tide' FROM audit_log"
+    )
+
+    (entry,) = history_page(people, viewer_for(people, "root"), Filters()).entries
+
+    assert _build_item(entry)["line_title"] == "Old Tide · Season 2"
+
+
+def test_the_page_draws_outcomes_before_its_script_does(app_factory, authed_client, conn):
+    _event(conn, "imported", "<b>Glass</b> Harbour", replaced=True)
     app = app_factory(router, conn=conn, state_extras={"templates": _TEMPLATES})
 
     page = authed_client(app, conn).get("/history?pane=1").text
 
-    assert "Stopped waiting for a copy of <b>Old Tide</b>" in page
-    assert '<span class="ac-more">It could no longer be had</span>' in page
+    assert "A new copy of <b>&lt;b&gt;Glass&lt;/b&gt; Harbour</b> replaced the old one" in page

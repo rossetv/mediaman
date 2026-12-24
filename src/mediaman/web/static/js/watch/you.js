@@ -18,8 +18,9 @@
  *   MMTaste.openCheckin({from, at})
  *                                opens What you like, the check-in over Watch, loading it first:
  *                                profile/taste, as a path, a link or a row of the pane, opens it too
+ *   MM.history.address           {read(), write(params, 'push'|'replace')}: Activity's filters, in h
  *
- * The address is /?you=<path>: the layer 'you' of watch/address.js. Each
+ * The address is /?you=<path>[&h=<Activity's filters>]: the layer 'you' of watch/address.js. Each
  * group's fragment is fetched once per page life, then its styles, then its scripts in order.
  * Profile's is fetched ahead once the pointer nears the profile button, or it is pressed or focused,
  * and Activity's and Settings' once the hub is on show; only put in the pane when it is opened.
@@ -49,6 +50,7 @@
   // Quality & Files' views below its own: the ids in them are the server's, or a draft's.
   var FILES_VIEW = /^settings\/files\/((not-taken\/)?(library-[\w-]{1,64}|title-(movie|tv)-\d{1,18})|choose|paths|not-taken)$/;
   var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|order|nzbget|library-(movie|tv|anime))$/;
+  var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event']; // Activity's own
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
   var TITLES = { profile: 'Profile', history: 'Activity', settings: 'Settings' };
   var FAILED = 'That did not load. Try again.';
@@ -84,7 +86,7 @@
   var hideTimer = null;
   var loads = {}; // each group's fragment and assets, by group: a Promise of whether it is in
   var ready = {}; // the groups that are in
-  var ahead = {}; // each group's fragment fetched ahead, by group: a Promise of its text
+  var ahead = {}; // each group's fragment fetched ahead, by group: {h, got: Promise of its text}
   var fetched = {}; // each style and script asked for, by its address
   var inserted = {}; // each group's markup once in the page, ready or not
   var guards = {};
@@ -149,13 +151,23 @@
     return null;
   }
 
-  /* The page's own address with the pane at *p*; no hash, so what a hash opens closes under it. */
-  function addressOf(p) {
-    var base = address.url({ you: null }, '');
-    return base + (base.indexOf('?') === -1 ? '?' : '&') + 'you=' + p;
+  function hOf(params) {
+    var out = new URLSearchParams();
+    var get = typeof params.get === 'function' ? function (k) { return params.get(k); } : function (k) { return params[k]; };
+    H_KEYS.forEach(function (k) {
+      var v = get(k);
+      if (v !== null && v !== undefined && v !== '') out.set(k, String(v));
+    });
+    return out.toString();
   }
 
-  /* The pane's path a link leads to: an old page of it, or the pane's own address. */
+  /* The page's own address with the pane at *p*; no hash, so what a hash opens closes under it. */
+  function addressOf(p, h) {
+    var base = address.url({ you: null, h: null }, '');
+    return base + (base.indexOf('?') === -1 ? '?' : '&') + 'you=' + p + (h ? '&h=' + encodeURIComponent(h) : '');
+  }
+
+  /* The pane's place a link leads to: an old page of it, or the pane's own address. */
   function placeOf(href) {
     var to;
     try { to = new URL(href, window.location.href); } catch (e) { return null; }
@@ -163,8 +175,14 @@
     to = new URL(address.plain(to.pathname + to.search + to.hash), to.origin);
     var hash = to.hash.replace(/^#/, '');
     var p = { '/account': 'profile', '/history': 'history', '/settings': 'settings' }[to.pathname];
-    if (!p && to.pathname === '/' && to.searchParams.has('you')) p = clean(to.searchParams.get('you'));
-    return p ? clean(fromHash(p, hash) || p) : null;
+    var h = '';
+    if (p === 'history') h = hOf(to.searchParams);
+    else if (!p && to.pathname === '/' && to.searchParams.has('you')) {
+      p = clean(to.searchParams.get('you'));
+      h = to.searchParams.get('h') || '';
+    }
+    if (!p) return null;
+    return { path: clean(fromHash(p, hash) || p), h: h };
   }
 
   /* The address the page was loaded at, put as the pane has it: an old hash becomes its place,
@@ -172,22 +190,26 @@
      does, and a viewer sent to Settings is left on Watch. */
   (function settle() {
     var query = new URLSearchParams(window.location.search);
-    var p, mapped, base = window.location.pathname;
+    var p, h, mapped, base = window.location.pathname;
     if (query.has('you')) {
       p = clean(query.get('you'));
       mapped = fromHash(p, window.location.hash.replace(/^#/, ''));
       if (mapped) p = clean(mapped);
+      h = query.get('h');
       query.delete('you');
+      query.delete('h');
     } else {
-      p = placeOf(window.location.href);
-      if (!p) return;
+      var place = placeOf(window.location.href);
+      if (!place) return;
+      p = place.path;
+      h = place.h;
       mapped = true;
       base = '/';
       query = new URLSearchParams();
     }
     var rest = query.toString();
     var to = base + (rest ? '?' + rest : '');
-    if (allowed(p)) to += (rest ? '&' : '?') + 'you=' + p;
+    if (allowed(p)) to += (rest ? '&' : '?') + 'you=' + p + (h ? '&h=' + encodeURIComponent(h) : '');
     if (!mapped) to += window.location.hash;
     window.history.replaceState(window.history.state, '', to);
   })();
@@ -200,8 +222,8 @@
   /* The title whose page this entry was opened from, by name: kept with the entry, so a reload knows it. */
   function overTitle() { return (window.history.state || {}).mmFrom || null; }
 
-  function pushTo(p, was, from) {
-    address.push('you', addressOf(p));
+  function pushTo(p, was, from, h) {
+    address.push('you', addressOf(p, h));
     cameFrom[entryId()] = was;
     if (from) window.history.replaceState(Object.assign({}, window.history.state, { mmFrom: from }), '', window.location.href);
   }
@@ -316,7 +338,10 @@
     return node;
   }
 
-  function request(g) { return window.fetch(PAGES[g] + '?pane=1', { credentials: 'same-origin' }); }
+  function hNow(g) {
+    return g === 'history' ? hOf(new URLSearchParams(new URLSearchParams(address.location().search).get('h') || '')) : '';
+  }
+  function request(g, h) { return window.fetch(PAGES[g] + '?pane=1' + (h ? '&' + h : ''), { credentials: 'same-origin' }); }
 
   /* The browser fetches a fragment's styles and scripts too, at its leisure, to have them at hand. */
   function warm(html) {
@@ -335,12 +360,12 @@
   /* A group's fragment fetched before it is opened: what fails is let go quietly, to be asked for again. */
   function prefetch(g) {
     if (ready[g] || loads[g] || ahead[g] || !allowed(g)) return;
-    var got = request(g).then(function (res) {
+    var got = request(g, hNow(g)).then(function (res) {
       if (res.redirected || res.status !== 200) throw new Error(String(res.status));
       return res.text();
     });
-    ahead[g] = got;
-    got.then(warm, function () { if (ahead[g] === got) delete ahead[g]; });
+    ahead[g] = { h: hNow(g), got: got };
+    got.then(warm, function () { if (ahead[g] && ahead[g].got === got) delete ahead[g]; });
   }
 
   var idle = window.requestIdleCallback
@@ -364,10 +389,11 @@
   function fetchGroup(g) {
     // Put in already, where one of its scripts did not come: those that did took hold of it.
     if (inserted[g]) return run(g, inserted[g]);
+    var h = hNow(g);
     var pre = ahead[g];
     delete ahead[g];
-    var ask = function () { return twice(function () { return fetchText(g); }); };
-    var text = pre ? pre.catch(ask) : ask();
+    var ask = function () { return twice(function () { return fetchText(g, h); }); };
+    var text = pre && pre.h === h ? pre.got.catch(ask) : ask();
     return text.then(function (html) {
       if (html === null) return false;
       inserted[g] = window.MM.you.insert(html);
@@ -375,8 +401,8 @@
     });
   }
 
-  function fetchText(g) {
-    return request(g).then(function (res) {
+  function fetchText(g, h) {
+    return request(g, h).then(function (res) {
       if (res.redirected && new URL(res.url, window.location.href).pathname === '/login') {
         window.location.assign(window.MM.api.loginUrl());
         return null;
@@ -758,17 +784,18 @@
     p = clean(p);
     if (p === TASTE) { openCheckin({ from: 'link', opener: opts.opener }); return; }
     if (!allowed(p)) return;
+    var h = opts.h || '';
     if (!openNow) {
       opener = document.activeElement;
-      pushTo(p, null, opts.from);
+      pushTo(p, null, opts.from, h);
       show(p, 'push');
       return;
     }
-    if (p === path) return;
+    if (p === path && !h) return;
     then(ask(p), function () {
       var from = path;
-      if (opts.replace) address.replace('you', addressOf(p));
-      else pushTo(p, from, opts.from);
+      if (opts.replace) address.replace('you', addressOf(p, h));
+      else pushTo(p, from, opts.from, h);
       show(p, opts.replace ? 'replace' : 'push');
     });
   }
@@ -802,7 +829,7 @@
   address.layer({
     name: 'you',
     depth: 45,
-    params: ['you'],
+    params: ['you', 'h'],
     heading: function (p) { return TITLES[group(p)]; },
     under: true,
     read: function (here) {
@@ -813,7 +840,7 @@
       if (p === TASTE) {
         // An old link or a step back to it: the pane stays as it was, and the check-in opens.
         setTimeout(function () {
-          address.replace(null, openNow && path ? addressOf(path) : address.url({ you: null }));
+          address.replace(null, openNow && path ? addressOf(path) : address.url({ you: null, h: null }));
           openCheckin({ from: 'link' });
         }, 0);
         return;
@@ -866,7 +893,7 @@
     var to = placeOf(href);
     if (to) {
       e.preventDefault();
-      if (allowed(to)) go(to);
+      if (allowed(to.path)) go(to.path, { h: to.h });
       return;
     }
     if (!openNow || !root.contains(link) || href.charAt(0) === '#') return;
@@ -1030,5 +1057,14 @@
     retitle: function () { if (openNow && path) drawBar(path); },
     guard: function (g, def) { guards[g] = def; },
     insert: insert
+  };
+  window.MM.history = window.MM.history || {};
+  window.MM.history.address = {
+    read: function () { return new URLSearchParams(new URLSearchParams(address.location().search).get('h') || ''); },
+    write: function (params, how) {
+      var to = addressOf('history', hOf(params || {}));
+      if (how === 'push') address.push('you', to);
+      else address.replace('you', to);
+    }
   };
 })();
