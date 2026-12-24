@@ -1099,7 +1099,7 @@ def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
         " LEFT JOIN engine_grabs g ON g.id = f.imported_from_grab_id"
         " WHERE f.other_show_state IS NOT NULL AND f.other_show_state != ?"
         " AND s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
-        " AND NOT e.numbering_review AND NOT f.upgrades_stopped AND COALESCE(g.picked, 0) = 0"
+        " AND NOT f.upgrades_stopped AND COALESCE(g.picked, 0) = 0"
         f" AND {LOOKED_FOR}"
         " ORDER BY e.season_number, e.episode_number",
         (KEPT,),

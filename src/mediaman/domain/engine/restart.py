@@ -32,7 +32,6 @@ from collections.abc import Mapping
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.search_state import requeue_interrupted
-from mediaman.domain.engine.library.store import release_unlisted_episodes
 from mediaman.platform.db.connection import write_transaction
 from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
 
@@ -46,9 +45,6 @@ STRAY_DAYS = 30
 def reconcile(conn: sqlite3.Connection, *, now: str) -> int:
     """Queue again each search the old process left running; returns how many. Call before
     the search runner starts: a search running in this process would look the same."""
-    released = release_unlisted_episodes(conn)
-    if released:
-        logger.info("%d episodes an older version held over their number are given back", released)
     count = requeue_interrupted(conn, now)
     if count:
         logger.info(
