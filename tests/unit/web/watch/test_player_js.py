@@ -48,9 +48,7 @@ EPISODE = {
     "back_href": "/watch/show/77",
     "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide", "show_key": "77"},
     "show_href": "/show/the-long-coast-77/season-2",
-    "qualities": quality_rows(
-        PlexItem("episode", "501", "Low Water", "", None, 3000, "2", None, False)
-    ),
+    "qualities": quality_rows(PlexItem("episode", "501", "Low Water", "", None, 3000, "2", None)),
 }
 MOVIE = {
     **EPISODE,

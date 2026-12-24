@@ -66,11 +66,11 @@ PART = {"201": "501", "202": "502"}
 def _item(key: str) -> PlexItem:
     if key in PART:
         media = PlexMedia(part_id=PART[key], part_size="1300000000", resolution="1080")
-        return PlexItem("episode", key, "Ep", "", None, 1500, "1", None, False,
+        return PlexItem("episode", key, "Ep", "", None, 1500, "1", None,
                         index=int(key) - 194, parent_index=1, parent_rating_key="210",
                         grandparent_rating_key="199", grandparent_title="Show", media=media)  # fmt: skip
     if key == "301":
-        return PlexItem("movie", key, "Elsewhere", "", 2020, 6000, "9", None, False)
+        return PlexItem("movie", key, "Elsewhere", "", 2020, 6000, "9", None)
     raise PlexItemNotFound("Item not found in Plex")
 
 
@@ -546,7 +546,7 @@ def test_an_unknown_language_or_scope_is_refused_before_plex_or_the_engine_is_as
 
 
 def test_a_film_has_no_episode_or_season_to_search(alice, monkeypatch, searched):
-    film = PlexItem("movie", "401", "F", "", 2020, 60, "1", None, False)
+    film = PlexItem("movie", "401", "F", "", 2020, 60, "1", None)
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks=False: film)
     assert alice.get("/api/watch/languages/401/audio?language=en&scope=season").status_code == 422
     assert searched == []

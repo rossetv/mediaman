@@ -20,8 +20,8 @@ TOP = ["1080p-20000", "1080p-12000", "1080p-10000", "1080p-8000"]
 MID = ["720p-4000", "720p-3000", "720p-2000"]
 
 
-def _item(media: PlexMedia | None, *, subtitle: bool = False) -> PlexItem:
-    return PlexItem("movie", "7", "Film", "", 2020, 6000, "1", None, subtitle, media=media)
+def _item(media: PlexMedia | None) -> PlexItem:
+    return PlexItem("movie", "7", "Film", "", 2020, 6000, "1", None, media=media)
 
 
 def _media(width=1920, height=1080, kbps=11000, plain=True) -> PlexMedia:
@@ -134,21 +134,17 @@ def test_original_is_offered_whatever_the_video(item):
 
 
 @pytest.mark.parametrize(
-    ("media", "subtitle"),
+    "media",
     [
-        (None, False),
-        (_media(plain=False), False),
-        (_media(3840, 2160), False),
-        (_media(kbps=None), False),
+        None,
+        _media(plain=False),
+        _media(3840, 2160),
+        _media(kbps=None),
     ],
     ids=["no media", "not plain h264", "4K", "no bitrate"],
 )
-def test_original_is_not_offered_for(media, subtitle):
-    assert may_copy(_item(media, subtitle=subtitle)) is False
-
-
-def test_a_subtitle_plex_has_selected_does_not_withhold_original():
-    assert may_copy(_item(_media(), subtitle=True)) is True
+def test_original_is_not_offered_for(media):
+    assert may_copy(_item(media)) is False
 
 
 @pytest.mark.parametrize(
