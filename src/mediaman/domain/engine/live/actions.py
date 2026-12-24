@@ -1,7 +1,7 @@
 """The write side of the engine API: each function changes the engine tables as the matching
-``Engine`` method says, and refuses unless the engine is on.
+``Engine`` method says.
 
-Unless the engine is on, every function here raises ``EngineUnavailable`` first, before it reads anything. Things that live
+Things that live
 elsewhere are handed in: the download client and path mapping, the metadata sources, and the
 search runner's calls. A download's ref is its tracking id.
 """
@@ -54,7 +54,6 @@ from mediaman.platform.db import write_transaction
 if TYPE_CHECKING:
     from mediaman.domain.engine.clients.base import DownloadClient
     from mediaman.domain.engine.clients.path_mapping import PathMapper
-    from mediaman.domain.engine.gate import EngineMode
     from mediaman.domain.engine.metadata.numbering import RefreshPlan
     from mediaman.domain.engine.metadata.refresh import RefreshSources
 
@@ -76,11 +75,6 @@ NextRelease = Callable[[Unit, frozenset[int]], object]
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _STORE_KIND: dict[Kind, str] = {"tv": "series", "movie": "movie"}
 _FINISHED = ("imported", "failed", "cancelled")
-
-
-def _require_on(mode: EngineMode) -> None:
-    if mode != "on":
-        raise EngineUnavailable(f"the engine is {mode}, so it changes nothing yet")
 
 
 # === Finding what a call is about ===
@@ -158,12 +152,13 @@ def _stop_grabs(
     now: str,
     reason: str,
     *,
-    client: DownloadClient | None,
-    mapper: PathMapper,
+    client: DownloadClient | None = None,
+    mapper: PathMapper | None = None,
     later: Callable[[Removal], None] | None = None,
 ) -> list[int]:
-    """Cancel these grabs and remove their jobs from the client (when there is one), which
-    *later* is handed to do when given, so the caller does not wait for it. A grab
+    """Cancel these grabs and, given a *client* and *mapper*, remove their jobs from it, which
+    *later* is handed to do when given, so the caller does not wait for it. Without them the
+    watcher removes the jobs. A grab
     still being sent is cancelled too: the grabber then never sends it, and takes back out a
     send that landed. One being imported cannot be cancelled from here once a file of it goes in,
     nor one an import took meanwhile: its id is returned, with nothing of it touched."""
@@ -196,7 +191,7 @@ def _stop_grabs(
             removable.append(row["tracking_id"])
         else:
             logger.info("the job of cancelled grab %s is kept until its import stops", grab_id)
-    if client is not None:
+    if client is not None and mapper is not None:
         remove = functools.partial(
             _remove_jobs, client=client, tracking_ids=removable, mapper=mapper
         )
@@ -213,19 +208,16 @@ def _remove_jobs(
     client: DownloadClient,
     tracking_ids: list[str],
     mapper: PathMapper,
-) -> bool:
-    """Remove each job with its folder; whether every one of them went."""
+) -> None:
+    """Remove each job with its folder."""
     removed = cleanup.remove_jobs(
         client, tracking_ids, mapper=mapper, titles=unfinished_titles(conn)
     )
-    all_gone = True
     for tracking, done in removed.items():
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
-            all_gone = False
             logger.warning(
                 "the job %s was kept after its grab was cancelled: %s", tracking, done.detail
             )
-    return all_gone and bool(tracking_ids)
 
 
 def _download(conn: sqlite3.Connection, ref: str) -> sqlite3.Row:
@@ -242,26 +234,19 @@ def _download(conn: sqlite3.Connection, ref: str) -> sqlite3.Row:
 
 def cancel(
     conn: sqlite3.Connection,
-    mode: EngineMode,
     ref: str,
     *,
     now: datetime,
-    client: DownloadClient | None,
-    mapper: PathMapper,
 ) -> None:
     """Stop this download; what it was for stays wanted."""
-    _require_on(mode)
     row = _download(conn, ref)
-    left = _stop_grabs(
-        conn, [row["id"]], now.isoformat(), "cancelled by request", client=client, mapper=mapper
-    )
+    left = _stop_grabs(conn, [row["id"]], now.isoformat(), "cancelled by request")
     if left:
         raise AlreadyImporting(f"{ref} is being imported")
 
 
 def retry(
     conn: sqlite3.Connection,
-    mode: EngineMode,
     ref: str,
     *,
     now: datetime,
@@ -270,25 +255,22 @@ def retry(
     next_release: NextRelease | None,
     later: Callable[[Removal], None] | None = None,
     disk_missing: Callable[[str], str | None] = lambda _ref: None,
-) -> str | None:
+) -> None:
     """Stop this download, blocklist its release with its twins and fetch the next one for each
     season or movie it was for. With *next_release* None nothing is fetched, and only a release
     that proved bad is blocklisted. Nothing is counted as a failure.
-    Returns the new download's ref, None when nothing was taken (the unit is searched for
-    then).
 
     One held because a disk is away is left as it is unless it is only to go, since nothing is
     wrong with its release: *disk_missing* says what it still lacks (Watcher.disk_missing). While
     that is a disk this raises ``EngineUnavailable`` with words for a person; once nothing is, the
-    download goes on and its own ref is returned."""
-    _require_on(mode)
+    download goes on as it is."""
     row = _download(conn, ref)
     if next_release and waits_for_disk(row["state"], row["last_error"]):
         missing = disk_missing(ref)
         if missing is None:
             missing = str(row["last_error"])
         if not missing:
-            return ref
+            return
         if waits_for_disk("held", missing):
             words = plain_reason(missing)
             away = disk_is_away("held", missing)
@@ -348,16 +330,15 @@ def retry(
     )
     if left:
         # An import took it meanwhile: what it holds is wanted after all.
-        state.remove_blocklist(conn, row["kind"], row["title_id"], added)
+        state.remove_blocklist(conn, added)
         raise AlreadyImporting(f"{ref} is being imported")
     if next_release is None:
         wanted.stop_upgrades(conn, row["id"])
-        return None
+        return
     replacing: frozenset[int] = frozenset()
     if row["origin"] == "upgrade":
         # A download that also brought something missing was no swap of the rest.
         replacing = state.asked_of(conn, row["id"])
-    fetched: str | None = None
     for kind, title_id, season in state.grab_units(conn, row["id"]):
         unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
         try:
@@ -365,8 +346,6 @@ def retry(
         except Exception:
             logger.exception("fetching the next release after a retry failed")
             _search_again(conn, unit, stamp)
-        fetched = fetched or _active_ref(conn, unit)
-    return fetched
 
 
 def _search_again(conn: sqlite3.Connection, unit: Unit, now: str) -> None:
@@ -379,46 +358,21 @@ def _search_again(conn: sqlite3.Connection, unit: Unit, now: str) -> None:
         logger.exception("queueing a retry search failed")
 
 
-def _active_ref(conn: sqlite3.Connection, unit: Unit) -> str | None:
-    """The ref of the newest download holding the unit, None when none does."""
-    params: tuple[int, ...]
-    if unit.kind == "movie":
-        sql, params = (
-            "SELECT g.tracking_id FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
-            " WHERE i.active = 1 AND i.movie_id = ? ORDER BY g.id DESC LIMIT 1",
-            (unit.title_id,),
-        )
-    else:
-        sql, params = (
-            "SELECT g.tracking_id FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
-            " JOIN engine_episodes e ON e.id = i.episode_id"
-            " WHERE i.active = 1 AND e.series_id = ? AND e.season_number = ?"
-            " ORDER BY g.id DESC LIMIT 1",
-            (unit.title_id, unit.season or 0),
-        )
-    row = conn.execute(sql, params).fetchone()
-    return None if row is None else str(row[0])
-
-
 # === Wanting ===
 
 
 def set_wanted(
     conn: sqlite3.Connection,
-    mode: EngineMode,
     key: TitleKey,
     wanted_now: bool,
     seasons: frozenset[int] | None = None,
     *,
     now: datetime,
     press: Press,
-    client: DownloadClient | None,
-    mapper: PathMapper,
     search: bool = True,
 ) -> None:
     """Want it again (clearing an eviction, forgetting failed searches, and searching at once
     unless *search* is False) or stop wanting it and cancel its downloads not yet importing."""
-    _require_on(mode)
     row = _tracked(conn, key)
     stamp = now.isoformat()
     if wanted_now:
@@ -435,33 +389,28 @@ def set_wanted(
     grabs = wanted.unmonitor(
         conn, _STORE_KIND[key.kind], row["id"], None if key.kind == "movie" else seasons, stamp
     )
-    _stop_grabs(conn, grabs, stamp, UNWANTED, client=client, mapper=mapper)
+    _stop_grabs(conn, grabs, stamp, UNWANTED)
 
 
-def unfollow(conn: sqlite3.Connection, mode: EngineMode, key: TitleKey) -> None:
+def unfollow(conn: sqlite3.Connection, key: TitleKey) -> None:
     """Stop wanting the seasons the source adds later to a show."""
-    _require_on(mode)
     wanted.unfollow(conn, _tracked(conn, key)["id"])
 
 
 def set_episodes_wanted(
     conn: sqlite3.Connection,
-    mode: EngineMode,
     key: TitleKey,
     episodes: frozenset[EpisodeRef],
     wanted_now: bool,
     *,
     now: datetime,
     press: Press,
-    client: DownloadClient | None,
-    mapper: PathMapper,
     search: bool = True,
     copies: bool = True,
     for_season: bool = False,
 ) -> None:
     """Want these episodes alone of their seasons and search at once unless *search* is False
     (*copies* and *for_season* as ``wanted.set_episodes_wanted`` takes them), or stop wanting them and cancel each download every episode of which is now unwanted."""
-    _require_on(mode)
     if key.kind == "movie":
         raise ValueError("a movie has no episodes")
     row = _tracked(conn, key)
@@ -484,12 +433,11 @@ def set_episodes_wanted(
             _press(press, _units(key, row, {e.season for e in episodes}), episodes)
         return
     stamp = now.isoformat()
-    _stop_grabs(conn, grabs, stamp, UNWANTED, client=client, mapper=mapper)
+    _stop_grabs(conn, grabs, stamp, UNWANTED)
 
 
 def add_title(
     conn: sqlite3.Connection,
-    mode: EngineMode,
     key: TitleKey,
     seasons: frozenset[int] | None = None,
     *,
@@ -500,7 +448,6 @@ def add_title(
     press: Press,
 ) -> Added:
     """Track a title, want it (what is evicted stays unwanted) and search for it at once."""
-    _require_on(mode)
     if key.kind == "movie" and seasons is not None:
         raise ValueError("a movie has no seasons")
     row = _find(conn, key)
@@ -672,20 +619,16 @@ def _create(
 
 def forget_files(
     conn: sqlite3.Connection,
-    mode: EngineMode,
     key: TitleKey,
     season: int | None = None,
     gone: Collection[str] | None = None,
     *,
     now: datetime,
-    client: DownloadClient | None,
-    mapper: PathMapper,
 ) -> tuple[MediaFile, ...]:
     """Evict the movie, or the season (the whole show when *season* is None): record it,
     cancel its downloads not yet importing and forget its files, which come back, or only those
     at the paths *gone*. A file still in use, by an episode left wanted or by an import, is kept
     and not returned."""
-    _require_on(mode)
     row = _tracked(conn, key)
     files = reads.files_by_id(conn, key, season)
     unlink: list[int] | None = None
@@ -714,15 +657,12 @@ def forget_files(
             logger.info("the file %s is kept: it is still in use", file_id)
             continue
         forgotten.append(file)
-    _stop_grabs(conn, grabs, stamp, "the title was evicted", client=client, mapper=mapper)
+    _stop_grabs(conn, grabs, stamp, "the title was evicted")
     return tuple(sorted(forgotten, key=lambda f: f.path))
 
 
-def set_overrides(
-    conn: sqlite3.Connection, mode: EngineMode, key: TitleKey, overrides: Overrides
-) -> None:
+def set_overrides(conn: sqlite3.Connection, key: TitleKey, overrides: Overrides) -> None:
     """Replace the title's overrides: its own profile, and the changes laid over the profile."""
-    _require_on(mode)
     row = _tracked(conn, key)
     changes: dict[str, object] = {}
     if overrides.refused_terms:
@@ -736,17 +676,3 @@ def set_overrides(
         overrides.quality_profile_id,
         json.dumps(changes) if changes else None,
     )
-
-
-def unblock(
-    conn: sqlite3.Connection,
-    mode: EngineMode,
-    key: TitleKey,
-    ids: frozenset[int] | None,
-    *,
-    now: datetime,
-) -> int:
-    """Remove these blocklist entries of the title (None: all); how many went."""
-    _require_on(mode)
-    row = _tracked(conn, key)
-    return state.remove_blocklist(conn, key.kind, row["id"], ids, now=now.isoformat())

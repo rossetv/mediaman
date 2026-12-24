@@ -391,8 +391,6 @@ class ImportResult:
     detail: str = ""
     #: Files left out, with why.
     flagged: tuple[Left, ...] = ()
-    #: An old file whose delete waits (its root folder was not mounted, or the delete failed).
-    old_files_waiting: bool = False
     #: The copies a COPYING import waits for, as (step id, source, target, aside): aside is
     #: where the old file at the target goes just before the copy takes its name, or None.
     copies: tuple[tuple[int, str, str, str | None], ...] = ()
@@ -1372,7 +1370,7 @@ class Importer:
         cancelled = _grab_state(conn, grab.grab_id) in ("cancelled", "failed")
         title = _title(conn, grab)
         held = stopped = ""
-        waiting = watched = False
+        watched = False
         copies: list[tuple[int, str, str, str | None]] = []
         mains = [s for s in steps if s["target_path"] is not None]
         items = _items(grab, [s["source_path"] for s in mains])
@@ -1381,7 +1379,7 @@ class Importer:
                 if title is None:
                     raise _Hold(NO_ROOT)
                 outcome = (copied or {}).get(step["id"])
-                waiting |= not self._run_main(conn, grab, title, step, items, cancelled, outcome)
+                self._run_main(conn, grab, title, step, items, cancelled, outcome)
             except _Watched:
                 watched = True
                 state.wait_import_step(conn, step["id"])
@@ -1405,7 +1403,7 @@ class Importer:
                 self._fail(conn, step, "the file it was to be replaced by was not imported")
             elif parent["step"] in _RECORDED and title is not None:
                 try:
-                    waiting |= not self._run_delete_only(conn, grab, title, step)
+                    self._run_delete_only(conn, grab, title, step)
                 except _Watched:
                     watched = True
         if copies and not stopped:
@@ -1422,7 +1420,7 @@ class Importer:
             _move_grab(conn, grab.grab_id, "importing", self._clock(), None)
             return ImportResult(Result.WATCHED, grab.grab_id, flagged=tuple(flagged))
         self._waiting.pop(grab.grab_id, None)
-        return self._settle(conn, grab, flagged, held=held, stopped=stopped, waiting=waiting)
+        return self._settle(conn, grab, flagged, held=held, stopped=stopped)
 
     def _run_main(
         self,
@@ -1433,9 +1431,9 @@ class Importer:
         items: dict[str, tuple[int, ...]],
         cancelled: bool,
         copied: Outcome | None = None,
-    ) -> bool:
-        """Take one file's step to done; False when its old file's delete has to wait, and
-        _Watched raised while someone may be watching that.
+    ) -> None:
+        """Take one file's step to done, or to recorded while its old file's delete has to wait;
+        _Watched is raised while someone may be watching that.
         *copied* is the outcome of the copy the step waited for; without one, a file on
         another disk raises _Copy."""
         step_id, src, target, aside = (
@@ -1517,7 +1515,7 @@ class Importer:
             # A stop may have come between the record and telling Plex and the library sync.
             self._announced.add(step_id)
             self._announce(conn, title, target)
-        return self._remove_old(conn, grab, title, step, current, aside or None)
+        self._remove_old(conn, grab, title, step, current, aside or None)
 
     def _announce(self, conn: sqlite3.Connection, title: _Title, target: str) -> None:
         """Have the library sync read the title again and Plex scan the new file's folder."""
@@ -1548,13 +1546,13 @@ class Importer:
 
     def _run_delete_only(
         self, conn: sqlite3.Connection, grab: GrabMatch, title: _Title, step: sqlite3.Row
-    ) -> bool:
+    ) -> None:
         current = step["step"]
         while current not in _RECORDED:
             current = self._advance(
                 conn, step["id"], state.IMPORT_STEPS[state.IMPORT_STEPS.index(current) + 1]
             )
-        return self._remove_old(conn, grab, title, step, current, None)
+        self._remove_old(conn, grab, title, step, current, None)
 
     def _remove_old(
         self,
@@ -1564,14 +1562,14 @@ class Importer:
         step: sqlite3.Row,
         current: str,
         aside: str | None,
-    ) -> bool:
+    ) -> None:
         """From recorded on: delete the old file once nothing has it as its current file,
-        drop its row, and finish the step. False when the delete has to wait."""
+        drop its row, and finish the step. It stays recorded while the delete has to wait."""
         old_id = step["old_file_id"]
         kind = "movie" if grab.kind == "movie" else "episode"
         if current == "recorded":
             if old_id is not None and not self._delete_old(conn, grab, title, step, aside):
-                return False
+                return
             current = self._advance(conn, step["id"], "old_removed")
         if current == "old_removed":
             if old_id is not None and not _still_current(conn, grab.kind, old_id):
@@ -1581,7 +1579,6 @@ class Importer:
                     # Another import still names it; the last one to finish drops the row.
                     logger.info("file row %s kept: %s", old_id, exc)
             self._advance(conn, step["id"], "done")
-        return True
 
     def _delete_old(
         self,
@@ -1887,7 +1884,6 @@ class Importer:
         *,
         held: str,
         stopped: str,
-        waiting: bool,
     ) -> ImportResult:
         grab_id = grab.grab_id
         if stopped:
@@ -1899,9 +1895,7 @@ class Importer:
             return self._held(conn, grab_id, left)
         _move_grab(conn, grab_id, "importing", self._clock(), None)
         _move_grab(conn, grab_id, "imported", self._clock(), None)
-        return ImportResult(
-            Result.IMPORTED, grab_id, flagged=tuple(flagged), old_files_waiting=waiting
-        )
+        return ImportResult(Result.IMPORTED, grab_id, flagged=tuple(flagged))
 
     def _held(self, conn: sqlite3.Connection, grab_id: int, detail: str) -> ImportResult:
         if ending(detail) is Ending.FAILS:

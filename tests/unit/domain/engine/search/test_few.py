@@ -11,18 +11,18 @@ import pytest
 
 from mediaman.domain.engine import failures, news_server, state
 from mediaman.domain.engine.api import EpisodeRef, GrabRefused
-from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.grab.grabber import GONE, SUSPECT, Grabber
+from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import actions
 from mediaman.domain.engine.live import engine as live_engine
 from mediaman.domain.engine.search import few, runner
 from mediaman.domain.engine.search.context import load_context
+from tests.helpers.grabbers import grabber_for
 from tests.helpers.import_steps import begin_step
 
 from .everyday_home import NOW, Home, _file, post
@@ -264,7 +264,7 @@ def test_two_searches_cannot_both_take_the_last_place(home, monkeypatch):
     ]
     assert len(last_two) == 2
     # With a connection of each thread's own.
-    grabber = Grabber(
+    grabber = grabber_for(
         home.client,
         home.slots,
         home.status,
@@ -658,7 +658,7 @@ def _deleted_in_the_client(home, name: str) -> None:
 def _cancelled(home, name: str) -> None:
     home.now += timedelta(minutes=1)
     ref = _latest_grab(home, name)["tracking_id"]
-    actions.cancel(home.conn, "on", ref, now=home.now, client=None, mapper=PathMapper(()))
+    actions.cancel(home.conn, ref, now=home.now)
 
 
 def _restart(home) -> None:

@@ -846,18 +846,6 @@ class EpisodeState:
 
 
 @dataclass(frozen=True)
-class BlockedRelease:
-    #: Opaque; hand back to ``unblock``.
-    id: int
-    key: TitleKey
-    release_name: str
-    #: "" when the indexer is gone.
-    indexer: str
-    reason: str
-    blocked_at: datetime
-
-
-@dataclass(frozen=True)
 class TitleIds:
     """The engine's own row ids, as kept in title_swaps and
     language_copies (arr_id, episode_id, episode_ids, old_file_id). For those rows alone;
@@ -875,8 +863,6 @@ class Health:
     problems: tuple[str, ...] = ()
     #: Those of ``problems.judge``, each with its code; no other line has one.
     found: tuple[Problem, ...] = ()
-    #: The titles still looked for that a line of ``problems`` asks about.
-    asks_of: frozenset[TitleKey] = frozenset()
 
     @property
     def ok(self) -> bool:
@@ -1102,14 +1088,13 @@ class Engine(Protocol):
         again by a later search. To stop for good, use ``set_wanted(False)``. Raises ``UnknownDownload`` and ``AlreadyImporting``."""
         ...
 
-    def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
+    def retry(self, ref: str, *, fetch_next: bool = True) -> None:
         """Stop this download, blocklist its release and fetch the next one the engine would
         take for the same episodes or movie, as a replacement where the download was one;
         without *fetch_next* nothing is fetched in its place, its release is blocked only where
         it proved bad, and no search of the engine's own takes the place of the files it was to
         replace until a person wants them again.
-        Not counted as a failed download. Returns the new download's ref, None when it is not
-        taken yet (it is looked for in the background) or nothing else is offered. Raises
+        Not counted as a failed download. The next one may be fetched in the background. Raises
         ``UnknownDownload``, ``AlreadyImporting`` and ``EngineUnavailable``."""
         ...
 
@@ -1196,16 +1181,6 @@ class Engine(Protocol):
         what is listed later.
         ``False`` stops searching for them and cancels a download only when every episode it
         covers is now unwanted. ValueError for a movie or an episode the show does not have."""
-        ...
-
-    def blocklist(self, key: TitleKey) -> tuple[BlockedRelease, ...]:
-        """The releases refused for the title because a download of them failed, newest
-        first."""
-        ...
-
-    def unblock(self, key: TitleKey, ids: frozenset[int] | None = None) -> int:
-        """Remove these entries of the title (None: all); how many went. A later search may
-        take them."""
         ...
 
     def ids_of(self, key: TitleKey) -> TitleIds:

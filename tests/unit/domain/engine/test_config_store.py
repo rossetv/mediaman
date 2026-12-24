@@ -226,34 +226,6 @@ def test_a_client_without_a_password_reads_back_none(conn):
     assert cs.get_client(conn, KEY, cid, with_secret=True)["password"] is None
 
 
-def test_an_unused_nzbget_is_kept_only_while_a_download_is_under_way_on_it(conn):
-    off = cs.add_client(
-        conn, KEY, kind="nzbget", name="Old", url="http://old.example", enabled=False
-    )
-    used = cs.add_client(conn, KEY, kind="nzbget", name="New", url="http://new.example")
-    conn.execute(
-        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
-        " state_since, created_at, updated_at, client_id)"
-        " VALUES ('t1', 'movie', 1, 'Example.Film', 'press', 'held', 'x', 'x', 'x', ?)",
-        (off,),
-    )
-    conn.commit()
-
-    def saved():
-        return [c["id"] for c in cs.list_clients(conn, KEY)]
-
-    cs.drop_unused_clients(conn)
-    assert saved() == [off, used]
-
-    conn.execute("UPDATE engine_grabs SET state = 'imported'")
-    conn.commit()
-    cs.drop_unused_clients(conn)
-    cs.drop_unused_clients(conn)
-
-    assert saved() == [used]
-    assert conn.execute("SELECT client_id FROM engine_grabs").fetchone()[0] is None
-
-
 def test_an_unknown_client_kind_is_refused(conn):
     with pytest.raises(ValueError):
         cs.add_client(conn, KEY, kind="sabnzbd", name="X", url="http://x")

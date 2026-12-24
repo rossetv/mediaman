@@ -15,9 +15,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
-from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
-    BlockedRelease,
     CalendarEntry,
     EpisodeRef,
     EpisodeState,
@@ -35,7 +33,6 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.wanted import LOOKED_FOR
-from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
 # A grab in one of the others still holds its episodes or movie.
@@ -691,22 +688,6 @@ def episodes(
             quality=(r["quality_name"] or "") if r["file_id"] is not None else "",
         )
         for r in rows
-    )
-
-
-def blocklist(conn: sqlite3.Connection, key: TitleKey) -> tuple[BlockedRelease, ...]:
-    """The releases refused for the title, newest first. Raises UnknownTitle."""
-    title_id = _title_id(conn, key)
-    return tuple(
-        BlockedRelease(
-            id=r["id"],
-            key=key,
-            release_name=r["release_title"],
-            indexer=r["indexer"] or "",
-            reason=plain_reason(r["reason"] or ""),
-            blocked_at=_when(r["created_at"]),
-        )
-        for r in state.blocklist_of(conn, key.kind, title_id)
     )
 
 

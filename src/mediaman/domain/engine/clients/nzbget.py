@@ -38,7 +38,6 @@ from .base import (
     DownloadNoMatchError,
     DownloadRefusedError,
     JobStatus,
-    category_folder,
 )
 
 #: Largest reply read.
@@ -72,9 +71,6 @@ _HISTORY_FIELDS = frozenset(
 
 #: The types of file a video of a release comes as.
 _VIDEOS = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".ts", ".wmv"})
-
-#: The oldest NZBGet whose ``append`` takes the post-processing parameters.
-_MIN_MAJOR_VERSION = 16
 
 #: NZBGet's own default for ``KeepHistory``, used when the setting is absent.
 _DEFAULT_KEEP_HISTORY_DAYS = "7"
@@ -504,17 +500,14 @@ class NzbgetClient:
             raise DownloadNoMatchError(f"NZBGet did not run {command}")
 
     def resume(self, job: DownloadJob) -> None:
-        self._edit_group(job, "GroupResume")
+        if job.in_history:
+            raise DownloadClientError("NZBGet cannot GroupResume a job already in its history")
+        if self.call("editqueue", ["GroupResume", 0, "", [int(job.client_id)]]) is not True:
+            raise DownloadNoMatchError("NZBGet did not run GroupResume")
 
     def finish_again(self, job: DownloadJob) -> None:
         if self.call("editqueue", ["HistoryProcess", 0, "", [int(job.client_id)]]) is not True:
             raise DownloadNoMatchError("NZBGet did not run HistoryProcess")
-
-    def _edit_group(self, job: DownloadJob, command: str) -> None:
-        if job.in_history:
-            raise DownloadClientError(f"NZBGet cannot {command} a job already in its history")
-        if self.call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
-            raise DownloadNoMatchError(f"NZBGet did not run {command}")
 
     def version(self) -> str:
         result = self.call("version")
@@ -687,27 +680,3 @@ class NzbgetClient:
             return int(config.get("KeepHistory", _DEFAULT_KEEP_HISTORY_DAYS))
         except ValueError as exc:
             raise DownloadClientError("NZBGet KeepHistory is not a number") from exc
-
-    def test(self, category: str | None = None) -> None:
-        """Raise when the client cannot be used: too old, keeping no history (finished jobs
-        would vanish before they are imported), or lacking *category* when one is given."""
-        version = self.version()
-        try:
-            major = int(version.split("-")[0].split(".")[0])
-        except ValueError as exc:
-            raise DownloadClientError(f"NZBGet version '{version}' is not readable") from exc
-        if major < _MIN_MAJOR_VERSION:
-            raise DownloadClientError(f"NZBGet {version} is too old, need {_MIN_MAJOR_VERSION}+")
-        config = self._config()
-        if (
-            category
-            and category.strip()
-            and category_folder(self._categories(config), category) is None
-        ):
-            raise DownloadClientError(
-                f"NZBGet has no category '{category}'; create it in NZBGet first"
-            )
-        if self._keep_history_days(config) == 0:
-            raise DownloadClientError(
-                "NZBGet KeepHistory is 0, so finished downloads vanish before they can be imported"
-            )

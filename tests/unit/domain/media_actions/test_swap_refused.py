@@ -13,12 +13,12 @@ import pytest
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EpisodeRef
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.media_actions import swap
+from tests.helpers.grabbers import grabber_for
 from tests.unit.domain.engine.search.test_runner import FAST, ISO, NOW, World, _Client, _Indexer
 
 ONE, TWO, THREE = (
@@ -51,11 +51,11 @@ class Home:
         slots = self.world.slots(*self.indexers)
         by_id = {s.id: s for s in slots}
         pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-        grabber = Grabber(_Client(), by_id, self.world.status, pacer=pacer, clock=lambda: NOW)
+        grabber = grabber_for(_Client(), by_id, self.world.status, pacer=pacer, clock=lambda: NOW)
         self.runner = self.world.runner(slots, grabber, **FAST)
         parts = RuntimeParts(
-            mode="on", connect=lambda: conn, runner=self.runner, grabber=grabber, watcher=None,
-            workers=None, client_for=lambda: None, mapper=PathMapper([]), slots=by_id,
+            connect=lambda: conn, runner=self.runner, grabber=grabber, watcher=None,
+            client_for=lambda: None, mapper=PathMapper([]), slots=by_id,
         )  # fmt: skip
         self.engine = LiveEngine(parts, clock=lambda: NOW)
         ticks = itertools.count()
@@ -150,20 +150,6 @@ def test_a_refused_copy_does_not_come_back_from_another_indexer_or_by_a_search_o
     it.runner.run_next()
 
     assert it.came() == [TWO]
-
-
-def test_a_refused_copy_comes_again_once_it_is_allowed_on_the_titles_page(home):
-    it = home((ONE, TWO))
-    it.it_will_not_play()
-    assert it.it_will_not_play().step == "waiting"
-    key = it.engine.title_for("tv", tmdb_id=901).key
-    refused = {b.release_name: b.id for b in it.engine.blocklist(key)}
-    assert set(refused) == {ONE, TWO}
-
-    it.engine.unblock(key, frozenset({refused[ONE]}))
-
-    assert it.it_will_not_play().step == "done"
-    assert it.came() == [TWO, ONE]
 
 
 def test_a_copy_that_was_only_stopped_may_come_when_another_is_asked_for_again(home, monkeypatch):

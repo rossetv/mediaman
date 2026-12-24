@@ -52,7 +52,6 @@ from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, Job
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetSettings
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import ROOT_MARKER, Importer
@@ -73,6 +72,7 @@ from mediaman.domain.engine.state import FAILURE_CAP
 from mediaman.platform.db import init_db
 from mediaman.platform.db.connection import open_thread_connection
 from tests.helpers.fake_engine import FakeEngine
+from tests.helpers.grabbers import grabber_for
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -278,7 +278,7 @@ class LiveWorld:
         self._library_setup()
         status = IndexerStatusService(DbStatusStore(connect), clock=lambda: self.now)
         slots = {1: IndexerSlot(id=1, name="Indexer A", client=self.indexer)}
-        grabber = Grabber(
+        grabber = grabber_for(
             self.client, slots, status, connect=connect, clock=lambda: self.now,
             pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _s: None),
         )  # fmt: skip
@@ -294,8 +294,8 @@ class LiveWorld:
                                clock=lambda: self.now.timestamp())  # fmt: skip
         self.sources = RefreshSources(tmdb=self.catalog)  # type: ignore[arg-type]
         parts = RuntimeParts(
-            mode="on", connect=connect, runner=self.runner, grabber=grabber,
-            watcher=self.watcher, workers=None, client_for=lambda: self.client, mapper=mapper,
+            connect=connect, runner=self.runner, grabber=grabber,
+            watcher=self.watcher, client_for=lambda: self.client, mapper=mapper,
             slots=slots,
         )  # fmt: skip
         self.parts = parts
@@ -1211,13 +1211,13 @@ def test_a_retried_replacement_blocklists_its_release_and_fetches_the_next_in_it
     driver.offer(_film("second"))
     ref = engine.grab(_film("first"), replace_existing=True)
 
-    new = engine.retry(ref)
+    engine.retry(ref)
     # The live engine answers at once and fetches the next one in a search it queues.
     driver.run_searches()
 
     [item] = engine.queue()
     assert (item.release_name, item.replaces_existing) == (_film("second").name, True)
-    assert item.ref != ref and new in (None, item.ref)
+    assert item.ref != ref
     first = next(r for r in engine.search_releases(FILM) if r.guid == "first")
     assert RejectionKind.BLOCKLISTED in {r.kind for r in first.rejections}
     assert [e.kind for e in engine.events() if e.ref == ref][-1] is EventKind.CANCELLED
@@ -1228,7 +1228,7 @@ def test_a_retry_with_nothing_else_offered_leaves_it_searching_and_is_not_a_fail
     engine.add_title(FILM)
     ref = _grabbed(engine, driver, _film())
 
-    assert engine.retry(ref) is None
+    engine.retry(ref)
 
     [item] = engine.queue()
     assert item.status is QueueStatus.SEARCHING
@@ -1562,39 +1562,6 @@ def test_wanting_a_whole_season_again_wants_an_episode_set_unwanted_before(world
     assert _wanted_episodes(engine, 1) == [EpisodeRef(1, 1), EpisodeRef(1, 2)]
 
 
-def test_a_failed_release_is_listed_and_unblocking_it_lets_it_be_taken_again(world):
-    engine, driver = world
-    driver.offer(_film("bad"))
-    engine.add_title(FILM)
-    driver.run_searches()
-    driver.fail(engine.queue()[0].ref, "par repair failed")
-
-    [blocked] = engine.blocklist(FILM)
-
-    assert (blocked.key, blocked.release_name, blocked.indexer, blocked.reason) == (
-        FILM, _film("bad").name, "Indexer A", "par repair failed",
-    )  # fmt: skip
-    assert engine.unblock(FILM, frozenset({blocked.id + 1000})) == 0
-    assert engine.unblock(FILM, frozenset({blocked.id})) == 1
-    assert engine.blocklist(FILM) == ()
-    assert [r.rejections for r in engine.search_releases(FILM)] == [()]
-
-
-def test_unblocking_a_title_leaves_the_blocklist_of_another_alone(world):
-    engine, driver = world
-    engine.add_title(SHOW, frozenset({1}))
-    driver.offer(_film("bad"))
-    engine.add_title(FILM)
-    driver.offer(_pack(1, [1, 2], "badpack"))
-    driver.run_searches()
-    for item in [i for i in engine.queue() if i.status is QueueStatus.QUEUED]:
-        driver.fail(item.ref, "broken")
-
-    assert engine.unblock(FILM) == 1
-
-    assert [b.release_name for b in engine.blocklist(SHOW)] == [_pack(1, [1, 2], "badpack").name]
-
-
 def test_ids_of_names_the_title_its_episodes_and_its_files(world):
     engine, driver = world
     engine.add_title(SHOW, frozenset({1}))
@@ -1610,23 +1577,6 @@ def test_ids_of_names_the_title_its_episodes_and_its_files(world):
     assert engine.ids_of(FILM).episodes == {}
     with pytest.raises(UnknownTitle):
         engine.ids_of(TitleKey("movie", 999))
-
-
-def test_the_blocklist_lists_the_newest_refusal_first(world):
-    engine, driver = world
-    driver.offer(_film("first"))
-    driver.offer(_film("second"))
-    engine.add_title(FILM)
-    driver.run_searches()
-    driver.fail(engine.queue()[0].ref, "broken")
-    driver.advance(timedelta(minutes=5))
-
-    driver.fail(engine.queue()[0].ref, "broken")
-
-    assert [b.release_name for b in engine.blocklist(FILM)] == [
-        _film("second").name,
-        _film("first").name,
-    ]
 
 
 @pytest.mark.parametrize(

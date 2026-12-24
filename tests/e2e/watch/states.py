@@ -1960,7 +1960,7 @@ def _files_titles(conn: sqlite3.Connection, world: World) -> None:
         return replace(title, overrides=kept.overrides) if title and kept else title
 
     def set_overrides(key: TitleKey, overrides: Overrides) -> None:
-        actions.set_overrides(get_db(), "on", key, overrides)
+        actions.set_overrides(get_db(), key, overrides)
 
     engine.title_for = title_for  # type: ignore[method-assign]
     engine.set_overrides = set_overrides  # type: ignore[method-assign]

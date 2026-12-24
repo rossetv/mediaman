@@ -23,7 +23,6 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.clients.base import DownloadJob
-from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
@@ -45,7 +44,9 @@ from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.platform.db import get_db
+from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from tests.helpers.factories import insert_media_item
+from tests.helpers.grabbers import grabber_for
 
 from ..grab.test_nzb_names import HASHES
 from ..grab.test_nzb_names import _nzb as scrambled_nzb
@@ -225,7 +226,7 @@ def test_a_press_reaches_the_append_while_an_indexer_never_answers(world):
     slots = world.slots(_Indexer(hang=hang), _Indexer(PACK))
     client = _Client()
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-    grabber = Grabber(
+    grabber = grabber_for(
         client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
     )
     runner = world.runner(slots, grabber, **FAST)
@@ -321,7 +322,7 @@ def test_a_pack_whose_indexer_fails_the_fetch_gives_way_to_episodes_from_another
     slots = world.slots(_Failing(PACK), _Indexer(E01, E02))
     client = _Client()
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-    grabber = Grabber(
+    grabber = grabber_for(
         client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
     )
     runner = world.runner(slots, grabber, **FAST)
@@ -509,10 +510,9 @@ def test_episodes_asked_for_are_each_sent_ahead_of_the_rest_of_their_own_season(
     jobs: list[int] = []
 
     actions.set_episodes_wanted(
-        world.conn, "on", TitleKey("tv", 901),
+        world.conn, TitleKey("tv", 901),
         frozenset({EpisodeRef(1, 2), EpisodeRef(2, 2)}), True,
         now=NOW, press=lambda unit, **kw: jobs.append(runner.press(unit, **kw)),
-        client=None, mapper=PathMapper([]),
     )  # fmt: skip
     # The rest of each season is wanted too, so that each search finds both releases.
     wanted.set_episodes_wanted(world.conn, world.series, [(1, 1), (2, 1)], True)
@@ -1426,7 +1426,7 @@ def _with_e01_on_disk(
     slots = world.slots(_DeadLink(*offers, dead=dead, sizes=sizes or {}))
     client = _Client()
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-    grabber = Grabber(
+    grabber = grabber_for(
         client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
     )
     return world.runner(slots, grabber, **FAST), client
@@ -1828,7 +1828,7 @@ def test_a_films_dead_releases_leave_the_next_to_that_press_and_the_indexer_to_o
     slots = world.slots(indexer)
     client = _Client()
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-    grabber = Grabber(
+    grabber = grabber_for(
         client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
     )
     runner = world.runner(slots, grabber, **FAST)
@@ -1876,7 +1876,7 @@ def _offering_scrambled(world, *offers):
     world.conn.commit()
     slots = world.slots(_Scrambled(*offers))
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-    grabber = Grabber(
+    grabber = grabber_for(
         _Client(), {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
     )
     runner = world.runner(slots, grabber, **FAST)
@@ -1979,7 +1979,11 @@ def _grabbing(world, indexer, before_send) -> tuple[SearchRunner, _Client]:
 
     slots, client = world.slots(indexer), _Client()
     pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-    grabber = _Late(client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW)
+    fixed = SimpleNamespace(client=client, client_id=None, categories=DEFAULT_CATEGORIES)
+    grabber = _Late(
+        {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW,
+        send_to=lambda: fixed, look_in=lambda: client,
+    )  # fmt: skip
     return world.runner(slots, grabber, **FAST), client
 
 

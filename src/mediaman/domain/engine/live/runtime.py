@@ -26,14 +26,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from mediaman.domain.engine import config_store, failures, nzbget_right
+from mediaman.domain.engine import failures, nzbget_right
 from mediaman.domain.engine.api import EngineUnavailable, EventKind
 from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.gate import EngineMode, engine_mode
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing import cleanup
@@ -123,12 +123,10 @@ class RuntimeParts:
     *reread_tmdb* takes up a TMDB token saved since.
     """
 
-    mode: EngineMode
     connect: Callable[[], sqlite3.Connection]
     runner: SearchRunner
     grabber: Grabber | None
     watcher: Watcher | None
-    workers: ImportWorkers | None
     client_for: Callable[[], DownloadClient | None]
     mapper: PathMapper
     slots: dict[int, IndexerSlot]
@@ -158,7 +156,6 @@ class Runtime:
         clock: Callable[[], datetime] = now_utc,
     ) -> None:
         self._secret_key = secret_key
-        self._data_dir = data_dir
         self._connect = connect
         self._clock = clock
         self._lock = threading.Lock()
@@ -195,7 +192,7 @@ class Runtime:
         """Build and start the engine for the gate's mode; its parts, or None when it did
         not start (the reason is logged and mediaman runs on without it)."""
         try:
-            parts = self._start(engine_mode())
+            parts = None if engine_mode() == "off" else self._start()
         except _Stopped:
             parts = None
         except Exception:
@@ -210,12 +207,9 @@ class Runtime:
         _stop_all(stops, None)
         return None
 
-    def _start(self, mode: EngineMode) -> RuntimeParts | None:
-        if mode == "off":
-            return None
+    def _start(self) -> RuntimeParts:
         conn = self._connect()
         reconcile(conn, now=self._clock().isoformat())
-        config_store.drop_unused_clients(conn)
         self._read_tmdb(conn)
         slots = build_slots(conn, self._secret_key, connect=self._connect)
         status = IndexerStatusService(DbStatusStore(self._connect), clock=self._clock)
@@ -264,7 +258,6 @@ class Runtime:
             categories=categories,
         )
         grabber = Grabber(
-            None,
             slots,
             status,
             connect=self._connect,
@@ -303,12 +296,10 @@ class Runtime:
         self._register_jobs(runner, reload_indexers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
         return RuntimeParts(
-            mode=mode,
             connect=self._connect,
             runner=runner,
             grabber=grabber,
             watcher=watcher,
-            workers=workers,
             client_for=client_for,
             mapper=mapper,
             slots=slots,
@@ -366,7 +357,6 @@ class Runtime:
 
         def lift() -> None:
             conn, now = self._connect(), self._clock().isoformat()
-            failures.recount_give_ups(conn, now)
             namesakes.replace_wrong(conn, now)
             failures.lift_refusals(conn, now)
 
@@ -432,9 +422,8 @@ class Runtime:
         tk.register("lift-refusals", QUEUE_EVERY_S, lift)
         # Queueing runs before the search tick: jobs run in the order they are registered.
         tk.register("queue-searches", QUEUE_EVERY_S, queue)
-        if engine_mode() == "on":
-            tk.register("room-for-searches", SEARCH_EVERY_S, room)
-            tk.register("upgrades-waiting", QUEUE_EVERY_S, upgrades)
+        tk.register("room-for-searches", SEARCH_EVERY_S, room)
+        tk.register("upgrades-waiting", QUEUE_EVERY_S, upgrades)
         tk.register("search", SEARCH_EVERY_S, search)
         # Before the refresh, which may number a show by it.
         tk.register("anime-list", ANIME_LIST_EVERY_S, anime_list)

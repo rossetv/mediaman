@@ -22,8 +22,8 @@ OTHER = "Example.Show.S01.720p.HDTV.x264-OTHER"
 
 def _live(world, runner) -> LiveEngine:  # noqa: F811
     parts = RuntimeParts(
-        mode="on", connect=lambda: world.conn, runner=runner, grabber=None, watcher=None,
-        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: world.conn, runner=runner, grabber=None, watcher=None,
+        client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     return LiveEngine(parts, clock=lambda: NOW)
 

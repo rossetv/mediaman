@@ -33,8 +33,8 @@ def api(app_factory, authed_client, conn, monkeypatch, searched):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     runner = SimpleNamespace(problems=list, waited_for=frozenset, press=searched.append)
     parts = RuntimeParts(
-        mode="on", connect=get_db, runner=runner,  # type: ignore[arg-type]
-        grabber=None, watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]),
+        connect=get_db, runner=runner,  # type: ignore[arg-type]
+        grabber=None, watcher=None, client_for=lambda: None, mapper=PathMapper([]),
         slots={},
     )  # fmt: skip
     monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])

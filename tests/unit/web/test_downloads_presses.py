@@ -321,7 +321,7 @@ def test_stop_of_a_copy_of_what_a_show_has_drops_it_and_keeps_those_wanted(fake,
 
     assert fake.queue() == ()
     assert [(e.has_file, e.wanted) for e in fake.episodes(SHOW, 1)] == [(True, True)] * 2
-    assert fake.blocklist(SHOW) == ()
+    assert not fake.blocked(release)
 
 
 def test_stop_of_a_show_with_a_copy_on_its_way_stops_only_what_is_not_here(fake, admin):
@@ -348,7 +348,7 @@ def test_stop_of_a_pack_that_also_brings_what_is_missing_refuses_no_release(fake
     _keys(_press(admin, "tv-601", "stop", seasons=[1]))
 
     assert fake.queue() == ()
-    assert fake.blocklist(SHOW) == ()
+    assert not fake.blocked(pack)
 
 
 def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
@@ -362,7 +362,7 @@ def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
 
     assert fake.queue() == ()
     assert _still_wanted(fake)
-    assert fake.blocklist(FILM) == ()
+    assert not fake.blocked(release)
 
 
 def _still_wanted(engine: FakeEngine) -> bool:
@@ -516,8 +516,8 @@ def others_file(fake, conn, tmp_path, monkeypatch) -> int:
         waited_for=frozenset,
     )
     parts = RuntimeParts(
-        mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
-        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
+        watcher=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
     return show

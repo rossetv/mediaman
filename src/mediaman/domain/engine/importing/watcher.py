@@ -1870,8 +1870,6 @@ class Watcher:
         folders. Only folders that are there are looked at."""
         categories = self._categories_listed()
         present = self._folders_present(categories)
-        if kept := state.fail_kept(conn, _iso(self._clock())):
-            logger.info("downloads held for a person that are fetched again instead: %d", kept)
         left = self._clean_up_failed(conn, history, categories, present)
         left += restart.uncleaned(conn, history)
         left += self._unlisted_imports(conn, history, categories, present)

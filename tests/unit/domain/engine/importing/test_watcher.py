@@ -2874,7 +2874,7 @@ def test_try_again_on_a_disk_that_is_away_changes_nothing_and_imports_at_once_wh
     films = _Films(conn, tmp_path, client, move=move)
     searched: list[object] = []
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, grabber=None, workers=None, slots={},
+        connect=lambda: conn, grabber=None, slots={},
         runner=SimpleNamespace(retry_later=lambda *a, **_k: searched.append(a)),  # type: ignore[arg-type]
         watcher=films.watcher, client_for=lambda: client,
         mapper=PathMapper([("/films", str(films.root))]),
