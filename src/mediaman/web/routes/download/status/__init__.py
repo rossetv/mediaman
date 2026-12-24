@@ -65,10 +65,6 @@ _POLL_TOKEN_REFRESH_SECONDS = 300
 # held token cannot be kept alive forever while a download never finishes.
 _POLL_TOKEN_MAX_CHAIN_SECONDS = 24 * 3600
 
-# Life of a poll token issued before tokens carried their first-issue time;
-# subtracting it from ``exp`` recovers when such a token was issued.
-_LEGACY_POLL_TOKEN_TTL_SECONDS = 600
-
 
 def _reset_status_cache_for_tests() -> None:
     with _STATUS_CACHE_LOCK:
@@ -213,9 +209,7 @@ def download_status(
 
         now = time.time()
         if poll_payload["exp"] - now < _POLL_TOKEN_REFRESH_SECONDS:
-            poll_first_issued = int(
-                poll_payload.get("first", poll_payload["exp"] - _LEGACY_POLL_TOKEN_TTL_SECONDS)
-            )
+            poll_first_issued = int(poll_payload["first"])
             renewal_due = now - poll_first_issued < _POLL_TOKEN_MAX_CHAIN_SECONDS
 
     conn = get_db()

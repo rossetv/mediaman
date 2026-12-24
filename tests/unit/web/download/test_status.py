@@ -223,21 +223,6 @@ class TestPollTokenRefresh:
             first_issued=first_issued,
         )
 
-    def _old_style_token(self, ttl_seconds: int) -> str:
-        from mediaman.platform.crypto import tokens
-
-        return tokens._encode_signed(
-            {
-                "mid": "radarr:Test",
-                "svc": "radarr",
-                "tmdb": 42,
-                "nonce": "00",
-                "exp": int(time.time()) + ttl_seconds,
-            },
-            _STATUS_SECRET,
-            tokens._TOKEN_PURPOSE_POLL,
-        )
-
     def test_token_near_expiry_gets_a_fresh_valid_replacement(self, conn):
         old = self._token(ttl_seconds=60)
         resp = self._poll(conn, old)
@@ -289,15 +274,3 @@ class TestPollTokenRefresh:
         payload = validate_poll_token(resp.json()["poll_token"], _STATUS_SECRET)
         assert payload is not None
         assert payload["first"] == first
-
-    def test_token_without_a_first_issue_time_still_works_and_renews(self, conn):
-        old = self._old_style_token(ttl_seconds=60)
-        assert validate_poll_token(old, _STATUS_SECRET) is not None
-
-        resp = self._poll(conn, old)
-
-        assert resp.status_code == 200
-        payload = validate_poll_token(resp.json()["poll_token"], _STATUS_SECRET)
-        assert payload is not None
-        # Its life began 600 seconds before it was due to expire.
-        assert payload["first"] == pytest.approx(time.time() - 540, abs=5)

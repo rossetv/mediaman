@@ -57,12 +57,12 @@ class TestUserCreateRateLimit:
             # Different usernames to avoid 409 conflicts
             client.post(
                 "/api/users",
-                json={"username": f"user{i:03d}", "password": "ValidPass!99"},
+                json={"username": f"user{i:03d}", "password": "ValidPass!99", "role": "admin"},
             )
 
         resp = client.post(
             "/api/users",
-            json={"username": "throttled_user", "password": "ValidPass!99"},
+            json={"username": "throttled_user", "password": "ValidPass!99", "role": "admin"},
         )
         assert resp.status_code == 429
         assert resp.json()["ok"] is False
@@ -71,7 +71,7 @@ class TestUserCreateRateLimit:
 def test_duplicate_username_409_carries_message(app_factory, authed_client, conn):
     _USER_CREATE_LIMITER.reset()
     client, _ = _build(app_factory, authed_client, conn)
-    body = {"username": "dupuser", "password": "ValidPass!99"}
+    body = {"username": "dupuser", "password": "ValidPass!99", "role": "admin"}
     assert client.post("/api/users", json=body).status_code == 200
     resp = client.post("/api/users", json=body)
     assert resp.status_code == 409

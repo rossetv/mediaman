@@ -154,7 +154,7 @@ def test_the_users_page_refuses_a_name_that_differs_only_in_capitals(
     app_factory, authed_client, conn
 ):
     client = authed_client(app_factory(users_router, conn=conn), conn, with_reauth=True)
-    body = {"username": "dupuser", "password": "ValidPass!99"}
+    body = {"username": "dupuser", "password": "ValidPass!99", "role": "admin"}
     assert client.post("/api/users", json=body).status_code == 200
     resp = client.post("/api/users", json={**body, "username": "DupUser"})
     assert resp.status_code == 409
