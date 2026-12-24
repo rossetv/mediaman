@@ -19,7 +19,6 @@ from mediaman.domain.library.scanner.repository import (
     fetch_protected_media_ids,
 )
 from mediaman.domain.library.scanner.repository.scheduled_actions import record_removed_files
-from mediaman.domain.scheduled_actions.days_left import days_left
 from mediaman.platform.db import init_db, set_connection
 from mediaman.shared.time import parse_iso_strict_utc
 from mediaman.web.repository.library_query import (
@@ -238,7 +237,7 @@ class TestFetchLibrary:
 
         assert len(_match._folds) <= 3
 
-    def test_an_item_carries_the_title_to_open(self, db_path):
+    def test_a_show_without_its_own_key_is_listed_apart(self, db_path):
         conn = init_db(str(db_path))
         set_connection(conn)
         insert_media_item(conn, id="10", title="B", file_size_bytes=3)
@@ -255,7 +254,8 @@ class TestFetchLibrary:
 
         items, _ = fetch_library(conn, sort="size_desc")
 
-        assert [i["ref"] for i in items] == ["movie-10", "show-900", None]
+        listed = [(i["show_title_raw"], i["file_size_bytes"]) for i in items]
+        assert listed == [("B", 3), ("24", 2), ("24", 1)]
 
     def test_type_filter_movie(self, db_path):
         conn = init_db(str(db_path))
@@ -766,7 +766,8 @@ class TestPendingDeletion:
         _schedule_deletion(conn, "s2", 2.5)
         items = fetch_display_rows(conn)
         assert len(items) == 1
-        assert days_left(parse_iso_strict_utc(items[0]["deletion_at"]), datetime.now(UTC)) in (2, 3)
+        until = parse_iso_strict_utc(items[0]["deletion_at"]) - datetime.now(UTC)
+        assert until.days == 2
 
     def test_deletion_sorts_put_unscheduled_rows_last(self, db_path):
         conn = init_db(str(db_path))
