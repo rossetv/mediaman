@@ -225,16 +225,6 @@ class TestKeptFilesStay:
         assert beside_lib.file("new").exists()
         assert _actions(conn, "new") == ["protected_forever"]
 
-    def test_when_the_old_key_went_under_an_older_mediaman(self, conn, freezer, beside_lib):
-        _strand(conn, beside_lib)
-        _schedule(conn, "new")
-
-        freezer.tick(60)
-        beside_lib.scan("new")
-
-        assert beside_lib.file("new").exists()
-        assert _actions(conn, "new") == ["protected_forever"]
-
 
 @pytest.mark.parametrize("beside_lib", ["season"], indirect=True)
 @pytest.mark.parametrize("beside", [True, False])

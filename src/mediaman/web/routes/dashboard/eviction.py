@@ -1,5 +1,5 @@
 """The admin's actions in the storage panel: allow more to be evicted today, have a disk
-eviction stopped on checked again, and have read what changed with the upgrade."""
+eviction stopped on checked again."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import rate_limit
-from mediaman.web.repository.dashboard import mark_upgrade_notice_seen
 from mediaman.web.responses import respond_err, respond_ok
 
 logger = logging.getLogger(__name__)
@@ -101,9 +100,3 @@ def api_eviction_check_again(
         )
     logger.info("eviction.check_again user=%s", _sanitise_log_field(admin))
     return respond_ok({"disk": body.disk_key, "rise_bytes": checked.rise_bytes})
-
-
-@router.post("/api/eviction/upgrade-notice/seen")
-def api_eviction_upgrade_notice_seen(admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """Mark the notice shown once after the upgrade as read, for every admin."""
-    return respond_ok({"seen": mark_upgrade_notice_seen(get_db())})

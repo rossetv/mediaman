@@ -145,9 +145,9 @@ class TestSettingsUpdate:
             nzbget_url="http://nzbget.example.com",
             auto_abandon_enabled="true",
             import_fix_folder="/downloads",
-            grace_days=3,
+            keep_free_gb=3,
         )
-        assert update.model_dump(exclude_none=True) == {"grace_days": 3}
+        assert update.model_dump(exclude_none=True) == {"keep_free_gb": 3}
 
     def test_valid_timezone_passes(self):
         update = SettingsUpdate(scan_timezone="Europe/London")

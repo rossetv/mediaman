@@ -301,7 +301,7 @@ def storage_mark(conn: sqlite3.Connection, *settings: object) -> StorageMark:
         ((now_utc() - ARRIVED_TODAY_FOR).isoformat(),),
     ).fetchone()
     return StorageMark(
-        (*settings, *(tuple(row) for row in rows), read_meta(conn, "upgrade_notice")),
+        (*settings, *(tuple(row) for row in rows)),
         (*counts, *fetch_notices(conn)),
         last_line or 0,
         arrived,
@@ -319,33 +319,6 @@ def last_press(conn: sqlite3.Connection, username: str) -> int:
         (username,),
     ).fetchone()
     return int(row[0])
-
-
-def read_meta(conn: sqlite3.Connection, key: str) -> str | None:
-    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (key,)).fetchone()
-    return None if row is None else row["value"]
-
-
-def mark_upgrade_notice_seen(conn: sqlite3.Connection) -> bool:
-    """Mark the one-time upgrade notice seen; False when there was none waiting."""
-    with conn:
-        cursor = conn.execute(
-            "UPDATE eviction_meta SET value = 'seen' WHERE key = 'upgrade_notice' "
-            "AND value = 'pending'"
-        )
-    return cursor.rowcount == 1
-
-
-def fetch_deletions_called_off(conn: sqlite3.Connection) -> int:
-    """Return how many scheduled deletions the upgrade called off."""
-    row = conn.execute(
-        "SELECT detail FROM audit_log WHERE action = 'deletions_called_off' "
-        "ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    try:
-        return int(row["detail"]) if row else 0
-    except (TypeError, ValueError):
-        return 0
 
 
 def fetch_media_type_sizes(conn: sqlite3.Connection) -> dict[str, int]:
@@ -408,7 +381,6 @@ __all__ = [
     "StorageMark",
     "TitleFacts",
     "fetch_delete_question",
-    "fetch_deletions_called_off",
     "fetch_evicted",
     "fetch_evicted_progress",
     "fetch_last_evicted",
@@ -419,8 +391,6 @@ __all__ = [
     "fetch_redownload_audit_rows",
     "fetch_title_facts",
     "last_press",
-    "mark_upgrade_notice_seen",
-    "read_meta",
     "storage_mark",
     "sum_reclaimed_bytes",
 ]

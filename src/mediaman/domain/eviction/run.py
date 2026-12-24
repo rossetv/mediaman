@@ -110,9 +110,9 @@ from mediaman.domain.library.scanner.deletions import (
     recover_stuck_deletions,
 )
 from mediaman.domain.library.scanner.import_dates import ImportDates
+from mediaman.domain.library.scanner.repository._protection import cleanup_expired_snoozes
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     DeletionRow,
-    cleanup_expired_snoozes,
     drop_eviction,
     drop_unstarted_eviction,
     fetch_deletion,
@@ -130,7 +130,7 @@ from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import get_setting, get_string_setting
-from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
+from mediaman.shared.time import now_iso, now_utc
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.api import Engine
@@ -436,31 +436,31 @@ def _set_notice(
     next_bytes: int | None = None,
 ) -> None:
     """Write the disk's notice, keeping when it began while it says the same. Commits."""
-    if _notice(conn, disk_key) == (kind, detail):
-        conn.execute(
-            "UPDATE eviction_notices SET need_bytes = ?, reclaimable_bytes = ?, held = ?,"
-            " free_bytes = ?, for_title = ?, for_key = ?, next_bytes = ? WHERE disk_key = ?",
-            (need, reclaimable, held, free, for_title, for_key, next_bytes, disk_key),
-        )
-    else:
-        conn.execute(
-            "INSERT OR REPLACE INTO eviction_notices (disk_key, kind, detail, need_bytes,"
-            " for_title, updated_at, reclaimable_bytes, held, free_bytes, for_key, next_bytes)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                disk_key,
-                kind,
-                detail,
-                need,
-                for_title,
-                now_iso(),
-                reclaimable,
-                held,
-                free,
-                for_key,
-                next_bytes,
-            ),
-        )
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, detail, need_bytes, for_title,"
+        " updated_at, reclaimable_bytes, held, free_bytes, for_key, next_bytes)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(disk_key) DO UPDATE SET updated_at = CASE"
+        " WHEN kind = excluded.kind AND detail IS excluded.detail THEN updated_at"
+        " ELSE excluded.updated_at END,"
+        " kind = excluded.kind, detail = excluded.detail, need_bytes = excluded.need_bytes,"
+        " for_title = excluded.for_title, reclaimable_bytes = excluded.reclaimable_bytes,"
+        " held = excluded.held, free_bytes = excluded.free_bytes, for_key = excluded.for_key,"
+        " next_bytes = excluded.next_bytes",
+        (
+            disk_key,
+            kind,
+            detail,
+            need,
+            for_title,
+            now_iso(),
+            reclaimable,
+            held,
+            free,
+            for_key,
+            next_bytes,
+        ),
+    )
     conn.commit()
 
 
@@ -790,7 +790,7 @@ class _Pass:
         conn.commit()
         for action_id in fetch_eviction_ids(conn):
             row = conn.execute(
-                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key, sa.scheduled_at "
+                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key "
                 "FROM scheduled_actions sa "
                 "LEFT JOIN media_items mi ON mi.id = sa.media_item_id "
                 "WHERE sa.id = ? AND sa.removed_files IS NOT NULL",
@@ -814,14 +814,6 @@ class _Pass:
                     continue
             elif plays:
                 continue
-            if deletion is not None and deletion.removed_bytes:
-                # An earlier version noted no file; their space may not be back yet.
-                noted = {one.path for one in removals(conn)}
-                if noted.isdisjoint(deletion.removed_paths):
-                    gone = min(deletion.removed_paths, default=row[0])
-                    note_removal(
-                        conn, gone, deletion.removed_bytes, at=parse_iso_utc(row[3]) or self.now
-                    )
             going = None
             if disk is not None:
                 if (look := self.look(disk)) is None:

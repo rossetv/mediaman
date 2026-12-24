@@ -233,7 +233,6 @@ def test_an_eviction_asks_plex_to_scan_the_folders_its_files_were_in(library):
         media_item_id="100",
         action="scheduled_deletion",
         file_path="/media/films/Brightwater (2019)/Brightwater.mkv",
-        file_size_bytes=1,
         title="Brightwater",
         plex_rating_key="100",
         season_number=None,

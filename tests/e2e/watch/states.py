@@ -42,7 +42,6 @@ STATES = (
     "untrusted",
     "trial",  # an old value, saved by an earlier version: reads as off
     "off",
-    "upgrade",
     "fresh",  # no account yet: the first-visit setup, its code printed in the log
     "fresh_closed",  # ... after its 30 minutes have run out
     "fresh_spent",  # ... after 1000 wrong tries, spread over addresses
@@ -506,10 +505,6 @@ def _seed_library(conn: sqlite3.Connection, world: World) -> None:
             _at(lib.EVICTIONS[coast].at).isoformat(),
             *evicted_ids(lib.EVICTIONS[coast]),
         ),
-    )
-    conn.executemany(
-        "INSERT INTO eviction_meta (key, value) VALUES (?, ?)",
-        [("upgrade_done", "1"), ("upgrade_notice", "seen")],
     )
 
 
@@ -1192,10 +1187,6 @@ def _trial(conn: sqlite3.Connection, world: World) -> None:
 
 def _off(conn: sqlite3.Connection, world: World) -> None:
     _set(conn, "eviction_mode", "off")
-
-
-def _upgrade(conn: sqlite3.Connection, world: World) -> None:
-    conn.execute("UPDATE eviction_meta SET value = 'pending' WHERE key = 'upgrade_notice'")
 
 
 def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
@@ -1977,7 +1968,6 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "untrusted": _untrusted,
     "trial": _trial,
     "off": _off,
-    "upgrade": _upgrade,
     "fresh": lambda conn, world: None,
     "fresh_closed": lambda conn, world: None,
     "fresh_spent": lambda conn, world: None,

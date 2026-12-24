@@ -8,7 +8,7 @@ All deletion-time concerns live here:
 * Stuck-state recovery (recover_stuck_deletions) for rows left in
   the ``deleting`` state by a previous crash between the on-disk rm and
   the DB cleanup commit.
-* Allowlist enforcement via repository.read_delete_allowed_roots_setting.
+* Allowlist enforcement via platform.storage.configured_delete_roots.
 * The two-phase delete loop, which holds no SQLite write lock while the disk is read.
 * The record of which delete roots or folders the last pass found
   missing or empty, for the storage panel.
@@ -34,6 +34,7 @@ from mediaman.domain.eviction.disks import answering_roots
 from mediaman.domain.eviction.removed import note_removal, removals
 from mediaman.domain.eviction.removing import DiskHangs, Note, hanging_rows, remove
 from mediaman.domain.library.scanner import repository
+from mediaman.domain.library.scanner._eligibility import INACTIVITY_DAYS
 from mediaman.domain.library.scanner.removal import (
     RemovalItem,
     RemovalPlan,
@@ -80,6 +81,7 @@ from mediaman.platform.storage import (
     DeletionRefused,
     Stamp,
     TrackedFilesResult,
+    configured_delete_roots,
     delete_tracked_files,
     file_stamp,
     path_within_delete_roots,
@@ -334,8 +336,7 @@ def recover_stuck_deletions(
             # phantom "deleted" audit row. Reset to pending and shout.
             logger.error(
                 "engine.delete.recover id=%s path=%r — files absent but a tracked path "
-                "is outside the configured delete roots (the delete_allowed_roots setting or "
-                "MEDIAMAN_DELETE_ROOTS), or no roots are configured. Refusing to fabricate a "
+                "is outside the configured delete roots (MEDIAMAN_DELETE_ROOTS), or no roots are configured. Refusing to fabricate a "
                 "'deleted' audit entry; "
                 "reverting status to 'pending' for operator review.",
                 row.id,
@@ -737,7 +738,7 @@ def _record_folders_unavailable(conn: sqlite3.Connection, waiting: dict[str, lis
     mean it has content: its last waiting row may simply have gone.
     """
     previous = read_delete_root_state(conn)
-    write_delete_root_state(conn, {f: len(ids) for f, ids in waiting.items()}, waiting)
+    write_delete_root_state(conn, {f: len(ids) for f, ids in waiting.items()})
     for folder, ids in waiting.items():
         count = len(ids)
         if previous.get(folder) == count:
@@ -830,14 +831,12 @@ class DeletionExecutor:
 
     Args:
         conn: Open SQLite connection.
-        inactivity_days: Days without a watch before the scan schedules a title.
     """
 
     def __init__(
         self,
         *,
         conn: sqlite3.Connection,
-        inactivity_days: int = 30,
         roots: list[str] | None = None,
         folders: Collection[str] = (),
     ) -> None:
@@ -846,7 +845,6 @@ class DeletionExecutor:
         self._folders = folders
         # The folders files may go from, those of the settings unless given.
         self._roots = roots
-        self._inactivity_days = inactivity_days
         # Action row id -> the folder found missing or empty that holds it back.
         self._waiting: dict[int, str] = {}
         #: The items refused as a file of theirs is not of the size on record.
@@ -925,7 +923,7 @@ class DeletionExecutor:
         self._gone_libraries = {str(library) for library in gone_libraries}
         self._gone_titles = self._titles_of(gone_libraries)
         self._import_dates = import_dates
-        self._held_files = files_held_for_gone_titles(self._conn, self._inactivity_days)
+        self._held_files = files_held_for_gone_titles(self._conn, INACTIVITY_DAYS)
 
     def may_remove(self, action_id: int) -> DeletionRow | None:
         """The deletion *action_id*, by what was taken up; None where a pass would hold it back
@@ -979,7 +977,7 @@ class DeletionExecutor:
 
     def _titles_of(self, libraries: Iterable[int]) -> list[_Title]:
         ids = repository.fetch_ids_in_libraries(self._conn, list(libraries))
-        titles = (_title(self._conn, media_id, self._inactivity_days) for media_id in ids)
+        titles = (_title(self._conn, media_id, INACTIVITY_DAYS) for media_id in ids)
         return [title for title in titles if title is not None]
 
     def _execute_live(self, rows: list[DeletionRow], now: datetime) -> DeletionResult:
@@ -1011,7 +1009,7 @@ class DeletionExecutor:
             if rows:
                 logger.error(
                     "Skipping %d pending deletion(s): no delete folders are configured. "
-                    "Set the delete_allowed_roots setting or the MEDIAMAN_DELETE_ROOTS env var "
+                    "Set the MEDIAMAN_DELETE_ROOTS env var "
                     "(colon-separated).",
                     len(rows),
                 )
@@ -1031,7 +1029,7 @@ class DeletionExecutor:
     def _allowed_roots(self) -> list[str]:
         if self._roots is not None:
             return self._roots
-        return repository.read_delete_allowed_roots_setting(self._conn)
+        return configured_delete_roots()
 
     def _must_wait(self, row: DeletionRow) -> bool:
         """Return True while what Plex answered does not tell whether *row*'s item may go.
@@ -1087,7 +1085,7 @@ class DeletionExecutor:
     def _twins(self, row: DeletionRow, titles: list[_Title]) -> list[_Title]:
         if not titles:
             return []
-        own = _title(self._conn, row.media_item_id, self._inactivity_days)
+        own = _title(self._conn, row.media_item_id, INACTIVITY_DAYS)
         return [title for title in titles if own is not None and own.may_be(title)]
 
     def _why_it_waits(self, row: DeletionRow) -> str:

@@ -247,34 +247,6 @@ class TestDiskThresholdsSettingsUpdateCap:
         assert update.disk_thresholds is None
 
 
-_DAY_RANGES = [("min_age_days", 1, 365), ("inactivity_days", 1, 365), ("grace_days", 1, 90)]
-
-
-class TestSettingsUpdateDayRanges:
-    """The cleanup day settings accept the range the Settings page offers."""
-
-    @pytest.mark.parametrize(("field", "low", "high"), _DAY_RANGES)
-    def test_both_ends_of_range_accepted(self, field, low, high):
-        assert getattr(SettingsUpdate(**{field: low}), field) == low
-        assert getattr(SettingsUpdate(**{field: high}), field) == high
-
-    @pytest.mark.parametrize(("field", "low", "high"), _DAY_RANGES)
-    def test_one_past_either_end_rejected(self, field, low, high):
-        for value in (low - 1, high + 1):
-            with pytest.raises(ValidationError, match=f"between {low} and {high}"):
-                SettingsUpdate(**{field: value})
-
-    @pytest.mark.parametrize(("field", "low", "high"), _DAY_RANGES)
-    def test_a_day_count_with_a_fraction_is_refused_not_cut_down(self, field, low, high):
-        with pytest.raises(ValidationError, match="integer"):
-            SettingsUpdate(**{field: "30.5"})
-
-    @pytest.mark.parametrize(("field", "low", "high"), _DAY_RANGES)
-    def test_an_emptied_day_count_is_refused_with_the_range(self, field, low, high):
-        with pytest.raises(ValidationError, match=f"between {low} and {high} days"):
-            SettingsUpdate(**{field: "  "})
-
-
 @pytest.mark.parametrize(
     ("field", "value"),
     [

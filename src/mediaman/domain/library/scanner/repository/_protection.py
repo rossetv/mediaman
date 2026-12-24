@@ -52,32 +52,13 @@ def is_protected(conn: sqlite3.Connection, media_id: str) -> bool:
     )
 
 
-def is_already_scheduled(conn: sqlite3.Connection, media_id: str) -> bool:
-    """Return True if deletion is already pending for this item."""
-    row = conn.execute(
-        """
-        SELECT id FROM scheduled_actions
-        WHERE media_item_id = ? AND action = 'scheduled_deletion' AND token_used = 0
-        LIMIT 1
-        """,
-        (media_id,),
-    ).fetchone()
-    return row is not None
-
-
 def is_show_kept_pure(
     conn: sqlite3.Connection,
     show_rating_key: str | None,
     *,
     now_iso_str: str | None = None,
 ) -> bool:
-    """Pure read for ``is_show_kept``: returns True iff a live keep rule exists.
-
-    Performs **no** writes. Used directly by callers that want a clean
-    boolean answer without touching the DB; is_show_kept wraps
-    this with the legacy expired-snooze cleanup to preserve the
-    pre-existing engine.py contract.
-    """
+    """Return True iff a live keep rule exists for the show. Performs no writes."""
     if not show_rating_key:
         return False
     now = now_iso_str or now_iso()
@@ -102,12 +83,6 @@ def cleanup_expired_show_snoozes(conn: sqlite3.Connection, now_iso: str) -> int:
     ``protected_forever`` rows have ``execute_at IS NULL`` and are
     therefore left untouched. Returns the row count removed so callers
     can log / metric the cleanup.
-
-    Pulled out of is_show_kept so the cleanup is a separately
-    callable, observable, single-purpose operation. Suitable for a
-    periodic scheduler job — a single statement covers every expired
-    row in one round trip — but is_show_kept still calls it inline so
-    that asking also cleans up.
     """
     cur = conn.execute(
         "DELETE FROM kept_shows "
@@ -117,36 +92,6 @@ def cleanup_expired_show_snoozes(conn: sqlite3.Connection, now_iso: str) -> int:
         (now_iso,),
     )
     return cur.rowcount or 0
-
-
-def is_show_kept(conn: sqlite3.Connection, show_rating_key: str | None) -> bool:
-    """Return True if the show has an active keep rule in ``kept_shows``.
-
-    Composed from two single-purpose helpers so each side is observable
-    in isolation:
-
-    * is_show_kept_pure — the read.
-    * cleanup_expired_show_snoozes — the cleanup.
-
-    The split makes each side observable in isolation. This top-level
-    function preserves the legacy "ask + clean" contract for the
-    existing engine.py caller: when the read says the keep is no
-    longer live (i.e. an expired snooze), we sweep the row out so the
-    table doesn't accrete dead rows over time. Callers that want a
-    pure read should call is_show_kept_pure directly.
-    """
-    if not show_rating_key:
-        return False
-    now = now_iso()
-    kept = is_show_kept_pure(conn, show_rating_key, now_iso_str=now)
-    if not kept:
-        # Either the row is missing or its snooze has lapsed; ask the
-        # cleanup helper to remove any expired row for this key. Doing
-        # the cleanup at most once per call (and only on the no-longer-
-        # kept path) keeps the read fast for the common protected_forever
-        # case.
-        cleanup_expired_show_snoozes(conn, now)
-    return kept
 
 
 def fetch_protected_media_ids(
@@ -200,7 +145,7 @@ def fetch_kept_show_keys(
     answer equals the helper's ``LIMIT 1`` read byte-for-byte. Chunked
     into groups of 500 to stay below SQLite's parameter limit.
 
-    Unlike is_show_kept, this performs **no** cleanup write: the
+    Performs **no** cleanup write: the
     caller sweeps expired snoozes once up front via
     cleanup_expired_show_snoozes before building this set.
     """

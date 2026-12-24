@@ -17,7 +17,7 @@ when it changes.
   protection/schedule reads and mutations on ``scheduled_actions`` and
   ``kept_shows``.
 * mediaman.domain.library.scanner.repository.settings — table-group 4:
-  ``read_delete_allowed_roots_setting``, ``read_setting``.
+  ``read_setting``.
 * mediaman.domain.library.scanner.repository.rekeyed — the keeps and Watch progress of titles
   Plex lists under a new key.
 * mediaman.domain.library.scanner.repository.watch_credit — table-group 5:
@@ -35,6 +35,17 @@ rule).
 
 from __future__ import annotations
 
+from mediaman.domain.library.scanner.repository._protection import (
+    cleanup_expired_show_snoozes,
+    cleanup_expired_snoozes,
+    fetch_kept_show_keys,
+    fetch_protected_media_ids,
+    is_protected,
+    is_show_kept_pure,
+    restore_keeps,
+    save_pruned_keeps,
+    take_pruned_keeps,
+)
 from mediaman.domain.library.scanner.repository.media_items import (
     count_items_in_libraries,
     delete_media_items,
@@ -51,7 +62,6 @@ from mediaman.domain.library.scanner.repository.rekeyed import (
     carry_film_keeps,
     carry_pruned_keeps,
     carry_show_keeps,
-    carry_stranded_keeps,
     carry_stray_keeps,
     forget_pruned_show_season,
     is_kept_under_another_key,
@@ -67,30 +77,16 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     book_deletion,
     book_removed_files,
     book_removed_files_where,
-    cleanup_expired_show_snoozes,
-    cleanup_expired_snoozes,
-    clear_pending_deletions,
-    count_pending_deletions,
     delete_actions_for_media_items,
     delete_scheduled_action,
     delete_show_scheduled_deletions,
-    fetch_kept_show_keys,
     fetch_pending_deletions,
-    fetch_protected_media_ids,
     fetch_stuck_deletions,
     fetch_unbooked_media_ids,
     forget_unremoved_files,
-    is_already_scheduled,
-    is_protected,
-    is_show_kept,
-    is_show_kept_pure,
     mark_delete_status,
-    restore_keeps,
-    save_pruned_keeps,
-    take_pruned_keeps,
 )
 from mediaman.domain.library.scanner.repository.settings import (
-    read_delete_allowed_roots_setting,
     read_setting,
 )
 from mediaman.domain.library.scanner.repository.watch_credit import (
@@ -111,13 +107,10 @@ __all__ = [
     "carry_last_watched",
     "carry_pruned_keeps",
     "carry_show_keeps",
-    "carry_stranded_keeps",
     "carry_stray_keeps",
     "cleanup_expired_show_snoozes",
     "cleanup_expired_snoozes",
-    "clear_pending_deletions",
     "count_items_in_libraries",
-    "count_pending_deletions",
     "delete_actions_for_media_items",
     "delete_media_items",
     "delete_scheduled_action",
@@ -132,14 +125,11 @@ __all__ = [
     "fetch_unbooked_media_ids",
     "forget_pruned_show_season",
     "forget_unremoved_files",
-    "is_already_scheduled",
     "is_kept_under_another_key",
     "is_protected",
-    "is_show_kept",
     "is_show_kept_pure",
     "last_credited_by_media_item",
     "mark_delete_status",
-    "read_delete_allowed_roots_setting",
     "read_history_unread",
     "read_setting",
     "refresh_progress_keys",

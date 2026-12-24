@@ -212,7 +212,7 @@ class TestWatchLibrary:
         conn.commit()
 
     def test_lists_only_scanned_titles_with_library_keys(self, conn, config):
-        out = browse.watch_library(conn, config, user="amy")
+        out = browse.watch_library(conn, user="amy")
 
         assert out["total"] == 3
         keys = {(r["kind"], r["library_item"], r["title"]) for r in out["items"]}  # type: ignore[attr-defined]
@@ -223,24 +223,24 @@ class TestWatchLibrary:
         }
 
     def test_query_and_kind_narrow(self, conn, config):
-        by_name = browse.watch_library(conn, config, user="amy", q="alph")
-        shows = browse.watch_library(conn, config, user="amy", kind="show")
+        by_name = browse.watch_library(conn, user="amy", q="alph")
+        shows = browse.watch_library(conn, user="amy", kind="show")
 
         assert [r["title"] for r in by_name["items"]] == ["Alpha"]  # type: ignore[attr-defined]
         assert [r["title"] for r in shows["items"]] == ["Charlie"]  # type: ignore[attr-defined]
 
     def test_pages_past_the_end_are_empty(self, conn, config):
-        out = browse.watch_library(conn, config, user="amy", page=2)
+        out = browse.watch_library(conn, user="amy", page=2)
 
         assert (out["items"], out["total"]) == ([], 3)
 
     def test_rows_hold_no_secrets(self, conn, config):
-        out = browse.watch_library(conn, config, user="amy")
+        out = browse.watch_library(conn, user="amy")
 
         text = repr(out).lower()
         assert "token" not in text and "http" not in text
 
     def test_a_bad_kind_is_refused(self, conn, config):
         with pytest.raises(browse.BrowseError) as err:
-            browse.watch_library(conn, config, user="amy", kind="song")
+            browse.watch_library(conn, user="amy", kind="song")
         assert err.value.code == "bad_kind"

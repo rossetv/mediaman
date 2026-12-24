@@ -11,6 +11,9 @@ from datetime import datetime
 from mediaman.shared.format import ensure_tz as _ensure_tz
 from mediaman.shared.time import now_utc
 
+#: Days without a watch before a title counts as idle.
+INACTIVITY_DAYS = 30
+
 
 def is_inactive(watch_history: Sequence[Mapping[str, object]], inactivity_days: int) -> bool:
     """Return True if the item has been inactive for at least *inactivity_days*.

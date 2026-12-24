@@ -1190,21 +1190,6 @@ def test_storage_a_saved_trial_run_reads_as_off(browser: Any, watch_state: Watch
         capture.close(page)
 
 
-@pytest.mark.parametrize("watch_state", ["upgrade"], indirect=True)
-def test_storage_the_upgrade_notice_is_shown_once(browser: Any, watch_state: WatchApp) -> None:
-    app = watch_state
-    page = _open(browser, app)
-    try:
-        _panel(page)
-        assert "Cleanup works differently now." in _text(page, "#space-storage .space-notice")
-        page.click("[data-act='seen']")
-        page.wait_for_selector("#space-storage .space-notice", state="detached")
-        notices = app.get_json("/api/dashboard/stats", who="amy")["notices"]
-        assert [n["kind"] for n in notices] == []
-    finally:
-        capture.close(page)
-
-
 def test_storage_settings_opens_the_panel_over_itself_and_escape_returns(
     browser: Any, watch_state: WatchApp, frames: Path
 ) -> None:

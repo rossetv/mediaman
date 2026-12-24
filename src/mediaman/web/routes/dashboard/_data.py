@@ -49,12 +49,10 @@ from mediaman.shared.settings_reader import get_media_path as _get_media_path
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.dashboard import (
     NoticeRow,
-    fetch_deletions_called_off,
     fetch_evicted_progress,
     fetch_last_evicted,
     fetch_media_type_sizes,
     fetch_notices,
-    read_meta,
     sum_reclaimed_bytes,
 )
 
@@ -490,8 +488,6 @@ def _notices(
     ):
         if files := [{"title": t, "path": p} for t, p, said in held if said == why]:
             out.append(_notice_dict(kind, files=files))
-    if read_meta(conn, "upgrade_notice") == "pending":
-        out.append(_notice_dict("upgrade", called_off=fetch_deletions_called_off(conn)))
     return out
 
 

@@ -78,14 +78,6 @@ class TestEngineBuiltFromSettings:
         disk_usage.assert_not_called()
         assert set(kwargs["library_ids"]) == {"1", "2", "9"}
 
-    def test_the_engine_is_given_no_day_settings_and_no_dry_run(self, conn):
-        for key in ("min_age_days", "inactivity_days", "grace_days", "dry_run"):
-            _set_setting(conn, key, 5)
-
-        kwargs = self._build(conn, [{"id": "1", "title": "Movies", "type": "movie"}], ["1"])
-
-        assert not {"min_age_days", "inactivity_days", "grace_days", "dry_run"} & kwargs.keys()
-
     def test_a_library_named_anime_holds_anime_whatever_the_case_of_its_name(self, conn):
         _seed_plex_settings(conn, ["1"])
         plex = _make_plex_mock([{"id": "1", "title": "Anime", "type": "show"}])
