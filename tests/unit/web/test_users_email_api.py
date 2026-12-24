@@ -12,7 +12,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.password_hash import get_user_email, set_user_email
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_IP_LIMITER,
     _PASSWORD_CHANGE_LIMITER,
     _REAUTH_LIMITER,
@@ -20,7 +21,6 @@ from mediaman.web.routes.users import (
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
 )
-from mediaman.web.routes.users import router as users_router
 from tests.helpers.factories import insert_admin_user
 
 

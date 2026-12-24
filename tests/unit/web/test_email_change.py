@@ -23,8 +23,10 @@ from mediaman.platform.crypto import generate_email_change_token
 from mediaman.platform.db import set_connection
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.users import _USER_MGMT_LIMITER
 from mediaman.web.routes.users import email_change as route
+from mediaman.web.routes.users.rate_limits import (
+    _USER_MGMT_LIMITER,
+)
 from tests.helpers.factories import insert_settings
 
 _ORIGIN = {"origin": "http://testserver"}

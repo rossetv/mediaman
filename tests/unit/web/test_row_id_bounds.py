@@ -6,12 +6,12 @@ import pytest
 
 from mediaman.web.routes import plex_link
 from mediaman.web.routes.search import assist
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _REAUTH_LIMITER,
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
 )
-from mediaman.web.routes.users import router as users_router
 
 _LARGEST = 2**63 - 1
 
