@@ -1191,15 +1191,7 @@ def _off(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
-    """Plex and the libraries are saved; no download client, email or address is.
-
-    A new install, already checked at its first start, so it is not taken for an older one
-    that finished setup before it was saved as finished.
-    """
-    conn.execute(
-        "INSERT OR IGNORE INTO eviction_meta (key, value) VALUES ('setup_finished_checked', ?)",
-        (lib.NOW,),
-    )
+    """Plex and the libraries are saved; no download client, email or address is."""
     conn.execute("DELETE FROM settings WHERE key = 'setup_finished'")
     _set(conn, "setup_skipped", '["apps", "email"]')
 
