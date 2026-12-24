@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from mediaman.domain.library.scanner import repository
+from mediaman.domain.library.scanner.repository.rekeyed import is_watched_lately
 from mediaman.platform.db import init_db
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
 
@@ -683,3 +684,20 @@ class TestBatchedGuardSetParity:
         batched = repository.fetch_protected_media_ids(conn, all_ids, datetime.now(UTC).isoformat())
         assert batched == set(protected_ids)
         assert len(batched) == 300
+
+
+@pytest.mark.parametrize(
+    ("ago", "lately"),
+    [
+        (None, False),
+        (timedelta(days=29, hours=23), True),
+        (timedelta(days=30, hours=1), False),
+        (-timedelta(days=2), True),
+    ],
+)
+def test_a_watch_keeps_a_title_for_thirty_days(db_path, ago, lately):
+    conn = init_db(str(db_path))
+    insert_media_item(conn, id="m1")
+    watched = None if ago is None else (datetime.now(UTC) - ago).isoformat()
+    conn.execute("UPDATE media_items SET last_watched_at = ? WHERE id = 'm1'", (watched,))
+    assert is_watched_lately(conn, "m1") is lately

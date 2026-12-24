@@ -22,7 +22,7 @@ from mediaman.domain.library.scanner.repository.rekeyed import (
 )
 from mediaman.shared.time import now_utc, parse_iso_utc
 
-# A watch older than the longest inactivity setting (365 days) keeps nothing.
+# Far past the days a watch keeps a title, so nothing still needed is dropped.
 _WATCH_KEPT_FOR = timedelta(days=366)
 
 

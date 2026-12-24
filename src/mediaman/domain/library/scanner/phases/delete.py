@@ -18,7 +18,6 @@ import os
 import sqlite3
 
 from mediaman.domain.library.scanner import repository
-from mediaman.domain.library.scanner._eligibility import INACTIVITY_DAYS
 from mediaman.domain.library.scanner.repository.rekeyed import (
     fetch_titles_in_two_libraries,
     hold_files_of_kept_titles,
@@ -248,7 +247,6 @@ def remove_orphans(
                 since,
                 trusted=library_id in prune_libs,
                 without_files=without_files,
-                inactivity_days=INACTIVITY_DAYS,
             )
     if not prune_libs:
         return 0
