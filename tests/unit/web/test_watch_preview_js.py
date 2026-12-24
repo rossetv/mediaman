@@ -890,8 +890,24 @@ def test_a_newly_added_card_at_the_leads_foot_is_an_ordinary_card() -> None:
     }
 
 
-def test_a_finger_held_on_a_card_at_the_leads_foot_is_left_to_the_browser() -> None:
-    assert _run("footFinger") == {"gets": [], "open": None, "kept": False}
+def test_a_finger_held_on_a_card_of_up_next_opens_a_preview_that_plays_it_muted() -> None:
+    out = _run("footFinger")
+    assert out["held"] == ["Fieldwork", True, ["/watch/play/1?resume=1&from=/"], True]
+    assert out["playing"] == [True, "Turn sound on"]
+    assert out["sound"] == [True, "Turn sound off"]
+    assert out["tapOutside"] == [None, True]
+    assert (out["menuByFinger"], out["menuByMouse"]) == (True, False)
+    assert out["newlyAdded"] == ["Fieldwork", 0, False]
+    for quiet in ("reduced", "saving", "off"):
+        assert out[quiet] == ["Fieldwork", 0, 1], quiet
+
+
+def test_a_tap_a_swipe_or_a_scroll_from_a_card_of_up_next_opens_and_streams_nothing() -> None:
+    assert _run("footFingerLet") == {how: [None, 0] for how in ("tap", "swipe", "scroll")}
+
+
+def test_a_held_card_of_up_next_that_can_have_no_preview_gets_a_tap_not_a_play() -> None:
+    assert _run("footFingerNoPreview") == [None, [["click", "touch", True, True]]]
 
 
 def test_the_stream_stops_when_its_preview_the_page_or_a_full_play_ends_the_hover() -> None:

@@ -272,25 +272,15 @@ _HOLD = """(link) => {
 }"""
 
 
-def test_a_finger_that_taps_or_holds_a_card_opens_no_hover_card(
+def test_a_finger_taps_a_card_into_the_banner_and_holds_one_for_its_hover_card(
     home: Callable[..., Any], watch_state: WatchApp
 ) -> None:
     page = home("390")
     asked: list[str] = []
     page.on("request", lambda r: "/api/watch/hover" in r.url and asked.append(r.url))
-    cards = page.locator(".watch-lead__go")
-    second = cards.nth(1)
+    second = page.locator(".watch-lead__go").nth(1)
     second.scroll_into_view_if_needed()
     capture.settle(page)
-    # A row that has just scrolled takes no finger held.
-    page.wait_for_timeout(300)
-    at = page.url
-    second.evaluate(_HOLD)
-    page.wait_for_timeout(_NOTHING_MS)
-    # A hold taken for one opens a preview, or plays the title where none fits.
-    assert page.url == at and page.locator(".pv").count() == 0
-    second.dispatch_event("pointerup", {"pointerType": "touch", "pointerId": 7})
-
     title = second.get_attribute("data-title")
     second.tap()
     page.wait_for_function(
@@ -299,17 +289,23 @@ def test_a_finger_that_taps_or_holds_a_card_opens_no_hover_card(
         arg=title,
     )
     page.wait_for_timeout(_NOTHING_MS)
-
     assert page.locator(".pv").count() == 0 and asked == []
-    # The same hold opens a poster's preview, so it is one the page takes for a finger's.
-    poster = page.locator(".watch-card__link").first
-    poster.scroll_into_view_if_needed()
+
+    card = _card(page, FILM)
+    play = card.get_attribute("data-play")
+    card.scroll_into_view_if_needed()
     capture.settle(page)
     # A row that has just scrolled takes no finger held.
     page.wait_for_timeout(300)
-    poster.evaluate(_HOLD)
-    page.wait_for_selector(".pv--finger")
-    assert asked == []
+    card.evaluate(_HOLD)
+    page.wait_for_selector(".pv--finger.is-settled.is-playing")
+    card.dispatch_event("pointerup", {"pointerType": "touch", "pointerId": 7})
+
+    assert PLACE_S <= _moves_on(page) < PLACE_S + 60
+    assert page.evaluate(f"() => document.querySelector('{_VIDEO}').muted")
+    page.locator(".pv .pv__picture").tap()
+    page.wait_for_url(watch_state.url + play, wait_until="commit")
+    _until_all_stopped(page, watch_state)
 
 
 def test_dismiss_in_the_hover_card_takes_the_card_out_of_the_row_for_good(

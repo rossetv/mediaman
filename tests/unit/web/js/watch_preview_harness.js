@@ -175,6 +175,7 @@ function load(opts = {}) {
     requestAnimationFrame: (fn) => at(16, () => fn(clock)),
     cancelAnimationFrame: drop,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+    PointerEvent: class { constructor(type, init) { Object.assign(this, init, { type }); } },
     getComputedStyle: () => ({ getPropertyValue: () => '', display: 'block', paddingTop: '0' }),
     matchMedia: (q) => ({ matches: /reduced-motion/.test(q) ? !!opts.reduced : /forced-colors/.test(q) ? !!opts.forced : !opts.coarse }),
     navigator: { connection: { saveData: !!opts.saveData } },
@@ -304,6 +305,16 @@ async function foot(id, opts) {
   return h;
 }
 
+/* A finger come down on a card's picture and held still, the preview stood grown if it opens. */
+async function held(id, opts = {}) {
+  const h = load({ coarse: true, ...opts });
+  const pic = h.link(id).querySelector('.watch-lead__pic');
+  h.pic = pic;
+  h.fire(h.doc, 'pointerdown capture', { target: pic, pointerType: 'touch', isPrimary: true, pointerId: 3, clientX: 9, clientY: 9 });
+  await h.pass(1500);
+  return h;
+}
+
 const soundButton = (h) => h.pv().querySelector('.pv__trailerbtn');
 const footLook = (h) => [h.pv().classList.contains('is-playing'), soundButton(h).getAttribute('aria-label')];
 
@@ -345,14 +356,65 @@ const scenarios = {
     await h.pass(1500);
     return { title: h.title(), streams: h.streams.length, iframe: !!h.frame(), first: h.pv().querySelector('.pv__first').textContent };
   },
+  /* What a finger held on a card of the row gets, and what keeps the title from starting by itself. */
   async footFinger() {
-    const h = load();
-    const pic = h.link('resume').querySelector('.watch-lead__pic');
-    h.fire(h.doc, 'pointerdown capture', { target: pic, pointerType: 'touch', isPrimary: true, pointerId: 3, clientX: 9, clientY: 9 });
-    let kept = false;
-    h.fire(h.doc, 'contextmenu', { target: pic, pointerType: 'touch', preventDefault() { kept = true; } });
+    const h = await held('resume');
+    const menuKeptOff = (pointerType) => {
+      let kept = false;
+      h.fire(h.doc, 'contextmenu', { target: h.pic, pointerType, preventDefault() { kept = true; } });
+      return kept;
+    };
+    const out = {
+      held: [h.title(), h.pv().classList.contains('pv--finger'), h.streams.map((s) => s.href), h.streams.every((s) => s.muted)],
+      menuByFinger: menuKeptOff('touch'),
+    };
+    h.streams[0].playing();
+    out.playing = footLook(h);
+    soundButton(h).click();
+    out.sound = footLook(h);
+    h.fire(h.doc, 'pointerup capture', { target: h.pic, pointerType: 'touch', pointerId: 3 });
+    h.fire(h.doc, 'pointerdown capture', { target: h.doc.body, pointerType: 'touch', isPrimary: true, pointerId: 4, clientX: 1, clientY: 1 });
+    await h.pass(400);
+    out.tapOutside = [h.title(), h.streams[0].stopped];
+    out.menuByMouse = menuKeptOff('mouse');
+    const fresh = await held('fresh');
+    out.newlyAdded = [fresh.title(), fresh.streams.length, !!fresh.frame()];
+    for (const [name, opts] of Object.entries({ reduced: { reduced: true }, saving: { saveData: true }, off: { store: { 'mm.watch.hover-trailers': 'off' } } })) {
+      const q = await held('resume', opts);
+      const own = q.streams.length;
+      soundButton(q).click();
+      out[name] = [q.title(), own, q.streams.length];
+    }
+    return out;
+  },
+  /* A finger that leaves before the hold is up, or takes the row with it. */
+  async footFingerLet() {
+    const out = {};
+    for (const [name, leave] of Object.entries({
+      tap: (h, pic) => h.fire(h.doc, 'pointerup capture', { target: pic, pointerType: 'touch', pointerId: 3 }),
+      swipe: (h, pic) => h.fire(h.doc, 'pointermove', { target: pic, pointerType: 'touch', pointerId: 3, clientX: 60, clientY: 9 }),
+      scroll: (h) => h.fire(h.doc, 'scroll', { target: h.doc.querySelector('.watch-row__scroll') }),
+    })) {
+      const h = load({ coarse: true });
+      const pic = h.link('resume').querySelector('.watch-lead__pic');
+      h.fire(h.doc, 'pointerdown capture', { target: pic, pointerType: 'touch', isPrimary: true, pointerId: 3, clientX: 9, clientY: 9 });
+      await h.pass(100);
+      leave(h, pic);
+      await h.pass(2000);
+      out[name] = [h.title(), h.streams.length];
+    }
+    return out;
+  },
+  /* With no preview to be had, a card of the row gets a tap, never a click that plays. */
+  async footFingerNoPreview() {
+    const h = load({ coarse: true, api: { 'movie-1': 500 } });
+    const link = h.link('resume');
+    const got = [];
+    link.dispatchEvent = (e) => got.push([e.type, e.pointerType, !!e.bubbles, !!e.cancelable]);
+    link.click = () => got.push(['click()']);
+    h.fire(h.doc, 'pointerdown capture', { target: link.querySelector('.watch-lead__pic'), pointerType: 'touch', isPrimary: true, pointerId: 3, clientX: 9, clientY: 9 });
     await h.pass(2000);
-    return { gets: h.gets, open: h.title(), kept };
+    return [h.title(), got];
   },
   async footStops() {
     const run = async (how, opts) => {

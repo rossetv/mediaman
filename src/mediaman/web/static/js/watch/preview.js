@@ -3,9 +3,9 @@
  * (.watch-card__link, data-title-ref or a Continue watching card's
  * data-dismiss-ref), so a row or grid that draws cards needs nothing more; a downloading
  * card (.dw__link) opens one the same way, and so does a card at the lead's foot
- * (.watch-lead__go), under the mouse alone. One of those that plays (data-play) shows the
- * title itself from the saved place (watch/hover-play.js), where the others show a trailer.
- * A finger held still on a poster opens it too, as wide as a phone allows; it stays once the
+ * (.watch-lead__go). One of those that plays (data-play) shows the title itself from the
+ * saved place (watch/hover-play.js), where the others show a trailer.
+ * A finger held still on a card opens it too, as wide as a phone allows; it stays once the
  * finger lifts, and a tap outside it, a scroll or Escape closes it. A keyboard or a screen
  * reader has what is in it from the card and the title detail. Find more like this is in the
  * detail alone, which a Continue watching card, as it plays, does not open.
@@ -24,8 +24,7 @@
   var icon = window.MM.dom.icon;
   var safePath = core.safePath;
 
-  var HELD_LINK = '.watch-card__link, .dw__link'; // what a finger held opens
-  var LINK = HELD_LINK + ', .watch-lead__go';
+  var LINK = '.watch-card__link, .dw__link, .watch-lead__go'; // what a mouse rests on and a finger holds
   var PICTURE = '.watch-card__poster, .watch-lead__pic';
   var PLAYS = 'a[href^="/watch/play/"], [data-play-on]';
   var REF_RE = /^[a-z]+(-[a-z]+)?-[0-9]{1,18}$/;
@@ -307,7 +306,7 @@
       armed = null;
       if (open(link, data, finger)) return;
       if (!data) forget();
-      if (finger) link.click();
+      if (finger) tapped(link);
     }
     waitTimer = setTimeout(function () { go(null); }, WAIT_MS);
     ask(askedOf(link)).then(function (data) {
@@ -317,9 +316,16 @@
       // It stays a lifted card, as if it had never been rested on.
       if (armed === link) {
         disarm();
-        if (finger) link.click();
+        if (finger) tapped(link);
       } else if (live && live.link === link && !live.data) close(live);
     });
+  }
+
+  /* What a tap on *link* does. A card of Up next asks its click whose it was (watch/lead.js),
+     and follows any other to the player. */
+  function tapped(link) {
+    if (link.classList.contains('watch-lead__go')) link.dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+    else link.click();
   }
 
   /* ── Opening ── */
@@ -1218,8 +1224,8 @@
 
   function planTrailer(p) {
     clearTimeout(p.trailerTimer);
-    // A finger's has its still until the trailer is asked for.
-    if (p.finger || !trailersOn() || core.reduceMotion() || saving()) return;
+    // A finger's has its still until the trailer is asked for; a title of its own plays by itself.
+    if ((p.finger && !p.card.stream) || !trailersOn() || core.reduceMotion() || saving()) return;
     if (p.card.stream) {
       // Once it stands grown, so that a mouse passing along the row begins none.
       if (p.settledAt && !p.spent) startTrailer(p);
@@ -1422,7 +1428,7 @@
       }
       return;
     }
-    var link = target && target.closest(HELD_LINK);
+    var link = target && target.closest(LINK);
     if (!link || !e.isPrimary || !onPicture(link, target) || !refOf(link) || ownPreview(link)) return;
     var card = cardOf(link);
     if (live || card.classList.contains('is-lifted') || card.classList.contains('is-quiet') ||
@@ -1851,7 +1857,7 @@
   }, true);
   // Of a finger: on a card, the link's own menu; on the preview, the picture's.
   document.addEventListener('contextmenu', function (e) {
-    if ((e.pointerType === 'touch' || touch || (live && live.finger)) && e.target.closest && e.target.closest(HELD_LINK + ', .pv')) e.preventDefault();
+    if ((e.pointerType === 'touch' || touch || (live && live.finger)) && e.target.closest && e.target.closest(LINK + ', .pv')) e.preventDefault();
   });
 
   document.addEventListener('pointermove', onMove);
@@ -1872,13 +1878,16 @@
     fadeLive();
     letGo();
   });
+  /* A finger's preview goes to the player by a step back in the history: that step closes nothing. */
+  function handingOn() { return !!live && live.finger && !!live.frozen; }
+
   window.addEventListener('popstate', function () {
     // Back from a finger's preview: the address closes it, back into its card.
     if (live && live.finger && !carried && watch.address && watch.address.value('preview') !== null) {
       letTouchGo();
       disarm();
       letGo();
-    } else viewChanged();
+    } else if (!handingOn()) viewChanged();
     core.toArray(document.querySelectorAll('.pv__held')).forEach(function (n) { n.remove(); });
   });
   document.addEventListener('input', function (e) {
@@ -1908,8 +1917,10 @@
     [live, held, closing].forEach(function (p) {
       if (!p || !p.card.stream) return;
       p.spent = true;
-      if (leaves && p.player) p.player.freeze();
-      else stopTrailer(p);
+      if (leaves && p.player) {
+        p.player.freeze();
+        p.frozen = true;
+      } else stopTrailer(p);
     });
   }
   document.addEventListener('click', playBegun);
@@ -2019,7 +2030,7 @@
       // Forward to a preview that is gone: on through.
       open: function () { if (!live) watch.address.back('preview'); },
       close: function () {
-        if (live && live.finger) close(live);
+        if (live && live.finger && !handingOn()) close(live);
         return true; // the page stays where the person left it
       }
     });
