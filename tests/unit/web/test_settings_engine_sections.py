@@ -162,7 +162,7 @@ def test_a_media_folder_read_before_a_restart_still_gets_the_whole_card(
 ):
     disk = {"total_bytes": 100, "used_bytes": 40, "free_bytes": 60}
     monkeypatch.setattr(dashboard_data, "get_aggregate_disk_usage", lambda _path: disk)
-    dashboard_data.space_stats(conn, secret_key)
+    dashboard_data.space_reading(conn, secret_key)
 
     card = _storage_card(admin.get("/settings?pane=1").text)
 
@@ -191,7 +191,7 @@ def test_the_storage_figures_are_answered_where_the_note_of_them_cannot_be_writt
     monkeypatch.setattr(dashboard_data, "get_aggregate_disk_usage", lambda _path: disk)
     conn.execute("PRAGMA query_only = ON")
     try:
-        stats = dashboard_data.space_stats(conn, secret_key)
+        stats = dashboard_data.space_reading(conn, secret_key).stats
     finally:
         conn.execute("PRAGMA query_only = OFF")
 
