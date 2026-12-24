@@ -282,6 +282,14 @@ const scenarios = {
     await h.fire('ended');
     return h.left();
   },
+  async segmentGone() {
+    const h = load();
+    await h.moving();
+    h.hlses[0].emit('error', { fatal: false, response: { code: 410 } });
+    h.hlses[0].emit('error', { fatal: false, response: { code: 410 } });
+    await settle();
+    return h.left();
+  },
   async hlsNonFatal() {
     const h = load();
     await h.moving();

@@ -33,6 +33,8 @@ from mediaman.domain.library.metadata.plex_stream import (
 MAX_HOVERS = 3
 MAX_HOVER_READS = 2
 IDLE_SECONDS = 25.0
+# A mouse left resting on a card must not keep Plex converting.
+MAX_SECONDS = 300.0
 START_SECONDS = 8.0
 SEGMENT_SECONDS = 10.0
 _QUALITY = "480p-1500"
@@ -69,6 +71,7 @@ class Hover:
     #: Empty until the start is through.
     playlist: str = ""
     last_read: float = 0.0
+    began: float = 0.0
     #: When its start is given up, on the manager's clock.
     deadline: float = math.inf
     ended: bool = False
@@ -118,7 +121,7 @@ class HoverStreams:
             if self._closed or self._real_starts or len(others) >= MAX_HOVERS:
                 raise TooManyHovers
             ended = self._take(lambda h: h.user == user)
-            hover = self._live[hover_id] = Hover(hover_id, user)
+            hover = self._live[hover_id] = Hover(hover_id, user, began=self.now())
             self._opening.add(hover)
         try:
             self._release(ended)
@@ -243,12 +246,15 @@ class HoverStreams:
         self._release(ended)
 
     def reap(self) -> int:
-        """End the hovers nothing has read for a while, and send again the stops of the starts
-        given up unanswered; return how many hovers were ended."""
+        """End the hovers nothing has read for a while or that began too long ago, and send again
+        the stops of the starts given up unanswered; return how many hovers were ended."""
         with self._lock:
             now = self.now()
             ended = self._take(
-                lambda h: h not in self._opening and now - h.last_read >= IDLE_SECONDS
+                lambda h: (
+                    h not in self._opening
+                    and (now - h.last_read >= IDLE_SECONDS or now - h.began >= MAX_SECONDS)
+                )
             )
             late = list(self._late)
             self._late = {sid: until for sid, until in self._late.items() if now < until}

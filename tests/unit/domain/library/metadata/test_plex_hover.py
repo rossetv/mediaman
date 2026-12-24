@@ -12,6 +12,7 @@ import requests
 from mediaman.domain.library.metadata import plex_stream
 from mediaman.domain.library.metadata.plex_hover import (
     IDLE_SECONDS,
+    MAX_SECONDS,
     START_SECONDS,
     HoverGone,
     HoverStreams,
@@ -372,6 +373,24 @@ def test_a_hover_unread_for_a_while_is_ended(hovers, plex, clock):
     assert plex.open == set()
     with pytest.raises(HoverGone):
         hovers.playlist("alice", _id(1))
+
+
+def test_a_hover_still_being_read_is_ended_five_minutes_after_it_began(hovers, plex, clock):
+    _hover(hovers)
+    for _ in range(int(MAX_SECONDS / 10) - 1):
+        clock.now += 10
+        hovers.segment("alice", _id(1), "00000.ts")
+        assert hovers.reap() == 0
+
+    clock.now += 10
+    hovers.segment("alice", _id(1), "00000.ts")
+    assert hovers.reap() == 1
+    hovers.wait(5)
+
+    assert MAX_SECONDS == 300
+    assert plex.open == set()
+    with pytest.raises(HoverGone):
+        hovers.segment("alice", _id(1), "00000.ts")
 
 
 def test_shutdown_ends_every_hover_one_still_starting_included(hovers, plex):

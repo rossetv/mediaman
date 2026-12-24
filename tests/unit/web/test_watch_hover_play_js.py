@@ -122,6 +122,10 @@ def test_a_picture_that_keeps_moving_is_left_alone_and_eight_still_seconds_end_i
     assert _run("keepsGoing") == [0, 1]
 
 
+def test_a_segment_answered_as_gone_ends_the_hover_without_waiting_for_hls() -> None:
+    assert _run("segmentGone") == {"gone": 1, "destroyed": [1], **STOPPED}
+
+
 def test_an_error_hls_gets_over_itself_ends_nothing() -> None:
     assert _run("hlsNonFatal") == 0
 

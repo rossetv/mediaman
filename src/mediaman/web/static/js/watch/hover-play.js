@@ -129,7 +129,10 @@
         backBufferLength: BUFFER_S,
         preferManagedMediaSource: true,
       });
-      hls.on(Hls.Events.ERROR, function (event, data) { if (data.fatal) gone(); });
+      // hls.js takes a 410 on a segment for passing, and asks again for many seconds.
+      hls.on(Hls.Events.ERROR, function (event, data) {
+        if (data.fatal || (data.response && data.response.code === 410)) gone();
+      });
       hls.on(Hls.Events.MANIFEST_PARSED, function () {
         if (done) return;
         var playing = video.play();
