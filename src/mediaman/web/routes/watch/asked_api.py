@@ -19,6 +19,8 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.card_words import date_words
+from mediaman.domain.downloads.queue.from_engine import film_out
 from mediaman.domain.engine import api as engine_api
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.plex_watch import (
@@ -39,6 +41,7 @@ from mediaman.shared.title_states import (
     ACTION_NEEDS_ATTENTION,
     ACTION_QUEUED,
     ACTION_WAITING_FOR_SPACE,
+    unplayed_words,
 )
 from mediaman.web.repository import asked, seen_titles
 from mediaman.web.repository import watch_library as lib
@@ -75,8 +78,6 @@ _LIMIT = 200
 _CARD_WIDTH = 360
 # A file Plex does not list by then is not one the library will hold.
 _LISTED_WITHIN = timedelta(days=2)
-# How far ahead the engine's calendar is read for when a film asked for comes out.
-_RELEASES_AHEAD = timedelta(days=400)
 
 # How long what is only looked for stands first in the row, with what is coming in.
 _JUST_ASKED = timedelta(days=1)
@@ -178,6 +179,10 @@ def owed_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
         return []
     row = _quick_row(conn, username)
     over = asked.is_over(conn, username, requests)
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.metadata.refresh import home_dated_films
+
+    home_dated = home_dated_films(conn)
     cards: dict[str, dict[str, Any]] = {}
     for request in requests:
         ref = row.held.ref_of(request)
@@ -187,8 +192,10 @@ def owed_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
         key = f"{kind}-{tmdb_id}"
         details = catalog.held_details(kind, tmdb_id) or {}
         day = asked.day_out(conn, kind, tmdb_id, request.season)
-        released = day or details.get("release_date")
+        home = None if day else details.get("home_date")
+        released = day or home or details.get("release_date")
         coming = bool(is_still_to_air(released))
+        at_home = bool(home) or (bool(day) and kind == "movie" and tmdb_id in home_dated)
         cards.setdefault(
             key,
             {
@@ -202,6 +209,7 @@ def owed_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
                 "download_state": None,
                 "state": "coming" if coming else "queued",
                 "release_date": released if coming else None,
+                "comes": date_words(kind, released, at_home=at_home) if coming else None,
                 "arrived_at": None,
             },
         )
@@ -234,9 +242,9 @@ class _Row:
     shown: dict[asked.Request, str | None] = field(default_factory=dict)
     #: The requests of each library title they name, by its ref.
     titled: dict[str, list[asked.Request]] = field(default_factory=dict)
-    # Of the engine: each title's name and year, and when each film it fetches comes out.
-    _titles: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
-    _releases: dict[engine_api.TitleKey, datetime] | None = None
+    # Of the engine: each title's name and year, and the day each film comes out.
+    _titles: dict[tuple[str, int], engine_api.Title | None] = field(default_factory=dict)
+    _home_dated: set[int] | None = None
 
     def items(self, requests: Sequence[asked.Request]) -> list[dict[str, Any]]:
         """A card per title, in the best state of any of its requests."""
@@ -495,15 +503,17 @@ class _Row:
         """The engine's name and year of the title; empty where it has none."""
         if not isinstance(self.view, catalog.EngineView):
             return {}
+        title = self._title(self.view, kind, tmdb_id)
+        return {"title": title.name, "year": title.year} if title is not None else {}
+
+    def _title(self, view: catalog.EngineView, kind: str, tmdb_id: int) -> engine_api.Title | None:
+        """The engine's title, asked once a row."""
         if (kind, tmdb_id) not in self._titles:
             try:
-                title = self.view.engine.title_for(
-                    "movie" if kind == "movie" else "tv", tmdb_id=tmdb_id
-                )
+                title = view.engine.title_for("movie" if kind == "movie" else "tv", tmdb_id=tmdb_id)
             except engine_api.EngineError:
                 title = None
-            found = {"title": title.name, "year": title.year} if title is not None else {}
-            self._titles[kind, tmdb_id] = found
+            self._titles[kind, tmdb_id] = title
         return self._titles[kind, tmdb_id]
 
     def _on_its_way(
@@ -526,30 +536,24 @@ class _Row:
                 None,
             )
         if kind == "movie":
-            out = self._release_of(view, engine_api.TitleKey("movie", tmdb_id))
-            return ("coming", out, None) if out is not None else ("queued", None, None)
+            title = self._title(view, "movie", tmdb_id)
+            today = self.now.date()
+            if title is None or film_out(title, today):
+                return "queued", None, None
+            day = title.release_date
+            return "coming", datetime.combine(day, time(), UTC) if day else None, None
         coming, airs = catalog.still_to_air(found.seasons, request.season)
         if not coming:
             return "queued", None, None
         return "coming", datetime.combine(airs, time(), UTC) if airs else None, None
 
-    def _release_of(self, view: catalog.EngineView, key: engine_api.TitleKey) -> datetime | None:
-        """When the film comes out, if that is still to come."""
-        if self._releases is None:
-            today = self.now.date()
-            try:
-                entries = view.engine.calendar(today, (self.now + _RELEASES_AHEAD).date())
-            except engine_api.EngineError:
-                entries = ()
-            self._releases = {
-                e.key: datetime.combine(e.date, time(), UTC)
-                for e in entries
-                if e.episode is None and e.date > today
-            }
-        return self._releases.get(key)
-
     def _just_came(
-        self, view: catalog.EngineView, request: asked.Request, kind: str, tmdb_id: int
+        self,
+        view: catalog.EngineView,
+        request: asked.Request,
+        kind: str,
+        tmdb_id: int,
+        within: timedelta = _LISTED_WITHIN,
     ) -> bool:
         """Whether Plex may still be about to list what the engine has. A mail still owed is no
         sign of it: one of a title that was stopped stays open too."""
@@ -558,7 +562,7 @@ class _Row:
             files = view.engine.files_of(key, request.season if kind == "tv" else None)
         except (engine_api.EngineError, ValueError):
             files = ()
-        return bool(files) and self.now - max(f.imported_at for f in files) <= _LISTED_WITHIN
+        return bool(files) and self.now - max(f.imported_at for f in files) <= within
 
     def _requested_card(self, request: asked.Request, kind: asked.Kind) -> dict[str, Any]:
         """The card of a title asked for by its name alone, which the engine cannot look up:
@@ -640,6 +644,15 @@ class _Row:
             return cast("int | None", part.get("percent"))
         return next((r.item["percent"] for r in found.rows if r.item["key"] == key), None)
 
+    def _comes(self, kind: str, tmdb_id: int, release_date: datetime | None) -> str:
+        if self._home_dated is None:
+            from mediaman.domain.engine.metadata.refresh import home_dated_films
+
+            self._home_dated = home_dated_films(self.conn)
+        day = release_date.date() if release_date else None
+        at_home = kind == "movie" and tmdb_id in self._home_dated
+        return date_words(kind, day, at_home=at_home)
+
     def _on_its_way_card(
         self,
         request: asked.Request,
@@ -657,6 +670,15 @@ class _Row:
         )
         ref = f"tmdb-{kind}-{tmdb_id}"
         says = self.view.says(kind, tmdb_id)
+        line = says["text"] if says else None
+        # Past the time Plex takes to list it, it is said as the title's own page says it.
+        engine_view = self.view if isinstance(self.view, catalog.EngineView) else None
+        if (
+            state == "arriving"
+            and engine_view
+            and not self._just_came(engine_view, request, kind, tmdb_id, titles.LISTED_WITHIN)
+        ):
+            line = unplayed_words("unlisted", kind)
         return {
             **catalog.discover_card(
                 ref=ref,
@@ -677,7 +699,8 @@ class _Row:
             "started": False,
             "arrived_at": None,
             "release_date": release_date.date().isoformat() if release_date else None,
-            "says": says["text"] if says else None,
+            "comes": self._comes(kind, tmdb_id, release_date) if state == "coming" else None,
+            "says": line,
         }
 
 

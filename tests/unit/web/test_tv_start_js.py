@@ -84,9 +84,16 @@ def test_a_stream_that_ends_at_the_films_end_ends_it() -> None:
     assert "ended" in _run("endsAt", "2878")["states"]
 
 
-def test_back_after_a_stop_nobody_answered_sends_stop_again() -> None:
-    out = _run("stopUnanswered")
-    assert "Press Stop again" in out["said"]
+@pytest.mark.parametrize(
+    ("how", "said"),
+    [
+        ("silent", "mediaman didn’t answer. Press Stop again."),
+        ("crash", "That didn’t work. Press Stop again."),
+    ],
+)
+def test_back_after_a_stop_that_was_not_taken_sends_stop_again(how, said) -> None:
+    out = _run("stopUnanswered", *(["crash"] if how == "crash" else []))
+    assert said in out["said"]
     assert out["asks"] == ["stop", "stop"]
     assert "is ready" in out["then"]
 

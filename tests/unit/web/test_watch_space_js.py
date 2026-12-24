@@ -190,9 +190,23 @@ def test_a_refused_allow_shows_how_the_limit_stands_now():
     assert free["sent"] == [0]
 
 
-def test_while_newer_figures_are_read_the_open_panel_asks_for_them_alone():
-    out = _run("figuresAlone")
-    assert out == {"soon": ["/api/dashboard/stats"], "listsLater": True}
+_ALL = ["evicted", "heaviest", "reclaimable", "stats"]
+
+
+def test_an_untouched_panel_asks_for_its_lists_only_when_the_figures_changed():
+    out = _run("quietPanel")
+    assert out["idle"] == out["reading"] == ["stats"]
+    assert out["changed"] == _ALL
+
+
+def test_a_hidden_tab_asks_nothing_and_asks_at_once_when_seen_again():
+    out = _run("quietPanel")
+    assert (out["hidden"], out["seen"]) == ([], _ALL)
+
+
+def test_a_list_given_while_newer_ones_were_read_is_asked_for_again():
+    out = _run("quietPanel")
+    assert (out["behind"], out["caughtUp"]) == (_ALL, ["stats"])
 
 
 def test_keep_takes_a_title_off_the_line_by_the_admin_route_and_undo_puts_it_back():
@@ -360,6 +374,7 @@ def test_a_kind_chosen_while_figures_roll_takes_the_going_one_away_so_two_never_
     assert len(out["end"]) == 2 and out["end"][1].startswith("145 GBOther")
 
 
+_SUNDIAL = {"1": {"season": None, "bytes": 40 * 1024**3}}
 _ASKS = [
     "Delete Sundial?",
     "This deletes the film and its 40 GB of files. It can’t be undone.",
@@ -380,6 +395,59 @@ _PASSWORD_WORDS = {
 }
 
 
+def test_the_question_before_a_delete_names_what_the_library_holds_and_only_that_is_deleted():
+    out = _plain("deleteAsksWhatIsThereNow")
+    assert out["waiting"] == [1, 0, ["/api/dashboard/delete-question?show=40"]]
+    assert out["asked"] == [
+        "This deletes all 3 seasons of the show and their 30 GB of files. It can’t be undone."
+    ]
+    ((_, url, body),) = out["posts"]
+    assert url == "/api/media/11/delete"
+    assert (body["seasons"], body["whole_show"]) == (["12", "13"], True)
+    assert body["shown"]["13"] == {"season": 3, "bytes": 10 * 1024**3}
+
+
+def test_a_yes_deletes_what_was_named_though_the_row_was_drawn_again_meanwhile():
+    out = _run("deleteConfirmedAfterTheRowWasDrawnAgain")
+    assert out["redrawn"] is True
+    assert out["posts"] == [["/api/media/11/delete", ["12"], ["11", "12"]]]
+    assert out["toasts"] == ["Deleted Dockside."]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "said"),
+    [
+        ("deleteQuestionFails", "Couldn’t check it. Try again."),
+        ("deleteQuestionLate", "Couldn’t check it. Try again."),
+        ("deleteQuestionGone", "No longer in the library"),
+    ],
+)
+def test_with_nothing_to_ask_about_the_row_says_why_and_nothing_is_deleted(scenario, said):
+    out = _plain(scenario)
+    assert out["row"] == f"Not deleted{said}"
+    assert (out["dimmed"], out["asked"], out["posts"]) == (0, 0, 0)
+
+
+def test_lists_whose_first_reading_is_under_way_load_on_and_fill_when_it_ends():
+    out = _run("listsStillBeingRead")
+    assert out["during"] == [False, False, 0, 0]
+    assert out["after"] == [False, False, 3, 1]
+
+
+def test_lists_whose_reading_failed_say_they_could_not_be_loaded():
+    assert _run("listsNotRead")["during"][:2] == [True, True]
+
+
+def test_the_meter_waits_on_a_first_reading_under_way_and_asks_again_soon():
+    out = _plain("firstReadingUnderWay")
+    assert out["during"] == ["true", False]
+    assert "available" in out["after"]
+
+
+def test_a_refresh_cut_off_by_leaving_the_tab_is_asked_again_when_it_is_seen():
+    assert _run("refreshCutOff") == ["Fourteen Summers", "Midnight at the Orchard"]
+
+
 def test_a_delete_the_server_wants_the_password_for_asks_for_it_and_goes_on_when_it_is_given():
     out = _run("deleteAsksForThePassword")
     assert out["prompts"] == [_PASSWORD_WORDS]
@@ -389,14 +457,17 @@ def test_a_delete_the_server_wants_the_password_for_asks_for_it_and_goes_on_when
 
 def test_a_delete_with_no_password_prompt_on_the_page_is_posted_plainly():
     out = _run("deleteWithNoPasswordPrompt")
-    assert out["posts"] == [["POST", "/api/media/1/delete", None]]
+    assert out["posts"] == [["POST", "/api/media/1/delete", {"shown": _SUNDIAL}]]
     assert out["toasts"] == ["Deleted Sundial."]
 
 
 def test_a_title_that_is_playing_is_deleted_only_after_a_second_yes_and_then_says_so():
     out = _plain("deleteAsksAgainWhenPlaying")
     assert out["asked"] == [_ASKS, _PLAYING_CONFIRM]
-    assert [c[2] for c in out["posts"]] == [None, {"even_if_playing": True}]
+    assert [c[2] for c in out["posts"]] == [
+        {"shown": _SUNDIAL},
+        {"shown": _SUNDIAL, "even_if_playing": True},
+    ]
     assert out["toasts"] == ["Deleted Sundial."]
 
 
@@ -489,18 +560,17 @@ def test_the_focus_of_a_row_the_refresh_takes_away_goes_to_the_next_one():
 
 def test_a_whole_show_is_deleted_in_one_request_naming_its_other_seasons():
     out = _run("deleteShowInOneRequest")
-    assert out["posts"] == [
-        ["POST", "/api/media/11/delete", {"seasons": ["12", "13"], "whole_show": True}]
-    ]
+    ((_, url, body),) = out["posts"]
+    assert url == "/api/media/11/delete"
+    assert (body["seasons"], body["whole_show"]) == (["12", "13"], True)
     assert out["toasts"] == ["Deleted Dockside."]
 
 
 def test_a_show_that_is_playing_is_sent_again_whole_once_it_is_confirmed():
     out = _run("deleteShowPlaying")
-    assert [c[2] for c in out["posts"]] == [
-        {"seasons": ["12", "13"], "whole_show": True},
-        {"seasons": ["12", "13"], "whole_show": True, "even_if_playing": True},
-    ]
+    first, second = (c[2] for c in out["posts"])
+    assert (first["seasons"], first["whole_show"]) == (["12", "13"], True)
+    assert second == {**first, "even_if_playing": True}
     assert out["toasts"] == ["Deleted Dockside."]
 
 

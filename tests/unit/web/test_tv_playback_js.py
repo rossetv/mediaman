@@ -81,7 +81,7 @@ def test_an_ask_with_no_answer_is_given_up_before_a_proxy_would_cut_it_off() -> 
     assert out["asked"] == ["again"]
     # mediaman's own deadline comes first: still waiting at 90 s.
     assert out["waiting"] == "Starting"
-    assert "Can’t reach mediaman" in out["then"]
+    assert "mediaman didn’t answer" in out["then"]
 
 
 def test_a_native_stream_is_given_its_place_before_the_browser_fetches_anything() -> None:

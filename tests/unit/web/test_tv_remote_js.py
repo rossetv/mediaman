@@ -313,12 +313,31 @@ def test_bringing_it_here_stops_the_tv_first_and_then_opens_the_player() -> None
     assert out["toasts"] == []
 
 
-def test_one_failed_request_says_nothing_and_a_lasting_one_does_until_it_is_back() -> None:
-    assert _run("offline") == {
-        "once": USUAL_HINT,
-        "twice": "This device is offline. The TV keeps playing.",
-        "back": USUAL_HINT,
-    }
+def test_an_offline_device_is_said_after_a_moment_and_until_it_is_back() -> None:
+    out = _run("offline")
+    assert (out["once"], out["back"]) == (USUAL_HINT, USUAL_HINT)
+    assert out["lasts"].startswith("You’re offline. As it was ")
+
+
+def test_a_silence_is_said_only_once_it_lasts_and_goes_by_itself() -> None:
+    out = _run("gap")
+    assert out["short"] == [USUAL_HINT, "Living room", False]
+    assert out["stands"] is True
+    # The phone cannot know what the TV does meanwhile.
+    assert out["long"] == ["Can’t reach mediaman. As it was 1 min ago.", "Can’t reach mediaman"]
+    assert out["back"] == USUAL_HINT
+
+
+def test_a_press_in_a_silence_says_it_was_not_sent_and_is_never_sent_later() -> None:
+    out = _run("gap")
+    assert out["press"] == "That wasn’t sent. mediaman isn’t answering right now."
+    # What it pressed for is not shown as if it were so.
+    assert (out["label"], out["sent"]) == ("Pause", 0)
+    assert _run("lateTracks") == 0
+
+
+def test_a_press_behind_one_that_got_no_answer_is_never_sent() -> None:
+    assert _run("lateSteer") == ["pause"]
 
 
 def test_a_poll_that_finds_the_session_gone_asks_before_leaving_unsaved_edits() -> None:
@@ -410,6 +429,25 @@ def test_back_closes_an_open_menu_then_the_remote_and_the_page_hears_of_neither(
     assert out["mark"] == {"id": "a"}
 
 
+def test_back_closes_audio_and_subtitles_before_the_remote() -> None:
+    out = _run("backChooser")
+    # Back, then Escape, then the remote's own close button, each with the chooser open
+    assert [(t["at"], t["open"], t["chooser"]) for t in out["out"]] == [
+        (2, True, True),
+        (1, True, False),
+        (1, True, False),
+        (0, False, False),
+    ]
+    assert out["page"] == []
+
+
+def test_the_phone_warns_of_a_restart_only_where_a_change_makes_one() -> None:
+    all_text, two_audio, a_picture_subtitle = _run("restartSaid")
+    assert "restarts" not in all_text
+    assert "Another audio track restarts the picture" in two_audio
+    assert "The picture restarts" in a_picture_subtitle
+
+
 def test_closing_by_a_button_steps_back_out_of_its_own_entries() -> None:
     out = _run("closedOtherwise")
     # a chosen row, a menu another episode closed, a remote opened again before the step was made
@@ -457,8 +495,9 @@ def test_a_request_that_never_ends_is_said_stops_the_clock_and_is_asked_again() 
     out = _run("hang")
     assert out == {
         "card": None,
-        "line": "Can’t reach mediaman. The TV keeps playing.",
+        "short": USUAL_HINT,
         "stands": True,
+        "line": "Can’t reach mediaman. As it was 2 min ago.",
         "back": USUAL_HINT,
     }
 

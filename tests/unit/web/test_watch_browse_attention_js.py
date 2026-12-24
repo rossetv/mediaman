@@ -23,4 +23,4 @@ def test_a_download_all_in_is_badged_importing_by_the_shared_rule() -> None:
     result = run_node(HARNESS, "importing")
     assert result.returncode == 0, result.stderr
 
-    assert json.loads(result.stdout) == "Nearly there"
+    assert json.loads(result.stdout) == "Almost ready"

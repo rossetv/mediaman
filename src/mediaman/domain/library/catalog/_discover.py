@@ -534,6 +534,11 @@ def tmdb_card(
     )
     if isinstance(released, str) and is_still_to_air(released):
         card["release_date"] = released
+        # Imported where used: the downloads' words are built on this catalogue.
+        from mediaman.domain.downloads.card_words import date_words
+
+        home = (held_details(kind, tmdb_id) or {}).get("home_date") if kind == "movie" else None
+        card["comes"] = date_words(kind, home or released, at_home=bool(home))
     # What tells it from another of its title and year, where there is one.
     original = str(item.get("original_title") or item.get("original_name") or "")
     if original and original != title:

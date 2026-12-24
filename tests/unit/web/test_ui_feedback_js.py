@@ -29,6 +29,10 @@ def test_dismissing_answers_every_confirm_still_open_and_no_other() -> None:
     ]
 
 
+def test_back_answers_a_confirm_no_and_a_yes_waits_for_the_history_to_step_back() -> None:
+    assert _run("back") == {"back": [False, 0], "yesBeforeTheStep": None, "yes": [True, 0]}
+
+
 def test_a_confirm_is_named_by_its_title_and_described_by_its_body() -> None:
     assert _run("named") == {"body": ["Delete it?", "For good."], "none": ["Delete it?", None]}
 
@@ -252,3 +256,7 @@ def test_a_toast_pushed_out_by_the_height_budget_leaves_the_flow_and_nothing_is_
 
 def test_back_closes_a_sheet_opened_under_a_toast_and_no_entry_is_left_behind() -> None:
     assert _run("sheetUnderToast") == {"byBack": {"closed": True, "at": 0}, "byButton": {"at": 0}}
+
+
+def test_a_message_closed_from_the_keyboard_gives_the_focus_back_to_where_it_was() -> None:
+    assert _run("focusBack") == [True, True]

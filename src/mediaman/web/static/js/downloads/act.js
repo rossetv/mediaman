@@ -1,12 +1,14 @@
-/* The presses on a row of Downloads. Cancel, or Stop looking, is sent at the press and the row goes
- * at once; what is said of it is what became of it, and its Undo asks again for just what it stopped.
+/* The presses on a row of Downloads. Stop, Take back or Stop looking is sent at the press and the
+ * row goes at once; what is said of it is what became of it, and its Undo asks again for just
+ * what it stopped.
  *
- *   MM.downloads.cancel(row, host)   *row* as MM.downloading gives it
- *   MM.downloads.look(row, host, stops)   looks for it now; *stops* as the last answer had them
+ *   MM.downloads.stop(row, host)        *row* as GET /api/downloads/strip has it in `rows`
+ *   MM.downloads.stopCopy(one, host)    one of its `quiet`: the copy alone ends
+ *   MM.downloads.look(row, host, stops) looks for it now; *stops* as the last answer had them
  *
- * *host* is the panel: {failed(id, why), refocus()}. Needs core/api.js, downloading.js and
- * ui-feedback.js. It is told to the page as mediaman:poll:now, for all that shows the title to
- * read again.
+ * *host* is the panel: {failed(key, why), finished(row), busy(key, on), returned(key), refocus()}.
+ * Needs core/api.js, downloading.js, say.js and ui-feedback.js. It is told to the page as
+ * mediaman:poll:now, for all that shows the title to read again.
  */
 (function () {
   'use strict';
@@ -20,17 +22,15 @@
     document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'panel' } }));
   }
 
-  function seasonsOf(row) {
-    if (row.seasons) return row.seasons;
-    return row.episodes.map(function (e) { return e[0]; }).filter(function (n, i, all) { return all.indexOf(n) === i; });
-  }
+  function address(row, press) { return '/api/downloads/' + encodeURIComponent(row.key) + '/' + press; }
 
   /* Asks for each of *bodies* on *url*, one after another. */
   function askAgain(row, url, bodies, host) {
     bodies.reduce(function (before, body) {
       return before.then(function () { return window.MM.api.post(url, body); });
     }, Promise.resolve()).then(function () {
-      window.UIFeedback.toast((row.seasons ? 'Looking for ' : 'Getting ') + row.title + ' again');
+      host.returned(row.key);
+      window.UIFeedback.toast((row.state === 'looking' || row.state === 'later' ? 'Looking for ' : 'Getting ') + row.title + ' again');
     }, function (err) {
       window.UIFeedback.error(row.title + ': ' + window.MM.api.messageOf(err, 'Couldn’t ask for it again.'));
     }).then(function () {
@@ -41,8 +41,8 @@
 
   function undoOf(row, answer, host) {
     var id = /^(movie|tv)-(\d+)/.exec(row.key);
-    if (!(answer.again || []).length) return null;
-    if (row.cancel === 'forget') {
+    if (answer.all || !(answer.again || []).length) return null;
+    if (row.press === 'forget') {
       var ask = Object.assign({ media_type: id[1], tmdb_id: Number(id[2]), title: row.title }, answer.again[0]);
       return function () { askAgain(row, '/api/search/download', [ask], host); };
     }
@@ -54,22 +54,51 @@
   }
 
   function said(row, answer) {
-    if (answer.all) return row.title + ' is already here';
-    if (answer.arrived) return row.title + ': ' + answer.arrived + ' arrived, the rest is cancelled';
-    return row.title + (row.seasons ? ' is no longer looked for' : ' is cancelled');
+    var ready = (row.ready || 0) + (answer.arrived || 0);
+    if (row.kind === 'show' && ready) return ready === 1 ? 'Stopped. The one that is ready stays.' : 'Stopped. The ' + ready + ' that are ready stay.';
+    if (row.press === 'forget') return 'You no longer ask for ' + row.title + '.';
+    if (row.state === 'looking' || row.state === 'later') return 'No longer looking for ' + row.title + '.';
+    return 'Stopped ' + row.title + '.';
   }
 
-  D.cancel = function (row, host) {
-    window.MM.downloading.hide(row.id);
-    window.MM.api.post('/api/downloads/' + encodeURIComponent(row.key) + '/' + row.cancel,
-      row.kind === 'show' ? { seasons: seasonsOf(row), episodes: row.episodes || [] } : {}).then(function (answer) {
-      window.MM.downloading.settle(row.id, true);
-      var undo = undoOf(row, answer, host);
-      window.UIFeedback.toast(said(row, answer), undo ? { action: { label: 'Undo', onClick: undo } } : {});
+  /* *hidden* is what downloading.js takes it out by, *done* says what the answer came to. */
+  function send(row, hidden, url, body, host, done) {
+    window.MM.downloading.hide(hidden);
+    window.MM.api.post(url, body).then(function (answer) {
+      window.MM.downloading.settle(hidden, !answer.all);
+      done(answer);
       changed();
     }, function (err) {
-      host.failed(row.id, window.MM.api.messageOf(err, FAILED));
-      window.MM.downloading.settle(row.id, false);
+      if (err && err.error === 'importing') window.UIFeedback.error('Too late to stop ' + row.title + '. It is being put in place.');
+      else host.failed(row.key, window.MM.api.messageOf(err, FAILED));
+      window.MM.downloading.settle(hidden, false);
+    });
+  }
+
+  D.stop = function (row, host) {
+    var body = {};
+    if (row.kind === 'show') {
+      var coming = (row.eps || []).filter(function (e) { return e.state === 'arriving' || e.state === 'waiting'; });
+      body = { seasons: row.seasons, episodes: coming.map(function (e) { return [e.season, e.n]; }) };
+    }
+    send(row, row.key, address(row, row.press), body, host, function (answer) {
+      if (answer.all) {
+        host.finished(row);
+        window.UIFeedback.error('Too late to stop ' + row.title + '. It is already here.');
+        return;
+      }
+      var undo = undoOf(row, answer, host);
+      window.UIFeedback.toast(said(row, answer), undo ? { action: { label: 'Undo', onClick: undo } } : {});
+    });
+  };
+
+  D.stopCopy = function (one, host) {
+    var body = {
+      seasons: one.parts.map(function (p) { return p.season; }).filter(function (n, i, all) { return all.indexOf(n) === i; }),
+      episodes: one.parts.map(function (p) { return [p.season, p.n]; })
+    };
+    send(one, 'quiet:' + one.key, address(one, 'stop'), body, host, function () {
+      window.UIFeedback.toast('Stopped. The one you have stays.');
     });
   };
 
@@ -79,15 +108,15 @@
       window.UIFeedback.toast(D.usedUp(stops) + '. It goes on by itself.');
       return;
     }
-    window.MM.downloading.look(row.id);
-    window.MM.api.post('/api/downloads/' + encodeURIComponent(row.key) + '/look', {}).then(function (answer) {
+    host.busy(row.key, true);
+    window.MM.api.post(address(row, 'look'), {}).then(function (answer) {
       var spent = D.usedUp(answer.stops);
-      window.MM.downloading.settle(row.id, !spent);
-      if (spent) window.UIFeedback.toast(spent + '. It goes on by itself.');
+      host.busy(row.key, false);
+      window.UIFeedback.toast(spent ? spent + '. It goes on by itself.' : 'Looking for ' + row.title + ' now.');
       changed();
     }, function (err) {
-      host.failed(row.id, window.MM.api.messageOf(err, FAILED));
-      window.MM.downloading.settle(row.id, false);
+      host.busy(row.key, false);
+      host.failed(row.key, window.MM.api.messageOf(err, FAILED));
     });
   };
 })();

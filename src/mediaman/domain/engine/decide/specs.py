@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import islice
 
 from mediaman.domain.engine.api import Kind, RejectionKind
@@ -48,7 +48,13 @@ from mediaman.domain.engine.release import parsed as names
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
-from mediaman.domain.engine.release.quality import CINEMA_SOURCES, UNKNOWN, Modifier
+from mediaman.domain.engine.release.quality import (
+    CINEMA_SOURCES,
+    SDTV,
+    UNKNOWN,
+    Modifier,
+    Source,
+)
 from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.tv.cast.tracks import LANGUAGES
@@ -76,6 +82,11 @@ _SEASON = re.compile(
     r"(?<![a-z0-9])(?:S\d{2}|\d{1,2}x(?!26[456])\d{2,3}|Season[-_. ]?\d{1,2})(?![a-z0-9])", re.I
 )
 
+#: How long before the home date a disc or streaming copy may still be a real one.
+_HOME_SOON = timedelta(days=14)
+#: A guide may date weekly a season that all went online in one day, so only a post far older than
+#: the air date is surely of something else.
+_AIR_SLACK = timedelta(days=365)
 _PROFILE = RejectionKind.PROFILE
 _UNFIT = {
     names.SUBTITLE_PACK: Reason.SUBTITLE_PACK,
@@ -96,6 +107,10 @@ _RULES = {
     "big": Reason.SIZE,
 }
 
+#: A name that states no quality is taken once what it is of has been out this long, as a new one
+#: is mostly a fake, and at a size a minute that an SD or HD copy can have.
+_UNNAMED_AFTER = timedelta(days=30)
+_UNNAMED_BOUNDS = (3, 150)
 #: MB a minute under or over which no copy of a picture so many lines high is what it says.
 _SIZE_BOUNDS = {720: (3, 150), 1080: (4, 300), 2160: (10, 500)}
 #: MB a minute under which a copy is taken only where there is no other.
@@ -133,12 +148,14 @@ def evaluate(
         *_raw_disc(candidate),
         *_unfit(candidate, ctx, every=every),
         *_profile(candidate, ctx, every=every),
+        *_unnamed_quality(candidate, ctx),
         *_size(candidate, ctx),
         *_language(candidate, ctx),
         *only_picked(candidate, ctx),
         *_dead_group(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
+        *_too_early(candidate, ctx),
         *_wanted(candidate, ctx),
         *_upgrade(candidate, ctx, every=every),
     ]
@@ -235,18 +252,12 @@ def says_not(candidate: Candidate, ctx: TitleContext) -> bool:
     return bool(whose.among) and not whose.sign and not chosen(candidate, ctx)
 
 
-def _says_whose(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether the release's name says that it is the title's, or a person did."""
-    if chosen(candidate, ctx):
-        return True
-    ours = candidate.whose.says is Says.OURS
-    return ours and not says_not(candidate, ctx) and not by_id_alone(candidate, ctx)
-
-
 def a_surer_may_come(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether another release may say what this one's name leaves open (``says_not``). None of a film
-    says more than its year."""
+    """Whether another release may say what this one's name leaves open: its quality, or whose it
+    is (``says_not``), of which none of a film says more than its year."""
     film = candidate.parsed.movie
+    if candidate.quality == UNKNOWN and not chosen(candidate, ctx):
+        return True  # one that states its quality
     return says_not(candidate, ctx) and not (film and film.year)
 
 
@@ -460,6 +471,8 @@ def _profile_refusals(
         size_mb=candidate.size_bytes / _MB if candidate.size_bytes else None,
         runtime_minutes=_runtime(candidate, ctx),
     ):
+        if rule == "lo" and quality == UNKNOWN and _takes_unnamed(profile):
+            continue  # ``_unnamed_quality`` says on what terms
         if rule not in ("lo", "hi"):
             yield _RULES[rule], why
         elif quality == UNKNOWN:
@@ -468,6 +481,45 @@ def _profile_refusals(
             yield Reason.CINEMA_RECORDING, why
         else:
             yield Reason.PICTURE, why
+
+
+def _takes_unnamed(profile: QualityProfile) -> bool:
+    """Whether the lowest the profile takes is so low that any quality will do."""
+    lowest = profile.rank(SDTV)
+    return lowest is not None and profile.min_rank <= lowest
+
+
+def _unnamed_quality(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    """What a home that takes any quality still asks of a name that states none."""
+    if candidate.quality != UNKNOWN or not _takes_unnamed(ctx.merged) or chosen(candidate, ctx):
+        return []
+    posted = parse_iso_utc(candidate.published_at)
+    early = posted and ctx.home_at and posted < ctx.home_at and not _reissued(ctx)
+    if early or names.hints_at_cinema(candidate.parsed):
+        text = (
+            "it was posted before the film was out at home, so is likely a cinema recording"
+            if early
+            else "its name hints at a cinema recording"
+        )
+        return [Refusal(RejectionKind.GROUP, text, Reason.CINEMA_RECORDING)]
+    held = [e.aired_at for e in ctx.episodes if e.id in candidate.episode_ids]
+    out = held if ctx.unit.kind == "tv" else [ctx.out_at]
+    per_minute = _mb_per_minute(candidate, ctx)
+    low, high = _UNNAMED_BOUNDS
+    why, reason = "its name does not say the quality, and ", Reason.UNKNOWN_PICTURE
+    if not all(out):
+        why += "when it came out is not known"
+    elif not ctx.read_at or any(ctx.read_at - at < _UNNAMED_AFTER for at in filter(None, out)):
+        why += "it is too new to take such a copy"
+    elif per_minute is None:
+        why += "its size cannot be checked"
+    elif per_minute < low:
+        why, reason = why + "it is too small a file", Reason.TOO_SMALL
+    elif per_minute > high:
+        why, reason = why + "it is too large a file", Reason.SIZE
+    else:
+        return []
+    return [Refusal(RejectionKind.GROUP, why, reason)]
 
 
 def _runtime(candidate: Candidate, ctx: TitleContext) -> float | None:
@@ -534,7 +586,8 @@ def _language(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     if ctx.merged.sound(languages, ctx.original_language) < 2 or chosen(candidate, ctx):
         return []
     held = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
-    if ctx.show is not None and ctx.show.names_a_language(held):
+    # A pack's name carries no episode's title.
+    if ctx.show is not None and not candidate.season_pack and ctx.show.names_a_language(held):
         return []  # the word may be of the episode's title
     spoken = " and ".join(LANGUAGES.get(code, code) for code in languages)
     asked = " nor the one you asked for" if ctx.merged.preferred_language else ""
@@ -550,19 +603,13 @@ def _not_in(ctx: TitleContext) -> str:
 
 
 def only_picked(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    """One that does not say whose it is, where too many others of its release group, or for its
-    season, were not the title's: a person may pick it all the same."""
+    """One that does not say whose it is, where too many others of its release group were not the
+    title's: a person may pick it all the same."""
     group = candidate.parsed.release_group
-    found = []
     if group and says_not(candidate, ctx) and (other := ctx.group_is_of(group)):
         text = f"the downloads by {group} so far were, or may be, of {other}"
-        found.append(Refusal(RejectionKind.GROUP, text, Reason.GROUP_DOUBT))
-    if ctx.wary and not _says_whose(candidate, ctx):
-        held = {e.season for e in ctx.episodes if e.id in candidate.episode_ids}
-        if wary := sorted(held & ctx.wary):
-            text = f"too many downloads for season {wary[0]} were, or may be, of another show"
-            found.append(Refusal(RejectionKind.GROUP, text, Reason.SEASON_DOUBT))
-    return found
+        return [Refusal(RejectionKind.GROUP, text, Reason.GROUP_DOUBT)]
+    return []
 
 
 def _dead_group(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
@@ -611,16 +658,44 @@ def _packs(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     if series is None:
         return []
     found = []
-    if series.is_multi_season:
-        why = "a pack of several seasons is not taken"
-        found.append(Refusal(_PROFILE, why, Reason.MULTI_SEASON))
     held = set(candidate.episode_ids)
+    if series.is_multi_season and not ctx.standings.keys().isdisjoint(held):
+        why = "a pack of several seasons is taken only when none of them is here"
+        found.append(Refusal(_PROFILE, why, Reason.MULTI_SEASON))
     if (series.is_full_season or series.is_multi_season) and any(
         not e.aired for e in ctx.episodes if e.id in held
     ):
         why = "it is a whole season, and not all of it has aired"
         found.append(Refusal(_PROFILE, why, Reason.NOT_AIRED))
     return found
+
+
+def _reissued(ctx: TitleContext) -> bool:
+    """Whether the home date is so long after the film's year that it is a reissue's: there have
+    been copies for ever."""
+    return bool(ctx.home_at and ctx.year and ctx.home_at.year > ctx.year + 1)
+
+
+def _too_early(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    """A post from before there could be any copy, or a name that says a source there cannot be
+    yet."""
+    if chosen(candidate, ctx):
+        return []
+    # A special's date is too often wrong to hold a post to it.
+    dates = [e.aired_at for e in ctx.episodes if e.id in candidate.episode_ids and e.season]
+    posted = parse_iso_utc(candidate.published_at)
+    if posted and dates and all(dates) and posted < min(filter(None, dates)) - _AIR_SLACK:
+        text = "it was posted before the episode aired"
+        return [Refusal(RejectionKind.GROUP, text, Reason.BEFORE_AIRED)]
+    if not ctx.home_at or _reissued(ctx) or not ctx.read_at:
+        return []
+    quality = candidate.quality
+    at_home = quality.source in (Source.DVD, Source.WEBDL, Source.WEBRIP, Source.BLURAY)
+    screener = quality.modifier in (Modifier.SCREENER, Modifier.REGIONAL)
+    if not at_home or screener or ctx.home_at - ctx.read_at <= _HOME_SOON:
+        return []
+    text = "it is named as a disc or streaming copy, and the film is not out at home yet"
+    return [Refusal(RejectionKind.GROUP, text, Reason.BEFORE_HOME)]
 
 
 # --- The title's state ----------------------------------------------------
@@ -693,11 +768,8 @@ def _against_the_file(
         if _is_of_the_file(candidate, ctx, slot):
             why = "it is the release of the very file that is to be replaced"
             yield Reason.SAME_RELEASE, why
-        if slot in ctx.dubbed:
-            if wrong_colours:
-                yield Reason.LESSER_COPY, f"{wrong_colours}{_STAYS}"
-            if _cannot_tell(candidate, ctx):
-                yield Reason.MAY_BE_ANOTHER, untold
+        if slot in ctx.dubbed and _cannot_tell(candidate, ctx):
+            yield Reason.MAY_BE_ANOTHER, untold
         return
     if current.left_alone:
         yield Reason.FILE_KEPT, "a person keeps the file there"
@@ -708,7 +780,8 @@ def _against_the_file(
     if not is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type):
         yield Reason.NOT_AN_UPGRADE, _no_better(current, offered)
     # A poor copy in a better language is still worth more than the file.
-    barred = wrong_colours or (only_alone if offered.heard >= current.heard else "")
+    worse_heard = current.language_open or offered.heard >= current.heard
+    barred = wrong_colours or (only_alone if worse_heard else "")
     if barred:
         yield Reason.LESSER_COPY, f"{barred}{_STAYS}"
     if slot in ctx.chosen_at and _posted(candidate) <= ctx.chosen_at[slot]:

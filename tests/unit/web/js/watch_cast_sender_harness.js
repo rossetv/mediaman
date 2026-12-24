@@ -816,6 +816,30 @@ const scenarios = {
     await settle();
     return { stored, before, scripts: second.scripts.length, stream: found.stream, name: found.play.name, at: media.currentTime, calls: w.tv.calls, posts: second.posts, beacons: first.beacons };
   },
+  // A play taken up again names its tracks by the address the TV says it plays; where it says none, by nothing.
+  async reloadedTracks() {
+    const run = async (address) => {
+      const w = world();
+      const first = await casting(w);
+      first.play.keep({ quality: 'low', given: { subtitle: '44', subtitle_tracks: [{ id: '44', label: 'English' }] } });
+      await w.clock.advance(10000);
+      first.close();
+      const media = w.tv.media[0];
+      const url = new URL('subtitles/44.vtt', media.media.contentId).href;
+      media.media = Object.assign({}, media.media, { tracks: [{ trackId: 1, type: 'TEXT', trackContentId: url }] }, address ? {} : { contentId: undefined });
+      const second = await open(w, { player: true });
+      const found = await second.way.again();
+      await w.clock.advance(1000);
+      const calls = w.tv.calls.length;
+      const retrack = found.play.retrack('off');
+      await settle();
+      found.play.leave();
+      await w.clock.advance(20000);
+      const card = second.sender.now();
+      return { text: card.text_subtitles, burned: card.subtitle_burned, shown: !!retrack, calls: w.tv.calls.slice(calls) };
+    };
+    return { told: await run(true), untold: await run(false) };
+  },
   async untilless() {
     const out = {};
     for (const [name, ago] of [['fresh', 10000], ['old', 6 * 3600 * 1000]]) {
@@ -1507,12 +1531,32 @@ const scenarios = {
     out.textToText = await step({ subtitle: '34' });
     out.off = await step({ subtitle: 'off' });
     out.on = await step({ subtitle: '33' });
+    // As the player asks, of the stream it put there.
+    w.tv.calls.length = 0;
+    await page.play.retrack('34');
+    out.toPlayer = page.play.tracked();
+    out.byPlayer = { calls: w.tv.calls.slice(), shown: page.sender.now().subtitle_id, text: page.sender.now().text_subtitles, burned: page.sender.now().subtitle_burned };
+    out.notByPlayer = page.play.retrack('31');
     // One that is not a track of the TV's, such as a picture subtitle, starts another stream.
     out.notATrack = await step({ subtitle: '31' });
     out.toTrackAgain = await step({ subtitle: '34' });
     w.tv.refuses = true;
     out.refused = await step({ subtitle: '33' });
     return out;
+  },
+  // The player's own stream, whose group the TV does not list: it hears of the one burned instead.
+  async groupUnlisted() {
+    const w = world();
+    const page = await casting(w);
+    page.replies['/api/cast/stream'] = () => Promise.resolve({ stream_id: 'st3', url: '/api/cast/ticket3/index.m3u8', duration_s: 2000 });
+    const stream = { stream_id: 'st2', url: '/api/cast/ticket2/index.m3u8', subtitle: '35', subtitle_vtt: '/x.vtt', text_subtitles: ['35'], text_subtitles_windowed: ['35'], title: { rating_key: '101', title: 'Glass Orchard' } };
+    const done = page.play.load(stream);
+    await settle();
+    w.tv.media[0].say('PLAYING');
+    await settle();
+    w.tv.media[0].say('PLAYING');
+    await done;
+    return stream.stream_id;
   },
   // Subtitles read in windows come with the stream's master playlist, as a group the TV lists.
   async groupTracks() {

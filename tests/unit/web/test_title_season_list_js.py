@@ -66,6 +66,8 @@ def test_only_a_whole_show_nobody_follows_yet_is_asked_for_without_season_number
     assert out["some"] == {"words": "Get the other 2 seasons", "sent": [1, 15]}
     assert out["none"] == {"words": "Get all 60 seasons", "sent": None}
     assert out["times"] == 1
+    # A season half here is one of those the press brings.
+    assert out["half"] == "Get the rest"
 
 
 def test_a_press_for_many_seasons_leaves_out_what_an_admin_deleted():
@@ -233,7 +235,7 @@ def test_a_season_only_some_of_which_is_fetched_offers_the_rest_by_one_press():
     assert out["row"] == "6 of 10 here · One more is looked for"
     assert out["press"] == "Get"
     assert [(e["n"], e["said"], e["on"]) for e in out["episodes"]] == [
-        (2, "Nearly there", None),
+        (2, "Almost ready", None),
         (3, "Looking for it", "true"),
         (4, "Not fetched", "false"),
     ]

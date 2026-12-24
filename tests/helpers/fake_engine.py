@@ -164,6 +164,11 @@ class _Grab:
         return self.release.episodes if self.release.key.kind == "tv" else (None,)
 
 
+def _outcome(ended: str) -> str:
+    """How the queue tells the end of a search, as the live engine does."""
+    return "none_taken" if ended == "all_left_out" else ended
+
+
 class FakeEngine:
     def __init__(self, *, now: datetime, roots: Mapping[str, str] = DEFAULT_ROOTS) -> None:
         self._now = now
@@ -466,7 +471,8 @@ class FakeEngine:
                         searches=search.count if search else 0,
                         last_searched_at=search.last if search else None,
                         looking=search.looking if search else False,
-                        outcome=search.outcome if search else "",
+                        outcome=_outcome(search.outcome) if search else "",
+                        all_left_out=search is not None and search.outcome == "all_left_out",
                         next_search_at=search.due if search else None,
                         sought=search.sought if search else False,
                         gave_up=self._failures.get((key, unit), 0) >= FAILURE_CAP,
@@ -670,6 +676,8 @@ class FakeEngine:
     def last_choice(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> LastChoice | None:
+        if key.kind == "tv" and season is None:
+            raise ValueError("a show needs its season")
         chosen = [
             (release, at, ref)
             for of, release, at, ref, held in reversed(self._chosen)

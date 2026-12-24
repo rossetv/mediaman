@@ -151,3 +151,34 @@ def test_a_copy_that_failed_before_says_why(home, stored, said):
 
     assert (rejection.reason, rejection.short) == (Reason.BLOCKLISTED, "Failed before")
     assert said in rejection.text
+
+
+@pytest.mark.parametrize(
+    ("stored", "offered", "reason", "short"),
+    [
+        (state.OTHER_SHOW + "Another Show", GOOD, Reason.BLOCKLISTED, "Failed before"),
+        (
+            state.OTHER_SHOW + "Another Show",
+            f"{GOOD}-xpost",
+            Reason.LIKE_A_WRONG_ONE,
+            "Suspect copy",
+        ),
+        (state.REFUSED, f"{GOOD}-xpost", Reason.REPOST, "Posted again"),
+    ],
+    ids=["that very post", "named as a wrong download", "a refused copy again"],
+)
+def test_only_a_copy_that_failed_posted_again_is_called_posted_again(
+    home, stored, offered, reason, short
+):
+    key, unit = _film(home)
+    indexer = home.indexer(post(GOOD, hours=300))
+    (wrong,) = _offers(home, key).releases
+    state.add_blocklist(
+        home.conn, "movie", unit.title_id, wrong.name, home.now.isoformat(),
+        guid=wrong.guid, indexer_id=wrong.indexer_id, reason=stored, size_bytes=wrong.size_bytes,
+    )  # fmt: skip
+    indexer.posts = [post(offered, hours=300 if offered == GOOD else 200)]
+
+    ((rejection,),) = [r.rejections for r in _offers(home, key).releases]
+
+    assert (rejection.reason, rejection.short) == (reason, short)

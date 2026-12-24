@@ -164,9 +164,11 @@ FINISH_AGAIN_SECONDS = 3600.0
 #: How long the client may keep listing a stopped download it was told to remove, answering all the
 #: while, before it is said to refuse; it is then told again this often.
 REFUSES_SECONDS = 600.0
+#: How long before a download that is over and was not removed is asked about again: a cancelled
+#: one, and a failed or imported one only where it was kept for another download's files.
 ASK_AGAIN_SECONDS = 3600.0
 #: How long the client may keep listing a failed or imported download, which is removed as it
-#: ends, before that is tried again; no more once it is said to refuse.
+#: ends, before that is tried again; no more once a guard or the client is said to refuse.
 REMOVE_AGAIN_SECONDS = 120.0
 #: How long the client is read for the job of a send judged lost, though nothing else needs it
 #: read. When it is read later for something else, that job is looked for all the same.
@@ -312,6 +314,8 @@ class Watcher:
         # failed to answer; and those it will not remove, by when it was last told.
         self._told: dict[str, float] = {}
         self._refused: dict[str, float] = {}
+        # Those of them kept for another download's files, which that one lets go of in time.
+        self._kept: set[str] = set()
         # The imports handed over and not yet cleaned up after, by tracking id.
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
         # How many imports of a grab have raised in a row, none for one that waits for someone to
@@ -557,7 +561,7 @@ class Watcher:
             for tracking, at, how in self._over(conn)
             if tracking not in self._settled
             and tracking not in self._pending
-            and (tracking not in self._refused or how == "cancelled")
+            and (tracking not in self._refused or tracking in self._kept or how == "cancelled")
             and self._refused.get(tracking, asked_since) <= asked_since
         ]
 
@@ -574,7 +578,8 @@ class Watcher:
         history too and found its job in neither the queue nor the history (a job removed from
         the queue as it finished turns up in the history), and a cancelled one only once that is
         older than ``SENDING_GRACE``, since an add on its way may still land. The cancelled job
-        the client keeps is asked about again now and then."""
+        the client keeps, and one kept for another download's files, is asked about again now and
+        then."""
         for tracking, at, how in stray:
             try:
                 self._sweep_one(conn, tracking, at, how, queue, history)
@@ -599,7 +604,10 @@ class Watcher:
                 outcome = self._remove(job, "a cancelled grab's download")
             elif folder is not None and not self._is_back(_disk_of(folder)):
                 self._silent.add(_disk_of(folder))
-            elif now - self._told.get(tracking, now) < REMOVE_AGAIN_SECONDS:
+            elif (
+                tracking not in self._refused
+                and now - self._told.get(tracking, now) < REMOVE_AGAIN_SECONDS
+            ):
                 pass  # what ended it may only just be removing it
             elif how == "failed" and (job.status is JobStatus.FAILED or not job.in_history):
                 outcome = self._remove(job, "a failed download")
@@ -612,8 +620,7 @@ class Watcher:
                 outcome in (cleanup.Outcome.REFUSED, cleanup.Outcome.KEPT)
                 or now - self._told.setdefault(tracking, now) >= REFUSES_SECONDS
             ):
-                self._told.pop(tracking, None)
-                self._refused[tracking] = now
+                self._put_off(tracking, kept=outcome is cleanup.Outcome.KEPT)
             return
         if history is None:
             return
@@ -625,6 +632,15 @@ class Watcher:
         self._settled.add(tracking)
         self._told.pop(tracking, None)
         self._refused.pop(tracking, None)
+        self._kept.discard(tracking)
+
+    def _put_off(self, tracking: str, *, kept: bool) -> None:
+        self._told.pop(tracking, None)
+        self._refused[tracking] = self._clock()
+        if kept:
+            self._kept.add(tracking)
+        else:
+            self._kept.discard(tracking)
 
     def _late(self, conn: sqlite3.Connection) -> list[sqlite3.Row]:
         return [g for g in restart.late(conn) if g["tracking_id"] not in self._settled]
@@ -1270,14 +1286,11 @@ class Watcher:
         read: tuple[dict[str, DownloadJob], dict[str, DownloadJob] | None] | None,
     ) -> None:
         """Hand over again each download held for nothing but want of room, once its folder
-        has it, beside what is kept there for another. Only sizes are compared until then;
+        has it. Only sizes are compared until then;
         a try that fails is made again only with more free than it had. One the client itself
         had no room to finish is finished there again. One the client lists no more is settled
         (_settle_unlisted). The history is this round's *read* of it, or is read no sooner than
         ``HISTORY_SECONDS`` after the last read."""
-        # Imported here: the evictor reads the engine.
-        from mediaman.domain.eviction.orders import kept_for_others
-
         unfinished: list[sqlite3.Row] = []
         due: list[tuple[sqlite3.Row, list[sqlite3.Row], int, bool]] = []
         for grab in conn.execute(
@@ -1305,8 +1318,6 @@ class Watcher:
             if room is None:
                 continue
             free, needed = room
-            folder = os.path.dirname(waiting[0]["target_path"])
-            free -= kept_for_others(conn, folder, grab["tracking_id"]) if needed else 0
             short = free < needed
             if short:
                 self._tried_at_free.pop(grab["id"], None)
@@ -1592,9 +1603,6 @@ class Watcher:
         job: DownloadJob | None,
     ) -> None:
         """Have the client finish the *job* it had no room to, once there is room."""
-        # Imported here: the evictor reads the engine.
-        from mediaman.domain.eviction.orders import kept_for_others
-
         if job is None:
             self._say(conn, grab, MISSING)
             return
@@ -1612,9 +1620,7 @@ class Watcher:
                 return
             try:
                 # Asked just before: what is moved to a full disk is cut short, and lost.
-                dest = self._finishes_in(client, job)
-                kept = kept_for_others(conn, str(dest), grab["tracking_id"]) if dest else 0
-                if not self._room_to_finish(client, grab, job, kept):
+                if not self._room_to_finish(client, grab, job):
                     return
                 if grab["id"] in self._finished_again:
                     # There was room the last time too: it is not that.
@@ -1660,10 +1666,9 @@ class Watcher:
             return True  # nothing is blamed on a guess: _finish_again asks again
 
     def _room_to_finish(
-        self, client: DownloadClient, grab: sqlite3.Row, job: DownloadJob, kept: int = 0
+        self, client: DownloadClient, grab: sqlite3.Row, job: DownloadJob
     ) -> bool | None:
-        """Whether the folder the client finishes *job* in has room for all of it, beside *kept*
-        there for others, and the disk it
+        """Whether the folder the client finishes *job* in has room for all of it, and the disk it
         downloads to, by its own word, as much; None when the folder cannot be read. Raises
         DownloadClientError."""
         needed = max(job.total_bytes, grab["size_bytes"] or 0) + ROOM_MARGIN
@@ -1688,7 +1693,7 @@ class Watcher:
         except OSError:
             return None
         own = client.inter_disk()
-        return free - kept >= needed and (own is None or own[1] >= needed)
+        return free >= needed and (own is None or own[1] >= needed)
 
     def _say(self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> None:
         """Give a held grab another *reason*, which it takes only by way of an import."""
@@ -2037,7 +2042,10 @@ class Watcher:
                 continue
             if result.folder_removable:
                 failed = result.result is Result.FAILED
-                self._remove(job, "a failed download" if failed else "an imported download")
+                what = "a failed download" if failed else "an imported download"
+                # Told before: this was the try that the sweep handed it over for.
+                if self._remove(job, what) is cleanup.Outcome.KEPT and tracking in self._told:
+                    self._put_off(tracking, kept=True)
             elif result.result is Result.STOPPED:
                 self._remove(job, "a stopped import")
             elif result.result is Result.IMPORTED and result.folder is Folder.UNSEEN:

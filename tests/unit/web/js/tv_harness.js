@@ -16,7 +16,7 @@ const APP_MARKUP = template('tv.html').match(/<div id="tva".*?(?=\n\s*<script)/s
   .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
 // The classes the page's root opens with.
 const ROOT_CLASS = (template('tv.html').match(/<html[^>]* class="([^"]*)"/) || ['', ''])[1];
-// The files of the TV's script bundle that run after tv.js, in its order.
+// The files of the TV's script bundle beside tv.js, in its order; core/reach.js runs before it.
 const APP_FILES = fs.readFileSync(path.join(WEB, '../bundles.py'), 'utf8')
   .match(/"tv\.js": \(([\s\S]*?)\),/)[1].match(/js\/[\w/-]+\.js/g).filter((f) => f !== 'js/tv.js');
 const { parse, appDocument } = require('./tv_dom');
@@ -206,7 +206,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     VTTCue: cues ? class VTTCue { constructor(startTime, endTime, text) { Object.assign(this, { startTime, endTime, text }); } } : undefined,
     document, XMLHttpRequest, localStorage, Date: FixedDate, location: { protocol: 'https:', host: 'x', reload() { reloads.push(time); } },
     setTimeout: (fn, ms) => later(fn, ms), clearTimeout: (id) => { timers = timers.filter((t) => t.id !== id); },
-    setInterval: (fn, ms) => later(fn, ms, ms), unescape, encodeURIComponent, innerWidth: 1920, innerHeight: 1080,
+    setInterval: (fn, ms) => later(fn, ms, ms), unescape, encodeURIComponent, innerWidth: 1920, innerHeight: 1080, navigator: {},
   };
   ctx.window = ctx;
   // `media`: whether each media query matches, where the browser has matchMedia.
@@ -244,12 +244,14 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     // `late`: the page's DOMContentLoaded waits for parsed(), as on a TV whose first poll is in before it.
     run({ late = false } = {}) {
       const context = vm.createContext(ctx);
+      if (!ctx.addEventListener) ctx.addEventListener = () => {};
+      vm.runInContext(fs.readFileSync(path.join(WEB, 'js/core/reach.js'), 'utf8'), context, { filename: 'js/core/reach.js' });
       vm.runInContext(SOURCE, context);
       if (!app) vm.runInContext(fs.readFileSync(path.join(WEB, 'js/tv/adapt.js'), 'utf8'), context, { filename: 'js/tv/adapt.js' });
       if (app) {
         // What a TV of 2016 lacks is taken away before the app's files run.
         if (app.old) vm.runInContext('delete Object.assign; delete Array.prototype.includes; delete Array.prototype.find; this.Promise = undefined; this.fetch = undefined;', context);
-        APP_FILES.filter((f) => f !== app.omit).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
+        APP_FILES.filter((f) => f !== app.omit && f !== 'js/core/reach.js').forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
         if (app.script) vm.runInContext(app.script, context);
         if (!late) this.parsed();
       }
@@ -424,7 +426,7 @@ const SKIPS = {
     const t = await skipping({ auto_skip: how === 'tv' || how === 'calm' }, 15000, calm);
     if (how === 'phone' || how === 'seek') told(t, [{ id: 1, kind: 'seek', position_s: how === 'phone' ? 150 : 300 }]);
     const frame = () => t.node('fr').className;
-    const pill = () => ({ frame: frame(), pill: t.node('nw').className, words: /Waiting for the network/.test(t.text('nw')) });
+    const pill = () => ({ frame: frame(), pill: t.node('nw').className, words: /Waiting for the picture/.test(t.text('nw')) });
     // From the moment the picture starts to dip, to the jump.
     let dipped = null, waited = 0;
     for (let i = 0; i < 1600 && !jumped(t).length; i += 1) {
@@ -2167,7 +2169,7 @@ const scenarios = {
     t.answers.ask = { ok: true };
     if (where === 'hidden') await t.step(10 * 1000);
     if (where === 'paused') { t.video.fire('pause'); t.now = film({ paused: true }); await t.step(100); }
-    if (where === 'buffering') { t.video.stuck = true; for (let i = 0; i < 60 && !t.says().includes('Waiting for the network'); i += 1) await t.step(100); }
+    if (where === 'buffering') { t.video.stuck = true; for (let i = 0; i < 60 && !t.says().includes('Waiting for the picture'); i += 1) await t.step(100); }
     const hiddenBefore = t.ov() === 'ov hide';
     t.video.calls.length = 0;
     const before = t.sent.length;
@@ -2971,9 +2973,9 @@ const scenarios = {
       seen.push([name, there(), t.entering(), t.left() !== '']);
     };
     t.video.stuck = true;
-    await next('waiting', 'Waiting for the network');
+    await next('waiting', 'Waiting for the picture');
     t.video.stuck = false;
-    await next('playing', 'Waiting for the network', true);
+    await next('playing', 'Waiting for the picture', true);
     t.now = film({ state: 'upnext', url: null, upnext_in_s: 9, next: { season: 1, episode: 5, title: 'Windfall' } });
     await next('next episode', 'Windfall');
     t.now = film({ state: 'ended', url: null });
@@ -4413,10 +4415,13 @@ const scenarios = {
   // nothing at all is reached.
   async waitLine(how) {
     const t = await playing();
-    t.answers.poll = how === 'proxy' ? [502, null] : [0, null];
+    t.answers.poll = { proxy: [502, null], down: [0, null], crash: [500, 'Internal Server Error'] }[how];
     t.video.stuck = true;
+    const said = () => t.node('nw').innerHTML.replace(/<[^>]+>/g, ' ').replace(/&rsquo;/g, '’').replace(/\s+/g, ' ').trim();
     await t.step(15000);
-    return t.node('nw').innerHTML.replace(/<[^>]+>/g, ' ').replace(/&rsquo;/g, '’').replace(/\s+/g, ' ').trim();
+    const out = [said()];
+    await t.step(how === 'crash' ? 130000 : 85000);
+    return out.concat(said());
   },
   // A film stopped through a long wait, by `how`: OK on its Stop, a pointer's click, or Back. As
   // mediaman answers again it still holds the film, or (`restart`) restarted meanwhile.
@@ -4456,10 +4461,12 @@ const scenarios = {
     u.answers.poll = ready();
     u.run();
     await u.step(1500);
-    u.answers.poll = [503, { ok: false }];
-    await u.step(15000);
+    u.answers.poll = [502, null];
+    await u.step(45000);
+    const short = u.says();
+    await u.step(55000);
     const idle = u.says();
-    await u.step(120000);
+    await u.step(35000);
     const long = u.says();
     u.win.navigator = { onLine: false };
     await u.step(10000);
@@ -4470,8 +4477,8 @@ const scenarios = {
     const back = u.says();
     // Away again: the two minutes are counted afresh.
     u.answers.poll = [502, null];
-    await u.step(20000);
-    return { whilePlaying, stuck, idle, long, offline, kept: u.store, back, again: u.says() };
+    await u.step(100000);
+    return { asked: [...t.sent, ...u.sent].filter((c) => /healthz/.test(c.path)).length, whilePlaying, stuck, short, idle, long, offline, kept: u.store, back, again: u.says() };
   },
   // mediaman restarts between two polls, none of them failing: the polls from the first answer
   // from its new run on, and whether each said what the TV decodes.
@@ -6141,6 +6148,28 @@ Object.assign(APP, {
     const held = look();
     await t.step(200);
     return { held, after: look() };
+  },
+  // Presses at a row's end that come while the last nudge still glides back: each nudges from the
+  // item's own look, not from where it is on its way. Once at rest the look is read anew.
+  async nudgeGliding() {
+    const t = await opened();
+    let rest = 'matrix(1.06, 0, 0, 1.06, 0, 0)', gliding = false;
+    t.win.getComputedStyle = (el) => ({ transform: el.style.transform || (gliding ? 'matrix(1.06, 0, 0, 1.06, -6, 0)' : rest), transitionDuration: '0.2s' });
+    const look = () => t.appDoc.getElementById('h1').style.transform;
+    const looks = [];
+    for (let i = 0; i < 10; i++) {
+      t.key(LEFT);
+      await t.step(20);
+      looks.push(look());
+      await t.step(130);
+      gliding = true;
+    }
+    await t.step(1000);
+    gliding = false;
+    rest = 'matrix(1.1, 0, 0, 1.1, 0, 0)';
+    t.key(LEFT);
+    await t.step(20);
+    return { looks, later: look() };
   },
   // At a row's start, and past the last row, the focused item nudges that way and back, over its own
   // look; with no transition of its transform (reduced motion, `calm`: none at all, or `colour`: a

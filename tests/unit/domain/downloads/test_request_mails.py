@@ -262,7 +262,7 @@ def test_titles_some_of_which_are_partly_here_are_not_said_to_be_unavailable(con
     none = html_to_text(_mail(conn, "looking", News(_film()), News(_show()))[1])
 
     assert "We’ll keep looking and tell you." in mixed and "Not available yet" not in mixed
-    assert "Not available yet. We’ll keep looking and tell you." in none
+    assert "No copy found yet. We’ll keep looking and tell you." in none
 
 
 class TestFacts:

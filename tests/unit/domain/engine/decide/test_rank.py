@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -246,6 +247,15 @@ def test_the_best_set_takes_episodes_that_do_not_overlap() -> None:
     assert _set([e1, e2, e2_again, multi], ctx) == [e1.name, e2.name]
 
 
+def test_a_pack_a_person_chose_is_not_put_behind_the_single_episodes() -> None:
+    there = {101: Standing(q.HDTV_720P)}
+    pack = _cand("Example.Show.S01.1080p.WEB-DL-GRP", ctx=_ctx(standings=there))
+    missing = replace(pack, episode_ids=(102, 103, 104))
+    singles = [_cand(f"Example.Show.S01E0{n}.1080p.WEB-DL-GRP") for n in (2, 3, 4)]
+    ctx = _ctx(standings=there, chosen=frozenset({(pack.indexer_id, pack.guid)}))
+    assert _set([missing, *singles], ctx) == [pack.name]
+
+
 def test_the_best_set_skips_what_holds_no_wanted_episode() -> None:
     ctx = _ctx(wanted=frozenset({102}))
     e1 = _cand("Example.Show.S01E01.1080p.WEB-DL-GRP")
@@ -394,3 +404,32 @@ def test_an_untagged_copy_goes_before_a_third_language_where_no_original_is_know
     plain = _cand("Example.Show.S01E02.720p.WEB-DL-GRP", ctx=ctx)
     german = _cand("Example.Show.S01E02.GERMAN.1080p.WEB-DL-GRP", posted=NOW, ctx=ctx)
     assert _order([german, plain], ctx) == [plain.name, german.name]
+
+
+def test_dolby_vision_alone_replaces_a_dub_only_where_nothing_else_comes() -> None:
+    ctx = _ctx(dubbed=frozenset({102}))
+    alone = _cand("Example.Show.S01E02.2160p.DV.WEB-DL-GRP", ctx=ctx)
+    plain = _cand("Example.Show.S01E02.720p.WEB-DL-GRP", ctx=ctx)
+    wide = QualityProfile(
+        kind="tv", min_quality=q.HDTV_720P, max_quality=q.BLURAY_2160P, cutoff=q.BLURAY_2160P
+    )
+    ctx = replace(ctx, profile=wide, merged=wide)
+
+    assert _order([alone, plain], ctx) == [plain.name, alone.name]
+    assert _order([alone, plain], replace(ctx, dubbed=frozenset())) == [alone.name, plain.name]
+
+
+def test_hdr_counts_in_the_picture_without_dolby_vision() -> None:
+    plain = _cand("Example.Show.S01E02.1080p.WEB-DL-GRP", priority=1)
+    hdr = _cand("Example.Show.S01E02.MULTi.1080p.HDR.WEB-DL-GRP", priority=50)
+    both = _cand("Example.Show.S01E02.1080p.DV.HDR.WEB-DL-GRP", priority=99)
+    assert _order([plain, hdr, both]) == [both.name, hdr.name, plain.name]
+
+
+def test_a_name_of_no_stated_quality_goes_behind_every_known_one() -> None:
+    bare = _cand("Example.Show.S01E02-GRP", priority=1)
+    # Small enough to be taken only where there is no other.
+    thin = _cand("Example.Show.S01E02.720p.WEB-DL-GRP", priority=50, size=100 * MB)
+    ctx = _ctx(runtime_minutes=40)
+
+    assert _order([bare, thin], ctx) == [thin.name, bare.name]

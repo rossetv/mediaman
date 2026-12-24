@@ -813,7 +813,7 @@
     "mailed": true,
     "item": {
      "key": "movie-501",
-     "group": "needs",
+     "group": "way",
      "state": "needs_attention",
      "kind": "movie",
      "title": "Quarry",
@@ -1390,6 +1390,7 @@
       "evicted": null,
       "part": {
        "state": "almost_ready",
+       "wait": "placing",
        "percent": 100,
        "minutes": null,
        "looking": false,

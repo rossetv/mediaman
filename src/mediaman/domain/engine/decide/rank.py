@@ -4,13 +4,14 @@ the most wanted episodes.
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 DecisionEngine/DownloadDecisionComparer.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 Order, first difference wins: language (the one asked for, then the original; where that is
-not known, a release that names another one last), a copy to take only where there is no other
-(``specs.awkward``), a release group whose downloads are not mostly dead, quality, a group that has
-not failed for the same episode or film, revision, which languages a tie holds,
-Dolby Vision (after the rest where nothing else shows it too), episode count (a season pack
-outranks any other release, then a standard show prefers fewer episodes and an anime more), lowest
-episode, indexer priority, age (under an hour, up to a day, up to a week, then logarithmic buckets,
-newer first) and size (in 200 MB steps per episode, larger first).
+not known, a release that names another one last), a name that states a quality, a copy to take
+only where there is no other (``specs.awkward``), a release group whose downloads are not mostly
+dead, quality, a group that has not failed for the same episode or film, revision, which languages
+a tie holds, Dolby Vision, then HDR (Dolby Vision that nothing else shows too goes after the rest),
+episode count (a season pack outranks any other release, then a standard show prefers fewer
+episodes and an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up
+to a week, then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger
+first).
 A release that may be another show's of the same name comes after all that are not, and of those
 one tagged with the title's id first; one known by that id alone, where no other title has the name,
 comes after those as good that say so themselves, a pack too.
@@ -26,9 +27,10 @@ from dataclasses import replace
 from datetime import datetime
 from math import log10
 
+from mediaman.domain.engine.decide.reading import scene_season
 from mediaman.domain.engine.decide.types import Candidate, GroupRecord, TitleContext
 from mediaman.domain.engine.decide.whose import Says
-from mediaman.domain.engine.release.quality import Source
+from mediaman.domain.engine.release.quality import UNKNOWN, Source
 
 #: A group is behind once so many of its downloads are dead and more than came.
 _DEAD_PUTS_BEHIND = 2
@@ -69,6 +71,39 @@ def merge_twins(candidates: Iterable[Candidate]) -> list[Candidate]:
     return [_merge(group) for group in groups]
 
 
+def fills_gaps(c: Candidate, ctx: TitleContext) -> bool:
+    """Whether *c* is a pack of which only part is brought in. Never one a person chose."""
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import chosen
+
+    series = c.parsed.series
+    if series is None or not c.season_pack or chosen(c, ctx):
+        return False
+    held = set(c.episode_ids)
+    return any(scene_season(e) in series.seasons and e.id not in held for e in ctx.episodes)
+
+
+def spares_titles(c: Candidate, ctx: TitleContext) -> bool:
+    """Whether fewer than half the episodes of a pack that fills gaps are to come of it: all of it
+    has to be fetched, and no title goes for so little."""
+    series = c.parsed.series
+    if series is None or not fills_gaps(c, ctx):
+        return False
+    return 2 * len(c.episode_ids) < sum(scene_season(e) in series.seasons for e in ctx.episodes)
+
+
+def uncovered(c: Candidate, covered: set[int], ctx: TitleContext) -> Candidate | None:
+    """*c* for what those taken, which hold *covered*, leave to it; None where it cannot go
+    with them. Only a pack that fills gaps is cut down."""
+    slots = c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+    if covered.isdisjoint(slots):
+        return c
+    if not fills_gaps(c, ctx):
+        return None
+    rest = tuple(e for e in c.episode_ids if e not in covered)
+    return replace(c, episode_ids=rest) if rest else None
+
+
 def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     """The candidates to grab for ``ctx``, taken from ``ranked`` (best first).
 
@@ -77,11 +112,27 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     when it holds a wanted episode and shares no episode at all with one already taken.
     What brings an episode with no file is taken first, so that a better copy of one that is
     there does not shut out the only release of one that is missing. One that may be another
-    show's brings what is left of it where a surer one is taken for a part.
+    show's brings what is left of it where a surer one is taken for a part. A pack that fills
+    gaps takes only what all others leave, and so does one of several seasons, but where the
+    others do not make up what it brings of the season searched: then it goes first.
     """
     ordered = list(ranked)
     if ctx.unit.kind == "movie":
         return ordered[:1]
+    several = [bool(c.parsed.series and c.parsed.series.is_multi_season) for c in ordered]
+    offered = {
+        e for c, many in zip(ordered, several, strict=True) if not many for e in c.episode_ids
+    }
+    searched = {e.id for e in ctx.episodes if ctx.unit.season in (None, e.season)}
+    ahead: list[Candidate] = []
+    others: list[Candidate] = []
+    last: list[Candidate] = []
+    for c, many in zip(ordered, several, strict=True):
+        if many and searched.intersection(c.episode_ids) - offered:
+            ahead.append(c)
+        else:
+            (last if many or fills_gaps(c, ctx) else others).append(c)
+    ordered = ahead + others
     taken: list[Candidate] = []
     covered: set[int] = set()
     missing = ctx.wanted - ctx.standings.keys()
@@ -89,12 +140,11 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
         taken.append(pick)
         covered.update(pick.episode_ids)
         ordered = [_beside(c, pick, ctx) for c in ordered]
-    for candidate in ordered:
-        held = set(candidate.episode_ids)
-        if held & covered or not held & ctx.wanted:
-            continue
-        taken.append(candidate)
-        covered |= held
+    for candidate in (*ordered, *last):
+        left = uncovered(candidate, covered, ctx)
+        if left is not None and not ctx.wanted.isdisjoint(left.episode_ids):
+            taken.append(left)
+            covered.update(left.episode_ids)
     return taken
 
 
@@ -228,11 +278,11 @@ def _record(c: Candidate, ctx: TitleContext) -> GroupRecord | None:
 
 
 def picture(c: Candidate, ctx: TitleContext) -> int:
-    """1 for Dolby Vision with a picture behind it, -1 for it alone, which a screen without it
-    shows in wrong colours, 0 for the rest."""
+    """2 for Dolby Vision with a picture behind it, 1 for HDR without it, -1 for Dolby Vision
+    alone, which a screen without it shows in wrong colours, 0 for the rest."""
     if not (c.dolby_vision and ctx.merged.dolby_vision_allowed):
-        return 0
-    return 1 if c.parsed.hdr or c.quality.source is Source.BLURAY else -1
+        return int(c.parsed.hdr)
+    return 2 if c.parsed.hdr or c.quality.source is Source.BLURAY else -1
 
 
 def _key(
@@ -254,7 +304,10 @@ def _key(
         # The language comes before the picture: a dub is not watched however sharp it is.
         ctx.merged.sound(languages, ctx.original_language),
         ctx.merged.is_third(languages, ctx.original_language),
-        bool(awkward(c, ctx)),
+        # One that states no quality may be anything.
+        c.quality == UNKNOWN,
+        # Wrong colours beat a dub, but not any other copy that replaces one.
+        bool(awkward(c, ctx)) or (picture(c, ctx) < 0 and not ctx.dubbed.isdisjoint(c.episode_ids)),
         _mostly_dead(c, ctx),
         -(quality if quality is not None else -1),
         _failed_here(c, ctx),

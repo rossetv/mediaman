@@ -45,8 +45,14 @@ class Episode:
     scene_absolute: int | None = None
     #: Aired, or airs within a day: a season pack is taken only once all of it has.
     aired: bool = True
+    #: From when it may have aired; None where not known.
+    aired_at: datetime | None = None
     #: The day it aired, or both it may have, where the show's releases are named by it.
     asked_days: tuple[date, ...] = ()
+    #: What the guide calls it; None where not loaded.
+    title: str | None = None
+    #: The year it aired; None where not known or not loaded.
+    year: int | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,10 @@ class TitleContext:
     #: The aliases that other titles of the library are known by too, with those titles' names.
     shared: Mapping[str, frozenset[KnownName]] = field(default_factory=dict)
     year: int | None = None
+    #: For a film, when it can be had at home; None while only a cinema date is known.
+    home_at: datetime | None = None
+    #: For a film, from when it has surely been out at home; None while not known.
+    out_at: datetime | None = None
     #: For a film, the years of its premiere and cinema dates in any country; empty while not
     #: known.
     release_years: frozenset[int] = frozenset()
@@ -137,9 +147,6 @@ class TitleContext:
     #: The title that so many downloads by a release group turned out to be of that no more of the
     #: group's are taken for this one; None for any other group.
     group_is_of: Callable[[str], str | None] = lambda _group: None
-    #: The seasons for which so many downloads were another show's that only a release that says
-    #: whose it is is taken.
-    wary: frozenset[int] = frozenset()
     #: The record of a release group's downloads, by its name in small letters and a slot, whose
     #: season it is of; None for a group that has had none there, and for releases naming none.
     record_of: Callable[[str, int | None], GroupRecord | None] = lambda _group, _slot: None

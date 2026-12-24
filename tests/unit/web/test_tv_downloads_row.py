@@ -66,12 +66,12 @@ def test_a_downloads_card_says_whether_it_downloads_imports_or_waits(
 
 _SAID = [
     "38% · 12 min left",
-    "Nearly there",
+    "Almost ready",
+    "Waiting its turn",
     "Getting it",
-    "Getting it",
-    "Looking for a copy",
+    "Still looking",
     "On its way",
-    "Looking for a copy",
+    "Still looking",
     None,
 ]
 

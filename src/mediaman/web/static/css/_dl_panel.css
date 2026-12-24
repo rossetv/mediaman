@@ -1,140 +1,118 @@
-/* The Downloads panel (js/downloads/panel.js): glass that grows out of the header's chip, a sheet
-   on a phone. Its rows are list.js's. The posters' stand-ins are Watch's ([data-tint], _watch.css),
-   the grab bar the sheets' (.profile-handle, _nav.css), the season picks the Keep dialog's. */
+/* The Downloads panel (js/downloads/panel.js, list.js): the app's pane (_you.css) with a row for
+   each title waited for. The posters' stand-ins are Watch's ([data-tint], _watch.css). */
 
-.dlp { position: fixed; z-index: calc(var(--z-nav) + 2); inset: 0; visibility: hidden; pointer-events: none; transition: visibility 0s linear var(--dur-slow); }
-.dlp.is-open { visibility: visible; transition: none; } /* any transition of it, however short, would leave it unfocusable as it opens */
-/* Opened by its address over Profile, History or Settings (_you.css), it stands over them. */
-html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
-.dlp__veil { position: absolute; inset: 0; display: none; background: var(--g-dim); opacity: 0; transition: opacity var(--dur) var(--ease-out); }
-/* What sits on it takes the glass's veils and lifted words, as the bar's islands do (_nav.css). */
-.dlp__panel {
-  position: absolute;
-  top: calc(var(--nav-h) + 4px);
-  right: var(--pad);
-  display: flex;
-  flex-direction: column;
-  width: min(calc(440rem / 17), calc(100vw - var(--pad) - 12px));
-  max-height: min(760px, calc(100dvh - var(--nav-h) - 20px));
-  overflow: hidden;
-  border: 1px solid var(--g-edge);
-  border-top-color: var(--g-lit);
-  border-radius: 20px;
-  background: linear-gradient(color-mix(in srgb, var(--g-opaque) 72%, transparent) 0 0), var(--g-regular);
-  -webkit-backdrop-filter: var(--g-filter);
-  backdrop-filter: var(--g-filter);
-  box-shadow: var(--g-inset), var(--g-shadow);
-  opacity: 0;
-  transform: translateY(-8px) scale(.94);
-  transform-origin: var(--dlp-from, 80%) 0;
-  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-exit);
+/* Opened by its address over Profile, History or Settings, it stands over them. */
+html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
+.dlp .dl-main { gap: 0; }
+.dl-stop h3, .dl-none h3 { margin: 0; }
+/* The messages stand clear of the panel: at the other side of a wide screen; on a phone at the
+   foot of the sheet, and what it holds can be scrolled up out from under them. */
+@media (min-width: 700px) {
+  html.has-dlp body .ui-toast-host { right: auto; left: max(24px, env(safe-area-inset-left, 0px)); align-items: flex-start; }
+  /* For the copies of a title the pane grows wider. */
+  .you.dlp .you__panel { transition: transform var(--dur) var(--ease-exit), width var(--dur-slow) var(--ease-push); }
+  .you.dlp.is-open .you__panel { transition: transform var(--dur-slow) var(--ease-push), width var(--dur-slow) var(--ease-push); }
 }
-.dlp.is-open .dlp__panel { opacity: 1; transform: none; pointer-events: auto; transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-slow) var(--ease-push); }
-.dlp__grab { flex: none; }
-.dlp__head { position: relative; flex: none; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 8px 2px 20px; }
-.dlp__head::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; border-top: 1px solid var(--hair); opacity: 0; transition: opacity var(--dur) var(--ease-out); }
-.dlp.is-scrolled .dlp__head::after { opacity: 1; }
-/* With large text the rate goes under the title, so that Close stays on the screen. */
-.dlp__names { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
-.dlp__title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 1rem; font-weight: 600; touch-action: none; }
-.dlp__title:focus { outline: none; }
-.dlp__rate { font-size: calc(13rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
-.dlp__x { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: calc(16rem / 17); color: var(--t2); transition: background-color var(--dur-fast) var(--ease-out); }
-.dlp__x:active { background: var(--s4); }
-@media (hover: hover) { .dlp__x:hover { background: var(--s3); color: var(--t1); } }
-.dlp__x:focus-visible { border-radius: 50%; outline-offset: -2px; }
-.dlp__body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 10px; scrollbar-width: thin; scrollbar-color: var(--s5) transparent; }
-.dlp__list { position: relative; list-style: none; }
-/* The messages stand clear of the panel: at the other side of a wide screen, at the foot of the
-   sheet on a phone, off its first rows. */
-@media (min-width: 700px) { html.has-dlp body .ui-toast-host { right: auto; left: max(24px, env(safe-area-inset-left, 0px)); align-items: flex-start; } }
-@media (max-width: 699.98px) { html.has-dlp body .ui-toast-host { top: auto; bottom: max(12px, env(safe-area-inset-bottom, 0px)); justify-content: flex-end; } }
-
-/* A row: its poster is grey and fills with colour from its foot, as on the home page. */
-.dlp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 6px 8px 6px 12px; border-radius: 14px; }
-.dlp-row.is-travelling { z-index: 2; }
-.dlp-row__main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; }
-.dlp-row__art { position: relative; flex: none; width: 52px; height: 78px; }
-.dlp-poster { position: absolute; inset: 0; overflow: hidden; border-radius: var(--r-xs); }
-.dlp-poster img { width: 100%; height: 100%; object-fit: cover; }
-.dlp-poster img[data-broken] { opacity: 0; }
-.dlp-poster.is-grey { filter: grayscale(.85) brightness(.5) contrast(.95); }
-.dlp-poster.is-colour { clip-path: inset(calc(100% - var(--fill, 0) * 1%) 0 0); transition: clip-path calc(var(--dur-slow) * 2) var(--ease-out); }
-.dlp-row__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.dlp-row__name { font-size: calc(15rem / 17); font-weight: 600; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
-.dlp-row__name a { color: var(--t1); }
-.dlp-row__when { font-size: calc(14rem / 17); line-height: 1.35; color: var(--t1); font-variant-numeric: tabular-nums; }
-.dlp-row__sub { font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.dlp-cancel { position: relative; flex: none; min-height: 34px; padding: 0 12px; background: transparent; color: var(--t2); font-size: calc(13rem / 17); }
-.dlp-cancel::after { content: ""; position: absolute; inset: -5px 0; }
-@media (hover: hover) {
-  .dlp-row__name a:hover { text-decoration: underline; }
-  .dlp-cancel:hover { background: var(--s3); color: var(--t1); }
-}
-/* What is still looked for, under what arrives: its presses stand under its words. */
-.dlp-still { padding: 18px 12px 4px; }
-.dlp-still:first-child { padding-top: 6px; }
-.dlp-still h3 { font-size: calc(14rem / 17); font-weight: 600; color: var(--t2); }
-.is-looked .dlp-row__main { align-items: flex-start; }
-.dlp-row__acts { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 0 0 -12px; }
-.dlp-error { flex-basis: 100%; padding: 4px 0 4px 66px; font-size: calc(13rem / 17); color: var(--danger-text); }
-
-/* Out of order, nothing, and not read yet */
-.dlp-outage { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 6px; padding: 12px 12px 12px 14px; border-radius: 14px; background: var(--s2); font-size: calc(14rem / 17); line-height: 1.4; }
-.dlp-outage > .ico { flex: none; font-size: 17px; color: var(--warning); }
-.dlp-outage.is-bad > .ico { color: var(--danger-text); }
-.dlp-outage.is-off > .ico { color: var(--t3); }
-/* Where the words would be squeezed, the buttons go under them. */
-.dlp-outage__text { flex: 1 1 12em; min-width: 0; }
-.dlp-outage__acts { display: flex; gap: 8px; margin-left: auto; }
-.dlp-outage .btn { flex: none; min-height: 34px; padding: 0 14px; font-size: calc(13rem / 17); }
-.dlp-outage__text b { display: block; font-weight: 600; }
-.dlp-outage__text span { display: block; font-size: calc(13rem / 17); color: var(--t2); text-wrap: balance; }
-.dlp-empty { padding: 34px 24px 40px; text-align: center; }
-.dlp-empty > .ico { font-size: 26px; color: var(--t3); }
-.dlp-empty h3 { margin: 14px 0 6px; font-size: 1rem; font-weight: 600; }
-.dlp-empty p { margin-bottom: 18px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); text-wrap: balance; }
-.dlp-skel { display: flex; align-items: center; gap: 14px; min-height: 90px; padding: 6px 12px; }
-.dlp-skel .skel { background: var(--s3); }
-.dlp-skel > .skel { flex: none; width: 52px; height: 78px; border-radius: var(--r-xs); }
-.dlp-skel > span:last-child { flex: 1; display: grid; gap: 9px; }
-.dlp-skel .skel--line { width: 58%; }
-.dlp-skel .skel--line + .skel--line { width: 34%; }
-
 @media (max-width: 699.98px) {
-  .dlp { z-index: var(--z-modal-backdrop); }
-  .dlp__veil { display: block; }
-  .dlp.is-open .dlp__veil { opacity: 1; pointer-events: auto; }
-  .dlp__panel {
-    inset: auto 0 0;
-    width: auto;
-    max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px) + 8px));
-    border-width: 1px 0 0;
-    border-radius: 20px 20px 0 0;
-    background: var(--g-opaque);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    opacity: 1;
-    transform: translateY(100%);
-    transform-origin: 50% 100%;
-    transition: transform var(--dur-slow) var(--ease-exit);
-  }
-  .dlp.is-open .dlp__panel { transition: transform var(--dur-slow) var(--ease-push); }
-  .dlp__grab { height: 22px; margin: 0; }
-  .dlp__grab::before { top: 9px; }
-  .dlp__head { min-height: 46px; padding-top: 0; }
-  .dlp__body { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  html.has-dlp body .ui-toast-host { top: auto; bottom: max(12px, env(safe-area-inset-bottom, 0px)); justify-content: flex-end; }
+  .ui-toast-host:has(.ui-toast) ~ .dlp .you-view,
+  .dlp:has(~ .ui-toast-host .ui-toast) .you-view { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
 }
-@media (min-width: 700px) and (max-width: 999.98px) { .dlp__panel { background: var(--g-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; } }
-@media (max-height: 500px) and (min-width: 700px) {
-  .dlp__panel { top: 8px; right: max(12px, env(safe-area-inset-right, 0px)); max-height: calc(100dvh - 16px); }
-  .dlp__head { min-height: 48px; }
-}
+
+.dl-note { font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); overflow-wrap: anywhere; text-wrap: pretty; }
+.dl-error { font-size: calc(13rem / 17); color: var(--danger-text); }
+.dl-bar { display: block; width: 100%; height: 4px; border-radius: var(--r-pill); }
+.dl-bar::-webkit-progress-value { transition: width var(--dur-slow) var(--ease-out); }
+.dl-bar.is-still::-webkit-progress-value { background: var(--t3); }
+.dl-bar.is-still::-moz-progress-bar { background: var(--t3); }
+.dl-bar.is-placing { animation: loading-pulse 1.6s ease-in-out infinite; }
+.dl-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows var(--dur-slow) var(--ease-out), visibility 0s linear var(--dur-slow); }
+.dl-fold.is-open { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows var(--dur-slow) var(--ease-out); }
+.dl-fold__in { min-height: 0; overflow: hidden; overflow: clip; overflow-clip-margin: 4px; }
+.dl-fold:not(.is-open) > .dl-fold__in { overflow: hidden; }
+.dl-main [data-in] { animation: fade-in var(--dur-slow) var(--ease-out) backwards; }
+
+/* What stops all of it */
+.dl-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 4px 0 14px; padding: 14px; border-radius: 14px; background: var(--s2); }
+.dl-stop__ico { flex: none; align-self: flex-start; padding-top: 1px; font-size: 17px; color: var(--g-warning-text); }
+.dl-stop__text { flex: 1 1 calc(150rem / 17); min-width: 0; }
+.dl-main .dl-stop h3 { font: 600 calc(15rem / 17)/1.3 var(--font-text); letter-spacing: -.01em; }
+.dl-stop p { margin-top: 2px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--t2); }
+.dl-stop .btn, .la__acts .btn, .dl-none .btn { height: auto; padding-block: 4px; font-size: calc(13rem / 17); white-space: normal; text-align: center; }
+
+.dl-none { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: auto; padding: 40px 12px; text-align: center; }
+.dl-main .dl-none h3 { font-size: calc(20rem / 17); }
+.dl-none p { max-width: 34ch; font-size: calc(14rem / 17); color: var(--t2); text-wrap: balance; }
+.dl-none .btn { margin-top: 14px; font-size: calc(14rem / 17); }
+
+/* What comes by itself: one line at the foot */
+.dl-quiet { margin-top: auto; padding-top: 24px; }
+.dl-quiet__head { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; padding: 6px 8px; border-radius: var(--r-md); font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); text-align: center; text-wrap: balance; transition: color var(--dur-fast) var(--ease-out); }
+.dl-quiet__head > .ico { flex: none; font-size: 10px; transition: transform var(--dur) var(--ease-out); }
+.dl-quiet__head[aria-expanded="true"] > .ico { transform: rotate(180deg); }
+.dl-quiet__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin-top: 4px; padding: 12px 14px; border-radius: 14px; background: var(--s2); }
+.dl-quiet__row p { flex: 1 1 calc(180rem / 17); font-size: calc(13rem / 17); line-height: 1.45; color: var(--t2); }
+.dl-speed { padding-top: 12px; font-size: calc(12rem / 17); text-align: center; color: var(--t3); font-variant-numeric: tabular-nums; }
+.dl-speed:last-child { margin-top: auto; }
+.dl-quiet + .dl-speed { margin-top: 0; padding-top: 0; }
+@media (hover: hover) { .dl-quiet__head:hover { color: var(--t1); } }
+
+/* A season's episodes: what plays is white and can be pressed */
+.dl-eps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.dl-ep { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: max(44px, calc(34rem / 17)); min-height: 44px; padding: 0 8px; border-radius: var(--r-md); font-size: calc(15rem / 17); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--t3); }
+.dl-ep.is-there { background: var(--t1); color: #000; transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+.dl-ep.is-there > .ico { font-size: .55em; width: 1em; }
+.dl-ep.is-there:active { transform: scale(.95); }
+.dl-ep.is-arriving, .dl-ep.is-waiting { background: var(--s3); color: var(--t2); }
+.dl-ep.is-missing { border: 1px dashed var(--hair-hover); }
+@media (hover: hover) { .dl-ep.is-there:hover { background: color-mix(in srgb, var(--t1) 85%, transparent); color: #000; } }
+
+/* The rows */
+.la-list { display: flex; flex-direction: column; flex-shrink: 0; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
+.yo-group__head + .la-list { margin-top: 0; }
+.la { border-radius: 14px; background: var(--s2); transition: background-color var(--dur) var(--ease-out); }
+.la.is-open { background: var(--s3); }
+.la__head { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; padding: 10px 14px 10px 10px; }
+.la__pic { position: relative; display: block; flex: none; width: 48px; border-radius: var(--r-sm); color: var(--t1); }
+a.la__pic::after { content: ""; position: absolute; inset: -6px -6px -6px -10px; }
+.la__poster { position: relative; display: block; width: 48px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--r-sm); background: var(--s3); }
+.la__art { position: absolute; inset: 0; }
+.la__art > img { width: 100%; height: 100%; object-fit: cover; }
+.la__art > img[data-broken] { opacity: 0; }
+.la__tri { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(13rem / 17); background: rgb(0 0 0 / .28); }
+.la__tri > .ico { box-sizing: content-box; width: 1em; padding: 8px 7px 8px 9px; border-radius: 50%; color: #000; background: #fff; }
+.la__row { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; gap: 2px 12px; min-height: 72px; padding: 0 0 calc(24rem / 17 - 24px); border-radius: var(--r-sm); text-align: left; }
+.la__row:focus-visible { outline-offset: 2px; }
+.la__title { flex: 1 1 calc(130rem / 17); min-width: 0; font-size: calc(16rem / 17); font-weight: 600; line-height: 1.25; letter-spacing: -.015em; overflow-wrap: anywhere; text-wrap: balance; }
+.la__when { font-size: calc(14rem / 17); color: var(--t2); text-align: right; }
+.la__when.is-time { font: 700 calc(19rem / 17)/1.2 var(--font-display); letter-spacing: -.02em; color: var(--t1); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.la__when.is-ready { font-weight: 600; color: var(--success); }
+.la__chev { display: block; font-size: 11px; color: var(--t3); transition: transform var(--dur) var(--ease-out); }
+.la.is-open .la__chev { transform: rotate(180deg); }
+.la__sub { flex: 0 0 100%; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); }
+.la__sub:empty { display: none; }
+.la__head > .dl-bar { position: absolute; right: 14px; bottom: 8px; left: 70px; width: auto; height: 3px; }
+.la__body { display: flex; flex-direction: column; gap: 12px; padding: 4px 14px 14px; }
+.la__acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.la__acts .btn--secondary { background: var(--s4); }
+.la__play { min-height: 32px; padding-inline: 16px; }
+.la-more__b { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px 8px 10px; border-radius: 14px; font-size: calc(14rem / 17); color: var(--t2); background: var(--s2); text-align: left; }
+.la-more__b > :nth-child(2) { flex: 1; }
+.la-more__b > .ico { font-size: 11px; color: var(--t3); }
+.la-more__pics { display: flex; }
+.la-more__pics > span { position: relative; width: 28px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 5px; background: var(--s3); box-shadow: 0 0 0 2px var(--g-opaque); }
+.la-more__pics > span + span { margin-left: -14px; }
+@media (hover: hover) { .la:not(.is-open):has(.la__row:hover), .la-more__b:hover { background: var(--s3); } .la__acts .btn--secondary:hover { background: var(--s5); } }
+@media (max-width: 699.98px) { .la__acts .btn { min-height: 44px; } }
+
+.dl-skel { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
+.dl-skel > .skel { height: 90px; border-radius: 14px; background: var(--s3); }
+
 @media (prefers-reduced-motion: reduce) {
-  .dlp__panel, .dlp.is-open .dlp__panel { transform: none; transition-property: opacity; }
-  .dlp:not(.is-open) .dlp__panel { opacity: 0; }
-  /* Shut, it is gone at once, not drawn on over the page until a fade that does not play ends. */
-  .dlp:not(.is-open),
-  .dlp:not(.is-open) * { transition: none; }
-  .dlp-poster.is-colour { transition: none; }
+  .dl-fold, .dl-fold.is-open, .la__chev, .dl-bar::-webkit-progress-value, .you.dlp .you__panel, .you.dlp.is-open .you__panel { transition: none; }
+  .dl-main [data-in], .dl-bar.is-placing { animation: none; }
+}
+@media (forced-colors: active) {
+  .la, .dl-ep, .dl-stop { border: 1px solid CanvasText; }
+  .dl-ep.is-there { border: 2px solid Highlight; }
 }

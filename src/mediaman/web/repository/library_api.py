@@ -373,6 +373,14 @@ def finalise_delete_in_tx(
             season_number=snapshot.season_number,
             title=snapshot.title,
         )
+        from mediaman.domain.engine.importing.plex_scan import plan_removed
+
+        plan_removed(
+            conn,
+            snapshot.media_type,
+            snapshot.file_path,
+            [f.get("path") for f in snapshot.tracked_files or ()],
+        )
         audit_lost_removals(conn, "media_item_id = ?", (media_id,), booked=True)
         conn.execute("DELETE FROM scheduled_actions WHERE media_item_id = ?", (media_id,))
         conn.execute("DELETE FROM watch_progress WHERE media_item_id = ?", (media_id,))

@@ -97,6 +97,20 @@ def test_a_season_asked_by_its_tvdb_id_that_has_not_aired_is_coming(conn, aoife,
     assert card["release_date"] == (NOW.date() + timedelta(days=9)).isoformat()
 
 
+@pytest.mark.parametrize("days", [500, None], ids=["over-a-year-off", "no-date"])
+def test_a_film_far_off_or_without_a_date_is_coming_and_not_queued(conn, aoife, fake, days):
+    day = NOW.date() + timedelta(days=days) if days else None
+    fake.know_movie(777, "Far Lantern", year=NOW.year + 2, release_date=day)
+    _ask(conn, "Far Lantern", tmdb_id=777, media_type="movie")
+    fake.add_title(TitleKey("movie", 777))
+
+    card = _by_title(aoife)["Far Lantern"]
+
+    assert card["state"] == "coming"
+    assert card["release_date"] == (day.isoformat() if day else None)
+    assert card["comes"].startswith(f"In cinemas from {day.day}\xa0" if day else "Not out yet")
+
+
 @pytest.mark.parametrize("found_nothing", [False, True], ids=["never searched", "found nothing"])
 def test_a_title_still_looked_for_says_what_every_other_page_says_of_it(
     conn, aoife, fake, monkeypatch, found_nothing
@@ -113,7 +127,7 @@ def test_a_title_still_looked_for_says_what_every_other_page_says_of_it(
 
     assert card["state"] == "queued"
     assert card["says"] == card_words.of_titles(conn)["movie-501"]["text"]
-    assert card["says"] == ("Not available yet" if found_nothing else "Looking for a copy")
+    assert card["says"] == ("Still looking" if found_nothing else "Finding it…")
 
 
 def test_a_title_asked_for_by_name_alone_shows_as_asked_for(conn, aoife, fake):
@@ -286,7 +300,7 @@ def test_a_season_cancelled_half_way_is_ready_with_what_is_there_and_nothing_mor
     conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = '8101'", (SHOW.tmdb_id,))
     conn.commit()
     clear_library_index()
-    assert admin.get("/api/downloads/strip").json()["arriving"]
+    assert admin.get("/api/downloads/strip").json()["rows"]
 
     shown = [[1, n] for n in range(1, 7)]
     said = admin.post("/api/downloads/tv-601/stop", json={"seasons": [1], "episodes": shown})
@@ -295,7 +309,7 @@ def test_a_season_cancelled_half_way_is_ready_with_what_is_there_and_nothing_mor
     # Right after the press, and with the next build.
     for _ in range(2):
         strip = admin.get("/api/downloads/strip").json()
-        assert strip["arriving"] == []
+        assert strip["rows"] == []
         (card,) = _body(admin)["items"]
         assert (card["state"], card["download_state"]) == ("ready", None)
         assert card["play"]
