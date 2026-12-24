@@ -1,20 +1,17 @@
-/* Watch: the menus that open under a button, an admin's Keep and Undo, and the
- * motion of a card or a row leaving the page. Needs watch/core.js.
+/* Watch: the menus that open under a button, and the motion of a card or a row
+ * leaving the page. Needs watch/core.js.
  */
 (function () {
   'use strict';
 
   var core = window.MMWatch.core;
-  var byId = core.byId;
   var toArray = core.toArray;
   var reduceMotion = core.reduceMotion;
   var token = core.token;
   var tokenMs = core.tokenMs;
   var cardExit = core.cardExit;
   var clearArea = core.clearArea;
-  var focusSoftly = core.focusSoftly;
 
-  var FOREVER = 'forever';
   var EXIT_FALLBACK_MS = 400; // past the slowest motion token, for a transition that never runs
 
   /* How a card leaves its row (sideways) or a row leaves the page
@@ -329,38 +326,10 @@
     };
   }
 
-  var menu = byId('watch-keep-menu');
-
-  /* ── Keep ── */
-
-  var busy = {};
-  var afterBusy = {}; // an Undo pressed while its title was busy, run once it is not
-
-  function triggersFor(id) {
-    return toArray(document.querySelectorAll('[data-watch-keep]')).filter(function (t) {
-      return t.getAttribute('data-watch-keep') === id;
-    });
-  }
-
-  /* One Keep or Undo at a time per title, whichever button it came from. The
-     buttons stay focusable (aria-disabled, not disabled) so focus never drops. */
-  function setBusy(id, on) {
-    busy[id] = on;
-    triggersFor(id).forEach(function (t) {
-      if (on) t.setAttribute('aria-disabled', 'true'); else t.removeAttribute('aria-disabled');
-      t.setAttribute('aria-busy', on ? 'true' : 'false');
-    });
-    var next = !on && afterBusy[id];
-    if (next) {
-      delete afterBusy[id];
-      next();
-    }
-  }
-
-  /* Where focus goes when a kept card leaves its row: the next card's Keep,
-     else the one before's, so a run of Keeps needs no Tab between them; when
-     the row goes, the next row, else the search box. *control*: the button
-     that was pressed, as the other cards have it. */
+  /* Where focus goes when a card leaves its row: the next card's *control* (what
+     was pressed, as the other cards have it), else the one before's, so a run of
+     presses needs no Tab between them; when the row goes, the next row, else the
+     search box. */
   function focusAfterCard(card, control) {
     var sibling = card.nextElementSibling;
     while (sibling && sibling.classList.contains('is-kept')) sibling = sibling.nextElementSibling;
@@ -394,7 +363,8 @@
 
   /* Shrink a kept (or dismissed) card out of its row, or the row out of the
      page when it was the last. Behind search results the row is hidden: it
-     just goes. Returns { undo, focus } as applyKept does. */
+     just goes. Returns { undo, focus }: undo puts it back and returns its *control*,
+     focus is where focus should go now. */
   function keepFromRow(card, row, shown, control) {
     // In a row opened as a grid, the grid closes up around it.
     var grid = window.MMWatch.grid;
@@ -467,174 +437,12 @@
     };
   }
 
-  function span(days) { return days === FOREVER ? FOREVER : 'for ' + days + ' days'; }
-
-  /* The storage panel, which lists what can be kept:
-     kept(id, trigger) takes a title off its list, as { undo, focus } or null;
-     started() and settled(saved) go round each request. */
-  var panel = null;
-
-  /* Take what a Keep ends off the page. Returns { undo, focus }: undo puts it
-     all back (and returns the Keep button to focus, one that is shown), focus
-     is where focus should go now. */
-  function applyKept(id, days, trigger) {
-    var undos = [];
-    var focus = null;
-
-    var listed = panel && panel.kept(id, trigger);
-    if (listed) {
-      undos.push(listed.undo);
-      focus = listed.focus;
-    }
-
-    return {
-      focus: focus,
-      undo: function () {
-        var backs = undos.slice().reverse().map(function (fn) { return fn(); }).reverse().filter(Boolean);
-        return backs.filter(function (b) { return b.getClientRects().length && !b.closest('[inert]'); })[0] || backs[0] || null;
-      }
-    };
-  }
-
-  /* Move focus on only when it would otherwise be lost: it was on the Keep
-     button or the menu, or has already fallen to the page. */
-  function focusLost(trigger) {
-    var active = document.activeElement;
-    return !active || active === document.body || active === trigger ||
-      (menu && menu.contains(active)) || !document.body.contains(active);
-  }
-
-  /* The title a Keep button belongs to, for the toasts: its label reads "Keep <title>", with
-     the season of a season's. */
-  function titleOf(button) {
-    var label = button.getAttribute('aria-label');
-    return label ? label.replace(/^Keep /, '') : '';
-  }
-
-  /* An admin's keep of a title that had none; its Undo removes the keep it made. */
-  function keepPath(id, what) { return '/api/media/' + encodeURIComponent(id) + '/' + what; }
-
-  function send(id, days) {
-    var form = { duration: days === FOREVER ? FOREVER : days + ' days' };
-    // A Keep shows on a title with no keep; one made meanwhile must not be shortened.
-    if (days !== FOREVER) form.read_action = 'none';
-    return MM.api.postForm(keepPath(id, 'keep'), form);
-  }
-
-  /* The toast of each title's last Keep or Undo, taken away as a later change starts:
-     it would say what is no longer so, and its Undo would undo the wrong thing. */
-  var toasts = {};
-
-  function tell(id, message, opts) {
-    retireToast(id);
-    toasts[id] = window.UIFeedback.toast(message, opts);
-  }
-
-  function retireToast(id) {
-    if (!toasts[id]) return;
-    window.UIFeedback.dismiss(toasts[id]);
-    delete toasts[id];
-  }
-
-  document.addEventListener('mm:watch-admin', function (e) {
-    if (e.detail.phase === 'busy') (e.detail.ids || [e.detail.id]).forEach(retireToast);
-  });
-
-  function started(id) {
-    retireToast(id);
-    var admin = window.MMWatch.admin; // on an admin's page
-    if (admin) admin.retireToast(id);
-    setBusy(id, true);
-    if (panel) panel.started();
-  }
-
-  function settled(id, saved) {
-    setBusy(id, false);
-    if (panel) panel.settled(saved);
-    if (saved) document.dispatchEvent(new CustomEvent('mm:watch-kept', { detail: { id: id } }));
-  }
-
-  function moveTo(node) {
-    if (!node.closest('.space-pane')) { focusSoftly(node); return; }
-    node.focus({ preventScroll: true });
-    node.scrollIntoView({ block: 'nearest', behavior: reduceMotion() ? 'auto' : 'smooth' });
-  }
-
-  function keep(trigger, days) {
-    var id = trigger.getAttribute('data-watch-keep');
-    if (busy[id]) return;
-    var name = titleOf(trigger);
-    var dialog = trigger.closest('.space__panel, #ttl');
-    started(id);
-    send(id, days).then(function (data) {
-      var moveFocus = focusLost(trigger);
-      var done = applyKept(id, days, trigger);
-      if (moveFocus && done.focus) moveTo(done.focus);
-      if (data && data.deletion_running && data.message) {
-        tell(id, data.message, { duration: 8000 });
-      } else {
-        tell(id, 'Kept ' + (name || 'this') + ' ' + span(days) + '.', {
-          variant: 'success',
-          dialog: dialog,
-          action: data && data.keep ? { label: 'Undo', onClick: function () { undoKeep(id, days, done, name, data.keep); } } : null
-        });
-      }
-      settled(id, true);
-    }).catch(function (err) {
-      tell(id, MM.api.messageOf(err, 'Couldn’t keep ' + (name || 'this') + '. Try again.'), { variant: 'error' });
-      settled(id, false);
-    });
-  }
-
-  /* Undo puts the title back at once and asks the server after; if the
-     server says no, the Keep stands and is taken off the page again. */
-  function undoKeep(id, days, done, name, made) {
-    // The toast is gone already, so an Undo pressed mid-way waits its turn.
-    if (busy[id]) {
-      afterBusy[id] = function () { undoKeep(id, days, done, name, made); };
-      return;
-    }
-    var back = done.undo();
-    started(id);
-    var active = document.activeElement;
-    if (back && (!active || active === document.body || active === done.focus ||
-                 (active.closest && active.closest('.ui-toast')))) {
-      moveTo(back);
-    }
-    MM.api.post(keepPath(id, 'unprotect'), { read: made }).then(function () {
-      tell(id, 'Keep undone' + (name ? ' for ' + name : '') + '.', { variant: 'info' });
-      settled(id, true);
-    }).catch(function (err) {
-      var trigger = back || triggersFor(id)[0];
-      var moveFocus = trigger ? focusLost(trigger) : false;
-      var again = applyKept(id, days, trigger);
-      if (moveFocus && again.focus) moveTo(again.focus);
-      tell(id, MM.api.messageOf(err, 'Couldn’t undo' + (name ? ' for ' + name : '') + '. It stays kept ' + span(days) + '.'), { variant: 'error' });
-      settled(id, false);
-    });
-  }
-
-  var keepMenu = menu ? makeMenu(menu, {
-    trigger: '[data-watch-keep]',
-    canOpen: function (trigger) { return !busy[trigger.getAttribute('data-watch-keep')]; },
-    choose: function (trigger, item) {
-      var days = item.getAttribute('data-days');
-      keep(trigger, days === FOREVER ? FOREVER : parseInt(days, 10));
-    },
-    spare: function () {
-      return core.spareFocus();
-    }
-  }) : null;
-
   window.MMWatch.keep = {
     menu: makeMenu,
     fromRow: keepFromRow,
     foldAway: foldAway,
     growIn: growIn,
     growCard: growCard,
-    menuTrigger: function () { return keepMenu && keepMenu.trigger(); },
-    closeMenu: function (refocus) { if (keepMenu) keepMenu.close(refocus); },
-    isBusy: function (id) { return !!busy[id]; },
-    joinPanel: function (joined) { panel = joined; }
+    closeMenu: noop // the title's page still asks; no menu of this file's own is left to close
   };
 })();

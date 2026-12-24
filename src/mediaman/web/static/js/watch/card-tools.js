@@ -161,7 +161,7 @@
      that has come out of its place is put there. */
   function order(badge) {
     var poster = badge.closest('.watch-card__poster');
-    if (!poster || !badge.matches('.watch-badge--state, .watch-badge--new')) return;
+    if (!poster || !badge.matches('.watch-badge--state')) return;
     var after = toArray(poster.querySelectorAll('.watch-badge--watched')).filter(function (b) { return b !== badge; })[0];
     var all = toArray(poster.children);
     if (after && all.indexOf(after) < all.indexOf(badge)) poster.insertBefore(badge, after);
@@ -694,7 +694,7 @@
     var to = e.key === 'ArrowLeft' ? tools[(i - 1 + tools.length) % tools.length]
       : e.key === 'ArrowRight' ? tools[(i + 1) % tools.length]
       : e.key === 'ArrowUp' ? card.querySelector('.watch-card__link')
-      : e.key === 'ArrowDown' ? card.querySelector('.watch-keep') : undefined;
+      : e.key === 'ArrowDown' ? null : undefined; // swallowed: nothing is below
     if (to === undefined || to === tool) return;
     e.preventDefault();
     e.stopImmediatePropagation();
