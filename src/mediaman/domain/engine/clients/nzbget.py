@@ -440,6 +440,7 @@ class NzbgetClient:
                     remaining_bytes=0,
                     in_history=True,
                     output_path=str(h.get("FinalDir") or h.get("DestDir") or "") or None,
+                    dest_dir=str(h.get("DestDir") or "") or None,
                     message=message,
                     our_fault=our_fault,
                     duplicate=status is JobStatus.WARNING and delete_status in _DELETE_DUPLICATE,

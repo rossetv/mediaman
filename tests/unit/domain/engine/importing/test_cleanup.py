@@ -437,3 +437,53 @@ def test_a_job_folder_that_cannot_be_read_counts_as_one_the_client_may_write_int
     monkeypatch.setattr(Path, "is_dir", is_dir)
     job = replace(_JOB, output_path=f"{ROOT}/Some.Show.S01E02")
     assert writes_direct(_Client(), job, mapper)
+
+
+def _unpack_failed(number, **kw):
+    """As NZBGet lists a failed unpacking: a folder of the job's own, and the one of its name."""
+    return _failed_job(
+        f"{ROOT}/Some.Show.S01E02", client_id=number, tracking_id=number,
+        dest_dir=f"/downloads/intermediate/Some.Show.S01E02.#{number}", **kw,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("imported", [False, True], ids=["two failed", "and one imported"])
+def test_failed_jobs_of_one_name_go_and_the_last_takes_the_folder(lib, mapper, imported):
+    jobs = [_unpack_failed("7"), _unpack_failed("8")]
+    if imported:
+        jobs.append(_unpack_failed("9", removal_deletes_files=False, status=JobStatus.COMPLETED))
+    folder = lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02"
+    client = _Client()
+    client.queue = list
+    client.history = lambda: [job for job in jobs if job not in client.removed]
+    client.categories = lambda: [ClientCategory("mm-tv", ROOT)]
+
+    for job in jobs:
+        assert folder.is_dir()
+        done = remove_jobs(client, [job.tracking_id], mapper=mapper)
+        assert done[job.tracking_id].outcome is Outcome.REMOVED
+
+    assert client.removed == jobs and not folder.exists()
+
+
+@pytest.mark.parametrize(
+    ("inter", "dest"),
+    [
+        ("", "/downloads/intermediate/Some.Show.S01E02.#7"),
+        ("/downloads/intermediate", f"{ROOT}/Some.Show.S01E02"),
+        ("/downloads/intermediate", "/downloads/intermediate/Some.Show.S01E02.#8"),
+    ],
+    ids=["no InterDir", "the category folder", "another job's number"],
+)
+def test_a_shared_folders_entry_stays_unless_the_client_surely_deletes_only_the_jobs_own(
+    lib, mapper, inter, dest
+):
+    client = _Client()
+    client.inter_dir = lambda: inter
+    job = replace(_unpack_failed("7"), dest_dir=dest)
+
+    done = remove_job(
+        client, job, category_root=ROOT, mapper=mapper, sharer=lambda: Sharer.FINISHED
+    )
+
+    assert done.outcome is Outcome.KEPT and client.removed == []
