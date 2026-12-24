@@ -140,18 +140,15 @@ class Swap:
     old_file_id: int | None = None
     old_path: str | None = None
     safety_link: str | None = None
-    command_id: int | None = None
     pressed_at: str = ""
     updated_at: str = ""
     old_size: int | None = None
-    sent: Literal["grab", "import", "lost"] | None = None
     mark_pending: bool = False
-    sent_at: str | None = None  # when the last import was sent
 
 
 # A swap with what ``title_swap_marks`` keeps beside it.
 _SELECT = (
-    "SELECT s.*, m.old_size, m.sent, COALESCE(m.mark_pending, 0) AS mark_pending, m.sent_at"
+    "SELECT s.*, m.old_size, COALESCE(m.mark_pending, 0) AS mark_pending"
     " FROM title_swaps s LEFT JOIN title_swap_marks m ON m.rating_key = s.rating_key"
 )
 
@@ -161,8 +158,6 @@ def _ids(text: str | None) -> tuple[int, ...]:
 
 
 def _from_row(row: sqlite3.Row) -> Swap:
-    # Kept from when a file was replaced no more than twice: its last copy is in.
-    done = row["step"] == "limit"
     return Swap(
         rating_key=row["rating_key"],
         username=row["username"],
@@ -175,8 +170,8 @@ def _from_row(row: sqlite3.Row) -> Swap:
         episode_ids=_ids(row["episode_ids"]),
         height=row["height"],
         dolby_vision=bool(row["dolby_vision"]),
-        step="done" if done else row["step"],
-        reason=_SAYS["done"] if done else row["reason"],
+        step=row["step"],
+        reason=row["reason"],
         done_count=row["done_count"],
         grabbed=tuple(m for m in (row["grabbed"] or "").split(",") if m),
         release=row["release"],
@@ -185,13 +180,10 @@ def _from_row(row: sqlite3.Row) -> Swap:
         old_file_id=row["old_file_id"],
         old_path=row["old_path"],
         safety_link=row["safety_link"],
-        command_id=row["command_id"],
         pressed_at=row["pressed_at"],
         updated_at=row["updated_at"],
         old_size=row["old_size"],
-        sent=row["sent"],
         mark_pending=bool(row["mark_pending"]),
-        sent_at=row["sent_at"],
     )
 
 
@@ -207,7 +199,7 @@ def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
         conn.execute(
             "UPDATE title_swaps SET episode_ids = ?, step = ?, reason = ?, done_count = ?,"
             " grabbed = ?, release = ?, download_id = ?, grabbed_at = ?, old_file_id = ?,"
-            " old_path = ?, safety_link = ?, command_id = ?, updated_at = ?"
+            " old_path = ?, safety_link = ?, updated_at = ?"
             " WHERE rating_key = ?",
             (
                 ",".join(str(i) for i in after.episode_ids),
@@ -221,23 +213,15 @@ def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
                 after.old_file_id,
                 after.old_path,
                 after.safety_link,
-                after.command_id,
                 after.updated_at,
                 after.rating_key,
             ),
         )
         conn.execute(
-            "INSERT INTO title_swap_marks (rating_key, old_size, sent, mark_pending, sent_at)"
-            " VALUES (?, ?, ?, ?, ?) ON CONFLICT(rating_key) DO UPDATE SET"
-            " old_size = excluded.old_size, sent = excluded.sent,"
-            " mark_pending = excluded.mark_pending, sent_at = excluded.sent_at",
-            (
-                after.rating_key,
-                after.old_size,
-                after.sent,
-                int(after.mark_pending),
-                after.sent_at,
-            ),
+            "INSERT INTO title_swap_marks (rating_key, old_size, mark_pending)"
+            " VALUES (?, ?, ?) ON CONFLICT(rating_key) DO UPDATE SET"
+            " old_size = excluded.old_size, mark_pending = excluded.mark_pending",
+            (after.rating_key, after.old_size, int(after.mark_pending)),
         )
     return after
 
@@ -291,7 +275,6 @@ def _close_stopped(conn: sqlite3.Connection, swap: Swap, said: str | None = None
         reason=f"{said or _STOPPED}{still}",
         release=None,
         download_id=None,
-        command_id=None,
         **changes,
     )
 
@@ -379,11 +362,6 @@ def shown(conn: sqlite3.Connection, swap: Swap) -> Swap:
     return _ahead(swap, _others(conn, swap)) or swap
 
 
-def told(conn: sqlite3.Connection, swap: Swap) -> dict[str, object]:
-    """What a person is told of the swap *swap*, as ``shown`` gives it, before any press."""
-    return state(swap)
-
-
 def _stop(conn: sqlite3.Connection, swap: Swap, drop: Callable[[Swap], None]) -> Swap | None:
     """Where the swaps sharing the file stop this one now: done where one of them replaced the
     file since this one was pressed, its copy stopped by *drop*, and held where it is behind one
@@ -451,8 +429,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         kept = mine is not None and mine.step in AGAIN and mine.download_id is not None
         step: Step = "downloading" if kept else "looking"
         # The file the swap replaces is known still while its download is kept, or while the
-        # swap holds a link to it or took it away.
-        held = kept or (mine is not None and (mine.safety_link is not None or mine.sent == "lost"))
+        # swap holds a link to it.
+        held = kept or (mine is not None and mine.safety_link is not None)
         conn.execute(
             "INSERT INTO title_swaps (rating_key, username, name, media_id, section_id, service,"
             " arr_id, episode_id, episode_ids, height, dolby_vision, step, reason, pressed_at,"
@@ -470,7 +448,7 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
             " download_id = CASE WHEN ? THEN title_swaps.download_id END,"
             " grabbed_at = CASE WHEN ? THEN title_swaps.grabbed_at END,"
             " old_file_id = CASE WHEN ? THEN title_swaps.old_file_id END,"
-            " old_path = CASE WHEN ? THEN title_swaps.old_path END, command_id = NULL,"
+            " old_path = CASE WHEN ? THEN title_swaps.old_path END,"
             " pressed_at = excluded.pressed_at, updated_at = excluded.updated_at",
             (
                 asked.rating_key,
@@ -499,9 +477,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         )
         conn.execute(
             "INSERT INTO title_swap_marks (rating_key) VALUES (?) ON CONFLICT(rating_key)"
-            " DO UPDATE SET old_size = CASE WHEN ? THEN old_size END,"
-            " sent = CASE WHEN ? THEN sent END, sent_at = CASE WHEN ? THEN sent_at END",
-            (asked.rating_key, held, held, held),
+            " DO UPDATE SET old_size = CASE WHEN ? THEN old_size END",
+            (asked.rating_key, held),
         )
     swap = load(conn, asked.rating_key)
     assert swap is not None  # written just now
@@ -638,7 +615,6 @@ def _close(
         reason=reason,
         release=None,
         download_id=None,
-        command_id=None,
         **_release(conn, swap, replaced=replaced),
     )
 
@@ -650,7 +626,7 @@ def _release(conn: sqlite3.Connection, swap: Swap, *, replaced: bool | None) -> 
     place lacks some of it: the link stays held if another file has the old file's name."""
     if replaced or not swap.safety_link:
         _let_go(conn, swap.safety_link)
-        return {"safety_link": None, "sent": None}
+        return {"safety_link": None}
     if replaced is False and _another_file_at(swap.old_path, swap.safety_link):
         return {}
     return _hand_back(conn, swap)
@@ -781,15 +757,14 @@ def _put_back(
 
 def _hand_back(conn: sqlite3.Connection, swap: Swap) -> dict[str, Any]:
     """Let go of the swap's safety link where the old file is in its place, else put the old file
-    back from it: the changes to save, none where it could not be, as the link stays held. A
-    swap that took the title's file and could not give it back stays marked so."""
+    back from it: the changes to save, none where it could not be, as the link stays held."""
     if swap.safety_link:
         if _deleted(conn, swap):
             _let_go(conn, swap.safety_link)
         elif not _put_back(conn, swap.safety_link, swap.old_path, _kind(swap), swap.pressed_at):
             return {}
-        return {"safety_link": None, "sent": None}
-    return {"sent": "lost" if swap.sent == "lost" else None}
+        return {"safety_link": None}
+    return {}
 
 
 def _scan(conn: sqlite3.Connection, secret_key: str, section_id: str | None, folder: str) -> None:
@@ -1312,7 +1287,6 @@ def _finish_engine(
         old_file_id=file.id if file else None,
         # Kept with a link still held, to say where the old file goes.
         old_path=None if link else swap.old_path,
-        command_id=None,
         mark_pending=pending,
         **link,
     )
