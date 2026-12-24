@@ -40,8 +40,7 @@ Semantics
   ``locked_until`` window forwards. Otherwise an unauthenticated
   attacker can keep an admin permanently locked out by pinging the
   login endpoint in a loop — denial of service against the operator.
-  An admin unlock path (``POST /api/users/{id}/unlock``) lets a fellow
-  admin clear the lock once they've reauthenticated.
+  The ``mediaman-unlock-user`` command clears a lock.
 
 Guesses from many addresses
 ---------------------------
