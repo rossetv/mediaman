@@ -100,15 +100,28 @@ def _why_not(conn: sqlite3.Connection, kind: str, title: sqlite3.Row) -> _Refuse
     return _Refused("allowed", f"{title['title']} is allowed already.")
 
 
-def _coming(conn: sqlite3.Connection, kind: str, title_id: int, after: int) -> bool:
-    """Whether a download of the title begun after the grab *after* is on its way or here."""
-    found = conn.execute(
-        "SELECT 1 FROM engine_grabs g WHERE g.id > ? AND g.kind = ? AND g.title_id = ?"
-        " AND (g.state = 'imported' OR EXISTS"
-        " (SELECT 1 FROM engine_grab_items i WHERE i.grab_id = g.id AND i.active = 1))",
+def _since(conn: sqlite3.Connection, kind: str, title_id: int, after: int) -> tuple[bool, bool]:
+    """Whether a download of the title begun after the grab *after* is on its way, and whether a
+    file one brought is still here."""
+    from mediaman.domain.engine.library import namesakes
+
+    if kind == "movie":
+        files = "engine_movies t JOIN engine_movie_files f ON f.id = t.file_id WHERE t.id"
+        away = namesakes.FILMS_NOT_THERE_SQL
+    else:
+        files = (
+            "engine_episodes t JOIN engine_episode_files f ON f.id = t.file_id WHERE t.series_id"
+        )
+        away = namesakes.NOT_THERE_SQL
+    # rationale: the text put into the statement is this module's and namesakes' own constants.
+    under_way, here = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"  # nosec B608
+        " AND i.active = 1 WHERE g.id > ?1 AND g.kind = ?2 AND g.title_id = ?3),"
+        f" EXISTS (SELECT 1 FROM {files} = ?3 AND f.imported_from_grab_id > ?1"
+        f" AND f.id NOT IN ({away}))",
         (after, kind, title_id),
     ).fetchone()
-    return found is not None
+    return bool(under_way), bool(here)
 
 
 def _wider(kind: str, quality: str) -> str:
@@ -270,8 +283,8 @@ def undo_allow(body: _Undo, admin: str = Depends(get_current_admin)) -> JSONResp
                 raise _Refused("gone", "The settings from before are gone.") from None
             if not config_store.profile_used(conn, body.made):
                 config_store.delete_profile(conn, body.made)
-            coming = _coming(conn, kind, title["id"], body.grab)
+            under_way, here = _since(conn, kind, title["id"], body.grab)
     except _Refused as exc:
         return exc.answer
     titles.forget_built()
-    return respond_ok({"coming": coming})
+    return respond_ok({"coming": under_way or here, "here": here and not under_way})

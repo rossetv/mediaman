@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import config_store, current
+from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -244,7 +245,43 @@ def test_undo_says_whether_a_copy_started_meanwhile(api, conn, library, state, c
     if state:
         _grab(conn, film, state)
 
-    assert api.post(UNDO, json=undo).json() == {"ok": True, "coming": coming}
+    answer = api.post(UNDO, json=undo).json()
+    assert (answer["coming"], answer["here"]) == (coming, False)
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_undo_says_whether_what_came_meanwhile_is_still_here(api, conn, library, kind):
+    """Deleted since, by hand or to make room, the copy neither comes nor stays."""
+    film, key = _film(conn), TitleKey("movie", 1)
+    undo = _press(api).json()["undo"]
+    grab = _grab(conn, film, "imported")
+    now = now_utc().isoformat()
+    if kind == "movie":
+        store.add_movie_file(conn, film, "a.mkv", now, imported_from_grab_id=grab)
+    else:
+        key = TitleKey("tv", 2)
+        show = store.add_series(conn, tmdb_id=2, title="Show 2", now=now, plex_library_id="1")
+        episode = store.add_episode(conn, show, 1, 1)
+        conn.execute("UPDATE engine_grabs SET kind = 'tv', title_id = ?", (show,))
+        store.add_episode_file(conn, episode, "a.mkv", now, imported_from_grab_id=grab)
+        made = undo["made"]
+        store.set_title_profile(conn, "series", show, made, None)
+        undo = {**undo, "ref": "tmdb-tv-2"}
+    conn.commit()
+
+    def answer(deleted):
+        if deleted:
+            current.engine().forget_files(key)
+        said = api.post(UNDO, json=undo).json()
+        return said["coming"], said["here"]
+
+    assert answer(deleted=False) == (True, True)
+    # The press is let through once more, to be taken back once the file has gone.
+    table, title = ("movie", film) if kind == "movie" else ("series", show)
+    undo["made"] = _rules(conn, "Once more")
+    store.set_title_profile(conn, table, title, undo["made"], None)
+    conn.commit()
+    assert answer(deleted=True) == (False, False)
 
 
 def _grab(conn, film, state):
@@ -259,6 +296,7 @@ def _grab(conn, film, state):
         (grab, film, int(state != "imported")),
     )
     conn.commit()
+    return grab
 
 
 def test_undo_is_refused_once_the_title_was_changed_again(api, conn, library):
