@@ -2472,8 +2472,8 @@
       [[c.tried ? 'Try again' : 'Get another copy', 'g'], ['Back', 's']]));
   }
   var ICONS = {
-    play: 'M7 4l13 8-13 8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z', back: 'M11 5v14l-9-7zM22 5v14l-9-7z',
-    fwd: 'M2 5v14l9-7zM13 5v14l9-7z', tick: 'M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z', step: 'M4 4v16l12-8zM17 4h3v16h-3z', stop: 'M5 5h14v14H5z',
+    play: 'M7 4l13 8-13 8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z',
+    tick: 'M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z', step: 'M4 4v16l12-8zM17 4h3v16h-3z', stop: 'M5 5h14v14H5z',
     eps: 'M3 5h4v4H3zM9 6h12v2H9zM3 10h4v4H3zM9 11h12v2H9zM3 15h4v4H3zM9 16h12v2H9z',
     audio: 'M5 9h4l5-5v16l-5-5H5zM16.5 8.2l1.4-1.4a7.3 7.3 0 010 10.4l-1.4-1.4a5.3 5.3 0 000-7.6z',
     quality: 'M3 6h18v2H3zM3 11h18v2H3zM3 16h18v2H3zM14 4h3v6h-3zM6 9h3v6H6zM12 14h3v6h-3z',
