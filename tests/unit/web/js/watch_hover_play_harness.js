@@ -21,7 +21,7 @@ function load(opts = {}) {
       n.currentTime = 0;
       n.muted = false;
       n.play = () => { played.push(n.muted); return opts.playFails ? Promise.reject(new Error('NotAllowedError')) : Promise.resolve(); };
-      n.pause = () => {};
+      n.pause = () => { n.paused = true; };
       n.load = () => {};
     }
     return n;
@@ -39,10 +39,11 @@ function load(opts = {}) {
 
   class Hls {
     static isSupported() { return !opts.unsupported; }
-    constructor(config) { this.config = config; this.on_ = {}; this.destroyed = 0; hlses.push(this); }
+    constructor(config) { this.config = config; this.on_ = {}; this.destroyed = 0; this.loadStopped = 0; hlses.push(this); }
     on(name, fn) { this.on_[name] = fn; }
     loadSource(url) { this.source = url; }
     attachMedia(video) { this.media = video; }
+    stopLoad() { this.loadStopped += 1; }
     destroy() { this.destroyed += 1; }
     emit(name, data) { this.on_[name](name, data); }
   }
@@ -123,6 +124,32 @@ function load(opts = {}) {
 }
 
 const scenarios = {
+  async freeze() {
+    const h = load();
+    const player = await h.moving();
+    const video = h.video();
+    player.freeze();
+    const held = { inPlace: h.video() === video, paused: !!video.paused, loadStopped: h.hlses[0].loadStopped, ...h.left() };
+    // Whatever comes late changes nothing.
+    h.hlses[0].emit('error', { fatal: true });
+    h.hlses[0].emit('error', { response: { code: 410 } });
+    h.hlses[0].emit('parsed');
+    await h.fire('ended');
+    await h.tick(20000);
+    const late = { inPlace: h.video() === video, played: h.played.length, ...h.left() };
+    player.stop();
+    player.stop();
+    return { held, late, stopped: h.left() };
+  },
+  async freezeBeforeTheAnswer() {
+    const h = load();
+    const player = h.start();
+    player.freeze();
+    await h.answer();
+    await h.scriptCame();
+    await h.tick(20000);
+    return { hls: h.hlses.length, aborted: h.starts()[0].signal.aborted, ...h.left() };
+  },
   async asks() {
     const h = load();
     h.start();

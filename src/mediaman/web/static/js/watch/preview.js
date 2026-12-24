@@ -1898,13 +1898,18 @@
     letGo();
   }
 
-  /* A full play begun from the page ends the preview's stream at once, not only as the page is left. */
+  /* A full play begun from the page ends the preview's stream at once, not only as the page is
+     left. Where this page goes to the player, the picture stands as it is until it has gone. */
   function playBegun(e) {
     if (e.button === 2 || !e.target.closest || !e.target.closest(PLAYS)) return;
+    var leaves = !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && !!e.target.closest('a[href^="/watch/play/"]');
+    // Held back, it goes nowhere: what goes instead is a press of its own.
+    if (leaves && e.defaultPrevented) return;
     [live, held, closing].forEach(function (p) {
       if (!p || !p.card.stream) return;
       p.spent = true;
-      stopTrailer(p);
+      if (leaves && p.player) p.player.freeze();
+      else stopTrailer(p);
     });
   }
   document.addEventListener('click', playBegun);

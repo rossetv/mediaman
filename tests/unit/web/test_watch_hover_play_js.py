@@ -91,6 +91,26 @@ def test_a_second_stop_does_nothing_and_neither_says_it_is_gone() -> None:
     assert _run("stopTwice") == {"gone": 0, "destroyed": [1], "src": False, **STOPPED}
 
 
+def test_a_frozen_hover_keeps_its_frame_ends_its_stream_and_nothing_brings_it_back() -> None:
+    out = _run("freeze")
+    ended = {"gone": 0, "stops": [[True, True]]}
+    assert out["held"] == {
+        "inPlace": True,
+        "paused": True,
+        "loadStopped": 1,
+        "videos": 1,
+        "destroyed": [0],
+        **ended,
+    }
+    assert out["late"] == {"inPlace": True, "played": 1, "videos": 1, "destroyed": [0], **ended}
+    assert out["stopped"] == {"videos": 0, "destroyed": [1], **ended}
+
+
+def test_a_hover_frozen_before_its_answer_starts_nothing_later() -> None:
+    out = _run("freezeBeforeTheAnswer")
+    assert out == {"gone": 0, "hls": 0, "aborted": True, "destroyed": [], **STOPPED}
+
+
 @pytest.mark.parametrize(
     "failure",
     [

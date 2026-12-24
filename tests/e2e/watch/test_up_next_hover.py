@@ -209,6 +209,23 @@ def test_a_click_on_the_hover_card_plays_the_title_in_full(
     _until_all_stopped(page, watch_state)
 
 
+def test_a_click_leaves_the_video_on_its_frame_while_the_player_is_on_its_way(
+    home: Callable[..., Any], watch_state: WatchApp
+) -> None:
+    page = home()
+    _playing(page, FILM)
+    _moves_on(page)
+    # Answered with nothing, the page stays as it is while its player has not come.
+    page.route(re.compile(r"/watch/play/\d+"), lambda route: route.fulfill(status=204))
+
+    page.locator(".pv .pv__picture").click()
+    _until_all_stopped(page, watch_state)
+
+    assert page.locator(f"{_PLAYING} video.pv__frame").count() == 1
+    assert page.evaluate(f"() => document.querySelector('{_VIDEO}').paused")
+    assert page.evaluate(f"() => document.querySelector('{_VIDEO}').videoWidth") > 0
+
+
 def test_a_server_that_refuses_the_stream_leaves_the_still_picture_and_no_error(
     home: Callable[..., Any], watch_state: WatchApp
 ) -> None:

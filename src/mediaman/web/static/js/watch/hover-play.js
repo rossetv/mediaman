@@ -1,7 +1,8 @@
 /* Watch page: the small player that plays a title itself, muted, from the saved place, inside a
  * card's hover. hoverPlay.start(media, { href, cls, onPlaying, onGone }) puts a video into media
- * and returns { mute, stop }. A failure or the title's end calls onGone once; stop() calls
- * nothing. It says nothing to the person, and one plays at a time.
+ * and returns { mute, freeze, stop }. A failure or the title's end calls onGone once; freeze()
+ * and stop() call nothing, and freeze() leaves the picture's frame where it is until stop().
+ * It says nothing to the person, and one plays at a time.
  * hls.js is loaded here on first need, from the data-hls and data-hls-worker of the page's
  * [data-hls] element.
  * Needs core/api.js.
@@ -59,21 +60,28 @@
     var hls = null;
     var video = null;
 
-    function stop() {
+    function freeze() {
       if (done) return;
       done = true;
       if (current === stop) current = null;
       clearTimeout(timer);
       ctrl.abort();
+      if (video) video.pause();
+      // destroy() would blank the picture.
+      if (hls) hls.stopLoad();
+      // Sent though the start is unanswered: the server ends it by the id.
+      if (id) window.MM.api.post(URL_BASE + '/' + id + '/stop', undefined, { keepalive: true, stay: true }).catch(function () {});
+    }
+
+    function stop() {
+      freeze();
       if (hls) hls.destroy();
       if (video) {
-        video.pause();
         video.removeAttribute('src');
         video.load();
         video.remove();
       }
-      // Sent though the start is unanswered: the server ends it by the id.
-      if (id) window.MM.api.post(URL_BASE + '/' + id + '/stop', undefined, { keepalive: true, stay: true }).catch(function () {});
+      hls = video = null;
     }
 
     function gone() {
@@ -171,6 +179,7 @@
         muted = !!on;
         if (video) video.muted = muted;
       },
+      freeze: freeze,
       stop: stop,
     };
   }

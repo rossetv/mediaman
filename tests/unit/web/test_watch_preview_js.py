@@ -900,6 +900,20 @@ def test_the_stream_stops_when_its_preview_the_page_or_a_full_play_ends_the_hove
     assert len(out) == 9
 
 
+def test_only_a_press_that_leaves_the_page_for_the_player_keeps_the_picture() -> None:
+    kept = [True, 1, True, "Turn sound on"]
+    still = [True, 0, False, "Play preview"]
+    assert _run("footPressed") == {
+        "resume": kept,
+        "picture": kept,
+        "card": kept,
+        "middle": still,
+        "newTab": still,
+        "tv": still,
+        "heldBack": [False, 1, True, "Turn sound on"],
+    }
+
+
 def test_a_page_left_while_the_preview_folds_stops_its_stream_at_once() -> None:
     assert _run("footHidesWhileFolding") == [1, True]
 

@@ -217,7 +217,7 @@ function load(opts = {}) {
       video.className = o.cls;
       const s = { href: o.href, muted: true, stopped: false, playing: o.onPlaying, gone: () => { s.stopped = true; video.remove(); o.onGone(); } };
       streams.push(s);
-      return { mute: (on) => { s.muted = on; }, stop: () => { s.stopped = true; video.remove(); } };
+      return { mute: (on) => { s.muted = on; }, freeze: () => { s.stopped = true; }, stop: () => { s.stopped = true; video.remove(); } };
     },
   };
 
@@ -372,6 +372,28 @@ const scenarios = {
       picture: await run(press('.pv__picture')),
       card: await run((h) => h.link('resume').click()),
       newTab: await run((h) => h.fire(h.doc, 'auxclick', { target: h.pv().querySelector('.pv__first'), button: 1 })),
+      tv: await run(press('[data-play-on]'), { tvs: true }),
+    };
+  },
+  /* What a press on the playing card leaves of it, and whether the server's stream has ended. */
+  async footPressed() {
+    const run = async (how, opts) => {
+      const h = await foot('resume', opts);
+      h.streams[0].playing();
+      how(h);
+      await h.pass(250);
+      return [h.streams[0].stopped, h.pv().querySelectorAll('video').length, ...footLook(h)];
+    };
+    const press = (sel) => (h) => h.pv().querySelector(sel).click();
+    const on = (type, over) => (h) => h.fire(h.doc, type, { target: h.pv().querySelector('.pv__first'), button: 0, ...over });
+    return {
+      resume: await run(press('.pv__first')),
+      picture: await run(press('.pv__picture')),
+      card: await run((h) => h.link('resume').click()),
+      middle: await run(on('auxclick', { button: 1 })),
+      newTab: await run(on('click', { metaKey: true })),
+      // As a finger's tap that puts the card in the lead is: it plays nothing.
+      heldBack: await run(on('click', { defaultPrevented: true })),
       tv: await run(press('[data-play-on]'), { tvs: true }),
     };
   },
