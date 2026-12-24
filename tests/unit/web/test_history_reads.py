@@ -33,7 +33,7 @@ from mediaman.web.repository.history import (
 )
 from mediaman.web.routes import history as history_routes
 from mediaman.web.routes._history_view import own_item, play_item
-from mediaman.web.routes.history import ACTION_BADGE_CLASS, SECURITY_EVENT_LABELS, _build_item
+from mediaman.web.routes.history import ACTION_LABELS, SECURITY_EVENT_LABELS, _build_item
 from mediaman.web.routes.history import router as history_router
 from tests.helpers.factories import insert_audit_log, insert_media_item
 
@@ -298,7 +298,9 @@ def test_a_group_holds_its_own_actions_and_no_others(db, group):
 
 
 def test_every_known_action_is_in_exactly_one_group(db):
-    known = {f"sec:{e}" for e in SECURITY_EVENT_LABELS} | set(ACTION_BADGE_CLASS)
+    # Three actions read as their own names; "unkept" is only labelled, for old rows.
+    known = {f"sec:{e}" for e in SECURITY_EVENT_LABELS} | set(ACTION_LABELS)
+    known = (known | {"deleted", "downloaded", "kept"}) - {"unkept"}
     for action in known:
         _event(db, action)
     found = [
@@ -443,7 +445,6 @@ def test_one_sitting_with_a_show_is_one_line(db):
     assert late.finished
     assert [(p.season_number, p.episode_number) for p in sitting.parts] == [(1, 1), (1, 2), (1, 3)]
     assert (sitting.started_at, sitting.created_at, sitting.finished) == (_at(0), _at(100), False)
-    assert play_item(sitting)["episode_range"] == "S1E1 to E3"
     assert play_item(sitting)["summary"] == "S1E1 to E3\u00a0·\u00a0stopped at 10 min of 1 h"
 
 
@@ -548,7 +549,7 @@ def test_episodes_not_in_a_row_are_only_counted(db):
         _plex(db, "ana", f"e{episode}", minutes, title="E", show="Lost", episode=episode)
     (play,) = _read(db, "ana", Filters(action="plays")).entries
     item = play_item(play)
-    assert (item["episode_range"], item["summary"]) == (None, "2 episodes")
+    assert item["summary"] == "2 episodes"
 
 
 def test_a_title_gone_from_the_library_is_still_a_play(db):
@@ -768,7 +769,6 @@ def test_a_file_removed_for_another_copy_reads_as_a_deletion_by_the_person(db):
     item = _build_item(event)
 
     assert (item["title"], item["action_label"]) == ("Film", "deleted for another copy")
-    assert item["badge_class"] == "badge-action-deleted"
 
 
 def test_the_ids_a_removal_keeps_to_ask_again_are_not_shown_in_history(db):
