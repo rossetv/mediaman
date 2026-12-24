@@ -14,7 +14,7 @@ from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory
 from mediaman.domain.mail import indexer_expiry
 from mediaman.platform.db import get_db
-from mediaman.web.routes.settings import engine_clients, engine_indexers
+from mediaman.web.routes.settings import engine_clients, engine_downloading, engine_indexers
 from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.engine.clients.test_checks import StubNzbget
 from tests.unit.web.test_engine_downloading_routes import StandIns
@@ -44,7 +44,9 @@ def _all_answer(fake_http, fake_response, monkeypatch, tmp_path):
 
 @pytest.fixture
 def client(app_factory, authed_client, conn):
-    app = app_factory(engine_indexers.router, engine_clients.router, conn=conn)
+    app = app_factory(
+        engine_indexers.router, engine_clients.router, engine_downloading.router, conn=conn
+    )
     return authed_client(app, conn, with_reauth=True)
 
 
@@ -62,6 +64,10 @@ def _new_indexer(client, **kw):
 def _new_client(client, **kw):
     body = {"name": "Box", "url": "http://nzbget.lan:6789", "password": PASSWORD} | kw
     return client.post("/api/engine/clients", json=body)
+
+
+def _page(client):
+    return client.get("/api/engine/downloading")
 
 
 # --- the gate and the door ---
@@ -100,25 +106,15 @@ def test_adding_changing_and_removing_an_indexer_each_tell_the_running_engine(cl
 def test_an_indexer_is_never_sent_back_with_its_key(client, conn, secret_key):
     resp = _new_indexer(client, categories=[2000, 5040])
     assert resp.status_code == 201
-    created = resp.json()["indexer"]
-    assert created["has_key"] is True
-    assert created["categories"] == [2000, 5040]
-    assert KEY not in resp.text
-    assert "api_key" not in created
-    stored = config_store.get_indexer(conn, secret_key, created["id"], with_secret=True)
+    indexer_id = resp.json()["indexer"]["id"]
+    page = _page(client)
+    (shown,) = page.json()["indexers"]
+    assert shown["has_key"] is True
+    assert shown["categories"] == [2000, 5040]
+    assert KEY not in resp.text + page.text
+    assert "api_key" not in shown
+    stored = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
     assert stored["api_key"] == KEY
-
-
-def test_an_indexer_is_answered_with_its_status(client, conn):
-    indexer_id = _new_indexer(client).json()["indexer"]["id"]
-    config_store.put_indexer_status(
-        conn, indexer_id, failure_count=3, last_failure_reason="timeout"
-    )
-    answer = client.put(f"/api/engine/indexers/{indexer_id}", json={})
-    status = answer.json()["indexer"]["status"]
-    assert status["failure_count"] == 3
-    assert status["last_failure_reason"] == "Its site is not answering."
-    assert status["disabled_until"] is None
 
 
 def test_an_empty_or_absent_key_keeps_the_stored_one(client, conn, secret_key):
@@ -128,7 +124,7 @@ def test_an_empty_or_absent_key_keeps_the_stored_one(client, conn, secret_key):
     assert client.put(url, json={"enabled": False}).status_code == 200
     row = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
     assert (row["name"], row["enabled"], row["api_key"]) == ("Renamed", False, KEY)
-    assert client.put(url, json={"api_key": "new-key-9"}).json()["indexer"]["has_key"] is True
+    assert client.put(url, json={"api_key": "new-key-9"}).status_code == 200
     row = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
     assert row["api_key"] == "new-key-9"
 
@@ -136,17 +132,19 @@ def test_an_empty_or_absent_key_keeps_the_stored_one(client, conn, secret_key):
 def test_an_expiry_date_is_taken_listed_kept_by_an_edit_and_cleared(
     client, conn, secret_key, monkeypatch
 ):
-    monkeypatch.setattr(indexer_expiry, "local_today", lambda conn: date(2027, 12, 24))
+    monkeypatch.setattr(indexer_expiry, "local_today", lambda conn, now=None: date(2027, 12, 24))
     created = _new_indexer(client, expires_on="2028-01-03").json()["indexer"]
-    assert (created["expires_on"], created["expires_in"]) == ("2028-01-03", 10)
+    (shown,) = _page(client).json()["indexers"]
+    assert (shown["expires_on"], shown["expires_in"]) == ("2028-01-03", 10)
     url = f"/api/engine/indexers/{created['id']}"
     # Typed with 10 days left: the 30 and 14 day notices are behind it.
     assert config_store.get_indexer(conn, secret_key, created["id"])["expiry_notice"] == 14
 
-    edited = client.put(url, json={"enabled": False}).json()["indexer"]
-    assert edited["expires_on"] == "2028-01-03"
+    client.put(url, json={"enabled": False})
+    assert _page(client).json()["indexers"][0]["expires_on"] == "2028-01-03"
 
-    cleared = client.put(url, json={"expires_on": None}).json()["indexer"]
+    client.put(url, json={"expires_on": None})
+    (cleared,) = _page(client).json()["indexers"]
     assert (cleared["expires_on"], cleared["expires_in"]) == (None, None)
 
 
@@ -166,7 +164,8 @@ def test_a_malformed_expiry_date_is_refused_and_nothing_changes(client, conn, se
 def test_a_daily_limit_can_be_cleared_with_null(client):
     indexer_id = _new_indexer(client, daily_query_limit=50).json()["indexer"]["id"]
     resp = client.put(f"/api/engine/indexers/{indexer_id}", json={"daily_query_limit": None})
-    assert resp.json()["indexer"]["daily_query_limit"] is None
+    assert resp.status_code == 200
+    assert _page(client).json()["indexers"][0]["daily_query_limit"] is None
 
 
 @pytest.mark.parametrize(
@@ -252,9 +251,8 @@ def test_one_level_stands_level_with_an_indexer_added_later(client, conn, secret
     assert _order(client, [[a, b, c]]).status_code == 200
 
     later = _new_indexer(client, name="delta", base_url="https://delta.example")
-    assert set(_priorities(client, conn, secret_key).values()) == {
-        later.json()["indexer"]["priority"]
-    }
+    priorities = _priorities(client, conn, secret_key)
+    assert set(priorities.values()) == {priorities[later.json()["indexer"]["id"]]}
 
 
 @pytest.mark.parametrize("wrong", ["missing", "unknown"])
@@ -296,21 +294,24 @@ def test_an_indexer_is_saved_while_the_stand_in_engine_runs(app_factory, authed_
 def test_a_client_is_never_sent_back_with_its_password(client, conn, secret_key):
     resp = _new_client(client, username="admin", category_tv="tv", priority_user=50)
     assert resp.status_code == 201
-    created = resp.json()["client"]
-    assert created["has_password"] is True
-    assert (created["username"], created["category_tv"], created["priority_user"]) == (
+    client_id = resp.json()["client"]["id"]
+    page = _page(client)
+    shown = page.json()["nzbget"]
+    assert shown["has_password"] is True
+    assert (shown["username"], shown["category_tv"], shown["priority_user"]) == (
         "admin",
         "tv",
         50,
     )
-    assert PASSWORD not in resp.text + client.get("/api/engine/clients").text
-    stored = config_store.get_client(conn, secret_key, created["id"], with_secret=True)
+    assert PASSWORD not in resp.text + page.text
+    stored = config_store.get_client(conn, secret_key, client_id, with_secret=True)
     assert stored["password"] == PASSWORD
 
 
-def test_a_client_without_a_password_says_so(client):
-    assert _new_client(client, password=None).json()["client"]["has_password"] is False
-    assert _new_client(client, password="").json()["client"]["has_password"] is False
+@pytest.mark.parametrize("none", [None, ""])
+def test_a_client_without_a_password_says_so(client, none):
+    assert _new_client(client, password=none).status_code == 201
+    assert _page(client).json()["nzbget"]["has_password"] is False
 
 
 def test_adding_an_nzbget_at_another_address_never_makes_a_second(client, conn, secret_key):
@@ -353,7 +354,7 @@ def test_a_client_is_saved_though_nzbget_keeps_no_history_so_the_page_can_say_so
 ):
     monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: _Usable(keep_history=0))
     assert _new_client(client).status_code == 201
-    assert client.get("/api/engine/clients").json()["clients"][0]["enabled"] is True
+    assert _page(client).json()["nzbget"]["enabled"] is True
 
 
 @pytest.mark.parametrize(
@@ -379,7 +380,7 @@ def test_a_client_can_be_removed_with_its_path_mappings(client, conn):
     client_id = _new_client(client).json()["client"]["id"]
     config_store.add_path_mapping(conn, client_id, "/downloads", "/data/dl")
     assert client.delete(f"/api/engine/clients/{client_id}").status_code == 200
-    assert client.get("/api/engine/clients").json()["clients"] == []
+    assert _page(client).json()["nzbget"] is None
     assert config_store.list_path_mappings(conn) == []
     assert client.delete(f"/api/engine/clients/{client_id}").status_code == 404
 

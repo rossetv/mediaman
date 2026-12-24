@@ -1,7 +1,7 @@
 """Admin JSON routes for the engine's Newznab indexers: add, change and remove.
 
 An address or a key is saved only once the indexer answers to it; a press that fails saves
-nothing. An indexer's api key is never sent back: a row carries ``has_key`` only. A change that
+nothing. An indexer's api key is never sent back: a save answers with the row's id. A change that
 leaves the key out, or sends it empty, keeps the stored one. Every route is absent while
 the engine is off.
 """
@@ -13,7 +13,7 @@ import re
 import sqlite3
 import threading
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -34,7 +34,6 @@ from mediaman.web.routes.settings.engine_common import (
     Secret,
     Url,
     indexers_changed,
-    keyed_ids,
     not_working,
     place,
     reauth_refusal,
@@ -52,8 +51,6 @@ router = APIRouter(prefix="/api/engine/indexers", dependencies=[Depends(require_
 
 #: What changing needs a recent password check: where the key is sent.
 _SENSITIVE = ("base_url", "api_path")
-_BOOLEANS = ("rss_enabled", "search_enabled", "enabled")
-_STATUS_TIMES = ("disabled_until", "last_rss_at", "last_search_at")
 #: Held while one is added, so that two presses never make two.
 _adding = threading.Lock()
 
@@ -137,20 +134,6 @@ def _null_field(fields: dict[str, Any]) -> str | None:
     )
 
 
-def _iso(value: object) -> str | None:
-    return value.isoformat() if isinstance(value, datetime) else None
-
-
-def _why(reason: str | None) -> str | None:
-    """The kept reason an indexer failed, as a sentence for a person."""
-    if not reason:
-        return reason
-    from mediaman.domain.engine.indexers.newznab import plain_failure
-
-    said = plain_failure(reason)
-    return said[:1].upper() + said[1:] + "."
-
-
 def _set_expiry(conn: sqlite3.Connection, indexer_id: int, day: str | None) -> None:
     from mediaman.domain.engine import config_store
     from mediaman.domain.mail import indexer_expiry
@@ -161,36 +144,6 @@ def _set_expiry(conn: sqlite3.Connection, indexer_id: int, day: str | None) -> N
         None if day is None else date.fromisoformat(day),
         indexer_expiry.local_today(conn),
     )
-
-
-def _shape(
-    row: dict[str, Any], keyed: set[int], status: dict[str, Any], today: date
-) -> dict[str, Any]:
-    out = {k: row[k] for k in ("id", "name", "base_url", "api_path", "categories", "priority")}
-    out.update({k: bool(row[k]) for k in _BOOLEANS})
-    out.update({k: row[k] for k in ("daily_query_limit", "daily_grab_limit", "added_at")})
-    out["has_key"] = row["id"] in keyed
-    out["expires_on"] = expires = row["expires_on"]
-    # Days are counted here, in the daily jobs' time zone, so the page and the mail agree.
-    out["expires_in"] = (date.fromisoformat(expires) - today).days if expires else None
-    out["status"] = {
-        "failure_count": status["failure_count"],
-        "last_failure_reason": _why(status["last_failure_reason"]),
-        **{k: _iso(status[k]) for k in _STATUS_TIMES},
-    }
-    return out
-
-
-def _one(conn: sqlite3.Connection, secret_key: str, indexer_id: int) -> dict[str, Any] | None:
-    from mediaman.domain.engine import config_store
-    from mediaman.domain.mail import indexer_expiry
-
-    row = config_store.get_indexer(conn, secret_key, indexer_id)
-    if row is None:
-        return None
-    keyed = keyed_ids(conn, "engine_indexers", "api_key")
-    status = config_store.get_indexer_status(conn, indexer_id)
-    return _shape(row, keyed, status, indexer_expiry.local_today(conn))
 
 
 def _place(base_url: str, api_path: str) -> tuple[tuple[str, str, str], str]:
@@ -367,7 +320,7 @@ def _save(
         if outcome.status == "ok":
             health_check.keep(conn, f"indexer_seen:{indexer_id}", now_iso())
     return respond_ok(
-        {"indexer": _one(conn, secret_key, indexer_id), "checked": asked},
+        {"indexer": {"id": indexer_id}, "checked": asked},
         status=201 if new else 200,
     )
 
@@ -379,7 +332,7 @@ def add_indexer(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Add an indexer once it answers; ``{"ok": true, "indexer": {...}}`` with status 201.
+    """Add an indexer once it answers; ``{"ok": true, "indexer": {"id": ...}}`` with status 201.
     One already saved at the same address is changed instead, keeping its name, with status
     200. One that does not work is refused with 422 ``not_working`` and its ``field``."""
     from mediaman.domain.engine import config_store

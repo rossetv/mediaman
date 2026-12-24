@@ -125,7 +125,7 @@ def test_a_login_saved_while_mediaman_restarts_nzbget_is_tried_until_it_is_back(
     saved = api.put(f"{CLIENTS}/{client}", json={"username": "b"})
 
     nzbget._down = 0
-    row = api.get(CLIENTS).json()["clients"][0]
+    row = api.get(DOWNLOADING).json()["nzbget"]
     if silent == 2:
         assert (saved.status_code, row["username"]) == (200, "b")
     else:

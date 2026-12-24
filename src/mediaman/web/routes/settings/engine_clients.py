@@ -1,9 +1,8 @@
-"""Admin JSON routes for the engine's download clients: list, add, change and remove.
+"""Admin JSON routes for the engine's download clients: add, change and remove.
 
 NZBGet is the one kind. An address or a login is saved only once NZBGet answers to it; a
-press that fails saves nothing. A client's password is never sent back: a row carries
-``has_password`` only, and a change that leaves it out, or sends it empty, keeps the stored
-one. Every route is absent while the engine is off.
+press that fails saves nothing. A client's password is never sent back: a save answers
+with the row's id. A change that leaves it out, or sends it empty, keeps the stored one. Every route is absent while the engine is off.
 """
 
 from __future__ import annotations
@@ -30,7 +29,6 @@ from mediaman.web.routes.settings.engine_common import (
     Name,
     Secret,
     Url,
-    keyed_ids,
     not_working,
     place,
     reauth_refusal,
@@ -43,7 +41,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/engine/clients", dependencies=[Depends(require_engine)])
 
-_KINDS = ("movie", "tv", "anime")
 #: Held while one is added, so that two presses never make two.
 _adding = threading.Lock()
 #: How long an NZBGet that mediaman itself restarts just now is given to answer.
@@ -102,24 +99,6 @@ class _ClientNew(_Client):
     url: Url
 
 
-def _shape(row: dict[str, Any], keyed: set[int]) -> dict[str, Any]:
-    out = {k: row[k] for k in ("id", "kind", "name", "url", "priority_user", "priority_auto")}
-    out["username"] = row["username"] or ""
-    out["enabled"] = bool(row["enabled"])
-    for kind in _KINDS:
-        out[f"category_{kind}"] = row[f"category_{kind}"] or ""
-    out["has_password"] = row["id"] in keyed
-    return out
-
-
-def _one(conn: sqlite3.Connection, secret_key: str, client_id: int) -> dict[str, Any] | None:
-    from mediaman.domain.engine import config_store
-
-    row = config_store.get_client(conn, secret_key, client_id)
-    keyed = keyed_ids(conn, "engine_download_clients", "password")
-    return None if row is None else _shape(row, keyed)
-
-
 def _bad(message: str) -> JSONResponse:
     return respond_err("invalid", status=422, message=message)
 
@@ -127,17 +106,6 @@ def _bad(message: str) -> JSONResponse:
 def _without_nulls(fields: dict[str, Any]) -> str | None:
     """The first field sent as null; a client has no field that can be cleared that way."""
     return next((k for k, v in fields.items() if v is None), None)
-
-
-@router.get("")
-def list_clients(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """``{"ok": true, "clients": [...]}``, each client with ``has_password``."""
-    from mediaman.domain.engine import config_store
-
-    conn = get_db()
-    keyed = keyed_ids(conn, "engine_download_clients", "password")
-    rows = config_store.list_clients(conn, request.app.state.config.secret_key)
-    return respond_ok({"clients": [_shape(r, keyed) for r in rows]})
 
 
 def _saved_password(conn: sqlite3.Connection, secret_key: str, client_id: int) -> str | None:
@@ -229,7 +197,7 @@ def _save(
         except KeyError:
             return not_found()
     nzbget_right.look(secret_key)
-    return respond_ok({"client": _one(conn, secret_key, client_id)}, status=201 if new else 200)
+    return respond_ok({"client": {"id": client_id}}, status=201 if new else 200)
 
 
 @router.post("")
@@ -239,7 +207,7 @@ def add_client(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Add a client once NZBGet answers; ``{"ok": true, "client": {...}}`` with status 201.
+    """Add a client once NZBGet answers; ``{"ok": true, "client": {"id": ...}}`` with status 201.
     One already saved at the same address is changed instead, with status 200; while one is
     saved, another address is refused with 409 ``already_connected``. One that does
     not work is refused with 422 ``not_working`` and its ``field``."""
