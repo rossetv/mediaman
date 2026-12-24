@@ -342,6 +342,7 @@ class ScanEngine:
                 self._conn, read.listed, lib_set, listed_since=self._started_at
             )
             self._conn.commit()
+        begin_write(self._conn)
         repository.restore_progress(self._conn)
         self._settle_keeps()
         begin_write(self._conn)
@@ -568,6 +569,7 @@ class ScanEngine:
             summary["removed"] += remove_orphans(
                 self._conn, seen, lib_set, listed_since=self._started_at
             )
+        begin_write(self._conn)
         repository.restore_progress(self._conn)
         self._conn.commit()
 
