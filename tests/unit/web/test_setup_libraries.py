@@ -471,8 +471,7 @@ def test_empty_folders_saved_are_used_at_once_and_told_of_in_one_line(
 
     answer = _save(client, ("1", "movie", folders["films"]), ("2", "tv", folders["telly"]))
 
-    [line] = answer.json()["said"]
-    assert folders["films"] in line and folders["telly"] in line
+    assert answer.json()["said"] == ["Your library folders are empty now. New titles go there."]
     assert (Path(folders["films"]) / ".mediaman-root").is_file()
     assert (Path(folders["telly"]) / ".mediaman-root").is_file()
     assert presence.away(conn) == []

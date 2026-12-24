@@ -454,7 +454,7 @@ def test_an_empty_folder_saved_is_used_at_once_with_a_sentence_and_no_question(a
     [root] = saved["roots"]
     assert (films / presence.MARKER).is_file() and presence.away(conn) == []
     assert not (root["unmarked"] or root["away"])
-    assert len(saved["said"]) == 1 and str(films) in saved["said"][0]
+    assert saved["said"] == ["Your library folder is empty now. New titles go there."]
 
 
 def test_a_folder_emptied_by_hand_is_used_again_once_it_is_saved_again(api, conn, tmp_path):
