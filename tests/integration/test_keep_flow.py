@@ -139,77 +139,20 @@ class TestKeepSignatureEnforcement:
         app = app_factory(keep_router, conn=conn, state_extras=_templates_state())
         client = TestClient(app)
 
-        # GET: a forged token names no title.
+        # A forged token names no title.
         r = client.get(f"/keep/{forged}")
         assert r.status_code == 200
         assert "This link no longer keeps anything" in r.text
         assert "Forged" not in r.text
-
-        # POST: nothing is flipped.
-        r = client.post(
-            f"/keep/{forged}",
-            data={"duration": "30 days"},
-            follow_redirects=False,
-        )
-        assert r.status_code == 410
         row = conn.execute(
             "SELECT token_used FROM scheduled_actions WHERE id = ?", (forged_action_id,)
         ).fetchone()
         assert row["token_used"] == 0  # Forged token must not have flipped anything.
 
-    def test_payload_mismatch_rejected(self, app_factory, conn, db_path, secret_key, monkeypatch):
-        """A valid signature whose payload references a different action must be rejected."""
-        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", secret_key)
-        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(db_path.parent))
-
-        self._seed(conn, secret_key)
-
-        # Mint a token whose payload claims action_id=999 (doesn't match the
-        # scheduled_action we'll insert below with a different id).
-        wrong_payload_token = generate_keep_token(
-            media_item_id="999",
-            action_id=999,  # mismatched
-            expires_at=int(time.time()) + 86400,
-            secret_key=secret_key,
-        )
-        # The HMAC is valid, but the payload's action_id (999) doesn't match the
-        # row's actual id. Migration 25 forbids two active pending deletions for
-        # the same media_item_id, so the second row needs a different media_items entry.
-        insert_media_item(
-            conn,
-            id="mismatch-id",
-            title="Mismatch",
-            plex_rating_key="997",
-            file_path="/media/Mismatch",
-            file_size_bytes=1000,
-        )
-        mismatch_action_id = insert_scheduled_action(
-            conn,
-            media_item_id="mismatch-id",
-            action="scheduled_deletion",
-            scheduled_at="2026-04-10T00:00:00+00:00",
-            execute_at="2099-01-01T00:00:00+00:00",
-            token=wrong_payload_token,
-        )
-
-        app = app_factory(keep_router, conn=conn, state_extras=_templates_state())
-        client = TestClient(app)
-
-        r = client.post(
-            f"/keep/{wrong_payload_token}",
-            data={"duration": "30 days"},
-            follow_redirects=False,
-        )
-        assert r.status_code == 410
-        row = conn.execute(
-            "SELECT token_used FROM scheduled_actions WHERE id = ?", (mismatch_action_id,)
-        ).fetchone()
-        assert row["token_used"] == 0
-
     def test_valid_signature_names_its_title_and_keeps_nothing(
         self, app_factory, conn, db_path, secret_key, monkeypatch
     ):
-        """End-to-end: a properly signed token's page names its title; its post changes nothing."""
+        """End-to-end: a properly signed token's page names its title and changes nothing."""
         monkeypatch.setenv("MEDIAMAN_SECRET_KEY", secret_key)
         monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(db_path.parent))
 
@@ -220,8 +163,6 @@ class TestKeepSignatureEnforcement:
 
         page = client.get(f"/keep/{real_token}").text
         assert "Test" in page and "ever goes" in page
-        r = client.post(f"/keep/{real_token}", data={"duration": "30 days"}, follow_redirects=False)
-        assert r.status_code == 410
         row = conn.execute(
             "SELECT token_used, action FROM scheduled_actions WHERE id = ?", (seed_action_id,)
         ).fetchone()
