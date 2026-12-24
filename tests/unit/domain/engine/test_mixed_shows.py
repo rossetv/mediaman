@@ -1307,6 +1307,21 @@ def test_a_chosen_release_loses_a_mark_that_holds_no_more(home):
     assert store.get_episode_file(home.conn, ours)["other_show_state"] is None
 
 
+def test_a_file_a_person_moved_here_is_never_the_show_it_came_from_whatever_its_guide_says(home):
+    home.outside()
+    file = home.video("new", 1)
+    home.conn.execute(
+        "UPDATE engine_episode_files SET other_show = ?, other_show_why = 'moved' WHERE id = ?",
+        (NEWER, file),
+    )
+    home.conn.commit()
+
+    assert home.look_over() == 0
+    assert namesakes.replace_wrong(home.conn) == 0
+    row = store.get_episode_file(home.conn, file)
+    assert (row["other_show_state"], row["other_show_why"]) == (None, "moved")
+
+
 def _without_its_guide(home):
     """The newer show is in the library, and its episodes are yet to be read."""
     home.add_newer()

@@ -93,6 +93,9 @@ WRONG = "replace"
 DOUBT = "unsure"
 #: Nothing tells whose it is, among files of its season that are mostly the other show's.
 BESIDE = "beside"
+#: No state but why a file has none (other_show_why): a person moved it here from the show it is noted
+#: with, so that one is out of the question. Files on record have it; nothing writes it any more.
+MOVED = "moved"
 #: It runs as long as two episodes of this show, and as one of the other.
 DOUBLE = "double"
 #: No other show's: its release is tagged in languages nobody asked for (``library.dubbed``).
@@ -423,7 +426,17 @@ class File:
     @property
     def kept(self) -> bool:
         """Whether a person has said that it is this show's."""
-        return bool(self.row["other_show_state"] == KEPT)
+        row = self.row
+        if row["other_show_state"] is None:
+            return row["other_show_why"] in (BESIDE, MOVED)
+        return bool(row["other_show_state"] == KEPT)
+
+    def is_settled(self, label: str | None) -> bool:
+        """Whether a person's answer took the show of that *label* out of the question."""
+        row = self.row
+        if row["other_show_state"] is not None or row["other_show_why"] != MOVED:
+            return False
+        return label is None or label == row["other_show"]
 
     @property
     def length_tells(self) -> bool:
@@ -555,6 +568,8 @@ def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
         state, season = file.row["other_show_state"], min(file.places)[0]
         if file.said or state not in (None, BESIDE):
             continue
+        if state is None and file.kept:
+            continue
         group = _group(file)
         label = file.row["other_show"] if state else by_group.get(group) or whose.get(season)
         if label is None or (state is None and group in own_groups):
@@ -661,6 +676,8 @@ def _judge_all(
             if should_stop():
                 break  # perhaps before all was read that speaks
         label = None if other is None else other.label
+        if file.is_settled(label):
+            continue
         if was in (TAKEN, BESIDE, DUBBED) and now not in AGAINST:
             continue  # as little tells of it as when it came, or what is beside it is judged after
         changed = (now, label) != (was, file.row["other_show"])
