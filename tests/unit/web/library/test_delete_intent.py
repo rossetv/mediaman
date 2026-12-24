@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -30,7 +29,6 @@ from mediaman.web.repository.delete_intents import (
 from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
-from mediaman.web.routes.scan import router as scan_router
 from tests.helpers.factories import insert_scheduled_action
 from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.library_index import library_movies
@@ -777,25 +775,6 @@ class TestReconcileBeforeAScan:
 
         scan_jobs._run_scheduled_scan("0123456789abcdef" * 4)
 
-        assert open_at_scan == [0]
-
-    def test_a_manual_scan_starts_with_it(
-        self, app_factory, authed_client, conn, db_path, monkeypatch
-    ):
-        self._leave_open(conn, hours=2)
-        open_at_scan, scanned = [], threading.Event()
-
-        def scan(c, *args, **kwargs):
-            open_at_scan.append(self._open(c))
-            scanned.set()
-            return {}
-
-        monkeypatch.setattr("mediaman.domain.library.scanner.runner.run_scan_from_db", scan)
-        app = app_factory(scan_router, conn=conn, state_extras={"db_path": str(db_path)})
-
-        assert authed_client(app, conn).post("/api/scan/trigger").status_code == 200
-
-        assert scanned.wait(timeout=5)
         assert open_at_scan == [0]
 
     def test_a_delete_still_in_flight_is_left_to_its_request(self, conn):

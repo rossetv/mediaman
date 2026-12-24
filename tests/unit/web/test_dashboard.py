@@ -1,66 +1,15 @@
-"""The storage panel's smaller endpoints and the reads under them: the reclaimed chart, the redownload window, and the media folder's cached reading."""
+"""The storage panel's smaller reads: the redownload window, and the media folder's cached reading."""
 
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 
 from fastapi.templating import Jinja2Templates
-from fastapi.testclient import TestClient
 
-from mediaman.web.routes.dashboard import router as dashboard_router
 from tests.helpers.factories import insert_audit_log
-
-
-class TestApiDashboardReclaimedChart:
-    def test_chart_counts_evictions_with_deletions(self, app_factory, authed_client, conn):
-        client = authed_client(app_factory(dashboard_router, conn=conn), conn)
-        now = datetime.now(UTC)
-        for action, space in (("deleted", 100), ("evicted", 200), ("evicted_trial", 400)):
-            insert_audit_log(
-                conn, action=action, space_reclaimed_bytes=space, created_at=now, media_item_id="m"
-            )
-
-        weeks = client.get("/api/dashboard/reclaimed-chart").json()["weeks"]
-
-        assert [w["reclaimed_bytes"] for w in weeks] == [300]
-
-    def test_chart_requires_auth(self, app_factory, conn):
-        app = app_factory(dashboard_router, conn=conn)
-        client = TestClient(app, raise_server_exceptions=True)
-        resp = client.get("/api/dashboard/reclaimed-chart")
-        assert resp.status_code == 401
-
-    def test_chart_empty(self, app_factory, authed_client, conn):
-        app = app_factory(dashboard_router, conn=conn)
-        client = authed_client(app, conn)
-        resp = client.get("/api/dashboard/reclaimed-chart")
-        assert resp.status_code == 200
-        assert resp.json() == {"weeks": []}
-
-    def test_chart_aggregates_by_week(self, app_factory, authed_client, conn):
-        app = app_factory(dashboard_router, conn=conn)
-        client = authed_client(app, conn)
-        # Two deletions in the same week
-        now = datetime.now(UTC)
-        for space in (100, 200):
-            insert_audit_log(
-                conn,
-                media_item_id=f"m-{space}",
-                action="deleted",
-                space_reclaimed_bytes=space,
-                created_at=now,
-            )
-        resp = client.get("/api/dashboard/reclaimed-chart")
-        assert resp.status_code == 200
-        weeks = resp.json()["weeks"]
-        assert len(weeks) == 1
-        assert weeks[0]["reclaimed_bytes"] == 300
-        assert re.match(r"\d{4}-W\d{2}", weeks[0]["week"])
-        assert isinstance(weeks[0]["reclaimed"], str)
 
 
 class TestFetchRedownloadAuditRowsBounded:
@@ -133,24 +82,3 @@ class TestJsonDataAttributesRoundTrip:
         parser = _AdminData()
         parser.feed(str(html))
         assert parser.found == [admin]
-
-
-class TestReclaimedChartIsoWeeks:
-    def test_new_year_week_is_one_bucket_and_labels_sort_across_years(self, conn):
-        from mediaman.web.repository.dashboard import fetch_reclaimed_chart
-
-        # Mon 30 Dec 2024 and Wed 1 Jan 2025 are both ISO week 2025-W01.
-        for day, size in (("2024-12-30", 1), ("2025-01-01", 2), ("2025-01-08", 4)):
-            insert_audit_log(
-                conn,
-                action="deleted",
-                space_reclaimed_bytes=size,
-                created_at=f"{day}T10:00:00+00:00",
-            )
-
-        weeks = fetch_reclaimed_chart(conn, limit=12)
-
-        assert [(w.week, w.reclaimed_bytes) for w in weeks] == [
-            ("2025-W02", 4),
-            ("2025-W01", 3),
-        ]

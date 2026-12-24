@@ -1402,7 +1402,7 @@ def test_starting_for_a_tv_still_checks_the_session(whole, conn):
         "/api/cast/x/seg",
         "/api/cast/x/index.m3u8/",
         "/api/cast/x/../../watch/progress",
-        "/api/cast/x/seg/../../../account/avatar",
+        "/api/cast/x/seg/../../../account/plex",
         "/x/api/cast/x/index.m3u8",
     ],
 )

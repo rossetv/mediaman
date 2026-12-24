@@ -19,7 +19,6 @@ _ROUTES = [
     ("delete", "/api/users/{}", None),
     ("patch", "/api/users/{}/role", {"role": "viewer"}),
     ("patch", "/api/users/{}/email", {"email": "a@example.com"}),
-    ("post", "/api/users/{}/unlock", None),
     ("delete", "/api/users/{}/plex-link", None),
     ("get", "/api/search/assist/runs/{}", None),
     ("delete", "/api/search/assist/runs/{}", None),
@@ -56,7 +55,7 @@ def test_an_id_past_the_largest_sqlite_takes_is_refused_as_malformed(client, met
 @pytest.mark.parametrize(
     ("method", "url", "body", "status"),
     # Deleting no such user keeps its own answer, shared with deleting yourself.
-    [(*_ROUTES[0], 400), *((*route, 404) for route in _ROUTES[1:5]), (*_ROUTES[6], 404)],
+    [(*_ROUTES[0], 400), *((*route, 404) for route in _ROUTES[1:4]), (*_ROUTES[5], 404)],
 )
 def test_the_largest_id_sqlite_takes_is_still_answered_as_no_such_row(
     client, method, url, body, status

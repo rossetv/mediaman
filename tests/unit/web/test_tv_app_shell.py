@@ -238,7 +238,7 @@ def test_a_field_keeps_delete_escape_and_enter_but_the_remotes_back_still_goes_b
 def test_app_requests_carry_the_token_and_only_a_missing_viewer_goes_to_people() -> None:
     out = _run("api")
     assert out["home"] == {"method": "GET", "token": "tok"}
-    assert out["got"] == [404, [409, "viewer_gone"]] and out["keep"] == {"ref": "r1"}
+    assert out["got"] == [404, [409, "viewer_gone"]] and out["sent"] == {"ref": "r1"}
     assert out["log"] == ["home", "gone viewer_gone"]
     # An app route's 404 never unpairs the TV.
     assert out["token"] == "tok" and out["polled"] == "tok"

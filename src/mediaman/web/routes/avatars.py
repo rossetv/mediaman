@@ -76,12 +76,6 @@ def _tidy(conn: sqlite3.Connection, unused: str | None) -> None:
     files.sweep(where, avatars.file_names(conn))
 
 
-@router.get("/api/account/avatar")
-def api_my_avatar(username: str = Depends(get_current_user)) -> JSONResponse:
-    conn = get_db()
-    return _view(conn, _user_id(conn, username))
-
-
 @router.put("/api/account/avatar")
 def api_choose_avatar(body: _ChooseBody, username: str = Depends(get_current_user)) -> JSONResponse:
     conn = get_db()

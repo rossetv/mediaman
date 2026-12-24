@@ -12,7 +12,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import NamedTuple
 
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
@@ -328,45 +328,11 @@ def fetch_media_type_sizes(conn: sqlite3.Connection) -> dict[str, int]:
     return {r["media_type"]: int(r["total"] or 0) for r in rows}
 
 
-@dataclass(frozen=True)
-class ReclaimedWeek:
-    week: str
-    reclaimed_bytes: int
-
-
-def fetch_reclaimed_chart(conn: sqlite3.Connection, *, limit: int) -> list[ReclaimedWeek]:
-    rows = conn.execute(
-        """
-        SELECT
-            date(created_at, '-6 days', 'weekday 1') AS week_start,
-            SUM(space_reclaimed_bytes)     AS reclaimed_bytes
-        FROM audit_log
-        WHERE action IN ('deleted', 'evicted', 'delete_failed')
-          AND space_reclaimed_bytes IS NOT NULL
-        GROUP BY week_start
-        ORDER BY week_start DESC
-        LIMIT ?
-        """,
-        (limit,),
-    ).fetchall()
-    # Grouped by the Monday that starts each ISO week, so the New Year week is
-    # one bucket; the label is the ISO year-week of that Monday.
-    return [
-        ReclaimedWeek(
-            week="{}-W{:02d}".format(*date.fromisoformat(r["week_start"]).isocalendar()[:2]),
-            reclaimed_bytes=int(r["reclaimed_bytes"] or 0),
-        )
-        for r in rows
-        if r["week_start"] is not None
-    ]
-
-
 __all__ = [
     "EvictedRow",
     "Held",
     "NoticeRow",
     "PrunedPlace",
-    "ReclaimedWeek",
     "RedownloadAuditRow",
     "StorageMark",
     "TitleFacts",
@@ -377,7 +343,6 @@ __all__ = [
     "fetch_media_type_sizes",
     "fetch_notices",
     "fetch_pruned_places",
-    "fetch_reclaimed_chart",
     "fetch_redownload_audit_rows",
     "fetch_title_facts",
     "last_press",

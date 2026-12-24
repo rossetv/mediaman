@@ -1,6 +1,6 @@
-"""Library JSON API endpoints (/api/library and /api/media/...), package root.
+"""Library JSON API endpoints (/api/media/...), package root.
 
-This module holds the keep and library-list routes plus the _KEEP_LIMITER
+This module holds the keep route plus the _KEEP_LIMITER
 singleton. The redownload and delete routes live in the .redownload and .delete
 submodules, whose sub-routers are mounted here.
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, Form, Query
+from fastapi import APIRouter, Depends, Form
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
@@ -19,12 +19,6 @@ from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.kept import KeepRow
-from mediaman.web.repository.library_query import (
-    VALID_SORTS,
-    VALID_TYPES,
-    fetch_library,
-    fetch_stats,
-)
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.kept_show import keep_changed
 from mediaman.web.routes.library_api.delete import router as _delete_router
@@ -46,36 +40,6 @@ _KEEP_LIMITER = RateLimiter(
     max_per_day=500,
     key="actor",
 )
-
-
-@router.get("/api/library")
-def api_library(
-    q: str = "",
-    type: str = "",
-    sort: str = "added_desc",
-    page: int = Query(default=1, ge=1),
-    per_page: int = Query(default=20, ge=1, le=100),
-    username: str = Depends(get_current_admin),
-) -> JSONResponse:
-    conn = get_db()
-    sort = sort if sort in VALID_SORTS else "added_desc"
-    media_type = type if type in VALID_TYPES else ""
-
-    items, total = fetch_library(
-        conn, q=q, media_type=media_type, sort=sort, page=page, per_page=per_page
-    )
-    total_pages = max(1, (total + per_page - 1) // per_page)
-
-    return JSONResponse(
-        {
-            "items": items,
-            "total": total,
-            "page": page,
-            "per_page": per_page,
-            "total_pages": total_pages,
-            "stats": fetch_stats(conn),
-        }
-    )
 
 
 @router.post("/api/media/{media_id}/keep")

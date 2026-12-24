@@ -1,24 +1,20 @@
-"""Deletes, recommendations, keep links and download polls over their limits, and a title TMDB
-is too busy to answer, are refused in plain words that say how long to wait."""
+"""Deletes, recommendations, keep links and download polls over their limits are refused in
+plain words that say how long to wait."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from unittest.mock import patch
 
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.library import browse
-from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.web.routes import keep, library_api
+from mediaman.web.routes import library_api
 from mediaman.web.routes.download import status, submit
 from mediaman.web.routes.library_api import delete, redownload
 from mediaman.web.routes.recommended import api as recommended
-from mediaman.web.routes.search import detail
 from mediaman.web.routes.search import download as search_download
 from tests.helpers.fake_engine import FakeEngine
 
@@ -48,7 +44,6 @@ _FILM = {"media_type": "movie", "tmdb_id": 1, "title": "Salt"}
             "/api/watch/picks/1/download",
             {},
         ),
-        (keep, "_KEEP_POST_LIMITER", "ip", "POST", "/api/keep/tok/forever", {}),
         (
             status,
             "_DOWNLOAD_STATUS_LIMITER",
@@ -112,20 +107,3 @@ def test_a_request_over_its_limit_says_how_long_to_wait(
 
     assert resp.status_code == 429, resp.text
     assert resp.json()["message"] == _WAIT
-
-
-class _BusyTmdb:
-    token = "t"
-
-    def details(self, *_a):
-        raise watch_catalog.TmdbBusy("busy")
-
-
-def test_a_search_title_tmdb_is_too_busy_for_says_so(app_factory, authed_client, conn):
-    client = authed_client(app_factory(detail.router, conn=conn), conn)
-
-    with patch.object(browse.TmdbClient, "from_db", return_value=_BusyTmdb()):
-        resp = client.get("/api/search/detail/movie/1")
-
-    assert resp.status_code == 429, resp.text
-    assert resp.json()["message"] == "TMDB is busy. Try again in a minute."

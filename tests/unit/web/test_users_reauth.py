@@ -1,11 +1,10 @@
-"""Reauth-gate, password-change throttling, and admin-unlock tests for
+"""Reauth-gate and password-change throttling tests for
 `mediaman.web.routes.users`.
 
 Covers the high-impact paths:
 - POST /api/users without recent reauth must be rejected.
 - POST /api/auth/reauth establishes a recent-reauth ticket.
 - Password-change attempts feed the reauth-namespace lockout.
-- POST /api/users/{id}/unlock requires reauth and clears the lock.
 - Audit-in-transaction: a failing audit insert rolls back the mutation.
 """
 
@@ -14,7 +13,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.auth.login_lockout import is_locked_out, login_ip_key, record_failure
+from mediaman.domain.auth.login_lockout import is_locked_out
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import (
     REAUTH_LOCKOUT_PREFIX,
@@ -37,14 +36,6 @@ def _build(app_factory, authed_client, conn, *, with_reauth: bool = False):
     client = authed_client(app, conn, with_reauth=with_reauth)
     token = client.cookies.get(HOST_SESSION_COOKIE)
     return client, token
-
-
-_OTHER_KEY = login_ip_key("other", "203.0.113.7")
-
-
-def _make_other_user(conn, username: str = "other", password: str = "OtherPass!99") -> int:
-    create_user(conn, username, password, enforce_policy=False)
-    return conn.execute("SELECT id FROM admin_users WHERE username=?", (username,)).fetchone()["id"]
 
 
 @pytest.fixture(autouse=True)
@@ -227,99 +218,6 @@ class TestChangePasswordThrottling:
             "SELECT failure_count FROM login_failures WHERE username = 'admin'"
         ).fetchone()
         assert plain is None
-
-
-class TestAdminUnlockEndpoint:
-    def test_unlock_requires_auth(self, app_factory, conn):
-        app = app_factory(users_router, conn=conn)
-        client = TestClient(app, raise_server_exceptions=True)
-        resp = client.post("/api/users/1/unlock")
-        assert resp.status_code == 401
-
-    def test_unlock_requires_recent_reauth(self, app_factory, authed_client, conn):
-        client, _ = _build(app_factory, authed_client, conn, with_reauth=False)
-        target_id = _make_other_user(conn)
-
-        # Lock the target by recording 5 failures.
-        for _ in range(5):
-            record_failure(conn, _OTHER_KEY)
-
-        resp = client.post(f"/api/users/{target_id}/unlock")
-        assert resp.status_code == 403
-        assert resp.json()["reauth_required"] is True
-        # The lock is still in place.
-        assert is_locked_out(conn, _OTHER_KEY) is True
-
-    def test_unlock_clears_the_lock(self, app_factory, authed_client, conn):
-        client, _ = _build(app_factory, authed_client, conn, with_reauth=True)
-        target_id = _make_other_user(conn)
-
-        for _ in range(5):
-            record_failure(conn, _OTHER_KEY)
-        assert is_locked_out(conn, _OTHER_KEY) is True
-
-        resp = client.post(f"/api/users/{target_id}/unlock")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert body["had_lock"] is True
-        assert is_locked_out(conn, _OTHER_KEY) is False
-
-    def test_unlock_log_line_cannot_be_split_by_a_newline_in_the_name(
-        self, app_factory, authed_client, conn, caplog
-    ):
-        client, _ = _build(app_factory, authed_client, conn, with_reauth=True)
-        target_id = _make_other_user(conn, "bob\r\nWARNING forged")
-        with caplog.at_level("INFO"):
-            resp = client.post(f"/api/users/{target_id}/unlock")
-        assert resp.status_code == 200
-        msg = next(r.getMessage() for r in caplog.records if "user.unlocked" in r.getMessage())
-        assert "\n" not in msg
-        assert "\r" not in msg
-
-    def test_unlock_reports_no_lock_when_only_failures_were_counted(
-        self, app_factory, authed_client, conn
-    ):
-        client, _ = _build(app_factory, authed_client, conn, with_reauth=True)
-        target_id = _make_other_user(conn)
-        record_failure(conn, _OTHER_KEY)
-
-        resp = client.post(f"/api/users/{target_id}/unlock")
-
-        assert resp.status_code == 200
-        assert resp.json()["had_lock"] is False
-        assert conn.execute("SELECT COUNT(*) FROM login_failures").fetchone()[0] == 0
-
-    def test_unlock_refuses_self(self, app_factory, authed_client, conn):
-        client, _ = _build(app_factory, authed_client, conn, with_reauth=True)
-        admin_id = conn.execute("SELECT id FROM admin_users WHERE username='admin'").fetchone()[
-            "id"
-        ]
-
-        resp = client.post(f"/api/users/{admin_id}/unlock")
-        assert resp.status_code == 400
-
-    def test_unlock_unknown_id_returns_404(self, app_factory, authed_client, conn):
-        client, _ = _build(app_factory, authed_client, conn, with_reauth=True)
-
-        resp = client.post("/api/users/99999/unlock")
-        assert resp.status_code == 404
-
-    def test_unlock_writes_security_audit_row(self, app_factory, authed_client, conn):
-        client, _ = _build(app_factory, authed_client, conn, with_reauth=True)
-        target_id = _make_other_user(conn)
-
-        for _ in range(5):
-            record_failure(conn, _OTHER_KEY)
-
-        client.post(f"/api/users/{target_id}/unlock")
-
-        rows = conn.execute(
-            "SELECT action, detail FROM audit_log WHERE action = 'sec:user.unlocked'"
-        ).fetchall()
-        assert len(rows) == 1
-        assert "actor=admin" in rows[0]["detail"]
-        assert "other" in rows[0]["detail"]
 
 
 class TestCreateUserAuditInTransaction:

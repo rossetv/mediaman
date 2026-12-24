@@ -1,5 +1,5 @@
-"""The Keep link of an email sent before eviction: its token is still verified, and its page and
-posts keep nothing."""
+"""The Keep link of an email sent before eviction: its token is still verified, and its page keeps
+nothing."""
 
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.keep import (
     _KEEP_GET_LIMITER,
-    _KEEP_POST_LIMITER,
 )
 from mediaman.web.routes.keep import router as keep_router
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
@@ -204,23 +203,6 @@ class TestLookupVerifiedAction:
         assert row.added_at  # NOT NULL in schema — always populated
 
 
-class TestKeepLimiters:
-    """GET and POST must have independent rate-limit counters."""
-
-    def test_get_and_post_limiters_are_separate_objects(self):
-        assert _KEEP_GET_LIMITER is not _KEEP_POST_LIMITER
-
-    def test_exhausting_get_limiter_does_not_block_post_limiter(self):
-        # Drain the GET limiter to its cap.
-        test_ip = "10.99.0.1"
-        while _KEEP_GET_LIMITER.check(test_ip):
-            pass
-        # GET is now exhausted for this IP.
-        assert _KEEP_GET_LIMITER.check(test_ip) is False
-        # POST limiter must still accept the same IP — counters are independent.
-        assert _KEEP_POST_LIMITER.check(test_ip) is True
-
-
 def _client(conn: sqlite3.Connection) -> TestClient:
     app = FastAPI()
     app.include_router(keep_router)
@@ -376,48 +358,6 @@ class TestKeepPage:
 
         assert resp.status_code == 429
         assert resp.headers["Retry-After"] == "60"
-
-
-class TestKeepPostsKeepNothing:
-    def test_the_old_page_s_form_shows_the_page_and_changes_nothing(self, conn):
-        _insert_media_item(conn)
-        action_id = _insert_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-
-        resp = _client(conn).post(f"/keep/{token}", data={"duration": "30 days"}, headers=_HTML)
-
-        assert resp.status_code == 410
-        assert resp.headers["content-type"].startswith("text/html")
-        assert _RETIRED in resp.text
-        assert _unchanged(conn, action_id)
-
-    def test_a_caller_that_is_no_page_is_told_in_the_envelope(self, conn):
-        _insert_media_item(conn)
-        action_id = _insert_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-
-        resp = _client(conn).post(f"/keep/{token}", data={"duration": "30 days"})
-
-        assert resp.status_code == 410
-        assert resp.json()["error"] == "keep_retired"
-        assert _unchanged(conn, action_id)
-
-    def test_an_admin_s_forever_keeps_nothing(self, conn, authed_client):
-        _insert_media_item(conn)
-        action_id = _insert_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-        client = authed_client(_client(conn).app, conn)
-
-        resp = client.post(f"/api/keep/{token}/forever")
-
-        assert resp.status_code == 410
-        assert _unchanged(conn, action_id)
-
-    def test_forever_still_asks_for_an_admin(self, conn):
-        _insert_media_item(conn)
-        token = _make_keep_token(conn, "mi1", _insert_action(conn))
-
-        assert _client(conn).post(f"/api/keep/{token}/forever").status_code == 401
 
 
 class TestKeepTokenHash:

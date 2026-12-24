@@ -171,9 +171,9 @@ def test_smoke_a_download_goes_queued_downloading_ready(watch_app: WatchApp) -> 
         (row,) = _api(watch_app, "/api/downloads")["items"]
         seen.append((row["title"], row["state"], row["percent"]))
     watch_app.download("Windward", "ready")
-    titles = [i["title"] for i in _api(watch_app, "/api/library?type=movie&per_page=100")["items"]]
+    found = _api(watch_app, "/api/watch/search?q=Windward")["items"]
     assert seen == [("Windward", "queued", None), ("Windward", "downloading", 40)]
-    assert "Windward" in titles
+    assert any(i["title"] == "Windward" and i["ref"] for i in found)
 
 
 def test_smoke_stopped_state_clears_once_the_disk_is_checked_again(watch_app: WatchApp) -> None:

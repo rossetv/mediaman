@@ -111,7 +111,7 @@ def test_a_viewer_cannot_use_another_method_on_a_watch_route(guarded_app, conn, 
     app, reached = guarded_app
     client = viewer_client(app, conn)
 
-    resp = client.delete("/api/watch/keep", headers=_ORIGIN)
+    resp = client.delete("/api/watch/search", headers=_ORIGIN)
 
     assert resp.status_code == 403
     assert reached == []

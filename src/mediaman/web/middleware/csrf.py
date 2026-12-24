@@ -46,11 +46,6 @@ _CSRF_EXEMPT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # an HMAC-signed download token in the URL; a browser sends no session
     # cookie with a form posted from webmail.
     ("POST", re.compile(r"^/download/[^/]+$")),
-    # POST /keep/{token} — public snooze for scheduled deletions.
-    # Authorised by an HMAC-signed keep token in the URL.
-    # NB: ``POST /api/keep/{token}/forever`` is NOT exempt; it sits
-    # under ``/api/...`` and requires an admin session.
-    ("POST", re.compile(r"^/keep/[^/]+$")),
     # POST /email/confirm — the form of the page a mailed email-change link opens.
     # Authorised by an HMAC-signed token submitted as a form field.
     ("POST", re.compile(r"^/email/confirm$")),
@@ -67,7 +62,7 @@ _CSRF_EXEMPT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"^/api/tv/device/"
             r"(?:code|code/drop|poll|ask|unpair|check|viewer|play|tracks|step|settings|search-ask"
-            r"|app/ask|app/keep|app/unkeep|app/request|app/redownload|app/stop|app/another-copy/[^/]+)\Z"
+            r"|app/ask|app/request|app/redownload|app/stop|app/another-copy/[^/]+)\Z"
         ),
     ),
     # The Claude connector: its server-to-server calls carry no cookie and no Origin, and

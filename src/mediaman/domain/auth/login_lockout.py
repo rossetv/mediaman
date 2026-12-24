@@ -40,8 +40,7 @@ Semantics
   ``locked_until`` window forwards. Otherwise an unauthenticated
   attacker can keep an admin permanently locked out by pinging the
   login endpoint in a loop — denial of service against the operator.
-  An admin unlock path (``POST /api/users/{id}/unlock``) lets a fellow
-  admin clear the lock once they've reauthenticated.
+  The ``mediaman-unlock-user`` command clears a lock.
 
 Guesses from many addresses
 ---------------------------
@@ -758,7 +757,6 @@ def admin_unlock_with_audit(
     target_username: str,
     *,
     audit_actor: str,
-    audit_ip: str = "",
     target_id: int,
 ) -> UnlockResult:
     """Clear *target_username*'s lock and audit-log the unlock atomically.
@@ -783,7 +781,6 @@ def admin_unlock_with_audit(
             conn,
             event="user.unlocked",
             actor=audit_actor,
-            ip=audit_ip,
             detail={
                 "target_id": target_id,
                 "target_username": target_username,

@@ -1,4 +1,4 @@
-"""Shared TMDB shaping, caching and ratings-enrichment helpers for page.py and detail.py. All
+"""TMDB shaping, caching and ratings-enrichment helpers for the lookups and the search page. All
 module-level singletons (rate limiters, in-memory caches, the enrichment thread pool) live
 here so the route modules stay focused on request/response shaping.
 """
@@ -87,9 +87,9 @@ def _get_executor() -> IdlePool:
     return IdlePool(6, "search_enrich")
 
 
-# /api/search and /api/search/discover query limiter. Both endpoints fan
+# TMDB lookup limiter (domain.library.browse). Search and discover fan
 # out to TMDB and the per-result rating-enrichment threadpool. Even
-# authenticated, an admin who scripts the endpoint (or an attacker holding
+# authenticated, an admin who scripts the lookups (or an attacker holding
 # a session cookie) can rapidly exhaust TMDB's quota or our worker pool.
 # 30 per minute / 200 per day per admin keeps the typeahead UX snappy
 # while blocking sustained abuse.

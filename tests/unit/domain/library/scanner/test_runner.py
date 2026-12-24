@@ -8,10 +8,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+from plexapi.exceptions import Unauthorized
 
 from mediaman.domain.library.scanner import runner
 from mediaman.platform.db import init_db
+from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.http.url_safety import SSRFRefused
+from mediaman.shared.settings_reader import ConfigDecryptError
 from tests.helpers.plex_library import PlexLibrary
 
 
@@ -240,6 +243,28 @@ class TestLibraryPlexDidNotAnswerFor:
         summary = self._scan(conn, {"9": "Plex does not list it"}, ids=("9",), listed=())
 
         assert runner.scan_end(summary) == ("error", runner.SCAN_FAILED_NO_LIBRARY)
+
+
+@pytest.mark.parametrize(
+    ("raised", "reason"),
+    [
+        (requests.ConnectionError("http://plex?X-Plex-Token=sekret"), "UNREACHABLE"),
+        (Unauthorized("(401) unauthorized"), "REFUSED"),
+        (SafeHTTPError(401, "", "http://plex"), "REFUSED"),
+        (ConfigDecryptError("plex_token", ValueError("bad key")), "SETTINGS"),
+    ],
+    ids=["unreachable", "plexapi refused", "http refused", "unreadable"],
+)
+def test_a_scan_that_could_not_use_plex_ends_saying_why(conn, raised, reason):
+    said = {
+        "UNREACHABLE": runner.SCAN_FAILED_PLEX_UNREACHABLE,
+        "REFUSED": runner.SCAN_FAILED_PLEX_REFUSED,
+        "SETTINGS": runner.SCAN_FAILED_SETTINGS_UNREADABLE,
+    }[reason]
+    with patch.object(runner, "_build_plex_client", side_effect=raised):
+        summary = runner.run_scan_from_db(conn, "k")
+
+    assert runner.scan_end(summary) == ("error", said)
 
 
 def test_a_sync_names_what_it_could_not_read_and_counts_what_plex_no_longer_lists(conn):
