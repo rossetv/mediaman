@@ -15,7 +15,6 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.library import on_disk, store, wanted
 from mediaman.domain.engine.metadata.tmdb import (
-    FindResult,
     TmdbError,
     TmdbNotFoundError,
     TmdbRateLimitedError,
@@ -82,7 +81,7 @@ class FakeTmdb:
 
     def find_by_tvdb(self, tvdb_id):
         self.finds.append(tvdb_id)
-        return FindResult(series_tmdb_id=self._tvdb.get(tvdb_id))
+        return self._tvdb.get(tvdb_id)
 
 
 def _movie(

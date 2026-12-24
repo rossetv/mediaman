@@ -12,7 +12,6 @@ from mediaman import __version__
 from mediaman.domain.engine.metadata.xem import (
     XemClient,
     XemError,
-    XemRateLimitedError,
     XemResponseError,
 )
 from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited
@@ -151,9 +150,8 @@ def test_a_names_failure_is_an_error_not_an_empty_list(answer: dict[str, Any]) -
 
 def test_failures_are_typed() -> None:
     client, _ = _client(SafeHTTPRateLimited(429, "slow", "https://thexem.info/x", 3.0))
-    with pytest.raises(XemRateLimitedError) as caught:
+    with pytest.raises(XemError, match="request limit"):
         client.mapping(1)
-    assert caught.value.retry_after == 3.0
     for failure in (SafeHTTPError(503, "x", "https://thexem.info/x"), requests.Timeout()):
         client, _ = _client(failure)
         with pytest.raises(XemError):

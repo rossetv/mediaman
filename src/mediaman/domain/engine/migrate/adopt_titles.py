@@ -967,7 +967,7 @@ def find_tmdb_ids(
             found[tvdb_id] = stopped
             continue
         try:
-            tmdb_id = tmdb.find_by_tvdb(tvdb_id).series_tmdb_id
+            tmdb_id = tmdb.find_by_tvdb(tvdb_id)
         except (TmdbAuthError, TmdbRateLimitedError) as exc:
             # Every later call would be refused the same way.
             stopped = found[tvdb_id] = f"TMDB stopped answering ({exc})"

@@ -16,12 +16,12 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
-from mediaman.domain.engine.metadata.tvmaze import TvmazeShow
 from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo, SeriesInfo
 from mediaman.domain.engine.search.runner import SearchRunner
+from tests.helpers.status_store import InMemoryStatusStore
 
 DAY = timedelta(days=1)
 #: Six weeks of weeknights over new year, with the source's seasons parting in the middle of January.
@@ -64,7 +64,7 @@ class _Tvmaze:
     """Numbered by the year, and dated by the night."""
 
     def lookup(self, **_ids):
-        return TvmazeShow(tvmaze_id=77, title="Made Up Tonight")
+        return 77
 
     def episodes(self, _tvmaze_id):
         years: dict[int, list[EpisodeInfo]] = {}
@@ -92,8 +92,7 @@ class _Indexer:
             NewznabItem(
                 title=_name(night), guid=f"guid-{night}", link="https://dl.example.invalid/get",
                 size=2 * 1024**3, pubdate=self.world.posted(night), indexer_id=self.world.indexer,
-                categories=(5040,), grabs=None, tvdbid=4242, imdbid=None, tmdbid=None,
-                tvmazeid=None,
+                categories=(5040,), tvdbid=4242, imdbid=None, tmdbid=None,
             )
             for night in NIGHTS
             if self.world.posted(night) <= self.world.now and f"{night:%Y/%m/%d}".startswith(asked)
@@ -167,11 +166,6 @@ class _World:
         )  # fmt: skip
         self.job.mkdir(exist_ok=True)
 
-    def reviewed(self) -> int:
-        return self.conn.execute(
-            "SELECT COUNT(*) FROM engine_episodes WHERE numbering_review = 1"
-        ).fetchone()[0]
-
     def missing(self) -> set[int]:
         lists = planner.wanted_lists(self.conn, self.now)
         return {slot for unit in lists.missing for slot in unit.slots}
@@ -203,14 +197,12 @@ def world(conn, monkeypatch, tmp_path):
 
 def test_each_night_is_wanted_asked_for_by_its_date_taken_and_filed_as_its_own(world):
     world.refresh()
-    assert world.reviewed() == 0
     assert world.missing() == set()
 
     filed = {}
     for night in (date(2026, 1, 13), date(2026, 1, 14), date(2026, 1, 15)):
         world.now = world.posted(night) + timedelta(hours=1)
         world.refresh()
-        assert world.reviewed() == 0
         [row] = [
             r for r in store.list_episodes(world.conn, world.show) if r["aired_on"] == str(night)
         ]

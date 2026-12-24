@@ -15,7 +15,6 @@ import requests
 from mediaman.domain.engine.metadata.anime_lists import (
     REFRESH_AFTER_S,
     RETRY_AFTER_S,
-    AnimeEntry,
     AnimeLists,
 )
 from mediaman.platform.http.client import SafeHTTPError
@@ -53,11 +52,11 @@ def _not_modified() -> SafeHTTPError:
     return SafeHTTPError(304, "", "https://example.invalid/list.xml")
 
 
-def test_lookup_maps_tmdb_ids_with_season_and_offset(tmp_path: Path) -> None:
+def test_lookup_maps_tmdb_ids_to_their_entries(tmp_path: Path) -> None:
     lists, _, _ = _lists(tmp_path, _response(XML))
     assert lists.refresh()
     lookup = lists.lookup()
-    assert lookup.for_tmdb(900) == (AnimeEntry(10, 1, -3), AnimeEntry(11, None, 0, absolute=True))
+    assert lookup.for_tmdb(900) == (False, True)
     assert lookup.for_tmdb(12) == () and lookup.for_tmdb(77) == ()
 
 
@@ -194,7 +193,7 @@ def test_the_list_is_parsed_once_until_the_file_changes(tmp_path: Path) -> None:
     first = lists.lookup()
     assert lists.lookup() is first
     (tmp_path / "anime-list-master.xml").write_bytes(NEW_XML)
-    assert lists.lookup().for_tmdb(600) == (AnimeEntry(20, 1, 0),)
+    assert lists.lookup().for_tmdb(600) == (False,)
 
 
 def test_a_malformed_number_skips_its_row_and_keeps_the_rest(tmp_path: Path) -> None:
@@ -208,7 +207,7 @@ def test_a_malformed_number_skips_its_row_and_keeps_the_rest(tmp_path: Path) -> 
     lists, _, _ = _lists(tmp_path, _response(xml))
     assert lists.refresh()
     lookup = lists.lookup()
-    assert lookup.by_tmdb == {700: (AnimeEntry(31, None, 0),)}
+    assert lookup.by_tmdb == {700: (False,)}
 
 
 def test_only_an_explicit_a_marks_an_entry_absolute_numbered(tmp_path: Path) -> None:
@@ -222,7 +221,7 @@ def test_only_an_explicit_a_marks_an_entry_absolute_numbered(tmp_path: Path) -> 
     lists, _, _ = _lists(tmp_path, _response(xml))
     assert lists.refresh()
     lookup = lists.lookup()
-    absolute = [lookup.for_tmdb(tmdb)[0].absolute for tmdb in (810, 811, 812)]
+    absolute = [lookup.for_tmdb(tmdb)[0] for tmdb in (810, 811, 812)]
     assert absolute == [True, False, False]
 
 

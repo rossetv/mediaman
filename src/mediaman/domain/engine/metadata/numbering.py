@@ -38,7 +38,6 @@ from datetime import date
 from typing import Any
 
 from mediaman.domain.engine.library.store import BESIDE, normalise_alias
-from mediaman.domain.engine.metadata.anime_lists import AnimeEntry
 from mediaman.domain.engine.metadata.nights import nights_aired
 from mediaman.domain.engine.metadata.tmdb import EpisodeGroup
 from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo, SeriesInfo
@@ -80,7 +79,7 @@ def plan_refresh(
     absolute_group: EpisodeGroup | None = None,
     stored: Iterable[sqlite3.Row | Mapping[str, Any]] = (),
     tvdb_ids: Mapping[Place, int | None] | None = None,
-    anime_entries: Sequence[AnimeEntry] = (),
+    anime_entries: Sequence[bool] = (),
     downloading: Collection[int] = (),
 ) -> RefreshPlan:
     """Number *tmdb*'s episodes as *numbering_source* says.
@@ -95,7 +94,7 @@ def plan_refresh(
 
     tvmaze is TVmaze's seasons. absolute_group is TMDB's absolute episode group, if the
     series has one; stored is the series' current episode rows, used only for a frozen
-    series. anime_entries are the anime list's entries for the series (an anime's only).
+    series. anime_entries say which of the anime list's entries for the series are absolute-numbered.
     Absolute numbers are given to anime only, all from one source, the most
     trusted that has any: XEM, then TMDB's absolute group, then the anime list (see
     _listed_absolute), then a running count when TVmaze agrees with the whole season
@@ -289,20 +288,19 @@ def _absolute_numbers(
 
 
 def _listed_absolute(
-    episodes: Sequence[EpisodeInfo], entries: Sequence[AnimeEntry], disputed: Collection[Place]
+    episodes: Sequence[EpisodeInfo], entries: Sequence[bool], disputed: Collection[Place]
 ) -> dict[Place, int]:
     """Absolute numbers from the anime list, for the one case it settles.
 
     When every entry the list holds for the series, keyed by its TMDB id, is marked
     absolute-numbered and TMDB keeps all the regular episodes in one season, that season's
-    numbers are the absolute ones. An entry's offset turns AniDB's own numbers into these, so
-    it is not needed here. Any entry that names a season or none, or a season split, says
+    numbers are the absolute ones. Any entry that names a season or none, or a season split, says
     nothing about absolute numbers, and a disputed episode gets none. Entries keyed by a TVDB
     id are never passed: a TVDB series can be shared by a sequel TMDB lists on its own, whose
-    numbers the entry's offset would shift.
+    numbers would be offset.
     """
     regular = [e for e in episodes if e.season_number > 0]
-    if not entries or not all(e.absolute for e in entries):
+    if not entries or not all(entries):
         return {}
     if len({e.season_number for e in regular}) != 1:
         return {}

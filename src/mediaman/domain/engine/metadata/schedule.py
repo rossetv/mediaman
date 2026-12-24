@@ -7,9 +7,7 @@ Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 Both answers are pure: they take stored values and ``now``. Times are ISO 8601 strings, as
 the store keeps them; one that cannot be read makes the title due, as upstream does on any error.
 Unlike upstream, a series with an episode airing (or just aired) within 48 hours is due every
-hour, so a fresh title or air date lands soon. That hourly refresh is meant to read only the
-current season (``TmdbMetadataClient.latest_seasons``), not the whole series; nothing schedules
-either refresh yet.
+hour, so a fresh title or air date lands soon.
 
 A movie has no stored status, so it is worked out from its dates as Radarr's metadata proxy does:
 released once its physical or digital date has passed, or 90 days after cinemas when it has
