@@ -122,18 +122,6 @@ def is_cut_short(path: Path) -> bool:
         return False
 
 
-def is_all_there(path: Path) -> bool:
-    """Whether the file at *path* is just as long as it says itself. One that is still written says
-    no length yet, or another, though its header may tell the whole runtime by then."""
-    try:
-        with path.open("rb") as file:
-            size = file.seek(0, os.SEEK_END)
-            file.seek(0)
-            return 0 < size == _length_told(file, size)
-    except OSError:
-        return False
-
-
 def _length_told(file: BinaryIO, size: int) -> int:
     """How long the *file* of *size* bytes is by its own word; 0 where it does not say."""
     start = file.read(64)
