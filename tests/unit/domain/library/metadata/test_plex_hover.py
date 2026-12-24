@@ -72,6 +72,8 @@ class HoverPlex:
         self.fail = False
         #: How many of the decisions to come are answered 400.
         self.refusals = 0
+        #: What a decision raises instead of answering.
+        self.silent: type[requests.RequestException] | None = None
         #: Set, a start is not answered in time: it is run, then the call gives up.
         self.too_slow: Callable[[], None] | None = None
         #: Sessions Plex has yet to open.
@@ -100,6 +102,8 @@ class HoverPlex:
             self.holds[action].pop(0).wait()
         if self.fail:
             return FakeResponse(500)
+        if action == "decision" and self.silent:
+            raise self.silent
         if action == "decision" and self.refusals:
             self.refusals -= 1
             return FakeResponse(400)
@@ -618,3 +622,25 @@ def test_another_title_s_hover_or_an_old_one_earns_a_play_no_further_try(
 
     assert manager.get(stream_id, "alice").quality == "720p-4000"
     assert manager.failed_original("123", "alice")
+
+
+def test_a_copy_question_plex_refuses_once_after_a_hover_is_asked_again(manager, hovers, plex):
+    _hover(hovers)
+    plex.refusals = 1
+
+    assert manager.copies_video("123", "file")
+
+
+@pytest.mark.parametrize("silence", [requests.ReadTimeout, requests.ConnectionError])
+def test_a_copy_question_plex_does_not_answer_is_not_asked_again_after_a_hover(
+    manager, hovers, plex, silence
+):
+    _hover(hovers)
+    hovers.stop("alice", _id(1))
+    hovers.wait(5)
+    asked = len(plex.calls)
+    plex.silent = silence
+
+    assert not manager.copies_video("123", "file")
+
+    assert [action for action, _ in plex.calls[asked:]] == ["decision"]

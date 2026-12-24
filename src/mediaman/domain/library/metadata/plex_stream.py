@@ -1560,8 +1560,8 @@ class StreamManager:
             with self.giving_way(rating_key) as hovered:
                 try:
                     session_id, body = decide()
-                except PlexError:
-                    if not hovered:
+                except PlexError as exc:
+                    if not hovered or not isinstance(exc, _Answered):
                         raise
                     # Plex may refuse only because of the hover: it is asked once more.
                     session_id, body = decide()
