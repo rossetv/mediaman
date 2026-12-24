@@ -190,7 +190,8 @@ def next_search_at(
 
     ``searches`` and ``last_searched_at`` are its searches since it was last grabbed or
     reset, which was at ``counted_from``; ``out_at`` is a movie's
-    release date. Without ``unit`` it never turns weekly for its age, nor while its latest search is ``unanswered``: that one has not looked.
+    release date. Without ``unit`` it never turns weekly for its age, nor while
+    its latest search is ``unanswered``: that one has not looked.
     """
     if gave_up_at is not None:
         # A grab begins the count of searches anew, so it must hold the week itself.
