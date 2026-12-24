@@ -2,8 +2,7 @@
 
 This module owns the singleton _OPENAI_CLIENT and the
 ask_openai function that sends prompts to the Responses API.
-All security checks (web-search gating, title validation) live here so
-they're applied consistently regardless of which prompt is being sent.
+The title checks live here so they're the same regardless of which prompt is being sent.
 
 The higher-level prompt construction and result parsing live in
 mediaman.domain.ai.picks.prompts.
@@ -48,7 +47,7 @@ _OPENAI_CLIENT = SafeHTTPClient(
     default_timeout=(5.0, 30.0),
 )
 
-# Twenty reasoned picks, some after a web search, take a model longer than a plain answer.
+# Twenty reasoned picks take a model longer than a plain answer.
 # A call that times out may be billed, so it is never sent again (POST does not retry).
 _CALL_TIMEOUT = (5.0, 120.0)
 # A person's picks, not streamed, can take a model over three minutes before its first byte.
@@ -124,21 +123,10 @@ def get_search_model(conn: sqlite3.Connection | None) -> str:
     return model if model in OPENAI_MODELS else _DEFAULT_SEARCH_MODEL
 
 
-def is_web_search_enabled(conn: sqlite3.Connection | None) -> bool:
-    """Return whether openai_web_search_enabled is True. Defaults to False so the
-    prompt-injection surface of web search is opt-in.
-    """
-    if conn is None:
-        return False
-    from mediaman.shared.settings_reader import get_bool_setting
-
-    return get_bool_setting(conn, "openai_web_search_enabled", default=False)
-
-
 def _title_hostile(title: str) -> bool:
     """Whether *title* holds a character that is neither printable ASCII nor a letter, mark,
     number or punctuation of another script, markdown link syntax ``[text](url)``, or a URL
-    scheme (``http://``, ``https://``): what a manipulated web search leaves.
+    scheme (``http://``, ``https://``): no film or show is called that.
     """
     if not title or not all(
         " " <= c <= "~" or (ord(c) > 0x7F and unicodedata.category(c)[0] in "LMNP") for c in title
@@ -156,7 +144,6 @@ def _build_request(
     prompt: str,
     model: str,
     api_key: str,
-    web_search_active: bool,
     effort: str | None = None,
     *,
     kind: str = "picks",
@@ -165,11 +152,7 @@ def _build_request(
 ) -> tuple[dict[str, object], dict[str, str]]:
     """Build the Responses-API request body and auth headers.
 
-    ``web_search_active`` controls whether the ``web_search_preview`` tool
-    and the instruction to search the web are included. Both the
-    directive and the tool must arrive together — or neither — so the model
-    is never told to do something it has no way to do. Without *effort* the
-    model reasons as long as it does by default.
+    Without *effort* the model reasons as long as it does by default.
 
     *instructions* are the stable part of the prompt and *prompt* the part that changes with
     each call: OpenAI caches the prefix the calls of one *kind* share, and the
@@ -190,21 +173,11 @@ def _build_request(
     }
     if effort:
         body["reasoning"] = {"effort": effort}
-    if instructions is not None:
-        body["instructions"] = (
-            f"{instructions}\n\nUse web search for current facts."
-            if web_search_active
-            else instructions
-        )
-    elif web_search_active:
-        body["instructions"] = (
-            "You are a media recommendation engine. Use web search for current facts. "
-            "Return only valid JSON."
-        )
-    else:
-        body["instructions"] = "You are a media recommendation engine. Return only valid JSON."
-    if web_search_active:
-        body["tools"] = [{"type": "web_search_preview"}]
+    body["instructions"] = (
+        instructions
+        if instructions is not None
+        else "You are a media recommendation engine. Return only valid JSON."
+    )
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -348,9 +321,7 @@ class _Heard:
         None when nothing was heard, so nothing was billed."""
         if not self.began:
             return None
-        if isinstance(self.ended, dict) and (
-            given := _usage_of(self.ended.get("usage"), self.ended.get("output"))
-        ):
+        if isinstance(self.ended, dict) and (given := _usage_of(self.ended.get("usage"))):
             return given
         sent = len(str(body.get("instructions") or "")) + len(str(body.get("input") or ""))
         output = -(-self.chars // _CHARS_PER_TOKEN)
@@ -409,16 +380,10 @@ def _streamed(
     return completed[0]
 
 
-def _usage_of(usage: object, output: object = None) -> Usage | None:
-    """The Responses-API *usage*, its input counted without the tokens read from the cache,
-    and the web searches of the answer's *output*."""
+def _usage_of(usage: object) -> Usage | None:
+    """The Responses-API *usage*, its input counted without the tokens read from the cache."""
     if not isinstance(usage, dict):
         return None
-    searches = sum(
-        1
-        for item in (output if isinstance(output, list) else [])
-        if isinstance(item, dict) and item.get("type") == "web_search_call"
-    )
     details = usage.get("input_tokens_details")
     cached = details.get("cached_tokens") if isinstance(details, dict) else None
     cached = cached if isinstance(cached, int) else 0
@@ -431,7 +396,6 @@ def _usage_of(usage: object, output: object = None) -> Usage | None:
         output=output if isinstance(output, int) else 0,
         cache_read=cached,
         reasoning=reasoning if isinstance(reasoning, int) else None,
-        web_searches=searches,
     )
 
 
@@ -501,7 +465,6 @@ def read_timeout(
 def ask_openai(
     prompt: str,
     conn: sqlite3.Connection | None,
-    use_web_search: bool = False,
     *,
     secret_key: str | None = None,
     kind: str = "picks",
@@ -522,19 +485,12 @@ def ask_openai(
     streamed, and *seconds* holds any call not streamed to that wait at most. *effort* is the
     model's reasoning
     effort, its default when None. With *on_item* the answer is streamed, and *on_item* is
-    given each item as soon as it has arrived, before the whole answer is read, and *on_event* is called at every event of the stream,
-    so it may raise to end the call early; with web
-    search active nothing is given before the whole answer has been checked.
-
-    The web_search_preview tool is included only when *use_web_search* is True and the
-    openai_web_search_enabled setting is on; it is gated because web pages are an
-    indirect-prompt-injection surface. *use_web_search* defaults to False so callers
-    must opt in alongside the operator setting.
+    given each item as soon as it has arrived, before the whole answer is read, and *on_event*
+    is called at every event of the stream, so it may raise to end the call early.
 
     An empty list is an answer that held nothing. Raises OpenAIUnavailable when no answer
-    came: the key was refused or is not set, OpenAI could not be reached or answered in a
-    shape that cannot be read, or, with web search active, a title looked adversarial (the
-    whole batch is then rejected; a title that holds a domain is left out alone).
+    came: the key was refused or is not set, or OpenAI could not be reached or answered in a
+    shape that cannot be read.
     """
     global _refused_key, _refused_at
     try:
@@ -543,14 +499,12 @@ def ask_openai(
         logger.info("OpenAI skipped — no API key is set")
         raise OpenAIUnavailable(refused=True) from None
 
-    web_search_active = use_web_search and is_web_search_enabled(conn)
     model = get_openai_model(conn) if kind in MAIN_JOBS else get_search_model(conn)
     if effort:
         effort = clamp_effort(model, effort)
 
     started = monotonic()
     usage: object = None
-    output: object = None
     so_far = _Heard()
     body: dict[str, object] = {}
     try:
@@ -558,13 +512,12 @@ def ask_openai(
             prompt,
             model,
             api_key,
-            web_search_active,
             effort,
             kind=kind,
             instructions=instructions,
             schema=schema,
         )
-        if on_item is not None and not web_search_active:
+        if on_item is not None:
             data = _streamed(body, headers, on_item, on_event, so_far)
         else:
             data = _OPENAI_CLIENT.post(
@@ -575,7 +528,6 @@ def ask_openai(
             ).json()
         _refused_key = None
         usage = data.get("usage")
-        output = data.get("output")
         items = _parse_response(data)
     except (
         SafeHTTPError,
@@ -595,31 +547,9 @@ def ask_openai(
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
         elapsed = monotonic() - started
-        used = _usage_of(usage, output) or so_far.usage(body, elapsed)
+        used = _usage_of(usage) or so_far.usage(body, elapsed)
         log_usage(kind, "openai", model, elapsed, used, conn)
     if items is None:
         raise OpenAIUnavailable
 
-    return screen_web_items(items) if web_search_active else items
-
-
-def screen_web_items(items: list[dict[str, object]]) -> list[dict[str, object]]:
-    """*items* of an answer that searched the web, without the titles that hold a domain.
-
-    Raises OpenAIUnavailable when any title looks adversarial.
-    """
-    # Conservative security choice: reject the entire batch on any hostile
-    # title rather than filtering per-item. A single adversarial title
-    # indicates the web-search path may have been manipulated, so the entire
-    # result set is untrusted. A title that only has the shape of a domain
-    # ("Mr.Robot") is the one that is dropped.
-    for item in items:
-        title = str(item.get("title", ""))
-        if _title_hostile(title):
-            logger.error(
-                "openai.web_search.batch_rejected title=%r — "
-                "title failed safety check; entire batch discarded",
-                title,
-            )
-            raise OpenAIUnavailable
-    return [i for i in items if not holds_domain(str(i.get("title", "")))]
+    return items

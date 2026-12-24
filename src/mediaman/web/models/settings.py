@@ -204,7 +204,6 @@ class SettingsUpdate(BaseModel):
     tmdb_read_token: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
 
     openai_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
-    openai_web_search_enabled: bool | None = None
     # Allowlisted model identifier; validated by ``validate_openai_model``.
     openai_model: Annotated[str | None, Field(max_length=32)] = None
     # The same allowlist, or "" for the main model.

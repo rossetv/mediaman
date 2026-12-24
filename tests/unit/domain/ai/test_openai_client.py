@@ -13,10 +13,10 @@ from mediaman.domain.ai import client as client_mod
 from mediaman.domain.ai.client import (
     _DEFAULT_MODEL,
     OpenAIUnavailable,
+    _title_hostile,
     ask_openai,
     get_openai_key,
     get_openai_model,
-    is_web_search_enabled,
     key_refused,
 )
 from mediaman.domain.ai.usage import month_usage
@@ -74,16 +74,41 @@ class TestGetOpenAiModel:
         assert get_openai_model(conn) == _DEFAULT_MODEL
 
 
-class TestIsWebSearchEnabled:
-    def test_defaults_false_when_conn_is_none(self):
-        assert is_web_search_enabled(None) is False
+class TestTitleHostile:
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "Bad\x00Title",
+            "",
+            "A\u202etitle",
+            "A\u200btitle",
+            "A\u00a0title",
+            "A\ue000",
+            "[click me](http://evil.com)",
+            "[Foo](evil)",
+            "Dune https://evil.com",
+            "Dune http://evil.com",
+        ],
+    )
+    def test_a_title_no_film_or_show_has_is_refused(self, title):
+        assert _title_hostile(title)
 
-    def test_defaults_false_when_setting_absent(self, conn):
-        assert is_web_search_enabled(conn) is False
-
-    def test_returns_true_when_enabled(self, conn):
-        _put(conn, "openai_web_search_enabled", "true")
-        assert is_web_search_enabled(conn) is True
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "The Dark Knight (2008)",
+            "S.W.A.T.",
+            "Vol.2",
+            "君の名は。",
+            "Mr. Robot",
+            "Monsters, Inc.",
+            "Amélie",
+            "アニメ",
+            "Ocean’s – Eight",
+        ],
+    )
+    def test_a_title_of_any_script_is_let_through(self, title):
+        assert not _title_hostile(title)
 
 
 class TestAskOpenAiAnswers:
@@ -107,7 +132,7 @@ class TestAskOpenAiAnswers:
         }
         fake_http.queue("POST", fake_response(json_data=openai_resp))
         with patch("mediaman.domain.ai.client.get_openai_key", return_value="sk-test"):
-            result = ask_openai("some prompt", conn, use_web_search=False)
+            result = ask_openai("some prompt", conn)
         assert result == payload
 
     def test_no_answer_on_non_list_json(self, conn, fake_http, fake_response):
@@ -124,7 +149,7 @@ class TestAskOpenAiAnswers:
             patch("mediaman.domain.ai.client.get_openai_key", return_value="sk-test"),
             pytest.raises(OpenAIUnavailable),
         ):
-            ask_openai("some prompt", conn, use_web_search=False)
+            ask_openai("some prompt", conn)
 
     @pytest.mark.parametrize("items", [[], ["no object"]])
     def test_an_answer_that_holds_nothing_usable_is_logged(
@@ -214,122 +239,7 @@ class TestAskOpenAiAnswers:
             patch("mediaman.domain.ai.client.get_openai_key", return_value="sk-bad"),
             pytest.raises(OpenAIUnavailable),
         ):
-            ask_openai("some prompt", conn, use_web_search=False)
-
-    def test_web_search_tool_included_when_enabled(self, conn, fake_http, fake_response):
-        payload = [{"title": "Severance", "media_type": "tv", "reason": "Great show"}]
-        openai_resp = {
-            "output": [
-                {
-                    "type": "message",
-                    "content": [{"type": "output_text", "text": json.dumps(payload)}],
-                }
-            ]
-        }
-        fake_http.queue("POST", fake_response(json_data=openai_resp))
-        with (
-            patch("mediaman.domain.ai.client.get_openai_key", return_value="sk-test"),
-            patch("mediaman.domain.ai.client.is_web_search_enabled", return_value=True),
-        ):
-            result = ask_openai("some prompt", conn, use_web_search=True)
-        _, _, kwargs = fake_http.calls[0]
-        assert "tools" in kwargs["json"]
-        assert result == payload
-
-    @pytest.mark.parametrize(
-        "title",
-        [
-            "Bad\x00Title",
-            "",
-            "A\u202etitle",
-            "A\u200btitle",
-            "A\u00a0title",
-            "A\ue000",
-            "[click me](http://evil.com)",
-            "[Foo](evil)",
-            "Dune https://evil.com",
-            "Dune http://evil.com",
-        ],
-    )
-    def test_web_search_batch_rejected_on_unsafe_title(self, conn, fake_http, fake_response, title):
-        """If a title fails safety check, the entire batch is rejected."""
-        payload = [
-            {"title": "Dune", "media_type": "movie", "reason": "y"},
-            {"title": title, "media_type": "movie", "reason": "x"},
-        ]
-        openai_resp = {
-            "output": [
-                {
-                    "type": "message",
-                    "content": [{"type": "output_text", "text": json.dumps(payload)}],
-                }
-            ]
-        }
-        fake_http.queue("POST", fake_response(json_data=openai_resp))
-        with (
-            patch("mediaman.domain.ai.client.get_openai_key", return_value="sk-test"),
-            patch("mediaman.domain.ai.client.is_web_search_enabled", return_value=True),
-            pytest.raises(OpenAIUnavailable),
-        ):
-            ask_openai("some prompt", conn, use_web_search=True)
-
-    @pytest.mark.parametrize("title", ["Mr.Robot", "Dune at evil.xyz", "Dune (evil.co.uk)"])
-    def test_a_title_shaped_like_a_domain_is_left_out_and_the_batch_kept(
-        self, conn, fake_http, fake_response, title
-    ):
-        payload = [
-            {"title": title, "media_type": "tv", "reason": "x"},
-            {"title": "Dune", "media_type": "movie", "reason": "y"},
-        ]
-        openai_resp = {
-            "output": [
-                {
-                    "type": "message",
-                    "content": [{"type": "output_text", "text": json.dumps(payload)}],
-                }
-            ]
-        }
-        fake_http.queue("POST", fake_response(json_data=openai_resp))
-        with (
-            patch("mediaman.domain.ai.client.get_openai_key", return_value="sk-test"),
-            patch("mediaman.domain.ai.client.is_web_search_enabled", return_value=True),
-        ):
-            result = ask_openai("some prompt", conn, use_web_search=True)
-        assert [i["title"] for i in result] == ["Dune"]
-
-    @pytest.mark.parametrize(
-        "title",
-        [
-            "The Dark Knight (2008)",
-            "S.W.A.T.",
-            "Vol.2",
-            "君の名は。",
-            "Mr. Robot",
-            "Monsters, Inc.",
-            "Amélie",
-            "アニメ",
-            "Ocean’s – Eight",
-        ],
-    )
-    def test_a_web_search_title_without_a_hostile_character_or_domain_is_kept(
-        self, conn, fake_http, fake_response, title
-    ):
-        payload = [{"title": title, "media_type": "movie", "reason": "x"}]
-        openai_resp = {
-            "output": [
-                {
-                    "type": "message",
-                    "content": [{"type": "output_text", "text": json.dumps(payload)}],
-                }
-            ]
-        }
-        fake_http.queue("POST", fake_response(json_data=openai_resp))
-        with (
-            patch("mediaman.domain.ai.client.get_openai_key", return_value="sk-test"),
-            patch("mediaman.domain.ai.client.is_web_search_enabled", return_value=True),
-        ):
-            result = ask_openai("some prompt", conn, use_web_search=True)
-        assert [i["title"] for i in result] == [title]
+            ask_openai("some prompt", conn)
 
     def test_strips_markdown_code_fence_from_response(self, conn, fake_http, fake_response):
         """Model sometimes wraps JSON in ```json fences despite instructions."""
@@ -345,7 +255,7 @@ class TestAskOpenAiAnswers:
         }
         fake_http.queue("POST", fake_response(json_data=openai_resp))
         with patch("mediaman.domain.ai.client.get_openai_key", return_value="sk-test"):
-            result = ask_openai("some prompt", conn, use_web_search=False)
+            result = ask_openai("some prompt", conn)
         assert result == payload
 
 
@@ -618,17 +528,6 @@ class TestStreamedAnswer:
         with caplog.at_level(logging.INFO), pytest.raises(OpenAIUnavailable):
             ask_openai("p", conn, kind="answer", effort="none", on_item=lambda _item: None)
         assert self._logged_output(caplog) == -(-len(text) // 3)
-
-    def test_with_web_search_on_nothing_is_given_before_the_whole_answer_is_checked(
-        self, conn, monkeypatch, fake_http, fake_response
-    ):
-        insert_settings(conn, openai_web_search_enabled="true")
-        hostile = [*ITEMS, {"kind": "title", "title": "[x](https://evil.test)"}]
-        fake_http.queue("POST", fake_response(json_data=_answer(hostile)))
-        heard: list = []
-        with pytest.raises(OpenAIUnavailable):
-            ask_openai("p", conn, use_web_search=True, on_item=heard.append)
-        assert heard == []
 
 
 class TestReasoningEffort:

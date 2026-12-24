@@ -250,16 +250,13 @@ def _answering(monkeypatch, items=()):
     """Answer every call with *items*; returns the calls, each as the arguments it was given."""
     calls: list[dict] = []
 
-    def fake(
-        job, instructions, prompt, conn, *, secret_key=None, schema=None, web_search=False, **_
-    ):
+    def fake(job, instructions, prompt, conn, *, secret_key=None, schema=None, **_):
         calls.append(
             {
                 "job": job,
                 "instructions": instructions,
                 "prompt": prompt,
                 "schema": schema,
-                "web_search": web_search,
             }
         )
         return list(items)
@@ -412,13 +409,6 @@ class TestPersonalPrompt:
             None, make_portrait([{"title": "Alpha", "type": "movie"}])
         )
         assert picks[0]["reason"] == ""
-
-    def test_a_persons_titles_never_go_with_a_web_search(self, monkeypatch):
-        calls = _answering(monkeypatch)
-        prompts.generate_personal(
-            None, prompts.make_portrait([{"title": "Alpha", "type": "movie"}])
-        )
-        assert [call["web_search"] for call in calls] == [False]
 
 
 class TestSellIt:

@@ -612,7 +612,7 @@ def generate_personal(
     time_left: Callable[[], float] | None = None,
 ) -> list[RecommendationItem]:
     """Generate one person's recommendations from *portrait*, most of them from the real titles
-    of *pool*; the web is not searched, so nothing of a person ever goes with a web search. A
+    of *pool*. A
     pick of the pool comes with its TMDB id and facts. *time_left* is as ``ask`` takes it.
     Raises AIUnavailable when the model gave no answer."""
     asked = picks_asked(option(conn, "ai_picks_per_person"))

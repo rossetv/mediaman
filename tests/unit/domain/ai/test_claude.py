@@ -133,16 +133,6 @@ class TestRequest:
         clamped = [r for r in caplog.records if "AI effort" in r.getMessage()]
         assert len(clamped) == (given != sent)
 
-    def test_web_search_adds_the_search_tool_and_no_search_sends_none(self, conn, sdk):
-        _reply(sdk, _answer([]))
-        claude.ask_claude("picks", "i", "p", conn, web_search=True)
-        (tool,) = _sent(sdk)["tools"]
-        assert (tool["type"], tool["name"]) == ("web_search_20260318", "web_search")
-        assert 1 <= tool["max_uses"] <= 20
-
-        claude.ask_claude("picks", "i", "p", conn, web_search=False)
-        assert "tools" not in _sent(sdk)
-
     def test_the_main_model_falls_back_on_a_decline(self, conn, sdk):
         _reply(sdk, _answer([]))
         claude.ask_claude("picks", "i", "p", conn)
@@ -175,44 +165,17 @@ class TestAnswer:
         _reply(sdk, _answer([{"title": "Dune"}]))
         assert claude.ask_claude("picks", "i", "p", conn) == [{"title": "Dune"}]
 
-    def test_words_before_a_web_search_are_not_read_as_the_answer(self, conn, sdk):
+    def test_words_before_a_block_that_is_not_text_are_not_read_as_the_answer(self, conn, sdk):
         _reply(
             sdk,
             _message(
                 _text("Let me look that up."),
-                SimpleNamespace(type="server_tool_use"),
-                SimpleNamespace(type="web_search_tool_result"),
+                SimpleNamespace(type="fallback"),
                 _text('{"items": [{"title": "Dune"}]}'),
             ),
         )
-        items = claude.ask_claude("picks", "i", "p", conn, web_search=True)
+        items = claude.ask_claude("picks", "i", "p", conn)
         assert items == [{"title": "Dune"}]
-
-    def test_a_paused_web_search_is_sent_on_with_what_it_had_done(self, conn, sdk):
-        paused = _message(SimpleNamespace(type="server_tool_use"), stop="pause_turn")
-        _reply(sdk, paused, _answer([{"title": "Dune"}]))
-
-        items = claude.ask_claude("picks", "i", "p", conn, web_search=True)
-
-        assert items == [{"title": "Dune"}]
-        resent = sdk.beta.messages.stream.call_args_list[1].kwargs["messages"]
-        assert resent[-1] == {"role": "assistant", "content": paused.content}
-
-    def test_a_paused_web_search_is_sent_on_in_the_container_it_ran_in(self, conn, sdk):
-        paused = _message(SimpleNamespace(type="server_tool_use"), stop="pause_turn")
-        paused.container = SimpleNamespace(id="container_1")
-        _reply(sdk, paused, _answer([{"title": "Dune"}]))
-
-        claude.ask_claude("picks", "i", "p", conn, web_search=True)
-
-        first, resumed = sdk.beta.messages.stream.call_args_list
-        assert "container" not in first.kwargs
-        assert resumed.kwargs["container"] == "container_1"
-
-    def test_a_hostile_title_from_a_web_search_rejects_the_whole_answer(self, conn, sdk):
-        _reply(sdk, _answer([{"title": "Dune"}, {"title": "[click](https://evil.example)"}]))
-        with pytest.raises(OpenAIUnavailable):
-            claude.ask_claude("picks", "i", "p", conn, web_search=True)
 
     def test_the_answer_job_streams_each_item_as_it_arrives(self, conn, sdk):
         given = []
@@ -332,73 +295,11 @@ class TestUsageLog:
         assert "sk-ant-test" not in logged
         assert "SECRET" not in logged
 
-    def test_a_resumed_web_search_logs_the_tokens_of_every_request(self, conn, sdk, caplog):
-        paused = _message(
-            SimpleNamespace(type="server_tool_use"),
-            stop="pause_turn",
-            input_tokens=100,
-            output_tokens=20,
-            cache_read_input_tokens=1_000,
-            cache_creation_input_tokens=50,
-        )
-        done = _answer(
-            [],
-            input_tokens=200,
-            output_tokens=30,
-            cache_read_input_tokens=2_000,
-            cache_creation_input_tokens=0,
-        )
-        _reply(sdk, paused, done)
-        with caplog.at_level(logging.INFO):
-            claude.ask_claude("picks", "i", "p", conn, web_search=True)
-
-        line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
-        for part in ("input=300", "output=50", "cache_read=3000", "cache_write=50"):
-            assert part in line
-
     def test_a_failed_call_still_logs_a_line(self, conn, sdk, caplog):
         _reply(sdk, _status_error(anthropic.InternalServerError, 500))
         with caplog.at_level(logging.INFO), pytest.raises(OpenAIUnavailable):
             claude.ask_claude("phrases", "i", "p", conn)
         assert any("AI usage job=phrases" in r.getMessage() for r in caplog.records)
-
-
-def test_the_web_searches_of_every_request_are_logged_and_priced(conn, sdk, caplog):
-    def searched(count, **kwargs):
-        message = _answer([], **kwargs)
-        message.usage.server_tool_use = SimpleNamespace(web_search_requests=count)
-        return message
-
-    paused = searched(2, stop="pause_turn")
-    _reply(sdk, paused, searched(1))
-    with caplog.at_level(logging.INFO):
-        claude.ask_claude("picks", "i", "p", conn, web_search=True)
-
-    line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
-    assert "web_searches=3" in line
-    assert "cost_usd=0.030000" in line
-
-
-def _searched(count, **kwargs):
-    message = _answer([], **kwargs)
-    message.usage.server_tool_use = SimpleNamespace(web_search_requests=count)
-    return message
-
-
-def test_the_search_cap_holds_for_the_whole_call_across_resumed_requests(conn, sdk):
-    cap = claude._WEB_SEARCH_TOOL["max_uses"]
-    _reply(
-        sdk,
-        _searched(4, stop="pause_turn"),
-        _searched(cap - 4, stop="pause_turn"),
-        _searched(0),
-    )
-    # with none left the call is not resumed: it ends as one whose search did not finish
-    with pytest.raises(OpenAIUnavailable):
-        claude.ask_claude("picks", "i", "p", conn, web_search=True)
-
-    calls = sdk.beta.messages.stream.call_args_list
-    assert [c.kwargs["tools"][0]["max_uses"] for c in calls] == [cap, cap - 4]
 
 
 class TestStreaming:
@@ -464,17 +365,6 @@ class TestStreaming:
 
         assert claude.ask_claude("picks", "i", "p", conn) == [{"title": "Dune"}]
 
-    def test_a_paused_search_is_not_sent_on_once_past_the_deadline(self, conn, sdk, monkeypatch):
-        readings = iter([0])
-        monkeypatch.setattr(claude, "monotonic", lambda: next(readings, 700))
-        paused = _message(SimpleNamespace(type="server_tool_use"), stop="pause_turn")
-        _reply(sdk, paused)
-
-        with pytest.raises(OpenAIUnavailable):
-            claude.ask_claude("picks", "i", "p", conn, web_search=True)
-
-        assert sdk.beta.messages.stream.call_count == 1
-
     def test_a_stream_that_runs_past_the_deadline_ends_with_no_answer(self, conn, sdk, monkeypatch):
         # Each reading of the clock is 400 s after the last: the call starts at 0, the first
         # event comes at 400 and the second at 800, past the 600 s the call may take.
@@ -499,15 +389,6 @@ class TestStreaming:
 
         with pytest.raises(OpenAIUnavailable):
             claude.ask_claude("picks", "i", "p", conn, seconds=200.0)
-
-    def test_a_paused_search_that_never_finishes_is_no_answer(self, conn, sdk):
-        paused = _message(SimpleNamespace(type="server_tool_use"), stop="pause_turn")
-        _reply(sdk, paused)
-
-        with pytest.raises(OpenAIUnavailable):
-            claude.ask_claude("picks", "i", "p", conn, web_search=True)
-
-        assert sdk.beta.messages.stream.call_count == 4
 
 
 def test_a_fallback_model_with_no_price_is_priced_as_the_model_asked(conn, sdk, caplog):

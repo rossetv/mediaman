@@ -91,15 +91,6 @@ def test_portrait_goes_to_the_main_model(conn, posted):
     assert [b["model"] for b in sent] == ["gpt-6.3-astra", "gpt-6-luna"]
 
 
-def test_web_search_is_told_after_the_given_instructions(conn, posted):
-    sent, _ = posted
-    insert_settings(conn, openai_web_search_enabled="true")
-    ask_openai("p", conn, True, kind="picks", instructions="rules")
-    assert sent[0]["instructions"].startswith("rules")
-    assert "web search" in sent[0]["instructions"]
-    assert sent[0]["tools"] == [{"type": "web_search_preview"}]
-
-
 def test_each_call_logs_its_usage_with_cached_tokens_apart(conn, posted, caplog):
     _, replies = posted
     replies.append(
@@ -150,21 +141,3 @@ def test_each_call_logs_one_line_that_holds_its_reasoning_tokens(conn, posted, c
     lines = [r.getMessage() for r in caplog.records if "model=gpt-6.2-sol" in r.getMessage()]
     assert len(lines) == 1
     assert "reasoning=400" in lines[0]
-
-
-def test_each_web_search_the_answer_made_is_logged_and_priced(conn, posted, caplog):
-    _, replies = posted
-    insert_settings(conn, openai_web_search_enabled="true")
-    reply = _reply([])
-    reply["output"] = [
-        {"type": "web_search_call", "status": "completed"},
-        {"type": "web_search_call", "status": "completed"},
-        *reply["output"],
-    ]
-    replies.append(reply)
-    with caplog.at_level(logging.INFO):
-        ask_openai("p", conn, True, kind="picks")
-
-    line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
-    assert "web_searches=2" in line
-    assert "cost_usd=0.020000" in line
