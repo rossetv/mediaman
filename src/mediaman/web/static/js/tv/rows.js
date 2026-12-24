@@ -19,7 +19,7 @@
  * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it;
  * TV.rows.shown(section) the place of its first card that shows whole.
  * TV.rows.told(text, outage) is *text* of something asked for, or "On hold" where downloads are
- * stopped, in Find's list and on the title's page alike; TV.rows.day(iso) is a day, "14 March".
+ * stopped, in Find's list and on the title's page alike.
  * TV.rows.veil(box, percent) darkens what has not come of the picture in `box`: its colour comes up
  * from the foot.
  * TV.rows.pager(holder, track, measure, paged) gives the title and person screens' rows the same
@@ -37,9 +37,6 @@
   var CARD = { poster: 240, wide: 420 }, SPACE = 28;
   var HEIGHT = { poster: 540, wide: 420 };
 
-  var MONTHS = { Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Oct: 'October', Nov: 'November', Dec: 'December' };
-
-  function spelt(day) { return day.replace(/\u00a0([A-Z][a-z]{2})/, function (all, month) { return '\u00a0' + (MONTHS[month] || month); }); }
   // With downloads off or out of reach nothing moves, nor is anything looked for.
   var STOPPED = { off: 1, engine: 1, unavailable: 1 };
   // What stands whatever downloads do: a day to come, and what is no longer being got.
@@ -319,7 +316,6 @@
     standIn: standIn,
     glyph: glyph,
     told: told,
-    day: function (iso) { return spelt(window.MM.downloads.say({ state: 'coming', day: iso }).when); },
     veil: veil,
     withMark: withMark,
     coming: coming,

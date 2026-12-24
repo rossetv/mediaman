@@ -20,7 +20,7 @@
  *                                     or a fetch where the next episode waits for it)
  *   POST /api/watch/ratings/ask/<key>  (in the last credits or at the end, the place saved:
  *                                     whether to ask for a rating)
- *   POST /api/cast/stream             {rating_key, quality, audio, subtitle, page, asked_s} → {stream_id,
+ *   POST /api/cast/stream             {rating_key, quality, audio, subtitle, page, asked_s, text_tracks?} → {stream_id,
  *                                     url, audio, subtitle, audio_tracks, subtitle_tracks, loud} (a stream
  *                                     for a TV; watch/play-on.js)
  *   GET  /api/watch/tracks/<key>      (whether a choice of tracks is kept for the title, and the defaults,
@@ -30,7 +30,6 @@
  *   PUT  /api/watch/tracks/<key>      {audio} or {subtitle} (kept for the title; the stream starts again
  *                                     with it), DELETE for the person's defaults again
  *   GET  /api/tvs/<id>, POST /api/tvs/<id>/commands  (what plays on a TV of the person's)
- *   GET  /healthz                     (whether mediaman is reached where something went unanswered)
  *
  * A 410 from any stream URL means the server has dropped the stream (a
  * long pause, a restart): a new one is started at the current position,
@@ -45,8 +44,9 @@
  * Automatic steps the quality down when playback keeps stalling, and
  * slowly up again when it no longer does.
  * While a new stream replaces the old one, the last frame stays on screen.
- * A connection that drops, with an error or in silence, is tried again for a
- * while before it is an error.
+ * A video that stops coming, with an error or in silence, is tried again until it does.
+ * Whether that is mediaman not answering, when that is said and when it is back is
+ * core/reach.js's to tell; nothing is said while there is picture.
  *
  * Played elsewhere, by a way of watch/play-on.js, the title goes on with this page as its
  * remote: what the way plays takes the video's place here, so that its place, its credits, the
@@ -125,8 +125,8 @@
   var CALM_PLAYED_S = 30;
   var MAX_GONE_RESTARTS = 2;
   var MAX_REVERTS = 2;
-  /* A lost connection is tried again with waits that double, until there has been
-     nothing to play for this long. */
+  /* A lost connection is tried again with waits that double. Where mediaman answers all the while,
+     that ends once there has been nothing to play for this long. */
   var LOST_FIRST_MS = 1000;
   var LOST_MAX_MS = 8000;
   var LOST_FOR_MS = 60000;
@@ -135,15 +135,10 @@
   /* Where the server answers but the video's loads still fail, the picture waits this long before
      the person is offered Back and Try again; the loads go on being tried under that. */
   var STUCK_MS = 15000;
-  /* How long a light request may go unanswered before the connection counts as lost. It needs
-     neither Plex nor, sent with no session, the database. */
-  var LIGHT_URL = '/healthz';
-  var LIGHT_WAIT_MS = 5000;
-  /* Under the message about it the server is asked for this often: it may come back with no word
-     from the browser. */
-  var LIGHT_EVERY_MS = 30000;
-  /* A server found again so, with nothing played since, is tried this often before the message
-     stays for a press: each time it comes up it takes the focus and is said. */
+  /* Under the message that the video stopped loading, from a server that answers, it is tried again
+     after this long, and with nothing played since this often before the message stays for a press:
+     each time it comes up it takes the focus and is said. */
+  var BACK_EVERY_MS = 30000;
   var BACK_ROUNDS = 3;
   /* How long the picture waits before it is said why: a drop, and a busy server or a slow start. */
   var LOST_NOTICE_MS = 300;
@@ -202,10 +197,9 @@
   var MARKER_NAMES = { intro: 'Intro', credits: 'Credits' };
   var MSG_UNSUPPORTED = "This browser can’t play video here. On iPhone and iPad, iOS 17.1 or later is needed.";
   var MSG_FAILED = "Can’t play this right now.";
-  var MSG_LOST = "Can’t reach mediaman. Check your connection.";
   var MSG_STOPPED = 'The video stopped loading.';
   var MSG_BUSY = 'The server is busy right now. Try again in a moment.';
-  var NOTICE_LOST = 'Connection lost. Trying again…';
+  var NOTICE_LOST = 'The video isn’t coming. Trying again…';
   var NOTICE_BUSY = 'The server is busy. Trying again…';
   var NOTICE_STARTING = 'Still starting…';
   var MSG_START_SLOW = 'This is taking too long to start.';
@@ -1285,12 +1279,13 @@
 
   /* ---- a lost connection ----------------------------------------------- */
 
-  /* While mediaman cannot be reached: since when (`at`), what asks `again`, what
-     tidies up once it `gaveUp`, the next `wait`, and whether the message is up
-     (`over`). What asks again drops a try still under way; one that is better left
-     under way has a `look` instead, which the timer makes. */
+  /* While the video does not come: since when (`at`), what asks `again`, what
+     tidies up once it `gaveUp`, the next `wait`, whether the message is up
+     (`over`), and when mediaman, silent till then, answered again (`backAt`).
+     What asks again drops a try still under way; one that is better left under
+     way has a `look` instead, which the timer makes. */
   var lost = null;
-  var backRounds = 0;        // times the server was found again with nothing played since
+  var backRounds = 0;        // times it was tried again under the message with nothing played since
 
   function waitOut(again, gaveUp, look) {
     if (!lost) {
@@ -1335,25 +1330,13 @@
   /* Something went unanswered: a server that answers a light request is only slow. Neither
      is called where a drop was found meanwhile and is being tried again. */
   function ifReached(yes, no) {
-    var sentAt = Date.now();
-    askLight(function (answered) {
+    var askedAt = Date.now();
+    MM.reach.ask(function () {
       if (lost && (lost.over || lost.tryTimer !== null)) return;
-      if (!answered && bytesAt < sentAt) { no(); return; }
+      if (MM.reach.gap() && bytesAt < askedAt) { no(); return; }
       reached();
       yes();
-    });
-  }
-
-  function askLight(then) {
-    var abort = new AbortController();
-    var timer = setTimeout(function () { abort.abort(); }, LIGHT_WAIT_MS);
-    /* A login page in front of mediaman may answer with its address: an answer too. */
-    fetch(LIGHT_URL, { credentials: 'omit', cache: 'no-store', redirect: 'manual', signal: abort.signal })
-      .then(function (resp) { return !fromProxy(resp.status); }, function () { return false; })
-      .then(function (answered) {
-        clearTimeout(timer);
-        then(answered);
-      });
+    }, true);
   }
 
   /* While `open` says so nothing has come: the server may be slow, or the connection lost. */
@@ -1364,14 +1347,35 @@
     }, SLOW_NOTICE_MS);
   }
 
-  /* What was loaded before may still play for long. */
+  /* What was loaded before may still play for long, and a silence of mediaman's is core/reach.js's
+     to tell the end of. */
   function countLost() {
     clearTimeout(lost.endTimer);
     lost.endTimer = setTimeout(function () {
-      if (rolling) countLost();
+      if (waitingSince === null && !lost.stuck || MM.reach.gap()) countLost();
       else giveUp();
     }, LOST_FOR_MS);
   }
+
+  MM.reach.watch(function () {
+    if (MM.reach.lost() && lost && !lost.over && waitingSince !== null) giveUp();
+  });
+
+  /* As mediaman answers again. A load that failed while it answered all along keeps to its waits. */
+  function heardAgain() {
+    MM.reach.when(heardAgain, true, true);
+    if (!lost) return;
+    if (!lost.over) {
+      if (Date.now() - MM.reach.began() < LOST_FIRST_MS) return;
+      lost.backAt = Date.now();
+      countLost();
+      lost.wait = LOST_FIRST_MS;
+      // A try under way may be answered yet.
+      if (lost.tryTimer === null) return;
+    }
+    cameBack();
+  }
+  MM.reach.when(heardAgain, true, true);
 
   function giveUp() {
     clearTimeout(lost.tryTimer);
@@ -1381,27 +1385,21 @@
     if (lost.gaveUp) lost.gaveUp();
     leaveNative();
     // Already up, it is not said again, nor does it take the focus.
-    if (!(lost.stuck && shown(els.message) && tryAgain === tryLost)) showMessage(lost.stuck ? MSG_STOPPED : MSG_LOST, tryLost);
+    if (!(lost.stuck && shown(els.message) && tryAgain === tryLost)) {
+      var words = MM.reach.words();
+      showMessage(MM.reach.lost() && !lost.stuck ? words.title + '. ' + words.line : MSG_STOPPED, tryLost);
+    }
     if (backRounds < BACK_ROUNDS) watchBack();
   }
 
   function watchBack() {
-    var mine = lost;
-    var again = function () { if (mine === lost && lost.over) watchBack(); };
     clearTimeout(lost.backTimer);
     lost.backTimer = setTimeout(function () {
       if (lostLong()) return;
-      if (document.visibilityState === 'hidden') { again(); return; }
-      askLight(function (answered) {
-        if (mine !== lost || !lost.over) return;
-        if (answered && document.visibilityState !== 'hidden') {
-          backRounds++;
-          cameBack();
-        } else {
-          again();
-        }
-      });
-    }, LIGHT_EVERY_MS);
+      if (MM.reach.gap() || document.visibilityState === 'hidden') { watchBack(); return; }
+      backRounds++;
+      cameBack();
+    }, BACK_EVERY_MS);
   }
 
   /* `quietly`: by itself, the card that the video stopped loading stays up until a load comes or
@@ -1445,6 +1443,7 @@
   }
 
   function reached() {
+    MM.reach.answered();
     if (!lost) return;
     if (lost.over || lost.stuck) hideMessage();
     if (lostLong()) {
@@ -1517,7 +1516,11 @@
 
   function cameBack() {
     if (!lost) return;
-    if (lost.over && lostLong()) return;
+    if (lost.over && lostLong()) {
+      // It is reached, and waits for a press.
+      els.messageText.textContent = MSG_STOPPED;
+      return;
+    }
     if (lost.over) goOnTrying(true);
     else tryUnattended();
   }
@@ -1570,10 +1573,11 @@
     if (lastStart) lastStart.abort();
   }
 
-  /* The start asked for: for this video, or for a TV of the browser's own, which takes nothing
-     said of what this browser plays or draws. */
-  function startBody(forTv) {
-    var here = !away && !forTv;
+  /* The start asked for: for this video, or for a TV of the browser's own, by *toWay*, which takes
+     nothing said of what this browser plays or draws. */
+  function startBody(toWay) {
+    var here = !away && !toWay;
+    var way = away ? away.way : toWay;
     var body = {
       rating_key: item.rating_key,
       quality: asked(),
@@ -1582,6 +1586,8 @@
     };
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
+    /* A Chromecast shows a text subtitle as a track of its own. */
+    if (way && way.id === 'cast') body.text_tracks = true;
     if (here) body.decodes = decodes();
     if (here && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
     /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
@@ -1685,7 +1691,10 @@
       /* It may still be answered: asked again only once the server is there. */
       var look = function () {
         if (!waits()) return;
-        ifReached(function () { if (waits()) again(); }, function () { if (waits()) waitOut(again, gaveUp, look); });
+        ifReached(function () {
+          // Its own answer may be what ended the look: that is taken first.
+          setTimeout(function () { if (waits()) again(); }, 0);
+        }, function () { if (waits()) waitOut(again, gaveUp, look); });
       };
       watchSlow(waits, function () { waitOut(again, gaveUp, look); });
       var answered = function () {
@@ -1984,6 +1993,7 @@
   function loseLoads(h, details) {
     var id = streamId;
     h.stopLoad();
+    MM.reach.failed();
     /* A try for the playlist is a new hls.js. */
     waitOut(function () { if (id === streamId) loadAgain(hls, details); });
     if (!lost.stuckTimer && !lost.over && !lost.stuck) watchStuck();
@@ -1992,27 +2002,20 @@
   /* Once the picture has waited long enough, a server that answers while the video's loads fail
      is no lost connection: the person is offered a way out, as the loads go on being tried. */
   function watchStuck() {
-    var left = waitingSince === null ? STUCK_MS : waitingSince + STUCK_MS - Date.now();
+    var from = waitingSince === null ? Date.now() : Math.max(waitingSince, lost.backAt || 0);
     clearTimeout(lost.stuckTimer);
-    lost.stuckTimer = setTimeout(lookStuck, Math.max(lost.stuckWait || 0, left));
+    lost.stuckTimer = setTimeout(lookStuck, Math.max(LOST_FIRST_MS, from + STUCK_MS - Date.now()));
   }
 
   function lookStuck() {
-    var mine = lost;
-    if (!mine || mine.over || mine.stuck) return;
-    if (waitingSince === null || Date.now() - waitingSince < STUCK_MS) { watchStuck(); return; }
-    askLight(function (answered) {
-      if (mine !== lost || lost.over) return;
-      if (!answered) {
-        /* A server that refuses at once would otherwise be asked again with no pause. */
-        lost.stuckWait = Math.min((lost.stuckWait || LOST_FIRST_MS / 2) * 2, LOST_MAX_MS);
-        watchStuck();
-        return;
-      }
-      lost.stuck = true;
-      leaveNative();
-      showMessage(MSG_STOPPED, tryLost);
-    });
+    if (!lost || lost.over || lost.stuck) return;
+    if (waitingSince === null || MM.reach.gap() || Date.now() - Math.max(waitingSince, lost.backAt || 0) < STUCK_MS) {
+      watchStuck();
+      return;
+    }
+    lost.stuck = true;
+    leaveNative();
+    showMessage(MSG_STOPPED, tryLost);
   }
 
   /* hls.js empties the video and fills it again, but says nothing of its place or of play. */
@@ -4070,7 +4073,9 @@
       })
       .catch(function (err) {
         clearTimeout(timer);
-        throw Object.assign(err, { lost: !err.status || fromProxy(err.status) });
+        err.lost = !err.status || fromProxy(err.status);
+        if (err.lost) MM.reach.failed();
+        throw err;
       })
       .then(function (html) {
         clearTimeout(timer);
@@ -5148,7 +5153,7 @@
        comes from the stop. */
     mine.abort = new AbortController();
     late = setTimeout(function () { mine.abort.abort(); }, START_WAIT_MS);
-    var started = MM.api.post(CAST_URL, Object.assign(startBody(true), { quality: asks }), { signal: mine.abort.signal });
+    var started = MM.api.post(CAST_URL, Object.assign(startBody(mine.way), { quality: asks }), { signal: mine.abort.signal });
     return Promise.all([stopped, started]).then(function (both) {
       var data = both[1];
       at = both[0];
@@ -5179,6 +5184,13 @@
       saved_s: anew,
       duration_s: data.duration_s || item.duration_s,
       paused: paused,
+      quality: data.quality,
+      audio: data.audio,
+      subtitle: data.subtitle,
+      subtitle_tracks: data.subtitle_tracks,
+      subtitle_vtt: data.subtitle_vtt,
+      text_subtitles: data.text_subtitles,
+      text_subtitles_windowed: data.text_subtitles_windowed,
       title: titleNow(),
     };
   }
@@ -5211,6 +5223,8 @@
     takeQualities(data);
     takeTracks(data);
     keepWith();
+    // Again: a Chromecast names its tracks only once it has been told what the title has.
+    showTracks();
     swapping = false;
     render();
     showAway();
@@ -5245,10 +5259,13 @@
     swapping = true;
     away.play.load(stream).then(function () {
       if (gen !== generation) return;
+      // Another, where the TV had to have the subtitle drawn into its picture.
+      streamId = stream.stream_id;
       /* Moved on meanwhile. */
       if (pendingStart !== null && Math.abs(pendingStart - stream.position_s) > 1) video.currentTime = pendingStart;
       swapping = false;
       keepWith();
+      showTracks();
       playAsWanted();
     }, function () {
       if (gen !== generation) return;
@@ -5846,7 +5863,8 @@
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }
 
   function trackState() {
-    return Object.assign({ title: item.title, series: !!showHref, on: away && away.play ? awayName() : null, art: pictureUrl(), loud: loudState() }, tracks);
+    return Object.assign({ title: item.title, series: !!showHref, on: away && away.play ? awayName() : null, art: pictureUrl(), loud: loudState() }, tracks,
+      away && away.play && away.play.tracked && away.play.tracked());
   }
 
   /* The chooser, where it may change what plays: not while a TV with a remote of its own plays it,
@@ -5953,7 +5971,8 @@
       };
       // Original's signs and songs stay off for this play, whatever the new audio's language has.
       if (what === 'audio' && !away && signsOffFor === item.rating_key && asked() === 'original') mine.want.subtitle = null;
-      if (sameTracks(mine.want, mine.before)) {
+      // A Chromecast starting meanwhile has the video: nothing starts here.
+      if (sameTracks(mine.want, mine.before) || opening()) {
         trackSwitch = null;
         chooser.changing(false);
         showTracks();
@@ -5965,6 +5984,9 @@
            named, and the server starts what is kept for the person. */
         audio = mine.want.audio;
         subtitle = mine.want.subtitle || (change.subtitle === 'off' ? 'off' : null);
+        /* Another subtitle alone may be shown on the TV as it plays on. */
+        var shown = mine.want.audio === mine.before.audio && away.play && away.play.retrack && away.play.retrack(mine.want.subtitle || 'off');
+        if (shown) { retracked(mine, shown); return; }
       }
       pressedPlay();
       trackHold = !away;
@@ -5977,6 +5999,20 @@
       chooser.changing(false);
       showTracks();
       if (window.UIFeedback) window.UIFeedback.error(MM.tracks.said(what, trackState(), true));
+    });
+  }
+
+  function retracked(mine, shown) {
+    shown.then(function () {
+      if (trackSwitch !== mine) return;
+      tracks.subtitle = given.subtitle = mine.want.subtitle;
+      subtitleGood = subtitle;
+      keepWith();
+      showTracks();
+      switched(mine.want);
+      pickQueued();
+    }, function () {
+      if (trackSwitch === mine) restartStream(true);
     });
   }
 
@@ -6460,7 +6496,7 @@
     playHere(chosen || was.place !== undefined, function () {
       holding = was;
       was.heard = true;
-      showMessage(MSG_LOST, playAnyway);
+      showMessage(MM.reach.SILENT, playAnyway);
     });
   }
 

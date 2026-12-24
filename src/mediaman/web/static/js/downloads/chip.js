@@ -1,7 +1,8 @@
-/* The header's download chip, always there: how many titles are arriving, how long until they are
- * here, with a ring that fills as they come; and a mark where downloads are out of order. It tells
- * of the very rows the Downloads panel (panel.js) lists, from the same answer. A press opens the
- * panel, as every link to /?dl=1 does. It also says when one of this person's own becomes ready.
+/* The header's Downloads control, always there. At rest it is only an arrow; while something
+ * comes, a ring that fills, the soonest one's word or time and how many; else "Ready", "On hold" or
+ * "Offline". It tells of the very rows the Downloads panel (panel.js) lists, in the same words. A
+ * press opens the panel, as every link to /?dl=1 does. It also says when one of this person's own
+ * becomes ready.
  *
  * Needs core/dom.js, downloading.js, ui-feedback.js, and say.js and panel.js beside it.
  */
@@ -25,49 +26,86 @@
 
   function playable(item) { return item.state === 'ready' && item.playable !== false; }
 
-  function open(from) { panel.open(chip, admin, from); }
+  function open(from) {
+    settle();
+    panel.open(chip, admin, from);
+  }
 
   /* ── The chip ── */
 
   var ring = chip.querySelector('.dl-chip__fill');
   var say = chip.querySelector('.dl-chip__say');
   var words = say.firstElementChild;
+  var many = chip.querySelector('.dl-chip__n');
+  var MARKS = { ready: 'i-check', stopped: 'i-triangle-exclamation', off: 'i-triangle-exclamation' };
   var was = '';
+  var mark = 'i-arrow-down';
+  var ready = null; // what is said of the one just come, for as long as the control says so
+  var readyTimer = null;
 
-  function minutesOf(row) { return typeof row.minutes === 'number' ? row.minutes : Infinity; }
+  // How the control stands: which look, its word, its name in full, the ring and how many.
+  function stand(state) {
+    var rest = { mode: '', word: '', label: 'Downloads', share: 0, n: 0 };
+    if (state.signedOut) return rest;
+    if (state.lost) return Object.assign(rest, { mode: 'off', word: 'Offline', label: 'Downloads. mediaman can’t be reached' });
+    var over = D.over(state.chip);
+    // What is only looked for is not on its way.
+    var rows = (state.rows || []).filter(function (row) { return row.state !== 'looking' && row.state !== 'later'; });
+    if (over.stopped && !over.unknown) {
+      return Object.assign(rest, { mode: 'stopped', word: 'On hold', label: 'Downloads. On hold' + (rows.length ? ', ' + rows.length + ' waiting' : '') });
+    }
+    if (ready !== null) return Object.assign(rest, { mode: 'ready', word: 'Ready', share: 100, label: 'Downloads. ' + ready });
+    var first = rows[0]; // the server lists the soonest first
+    if (!first) return rest;
+    var told = D.tell(first, over);
+    return {
+      mode: 'on',
+      word: told.short,
+      share: rows.reduce(function (sum, row) { return sum + row.percent; }, 0) / rows.length,
+      n: rows.length > 1 ? rows.length : 0,
+      label: 'Downloads. ' + (rows.length > 1 ? rows.length + ' coming, the soonest' : first.title) + ': ' + (told.said || told.big)
+    };
+  }
 
   function draw(state) {
-    var c = state.chip || {};
-    // Not set up yet is nothing out of order.
-    var stopped = !state.lost && D.notes(c.outage || '', c.stops || [], admin).some(function (note) { return note.tone === 'bad'; });
-    var rows = state.lost ? [] : state.arriving || [];
-    var there = rows.length > 0 && rows.every(function (row) { return row.state === 'almost_ready'; });
-    var next = rows.reduce(function (least, row) { return Math.min(least, minutesOf(row)); }, Infinity);
-    var time = there ? 'Nearly there' : next < Infinity ? D.time(next) : '';
-    var word = [rows.length > 1 ? String(rows.length) : '', time].filter(Boolean).join(' · ');
-    chip.setAttribute('aria-label', ['Downloads',
-      (stopped || state.lost) && 'not available',
-      rows.length && rows.length + ' arriving',
-      time && (there ? 'nearly there' : (rows.length > 1 ? 'the next one in ' : 'here in ') + time)
-    ].filter(Boolean).join(', '));
-    chip.classList.toggle('is-going', rows.length > 0);
-    var share = rows.reduce(function (sum, row) { return sum + row.percent; }, 0) / (rows.length || 1);
-    ring.style.setProperty('--dl-p', String(Math.round(share)));
-    chip.toggleAttribute('data-stopped', stopped);
-    if (word === was) return;
-    var turned = !!was && !!word && /(min|h)$/.test(was) !== /(min|h)$/.test(word);
-    was = word;
-    if (word) words.textContent = word;
-    // Sized to its words, so the bar beside it eases aside; where the words are not shown there is no width to take.
-    say.style.width = !word ? '0' : words.offsetWidth ? words.offsetWidth + 'px' : 'auto';
+    var now = stand(state);
+    chip.setAttribute('aria-label', now.label);
+    ['on', 'ready', 'stopped', 'off'].forEach(function (mode) { chip.classList.toggle('is-' + mode, now.mode === mode); });
+    chip.classList.toggle('is-wait', now.mode === 'on' && !now.share);
+    ring.style.setProperty('--dl-p', String(Math.round(now.share)));
+    many.textContent = now.n ? String(now.n) : '';
+    many.hidden = !now.n;
+    var icon = MARKS[now.mode] || 'i-arrow-down';
+    if (icon !== mark) {
+      mark = icon;
+      chip.querySelector('.dl-chip__mark > .ico').replaceWith(window.MM.dom.icon(icon));
+    }
+    var word = now.word;
     chip.classList.toggle('has-say', !!word);
+    if (word === was) return;
+    var turned = !!was && !!word && /(min|h \d\d)$/.test(was) !== /(min|h \d\d)$/.test(word);
+    was = word;
+    words.textContent = word;
     if (turned && words.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       words.animate({ opacity: [0, 1], transform: ['translateY(4px)', 'none'] }, { duration: 200, easing: 'ease-out' });
     }
   }
 
+  function redraw() {
+    var state = window.MM.downloading && window.MM.downloading.last();
+    if (state) draw(state);
+  }
+
+  function settle() {
+    clearTimeout(readyTimer);
+    if (ready === null) return;
+    ready = null;
+    redraw();
+  }
+
   /* ── One just ready ── */
 
+  var READY_MS = 6000;
   var before = null; // key -> whether it was ready to play, as the last answer had it
 
   // Only an address of this site: what the answer says is opened as a link.
@@ -92,12 +130,21 @@
     return 'on ' + at.getDate() + ' ' + MONTHS[at.getMonth()];
   }
 
-  /* The link the panel's Play has for this title, or null: the server tells it of one's own, by
-     the title's key, which a strip item's tmdb_ref holds after "tmdb-". */
-  function playOf(state, item) {
+  /* What the server tells of one's own by the title's key, which a strip item's tmdb_ref holds
+     after "tmdb-". */
+  function ownRow(state, item) {
     var key = String(item.tmdb_ref || '').replace(/^tmdb-/, '');
-    var mine = (state.own || []).filter(function (o) { return o.key === key; })[0];
-    return mine && mine.play && safeHref(mine.play) === mine.play ? mine.play : null;
+    return (state.own || []).filter(function (o) { return o.key === key; })[0];
+  }
+
+  // The link the panel's Play has for this title, or null.
+  function playOf(row) {
+    return row && row.play && safeHref(row.play) === row.play ? row.play : null;
+  }
+
+  // A show with only part of it here is not said to be plainly ready.
+  function toldReady(item, row) {
+    return item.title + (row && row.ready < row.of ? ': ' + D.ready(row) : ' is ready');
   }
 
   /* The ready toast as the bar shows it: the title's poster, when they asked for it, and a way to
@@ -129,10 +176,17 @@
     var done = before ? own.filter(function (item) { return now[item.key] && before[item.key] === false; }) : [];
     before = now;
     var item = done[0];
+    // The panel says it itself while it is open.
+    if (item && panel.isOpen()) return;
     var feedback = window.UIFeedback;
-    if (!item || !feedback) return;
-    var play = playOf(state, item);
-    dressToast(feedback.toast(item.title + ' is ready', {
+    if (!item) return;
+    clearTimeout(readyTimer);
+    var row = ownRow(state, item);
+    ready = toldReady(item, row);
+    readyTimer = setTimeout(settle, READY_MS);
+    if (!feedback) return;
+    var play = playOf(row);
+    dressToast(feedback.toast(ready, {
       variant: 'success',
       action: { label: play ? 'Play' : 'Open title', onClick: function () { window.location.assign(play || safeHref(item.href)); } }
     }), item, !!play);

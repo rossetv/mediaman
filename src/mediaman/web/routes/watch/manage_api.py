@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.downloads import requested
+from mediaman.domain.downloads import cancelled, requested
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -28,6 +28,7 @@ from mediaman.domain.engine.api import (
     Evicted,
     MediaFile,
     Title,
+    TitleStatus,
     UnknownTitle,
 )
 from mediaman.domain.engine.gate import engine_mode
@@ -239,6 +240,17 @@ def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admi
     else:
         stopped = wanted if body.season is None else [body.season]
         jobs.stopped_by_a_person(conn, engine, title.key, pressed_at, admin, stopped)
+        # Only what was still to come is cancelled: switching off what is all here is not.
+        if title.key.kind == "movie":
+            if state is not None and state.status not in (
+                TitleStatus.IN_LIBRARY,
+                TitleStatus.NOT_WANTED,
+            ):
+                cancelled.note(conn, engine, title.key, admin)
+        elif state is not None:
+            short = {s.number for s in state.seasons if s.wanted and s.with_file < s.episodes}
+            if of := short & set(stopped):
+                cancelled.note(conn, engine, title.key, admin, of)
     forget_built()
     return _answer(conn, ref, admin)
 

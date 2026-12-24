@@ -74,7 +74,6 @@
   var WITH_TWICE_MS = 400; // within which a second press on one of its buttons is the first one's bounce
   var WITH_ASKED = 'mm-tv-with'; // what this page asked it of by itself already
   var WITH_ASKED_MAX = 12;
-  var FAILS = 2; // polls in a row before it is said
   /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
      this near the edge of an intro or the credits is cut on that edge. */
   var GAP_APART_PX = 8;
@@ -198,8 +197,6 @@
   var stopLater = null; // a Stop pressed before the TV picked up a play lost in a restart: {id, key, until}
   var starting = {}; // by TV: whether a press that starts a stream is not answered yet
   var leaving = null; // a stop of this page under way: what it is for
-  var fails = 0;
-  var offline = false;
   var isOpen = false;
   var letGo = null;
   var drag = null; // {play, t} while a finger or the mouse holds the seek bar
@@ -232,7 +229,9 @@
   function kind() { var t = tv || (gone && gone.tv); return t ? t.kind : ''; }
   function isCast() { return kind() === CAST; }
   // A Chromecast is steered without mediaman.
-  function isOff() { return offline && !isCast(); }
+  function isOff() { return MM.reach.lost() && !isCast(); }
+  /* What was heard is known up to now or, while mediaman does not answer, up to when that began. */
+  function knownTo() { return MM.reach.gap() && !isCast() ? MM.reach.began() : now(); }
   function name() { return (tv && tv.name) || (gone && gone.tv.name) || 'the TV'; }
   // A stream that stopped or never came is not the TV failing to play: said as its card says it.
   /* Refused for the title and not for the TV, so it would be refused on this device too. */
@@ -305,7 +304,7 @@
     if (!p) return gone && gone.last ? gone.last.position_s || 0 : 0;
     var t = place.s;
     // What was heard of a TV that no longer answers does not run on.
-    if (p.state === 'playing' && tv.on && shown('state', 'play') === 'play') t += Math.min(now() - place.at, ANSWER_MS) / 1000;
+    if (p.state === 'playing' && tv.on && shown('state', 'play') === 'play') t += Math.min(Math.max(0, knownTo() - place.at), ANSWER_MS) / 1000;
     var d = duration();
     return Math.max(0, d ? Math.min(d, t) : t);
   }
@@ -463,14 +462,10 @@
   /* An answer cut off in its body comes as an empty one. Where the page holds edits, api.js
      asks before leaving, as for any read. */
   function get(path, key) {
-    var stopper = new AbortController();
-    var late = setTimeout(function () { stopper.abort(); }, ANSWER_MS);
-    return MM.api.get(LIST + path, { signal: stopper.signal, stay: !holdsEdits() }).then(function (data) {
-      clearTimeout(late);
+    return MM.api.get(LIST + path, { limit: ANSWER_MS, stay: !holdsEdits() }).then(function (data) {
       if (!data[key]) throw new Error('no answer');
       return data[key];
     }, function (err) {
-      clearTimeout(late);
       var to = sentTo(err) || notHere(err && err.status === 401 ? '/login' : '');
       if (to) return away(to);
       throw err;
@@ -494,6 +489,7 @@
         position_s: c.position_s, duration_s: c.duration_s, markers: c.markers, chapters: c.chapters,
         quality: c.quality, subtitle: c.subtitle_id, subtitle_tracks: c.subtitle_tracks,
         audio: c.audio_id, audio_tracks: c.audio_tracks, next: c.next, previous: c.previous || null,
+        text_subtitles: c.text_subtitles, subtitle_burned: c.subtitle_burned,
         upnext_in_s: c.upnext_in_s, still_in_s: c.still_in_s,
         still_since_s: c.still_in_s == null ? null : STILL_S - c.still_in_s,
         // Its screen shows nothing of mediaman's: a count to a skip is the card's.
@@ -725,14 +721,9 @@
     if (asking || ended || !(isOpen || hasBar)) return;
     asking = true;
     (isOpen && tv && !gone ? askOne().then(function () { return (gone || hasBar && !play()) && askAll(); }) : askAll()).then(function () {
-      fails = 0;
-      offline = false;
       return 0;
     }, function (err) {
       if (err.status === 401 || err.status === 403) { ended = true; return 0; }
-      // Seconds without a word are not one lost request.
-      fails += err.name === 'AbortError' ? FAILS : 1;
-      if (fails >= FAILS && err.error !== 'rate_limited' && err.status !== 429) offline = true;
       return err.status === 429 ? LIMITED_MS : RETRY_MS;
     }).then(function (wait) {
       asking = false;
@@ -760,25 +751,27 @@
   var line = []; // steering not sent yet, the newest of a kind
   var sending = false;
 
+  /* A press is of its moment: a pause or a seek that came late would be wrong. While mediaman does
+     not answer it is not sent, then or later, and says so. */
+  function unsent() { return new MM.api.APIError('network_error', MM.reach.UNSENT, 0); }
+  function toTv(id, what, body, limit) {
+    if (MM.reach.gap()) return Promise.reject(unsent());
+    return MM.api.post(LIST + '/' + encodeURIComponent(id) + what, body, { limit: limit });
+  }
+
   function post(body) {
     var id = tv.id;
     var at = now();
     if (id === CAST) return postCast(body);
-    var stopper = new AbortController();
-    var late = setTimeout(function () { stopper.abort(); }, body.kind === 'next' || body.kind === 'again' || body.kind === 'quality' || body.kind === 'subtitles' || body.kind === 'loud' ? 110000 : ANSWER_MS);
-    return MM.api.post(LIST + '/' + encodeURIComponent(id) + '/commands', body, { signal: stopper.signal }).then(function (data) {
-      clearTimeout(late);
+    var limit = body.kind === 'next' || body.kind === 'again' || body.kind === 'quality' || body.kind === 'subtitles' || body.kind === 'loud' ? 110000 : ANSWER_MS;
+    return toTv(id, '/commands', body, limit).then(function (data) {
       if (data.tv && tv && tv.id === id) hear(data.tv, at);
       return data;
-    }, function (err) {
-      clearTimeout(late);
-      throw err;
     });
   }
 
   function refusal(err) {
-    return err.name === 'AbortError' ? 'mediaman didn’t answer. Try again.'
-      : REFUSED[err.error] || MM.api.messageOf(err, 'That didn’t work. Try again.');
+    return REFUSED[err.error] || MM.api.messageOf(err, 'That didn’t work. Try again.');
   }
 
   /* *key*, where given, is the title the press was for: one whose picture cannot play is offered
@@ -901,6 +894,8 @@
       note = null;
     }, function (err) {
       if (wants[item.kind] === item.want) delete wants[item.kind];
+      // What was pressed meanwhile would come late.
+      if (err.error === 'network_error') line.splice(0).forEach(function (x) { delete wants[x.kind]; });
       if (!newer()) refuseSteer(err);
     }).then(function () {
       render();
@@ -938,7 +933,7 @@
     fresh.then(function (heard) {
       if (heard && heard.play) { if (tv && tv.id === id) hear(heard, asked); return; }
       var at = now();
-      return MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', body)
+      return toTv(id, '/play', body)
         .then(function (data) { if (tv && tv.id === id) hear(data.tv, at); });
     }).then(null, function (err) { refuse(err, on.rating_key); })
       .then(function () {
@@ -991,7 +986,7 @@
     var at = now();
     starting[id] = true;
     render();
-    MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', body).then(function (data) {
+    toTv(id, '/play', body).then(function (data) {
       if (tv && tv.id === id && data.tv) hear(data.tv, at);
       if (then) then(data);
     }, function (err) { refuse(err, body.rating_key); }).then(function () {
@@ -1010,7 +1005,7 @@
     if (over) body.over = over;
     if (after) body.after = after;
     // What the TV is then, or nothing where it did not take it.
-    return MM.api.post(LIST + '/' + encodeURIComponent(was.id) + '/play', body).then(function (data) {
+    return toTv(was.id, '/play', body).then(function (data) {
       if (!data.tv) return null;
       if (!tv || tv.id !== was.id) { tv = null; heardAt = 0; gone = null; }
       hear(data.tv, at);
@@ -1290,7 +1285,7 @@
   /* The device this page is on, as the person would name it. */
   function device() { return global.matchMedia('(max-width: 699.98px), (pointer: coarse) and (max-height: 520px)').matches ? 'phone' : 'laptop'; }
   /* How long the TV has not been heard of, in seconds. */
-  function lostFor() { return (tv.lost_s || 0) + Math.max(0, now() - place.at) / 1000; }
+  function lostFor() { return (tv.lost_s || 0) + Math.max(0, knownTo() - place.at) / 1000; }
   function reconnecting() { return isCast() || lostFor() < LOST_LINE_S; }
   /* The state as a dot: steady while it plays, breathing while it waits, red where it is lost. */
   function dotFor(p) {
@@ -1322,10 +1317,10 @@
     var title = what.title + tail;
     var n = name();
     var line1 = coming ? 'Bringing it here' : gone ? 'Stopped on ' + n + (onward(gone.last) && !isCast() ? ' · tap to resume' : ' · tap to see why')
-      : away ? 'Can’t reach mediaman' : isLost() ? (reconnecting() ? 'Reconnecting to ' + n + '…' : n + ' isn’t answering')
+      : away ? MM.reach.words().title : isLost() ? (reconnecting() ? 'Reconnecting to ' + n + '…' : n + ' isn’t answering')
         : p.state === 'failed' ? (wrongTitle(p) ? MM.anotherCopy.WRONG_TITLE.title : failedSay(p, n, 'Can’t play on '))
           : p.state === 'still' ? 'Still watching on ' + n + '?'
-            : p.state === 'upnext' && p.upnextAt != null ? 'Next episode in ' + Math.max(0, Math.ceil((p.upnextAt - now()) / 1000)) + ' s'
+            : p.state === 'upnext' && p.upnextAt != null ? 'Next episode in ' + Math.max(0, Math.ceil((p.upnextAt - knownTo()) / 1000)) + ' s'
               : p.state === 'ended' || p.state === 'upnext' ? 'Finished on ' + n
                 : isLoading(p) ? 'Starting on ' + n + '…'
                   : p.state === 'buffering' ? 'Buffering on ' + n + '…'
@@ -1378,8 +1373,8 @@
     if (refused) return { text: refused, tone: 'bad' };
     if (gone) return { text: 'Stopped on ' + n, tone: 'bad', ico: 'dot' };
     if (isOff()) {
-      var off = global.navigator && global.navigator.onLine === false;
-      return { text: (off ? 'This device is offline.' : 'Can’t reach mediaman.') + ' The TV keeps playing.', tone: 'bad', retry: tick };
+      var words = MM.reach.words(place.at);
+      return { text: words.title + '. ' + words.line, tone: 'bad', retry: tick };
     }
     if (isLost()) {
       if (reconnecting()) return { text: 'Reconnecting to ' + n + '…', tone: 'warn', ico: 'spin' };
@@ -1672,16 +1667,12 @@
     noteAsked(p);
     holdWith();
     render();
-    var stopper = new AbortController();
-    var late = setTimeout(function () { stopper.abort(); }, ANSWER_MS);
-    MM.api.post(LIST + '/' + encodeURIComponent(id) + '/together', { play_id: playId, person: who, on: on }, { signal: stopper.signal }).then(function (data) {
-      clearTimeout(late);
+    toTv(id, '/together', { play_id: playId, person: who, on: on }, ANSWER_MS).then(function (data) {
       set.sent = true;
       set.until = now() + WITH_KEPT_MS;
       if (data.tv && tv && tv.id === id) hear(data.tv, at);
       render();
     }, function (err) {
-      clearTimeout(late);
       if (withSet[who] === set) delete withSet[who];
       render();
       // Whoever was pressed is no longer one of the TV's people: the TV is asked what is so.
@@ -1959,7 +1950,7 @@
 
   /* ── what the play waits for, in the place of the controls ── */
 
-  function upnextIn(p) { return p.upnextAt == null ? null : Math.max(0, Math.ceil((p.upnextAt - now()) / 1000)); }
+  function upnextIn(p) { return p.upnextAt == null ? null : Math.max(0, Math.ceil((p.upnextAt - knownTo()) / 1000)); }
 
   /* {key, title, line, acts: [[words, fn]], link: [words, fn], ask, upnext} or null. The first act is
      the one to press. */
@@ -2579,6 +2570,7 @@
   /* While it is open what is under it is out of reach, as under the remote's menus. */
   function underTracks(open) {
     if (!open && grown && grown.card.classList.contains('player-av')) shrinkCard();
+    follow();
     els.mid.inert = els.top.inert = els.seekRow.inert = !!open;
     MM.dom.qa('.tv-rem__tp > *, .tv-rem__tools > *, .tv-rem__vol, .tv-rem__skip-slot, .tv-rem__sess', root).forEach(function (el) { if (el !== avWrap) el.inert = !!open; });
     if (!open) render();
@@ -2594,6 +2586,7 @@
     Promise.resolve().then(function () {
       var box = avWrap.querySelector('.player-av:not(.is-leaving)');
       if (!box || !chooser.isOpen()) return;
+      follow();
       var wide = narrow() ? global.innerWidth - 16 : Math.min(global.innerWidth - 24, 572);
       growCard($('.player-av-btn'), box, { width: wide, shut: function () { chooser.close(true); } });
     });
@@ -2617,6 +2610,7 @@
     return Object.assign({
       audio: p.audio || null, subtitle: p.subtitle && p.subtitle !== 'off' ? p.subtitle : null,
       audio_tracks: p.audio_tracks || [], subtitle_tracks: p.subtitle_tracks || [],
+      text_subtitles: p.text_subtitles, subtitle_burned: p.subtitle_burned,
       remembered: !!kept.remembered, defaults: kept.defaults || null,
       loud: loudState(p),
       title: p.title, series: episode(p), on: name(),
@@ -2719,6 +2713,7 @@
     var p = play();
     if (p && p.mine === false && !isCast()) { pickTheirLoud(p, on); return; }
     if (!p || loudBusy || loudStart || !loudAvailable || on === loudSaved) { render(); return; }
+    if (MM.reach.gap()) { refuse(unsent()); render(); return; }
     var id = tv.id;
     loudBusy = true;
     loudOn = on;
@@ -2784,6 +2779,7 @@
   function pickTracks(change) {
     var p = play();
     if (!p || !canSteer()) return;
+    if (MM.reach.gap()) { refuse(unsent()); return; }
     var id = tv.id;
     var key = String(p.rating_key);
     var what = change.reset ? 'reset' : change.audio !== undefined ? 'audio' : 'subtitle';
@@ -3086,7 +3082,7 @@
 
   /* ── Back ── */
 
-  /* The remote, and a menu in it, are each an entry of the history, so that Back closes them. Each is
+  /* The remote, and a menu or the chooser in it, are each an entry of the history, so that Back closes them. Each is
      a copy of the entry the remote was opened on, whose mark (base) it carries: a step between those
      changes nothing of the page, which does not hear of it. */
   function mine() { return (global.history.state || {}).mmTv || null; }
@@ -3103,7 +3099,7 @@
   /* Brings the history into line with what is open. */
   function follow() {
     if (moving) return;
-    var to = isOpen ? (menuOpen ? 2 : 1) : 0;
+    var to = isOpen ? (menuOpen || (chooser && chooser.isOpen()) ? 2 : 1) : 0;
     if (level() === to) return;
     if (level() > to) {
       moving = setTimeout(arrived, STEP_MS); // a step the browser never makes
@@ -3141,6 +3137,7 @@
     base = t && t.base;
     if (moving) { arrived(); return; }
     if (at < 2) closeMenu();
+    if (at === 1 && chooser) chooser.close(true);
     if (!at) close();
     else if (!isOpen) reopen();
     else follow();
@@ -3540,8 +3537,8 @@
   function close(opts) {
     if (!isOpen) return;
     opts = opts && typeof opts === 'object' ? opts : {};
-    if (chooser) chooser.close(false);
     isOpen = false;
+    if (chooser) chooser.close(false);
     if (MM.playOn && MM.playOn.isOpen()) MM.playOn.close();
     closeMenu();
     endCard(); // the card goes with the remote, not after it
@@ -3576,6 +3573,7 @@
   });
   global.addEventListener('pageshow', function (e) { if (e.persisted) tick(); });
   global.addEventListener('online', function () { if (play()) tick(); });
+  MM.reach.watch(render);
 
   function drop(id) {
     others = others.filter(function (t) { return String(t.id) !== String(id); });

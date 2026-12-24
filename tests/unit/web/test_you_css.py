@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from mediaman.web.bundles import BUNDLES
 from tests.helpers.assets import loaded_files
 from tests.unit.web._css import CSS_DIR, _top_level, px, rules, style, text, token
 
@@ -73,7 +74,7 @@ def test_watch_loads_the_pane_s_script_before_the_one_that_starts_the_address() 
     files = loaded_files(WATCH)
     assert files.index("js/watch/address.js") < files.index("js/watch/you.js")
     assert files.index("js/watch/you.js") < files.index("js/watch.js")
-    assert "css/_you.css" in files
+    assert "css/_you.css" in BUNDLES["app.css"]  # the pane is on every signed-in page
     assert '{% include "_you.html" %}' in WATCH.split("{% block overlays %}")[1]
 
 

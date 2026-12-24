@@ -241,16 +241,30 @@ def _bodies_the_page_builds(tmp_path_factory) -> dict[str, list[dict]]:
 
 
 def test_the_server_takes_every_start_the_pages_build_for_a_tv_of_the_browsers_own(
-    alice, tmp_path_factory
+    alice, beside, tmp_path_factory
 ):
     for way, bodies in _bodies_the_page_builds(tmp_path_factory).items():
         assert bodies, way
         for body in bodies:
             # The title and the track are the harness's; every field is the page's own.
             sent = {**body, "rating_key": "101"}
-            sent.pop("subtitle", None)
+            if sent.get("subtitle", "off") != "off":
+                sent["subtitle"] = "33"
+            if "audio" in sent:
+                sent["audio"] = "22"
             resp = alice.post("/api/cast/stream", json=sent)
             assert resp.status_code == 200, f"{way}: {sent} -> {resp.text}"
+
+
+def test_a_chromecast_is_asked_for_text_tracks_when_a_film_starts_and_when_it_is_changed(
+    tmp_path_factory,
+):
+    bodies = _bodies_the_page_builds(tmp_path_factory)
+    cast = bodies["player to Chromecast"]
+    assert [body.get("text_tracks") for body in cast] == [True, True]
+    assert cast[1]["subtitle"] == "71"
+    # An AirPlay TV is given the address alone: a subtitle is drawn into its picture.
+    assert not any("text_tracks" in body for body in bodies["player to AirPlay"])
 
 
 def _segment_url(url: str) -> str:

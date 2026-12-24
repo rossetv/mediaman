@@ -666,6 +666,7 @@ def test_the_scheduled_job_mails_those_waiting_on_a_title_still_searched_for(
     engine = FakeEngine(now=two_hours_ago)
     engine.know_movie(42, "Dune", year=2021)
     engine.add_title(TitleKey("movie", 42))
+    engine.searched(TitleKey("movie", 42), sought=True)
     insert_download_notification(
         conn,
         email="a@example.com",

@@ -608,15 +608,6 @@ def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], 
     return named
 
 
-def seasons_with_wrong_copies(
-    conn: sqlite3.Connection, series_id: int | None = None
-) -> frozenset[tuple[int, int]]:
-    """The seasons that only a release that says whose it is is taken for: none, however many wrong
-    copies came. What was wrong teaches of its release group and its name (``groups_of_others``,
-    ``BadUploads``), and each episode has a bound of its own (``_shut``)."""
-    return frozenset()
-
-
 def _round(conn: sqlite3.Connection, series_id: int) -> str:
     """From when the wrong copies of the show count: ``namesakes.REST`` before its latest search, so
     that a search a week after them tries again."""
@@ -934,6 +925,19 @@ def are_independent(kind: str, one: tuple[str, int], other: tuple[str, int]) -> 
     if groups[0] and groups[1]:
         return size != theirs and groups[0].casefold() != groups[1].casefold()
     return release_key(name) != release_key(others) and not is_same_upload(size, theirs)
+
+
+def lacked_by_packs(conn: sqlite3.Connection, episode_id: int) -> bool:
+    """Whether enough packs came without the episode (``PACKS_UNTOLD``) that no more are fetched
+    for it."""
+    rows = conn.execute(
+        "SELECT g.release_title FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " JOIN engine_episodes e ON e.id = i.episode_id WHERE e.id = ? AND e.file_id IS NULL"
+        " AND (g.state = 'imported' OR g.state = 'failed' AND g.last_error LIKE ?)",
+        (episode_id, f"{NOTHING_TO_IMPORT}%"),
+    )
+    packs = [r for r in rows if _is_pack(parse_release(r[0], "tv"))]
+    return len(packs) >= PACKS_UNTOLD
 
 
 def is_same_upload(size: int, other: int) -> bool:

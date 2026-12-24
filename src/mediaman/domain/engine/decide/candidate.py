@@ -12,12 +12,12 @@ from datetime import UTC, datetime
 
 from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide.dated import aired_then
-from mediaman.domain.engine.decide.reading import read_series
+from mediaman.domain.engine.decide.reading import read_series, special_named
 from mediaman.domain.engine.decide.types import Candidate, TitleContext
 from mediaman.domain.engine.decide.whose import Says, Whose, partly_titled, whose_film, whose_name
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parse_tv import ParsedSeries
-from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
+from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release, unfit_after
 
 
 def build_candidate(
@@ -26,6 +26,13 @@ def build_candidate(
     parsed = parse_release(item.title, ctx.unit.kind, ctx.series_type)
     series = parsed.series
     episode_ids: tuple[int, ...] = ()
+    if (
+        series is not None
+        and series.unparsed
+        and (special := special_named(parsed.name, (*ctx.names, *ctx.aliases), ctx.episodes))
+    ):
+        parsed, series = replace(parsed, series=special), special
+        parsed = replace(parsed, unfit=parsed.unfit or unfit_after(parsed, special.title))
     if series is not None:
         read = read_series(
             series,

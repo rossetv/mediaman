@@ -307,6 +307,9 @@
 
   /* ── the server ── */
 
+  // The poll tells core/reach.js how mediaman answers: nothing is asked beside it.
+  window.MM.reach.listen();
+
   // `done` is given the answer's status (0 where there was none), its body and its Retry-After.
   function send(path, token, data, wait, done) {
     var xhr = new XMLHttpRequest(), over = false;
@@ -317,8 +320,9 @@
       var answer = null;
       try { answer = JSON.parse(xhr.responseText); } catch (e) { answer = null; }
       var status = xhr.status;
-      // A proxy's own page is not an answer.
-      if (!answer || typeof answer !== 'object') { answer = {}; status = 0; }
+      if (window.MM.reach.none(status, answer)) window.MM.reach.failed(); else window.MM.reach.answered();
+      // A proxy's own page is not an answer; mediaman's own crash is bare words, and is one.
+      if (!answer || typeof answer !== 'object') { answer = {}; status = status === 500 ? 500 : 0; }
       done(status, answer, status === 429 ? Number(xhr.getResponseHeader('Retry-After')) || 10 : 0);
     }
     // Some TVs have no xhr.timeout.
@@ -326,6 +330,7 @@
       if (over) return;
       over = true;
       xhr.abort();
+      window.MM.reach.failed();
       done(0, {}, 0);
     }, wait);
     xhr.onreadystatechange = function () { if (xhr.readyState === 4) end(); };
@@ -957,13 +962,13 @@
       // The countdown is held here whether or not mediaman heard of it.
       if (same && what !== 'hold' && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
-        if (stopping && !status) stopping = 'Can’t reach mediaman. Press Stop again.';
+        if (stopping && (!status || status >= 500)) stopping = (status ? 'That didn’t work.' : 'mediaman didn’t answer.') + ' Press Stop again.';
       }
       if (waitAsk === id) {
         waitAsk = null;
         if (status === 200) waitWhy = '';
         else if (got.error === 'unreachable') waitWhy = 'mediaman couldn’t reach Plex';
-        else if (!status || status >= 500) waitWhy = 'Can’t reach mediaman';
+        else if (!status || status >= 500) waitWhy = status ? 'Something went wrong' : 'mediaman didn’t answer';
         else if (same) broken = true;
       }
       tell();
@@ -2282,7 +2287,7 @@
   var WHY = {
     tv: 'The TV couldn’t open the picture. Your place is kept.<br>Try again, or watch it on your phone or computer.',
     gone: 'It stopped on the server. Your place is kept.<br>Try again, or watch it on your phone or computer.',
-    silent: 'Can’t reach mediaman.<br>Try again in a moment.',
+    silent: 'mediaman didn’t answer.<br>Try again in a moment.',
     unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Try again in a moment.',
     cut_off: 'mediaman couldn’t get the rest of it from Plex. Your place is kept.<br>Try again in a moment.',
     not_coming: 'mediaman couldn’t get it from Plex. Your place is kept.<br>Try again in a moment.',
@@ -2765,7 +2770,7 @@
       return page(middle('mediaman restarted', over ? 'The TV is ready for something else.' : 'Your place in ' + esc(endedWith.title) + ' is kept.', [['OK', 'i']]));
     },
     lost: function () {
-      return page(middle('Can’t reach mediaman', awayWords(), [], SPIN));
+      return page(middle(awayHead('Waiting for mediaman'), awayWords(), [], SPIN));
     },
     old: function () {
       return page(middle('This TV&rsquo;s browser can&rsquo;t play films', 'It is missing what mediaman needs.<br>Ask an admin to add this TV by its address.', [['Try anyway', 'a']]));
@@ -2845,9 +2850,10 @@
       return upCard && upCard.play === play.play_id ? 'credits' : 'play';
     }
     if (mode === 'resuming' && pickingUp) return 'buf';
-    if (away && mode !== 'old') return 'lost';
-    if ((mode === 'idle' || mode === 'conn' || mode === 'unpair') && !me) return 'boot';
-    return mode;
+    var bare = mode === 'boot' || (mode === 'idle' || mode === 'conn' || mode === 'unpair') && !me;
+    // What stands stays till it is said; a page with nothing yet has only its wait to tell of.
+    if (away && mode !== 'old' && (bare || window.MM.reach.lost())) return 'lost';
+    return bare ? 'boot' : mode;
   }
 
   var leftTimer = null;
@@ -2949,16 +2955,18 @@
      back, the pill fades away without a word. */
   var waitFrom = 0, waitLong = false, waitTimer = null, pillSaid = '';
   function waitWords() {
-    if (pickingUp && !away) return resumingFrom ? ['mediaman restarted', 'Picking up ' + esc(endedWith.title) + ' where you were.'] : ['Picking up ' + esc(endedWith.title) + ' where you were.', ''];
-    if (waitWhy && !away) return [waitWhy, 'Your place is kept. Trying again by itself.'];
-    if (cutAt && !away) return ['Plex stopped sending the picture', 'Your place is kept. Trying again by itself.'];
-    if (!away) return ['Waiting for the network', ''];
-    return ['Can’t reach mediaman', awayWords()];
+    var said = away && window.MM.reach.lost();
+    if (pickingUp && !said) return resumingFrom ? ['mediaman restarted', 'Picking up ' + esc(endedWith.title) + ' where you were.'] : ['Picking up ' + esc(endedWith.title) + ' where you were.', ''];
+    if (waitWhy && !said) return [waitWhy, 'Your place is kept. Trying again by itself.'];
+    if (cutAt && !said) return ['Plex stopped sending the picture', 'Your place is kept. Trying again by itself.'];
+    return [awayHead('Waiting for the picture'), away ? awayWords() : ''];
   }
+  /* `waits`: what is said while core/reach.js does not yet say that mediaman is lost. */
+  function awayHead(waits) { return away && window.MM.reach.lost() ? 'Can’t reach mediaman' : waits; }
   /* Whose network is at fault is not known, unless the browser itself says it is offline. */
   function awayWords() {
     if (window.navigator && window.navigator.onLine === false) return 'This TV is offline. Trying again by itself.';
-    var lasting = missedSince && now() - missedSince >= LASTING_MS;
+    var lasting = window.MM.reach.lost() && now() - missedSince >= LASTING_MS;
     return 'Trying again by itself.' + (lasting ? '<br>If this lasts, check that this TV is online.' : '');
   }
   function mayLetGo() { return waitLong && Boolean(play); }

@@ -16,7 +16,7 @@ const badgeOf = (p, ref) => {
 };
 
 const scenarios = {
-  // All of it in, as the downloads say it: the badge says Nearly there, by the rule every page shares.
+  // All of it in, as the downloads say it: the badge says Almost ready, by the rule every page shares.
   async importing() {
     const p = load();
     await settle();

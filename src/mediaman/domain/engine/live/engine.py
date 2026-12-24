@@ -1016,6 +1016,7 @@ class LiveEngine:
                         counted_from=progress.counted_from,
                     ),
                     gave_up=gave_up_at is not None,
+                    all_left_out=progress.all_left_out,
                 )
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))

@@ -314,7 +314,7 @@
   function failed(h, status, error) {
     var words = 'Something went wrong on the server. Try again in a moment.';
     if (error === 'timeout') words = 'mediaman is taking too long to answer. Try again in a moment.';
-    else if (status === 0) words = 'Can’t reach mediaman. Try again in a moment.';
+    else if (status === 0) words = TV.api.SILENT + ' Try again in a moment.';
     var press = message(h, 'Home didn’t load', words, 'Try again', function () { load(h); });
     land(h, press);
   }
@@ -612,7 +612,7 @@
   /* ── playing from Home ── */
 
   function said(status, error) {
-    if (status === 0) return 'Can’t reach mediaman. Try again.';
+    if (status === 0) return TV.api.SILENT + ' Try again.';
     if (error === 'too_many_streams') return 'Too much is playing on this account. Stop something, then try again.';
     if (status === 429) return 'Too many in a short time. Wait a moment, then try again.';
     if (status === 404) return 'That title is no longer in the library.';

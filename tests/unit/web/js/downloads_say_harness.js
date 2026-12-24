@@ -8,7 +8,7 @@ const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const answers = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_fixtures.json'), 'utf8'));
-const NOW = Date.UTC(2026, 2, 5, 18);
+let NOW = Date.UTC(2026, 2, 5, 18);
 
 class Clocked extends Date {
   constructor(...a) { if (a.length) super(...a); else super(NOW); }
@@ -27,7 +27,49 @@ const all = (who, outage, setup) => Object.fromEntries(answers[who].items.map((i
   say: D.say(i, outage, setup), facts: D.facts(i, outage, setup), why: D.why(i), episodes: D.episodes(i), pill: D.pill(i, outage),
 }]));
 
+// What of the chip is over each moment that has something over it.
+const CHIPS = {
+  disk: { outage: 'paused', stops: ['nzbget_full'] },
+  quota: { outage: '', stops: ['used_up 2026-01-06T02:00:00+00:00'] },
+  away: { outage: 'unreached' },
+  out: { outage: 'signedout' },
+};
+
+/* Every moment of downloads_rows.json as it is told, a line a row. */
+function rows(who) {
+  const made = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_rows.json'), 'utf8'));
+  NOW = Date.parse(made.now);
+  return Object.fromEntries(Object.entries(made.moments).map(([name, moment]) => {
+    const over = D.over(CHIPS[name]);
+    return [name, moment[who].rows.map((row) => {
+      const t = D.tell(row, over);
+      return [t.big, t.short, t.said, t.line, t.time ? 'time' : '', t.bar ? (t.still ? 'still' : 'bar') : '', D.part(row), D.ready(row),
+        row.state === 'looking' || row.state === 'later' ? D.why(row, who === 'admin') : ''].join('|');
+    })];
+  }));
+}
+
 const scenarios = {
+  rowsAdmin: () => rows('admin'),
+  rowsViewer: () => rows('member'),
+  rowsEdge: () => {
+    const made = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_rows.json'), 'utf8'));
+    NOW = Date.parse(made.now);
+    const film = made.moments.one.admin.rows[0];
+    const tell = (more, over) => { const t = D.tell(Object.assign({}, film, more), over); return [t.big, t.line, t.done]; };
+    return {
+      getting: tell({ state: 'getting' }),
+      hold: tell({ state: 'hold', percent: 0 }),
+      finished: tell({ state: 'ready' }),
+      noTime: tell({ left: null }),
+      long: tell({ left: 3599 }),
+      filing: tell({ state: 'placing' }, D.over({ outage: 'filing' })),
+      filingAhead: tell({}, D.over({ outage: 'filing' })),
+      spentWhenOver: D.over({ stops: ['used_up 2026-01-05T02:00:00+00:00'] }),
+      days: ['2026-01-09T09:00:00Z', '2026-01-20T09:00:00Z', '2026-01-05T18:00:00Z', null].map(D.when),
+      numbers: [[1, 2, 3, 5], [7, 8], [4]].map(D.numbers),
+    };
+  },
   // node's own copy of acorn reads it as ES5.
   // Sizes under a gigabyte, of a film coming in and of room wanted.
   small: () => {
@@ -86,7 +128,7 @@ const scenarios = {
       nearly: ['almost_ready', 'queued', 'paused'].map((state) => says({ ...show, state, play: '/p' })),
       held: says({ ...show, play: '/p' }, 'client'),
       still: { say: says({ ...show, left: null }), facts: D.facts({ ...show, left: null }), pill: D.pill({ ...show, left: null }).text },
-      stuck: ['Season 1, episode 2: The copy is locked.', ''].map((why) => D.why({ ...show, group: 'needs', stuck: 'other', part: 'Episode 2', why })),
+      stuck: ['Season 1, episode 2: The copy is locked.', ''].map((why) => D.why({ ...show, stuck: 'other', part: 'Episode 2', why })),
       replaced: says({ ...show, seasons: [{ n: 1, replacing: 2 }], season: 1, state: 'stuck', group: 'looking', copy: 'another', told: 'none_taken', looking: false }),
       apart: D.episodes({ ...show, season: 1, episodes: [1, 2].map((n) => ({ n, name: '', state: 'moving', play: null })) }).note,
       last: says({ ...show, season: 1, episode: 5, left: 4, coming: 1, seasons: undefined }),
@@ -133,14 +175,6 @@ const scenarios = {
     };
   },
   // The rows of Downloads: one time each.
-  arrivals: () => {
-    const row = (more) => ({ kind: 'film', state: 'downloading', percent: 40, minutes: 75, season: null, episodes: [], copy: '', who: [], ...more });
-    const show = { kind: 'show', season: 2, episodes: [[2, 4]] };
-    return [[row()], [row({ minutes: null })], [row(show)], [row({ ...show, season: null, episodes: [[1, 1], [2, 1]] })], [row({ copy: 'another' })],
-      [row({ ...show, copy: 'another' })], [row({ ...show, copy: 'better', episodes: [1, 2, 3, 4].map((n) => [2, n]) })],
-      [row({ ...show, episodes: [[2, 1], [2, 2], [2, 5]] })], [row({ ...show, season: 0, episodes: [[0, 2]] })],
-      [row(), 'client'], [row({ state: 'almost_ready', percent: 100 }), 'filing'], [row({ who: ['mia', 'sam', 'jo'] })]].map((a) => D.arrival(a[0], a[1] || ''));
-  },
   made: () => {
     const show = find('admin', 'tv-601');
     const searching = find('admin', 'movie-503');
@@ -182,7 +216,7 @@ const scenarios = {
         const item = { ...find('admin', 'movie-501'), percent: 38, size: { done: 1610612736, total: 4294967296 } };
         const viewers = { ...find('viewer', 'movie-501'), percent: 38 };
         return {
-          say: D.say(item), facts: D.facts(item), pills: [D.pill(item).pct, D.pill({ ...item, state: 'paused', stuck: undefined }).pct], viewer: D.say(viewers), viewerFacts: D.facts(viewers),
+          pills: [D.pill(item).pct, D.pill({ ...item, state: 'paused', stuck: undefined }).pct], viewer: D.say(viewers), viewerFacts: D.facts(viewers),
           waiting: D.say({ ...find('admin', 'movie-513'), percent: 38 }),
           paused: D.say({ ...find('admin', 'movie-514'), state: 'paused', percent: 38 }, 'paused'),
         };
@@ -190,7 +224,7 @@ const scenarios = {
       better: (() => {
         const item = { ...find('admin', 'movie-508:better'), state: 'needs_attention', stuck: 'other', why: 'The copy is locked.',
           percent: null, minutes: null, play: null, can: ['another', 'stop'] };
-        return { say: D.say(item), why: D.why(item), facts: D.facts(item), pill: D.pill(item) };
+        return { why: D.why(item), pill: D.pill(item) };
       })(),
       percent: ['movie-512', 'movie-501', 'movie-503', 'tv-601', 'movie-508:better'].map((k) => D.pill(find('admin', k), null, { percent: true }).text),
       percentOnHold: D.pill(find('admin', 'movie-512'), 'client', { percent: true }).text,

@@ -11,9 +11,12 @@
  *   when(fn, hold, now)  fn(true) once mediaman answers, or fn(false) once it is lost; with *hold*
  *                    it waits on until it answers; with *now* it is not spread out among the
  *                    others. Returns what gives the wait up
- *   ask(fn)          looks now, and calls fn once that look has ended
+ *   ask(fn, sure)    looks now, and calls fn once that look has ended; without *sure*, only where
+ *                    the last thing heard was silence
+ *   listen()         from now on it asks nothing itself: the page's own asks, which never end, tell it
  *   watch(fn)        fn() as lost() changes, and now and then while it is lost, for its words' age
  *   DOUBT, SILENT    what a write, and a read, are told that got no answer
+ *   UNSENT           what a press is told that is of its moment only, and so was not sent
  *
  * A restart takes a minute at most, so a silence is said only after LOST_MS of it, FAILS failed
  * asks and one just now. Time asleep, hidden or offline does not count. While there is silence, one
@@ -27,7 +30,7 @@
   var LOST_MS = 90000;
   var FAILS = 3;
   var OFFLINE_MS = 3000; // navigator.onLine is wrong for a moment, as on a change of network
-  var ASLEEP_MS = 20000; // no two failures of a page that is awake are this far apart
+  var ASLEEP_MS = 25000; // no two failures of a page that is awake are this far apart
   var LIGHT_MS = 5000;
   var SPREAD_MS = 500; // those that waited do not all ask in the same instant
 
@@ -39,6 +42,7 @@
   var said = false;
   var timer = null;
   var looking = null; // the light ask under way
+  var light = true; // whether it makes any
   var waits = []; // {fn, hold}
   var asks = [];
   var watchers = [];
@@ -114,7 +118,7 @@
 
   function next(ms) {
     clearTimeout(timer);
-    timer = gap && !document.hidden ? setTimeout(look, ms) : null;
+    timer = light && gap && !document.hidden ? setTimeout(look, ms) : null;
   }
 
   function asked() {
@@ -139,7 +143,7 @@
     function over(ok) {
       if (looking !== mine) return;
       drop();
-      if (ok) { answered(); return; }
+      if (ok) { answered(); asked(); return; }
       failed();
       next(pace());
       asked();
@@ -154,8 +158,8 @@
     request.send();
   }
 
-  function ask(fn) {
-    if (!gap) { fn(); return; }
+  function ask(fn, sure) {
+    if (!light || !gap && !sure) { fn(); return; }
     asks.push(fn);
     clearTimeout(timer);
     look();
@@ -225,8 +229,10 @@
     words: words,
     when: when,
     ask: ask,
+    listen: function () { light = false; },
     watch: watch,
     DOUBT: 'mediaman didn’t answer. This may or may not have gone through.',
-    SILENT: 'mediaman didn’t answer. Try again.'
+    SILENT: 'mediaman didn’t answer. Try again.',
+    UNSENT: 'That wasn’t sent. mediaman isn’t answering right now.'
   };
 })(window);

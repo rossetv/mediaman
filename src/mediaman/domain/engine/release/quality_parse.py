@@ -143,8 +143,10 @@ class ParsedQuality:
     dolby_vision: bool
 
 
-def parse_quality(name: str, kind: Kind) -> ParsedQuality:
+def parse_quality(name: str, kind: Kind, *, anime: bool = False) -> ParsedQuality:
     """The quality, revision and HDR flags of a release name.
+
+    An *anime* name with a resolution and no source is a web copy, as its groups post those.
 
     A name over ``MAX_NAME_LENGTH`` characters is refused as unknown: indexer titles are
     untrusted and some patterns here are quadratic on long input.
@@ -156,7 +158,7 @@ def parse_quality(name: str, kind: Kind) -> ParsedQuality:
     flags = {"hdr": hdr, "dolby_vision": dolby_vision}
     if not name:
         return ParsedQuality(q.UNKNOWN, Revision(), **flags)
-    return ParsedQuality(_quality(name, kind), _revision(name), **flags)
+    return ParsedQuality(_quality(name, kind, anime), _revision(name), **flags)
 
 
 def join_tags(name: str) -> str:
@@ -274,7 +276,7 @@ def is_show_disc(name: str) -> bool:
     return not _ENCODE_ONLY.search(name) and _is_brdisk(_LOOSE_DISC_WORD.sub(" ", name))
 
 
-def _quality(name: str, kind: Kind) -> Quality:
+def _quality(name: str, kind: Kind, anime: bool) -> Quality:
     normalized = name.replace("_", " ").strip()
     movie = kind == "movie"
     brdisk = movie and _is_brdisk(normalized)
@@ -365,7 +367,9 @@ def _quality(name: str, kind: Kind) -> Quality:
 
     if resolution:
         # A remux here had no source and no usable resolution, so only plain resolution is left.
-        return _hdtv(resolution) if resolution not in _SD else q.SDTV
+        if resolution in _SD:
+            return q.SDTV
+        return _web(resolution, dl=True) if anime else _hdtv(resolution)
 
     if codec and codec.lastgroup == "x264":
         return q.SDTV

@@ -2,9 +2,7 @@
 
 Each title goes in whole or not at all: a series with half its files would look like it
 lacks the rest and fetch them again. A title the id map already holds is left alone, so
-running this twice adds nothing, unless asked to refresh it: then its monitored flags,
-episodes and files are read again and made what the arr holds now, the title whole or not
-at all, keeping the engine rows of what is still there. A title the arr holds under a new
+running this twice adds nothing. A title the arr holds under a new
 id, removed and added again, is the engine title of the same TMDB id (or TVDB id, of a
 series) the map names by an id the arr no longer lists: the map moves to the new id. So is
 one the engine holds with no map row for that arr, added by the engine itself or adopted
@@ -61,7 +59,7 @@ logger = logging.getLogger(__name__)
 class Report(Protocol):
     def adopted(self, kind: str, count: int = 1) -> None: ...
     def skipped(self, kind: str, count: int = 1) -> None: ...
-    def unresolved(self, kind: str, line: str, *, left_out: bool = False) -> None: ...
+    def unresolved(self, kind: str, line: str) -> None: ...
 
 
 class _Unresolved(Exception):
@@ -70,12 +68,6 @@ class _Unresolved(Exception):
 
 class _Late(Exception):
     """A download of a title started since those under way were stopped."""
-
-
-class _LeftOut(_Unresolved):
-    """A title that can never be adopted as the arr holds it, and that nothing done here
-    would change: no TMDB id to be found, or a movie whose TMDB id is already the engine title
-    of another record the arr lists."""
 
 
 _QUALITIES: dict[str, q.Quality] = {
@@ -103,7 +95,6 @@ def adopt_titles(
     profiles: Mapping[str, Mapping[Any, int]] | None = None,
     checkpoint: Callable[[], None] | None = None,
     idle: Callable[[], AbstractContextManager[None]] = nullcontext,
-    refresh: bool = False,
     disk: FilesOnDisk | None = None,
 ) -> None:
     """Adopt every Sonarr series and Radarr movie in *data* (raw v3 JSON) into the engine.
@@ -116,8 +107,7 @@ def adopt_titles(
     arr profile id -> engine profile id, as ``config.adopt_config`` returns it: a title whose
     arr profile is not its library's keeps its own. Joins the caller's transaction, never
     commits; *checkpoint* is called before each title, where the caller may commit; *idle*
-    returns a context manager that is entered around each group's arr reads. With
-    *refresh*, a title already adopted is refreshed rather than skipped. The files under the
+    returns a context manager that is entered around each group's arr reads. The files under the
     root folders *disk* names are looked for on disk there too, and one that is not where its
     app says is left out; files elsewhere are taken on the app's word.
     """
@@ -133,13 +123,11 @@ def adopt_titles(
     for group in _groups(series_list):
         # Read from the arr with the caller's write released, so a slow app cannot hold it.
         with idle():
-            lacking = (
-                set() if refresh else _lacking_files(conn, "sonarr", "series", group, listed, now)
-            )
+            lacking = _lacking_files(conn, "sonarr", "series", group, listed, now)
             loaded = {
                 s["id"]: (episodes.get(s["id"]) or [], files.get(s["id"]) or [])
                 for s in group
-                if s.get("id") in lacking or _to_read(conn, "sonarr", "series", s, refresh)
+                if s.get("id") in lacking or _to_read(conn, "sonarr", "series", s)
             }
             looked = disk.look(
                 conn, "series", [(s, loaded[s["id"]][1]) for s in group if s.get("id") in loaded]
@@ -160,13 +148,12 @@ def adopt_titles(
                 partial(
                     _adopt_series, conn, series, *arr, now, tmdb_ids, profiles.get("sonarr") or {}
                 ),
-                partial(_refresh_series, conn, series, *arr, now) if refresh else None,
                 _Fill(
                     partial(_fill_series, conn, series, *arr, now),
                     partial(_stop_episodes, conn, series, *arr, now),
                     waiting,
                 )
-                if read and not refresh
+                if read
                 else None,
             )
         _fill_waiting(conn, report, waiting, idle)
@@ -178,13 +165,11 @@ def adopt_titles(
     listed = {m.get("id") for m in movies}
     for group in _groups(movies):
         with idle():
-            lacking = (
-                set() if refresh else _lacking_files(conn, "radarr", "movie", group, listed, now)
-            )
+            lacking = _lacking_files(conn, "radarr", "movie", group, listed, now)
             found = {
                 m["id"]: movie_files.get(m["id"]) or m.get("movieFile")
                 for m in group
-                if m.get("id") in lacking or _to_read(conn, "radarr", "movie", m, refresh)
+                if m.get("id") in lacking or _to_read(conn, "radarr", "movie", m)
             }
             looked = disk.look(
                 conn,
@@ -214,13 +199,12 @@ def adopt_titles(
                     now,
                     profiles.get("radarr") or {},
                 ),
-                partial(_refresh_movie, conn, movie, movie_file, missing, now) if refresh else None,
                 _Fill(
                     partial(_fill_movie, conn, movie, movie_file, missing, now),
                     partial(_stop_movie, conn, movie_file, missing, now),
                     waiting,
                 )
-                if read and not refresh
+                if read
                 else None,
             )
         _fill_waiting(conn, report, waiting, idle)
@@ -351,15 +335,13 @@ def _groups(titles: list[Any]) -> Iterator[list[Any]]:
         yield titles[start : start + TITLES_PER_GROUP]
 
 
-def _to_read(
-    conn: sqlite3.Connection, service: str, kind: str, record: Mapping[str, Any], refresh: bool
-) -> bool:
-    """Whether ``_adopt_one`` will adopt or refresh the title, so its arr data is worth reading."""
+def _to_read(conn: sqlite3.Connection, service: str, kind: str, record: Mapping[str, Any]) -> bool:
+    """Whether ``_adopt_one`` will adopt the title, so its arr data is worth reading."""
     arr_id = _positive(record.get("id"))
     if arr_id is None:
         return False
     engine_id = id_map.engine_id(conn, service, kind, arr_id)
-    return refresh or not _still_adopted(conn, kind, engine_id, record)
+    return not _still_adopted(conn, kind, engine_id, record)
 
 
 def _adopt_one(
@@ -370,13 +352,12 @@ def _adopt_one(
     record: Mapping[str, Any],
     listed: set[Any],
     adopt: Callable[[Report], None],
-    refresh: Callable[..., None] | None = None,
     fill: _Fill | None = None,
 ) -> None:
     arr_id = _positive(record.get("id"))
     name = _name(record)
     if arr_id is None:
-        report.unresolved(kind, f"{name}: the other app’s record has no id", left_out=True)
+        report.unresolved(kind, f"{name}: the other app’s record has no id")
         return
     engine_id = id_map.engine_id(conn, service, kind, arr_id)
     if engine_id is None or not _still_adopted(conn, kind, engine_id, record):
@@ -389,9 +370,7 @@ def _adopt_one(
         report.skipped(kind)
         if _link_to_library(conn, kind, engine_id):
             report.adopted("library links")
-        if refresh is not None:
-            _whole(conn, report, f"{kind} refreshed", name, partial(refresh, engine_id=engine_id))
-        elif fill is not None:
+        if fill is not None:
             if _downloading(conn, kind, engine_id):
                 fill.engine_id, fill.kind, fill.name = engine_id, f"{kind} files", name
                 fill.waiting.append(fill)
@@ -414,7 +393,7 @@ def _whole(
     except _Late:
         return False
     except _Unresolved as exc:
-        report.unresolved(kind, f"{name}: {exc}", left_out=isinstance(exc, _LeftOut))
+        report.unresolved(kind, f"{name}: {exc}")
     except (ValueError, LookupError, sqlite3.IntegrityError) as exc:
         logger.warning("adopt_titles.not_saved title=%r error=%s", name, exc)
         report.unresolved(kind, f"{name}: mediaman could not save it")
@@ -646,6 +625,18 @@ def _fill_movie(
     report.adopted("moviefile")
 
 
+def _mapped_episode(conn: sqlite3.Connection, arr_id: int, series_id: int) -> int | None:
+    """The engine episode the id map names for Sonarr's, if it is still there and of
+    *series_id*: a map row can outlive its engine row."""
+    engine_id = id_map.engine_id(conn, "sonarr", "episode", arr_id)
+    if engine_id is None:
+        return None
+    row = conn.execute(
+        "SELECT 1 FROM engine_episodes WHERE id = ? AND series_id = ?", (engine_id, series_id)
+    ).fetchone()
+    return None if row is None else engine_id
+
+
 def _episodes_to_fill(
     conn: sqlite3.Connection,
     engine_id: int,
@@ -685,7 +676,7 @@ def _episodes_to_fill(
         if season is None or file_id is None:
             continue
         arr_id = _positive(ep.get("id"))
-        known = None if arr_id is None else _mapped_row(conn, "episode", arr_id, engine_id)
+        known = None if arr_id is None else _mapped_episode(conn, arr_id, engine_id)
         if known is None:
             aired = air_day(_time(ep.get("airDateUtc")) or ep.get("airDate"))
             number = _number(ep.get("episodeNumber"))
@@ -795,8 +786,8 @@ class _Held:
     def skipped(self, kind: str, count: int = 1) -> None:
         self._calls.append(("skipped", (kind, count), {}))
 
-    def unresolved(self, kind: str, line: str, *, left_out: bool = False) -> None:
-        self._calls.append(("unresolved", (kind, line), {"left_out": left_out}))
+    def unresolved(self, kind: str, line: str) -> None:
+        self._calls.append(("unresolved", (kind, line), {}))
 
     def pass_on(self, report: Report) -> None:
         for method, args, kwargs in self._calls:
@@ -953,240 +944,6 @@ def _seasons(series: Mapping[str, Any], episodes: list[dict[str, Any]]) -> dict[
     return dict(sorted(seasons.items()))
 
 
-def _refresh_series(
-    conn: sqlite3.Connection,
-    series: Mapping[str, Any],
-    episodes: list[dict[str, Any]],
-    files: list[dict[str, Any]],
-    looked: _Looked,
-    now: str,
-    report: Report,
-    *,
-    engine_id: int,
-) -> None:
-    """Make the adopted series *engine_id* what Sonarr holds now: its monitored flags, its
-    episodes and its files. An episode or file Sonarr still lists keeps its engine row; an
-    episode it no longer lists is no longer wanted, and a file it no longer lists is dropped.
-    Its folder follows Sonarr's, renamed or moved to another root folder. Its numbering is
-    Sonarr's from now on (frozen), as an adopted series's is, even where the engine or Plex
-    added it: another source would renumber the episodes away from their files. One with a file
-    that is not on disk as Sonarr lists it is left as it was."""
-    if missing_file := next((why for f in files if (why := looked.get(id(f)))), None):
-        raise _Unresolved(f"a file of it {missing_file}")
-    conn.execute(
-        "UPDATE engine_series SET monitored = ?, numbering_source = 'frozen' WHERE id = ?",
-        (int(bool(series.get("monitored"))), engine_id),
-    )
-    _relocate(conn, "series", series, engine_id)
-    for number, monitored in _seasons(series, episodes).items():
-        store.add_season(conn, engine_id, number, monitored)
-        conn.execute(
-            "UPDATE engine_seasons SET monitored = ? WHERE series_id = ? AND season_number = ?",
-            (int(monitored), engine_id, number),
-        )
-    # Every episode is unlinked first and linked again to the file Sonarr names for it now.
-    conn.execute(
-        "UPDATE engine_episodes SET file_id = NULL, monitored = 0 WHERE series_id = ?",
-        (engine_id,),
-    )
-    by_file: dict[int, list[int]] = {}
-    for ep, row in zip(episodes, _episode_rows(conn, engine_id, episodes), strict=True):
-        engine_episode = _refresh_episode(conn, engine_id, ep, row, report)
-        if engine_episode is None:
-            report.unresolved("episode", f"{_name(series)}: an episode has no season or number")
-            continue
-        if (file_id := _positive(ep.get("episodeFileId"))) is not None:
-            by_file.setdefault(file_id, []).append(engine_episode)
-
-    listed = {file_id: f for f in files if (file_id := _positive(f.get("id"))) is not None}
-    if missing := sorted(by_file.keys() - listed.keys()):
-        raise _Unresolved(
-            f"the series app did not list the episode files {missing} its episodes name"
-        )
-    kept: set[int] = set()
-    for file_id, f in listed.items():
-        held = by_file.get(file_id)
-        if not held:
-            report.unresolved(
-                "episodefile", f"{_name(series)}: {f.get('relativePath')} has no episode"
-            )
-            continue
-        engine_file = _mapped_row(conn, "episodefile", file_id, engine_id) or _file_at(
-            conn, "engine_episode_files", "series_id", engine_id, f, kept
-        )
-        if engine_file is None:
-            engine_file = store.add_episode_file(
-                conn,
-                held,
-                _text(f.get("relativePath")) or "",
-                _time(f.get("dateAdded")) or now,
-                **_file_fields(report, f, "tv"),
-            )
-            id_map.record(conn, "sonarr", "episodefile", file_id, engine_file)
-            report.adopted("episodefile")
-        else:
-            id_map.record(conn, "sonarr", "episodefile", file_id, engine_file)
-            _rewrite_file(conn, "engine_episode_files", engine_file, f, now, report, "tv")
-            conn.executemany(
-                "UPDATE engine_episodes SET file_id = ? WHERE id = ?",
-                [(engine_file, e) for e in held],
-            )
-        kept.add(engine_file)
-    _drop_files(conn, "sonarr", "series_id", engine_id, kept, report)
-    _keep_left_out(conn, engine_id, {})
-    report.adopted("series refreshed")
-
-
-def _episode_rows(
-    conn: sqlite3.Connection, series_id: int, episodes: list[dict[str, Any]]
-) -> list[int | None]:
-    """The engine row each Sonarr episode is, or None for a new one: the row the id map
-    names, else one at its number that no other episode holds. The map is read for every
-    episode first, so a renumbered episode keeps its row."""
-    rows: list[int | None] = []
-    held: set[int] = set()
-    for ep in episodes:
-        arr_id = _positive(ep.get("id"))
-        row = None if arr_id is None else _mapped_row(conn, "episode", arr_id, series_id)
-        rows.append(None if row is None or row in held else row)
-        held.update(() if row is None else (row,))
-    free: dict[tuple[int | None, int | None], int] = {}
-    for episode in conn.execute(
-        "SELECT id, season_number, episode_number FROM engine_episodes"
-        " WHERE series_id = ? ORDER BY id DESC",
-        (series_id,),
-    ):
-        if episode["id"] not in held:
-            free[episode["season_number"], episode["episode_number"]] = episode["id"]
-    return [
-        found
-        if found is not None
-        else free.pop((_number(ep.get("seasonNumber")), _number(ep.get("episodeNumber"))), None)
-        for ep, found in zip(episodes, rows, strict=True)
-    ]
-
-
-def _refresh_episode(
-    conn: sqlite3.Connection,
-    series_id: int,
-    ep: Mapping[str, Any],
-    engine_episode: int | None,
-    report: Report,
-) -> int | None:
-    """The Sonarr episode written to its engine row, *engine_episode*, or to a new one."""
-    season, number = _number(ep.get("seasonNumber")), _number(ep.get("episodeNumber"))
-    if season is None or number is None:
-        return None
-    if engine_episode is None:
-        report.adopted("episode")
-        return _adopt_episode(conn, series_id, ep)
-    fields = {**_episode_fields(ep), "season_number": season, "episode_number": number}
-    conn.execute(
-        f"UPDATE engine_episodes SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
-        (*fields.values(), engine_episode),
-    )
-    if (arr_id := _positive(ep.get("id"))) is not None:
-        id_map.record(conn, "sonarr", "episode", arr_id, engine_episode)
-    return engine_episode
-
-
-_PARENT = {
-    "episode": ("engine_episodes", "series_id"),
-    "episodefile": ("engine_episode_files", "series_id"),
-    "moviefile": ("engine_movie_files", "movie_id"),
-}
-
-
-def _mapped_row(conn: sqlite3.Connection, arr_kind: str, arr_id: int, title_id: int) -> int | None:
-    """The engine row the id map names for the arr record, if it is still there and of
-    *title_id*: a map row can outlive its engine row."""
-    service = "radarr" if arr_kind == "moviefile" else "sonarr"
-    engine_id = id_map.engine_id(conn, service, arr_kind, arr_id)
-    if engine_id is None:
-        return None
-    table, parent = _PARENT[arr_kind]
-    row = conn.execute(
-        f"SELECT 1 FROM {table} WHERE id = ? AND {parent} = ?", (engine_id, title_id)
-    ).fetchone()
-    return None if row is None else engine_id
-
-
-def _file_at(
-    conn: sqlite3.Connection,
-    table: str,
-    parent: str,
-    title_id: int,
-    f: Mapping[str, Any],
-    kept: set[int],
-) -> int | None:
-    """The title's file row at the arr file's path, not yet *kept* by this refresh: one the
-    engine or Plex put there, or the arr imported again under the same name. It keeps its
-    row, and so whatever names that row."""
-    path = store.clean_relative_path(_text(f.get("relativePath")) or "")
-    for row in conn.execute(
-        f"SELECT id FROM {table} WHERE {parent} = ? AND relative_path = ? ORDER BY id",
-        (title_id, path),
-    ):
-        if row["id"] not in kept:
-            return int(row["id"])
-    return None
-
-
-def _rewrite_file(
-    conn: sqlite3.Connection,
-    table: str,
-    file_id: int,
-    f: Mapping[str, Any],
-    now: str,
-    report: Report,
-    kind: q.Kind,
-) -> None:
-    """Rewrite a file row the arr still lists: renamed, upgraded in place, or as it was."""
-    fields: dict[str, Any] = {
-        "relative_path": store.clean_relative_path(_text(f.get("relativePath")) or ""),
-        "added_at": _time(f.get("dateAdded")) or now,
-        **_file_fields(report, f, kind),
-    }
-    was = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (file_id,)).fetchone()
-    if any(was[k] != fields.get(k, was[k]) for k in ("size_bytes", "release_title")):
-        # Another file than the one looked at: what was known of whose that was is not of this.
-        fields |= {"other_show": None, "other_show_state": None, "other_show_why": None}
-        if table == "engine_episode_files":
-            fields["length_seconds"] = None
-    conn.execute(
-        f"UPDATE {table} SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
-        (*fields.values(), file_id),
-    )
-
-
-def _drop_files(
-    conn: sqlite3.Connection,
-    service: str,
-    parent: str,
-    title_id: int,
-    kept: set[int],
-    report: Report,
-) -> None:
-    """Drop the title's file rows not in *kept*: the arr no longer lists them."""
-    table, kind, arr_kind = (
-        ("engine_episode_files", "episode", "episodefile")
-        if service == "sonarr"
-        else ("engine_movie_files", "movie", "moviefile")
-    )
-    gone = [
-        row["id"]
-        for row in conn.execute(f"SELECT id FROM {table} WHERE {parent} = ?", (title_id,))
-        if row["id"] not in kept
-    ]
-    for file_id in gone:
-        conn.execute(
-            "DELETE FROM arr_id_map WHERE service = ? AND arr_kind = ? AND engine_id = ?",
-            (service, arr_kind, file_id),
-        )
-        store.remove_file(conn, kind, file_id)
-        report.adopted(f"{arr_kind} dropped")
-
-
 def find_tmdb_ids(
     conn: sqlite3.Connection, data: Mapping[str, Any], tmdb: TmdbMetadataClient
 ) -> dict[int, int | str]:
@@ -1234,14 +991,12 @@ def _series_tmdb_id(series: Mapping[str, Any], tmdb_ids: Mapping[int, int | str]
         return found
     tvdb_id = _positive(series.get("tvdbId"))
     if tvdb_id is None:
-        raise _LeftOut("no TMDB id and no TVDB id to find one by")
+        raise _Unresolved("no TMDB id and no TVDB id to find one by")
     if tmdb_ids is None:
         raise _Unresolved(f"no TMDB id, and no TMDB key to find one by TVDB id {tvdb_id}")
     looked_up = tmdb_ids.get(tvdb_id)
     if isinstance(looked_up, int):
         return looked_up
-    if looked_up == _NO_TMDB_SERIES.format(tvdb_id):
-        raise _LeftOut(f"no TMDB id; {looked_up}")
     raise _Unresolved(f"no TMDB id; {looked_up or f'TVDB id {tvdb_id} was not looked up'}")
 
 
@@ -1288,13 +1043,13 @@ def _adopt_movie(
 ) -> None:
     tmdb_id = _positive(movie.get("tmdbId"))
     if tmdb_id is None:
-        raise _LeftOut("no TMDB id")
+        raise _Unresolved("no TMDB id")
     root_id, relative = _location(conn, "movie", movie)
     if missing:
         # Left out whole: in the library without it, the movie would be fetched again.
         raise _Unresolved(f"its file {missing}")
     if conn.execute("SELECT 1 FROM engine_movies WHERE tmdb_id = ?", (tmdb_id,)).fetchone():
-        raise _LeftOut(
+        raise _Unresolved(
             f"TMDB id {tmdb_id} is already another movie in the engine; its file was not copied"
         )
     movie_id = store.add_movie(
@@ -1333,58 +1088,6 @@ def _adopt_movie(
     if (arr_id := _positive(movie_file.get("id"))) is not None:
         id_map.record(conn, "radarr", "moviefile", arr_id, engine_file)
     report.adopted("moviefile")
-
-
-def _refresh_movie(
-    conn: sqlite3.Connection,
-    movie: Mapping[str, Any],
-    movie_file: Mapping[str, Any] | None,
-    missing: str | None,
-    now: str,
-    report: Report,
-    *,
-    engine_id: int,
-) -> None:
-    """Make the adopted movie *engine_id* what Radarr holds now: monitored or not, and its
-    file. The file keeps its engine row while Radarr lists the same one. Its folder follows
-    Radarr's, renamed or moved to another root folder."""
-    if missing:
-        raise _Unresolved(f"its file {missing}")
-    conn.execute(
-        "UPDATE engine_movies SET monitored = ?, file_id = NULL WHERE id = ?",
-        (int(bool(movie.get("monitored"))), engine_id),
-    )
-    _relocate(conn, "movie", movie, engine_id)
-    kept: set[int] = set()
-    if movie_file is None:
-        if movie.get("hasFile") or _positive(movie.get("movieFileId")):
-            raise _Unresolved("the films app says it has a file but did not list it")
-    else:
-        arr_id = _positive(movie_file.get("id"))
-        engine_file = (
-            None if arr_id is None else _mapped_row(conn, "moviefile", arr_id, engine_id)
-        ) or _file_at(conn, "engine_movie_files", "movie_id", engine_id, movie_file, kept)
-        if engine_file is None:
-            engine_file = store.add_movie_file(
-                conn,
-                engine_id,
-                _text(movie_file.get("relativePath")) or "",
-                _time(movie_file.get("dateAdded")) or now,
-                **_file_fields(report, movie_file, "movie"),
-            )
-            if arr_id is not None:
-                id_map.record(conn, "radarr", "moviefile", arr_id, engine_file)
-            report.adopted("moviefile")
-        else:
-            if arr_id is not None:
-                id_map.record(conn, "radarr", "moviefile", arr_id, engine_file)
-            _rewrite_file(conn, "engine_movie_files", engine_file, movie_file, now, report, "movie")
-            conn.execute(
-                "UPDATE engine_movies SET file_id = ? WHERE id = ?", (engine_file, engine_id)
-            )
-        kept.add(engine_file)
-    _drop_files(conn, "radarr", "movie_id", engine_id, kept, report)
-    report.adopted("movie refreshed")
 
 
 # --- Shared --------------------------------------------------------------

@@ -43,3 +43,9 @@ def test_a_short_name_that_wraps_at_the_big_size_is_drawn_smaller() -> None:
 
 def test_a_short_name_on_one_line_keeps_the_big_size() -> None:
     assert "is-long" not in _run("all")["name"].split()
+
+
+def test_the_person_is_dimmed_only_when_scrolled_away_not_by_the_move_that_fits_a_row() -> None:
+    out = _run("scrolled")
+    assert out["first"] == {"moved": "translateY(-23px)", "deep": False}
+    assert out["second"]["deep"] is True

@@ -51,6 +51,19 @@ def test_kind_anime_is_read_as_tv_of_the_anime_series_type():
     assert parsed.series.absolute_episodes == (105,) and parsed.series.episodes == ()
 
 
+@pytest.mark.parametrize(
+    ("name", "series_type", "quality"),
+    [
+        ("[Grp] Moon Tide - 05 (1080p) [C0D1E2F3].mkv", "anime", "WEBDL-1080p"),
+        ("[Grp] Moon Tide - 05 (720p).mkv", "anime", "WEBDL-720p"),
+        ("[Grp] Moon Tide - 05 [1080p][HDTV]", "anime", "HDTV-1080p"),
+        ("Moon.Tide.S01E05.1080p.x264-GRP", "standard", "HDTV-1080p"),
+    ],
+)
+def test_an_anime_name_with_a_resolution_and_no_source_is_a_web_copy(name, series_type, quality):
+    assert parse_release(name, "tv", series_type).quality.name == quality
+
+
 def test_entities_are_decoded_before_the_title_is_skipped_for_languages():
     parsed = parse_release("Quiet.Orchard.&amp;.Brook.S02E09.1080p.WEB-DL.GERMAN-GRP", "tv")
     assert (parsed.title, parsed.languages) == ("Quiet Orchard & Brook", ["de"])
@@ -242,3 +255,62 @@ def test_a_prefix_in_brackets_does_not_hide_the_dub(prefix, word, code, name, ki
 )
 def test_the_lone_tag_of_an_anime_name_says_nothing_of_the_sound(name, kind, series_type, expected):
     assert parse_release(name, kind, series_type).languages == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "unfit"),
+    [
+        ("Quiet.Orchard.S01E02.Upscale.1080p.WEB.H264-GRP", "tv", None),
+        ("Quiet.Orchard.S01E02.The.Upscale.1080p.WEB.H264-GRP", "tv", None),
+        ("Quiet.Orchard.S01E02.Upscale.WEB.H264-GRP", "tv", None),
+        ("Quiet.Orchard.S01E02.1080p.Upscale.WEB.H264-GRP", "tv", "it is an upscaled picture"),
+        ("Quiet.Orchard.S01E02.Upscaled.1080p.WEB.H264-GRP", "tv", "it is an upscaled picture"),
+        ("Quiet.Orchard.S01E02.AI.Upscale.1080p.WEB-GRP", "tv", "it is an upscaled picture"),
+        ("Quiet.Orchard.2019.2160p.NOT.UPSCALED.BluRay-GRP", "movie", None),
+        ("Quiet.Orchard.S01E02.2160p.Not.Upscaled.WEB-GRP", "tv", None),
+        ("Quiet.Orchard.2019.2160p.UPSCALED.BluRay-GRP", "movie", "it is an upscaled picture"),
+        ("Quiet.Orchard.2019.1080p.WEB.exe ", "movie", "its name ends like a program"),
+        ("Quiet.Orchard.2019.1080p.WEB.exe.", "movie", "its name ends like a program"),
+        ("Quiet.Orchard.2019.1080p.WEB.scr.nzb", "movie", "its name ends like a program"),
+        ("Quiet.Orchard.S01E02.1080p.WEB.exe.mkv", "tv", "its name ends like a program"),
+        ("Quiet.Orchard.2019.1080p.WEB.scr.x264-GRP", "movie", None),
+    ],
+)
+def test_upscaled_and_program_names_are_told_from_titles(name, kind, unfit):
+    assert parse_release(name, kind).unfit == unfit
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "series_type", "expected"),
+    [
+        ("[Grp] Moon Tide (1080p) [CHS]", "movie", "standard", ["unknown"]),
+        ("[Grp] Moon Tide [ENG] [1080p]", "movie", "standard", ["unknown"]),
+        ("[Grp] Moon Tide [ENG DUB] [1080p]", "movie", "standard", ["en"]),
+        ("[Grp.moe] Moon Tide - 05 [ENG] [1080p]", "tv", "anime", ["unknown"]),
+        ("Moon.Tide.2019.1080p.BluRay.MultiSubs.ENG.x264-GRP", "movie", "standard", ["unknown"]),
+        ("Moon.Tide.2019.1080p.BluRay.ENG.Multi-Subs.x264-GRP", "movie", "standard", ["unknown"]),
+        ("Moon.Tide.2019.KOREAN.ENG.Multi-Subs.1080p-GRP", "movie", "standard", ["ko", "en"]),
+    ],
+)
+def test_a_tag_for_subtitles_alone_is_not_heard_as_english_or_chinese(
+    name, kind, series_type, expected
+):
+    assert parse_release(name, kind, series_type).languages == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "locked"),
+    [
+        ("Quiet.Orchard.2019.1080p.WEB.H264-GRP.password", "movie", True),
+        ("Quiet.Orchard.S01E04.1080p.WEB.H264-GRP.password.nzb", "tv", True),
+        ("Quiet.Orchard.2019.1080p.WEB.H264-GRP{{secret}}", "movie", True),
+        ("Quiet.Orchard.S01E04.1080p.WEB.H264-GRP {{password}}", "tv", True),
+        ("Quiet.Orchard.S01E04.{{x9Qa}}", "tv", True),
+        ("The.Password.2019.1080p.WEB.H264-GRP", "movie", False),
+        ("Quiet.Orchard.S01E04.The.Password.1080p.WEB.H264-GRP", "tv", False),
+        ("Quiet.Orchard.S01E04.Half-Spare.Password", "tv", False),
+        ("Quiet.Orchard.S01E04.1080p.WEB.The.Password", "tv", False),
+    ],
+)
+def test_the_marks_posters_give_a_password_are_read(name, kind, locked):
+    assert (parse_release(name, kind).unfit == "it needs a password") is locked

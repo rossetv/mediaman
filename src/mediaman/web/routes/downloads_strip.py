@@ -60,6 +60,7 @@ def api_downloads_strip(
         admin=admin,
         row=asked_repo.row_keys(username),
         of=list_keys_of(payload),
+        panel=request.query_params.get("panel") == "1",
     )
     add_listed(payload, cast("dict[str, object]", glance.pop("listed")))
     if admin:

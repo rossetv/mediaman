@@ -16,7 +16,7 @@ from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 
 from mediaman.domain.engine.decide.types import Episode
-from mediaman.domain.engine.decide.whose import plain_name
+from mediaman.domain.engine.decide.whose import named_by_title, plain_name, titled
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_title
 
 # A later season the parser gives no number to: one said mid-title ("S2", "Season 2", "2nd
@@ -84,6 +84,7 @@ def read_series(
         series = replace(series, seasons=(), episodes=(), is_full_season=False)
     if series.unparsed:
         return Reading(series, (), False, None)
+    series = _special_by_title(series, episodes)
     season = series.seasons[0] if len(series.seasons) == 1 else None
     also = {normalize_title(a) for a in aliases}
     # The words between a later season and an episode's number, and the season's number.
@@ -134,6 +135,35 @@ def read_series(
         unsure = special or unknown or _open(series, number, episodes)
     ids = () if unsure else _episode_ids(series, episodes, anime=anime)
     return Reading(series, ids, unsure, season)
+
+
+def special_named(
+    name: str, names: Collection[str], episodes: tuple[Episode, ...]
+) -> ParsedSeries | None:
+    """A release that names a special by its title and gives no number."""
+    specials = [e for e in episodes if e.season == 0]
+    found = named_by_title(name, names, [(e.title, e.year) for e in specials])
+    if found is None:
+        return None
+    show, at = found
+    group = re.search(r"-([A-Za-z0-9]+)$", name)
+    return ParsedSeries(
+        title=show,
+        normalized_title=normalize_title(show),
+        seasons=(0,),
+        episodes=(specials[at].number,),
+        is_special=True,
+        release_group=group[1] if group else None,
+    )
+
+
+def _special_by_title(series: ParsedSeries, episodes: tuple[Episode, ...]) -> ParsedSeries:
+    """Each source numbers specials its own way, so the title a name gives says which it is."""
+    if series.seasons != (0,) or len(series.episodes) != 1:
+        return series
+    specials = [e for e in episodes if e.season == 0]
+    at = titled(series.after, [e.title for e in specials])
+    return series if at is None else replace(series, episodes=(specials[at].number,))
 
 
 def season_aside(title: str) -> str:

@@ -114,7 +114,7 @@ def test_a_show_marks_next_up_switches_season_on_focus_rest_and_plays_episodes()
         ("limited", "line", "Too many requests from this TV. Try again in 40 seconds."),
         ("unsaid", "line", "Couldn’t ask for it. Press OK to try again."),
         ("502", "line", "Not asked for: mediaman said no"),
-        ("0", "line", "Can’t reach mediaman. Press OK to try again."),
+        ("0", "line", "mediaman didn’t answer. Press OK to try again."),
     ],
 )
 def test_a_film_request_is_sent_at_once_and_its_outcome_told(
@@ -458,7 +458,7 @@ def test_a_play_the_tv_never_starts_says_so_once_its_buttons_are_free_again(how,
         ("502:tmdb_request_failed:tmdb-movie-77", "film database is not answering"),
         ("500::movie-101", "Something went wrong"),
         ("500::tmdb-movie-77", "Something went wrong"),
-        ("502::movie-101", "mediaman or Plex is not answering"),
+        ("502::movie-101", "Something went wrong"),
         ("503:tmdb_not_configured:tmdb-movie-77", "film database is not set up"),
     ],
 )

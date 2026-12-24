@@ -8,6 +8,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 HARNESS = Path(__file__).parent / "js" / "watch_ask_cards_harness.js"
 
 
@@ -172,3 +174,45 @@ def test_an_outline_has_the_lines_a_card_has_under_its_poster() -> None:
     assert lines[0] == "skel skel--poster"
     assert len(lines) == 5
     assert all(line == "skel skel--line" for line in lines[1:])
+
+
+@pytest.fixture(scope="module")
+def named() -> dict:
+    return _run("named")
+
+
+@pytest.mark.parametrize(
+    ("case", "first"),
+    [
+        ("whole", "Glass Orchard"),
+        ("subtitled", "Glass Orchard: The Long Frost"),
+        ("entered", "Glass Orchard"),
+    ],
+)
+def test_a_name_with_its_year_puts_that_title_first_and_asks_no_ai(
+    named: dict, case: str, first: str
+) -> None:
+    out = named[case]
+    assert out["titles"][0] == first
+    assert (out["early"], out["own"]) == (0, 0)
+
+
+def test_a_wish_and_a_year_that_only_begin_a_title_s_words_still_ask(named: dict) -> None:
+    assert named["begins"]["asked"] == 1
+
+
+def test_ask_ai_pressed_on_a_name_with_its_year_still_asks(named: dict) -> None:
+    assert named["pressed"]["asked"] == 1
+
+
+@pytest.mark.parametrize("case", ["wish", "like", "otherYear"])
+def test_a_wish_that_holds_a_year_still_goes_to_the_ai(named: dict, case: str) -> None:
+    assert named[case]["own"] == 1
+
+
+def test_a_name_that_ends_in_a_number_is_a_title_and_no_wish(named: dict) -> None:
+    assert named["numbered"]["own"] == 0
+
+
+def test_return_on_a_wish_ending_in_a_year_asks_once_the_search_is_in(named: dict) -> None:
+    assert (named["enteredWish"]["early"], named["enteredWish"]["own"]) == (0, 1)

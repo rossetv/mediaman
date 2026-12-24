@@ -27,6 +27,25 @@ def not_evicted(table: str = "media_items") -> str:
 NOT_EVICTED = not_evicted()
 
 
+def says_files_there(table: str, removed_at: str) -> str:
+    """SQL true of a media_items row (named *table*) whose files mediaman knows are there
+    though it was removed at *removed_at* (NULL for not): it was added or scanned since, or is
+    kept, as one removed only in part may be. Binds ``:now``.
+
+    Both must be fixed SQL written in code, never a value from outside.
+    """
+    live = "(k.action = 'protected_forever' OR k.execute_at >= :now)"
+    # rationale: fixed SQL written in code; no value enters
+    return (
+        f"(COALESCE({removed_at}, '') <= COALESCE({table}.added_at, '')"  # nosec B608
+        f" OR COALESCE({table}.last_scanned_at, '') > {removed_at}"
+        f" OR EXISTS (SELECT 1 FROM scheduled_actions k WHERE k.media_item_id = {table}.id"
+        f" AND k.action IN ('protected_forever', 'snoozed') AND {live})"
+        " OR EXISTS (SELECT 1 FROM kept_shows k"
+        f" WHERE k.show_rating_key = {table}.show_rating_key AND {live}))"
+    )
+
+
 def has_titles(conn: sqlite3.Connection, *folders: str) -> bool:
     """Whether mediaman records a title still there, not evicted, stored in any of *folders*."""
     for folder in set(folders):

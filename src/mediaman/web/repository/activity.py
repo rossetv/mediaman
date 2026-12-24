@@ -1,8 +1,8 @@
 """What was done over the last 30 days, for Activity: facts alone, each told once it is over.
 
 An admin is told what came in, was replaced, was removed, could not be got or was put right in
-Plex, and who asked for what. Anyone else is told the same of what they asked for, and what they themselves watched,
-kept and took away.
+Plex, and who asked for what. Anyone else is told the same of what they asked for, and what they
+themselves watched, kept and took away, and which of their requests an admin cancelled.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import NamedTuple
 
+from mediaman.domain.downloads import cancelled
 from mediaman.domain.downloads.requested import TO_COME
 from mediaman.domain.engine.api import CHOICE_TAG, EventKind
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP
@@ -29,7 +30,7 @@ _ENDS = {EventKind.IMPORTED: "came_in", EventKind.GAVE_UP: "not_got"}
 _DEEDS = {
     "downloaded": "asked",
     "re_downloaded": "asked",
-    "download_cancelled": "cancelled",
+    cancelled.CANCELLED: "cancelled",
     "copy_given_up": "given_up",
     "copy_chosen": "chose",
     "deleted": "removed",
@@ -41,6 +42,8 @@ _SEASON_ID = re.compile(r"(?:tmdb|tvdb):\d+:s(\d+)")
 #: The season of a search that gave up, in the name the engine gives it.
 _SEARCH_SEASON = re.compile(r"^search-tv-\d+-s(\d+)$")
 _ANOTHER_COPY = "Asked for a copy of "
+#: How long after a request's line in the log the request itself is noted, at most.
+_NOTED_WITHIN = timedelta(minutes=1)
 
 #: The words before and after the title, where somebody did it and where mediaman did.
 _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
@@ -50,6 +53,8 @@ _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
     "asked": (("{who} asked for", ""), ("", "was asked for")),
     "another": (("{who} asked for another copy of", ""), ("Another copy of", "was asked for")),
     "cancelled": (("{who} cancelled", ""), ("", "was cancelled")),
+    "cancelled_copy": (("{who} cancelled a new copy of", ""),) * 2,
+    "cancelled_yours": (("{who} cancelled your request for", ""),) * 2,
     "given_up": (("Stopped waiting for a copy of", ""),) * 2,
     "removed": (("{who} removed", ""), ("", "was removed")),
     "chose": (("{who} chose a copy of", ""), ("A copy was chosen of", "")),
@@ -103,7 +108,7 @@ def days(conn: sqlite3.Connection, viewer: repo.Viewer, now: datetime, zone: tzi
     since = now - KEPT_FOR
     facts = [*_deeds(conn, viewer, since), *_ended(conn, viewer, since)]
     if not viewer.is_admin:
-        facts += _watched(conn, viewer, since)
+        facts += [*_watched(conn, viewer, since), *_cancelled_of(conn, viewer, since)]
     out: list[Day] = []
     today = now.astimezone(zone).date()
     for fact in _joined(facts, zone):
@@ -118,7 +123,12 @@ def days(conn: sqlite3.Connection, viewer: repo.Viewer, now: datetime, zone: tzi
 
 def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
     """What was asked for, taken back, removed and, of one's own, kept."""
-    actions = [*_DEEDS] if viewer.is_admin else [*_DEEDS, *_KEEPS]
+    actions, asks = [*_DEEDS], []
+    if not viewer.is_admin:
+        # Their own cancel is no news to them, and the copies chosen by hand are an admin's.
+        hidden = (cancelled.CANCELLED, "copy_chosen", "copy_given_up")
+        actions = [*(a for a in _DEEDS if a not in hidden), *_KEEPS]
+        asks = [ask for of in _asks(conn, viewer).values() for ask in of]
     for where in repo.scopes(viewer):
         where.add(f"al.action IN ({','.join('?' * len(actions))})", *actions)
         where.add("al.created_at >= ?", since.astimezone(UTC).isoformat())
@@ -145,7 +155,11 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             season = int(of[1]) if of else None if what == "mended" else row["season"]
             if what == "asked" and (row["detail"] or "").startswith(_ANOTHER_COPY):
                 what = "another"
+            if what in ("asked", "another") and _taken_back(asks, at):
+                continue
             detail = row["detail"] or ""
+            if detail.startswith(cancelled.OF_A_COPY):
+                what = "cancelled_copy"
             tag = CHOICE_TAG.search(detail) if what == "chose" else None
             release = ""
             if tag:
@@ -164,6 +178,44 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
                 if what == "given_up"
                 else _clean(release),
             )
+
+
+def _taken_back(asks: list[_Ask], at: datetime) -> bool:
+    """Whether the request logged *at* was one its person has since taken back."""
+    near = [ask for ask in asks if abs(ask.at - at) <= _NOTED_WITHIN]
+    return bool(near) and min(near, key=lambda ask: abs(ask.at - at)).until is not None
+
+
+def _cancelled_of(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
+    """The requests of *viewer* that an admin cancelled, and has not brought back."""
+    restored = [
+        (row["id"], *row["media_item_id"].partition(":s")[::2])
+        for row in conn.execute(
+            "SELECT id, media_item_id FROM audit_log WHERE action = ?", (cancelled.RESTORED,)
+        )
+    ]
+    for row in conn.execute(
+        "SELECT id, created_at, media_item_id, detail, actor FROM audit_log"
+        " WHERE action = ? AND media_item_id LIKE ? AND created_at >= ?"
+        " AND julianday(created_at) >= julianday(?)",
+        (
+            cancelled.YOURS,
+            f"{viewer.user_id}:%",
+            since.astimezone(UTC).isoformat(),
+            viewer.created_at,
+        ),
+    ):
+        of, _, season = row["media_item_id"].partition(":")[2].partition(":s")
+        at = parse_iso_utc(row["created_at"])
+        title = event_title(cancelled.YOURS, row["media_item_id"], row["detail"])
+        back = any(
+            later > row["id"] and name == of and (not one or not season or one == season)
+            for later, name, one in restored
+        )
+        if at is None or not title or back:
+            continue
+        seasons = {int(season): frozenset[int]()} if season else {}
+        yield Fact(at, "cancelled_yours", _clean(title), _clean(row["actor"] or ""), seasons)
 
 
 def _no_good(conn: sqlite3.Connection, ref: str, title: str, release: str) -> Iterator[Fact]:
@@ -204,8 +256,6 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
     asks = None if viewer.is_admin else _asks(conn, viewer)
     if asks is not None and not asks:
         return
-    # Each episode, or film, that has come in, by all the events kept; 0 is no season or episode.
-    here: set[tuple[str, int, int, int]] = set()
     # When what one asked for was last told to have come in.
     told: dict[tuple[str, int, int, int], datetime] = {}
     for event in read_events(conn, kinds=_ENDS):
@@ -215,10 +265,8 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             parts = {(int(of[1]) if of else 0, 0)}
         film = event.key.kind == "movie"
         keys = {(event.key.kind, event.key.tmdb_id, *part) for part in parts}
-        # A pack that replaced one file brought others, unless each was here.
-        better = event.replaced and (len(parts) == 1 or keys <= here)
-        if event.kind is EventKind.IMPORTED:
-            here |= keys
+        # A pack that replaced one file may have brought the others.
+        better = event.replaced and (len(parts) == 1 or _only_replaced(conn, event.ref))
         if asks is not None:
             own = [
                 ask
@@ -241,6 +289,18 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
                 seasons[season] = seasons.get(season, frozenset()) | ({number} if number else set())
             what = "replaced" if better else _ENDS[event.kind]
             yield Fact(event.at, what, _clean(event.title), seasons=seasons)
+
+
+def _only_replaced(conn: sqlite3.Connection, ref: str) -> bool:
+    """Whether every new file imported for the grab *ref* took an old one's place."""
+    # A step without a target only removes a further old file of another step's new one.
+    row = conn.execute(
+        "SELECT MIN(s.old_file_id IS NOT NULL) FROM engine_grabs g"
+        " JOIN engine_import_steps s ON s.grab_id = g.id"
+        " WHERE g.tracking_id = ? AND s.target_path IS NOT NULL",
+        (ref,),
+    ).fetchone()
+    return bool(row[0])
 
 
 class _Ask(NamedTuple):
@@ -323,13 +383,18 @@ def _line(fact: Fact, at: datetime, reader: str) -> Line:
 
 def _part(seasons: dict[int, frozenset[int]]) -> str:
     """The seasons and episodes in words: "Season 2, episodes 1 to 8", "Seasons 1, 2 and 4"."""
-    if len(seasons) == 1:
-        ((season, episodes),) = seasons.items()
-        name = f"Season {season}" if season else "Specials"
-        if not episodes:
-            return name
-        return f"{name}, {'episode' if len(episodes) == 1 else 'episodes'} {_numbers(episodes)}"
-    return f"Seasons {_numbers(seasons)}" if seasons else ""
+    if len(seasons) > 3 or (len(seasons) > 1 and not all(seasons.values())):
+        numbered = [season for season in seasons if season]
+        named = f"season{'s' if len(numbered) > 1 else ''} {_numbers(numbered)}"
+        return f"Specials and {named}" if 0 in seasons else named.capitalize()
+    return "; ".join(_season(season, episodes) for season, episodes in sorted(seasons.items()))
+
+
+def _season(season: int, episodes: frozenset[int]) -> str:
+    name = f"Season {season}" if season else "Specials"
+    if not episodes:
+        return name
+    return f"{name}, {'episode' if len(episodes) == 1 else 'episodes'} {_numbers(episodes)}"
 
 
 def _numbers(numbers: Iterable[int]) -> str:

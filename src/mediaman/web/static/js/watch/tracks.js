@@ -136,6 +136,14 @@
     return state.on ? text + ' on ' + state.on + '.' : text + '. Kept for ' + state.title + '.';
   }
 
+  /* What starts the TV's picture again: any change, only one of audio, or none. */
+  function restartWords(state) {
+    var text = state.subtitle_burned === false && Array.isArray(state.text_subtitles) &&
+      (state.subtitle_tracks || []).every(function (t) { return state.text_subtitles.indexOf(t.id) >= 0; });
+    if (text && (state.audio_tracks || []).length < 2) return '';
+    return (text ? ' Another audio track restarts the picture' : ' The picture restarts') + ' where it is; it takes a few seconds.';
+  }
+
   /* A list that scrolls is marked at each end that has more, for its fade. */
   function fadeEnds(list) {
     list.classList.toggle('has-more-above', list.scrollTop > 1);
@@ -292,7 +300,7 @@
         f.appendChild(MM.dom.icon(TV_ICON, 'ico--tv'));
         words.appendChild(document.createTextNode('Changes play on '));
         words.appendChild(document.createElement('b')).textContent = state.on;
-        words.appendChild(document.createTextNode('. The picture restarts where it is; it takes a few seconds.'));
+        words.appendChild(document.createTextNode('.' + restartWords(state)));
       } else if (state.remembered) {
         f.appendChild(MM.dom.icon('i-check'));
         words.appendChild(document.createTextNode(state.series ? 'Kept for every episode of ' : 'Kept for '));

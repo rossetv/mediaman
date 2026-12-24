@@ -101,6 +101,8 @@ def test_the_download_chip_and_what_it_opens_come_with_every_signed_in_page(sign
     wanted = ("core/later", "core/reauth", "downloads/say", "downloads/panel", "downloads/chip")
     assert all(files.count(f"js/{name}.js") == 1 for name in wanted), files
     assert "css/_dl_panel.css" in files
+    # The panel is the app's pane, which every page that opens it has to carry.
+    assert "css/_you.css" in files
 
 
 def test_an_admins_watch_page_keeps_each_id_once(signed_in):
@@ -172,7 +174,7 @@ def test_downloading_on_watch_lists_the_downloads_without_javascript(signed_in, 
     assert "coming soon" not in shown
 
 
-@pytest.mark.parametrize(("running", "said"), [(True, "Looking for a copy"), (False, "Wanted")])
+@pytest.mark.parametrize(("running", "said"), [(True, "Still looking"), (False, "Wanted")])
 def test_downloading_on_watch_without_javascript_says_looking_only_of_a_search_that_runs(
     signed_in, downloading, running, said
 ):

@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mediaman.domain.eviction.removing import hanging_folders
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
-from mediaman.platform.storage.deletion import Stamp, file_stamp
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
@@ -59,9 +58,6 @@ _UNLINKED_HOLD_S = 3600
 _link_reads: DiskReads[bool] = DiskReads(4)
 # With each, the paths it is of: another caller may be given the read under way.
 _now_reads: DiskReads[tuple[tuple[str, ...], int | None]] = DiskReads(16, keeps=False)
-_stamp_reads: DiskReads[tuple[tuple[str, ...], list[Stamp | None] | None]] = DiskReads(
-    16, keeps=False
-)
 #: How many reads of a disk's files are waited for before one's own are not read in time.
 _TURNS = 5
 _root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
@@ -158,17 +154,6 @@ def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
         return freed
 
     return _read_of(_now_reads, disk_key, paths, read)
-
-
-def stamps_now(disk_key: str, paths: Sequence[str]) -> list[Stamp | None] | None:
-    """What tells each file at *paths* from any other and from itself once it is changed, moved or
-    linked, read afresh within a deadline; None for a folder, whose files come and go, and for
-    all when they are not read in time."""
-
-    def read(paths: Sequence[str]) -> list[Stamp | None]:
-        return [None if os.path.isdir(path) else file_stamp(path) for path in paths]
-
-    return _read_of(_stamp_reads, disk_key, paths, read)
 
 
 def answering_roots(conn: sqlite3.Connection) -> list[str]:
@@ -411,12 +396,9 @@ def remember_disks(
     conn: sqlite3.Connection,
     disks: Sequence[LibraryDisk],
     now: datetime | None = None,
-    *,
-    keep: bool = True,
 ) -> list[LibraryDisk]:
     """Keep what names and places each of *disks*, for a page that must not read a disk; returns
-    them, each that is untrusted with whether it has long been so. Commits. Without *keep* it
-    writes nothing."""
+    them, each that is untrusted with whether it has long been so. Commits."""
     now = now or now_utc()
     before = {d["disk_key"]: d for d in _remembered(conn)}
     found, kept = [], []
@@ -434,8 +416,6 @@ def remember_disks(
                 "looked_at": now.isoformat(),
             }
         )
-    if not keep:
-        return found
     conn.execute(
         "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
         (_KNOWN_KEY, json.dumps(kept)),

@@ -37,7 +37,7 @@ def test_a_root_is_renamed_and_its_titles_follow(conn, media):
     )
     conn.commit()
 
-    moved = apply_root_map(conn, parse_root_map([f"/srv/arr={media}"]))
+    moved = apply_root_map(conn, parse_root_map([f"/srv/arr={media}"]), {})
     conn.commit()
 
     assert moved == [("/srv/arr/tv", f"{media}/tv")]
@@ -49,7 +49,7 @@ def test_a_prefix_never_matches_part_of_a_folder_name(conn, media):
     store.add_root_folder(conn, "movie", "/srv/tvshows", NOW)
     conn.commit()
 
-    apply_root_map(conn, parse_root_map([f"/srv/tv={media}/tv"]))
+    apply_root_map(conn, parse_root_map([f"/srv/tv={media}/tv"]), {})
 
     assert _roots(conn) == sorted([f"{media}/tv", "/srv/tvshows"])
 
@@ -104,7 +104,7 @@ def test_a_map_that_cannot_be_used_is_refused_and_changes_nothing(conn, media, p
     before = _roots(conn)
 
     with pytest.raises(RootMapRefused):
-        apply_root_map(conn, parse_root_map(pairs(media)))
+        apply_root_map(conn, parse_root_map(pairs(media)), {})
 
     assert _roots(conn) == before
 

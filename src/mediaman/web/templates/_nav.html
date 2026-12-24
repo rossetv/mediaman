@@ -47,14 +47,14 @@
   <noscript><a class="nav-noscript" href="/?dl=1">Downloads</a></noscript>
   <div class="nav-end">
   {% block nav_end %}{% endblock %}
-  {# Always there; downloads/chip.js draws its ring, mark and word. #}
+  {# Always there; downloads/chip.js draws its ring, mark, word and count. #}
   <button type="button" class="dl-chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Downloads"{% if not is_viewer %} data-admin{% endif %}>
     <span class="dl-chip__mark" aria-hidden="true">
-      <svg class="dl-chip__ring" viewBox="0 0 28 28" focusable="false"><circle class="dl-chip__track" cx="14" cy="14" r="12"/><circle class="dl-chip__fill" cx="14" cy="14" r="12" pathLength="100"/></svg>
+      <svg class="dl-chip__ring" viewBox="0 0 26 26" focusable="false"><circle class="dl-chip__track" cx="13" cy="13" r="10"/><circle class="dl-chip__fill" cx="13" cy="13" r="10" pathLength="100"/></svg>
       {{ icon("i-arrow-down") }}
     </span>
-    <span class="dl-chip__badge" aria-hidden="true"><b>!</b></span>
     <span class="dl-chip__say" aria-hidden="true"><span></span></span>
+    <span class="dl-chip__n" aria-hidden="true" hidden></span>
   </button>
   <button type="button" class="profile-btn{% if in_menu %} on{% endif %}" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu-items" aria-label="Profile menu, {{ who }}{% if in_menu %}, {{ titles[active] }} is open{% endif %}{% if budget %}, {{ ai_budget_words(budget.level) }}{% endif %}">
     <span class="profile-ava">{{ avatar(who, avatar_url, 96, true) }}{% if budget %}{{ ai_dot(budget.level, false) }}{% endif %}</span>

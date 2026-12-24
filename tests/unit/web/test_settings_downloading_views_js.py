@@ -124,8 +124,17 @@ def test_a_name_emptied_is_saved_as_the_one_from_the_address(seen) -> None:
     assert seen["unnamed"] == [["PUT", "/api/engine/indexers/1", {"name": "Example"}]]
 
 
-def test_the_share_kept_for_presses_is_said_only_where_there_is_a_limit(seen) -> None:
-    assert seen["share"] == [True, False]
+def test_the_card_says_what_a_daily_limit_leaves_mediaman_to_do_by_itself(seen) -> None:
+    half = " Half of each limit is kept for what people ask for."
+    assert seen["share"] == [
+        half,
+        half,
+        "",
+        " With so few searches, mediaman picks up new releases here once a day and searches only when you ask.",
+        " With so few searches, mediaman picks up new releases here once a day and searches only when you ask.",
+        " With so few searches, mediaman searches here once a day by itself, and otherwise only when you ask.",
+        half,
+    ]
 
 
 def test_removing_an_indexer_asks_first_and_goes_back(seen) -> None:
@@ -372,3 +381,49 @@ def test_leaving_sends_what_waits_and_a_read_under_a_held_row_waits(seen) -> Non
     assert got["held"] == {"same": True, "places": [["Harbor"], ["Beacon"], ["Copper"]]}
     assert got["after"] == [["Harbor Two"], ["Beacon"], ["Copper"]]
     assert got["writes"] == 0
+
+
+def test_a_step_still_waiting_is_sent_to_outlive_the_page(seen) -> None:
+    got = seen["orderPageGoes"]
+    for how in ("leavePage", "hidePage"):
+        assert got[how] == {"sent": [[[3], [1], [2]]], "writes": 1}, how
+    assert got["behind"] == [[[2], [3], [1]]]
+    assert got["idle"] == 0
+
+
+def test_an_indexer_switched_off_is_not_named_first(seen) -> None:
+    got = seen["orderSaid"]
+    assert got["topOff"] == "Beacon and Copper first, taking turns"
+    assert got["topOffOfThree"] == "Beacon first"
+    assert got["oneOn"] == "Only Copper is on"
+    assert got["noneOn"] == "All switched off"
+
+
+def test_the_page_says_that_changes_save_and_what_was_undone(seen) -> None:
+    got = seen["orderSaid"]
+    assert got["line"].endswith("Changes save at once.")
+    assert got["undone"] == "Undone “Let all take turns”."
+
+
+def test_a_row_held_stays_under_its_finger_when_the_page_scrolls(seen) -> None:
+    got = seen["orderScrolledUnder"]
+    assert got["under"] == "translate3d(0,30px,0) scale(1.02)"
+    assert "30px" not in got["after"]
+
+
+def test_the_list_names_what_is_stored_when_the_save_and_its_read_both_fail(seen) -> None:
+    got = seen["orderLostAltogether"]
+    assert got["sent"] == 1
+    assert "Beacon and Harbor first" in got["after"]
+
+
+def test_discard_leaves_the_keyboard_on_something_shown_on_a_phone(seen) -> None:
+    got = seen["discardOnAPhone"]
+    assert got == {
+        "inView": True,
+        "shown": True,
+        "tag": "BUTTON",
+        "name": "Example",
+        "nearest": True,
+        "stays": True,
+    }

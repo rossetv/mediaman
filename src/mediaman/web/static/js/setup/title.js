@@ -262,7 +262,7 @@
     var waiting = missing(ctx);
     /* One under way is told as Downloads tells it; and where Downloads says why nothing moves,
        those words stand, unless something was never entered. */
-    var under = !!item && (item.group === 'needs' || ['downloading', 'almost_ready', 'ready'].indexOf(item.state) > -1);
+    var under = !!item && (!!item.stuck || ['downloading', 'almost_ready', 'ready'].indexOf(item.state) > -1);
     if (waiting.length && !under && (!outage || unentered(ctx.state))) {
       return { at: 'waits', say: 'Starts once you’ve connected ' + waiting.map(function (m) { return NEEDED[m]; }).join(' and ') + '.' };
     }
@@ -272,7 +272,7 @@
     var fix = outage === 'client' || outage === 'paused' ? 'nzbget' : null;
     if (!item) return { at: 'search', say: down || (outage === undefined ? '' : 'Looking for a copy.'), fix: fix };
     if (item.state === 'ready' && !item.arriving) return { at: 'ready', say: 'Ready to watch' };
-    if (item.group === 'needs') return { at: 'stuck', say: D.why(item) };
+    if (item.stuck) return { at: 'stuck', say: D.why(item) };
     if (down) return { at: item.state === 'downloading' ? 'download' : 'search', say: down, fix: fix };
     if (item.state === 'downloading') return { at: 'download', say: D.pill(item, null, { percent: true }).text };
     var say = D.facts(item, outage, note) || D.say(item, outage, note).sub;
@@ -361,7 +361,7 @@
     }
 
     function buttons(at, fix) {
-      var again = item && item.group === 'needs' && item.can.indexOf('another') > -1;
+      var again = item && item.stuck && item.can.indexOf('another') > -1;
       var play = at === 'ready' && item.play;
       var key = play ? 'watch' : again ? 'again' : fix ? 'fix' : 'other';
       if (key === shownActs) return;

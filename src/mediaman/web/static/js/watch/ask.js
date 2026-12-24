@@ -54,15 +54,31 @@
   // A title's words as they are matched: no accents, apostrophes or leading "the".
   function titleWords(text) { return plainWords(text).normalize('NFD').replace(/[\p{M}']/gu, '').replace(/^the /, ''); }
 
-  /* Whether *text* is one of *names*, the titles a search found: the whole of one, its start, or
-     one followed by a year or a number ("dune 2021", "spy kids 2"). */
-  function titled(text, names) {
+  var YEARED = /^(.+) ((?:19|20)\d\d)$/;
+  // Whether it may be a title and its year: not where the year follows a wish's "from" or "of".
+  function yeared(text) {
+    var found = YEARED.exec(titleWords(text));
+    return !!found && !TAIL.test(found[1]) && !STRONG.test(tidy(text));
+  }
+
+  /* How *text*, a name with a year after it, names *title*: 2 by its whole name and year, 1 by its
+     name before a subtitle and its year, else 0. */
+  function ofYear(text, title) {
+    var found = YEARED.exec(titleWords(text));
+    if (!found || String(title.year) !== found[2]) return 0;
+    var whole = titleWords(title.title);
+    return whole === found[1] ? 2 : (titleWords(String(title.title).split(/: | [-–—] /)[0]) === found[1] ? 1 : 0);
+  }
+
+  /* Whether *text* is one of *titles*, those a search found: the whole of a name, its start, one
+     followed by a number ("spy kids 2"), or one with its year ("dune 2021"). */
+  function titled(text, titles) {
     var typed = titleWords(text);
     if (!typed) return false;
     var numbered = /^(.+) \d{1,4}$/.exec(typed);
-    return (names || []).some(function (name) {
-      var whole = titleWords(name);
-      return !!whole && (whole.indexOf(typed) === 0 || (!!numbered && numbered[1] === whole));
+    return (titles || []).some(function (title) {
+      var whole = titleWords(title.title);
+      return !!whole && (whole.indexOf(typed) === 0 || (!!numbered && numbered[1] === whole) || ofYear(text, title) > 0);
     });
   }
 
@@ -1472,6 +1488,8 @@
     available: available,
     intent: intent,
     titled: titled,
+    yeared: yeared,
+    ofYear: ofYear,
     fits: fits,
     canAsk: canAsk,
     autoOk: autoOk,

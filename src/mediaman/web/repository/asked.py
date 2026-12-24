@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from mediaman.domain.library import catalog
+from mediaman.shared.evicted import says_files_there
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository import watch_library as lib
 
@@ -671,14 +672,20 @@ def listed_episodes(
     conn: sqlite3.Connection, show_keys: Collection[str]
 ) -> dict[str, list[tuple[int, int, str]]]:
     """By show, the season, number and rating key of each episode the last scan lists of it."""
-    rows = conn.execute(
+    evicted_at = (
+        "(SELECT MAX(a.created_at) FROM audit_log a"
+        " WHERE a.media_item_id = mi.id AND a.action = 'evicted')"
+    )
+    # rationale: the interpolated condition is a fixed string; every value is bound
+    rows = conn.execute(  # nosec B608
         "SELECT mi.show_rating_key AS show, mi.season_number AS season,"
         " json_extract(e.value, '$.number') AS number, json_extract(e.value, '$.key') AS key"
         " FROM media_items mi, json_each(mi.episode_keys) e"
-        " WHERE mi.show_rating_key IN (SELECT value FROM json_each(?))"
+        " WHERE mi.show_rating_key IN (SELECT value FROM json_each(:shows))"
         " AND mi.season_number IS NOT NULL AND number IS NOT NULL AND key IS NOT NULL"
+        f" AND {says_files_there('mi', evicted_at)}"
         " ORDER BY season, number",
-        (json.dumps(list(show_keys)),),
+        {"shows": json.dumps(list(show_keys)), "now": now_utc().isoformat()},
     )
     found: dict[str, list[tuple[int, int, str]]] = {key: [] for key in show_keys}
     for r in rows:
