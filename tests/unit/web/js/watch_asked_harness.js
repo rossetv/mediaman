@@ -81,7 +81,7 @@ function load(answer, opts = {}) {
   ctx.MM.downloads.panel = { open: (chip, admin, from, key) => went.push({ admin, key, from: from.className }) };
   const watch = ctx.MMWatch;
   let source = null;
-  watch.browse = { card: (i) => build(doc, ['article', { class: 'watch-card' }, ['a', { class: 'watch-card__link' },
+  watch.browse = { card: (i) => build(doc, ['article', { class: 'watch-card' }, ['a', { class: 'watch-card__link', href: '/title/' + i.ref },
     ['span', { class: 'watch-card__poster' }, ...(i.poster_url ? [['img', { src: i.poster_url }]] : []),
       ['span', { class: 'watch-card__title' }, i.title]], ['span', { class: 'watch-card__sub' }, 'Movie']]]) };
   watch.expand = {
@@ -113,12 +113,12 @@ function load(answer, opts = {}) {
     card: (n) => cards().filter((c) => c.getAttribute('data-asked') === 'movie-' + n)[0],
     fills: () => cards().map((c) => c.style['--fill']),
     greys: () => cards().map((c) => !!c.querySelector('.asked-grey')),
-    plays: () => cards().map((c) => { const a = c.querySelector('.asked-play'); return a && a.getAttribute('href'); }),
+    links: () => cards().map((c) => c.querySelectorAll('a').map((a) => a.getAttribute('href'))),
+    playable: () => cards().map((c) => c.classList.contains('is-playable')),
     news: () => cards().map((c) => !!c.querySelector('.asked-new')),
     bars: () => cards().filter((c) => c.querySelector('progress')).length,
-    hrefs: () => cards().map((c) => c.querySelector('.watch-card__link').getAttribute('href')),
-    press(n, held) {
-      const e = Object.assign({ type: 'click', button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, held);
+    press(n) {
+      const e = { type: 'click', button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
       const link = cards().filter((c) => c.getAttribute('data-asked') === 'movie-' + n)[0].querySelector('.watch-card__link');
       (link.listeners.click || []).forEach((fn) => fn(e));
       return e.defaultPrevented;
@@ -170,9 +170,8 @@ const scenarios = {
       row(13, 'getting', { percent: 12 }),
     ]);
     const rowNode = t.row();
-    return { before, lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays(), news: t.news(), bars: t.bars(), skeleton: !!t.q('.asked-skel'), after: rowNode.nextElementSibling.id,
-      title: rowNode.querySelector('.watch-row__head').children[0].textContent, read: rowNode.querySelectorAll('.asked-state .sr-only').map((n) => n.textContent),
-      playName: t.card(1).querySelector('.asked-play').getAttribute('aria-label') };
+    return { before, lines: t.lines(), fills: t.fills(), greys: t.greys(), playable: t.playable(), news: t.news(), bars: t.bars(), skeleton: !!t.q('.asked-skel'), after: rowNode.nextElementSibling.id,
+      title: rowNode.querySelector('.watch-row__head').children[0].textContent, read: rowNode.querySelectorAll('.asked-state .sr-only').map((n) => n.textContent) };
   },
   async asked_now() {
     const t = load({ items: [ready(1, 3)] });
@@ -191,7 +190,7 @@ const scenarios = {
     const grid = t.doc.body.appendChild(build(t.doc, ['div', { class: 'watch-grid' }]));
     t.source().cards.forEach((c) => grid.appendChild(c));
     return { row: t.lines(), grid: grid.querySelectorAll('.asked-state__text').map((n) => n.textContent),
-      read: t.card(2).querySelector('.asked-state .sr-only').textContent, pressed: t.press(1), went: t.went };
+      read: t.card(2).querySelector('.asked-state .sr-only').textContent };
   },
   // The row and its "See all" both on the page as the strip answers, and as the row's own answer does.
   async grid_follows() {
@@ -202,13 +201,11 @@ const scenarios = {
     const lines = () => grid.querySelectorAll('.asked-state__text').map((n) => n.textContent);
     await t.strip([row(2, 'looking', { kind: 'show', season: 1, ready: 3, of: 4 }), coming(3, 38, 540)]);
     const heard = { row: t.lines(), grid: lines() };
-    const link = grid.querySelectorAll('.watch-card__link')[0];
-    link.listeners.click.forEach((fn) => fn({ button: 0, preventDefault() {} }));
     // The film comes: the strip drops it and the row's own answer says it is there.
     await t.answer({ items: [ready(3, 0), item(2, 'queued', { kind: 'show' })] });
     await t.strip([row(2, 'looking', { kind: 'show', season: 1, ready: 3, of: 4 })]);
     await t.pass(6000);
-    return { heard, went: t.went, after: { row: t.lines(), grid: lines(), plays: grid.querySelectorAll('.watch-card__link')[1].getAttribute('href') } };
+    return { heard, after: { row: t.lines(), grid: lines() } };
   },
   async filling() {
     const t = load({ items: [item(2, 'downloading', { download_state: 'downloading' })] });
@@ -230,19 +227,18 @@ const scenarios = {
     const t = load({ items: [ready(1, 0), item(2, 'downloading'), item(3, 'ready', { kind: 'show', held_ref: 'show-3', play: null })] });
     await settle();
     await t.strip([coming(2, 38, 540)]);
-    const taken = [t.press(1), t.press(2), t.press(3), t.press(2, { ctrlKey: true })];
-    return { taken, went: t.went, hrefs: t.hrefs() };
+    return { taken: [t.press(1), t.press(2), t.press(3)], went: t.went, links: t.links() };
   },
   async partly() {
     // A film's card says the time; a season's says first how many of it play.
     const t = load({ items: [item(2, 'ready', { kind: 'show', held_ref: 'show-2', play: '/watch/play/21' })] });
     await settle();
     await t.strip([coming(2, 50, 1500, { kind: 'show', season: 1, ready: 3, of: 9 })]);
-    const some = { lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays(), hrefs: t.hrefs(), taken: t.press(2), went: t.went.slice() };
+    const some = { lines: t.lines(), fills: t.fills(), greys: t.greys(), playable: t.playable() };
     // Stopped half way: what is there is ready.
     await t.strip([]);
     await t.pass(800); // past the colour's run to the top
-    return { some, stopped: { lines: t.lines(), greys: t.greys(), plays: t.plays() } };
+    return { some, stopped: { lines: t.lines(), greys: t.greys(), playable: t.playable() } };
   },
   async unlisted() {
     const says = ['Looking for a copy', 'Not available yet', null];
@@ -310,7 +306,7 @@ const scenarios = {
     await t.strip([]);
     await t.pass(6000);
     await t.pass(800); // past the colour's run to the top
-    const out = { asked: t.api.gets - at, keys: t.keys(), lines: t.lines(), greys: t.greys(), plays: t.plays(), news: t.news(),
+    const out = { asked: t.api.gets - at, keys: t.keys(), lines: t.lines(), greys: t.greys(), playable: t.playable(), news: t.news(),
       focused: t.card(2).contains(t.doc.activeElement),
       lit: t.doc.querySelectorAll('.asked-arriving').map((c) => c.getAttribute('data-asked')), said: t.q('[role="status"]').textContent };
     await t.pass(2000);

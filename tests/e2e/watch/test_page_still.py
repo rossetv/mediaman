@@ -20,11 +20,7 @@ pytestmark = pytest.mark.e2e
 # the two that had their own way.
 _OPENS = {
     "confirm": ("() => { UIFeedback.confirm({ title: 'Sure?' }); }", ".ui-confirm-card"),
-    # Not from "You asked for", where a card plays once its title is here.
-    "title": (
-        "() => document.querySelector('.watch-row:not(.asked-row) a.watch-card__link').click()",
-        ".ttl",
-    ),
+    "title": ("() => document.querySelector('a.watch-card__link').click()", ".ttl"),
     "storage": ("() => document.querySelector('.space-meter').click()", "#space .space__panel"),
 }
 

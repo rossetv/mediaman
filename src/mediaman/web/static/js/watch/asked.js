@@ -1,15 +1,13 @@
 /* Watch page: the row of what the person asked to download and has not watched,
  * under the lead. A title still to come has its poster grey, filling with colour
- * from its foot as it arrives, says what its row in the Downloads panel says and
- * opens the panel there; one that can be played has its Play button on the
- * poster, and plays. The row's own answer says which titles are in it; the
- * header's strip (downloading.js) says how each stands, so this asks nothing on
- * a timer. It loads after the page, follows what is watched, asked for or arrives
- * while the page is open, and is not there when it has nothing to show. What
- * stands in Continue watching is not repeated in it.
+ * from its foot as it arrives, and says what its row in the Downloads panel says.
+ * A press opens the title, as on every other row. The row's own answer says which
+ * titles are in it; the header's strip (downloading.js) says how each stands, so
+ * this asks nothing on a timer. It loads after the page, follows what is watched,
+ * asked for or arrives while the page is open, and is not there when it has
+ * nothing to show. What stands in Continue watching is not repeated in it.
  * Needs downloading.js, downloads/say.js, watch/core.js, watch/address.js, watch/keep.js, watch/marks.js,
- * watch/search.js, watch/grid.js, watch/expand.js, watch/browse.js and, for
- * a press, downloads/panel.js.
+ * watch/search.js, watch/grid.js, watch/expand.js and watch/browse.js.
  */
 (function () {
   'use strict';
@@ -17,7 +15,6 @@
   var watch = window.MMWatch;
   var core = watch.core;
   var el = core.el;
-  var icon = window.MM.dom.icon;
   var toArray = core.toArray;
 
   var ASKED_URL = '/api/watch/asked';
@@ -131,24 +128,6 @@
     else done();
   }
 
-  function playButton(card, item, href) {
-    var focused = card.querySelector('.asked-play') === document.activeElement;
-    var play = mark(card, 'asked-play', href, function () {
-      var a = el('a', 'asked-play');
-      a.setAttribute('aria-label', 'Play ' + item.title);
-      a.appendChild(icon('i-play'));
-      if (card.isConnected) a.classList.add('is-new');
-      card.querySelector('.watch-card__link').after(a);
-      return a;
-    });
-    // Not written again where it is the same: address.js adds where to come back to.
-    if (play && play.getAttribute('data-play') !== href) {
-      play.setAttribute('data-play', href);
-      play.setAttribute('href', href);
-    }
-    if (!play && focused) card.querySelector('.watch-card__link').focus({ preventScroll: true });
-  }
-
   /* Write how *item* stands into its card, leaving the card, its picture and the focus where they are. */
   function paint(card, item) {
     var v = view(item);
@@ -178,38 +157,7 @@
         line.appendChild(el('span', 'sr-only', whole));
       }
     }
-    var href = item.state !== 'arriving' && plays(v.play) ? v.play : null;
-    card.classList.toggle('is-playable', !!href);
-    playButton(card, item, href);
-    address(card.querySelector('.watch-card__link'), v);
-  }
-
-  function plays(href) { return !!href && href.indexOf('/watch/play/') === 0; }
-
-  /* The card of one that is ready leads to the player, as its button does: address.js then adds
-     the way back. Not written again where it is the same, so that it keeps that. */
-  function address(link, v) {
-    if (!link.hasAttribute('data-page')) link.setAttribute('data-page', link.getAttribute('href') || '');
-    var to = v.done && plays(v.play) ? v.play : link.getAttribute('data-page');
-    if (link.getAttribute('data-to') === to) return;
-    link.setAttribute('data-to', to);
-    link.setAttribute('href', to);
-  }
-
-  /* One that is ready plays, one that is waited for opens Downloads at it. Any other press, and
-     one for a new tab, goes where the link leads. */
-  function pressed(e, item, link) {
-    if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    var v = view(item);
-    var chipButton = document.querySelector('.dl-chip');
-    var panel = window.MM.downloads.panel;
-    if (v.done && plays(v.play)) {
-      e.preventDefault();
-      window.location.assign(link.getAttribute('href'));
-    } else if (waits[item.key] && chipButton && panel) {
-      e.preventDefault();
-      panel.open(chipButton, chipButton.hasAttribute('data-admin'), link, item.key);
-    }
+    card.classList.toggle('is-playable', item.state !== 'arriving' && !!v.play);
   }
 
   function card(item) {
@@ -223,10 +171,6 @@
     node.setAttribute('data-asked', item.key);
     var link = node.querySelector('.watch-card__link');
     link.insertBefore(el('span', 'asked-state'), link.querySelector('.watch-card__poster').nextSibling);
-    link.addEventListener('click', function (e) {
-      // As it stands now: the card outlives the answer it was drawn from.
-      pressed(e, byKey(items)[item.key] || item, link);
-    });
     paint(node, item);
     return node;
   }
@@ -336,9 +280,7 @@
   /* Put *made* in *node*'s place, with the focus. One whose title has just come goes on from the
      picture on the screen, so its colour runs up from where it stood. */
   function replace(node, made, item) {
-    var focus = document.activeElement;
-    var button = focus && focus.classList.contains('asked-play');
-    var focused = node.contains(focus);
+    var focused = node.contains(document.activeElement);
     var filling = node.classList.contains('is-filling') && !made.classList.contains('is-filling');
     var shown = node.querySelector('.asked-colour');
     var drawn = made.querySelector('.asked-colour');
@@ -357,7 +299,7 @@
       void made.offsetWidth; // where the colour runs from
       paint(made, item);
     }
-    if (focused) ((button && made.querySelector('.asked-play')) || made.querySelector('.watch-card__link')).focus({ preventScroll: true });
+    if (focused) made.querySelector('.watch-card__link').focus({ preventScroll: true });
   }
 
   /* Bring the row to *fresh*: what is over settles out of it, what is new or

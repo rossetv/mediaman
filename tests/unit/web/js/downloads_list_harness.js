@@ -128,9 +128,9 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
       clock = until;
     },
     // The first answer is in before the panel opens, as on a page that drew its header.
-    async open(key) {
+    async open() {
       await p.advance(0);
-      p.panel.open(null, who === 'admin', null, key);
+      p.panel.open(null, who === 'admin');
       await p.advance(0);
       return p;
     },
@@ -206,7 +206,6 @@ const scenarios = {
     out.one = many.openRows();
     await many.act('tv-201', 'row');
     out.none = many.openRows();
-    out.atKey = (await page({ name: 'mixed' }).open('movie-102')).openRows();
     return out;
   },
 
@@ -317,7 +316,8 @@ const scenarios = {
   },
 
   async look() {
-    const p = await page({ name: 'looking' }).open('movie-102');
+    const p = await page({ name: 'looking' }).open();
+    await p.act('movie-102', 'row');
     let answer;
     p.server.post = () => new Promise((resolve) => { answer = resolve; });
     await p.act('movie-102', 'look');
@@ -327,7 +327,8 @@ const scenarios = {
     answer({ stops: [] });
     await settle();
     out.after = [button().textContent, p.sent.toasts, p.sent.posted.length];
-    const spent = await page({ name: 'quota' }).open('movie-102');
+    const spent = await page({ name: 'quota' }).open();
+    await spent.act('movie-102', 'row');
     await spent.act('movie-102', 'look');
     out.spent = [spent.sent.toasts, spent.sent.posted.length];
     return out;
