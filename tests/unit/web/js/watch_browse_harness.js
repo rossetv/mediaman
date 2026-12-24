@@ -1427,49 +1427,6 @@ const scenarios = {
     return { room, cut: parseFloat(menu.style.maxHeight), ITEM, PAD, border: 1 };
   },
 
-  // A season line of pills 100px apart: the keys and the arrow page it like a poster row.
-  async seasonLine() {
-    const p = load();
-    await settle();
-    const pills = Array.from({ length: 12 }, (_, i) => ['button', { class: 'watch-pill' }, 'Season ' + (i + 1)]);
-    const viewport = build(p.doc, ['div', { class: 'watch-row__viewport' }, ['div', { class: 'watch-row__scroll' }, ...pills]]);
-    p.doc.body.appendChild(viewport);
-    const scroller = viewport.querySelector('.watch-row__scroll');
-    scroller.children.forEach((pill, i) => { pill.offsetLeft = i * 100; });
-    Object.assign(scroller, { clientWidth: 400, scrollWidth: 1200, scrollLeft: 0, scrollTo(o) { this.scrollLeft = o.left; } });
-    p.ctx.MMWatch.rows.init(viewport);
-    const next = viewport.querySelector('.watch-row__arrow--next');
-    const key = (k) => scroller.listeners.keydown.forEach((fn) => fn({ key: k, target: scroller, preventDefault() {} }));
-    const out = { hasNext: viewport.classList.contains('has-next') };
-    key('ArrowRight');
-    out.afterKey = scroller.scrollLeft;
-    next.listeners.click.forEach((fn) => fn());
-    out.afterArrow = scroller.scrollLeft;
-    return out;
-  },
-
-  // Pills of different widths, 700px of line: the arrow goes to the first not wholly in view, and
-  // back to end at the one cut off; the keys go a pill at a time.
-  async unevenSeasonLine() {
-    const p = load();
-    await settle();
-    const widths = [100, 300, 100, 260, 100, 100, 400, 100];
-    const viewport = build(p.doc, ['div', { class: 'watch-row__viewport' }, ['div', { class: 'watch-row__scroll' }, ...widths.map((w, i) => ['button', { class: 'watch-pill' }, 'Season ' + i])]]);
-    p.doc.body.appendChild(viewport);
-    const scroller = viewport.querySelector('.watch-row__scroll');
-    let at = 0;
-    scroller.children.forEach((pill, i) => {
-      pill.offsetLeft = at;
-      Object.defineProperty(pill, 'offsetWidth', { value: widths[i] });
-      at += widths[i];
-    });
-    Object.assign(scroller, { clientWidth: 700, scrollWidth: at, scrollLeft: 0, scrollTo(o) { this.scrollLeft = o.left; } });
-    p.ctx.MMWatch.rows.init(viewport);
-    const press = (dir) => { viewport.querySelector('.watch-row__arrow--' + dir).listeners.click.forEach((fn) => fn()); return scroller.scrollLeft; };
-    const key = (k) => { scroller.listeners.keydown.forEach((fn) => fn({ key: k, target: scroller, preventDefault() {} })); return scroller.scrollLeft; };
-    return { arrows: [press('next'), press('next'), press('next'), press('prev'), press('prev')], keys: [key('ArrowRight'), key('ArrowRight'), key('ArrowLeft')] };
-  },
-
   // A library row goes on from where the page's own cards end.
   async libraryRow() {
     layout();

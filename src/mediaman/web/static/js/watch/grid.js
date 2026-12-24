@@ -746,13 +746,6 @@
     return now.opts.filter && now.opts.filter.options.filter(function (o) { return o.id === now.filter; })[0];
   }
 
-  /* What to choose from, once it is known. */
-  function setSort(sort) {
-    now.opts.sort = sort;
-    now.value = sort.value;
-    drawHead();
-  }
-
   /* The order a filter always comes in, whatever is chosen (sort.fixed, by filter), or none. */
   function fixedSort() {
     var fixed = now && now.opts.sort && now.opts.sort.fixed;
@@ -1538,7 +1531,6 @@
     rest: function () { settle(); },
     shows: function (id) { return now && now.opts.id === id && !(move && move.to === 'rows') ? { sort: now.value, filter: now.filter } : null; },
     setTotal: function (n) { if (now) setTotal(n); },
-    setSort: function (sort) { if (now) setSort(sort); },
     isOpen: function () { return !!now && !(move && move.to === 'rows'); },
     moving: function () { return !!move; }
   };

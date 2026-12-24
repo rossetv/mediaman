@@ -12,7 +12,6 @@
   'use strict';
 
   var D = MM.settings.downloading;
-  var W = MM.settings.downloadingWords;
   var URL_ORDER = '/api/engine/indexers/order';
   var WHY = 'Your password makes sure nobody else can change where your downloads go.';
   var STEP_MS = 600; // steps pressed quickly are saved as one

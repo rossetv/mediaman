@@ -21,13 +21,10 @@
 
 
 {# Button — variants: primary, secondary, ghost, danger, accent-soft.
-   sizes: sm, lg. Pass `tag="a"` for an anchor, `extra_class` for one-off
-   layout helpers, `data_attrs` for a dict of data-* attributes (auto-escaped),
-   `icon` for a trusted SVG string (caller must pass a literal only).
-   `id`, `aria_label`, `title` are escaped attribute strings; `disabled` is a
-   boolean that also sets `aria-disabled="true"` for AT users.
-   Note: there is no raw-HTML `attrs` or `sub` parameter (XSS) — use explicit
-   parameters or the `data_attrs` dict instead.
+   sizes: sm, lg. Pass `tag="a"` for an anchor, `icon` for a trusted SVG
+   string (caller must pass a literal only). `id` is an escaped attribute
+   string.
+   Note: there is no raw-HTML `attrs` or `sub` parameter (XSS).
 
    SECURITY: `{{ label }}` is NOT marked |safe and is therefore
    auto-escaped by Jinja's autoescape (enabled for .html via
@@ -45,25 +42,15 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
 <span class="ai-dot" data-ai-dot>{% if say %}<span class="sr-only">, {{ ai_budget_words(at) }}</span>{% endif %}</span>
 {%- endmacro %}
 
-{% macro btn(label, variant="secondary", size="", tag="button", href="", extra_class="", data_attrs=none, icon="", id="", aria_label="", title="", disabled=false, target="", rel="") -%}
+{% macro btn(label, variant="secondary", size="", tag="button", href="", icon="", id="") -%}
   {%- set classes = ["btn", "btn--" ~ variant] -%}
   {%- if size %}{% set _ = classes.append("btn--" ~ size) %}{% endif -%}
-  {%- if extra_class %}{% set _ = classes.append(extra_class) %}{% endif -%}
   {%- if tag == "a" -%}
     <a class="{{ classes | join(' ') }}" href="{{ href }}"
-       {%- if id %} id="{{ id }}"{% endif %}
-       {%- if aria_label %} aria-label="{{ aria_label }}"{% endif %}
-       {%- if title %} title="{{ title }}"{% endif %}
-       {%- if target %} target="{{ target }}"{% endif %}
-       {%- if rel %} rel="{{ rel }}"{% endif %}
-       {%- if data_attrs %}{% for k, v in data_attrs.items() %} data-{{ k | e }}{% if v != "" %}="{{ v | e }}"{% endif %}{% endfor %}{% endif %}>{% if icon %}{{ icon|safe }}{% endif %}{{ label }}</a>
+       {%- if id %} id="{{ id }}"{% endif %}>{% if icon %}{{ icon|safe }}{% endif %}{{ label }}</a>
   {%- else -%}
     <button type="button" class="{{ classes | join(' ') }}"
-            {%- if id %} id="{{ id }}"{% endif %}
-            {%- if aria_label %} aria-label="{{ aria_label }}"{% endif %}
-            {%- if title %} title="{{ title }}"{% endif %}
-            {%- if disabled %} disabled aria-disabled="true"{% endif %}
-            {%- if data_attrs %}{% for k, v in data_attrs.items() %} data-{{ k | e }}{% if v != "" %}="{{ v | e }}"{% endif %}{% endfor %}{% endif %}>{% if icon %}{{ icon|safe }}{% endif %}{{ label }}</button>
+            {%- if id %} id="{{ id }}"{% endif %}>{% if icon %}{{ icon|safe }}{% endif %}{{ label }}</button>
   {%- endif -%}
 {%- endmacro %}
 

@@ -47,9 +47,9 @@
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   }
 
-  /* The first card of a poster row, or pill of a season line. */
+  /* The first card of a poster row. */
   function firstCard(scroller) {
-    return scroller.querySelector('.watch-card, .watch-pill');
+    return scroller.querySelector('.watch-card');
   }
 
   /* Distance from one card's start to the next. */
@@ -99,9 +99,8 @@
     scroller.scrollTo({ left: left, behavior: behavior });
   }
 
-  /* Scroll so the card *by* places from the current first card leads the row (on a line of pills, the next one that way). */
+  /* Scroll so the card *by* places from the current first card leads the row. */
   function moveBy(scroller, by) {
-    if (isLine(scroller)) { moveLine(scroller, by, false); return; }
     var step = cardStep(scroller);
     if (!step) return;
     var from = heading.has(scroller) ? heading.get(scroller) : scroller.scrollLeft;
@@ -109,32 +108,6 @@
     var max = scroller.scrollWidth - scroller.clientWidth;
     if (by > 0 && scroller.scrollLeft >= max - EDGE_SLACK) askForMore(scroller);
     goTo(scroller, Math.max(0, Math.min(max, index * step)));
-  }
-
-  /* Season pills are not all one width, so their line goes by where each one
-     stands: *whole* a lineful, to the first not wholly in view, else one pill. */
-  function moveLine(scroller, direction, whole) {
-    var style = getComputedStyle(scroller);
-    var padLeft = parseFloat(style.paddingLeft);
-    var padRight = parseFloat(style.paddingRight);
-    var from = heading.has(scroller) ? heading.get(scroller) : scroller.scrollLeft;
-    var pills = Array.prototype.slice.call(scroller.querySelectorAll('.watch-pill'));
-    function start(p) { return p.offsetLeft - padLeft; }
-    function end(p) { return p.offsetLeft + p.offsetWidth + padRight - scroller.clientWidth; }
-    var ahead = pills.filter(function (p) { return direction > 0 ? start(p) > from + EDGE_SLACK : start(p) < from - EDGE_SLACK; });
-    if (direction < 0) ahead.reverse();
-    if (whole && direction > 0) ahead = ahead.filter(function (p) { return end(p) > from + EDGE_SLACK; });
-    var to = ahead[0];
-    if (!to) return;
-    // Back by a lineful: to the first pill beside which the one cut off at the start still fits whole. Always
-    // to a pill's start: a line that snaps to one would go on to the next and leave a pill out.
-    if (whole && direction < 0) to = ahead.filter(function (p) { return start(p) >= end(to) - EDGE_SLACK; }).pop() || to;
-    goTo(scroller, Math.max(0, Math.min(scroller.scrollWidth - scroller.clientWidth, start(to))));
-  }
-
-  function isLine(scroller) {
-    var first = firstCard(scroller);
-    return !!first && first.classList.contains('watch-pill');
   }
 
   /* Forward from the very end: the row's loader (watch/rows-load.js) may have more. */
@@ -150,7 +123,6 @@
   }
 
   function pageBy(scroller, direction) {
-    if (isLine(scroller)) { moveLine(scroller, direction, true); return; }
     var step = cardStep(scroller);
     if (step) moveBy(scroller, direction * cardsInView(scroller, step));
   }

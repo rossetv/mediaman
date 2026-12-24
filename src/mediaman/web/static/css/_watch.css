@@ -21,7 +21,6 @@
 }
 .watch-btn--play:focus-visible,
 .watch-btn--grey:focus-visible,
-.watch-pill:focus-visible,
 .watch-card__link:focus-visible,
 .watch-ep:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .watch-btn--play .ico { font-size: 13px; }
@@ -808,25 +807,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   background-size: 100% min(620px, 100%);
 }
 .watch-hero__info { display: flex; flex-direction: column; gap: 12px; max-width: 720px; min-width: 0; }
-.watch-seasons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.watch-seasons.watch-row__scroll { flex-wrap: nowrap; margin: 0; padding-block: 6px; }
-.watch-seasons > .watch-pill { flex: none; scroll-snap-align: start; white-space: nowrap; }
-.watch-pill__mark { width: 13px; height: 13px; margin-left: 7px; opacity: .8; }
-.watch-pill.on > .watch-pill__mark { opacity: 1; }
-.watch-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 18px;
-  border-radius: var(--r-pill);
-  background: var(--s4);
-  color: var(--t1);
-  font-size: calc(14rem / 17);
-  transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-}
-@media (hover: hover) { .watch-pill:hover { background: color-mix(in srgb, var(--t1) 20%, transparent); } }
-.watch-pill.on { background: var(--t1); color: var(--bg); font-weight: 600; }
-
 .watch-episodes { padding: 8px var(--pad) 0; max-width: 1100px; }
 @media (min-width: 900px) { .watch-episodes { margin-left: 260px; } }
 /* The toggle stands beside the link, in a column that has room for it either way. */
@@ -940,8 +920,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   .watch-banner__bg { display: none; }
   /* With no picture there is nothing to leave room for. */
   .watch-banner:has(> .watch-banner__bg--art:not([data-broken])) { min-height: 0; padding-top: calc(var(--banner-lift, 0px) + 24px); }
-  .watch-pill.on { forced-color-adjust: none; color: HighlightText; }
-  .watch-pill.on { background: Highlight; }
   .watch-keep::before { border: 1px solid ButtonText; }
   .ai-label { border: 1px solid CanvasText; }
   .watch-badge--watched { background: Canvas; border-color: CanvasText; }
@@ -973,8 +951,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
    the tap highlight is off. Not inside (hover: hover), and after the hover rules
    so a pressed card settles back from its lift. */
 .watch-card__link:active .watch-card__poster { transform: scale(.97); filter: brightness(.88); }
-.watch-pill:active { transform: scale(.97); background: color-mix(in srgb, var(--t1) 30%, transparent); }
-.watch-pill.on:active { background: color-mix(in srgb, var(--t1) 82%, transparent); }
 .watch-ep:active { background: var(--s2); transform: scale(.985); }
 .watch-keep:active { transform: scale(.97); }
 .watch-keep:active::before { background: color-mix(in srgb, var(--t1) 30%, transparent); }
@@ -985,7 +961,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-results__retry:active { opacity: .6; }
 @media (prefers-reduced-motion: reduce) {
   .watch-card__link:active .watch-card__poster,
-  .watch-pill:active,
   .watch-ep:active,
   .watch-keep:active,
   .watch-btn--play:active,

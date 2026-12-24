@@ -37,11 +37,10 @@ function load(opts = {}) {
     .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx)) };
 }
 
-/* A page of two titles with a Keep each. */
-function keepPage(doc) {
+/* A page of two titles in one row. */
+function cardPage(doc) {
   const card = (id, title) => ['article', { class: 'watch-card' },
-    ['a', { class: 'watch-card__link' }, ['span', { class: 'watch-card__poster' }, title]],
-    ['button', { class: 'watch-keep', 'aria-label': 'Keep ' + title }, 'Keep']];
+    ['a', { class: 'watch-card__link' }, ['span', { class: 'watch-card__poster' }, title]]];
   return build(doc, ['div', { class: 'watch-page', id: 'watch-page' },
     ['div', { class: 'watch-rows' },
       ['section', { class: 'watch-row' },
@@ -56,7 +55,7 @@ const scenarios = {
     const tokens = { '--dur-fast': '150ms', '--dur': '200ms', '--dur-slow': '.25s' };
     page.ctx.getComputedStyle = () => ({ getPropertyValue: (n) => tokens[n] || '', display: 'block' });
     const anims = [];
-    page.doc.body.appendChild(keepPage(page.doc));
+    page.doc.body.appendChild(cardPage(page.doc));
     Node.prototype.animate = function (frames, timing) {
       const anim = { node: this, frames, timing, cancel() {} };
       anims.push(anim);

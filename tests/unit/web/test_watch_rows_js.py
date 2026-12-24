@@ -13,16 +13,6 @@ HARNESS = Path(__file__).parent / "js" / "watch_rows_harness.js"
 _run = partial(run_harness, HARNESS)
 
 
-def test_paging_a_line_of_seasons_there_and_back_leaves_none_out() -> None:
-    out = _run("seasons")
-    for way in ("there", "back"):
-        stops = out["phone"][way]
-        assert sorted({n for stop in stops for n in stop}) == list(range(1, 11)), way
-        # A pill wider than the line is never whole, and is no trap.
-        assert {n for stop in out["wide"][way] for n in stop} == {1, 2, 3, 5, 6}, way
-    assert out["phone"]["back"][-1][0] == 1
-
-
 def test_a_row_is_one_tab_stop_that_leads_to_the_card_last_on_or_the_first_in_sight() -> None:
     out = _run("oneStop")
     assert out["before"] == ["row"]
@@ -51,18 +41,18 @@ def test_the_keys_of_a_row_are_said_once_on_the_way_in() -> None:
     assert out["moved"] == {"at": "link 2", "described": None}
 
 
-def test_arrows_home_and_end_move_along_a_row_and_down_goes_to_more_and_keep() -> None:
+def test_arrows_home_and_end_move_along_a_row_and_down_goes_to_more_and_the_eye() -> None:
     out = _run("keys")
     assert out["along"] == ["link 2", "link 3", "link 4", "link 3"]
     assert out["left"] == 108  # card 4 came whole into view, and card 3 was
     assert out["ends"] == ["link 6", "link 6", "link 1", "link 1"]
-    assert out["down"] == ["more 1", "keep 1", "keep 2", "more 2", "link 2"]
+    assert out["down"] == ["more 1", "eye 1", "eye 2", "more 2", "link 2"]
     # Past the first and the last control, and for Tab, the browser's own.
     assert out["taken"] == [False, False, False]
 
 
 def test_up_and_down_pass_over_a_card_s_button_the_screen_does_not_draw() -> None:
-    assert _run("downPastUndrawn") == ["keep 1", "link 1"]
+    assert _run("downPastUndrawn") == ["eye 1", "link 1"]
 
 
 def test_the_card_reached_with_end_stays_where_it_is_as_more_load_after_it() -> None:

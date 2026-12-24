@@ -145,7 +145,6 @@
     var tx = 0;
     var ty = 0;
     var glassy = false;
-    var dressed = '';
     var timer = 0;
 
     function spring() { return { v: 0, vel: 0, to: 0 }; }

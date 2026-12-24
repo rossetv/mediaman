@@ -1823,20 +1823,8 @@
   /* Where *n* stands (*seen*: as it is seen, glide and all), as top, left and bottom. */
   function placeOf(n, seen) {
     var r = n.getBoundingClientRect();
-    var off = seen ? piecesOff(n) : glidePart(n);
+    var off = seen ? { x: 0, y: 0 } : glidePart(n);
     return { top: r.top - off.y, left: r.left - off.x, bottom: r.bottom - off.y };
-  }
-
-  /* The seasons picker's pieces slide on their own as the line under the actions comes or goes (partsBelow), so
-     it is seen where they are: off its box by as much as its head is. One leaving is held where its box is, and
-     its pieces slide on in it. */
-  function piecesOff(n) {
-    var g = glides.get(n);
-    if (g && g.leave && g.anim.playState !== 'finished') return { x: 0, y: 0 };
-    var head = n.classList.contains('ttl__askseasons') && n.querySelector('.season-pick__head');
-    var m = head && /^matrix\(([^)]+)\)$/.exec(getComputedStyle(head).transform || '');
-    var v = m ? m[1].split(',').map(parseFloat) : null;
-    return v ? { x: -v[4], y: -v[5] } : { x: 0, y: 0 };
   }
 
   /* *n* slides from where it was seen to where it stands, once; one moved further than half the screen leaves and

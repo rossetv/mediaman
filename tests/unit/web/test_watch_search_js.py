@@ -29,7 +29,6 @@ def test_the_library_group_shows_before_tmdb_answers_and_tmdb_fills_its_own_plac
     assert early["skeleton"] is True
     assert early["shown"] is True
     # Keep is an admin's, and never on a search card, whatever the title carries.
-    assert early["keepButtons"] == 0
     late = out["afterTmdb"]
     assert late["heads"] == ["In your library", "Not in your library"]
     assert late["counts"] == ["1 title", "1 title"]
@@ -138,8 +137,6 @@ def test_what_a_misspelt_title_may_have_meant_is_offered_as_a_guess_to_press() -
 
 def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers() -> None:
     out = _run("notConfigured")
-    assert out["admin"]["keep"] == 0
-    assert out["viewer"]["keep"] == 0
     assert out["admin"]["calls"] == 1
     assert out["admin"]["href"] == "/settings#setg-integrations"
     assert "Connect TMDB" in out["admin"]["text"]
@@ -389,7 +386,6 @@ def test_a_held_title_that_only_tmdb_found_stands_in_the_library_group() -> None
     assert out["heads"] == ["In your library", "Not in your library"]
     assert out["titles"] == ["Orchard Keepers", "Le Verger", "Orchard Road"]
     assert out["counts"] == ["2 titles", "1 title"]
-    assert out["keeps"] == []
     assert out["status"].startswith("2 in your library, 1 not in your library")
     assert out["alone"] == [["In your library"], None, "/watch/movie/2", ["Amélie | Movie"]]
     assert out["again"] == ["Amélie"]
@@ -830,8 +826,8 @@ def test_an_enter_held_down_or_ending_a_composition_searches_nothing() -> None:
     assert _run("enterNotAsked") == 0
 
 
-def test_a_library_result_carries_its_mark_and_eye_and_no_keep() -> None:
-    assert _run("marks") == [["movie/1", True, 1, 0], [None, False, 0, 0]]
+def test_a_library_result_carries_its_mark_and_eye() -> None:
+    assert _run("marks") == [["movie/1", True, 1], [None, False, 0]]
 
 
 def test_an_evicted_card_is_drawn_as_any_title_s_with_the_badge_of_its_download() -> None:
