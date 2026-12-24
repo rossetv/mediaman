@@ -1089,33 +1089,6 @@ def test_a_release_that_never_reached_the_client_does_not_start_the_searches_afr
     assert not world.conn.execute("SELECT 1 FROM engine_wanted_attempts").fetchone()
 
 
-@pytest.mark.parametrize("by_its_twin", [False, True])
-def test_a_release_a_person_chose_before_is_sent_as_picked_and_the_choice_is_then_used_up(
-    world, by_its_twin
-):
-    ctx = world.tv()
-    twin = world.release(ctx, on=1)
-    release = replace(
-        world.release(ctx), whose=Whose(among=(Show("Example Show", 2009),)), fallbacks=(twin,)
-    )
-    post = (twin if by_its_twin else release).item
-    post = (post.indexer_id, post.guid)
-    state._set_chosen(
-        world.conn,
-        ctx.unit.kind,
-        ctx.unit.title_id,
-        [{"season": 1, "episodes": [], "copies": [post]}],
-    )
-    world.conn.commit()
-    ctx = replace(ctx, chosen=frozenset({post}))
-
-    world.grabber().grab(Verdict(release), ctx, origin="backlog")
-
-    (grab,) = world.conn.execute("SELECT picked, asked, unsure FROM engine_grabs").fetchall()
-    assert tuple(grab) == (1, 1, 0)
-    assert state.chosen_releases(world.conn, ctx.unit.kind, ctx.unit.title_id) == []
-
-
 def _sleeps_of_a_grab_behind_one_waiting(world, ctx, release, **grab) -> list[float]:
     """The sleeps at the release's host, the clock still, of an automatic fetch waiting for the
     turn after this one and of a grab that comes while it waits."""
@@ -1142,25 +1115,20 @@ def test_a_grab_a_person_waits_for_is_fetched_before_a_waiting_automatic_one(wor
     assert slept == [2.0, 2.0, 2.0]
 
 
-def test_a_feeds_grab_of_a_release_a_person_chose_before_waits_its_turn(world):
+def test_a_feeds_grab_waits_its_turn(world):
     ctx = world.tv()
     release = world.release(ctx)
-    ctx = replace(ctx, chosen=frozenset({(release.indexer_id, release.guid)}))
 
     slept = _sleeps_of_a_grab_behind_one_waiting(world, ctx, release, origin="rss")
 
     assert slept == [2.0, 4.0]
 
 
-def test_a_release_a_person_chose_before_takes_no_files_place(world):
+def test_a_release_in_doubt_takes_no_files_place(world):
     ctx = world.tv()
     release = replace(world.release(ctx), whose=Whose(among=(Show("Example Show", 2009),)))
     slot = release.episode_ids[0]
-    ctx = replace(
-        ctx,
-        chosen=frozenset({(release.indexer_id, release.guid)}),
-        standings={slot: Standing(q.HDTV_720P, left_alone=True)},
-    )
+    ctx = replace(ctx, standings={slot: Standing(q.HDTV_720P, left_alone=True)})
     with pytest.raises(GrabRefused, match="another title"):
         world.grabber().grab(Verdict(release), ctx, origin="retry", replace_existing=True)
 

@@ -46,6 +46,7 @@ from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from tests.helpers.factories import insert_media_item
+from tests.helpers.failed_downloads import fail_a_download
 from tests.helpers.grabbers import grabber_for
 from tests.helpers.status_store import InMemoryStatusStore
 
@@ -914,7 +915,7 @@ def test_a_retry_does_not_take_a_pack_that_also_covers_a_season_that_gave_up(wor
     assert runner.run_next() == "grabbed"
     grabber.calls.clear()
     for _ in range(state.FAILURE_CAP):
-        state.record_failure(world.conn, "tv", world.series, ISO, season_number=2)
+        fail_a_download(world.conn, "tv", world.series, ISO, season=2)
 
     assert runner.retry_next(unit, asked=False) == "none_taken"
 

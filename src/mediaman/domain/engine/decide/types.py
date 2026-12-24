@@ -158,8 +158,6 @@ class TitleContext:
     dubbed: frozenset[int] = frozenset()
     #: The releases a person asked for another copy in place of, by ``name_key``.
     refused: frozenset[str] = frozenset()
-    #: The (indexer id, guid) of each post of the releases a person said are the title's.
-    chosen: frozenset[tuple[int | None, str]] = frozenset()
     #: The names of the library's other titles that are one of those given.
     known_elsewhere: Callable[[Collection[str]], Collection[KnownName]] = lambda _names: ()
     #: Slots an active grab already covers.
