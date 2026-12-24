@@ -81,18 +81,32 @@ class HostPacer:
             queued = not pressed and last > now
             if queued:
                 self._waiting.setdefault(host, []).append(mine)
+
+        def leave() -> None:
+            """Take *mine* off the waiting list; the caller holds the lock."""
+            nonlocal queued
+            if queued:
+                queued = False
+                self._waiting[host].remove(mine)
+                if not self._waiting[host]:
+                    del self._waiting[host]
+
         slept_to = now
         try:
-            # Against what was slept to, not the clock: a press may have moved the turn since.
-            while (turn := mine[0]) > slept_to:
+            while True:
+                # Read and leave in one locked step: a press half way through moving it is
+                # waited out, and none can move a turn that has been gone by.
+                with self._lock:
+                    turn = mine[0]
+                    # Against what was slept to, not the clock, which a test may hold still.
+                    if turn <= slept_to:
+                        leave()
+                        return
                 self._sleep(turn - slept_to)
                 slept_to = turn
         finally:
-            if queued:
-                with self._lock:
-                    self._waiting[host].remove(mine)
-                    if not self._waiting[host]:
-                        del self._waiting[host]
+            with self._lock:
+                leave()
 
 
 @dataclass(frozen=True)
@@ -111,6 +125,7 @@ def fetch_first(
     clock: Callable[[], float] = time.monotonic,
     on_gone: Callable[[Candidate], object] = lambda _copy: None,
     pressed: bool = False,
+    waited_for: bool = False,
 ) -> Fetched:
     """The NZB of the first copy of *candidate*, itself or a fallback, that serves one, the
     copies taken as ``_in_turn`` puts them.
@@ -123,6 +138,7 @@ def fetch_first(
 
     A release a person *pressed* for is asked for from an indexer that is backing off too, whose rest
     neither ends nor grows by the answer; what keeps it from them is told as ``PickNotServed``.
+    One *waited_for* by a person goes ahead of the automatic fetches waiting for the same host.
     """
     gone: list[str] = []
     unavailable: list[str] = []
@@ -143,7 +159,7 @@ def fetch_first(
             unavailable.append(f"{slot.name} is backing off or over its daily grab limit")
             continue
         host = _host(copy.item.link)
-        pacer.wait(host, pressed=pressed)
+        pacer.wait(host, pressed=waited_for)
         try:
             nzb = cast(NzbSource, slot.client).fetch_nzb(copy.item.link)
         except (NewznabError, SafeHTTPRateLimited) as exc:

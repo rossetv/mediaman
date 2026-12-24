@@ -150,6 +150,36 @@ def test_a_turn_that_has_begun_is_not_taken_from_the_fetch_that_has_it() -> None
     assert line.turns == {"first": 2.0, "press": 4.0}
 
 
+def test_a_fetch_that_wakes_while_a_press_is_taking_its_turn_waits_for_the_next() -> None:
+    now = [0.0]
+    woken = threading.Event()
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        if threading.current_thread() is automatic:
+            slept.append(seconds)
+            woken.wait(timeout=5)
+
+    def clock() -> float:
+        if slept and threading.current_thread() is not automatic:
+            # The press has read the time and not yet moved the turn about to fall due.
+            woken.set()
+            automatic.join(timeout=0.1)
+            return 1.9
+        return now[0]
+
+    pacer = HostPacer(clock=clock, sleep=sleep)
+    pacer.wait("a.example.invalid")
+    automatic = threading.Thread(target=pacer.wait, args=("a.example.invalid",))
+    automatic.start()
+    while not slept:
+        time.sleep(0.001)
+    pacer.wait("a.example.invalid", pressed=True)
+    automatic.join(timeout=5)
+
+    assert slept == [2.0, 2.0]
+
+
 def test_no_two_fetches_from_one_host_share_a_turn_while_presses_come_in_across_threads() -> None:
     interval = 0.04
     pacer = HostPacer(interval)
@@ -171,16 +201,16 @@ def test_no_two_fetches_from_one_host_share_a_turn_while_presses_come_in_across_
     assert all(at - began >= n * interval - 0.005 for n, at in enumerate(sorted(went)))
 
 
-def test_a_release_a_person_picked_takes_its_turn_as_a_press() -> None:
+def test_a_fetch_a_person_waits_for_takes_its_turn_as_a_press() -> None:
     asked: list[bool] = []
 
     class _Asked(HostPacer):
         def wait(self, host: str, *, pressed: bool = False) -> None:
             asked.append(pressed)
 
-    for pressed in (False, True):
+    for waited_for in (False, True):
         sources = _slots(a=_Source(NZB))
-        fetch_first(_candidate(1), sources, _status(), _Asked(), pressed=pressed)
+        fetch_first(_candidate(1), sources, _status(), _Asked(), waited_for=waited_for)
 
     assert asked == [False, True]
 
