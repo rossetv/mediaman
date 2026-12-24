@@ -3,19 +3,15 @@ to answer, run under node against the fake DOM."""
 
 from __future__ import annotations
 
-import json
-import subprocess
+from functools import partial
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_detail_follow_harness.js"
 
 
-def _run(scenario: str) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_a_refused_lookup_says_there_are_too_many_not_that_something_broke() -> None:

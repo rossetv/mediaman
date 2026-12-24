@@ -612,22 +612,7 @@ def test_what_is_to_replace_a_marked_file_only_waits_for_room(
         assert row.item["state"] == ("needs_attention" if marked == "" else "waiting_for_space")
 
 
-# --- a copy or a release in doubt that an admin says is the title's, and room for it ---------------
-
-
-@pytest.fixture
-def two(world, search):  # noqa: F811
-    """Two films of one name, so that a release of the first is in doubt, and one found that there
-    is no room for."""
-    conn = world.conn
-    indexer = _Offers(14)
-    with _Hunt(world, [], indexer, _Sent(world)) as hunt:
-        store.add_movie(conn, tmdb_id=78, title="Glass Harbour", year=2021, now=ISO)
-        conn.commit()
-        world.set_free(13)
-        assert hunt.search() == "unsure_no_space"
-        assert world.evicts() == 0
-        yield SimpleNamespace(world=world, hunt=hunt, indexer=indexer, film=hunt.unit.title_id)
+# --- a copy picked by hand, and another indexer that has it ----------------------------------------
 
 
 def _second_indexer(conn, runner, client):

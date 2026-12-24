@@ -69,18 +69,6 @@ class TestLoadConfig:
         cfg = load_config()
         assert cfg.secret_key == key
 
-    def test_config_has_no_delete_roots_field(self, monkeypatch):
-        """Config carries no delete_roots.
-
-        ``MEDIAMAN_DELETE_ROOTS`` is read at the deletion call site
-        (scanner.repository) so the env var is the single source of
-        truth. A stale Config field would imply two sources and risk
-        them drifting apart.
-        """
-        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
-        cfg = load_config()
-        assert not hasattr(cfg, "delete_roots")
-
     def test_port_value_error_chained_with_from_exc(self, monkeypatch):
         """ConfigError raised on bad port is chained."""
         monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)

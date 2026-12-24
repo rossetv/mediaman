@@ -63,7 +63,6 @@ function change(was, now, rows, more) {
     low: result.low, high: result.high, libraries: result.libraries, words: E.say(result, 'episode', null) };
 }
 
-const patched = (profile, patch) => Object.assign({}, profile, patch);
 
 // The page's state after a read: two libraries Plex lists, none set up yet.
 function unset() {

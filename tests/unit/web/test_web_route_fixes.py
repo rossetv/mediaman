@@ -10,7 +10,6 @@ Covers:
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -27,15 +26,10 @@ from mediaman.web.routes.newsletter import _UNSUB_LIMITER
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
-    insert_scheduled_action,
     insert_suggestion,
 )
 
 _SECRET = "a" * 64
-
-
-def _now_plus_days(n: int) -> str:
-    return (datetime.now(UTC) + timedelta(days=n)).isoformat()
 
 
 def _kept_show_app(conn: sqlite3.Connection) -> TestClient:
@@ -89,25 +83,6 @@ def _insert_season(
         season_number=season,
         file_path="/p",
         file_size_bytes=1,
-    )
-
-
-def _insert_deletion_action(conn: sqlite3.Connection, media_id: str = "mi1") -> int:
-    insert_media_item(
-        conn,
-        id=media_id,
-        title="Film",
-        plex_rating_key=f"rk-{media_id}",
-        file_path="/f",
-        file_size_bytes=1,
-    )
-    return insert_scheduled_action(
-        conn,
-        media_item_id=media_id,
-        token="placeholder",
-        execute_at=_now_plus_days(7),
-        action="scheduled_deletion",
-        delete_status="pending",
     )
 
 

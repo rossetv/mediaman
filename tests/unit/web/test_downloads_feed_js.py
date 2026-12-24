@@ -3,12 +3,11 @@ download (watch/downloading.js), run under node against a fake DOM with a clock 
 
 from __future__ import annotations
 
-import json
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.helpers.node_batch import run_harness
 from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "downloads_feed_harness.js"
@@ -16,9 +15,7 @@ HARNESS = Path(__file__).parent / "js" / "downloads_feed_harness.js"
 
 @pytest.fixture(scope="module")
 def out() -> dict:
-    result = subprocess.run(["node", str(HARNESS)], capture_output=True, text=True, check=False)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_each_state_is_told_in_the_words_of_downloads(out) -> None:

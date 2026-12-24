@@ -384,7 +384,6 @@ async function mailPage(served, scrolls) {
     cards[v] = b;
   });
   const choice = h.add('input', { id: 'mail_provider', type: 'hidden', value: mail, defaultValue: mail }, bd);
-  const secure = {};
   const row = (provider, ...fields) => {
     const r = h.add('div', { className: 'fld-row' }, bd);
     r.setAttribute('data-shown-by', 'mail_provider');

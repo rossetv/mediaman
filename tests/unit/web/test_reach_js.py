@@ -3,12 +3,12 @@
 
 from __future__ import annotations
 
-import json
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.node_batch import run_harness
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
@@ -17,9 +17,7 @@ HARNESS = Path(__file__).with_name("js") / "reach_harness.js"
 
 @pytest.fixture(scope="module")
 def out() -> dict:
-    result = subprocess.run(["node", str(HARNESS)], capture_output=True, text=True, check=False)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_a_restart_is_silent_and_a_read_is_answered_as_soon_as_it_is_over(out) -> None:

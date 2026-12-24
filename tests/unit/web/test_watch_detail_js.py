@@ -6,20 +6,18 @@ from __future__ import annotations
 
 import json
 import re
+from functools import partial
 from pathlib import Path
 
 import jinja2
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness, run_node
 
 HARNESS = Path(__file__).parent / "js" / "watch_detail_harness.js"
 TEMPLATES = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "templates"
 
 
-def _run(scenario: str) -> dict:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_play_on_a_tv_stands_beside_play_only_where_there_is_something_to_play_and_a_way() -> None:

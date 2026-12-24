@@ -3,13 +3,13 @@ a fake hls.js."""
 
 from __future__ import annotations
 
-import json
 import re
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_hover_play_harness.js"
 
@@ -17,10 +17,7 @@ HARNESS = Path(__file__).parent / "js" / "watch_hover_play_harness.js"
 STOPPED = {"videos": 0, "stops": [[True, True]]}
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_a_start_names_itself_and_the_title_and_fetches_hls_without_waiting() -> None:
