@@ -1,4 +1,4 @@
-"""Rendering helpers: build_item, build_episode_summary, select_hero."""
+"""Rendering helpers: build_item, select_hero."""
 
 from __future__ import annotations
 
@@ -13,15 +13,9 @@ def build_item(
     poster_url: str,
     state: str,
     progress: int,
-    eta: str,
-    size_done: str,
     size_total: str,
     episodes: list[dict[str, object]] | None = None,
-    episode_summary: str = "",
-    release_label: str = "",
-    has_pack: bool = False,
     search_count: int = 0,
-    last_search_ts: float = 0.0,
     added_at: float = 0.0,
     searching_since: float = 0.0,
     search_hint: str = "",
@@ -34,8 +28,8 @@ def build_item(
 ) -> DownloadItem:
     """Build a simplified download item for the API response.
 
-    search_count and last_search_ts are set only for the searching state; added_at is
-    the fallback before the first search (first 5 minutes, or after a restart).
+    search_count is set only for the searching state; added_at is the fallback before
+    the first search (first 5 minutes, or after a restart).
     searching_since is when the current search began, 0 where that is not known.
     label is what to call it where its title does not tell it from another.
     abandon_visible is a server-side threshold check so the frontend needs no logic.
@@ -50,16 +44,10 @@ def build_item(
         "state": state,
         "state_label": state_label(state),
         "progress": progress,
-        "eta": eta,
         "minutes_left": minutes_left,
-        "size_done": size_done,
         "size_total": size_total,
         "episodes": episodes,
-        "episode_summary": episode_summary,
-        "release_label": release_label,
-        "has_pack": has_pack,
         "search_count": search_count,
-        "last_search_ts": last_search_ts,
         "added_at": added_at,
         "searching_since": searching_since,
         "search_hint": search_hint,
@@ -71,29 +59,6 @@ def build_item(
         "attention_hint": "",
     }
     return item
-
-
-def build_episode_summary(episodes: list[dict[str, object]]) -> str:
-    total = len(episodes)
-    importing = sum(1 for e in episodes if e["state"] == "almost_ready")
-    downloading = sum(1 for e in episodes if e["state"] == "downloading")
-    queued = sum(1 for e in episodes if e["state"] == "queued")
-    searching = sum(1 for e in episodes if e["state"] == "searching")
-    held = sum(1 for e in episodes if e["state"] == "needs_attention")
-
-    parts = []
-    if importing:
-        parts.append(f"{importing} episode{'s' if importing != 1 else ''} importing")
-    if downloading:
-        parts.append(f"{downloading} episode{'s' if downloading != 1 else ''} downloading")
-    if queued:
-        parts.append(f"{queued} queued")
-    if searching:
-        parts.append(f"{searching} searching")
-    # Of all of them, the state pill beside it says as much.
-    if held and held != total:
-        parts.append(f"{held} need{'s' if held == 1 else ''} attention")
-    return " · ".join(parts)
 
 
 _HERO_STATE_PRIORITY: dict[str, int] = {

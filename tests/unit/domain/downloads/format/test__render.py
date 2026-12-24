@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import pytest
-
 from mediaman.domain.downloads.format import (
-    build_episode_summary,
     build_item,
     select_hero,
 )
@@ -20,8 +17,6 @@ class TestBuildItem:
             "poster_url": "",
             "state": "downloading",
             "progress": 50,
-            "eta": "~10 min remaining",
-            "size_done": "2.0 GB",
             "size_total": "4.0 GB",
         }
         defaults.update(kwargs)
@@ -29,7 +24,7 @@ class TestBuildItem:
 
     def test_required_fields_present(self):
         item = self._item()
-        for field in ("id", "title", "media_type", "state", "progress", "eta"):
+        for field in ("id", "title", "media_type", "state", "progress"):
             assert field in item
 
     def test_id_equals_dl_id(self):
@@ -45,47 +40,6 @@ class TestBuildItem:
         assert item["title"] == "Oppenheimer"
         assert item["progress"] == 75
         assert item["state"] == "almost_ready"
-
-
-class TestBuildEpisodeSummary:
-    def test_episodes_waiting_to_import_are_said_to_be_importing_not_ready(self):
-        eps = [{"state": "almost_ready"}, {"state": "almost_ready"}]
-        assert build_episode_summary(eps) == "2 episodes importing"
-
-    def test_one_episode_is_one_episode(self):
-        assert build_episode_summary([{"state": "almost_ready"}]) == "1 episode importing"
-
-    def test_mixed_states(self):
-        eps = [
-            {"state": "almost_ready"},
-            {"state": "downloading"},
-            {"state": "queued"},
-            {"state": "searching"},
-        ]
-        assert build_episode_summary(eps) == (
-            "1 episode importing · 1 episode downloading · 1 queued · 1 searching"
-        )
-
-    def test_empty_episodes_returns_empty_string(self):
-        assert build_episode_summary([]) == ""
-
-    def test_all_searching(self):
-        eps = [{"state": "searching"}, {"state": "searching"}]
-        assert build_episode_summary(eps) == "2 searching"
-
-    @pytest.mark.parametrize(
-        ("count", "said"), [(1, "1 episode downloading"), (3, "3 episodes downloading")]
-    )
-    def test_it_says_how_many_episodes_are_downloading(self, count, said):
-        assert build_episode_summary([{"state": "downloading"}] * count) == said
-
-    @pytest.mark.parametrize("count", [1, 3])
-    def test_episodes_that_all_need_attention_leave_it_to_the_state_pill(self, count):
-        assert build_episode_summary([{"state": "needs_attention"}] * count) == ""
-
-    def test_some_that_need_attention_are_counted(self):
-        eps = [{"state": "almost_ready"}, {"state": "needs_attention"}]
-        assert build_episode_summary(eps) == "1 episode importing · 1 needs attention"
 
 
 class TestSelectHero:

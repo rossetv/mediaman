@@ -82,8 +82,6 @@ _UNKNOWN_ITEM: DownloadItem = build_item(
     poster_url="",
     state="unknown",
     progress=0,
-    eta="",
-    size_done="",
     size_total="",
 )
 
