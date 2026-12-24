@@ -635,6 +635,7 @@ def test_what_a_check_did_not_get_to_is_named(api, working, net, monkeypatch):
 
     def deadline(futures, timeout):
         # The check's time is up once all but the indexer, asked first, have answered.
+        assert timeout == engine_downloading._CHECK_S
         wait_for(futures[1:], timeout=10)
         return wait_for(futures, timeout=0)
 
