@@ -197,6 +197,33 @@ def test_the_panes_own_back_leads_to_the_title_after_a_reload_too(
     assert page.url == at
 
 
+def test_a_page_loaded_again_with_its_sheet_open_is_left_and_come_back_to_in_one_press_each(
+    page: Any, watch_state: WatchApp
+) -> None:
+    _open(page, watch_state, FILM[0])
+    at = page.url
+    one = page.locator(".adm-one")
+    (one if one.is_visible() else page.locator(".adm-card [data-k='keep']")).click()
+    page.wait_for_selector("#title-sheet")
+    page.reload()
+    page.wait_for_selector(
+        ".adm-side :is(.adm-one, [data-k='quality']):visible:has-text('Full HD')"
+    )
+    page.wait_for_function("() => !history.state.mmSheet")
+
+    # On a phone the row is in a sheet again, opened over the title loaded with one.
+    _press_row(page)
+    page.wait_for_selector(PICKED)
+    page.locator(f"{VIEW} [data-seg='pick'] button:text-is('4K')").click()
+    page.locator("#setg-files-bar [data-save]").click()
+    page.wait_for_selector("#setg-files-bar.is-saved")
+    page.go_back()
+    _back_on_the_page(page, "4K, its own")
+    assert page.url == at
+    page.go_back()
+    page.wait_for_selector("#ttl", state="hidden")
+
+
 def test_a_library_with_no_rules_is_no_dead_end(page: Any, watch_state: WatchApp) -> None:
     with contextlib.closing(sqlite3.connect(watch_state.data / "mediaman.db", timeout=20)) as conn:
         conn.execute("UPDATE engine_library_settings SET profile_id = NULL")
