@@ -129,6 +129,11 @@ def test_specials_are_never_cross_checked():
     assert not _disputed(plan)
 
 
+def test_an_episode_with_no_id_is_left_out():
+    tmdb = _series(_ep(1, 1), EpisodeInfo(1, 2))
+    assert list(_by_place(plan_refresh(tmdb, "tmdb"))) == [(1, 1)]
+
+
 # --- scene and absolute numbers -------------------------------------------------
 
 
