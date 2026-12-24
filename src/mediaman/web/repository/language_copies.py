@@ -14,11 +14,8 @@ from mediaman.shared.time import now_iso
 class Asked:
     id: int
     username: str
-    rating_key: str
-    season_key: str | None
     scope: str
     language: str
-    service: str
     arr_id: int
     season_number: int | None
     episode_id: int | None
@@ -37,11 +34,8 @@ def _asked(row: sqlite3.Row) -> Asked:
     return Asked(
         id=row["id"],
         username=row["username"],
-        rating_key=row["rating_key"],
-        season_key=row["season_key"],
         scope=row["scope"],
         language=row["language"],
-        service=row["service"],
         arr_id=row["arr_id"],
         season_number=row["season_number"],
         episode_id=row["episode_id"],

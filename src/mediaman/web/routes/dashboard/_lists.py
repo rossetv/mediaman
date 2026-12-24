@@ -314,13 +314,12 @@ def evicted_list(
             "size_bytes": r.space_bytes,
             "size": format_bytes(r.space_bytes),
             "at": r.created_at,
-            "poster_url": _poster(r.plex_rating_key),
+            "poster_url": "",
             "last_watched_at": place.last_watched_at if place else None,
             "minutes_in": place.minutes_in if place else None,
             "redownload": _redownload_payload(stored, r.title),
         }
-        if not item["poster_url"]:
-            needing_poster.append((len(items), r.title))
+        needing_poster.append((len(items), r.title))
         items.append((r, item))
         if len(items) >= _EVICTED_MAX:
             break

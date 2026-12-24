@@ -1141,7 +1141,6 @@ class RecordedFacts:
     free_before_bytes: int | None = None
     #: None too when free space did not rise after the title went.
     free_after_bytes: int | None = None
-    for_title: str | None = None
     #: The room kept free on the disk at that moment.
     keep_free_bytes: int | None = None
     #: On a stop, the title whose eviction freed no space.
@@ -1151,7 +1150,7 @@ class RecordedFacts:
 def recorded_facts(conn: sqlite3.Connection, audit_ids: Sequence[int]) -> dict[int, RecordedFacts]:
     """The facts the evictor recorded with each event of *audit_ids* that has them."""
     rows = conn.execute(
-        "SELECT audit_id, disk_key, need_bytes, free_before_bytes, free_after_bytes, for_title,"
+        "SELECT audit_id, disk_key, need_bytes, free_before_bytes, free_after_bytes,"
         " keep_free_bytes, evicted_title FROM eviction_facts WHERE audit_id IN (SELECT value FROM json_each(?))",
         (json.dumps(list(audit_ids)),),
     )
@@ -1161,7 +1160,6 @@ def recorded_facts(conn: sqlite3.Connection, audit_ids: Sequence[int]) -> dict[i
             r["need_bytes"],
             r["free_before_bytes"],
             r["free_after_bytes"],
-            r["for_title"],
             r["keep_free_bytes"],
             r["evicted_title"],
         )

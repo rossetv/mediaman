@@ -49,7 +49,6 @@ class EvictedRow:
     tmdb_id: int | None
     tvdb_id: int | None
     season_number: int | None
-    plex_rating_key: str | None = None
 
 
 @dataclass(frozen=True)
