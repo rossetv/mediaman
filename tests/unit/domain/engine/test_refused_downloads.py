@@ -304,14 +304,6 @@ def test_a_better_one_by_the_rules_of_the_title_goes_over_both(show, shape):
     assert _file_of(show, 2) not in (None, good) and _file_of(show) not in (None, wrong)
 
 
-def test_a_file_a_person_keeps_stays(show):
-    kept = show.tagged(1)
-    _mark(show, kept, ("kept", "dubbed"))
-    # Sent for as a better copy, before they said so.
-    done, _ = _comes(show, 60, origin="upgrade")
-    assert done.result is not Result.IMPORTED and _file_of(show) == kept
-
-
 # --- What a file being replaced as wrong says --------------------------------
 
 
@@ -394,7 +386,7 @@ def test_what_came_and_is_wrong_again_waits_a_week_and_holds_nothing_up(seven):
     ("mark", "goes"),
     [("replace", True), ("lacks", True), ("outside", True), ("dubbed", True)]
     + [(doubt, False) for doubt in ("length", "runs", "unsure", "torn", "beside", "double")]
-    + [("taken", False), ("kept", False)],
+    + [("taken", False)],
 )
 def test_only_a_file_surely_wrong_is_replaced_by_itself(show, mark, goes):
     show.set(show.tagged(1), other_show_state=mark)

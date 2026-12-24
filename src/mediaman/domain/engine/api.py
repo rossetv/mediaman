@@ -577,11 +577,10 @@ class Reason(StrEnum):
     NOT_WANTED = "not_wanted"
     QUEUED = "queued"
     CHOICE_WAITS = "choice_waits"
-    #: These seven are about the file already there (``kind`` EXISTING_FILE).
+    #: These six are about the file already there (``kind`` EXISTING_FILE).
     NOT_AN_UPGRADE = "not_an_upgrade"
     SAME_RELEASE = "same_release"
     COPY_STOPPED = "copy_stopped"
-    FILE_KEPT = "file_kept"
     LESSER_COPY = "lesser_copy"
     MAY_BE_ANOTHER = "may_be_another"
     PASSED_OVER = "passed_over"
@@ -624,7 +623,6 @@ HOME_RULES = frozenset(
         Reason.NOT_AN_UPGRADE,
         Reason.SAME_RELEASE,
         Reason.COPY_STOPPED,
-        Reason.FILE_KEPT,
         Reason.LESSER_COPY,
         Reason.MAY_BE_ANOTHER,
         Reason.PASSED_OVER,
@@ -673,7 +671,6 @@ _SHORT = {
     Reason.NOT_AN_UPGRADE: "No better",
     Reason.SAME_RELEASE: "Same copy",
     Reason.COPY_STOPPED: "Copy stopped",
-    Reason.FILE_KEPT: "File kept",
     Reason.LESSER_COPY: "Lesser copy",
     Reason.MAY_BE_ANOTHER: "Maybe another title",
     Reason.PASSED_OVER: "Passed over",

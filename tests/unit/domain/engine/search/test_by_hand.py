@@ -63,7 +63,7 @@ PACK = "Example.Show.S01.1080p.WEB-DL.H.264-GRP"
 OVERRULED = {
     "picture", "unknown_picture", "cinema_recording", "dolby_vision", "refused_word", "language",
     "size", "too_small", "upscaled", "not_wanted", "not_an_upgrade", "same_release",
-    "copy_stopped", "file_kept", "lesser_copy", "may_be_another", "passed_over", "group_doubt",
+    "copy_stopped", "lesser_copy", "may_be_another", "passed_over", "group_doubt",
     "dead_group",
     "repost",
     "before_home", "before_aired",
@@ -515,7 +515,7 @@ def test_the_stand_in_leaves_the_files_there_while_the_season_lacks_an_episode()
 #: What is said of one file, which is weighed episode by episode, or of the room. Any other reason
 #: against a pack, one added later too, leaves every file that is there.
 OF_ONE_FILE = {
-    "not_an_upgrade", "same_release", "copy_stopped", "file_kept", "passed_over", "no_space",
+    "not_an_upgrade", "same_release", "copy_stopped", "passed_over", "no_space",
     "no_spare_room",
 }  # fmt: skip
 

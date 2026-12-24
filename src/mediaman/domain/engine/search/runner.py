@@ -269,7 +269,6 @@ _OF_ONE_FILE = frozenset(
         Reason.NOT_AN_UPGRADE,
         Reason.SAME_RELEASE,
         Reason.COPY_STOPPED,
-        Reason.FILE_KEPT,
         Reason.PASSED_OVER,
         Reason.NO_SPACE,
         Reason.NO_SPARE_ROOM,

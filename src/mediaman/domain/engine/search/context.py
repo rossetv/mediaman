@@ -382,7 +382,6 @@ def _chosen_grabs(conn: sqlite3.Connection, unit: Unit) -> dict[int, datetime]:
 
 
 def _standing(file: sqlite3.Row, base: TitleContext, *, titled: bool = False) -> Standing:
-    mark = file["other_show_state"]
     standing = file_standing(file, base.merged, base.original_language, titled=titled)
     name = file["release_title"]
     # Stored as a TV recording for want of a source: else a like copy would replace it as better.
@@ -393,7 +392,6 @@ def _standing(file: sqlite3.Row, base: TitleContext, *, titled: bool = False) ->
     return replace(
         standing,
         unknown_gives_way=file["imported_from_grab_id"] is not None,
-        left_alone=mark == namesakes.KEPT,
         length=file["length_seconds"] if base.unit.kind == "tv" else None,
     )
 

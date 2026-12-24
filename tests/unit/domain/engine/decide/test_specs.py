@@ -834,7 +834,6 @@ _CASES = [
     (Reason.SAME_RELEASE, EPISODE, _there(release_name=EPISODE), {}),
     (Reason.COPY_STOPPED, EPISODE, _tv(standings={102: Standing(q.HDTV_720P)},
                                        stopped=frozenset({102})), {}),
-    (Reason.FILE_KEPT, EPISODE, _there(left_alone=True), {}),
     (Reason.LESSER_COPY, "Example.Show.S01E02.VOSTFR.1080p.WEB-DL-GRP", _there(), {}),
     (Reason.MAY_BE_ANOTHER, "Other.Thing.S01E02.1080p.WEB-DL-GRP", _there(), {"tvdbid": 5001}),
     (Reason.PASSED_OVER, EPISODE, _tv(standings={102: Standing(q.HDTV_720P)},

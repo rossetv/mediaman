@@ -103,8 +103,8 @@ DUBBED = "dubbed"
 #: It was fetched for want of a file, and nothing showed whose it is; the only one a film's file
 #: can be.
 TAKEN = "taken"
-#: It is being replaced, and a person wants it kept.
-ASKED, KEPT = "asked", "kept"
+#: It is being replaced.
+ASKED = "asked"
 #: The same of one that was taken.
 AGAIN = "again"
 #: The files that count as none, so that the right ones are looked for.
@@ -421,15 +421,13 @@ class File:
     @property
     def said(self) -> bool:
         """Whether a person has said whose it is, or chose its release."""
-        return self.row["picked"] or self.row["other_show_state"] in (ASKED, AGAIN, KEPT)
+        return self.row["picked"] or self.row["other_show_state"] in (ASKED, AGAIN)
 
     @property
     def kept(self) -> bool:
         """Whether a person has said that it is this show's."""
         row = self.row
-        if row["other_show_state"] is None:
-            return row["other_show_why"] in (BESIDE, MOVED)
-        return bool(row["other_show_state"] == KEPT)
+        return row["other_show_state"] is None and row["other_show_why"] in (BESIDE, MOVED)
 
     def is_settled(self, label: str | None) -> bool:
         """Whether a person's answer took the show of that *label* out of the question."""
@@ -977,8 +975,8 @@ def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
     """Have a few files of each show replaced that are surely another show's, or in a language nobody
     asked for: each stays until the right one is in. A place among the few goes to the next once
     that is, or once nobody offers it (``_is_over``): that file is left for ``REST``, but for what is
-    posted since. Not one a person keeps or picked, nor of what is not wanted. Returns how many are
-    new."""
+    posted since. Not one a person picked or stopped the upgrades of, nor of what is not wanted.
+    Returns how many are new."""
     # Imported here: it leads back to this module.
     from mediaman.domain.engine.library.wanted import LOOKED_FOR
 
@@ -991,12 +989,11 @@ def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
         " JOIN engine_series s ON s.id = e.series_id"
         " JOIN engine_seasons n ON n.series_id = s.id AND n.season_number = e.season_number"
         " LEFT JOIN engine_grabs g ON g.id = f.imported_from_grab_id"
-        " WHERE f.other_show_state IS NOT NULL AND f.other_show_state != ?"
+        " WHERE f.other_show_state IS NOT NULL"
         " AND s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
         " AND NOT f.upgrades_stopped AND COALESCE(g.picked, 0) = 0"
         f" AND {LOOKED_FOR}"
         " ORDER BY e.season_number, e.episode_number",
-        (KEPT,),
     ).fetchall():
         by_show[row["series_id"]][row["file"]].append(row)
     return sum(_give_turns(conn, series_id, files, now) for series_id, files in by_show.items())
@@ -1069,9 +1066,8 @@ def _give_turns(
                 replaced += [row["episode"] for row in files[file]]
         conn.executemany(
             "UPDATE engine_episode_files SET other_show_why = other_show_state,"
-            " other_show_state = ? WHERE id = ? AND other_show_state IS NOT NULL"
-            " AND other_show_state != ?",
-            [(ASKED, file, KEPT) for file in going],
+            " other_show_state = ? WHERE id = ? AND other_show_state IS NOT NULL",
+            [(ASKED, file) for file in going],
         )
         conn.executemany(
             "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
@@ -1175,12 +1171,6 @@ def _was_searched(
         ).fetchone()
         is not None
     )
-
-
-def spared(row: sqlite3.Row, *, asked: bool) -> str | None:
-    """Why the file of *row* is not to go for another copy, as a person keeps it; None when it may, as
-    when they *asked* for that copy."""
-    return "a person keeps it" if row["other_show_state"] == KEPT and not asked else None
 
 
 def _note(conn: sqlite3.Connection, file: sqlite3.Row, show: str | None, how: str | None) -> bool:

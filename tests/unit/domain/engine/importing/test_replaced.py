@@ -12,7 +12,7 @@ from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.importing.run import Importer, Result
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import actions
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.shared.time import parse_iso_utc
@@ -199,16 +199,6 @@ def test_a_replaced_file_stays_while_the_new_one_is_of_another_size_whatever_its
     film.new.write_bytes(whole)
     film.tidy(read=lambda _path: 3000.0)
     assert film.old.exists() and film.row()["replaced_by"] == film.new_id
-
-
-def test_a_file_a_person_came_to_keep_stays_with_its_row(film):
-    film.conn.execute(
-        "UPDATE engine_movie_files SET other_show_state = ? WHERE id = ?",
-        (namesakes.KEPT, film.old_id),
-    )
-    film.conn.commit()
-    film.tidy()
-    assert film.old.exists() and film.row()["replaced_by"] is None
 
 
 def test_a_file_that_is_the_titles_again_waits_to_be_deleted_no_more(film):

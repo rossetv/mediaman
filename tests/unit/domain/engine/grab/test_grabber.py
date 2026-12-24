@@ -1126,9 +1126,11 @@ def test_a_feeds_grab_waits_its_turn(world):
 
 def test_a_release_in_doubt_takes_no_files_place(world):
     ctx = world.tv()
-    release = replace(world.release(ctx), whose=Whose(among=(Show("Example Show", 2009),)))
+    release = replace(
+        world.release(ctx), whose=Whose(among=(Show("Example Show", 2009),), torn=True)
+    )
     slot = release.episode_ids[0]
-    ctx = replace(ctx, standings={slot: Standing(q.HDTV_720P, left_alone=True)})
+    ctx = replace(ctx, show=Show("Example Show", 2020), standings={slot: Standing(q.HDTV_720P)})
     with pytest.raises(GrabRefused, match="another title"):
         world.grabber().grab(Verdict(release), ctx, origin="retry", replace_existing=True)
 

@@ -123,8 +123,7 @@ def may_air_at(value: str | None) -> datetime | None:
 def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
     """The missing and cutoff-unmet units, a unit with anything missing in the first only.
 
-    An episode, or a film, whose file a person has replaced as another title's is missing; one whose
-    file may be another's, or that a person keeps, is in neither.
+    An episode, or a film, whose file a person has replaced as another title's is missing.
     An episode that has not aired by ``now``, or has no air date, is not missing yet.
     """
     episodes_active, movies_active = _active_slots(conn, now)
@@ -138,8 +137,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
             continue
         unit = Unit("tv", row["series_id"], row["season_number"])
         if row["file_id"] is not None and marked.get(row["file_id"]) not in namesakes.NOT_THERE:
-            if marked.get(row["file_id"]) != namesakes.KEPT:
-                cutoff.setdefault(unit, []).append(row["id"])
+            cutoff.setdefault(unit, []).append(row["id"])
             continue
         air = may_air_at(row["air_date_utc"])
         if air is None or air > now:
@@ -155,7 +153,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
         mark = marked.get(row["file_id"])
         if row["file_id"] is None or mark in namesakes.NOT_THERE:
             missing.setdefault(unit, []).append(row["id"])
-        elif mark != namesakes.KEPT:
+        else:
             cutoff.setdefault(unit, []).append(row["id"])
     return WantedLists(
         missing=tuple(
