@@ -39,9 +39,6 @@ SECRET_CLEAR_SENTINEL = "__CLEAR__"
 SECRET_FIELDS: frozenset[str] = frozenset(
     {
         "plex_token",
-        "sonarr_api_key",
-        "radarr_api_key",
-        "nzbget_password",
         "mailgun_api_key",
         "ses_secret_access_key",
         "smtp_password",
