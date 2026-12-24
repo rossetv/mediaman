@@ -117,6 +117,9 @@ markers = [
 # The e2e tests need browsers and the nzbget ones Docker, so a plain run leaves them out; `-m e2e`
 # and `-m nzbget` run them.
 addopts = "-q --tb=short --strict-markers --strict-config -m 'not e2e and not nzbget'"
+# Keep only a failed test's folder, and only of the last run: pytest keeps every folder of three runs, and gigabytes pile up.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 filterwarnings = [
     "error",
     # Third-party deprecations we cannot fix upstream:
