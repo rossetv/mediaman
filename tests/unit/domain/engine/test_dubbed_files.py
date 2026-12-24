@@ -151,7 +151,7 @@ def test_a_copy_that_may_be_another_shows_is_not_looked_for_but_goes_in_for_a_fi
     assert store.get_episode(show.conn, show.eps[0])["file_id"] != file
 
 
-@pytest.mark.parametrize("why", [namesakes.DUBBED, namesakes.LACKS])
+@pytest.mark.parametrize("why", [namesakes.DUBBED, namesakes.WRONG])
 def test_a_file_counts_as_none_once_it_is_being_replaced_whatever_for(show, why):
     show.tagged(1)
     [file] = _marked(show)

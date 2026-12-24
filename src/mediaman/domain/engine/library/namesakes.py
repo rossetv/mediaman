@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import posixpath
 import re
 import sqlite3
@@ -88,25 +87,12 @@ _FILED = re.compile(r" - (?:S\d+E\d+[-E\d]*|\d{4}-\d{2}-\d{2}) - ", re.I)
 _REST_S = 15
 
 # What is known of a file that is, or may be, another show's (other_show_state).
-#: Its length shows it, and the other show has its own.
-HAS_OWN = "replace"
-#: Its length shows it, and it is the only copy of it the other show has in the library.
-LACKS = "lacks"
-#: It seems another show's, by its name or length, and that show is not in the library.
-OUTSIDE = "outside"
-#: Its name says another show, its length this one.
-LENGTH = "length"
-#: Its name says this show, its length another.
-RUNS = "runs"
-#: Its name says another show, and its length says nothing.
-UNSURE = "unsure"
-#: Its names have signs of this show and of another.
-TORN = "torn"
+#: It is surely the other show's.
+WRONG = "replace"
+#: Some of its names or its length speak for another show, and the rest does not bear them out.
+DOUBT = "unsure"
 #: Nothing tells whose it is, among files of its season that are mostly the other show's.
 BESIDE = "beside"
-#: No state but why a file has none (other_show_why): it was moved from the show it is noted with, so
-#: that one is out of the question.
-MOVED = "moved"
 #: It runs as long as two episodes of this show, and as one of the other.
 DOUBLE = "double"
 #: No other show's: its release is tagged in languages nobody asked for (``library.dubbed``).
@@ -122,10 +108,10 @@ AGAIN = "again"
 NOT_THERE = (ASKED, AGAIN)
 NOT_THERE_SQL = "SELECT id FROM engine_episode_files WHERE other_show_state IN ('asked', 'again')"
 FILMS_NOT_THERE_SQL = "SELECT id FROM engine_movie_files WHERE other_show_state = 'again'"
-#: Those with something against them, each a question of its own.
-AGAINST = (HAS_OWN, LACKS, OUTSIDE, LENGTH, RUNS, UNSURE, TORN, BESIDE)
-#: Those that are surely another show's.
-SURE = (HAS_OWN, LACKS, OUTSIDE)
+#: Those that are surely another show's; files on record may still have either of the last two.
+SURE = (WRONG, "lacks", "outside")
+#: Those with something against them.
+AGAINST = (*SURE, DOUBT, BESIDE)
 #: The most episodes of a show whose files are replaced at once, so that a wrong guess shows on few.
 AT_ONCE = 5
 #: How many wrong copies are fetched for an episode that has a file before it is left with that.
@@ -437,17 +423,7 @@ class File:
     @property
     def kept(self) -> bool:
         """Whether a person has said that it is this show's."""
-        row = self.row
-        if row["other_show_state"] is None:
-            return row["other_show_why"] in (BESIDE, MOVED)
-        return bool(row["other_show_state"] == KEPT)
-
-    def is_settled(self, label: str | None) -> bool:
-        """Whether a person's answer took the show of that *label* out of the question."""
-        row = self.row
-        if row["other_show_state"] is not None or row["other_show_why"] != MOVED:
-            return False
-        return label is None or label == row["other_show"]
+        return bool(self.row["other_show_state"] == KEPT)
 
     @property
     def length_tells(self) -> bool:
@@ -579,8 +555,6 @@ def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
         state, season = file.row["other_show_state"], min(file.places)[0]
         if file.said or state not in (None, BESIDE):
             continue
-        if state is None and file.kept:
-            continue
         group = _group(file)
         label = file.row["other_show"] if state else by_group.get(group) or whose.get(season)
         if label is None or (state is None and group in own_groups):
@@ -668,16 +642,16 @@ def _judge_all(
             continue
         if length is None and not file.titled:
             continue
-        other, now = _judge(conn, file, length or 0)
+        other, now = _weigh(file, length or 0)
         series_id = file.row["series_id"]
         if whole[0] != series_id and (file.sign or file.named is None) and other is not None:
             whole = series_id, files_of(conn, series_id)
-        if file.sign and other is not None and now in (LENGTH, UNSURE):
+        if file.sign and file.named is not None and other is not None and now == DOUBT:
             # Once it was the other's by its season it stays so, as the rest are moved away.
             if was in SURE and other.label == file.row["other_show"]:
                 continue
             if _has_support(whole[1], min(file.places)[0]):
-                now = _what_of(conn, file, other)
+                now = WRONG
         if other is not None and length and file.named is None and file.leans is None:
             show = (f for f in whole[1] if f.row["id"] != file.row["id"])
             if runs_so_itself(
@@ -687,8 +661,6 @@ def _judge_all(
             if should_stop():
                 break  # perhaps before all was read that speaks
         label = None if other is None else other.label
-        if file.is_settled(label):
-            continue
         if was in (TAKEN, BESIDE, DUBBED) and now not in AGAINST:
             continue  # as little tells of it as when it came, or what is beside it is judged after
         changed = (now, label) != (was, file.row["other_show"])
@@ -902,56 +874,23 @@ def _read_lengths(
 ) -> dict[int, float]:
     """How long the *files* run, kept for good."""
     found: dict[int, float] = {}
-    stamps: dict[int, str | None] = {}
     for file in files:
         if should_stop():
             break
-        file_id = file.row["id"]
-        stamp = stamp_of(file.path)
         try:
             length = read(file.path)
         except NotAVideo:
             length = None
         if length:
-            found[file_id], stamps[file_id] = length, stamp
+            found[file.row["id"]] = length
     if not found:
         return found
     with own_transaction(conn):
         conn.executemany(
-            "UPDATE engine_episode_files SET length_seconds = ?, length_stamp = ? WHERE id = ?",
-            [(length, stamps[file_id], file_id) for file_id, length in found.items()],
+            "UPDATE engine_episode_files SET length_seconds = ? WHERE id = ?",
+            [(length, file_id) for file_id, length in found.items()],
         )
     return found
-
-
-def stamp_of(path: str | Path) -> str | None:
-    """What tells the file at *path* from another put in its place; None where none can be seen."""
-    try:
-        found = os.stat(path)
-    except OSError:
-        return None
-    return f"{found.st_size}:{found.st_mtime_ns}"
-
-
-def is_as_known(row: sqlite3.Row, path: str | Path) -> bool:
-    """Whether the file at *path* is the one that the length, or at least the size, on record in
-    *row* is of."""
-    now = stamp_of(path)
-    known = row["length_stamp"] if "length_stamp" in row.keys() else None  # noqa: SIM118
-    if now is None or known:
-        return now is not None and now == known
-    return bool(row["size_bytes"] == int(now.split(":")[0]))
-
-
-def _is_whole(row: sqlite3.Row, path: str) -> bool:
-    """Whether the file at *path* is as it is on record in *row*; of one whose size is not known,
-    whether there is anything in it."""
-    if row["size_bytes"] or row["length_stamp"]:
-        return is_as_known(row, path)
-    try:
-        return os.stat(path).st_size > 0
-    except OSError:
-        return False
 
 
 def still_anothers(file: File, label: str | None) -> bool:
@@ -959,101 +898,39 @@ def still_anothers(file: File, label: str | None) -> bool:
     by the guides as they are now."""
     other, how = _weigh(file, file.row["length_seconds"] or 0)
     # What its season told beside its title was so when it was marked.
-    still = how in SURE or (file.sign and how in (LENGTH, UNSURE))
+    still = how == WRONG or (file.sign and file.named is not None and how == DOUBT)
     return bool(still) and other is not None and other.label == label
 
 
-def _judge(conn: sqlite3.Connection, file: File, length: float) -> tuple[Show | None, str | None]:
-    """The other show a file of that *length* is of, or may be, and what is done about it."""
-    other, how = _weigh(file, length)
-    return (
-        (other, how) if other is None or how not in SURE else (other, _what_of(conn, file, other))
-    )
-
-
-def _what_of(conn: sqlite3.Connection, file: File, other: Show) -> str:
-    """The one of ``SURE`` that a file which is the *other* show's is."""
-    if other.series_id is None:
-        return OUTSIDE
-    own = _has_that_itself(conn, other, file.names, file.places, file.path)
-    return HAS_OWN if own else LACKS
-
-
 def _weigh(file: File, length: float) -> tuple[Show | None, str | None]:
-    """The same as ``_judge`` by its names and *length* alone, which no disk is read for: ``LACKS``
-    stands for any file that is surely the other show's."""
+    """The other show a file of that *length* is of, or may be, and what it is to be marked."""
 
     def by_length(other: Show, *, named: bool) -> Says:
         return runs_as(length, file.ours, file.places, other, file.theirs(other), named=named)
 
     if file.named is not None:
         if file.titled:
-            return file.named, TORN if file.torn else LACKS
+            return file.named, DOUBT if file.torn else WRONG
         says = by_length(file.named, named=True)
         if file.torn:
-            return (None, None) if says is Says.OURS else (file.named, TORN)
+            return (None, None) if says is Says.OURS else (file.named, DOUBT)
         if (file.loose or file.common) and says is Says.OURS:
             return None, None
         if says is Says.OTHER or (file.sign and not file.common and says is Says.NOTHING):
-            return file.named, LACKS
-        return file.named, LENGTH if says is Says.OURS else UNSURE
+            return file.named, WRONG
+        return file.named, DOUBT
     # Only the show whose title it has, where it has one: no third one for its length alone.
     among = file.among if file.leans is None else (file.leans,)
     for other in among:
         if by_length(other, named=False) is Says.OTHER:
-            return other, RUNS if file.proved else LACKS
+            return other, DOUBT if file.proved else WRONG
     if file.leans is not None and not fits(length, file.ours, file.places):
-        return file.leans, UNSURE
+        return file.leans, DOUBT
     if not file.proved and twice(length, file.ours, file.places):
         for other in among:
             if fits(length, other, file.theirs(other)):
                 return other, DOUBLE
     return None, None
-
-
-def has_its_own(
-    conn: sqlite3.Connection, other: Show, places: Collection[Place], path: str | Path
-) -> bool:
-    """Whether the other show is in the library and misses nothing if the file at *path* goes: it
-    has on its disk, for each episode, a file that is not that very one."""
-    if not places or other.series_id is None:
-        return False
-    if presence.library_away(conn, "tv", other.series_id) is not None:
-        return False  # nothing tells what is there, and a disk that hangs would hold this up
-    folder = store.get_title_path(conn, "series", other.series_id)
-    if folder is None:
-        return False
-    gone = os.path.realpath(path)
-    held = set()
-    for row in conn.execute(
-        "SELECT e.season_number, e.episode_number, f.* FROM engine_episodes e"
-        " JOIN engine_episode_files f ON f.id = e.file_id"
-        " WHERE e.series_id = ? AND COALESCE(f.other_show_state, 'kept') = 'kept'",
-        (other.series_id,),
-    ).fetchall():
-        place = (row["season_number"], row["episode_number"])
-        if place in places:
-            own = os.path.join(folder, row["relative_path"])
-            if os.path.isfile(own) and os.path.realpath(own) != gone and _is_whole(row, own):
-                held.add(place)
-    return held.issuperset(places)
-
-
-def _has_that_itself(
-    conn: sqlite3.Connection,
-    other: Show,
-    names: Sequence[ParsedSeries],
-    places: Collection[Place],
-    path: str | Path,
-) -> bool:
-    """``has_its_own`` of what the *names* of a file, this show's at *places*, give. By a day that
-    is not surely the one it aired, nobody can tell which episode the other show is to have."""
-    there = places_in(other, names, places)
-    by_day = next((n.air_date for n in names if n.air_date or n.episodes), None)
-    aired = [other.episodes.get(p, Told()) for p in there]
-    if by_day and not all(t.sure and (t.aired or "")[:10] == str(by_day) for t in aired):
-        return False
-    return has_its_own(conn, other, there, path)
 
 
 def _reader(conn: sqlite3.Connection, series: sqlite3.Row) -> Callable[[str], ParsedSeries | None]:
