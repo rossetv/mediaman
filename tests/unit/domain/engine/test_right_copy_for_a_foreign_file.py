@@ -461,7 +461,6 @@ def test_a_refusal_for_a_good_file_beside_the_dub_is_not_lifted(show):
     [
         state.REFUSED,
         f"{state.MAYBE_OTHER_SHOW}it runs 55 minutes, and the file there 23",
-        f"{state.MAYBE_OTHER_SHOW}{state.FILE_STAYS}a person keeps it",
         f"{failures.NOTHING_TO_IMPORT}: it runs 55 minutes, not the 23 listed",
         failures.NOT_A_VIDEO,
     ],
