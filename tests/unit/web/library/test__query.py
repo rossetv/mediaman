@@ -21,8 +21,8 @@ from mediaman.domain.library.scanner.repository import (
 from mediaman.domain.library.scanner.repository.scheduled_actions import record_removed_files
 from mediaman.platform.db import init_db, set_connection
 from mediaman.shared.format import format_bytes
-from mediaman.web.repository.library_query import _match
-from mediaman.web.routes.library import (
+from mediaman.web.repository.library_query import (
+    _match,
     fetch_library,
     fetch_stats,
     protection_label,

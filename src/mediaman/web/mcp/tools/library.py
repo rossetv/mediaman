@@ -31,7 +31,8 @@ from mediaman.web.middleware.rate_limit import refusal as wait_words
 from mediaman.web.repository.kept import KeepRow, fetch_keep, fetch_seasons_for_show
 from mediaman.web.repository.library_query import VALID_SORTS, VALID_TYPES
 from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
-from mediaman.web.routes.library_api import _DELETE_LIMITER, _KEEP_LIMITER
+from mediaman.web.routes.library_api import _KEEP_LIMITER
+from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
 from mediaman.web.routes.users.rate_limits import _wait_text
 
 _DELETE = "delete"

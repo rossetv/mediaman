@@ -19,8 +19,9 @@ from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
 from mediaman.web.routes.library import router as library_router
-from mediaman.web.routes.library_api import _DELETE_LIMITER, _KEEP_LIMITER
+from mediaman.web.routes.library_api import _KEEP_LIMITER
 from mediaman.web.routes.library_api import router as library_api_router
+from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
 from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
 from tests.helpers.fake_engine import FakeEngine

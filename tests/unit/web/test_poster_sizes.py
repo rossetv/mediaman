@@ -141,7 +141,7 @@ def _refreshed() -> None:
 
 
 def _get(client, query: str = "", headers: dict[str, str] | None = None, key: str = "12345"):
-    from mediaman.web.routes.poster import sign_poster_url
+    from mediaman.platform.crypto import sign_poster_url
 
     return client.get(sign_poster_url(key, _SECRET) + query, headers=headers or {})
 

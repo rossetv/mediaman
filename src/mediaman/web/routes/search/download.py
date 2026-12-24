@@ -9,31 +9,12 @@ from pydantic import Field, field_validator
 
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.media_actions import requests as media_requests
-from mediaman.domain.media_actions.requests import (
-    DOWNLOAD_ADMIN_LIMITER as _DOWNLOAD_ADMIN_LIMITER,
-)
-from mediaman.domain.media_actions.requests import (
-    DOWNLOAD_IP_LIMITER as _DOWNLOAD_IP_LIMITER,
-)
-from mediaman.domain.media_actions.requests import (
-    AddResult,
-    _download_dedup,
-    _reset_download_dedup_for_tests,
-)
+from mediaman.domain.media_actions.requests import AddResult
 from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes._ids import TMDB_ID_MAX
-
-__all__ = [
-    "_DOWNLOAD_ADMIN_LIMITER",
-    "_DOWNLOAD_IP_LIMITER",
-    "_download_dedup",
-    "_reset_download_dedup_for_tests",
-    "api_download",
-    "router",
-]
 
 
 class _DownloadRequest(SeasonPicks):

@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.web.routes.library_api import (
-    _DELETE_LIMITER,
-    _KEEP_LIMITER,
-)
+from mediaman.web.routes.library_api import _KEEP_LIMITER
 from mediaman.web.routes.library_api import (
     router as api_router,
 )
+from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
 from tests.helpers.factories import insert_media_item
 
 

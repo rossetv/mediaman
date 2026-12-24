@@ -2,7 +2,7 @@
 
 Handles items shielded from deletion: protected_forever or snoozed with a future execute_at.
 The show-level keep routes live in mediaman.web.routes.kept_show, whose sub-router is
-mounted here; _resolve_show_rating_key is re-exported so tests can import it from here.
+mounted here.
 """
 
 from __future__ import annotations
@@ -35,9 +35,6 @@ from mediaman.web.repository.kept import (
     fetch_show_kept_status,
     fetch_show_title,
     same_keep,
-)
-from mediaman.web.repository.kept import (
-    resolve_show_rating_key as _resolve_show_rating_key,  # noqa: F401 — re-exported so tests can import it
 )
 from mediaman.web.repository.library_query import protection_label
 from mediaman.web.responses import respond_err, respond_ok

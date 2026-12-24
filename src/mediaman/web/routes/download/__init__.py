@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from ._tokens import reset_used_tokens
 from .confirm import _DOWNLOAD_LIMITER_GET
 from .confirm import router as _confirm_router
 from .status import _DOWNLOAD_STATUS_LIMITER, _reset_status_cache_for_tests
@@ -35,6 +34,5 @@ def reset_download_caches() -> None:
 __all__ = [
     "reset_download_caches",
     "reset_download_limiters",
-    "reset_used_tokens",
     "router",
 ]

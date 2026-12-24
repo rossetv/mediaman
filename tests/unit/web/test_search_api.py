@@ -79,7 +79,7 @@ def _reset_search_limiter():
     the day-cap eventually fires inside a test that knows nothing
     about it.
     """
-    from mediaman.web.routes.search import _QUERY_LIMITER
+    from mediaman.web.routes.search._enrichment import _QUERY_LIMITER
 
     _QUERY_LIMITER.reset()
     yield
@@ -459,7 +459,7 @@ class TestFetchDiscoverShelf:
 
 
 class TestEnrichRatingsHelpers:
-    """Coverage for the helpers behind ``_stamp_omdb_ratings``: the cache
+    """Coverage for the helpers behind ``stamp_omdb_ratings``: the cache
     hit/miss partition, the per-group OMDb
     fetch, and the budgeted ``as_completed`` drain. These exercise the
     subtle bits — the TTL cutoff, the
@@ -616,13 +616,11 @@ class TestEnrichRatingsHelpers:
 
     def _stale_search(self, conn, monkeypatch, lookup):
         from datetime import timedelta
-        from unittest.mock import MagicMock
 
         from mediaman.shared.time import now_utc
         from mediaman.web.routes.search import _enrichment
 
         monkeypatch.setattr(_enrichment, "_paused_until", 0.0)
-        monkeypatch.setattr(_enrichment, "get_db", lambda: conn)
         monkeypatch.setattr(_enrichment, "get_omdb_key", lambda *_a: "k")
         monkeypatch.setattr(_enrichment, "lookup_ratings", lookup)
         conn.executemany(
@@ -631,15 +629,13 @@ class TestEnrichRatingsHelpers:
             [(i, (now_utc() - timedelta(days=90)).isoformat()) for i in (1, 2, 3)],
         )
         conn.commit()
-        request = MagicMock()
-        request.app.state.config.secret_key = "s"
 
         def search():
             items = [
                 {"tmdb_id": i, "media_type": "movie", "title": "Dune", "year": 2021}
                 for i in (1, 2, 3)
             ]
-            _enrichment._stamp_omdb_ratings(items, request)
+            _enrichment.stamp_omdb_ratings(items, conn, "s")
             return items[0]
 
         return search

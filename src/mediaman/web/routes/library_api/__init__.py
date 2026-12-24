@@ -2,9 +2,7 @@
 
 This module holds the keep and library-list routes plus the _KEEP_LIMITER
 singleton. The redownload and delete routes live in the .redownload and .delete
-submodules, whose sub-routers are mounted here. Delete-intent durability helpers
-come from mediaman.web.repository.delete_intents. Names that tests reach
-(the *_LIMITER singletons) are re-exported here.
+submodules, whose sub-routers are mounted here.
 """
 
 from __future__ import annotations
@@ -20,18 +18,6 @@ from mediaman.domain.media_actions.keep import KeepRefused, keep_item
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import refusal
-from mediaman.web.repository.delete_intents import (
-    _complete_delete_intent as _complete_delete_intent,
-)
-from mediaman.web.repository.delete_intents import (
-    _fail_delete_intent as _fail_delete_intent,
-)
-from mediaman.web.repository.delete_intents import (
-    _record_delete_intent as _record_delete_intent,
-)
-from mediaman.web.repository.delete_intents import (
-    reconcile_pending_delete_intents,
-)
 from mediaman.web.repository.kept import KeepRow
 from mediaman.web.repository.library_query import (
     VALID_SORTS,
@@ -41,25 +27,7 @@ from mediaman.web.repository.library_query import (
 )
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.kept_show import keep_changed
-from mediaman.web.routes.library_api._redownload_match import (
-    _redownload_audit_id as _redownload_audit_id,
-)
-from mediaman.web.routes.library_api.delete import (
-    _DELETE_LIMITER as _DELETE_LIMITER,
-)
-from mediaman.web.routes.library_api.delete import (
-    api_media_delete,
-)
 from mediaman.web.routes.library_api.delete import router as _delete_router
-from mediaman.web.routes.library_api.redownload import (
-    _REDOWNLOAD_LIMITER as _REDOWNLOAD_LIMITER,
-)
-from mediaman.web.routes.library_api.redownload import (
-    _RedownloadRequest as _RedownloadRequest,
-)
-from mediaman.web.routes.library_api.redownload import (
-    api_media_redownload,
-)
 from mediaman.web.routes.library_api.redownload import router as _redownload_router
 
 logger = logging.getLogger(__name__)
@@ -162,13 +130,3 @@ def api_media_keep(
             "be gone; it stays kept only if that deletion fails."
         )
     return respond_ok(body)
-
-
-__all__ = [
-    "api_library",
-    "api_media_delete",
-    "api_media_keep",
-    "api_media_redownload",
-    "reconcile_pending_delete_intents",
-    "router",
-]
