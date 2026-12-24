@@ -122,7 +122,6 @@ class SettingsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plex_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    plex_public_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
     plex_token: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     plex_libraries: Annotated[
         list[Annotated[str, Field(max_length=_HOST_MAX)]] | None,
@@ -149,7 +148,6 @@ class SettingsUpdate(BaseModel):
     smtp_password: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     smtp_from_address: Annotated[str | None, Field(max_length=_MAX_EMAIL_LEN)] = None
 
-    tmdb_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     tmdb_read_token: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
 
     openai_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
@@ -228,7 +226,6 @@ class SettingsUpdate(BaseModel):
 
     @field_validator(
         "plex_url",
-        "plex_public_url",
         "base_url",
         mode="before",
     )
@@ -243,7 +240,6 @@ class SettingsUpdate(BaseModel):
         "mailgun_api_key",
         "ses_secret_access_key",
         "smtp_password",
-        "tmdb_api_key",
         "tmdb_read_token",
         "openai_api_key",
         "anthropic_api_key",

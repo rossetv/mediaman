@@ -604,7 +604,6 @@ class TestSettingsPutPersistsEveryDeclaredKey:
     # URL fields validated for http(s) scheme.
     _URL_FIELDS: dict = {
         "plex_url": "http://plex.lan:32400",
-        "plex_public_url": "http://plex.example.com:32400",
         "base_url": "https://media.example.com",
     }
 
@@ -614,7 +613,6 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         "mailgun_api_key": "mg-key-ijkl",
         "ses_secret_access_key": "ses-secret-test",
         "smtp_password": "smtp-password-test",
-        "tmdb_api_key": "tmdb-key-mnop",
         "tmdb_read_token": "tmdb-read-qrst",
         "openai_api_key": "sk-openai-uvwx",
         "omdb_api_key": "omdb-key-yz01",

@@ -39,7 +39,6 @@ class TestSensitiveKeySetMembership:
     def test_every_url_field_is_sensitive(self):
         for key in (
             "plex_url",
-            "plex_public_url",
             "base_url",
         ):
             assert key in SENSITIVE_KEYS, f"URL {key!r} missing from SENSITIVE_KEYS"

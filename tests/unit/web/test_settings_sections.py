@@ -227,7 +227,6 @@ def test_a_secret_of_spaces_alone_never_replaces_the_stored_one(client, conn) ->
     ("key", "label"),
     [
         ("plex_url", "Plex URL"),
-        ("plex_public_url", "Plex Public URL"),
     ],
 )
 def test_a_refused_address_is_named_as_the_page_names_it(client, monkeypatch, key, label) -> None:

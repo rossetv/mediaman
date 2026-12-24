@@ -12,7 +12,6 @@ class TestSettingsUpdate:
     def test_partial_update(self):
         update = SettingsUpdate(plex_url="http://plex:32400")
         assert update.plex_url == "http://plex:32400"
-        assert update.plex_public_url is None
 
     def test_all_none_by_default(self):
         update = SettingsUpdate()
@@ -110,13 +109,6 @@ class TestSettingsUpdate:
     def test_valid_https_url_passes(self):
         update = SettingsUpdate(base_url="https://media.example.com")
         assert update.base_url == "https://media.example.com"
-
-    def test_public_url_fields_are_present(self):
-        """All *_public_url fields must exist on the model."""
-        update = SettingsUpdate(
-            plex_public_url="http://plex.example.com",
-        )
-        assert update.plex_public_url == "http://plex.example.com"
 
     def test_valid_timezone_passes(self):
         update = SettingsUpdate(scan_timezone="Europe/London")
