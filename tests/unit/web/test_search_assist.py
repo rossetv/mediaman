@@ -120,7 +120,6 @@ class Model:
         self.error: Exception | None = None
 
     def __call__(self, job, instructions, prompt, conn, *, secret_key=None, **kw):
-        assert not kw.get("web_search")
         self.prompts.append(f"{instructions}\n{prompt}")
         self.asked.append({"job": job, **kw})
         self.meanwhile(conn)

@@ -345,17 +345,6 @@ def test_a_title_whose_new_copies_do_not_play_either_may_be_pressed_again(alice,
     assert _state(alice)[0] == "waiting"
 
 
-def test_a_swap_kept_from_when_a_title_had_a_limit_may_be_pressed_again(
-    alice, conn, engine, started
-):
-    _press(alice)
-    conn.execute("UPDATE title_swaps SET step = 'limit', reason = 'Replaced twice.'")
-    conn.commit()
-
-    assert _state(alice)[:2] == ("done", "The new copy is in.")
-    assert _press(alice).json()["step"] == "looking"
-
-
 def test_where_a_swap_is_is_limited_per_person(alice, monkeypatch):
     monkeypatch.setattr(another_copy_api, "_STATE_LIMITER", RateLimiter(1, 60, key="actor"))
 

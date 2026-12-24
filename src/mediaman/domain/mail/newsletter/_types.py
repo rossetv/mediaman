@@ -11,25 +11,18 @@ from mediaman.domain.library.pictures import PLAIN_BAND
 
 class NewsletterRecItem(TypedDict):
     """A recommendation card; download_state is injected later by
-    _annotate_rec_download_states. id is None on a person's own pick, which no link may name.
+    _annotate_rec_download_states.
     """
 
-    id: int | None
     title: str
     media_type: str
-    category: str
-    description: str | None
     reason: str | None
     poster_url: str | None
     tmdb_id: int | None
     year: NotRequired[int | None]
     runtime: NotRequired[int | None]
-    rating: float | None
-    rt_rating: str | None
     # Added by enrich stage
     download_state: NotRequired[str | None]
-    # Added by per-recipient render loop
-    download_url: NotRequired[str]
 
 
 # One person's weekly mail. Every URL is absolute, "" when there is no base URL.

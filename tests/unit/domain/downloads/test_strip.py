@@ -22,7 +22,6 @@ def _raw(dl_id: str = "engine:Ember Coast", **over: object) -> dict[str, object]
         "poster_url": "",
         "state": "downloading",
         "progress": 40,
-        "eta": "",
         "search_hint": "",
         "search_count": 0,
     } | over

@@ -306,12 +306,11 @@ def _engine_reader(
             # One that waits for room on its way is not stuck, nor one that is fetched once there
             # is some.
             if not all(
-                q.attention == NO_ROOM and (q.unfetched or space.waits(q.key, q.title, q.ref))
-                for q in held
+                q.attention == NO_ROOM and (q.unfetched or space.waits(q.key, q.ref)) for q in held
             ):
                 return "stuck", _engine_progress(entries), None
             if held:
-                making = any(is_making(space.room(q.key, q.title, q.ref)) for q in held)
+                making = any(is_making(space.room(q.key, q.ref)) for q in held)
                 return (
                     "making_room" if making else "waiting_for_space",
                     _engine_progress(entries),

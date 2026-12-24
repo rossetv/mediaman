@@ -37,19 +37,13 @@ class DownloadItem(TypedDict):
     state: str
     state_label: str
     progress: int
-    eta: str
     # The time left of one downloading, in whole minutes (0 under a minute); None when not known.
     minutes_left: int | None
-    size_done: str
     size_total: str
     # rationale: ``episodes`` is a free-shape display dict with keys (label, title, state,
     # progress, is_pack_episode, season) that tests build in part.
     episodes: list[dict[str, Any]] | None
-    episode_summary: str
-    release_label: str
-    has_pack: bool
     search_count: int
-    last_search_ts: float
     added_at: float
     searching_since: float
     search_hint: str

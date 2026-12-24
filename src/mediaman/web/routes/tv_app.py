@@ -1109,7 +1109,7 @@ def app_redownload(
     """Download again a film evicted for room, as anyone may on Watch; an admin, anything deleted."""
     if isinstance(viewer, Response):
         return viewer
-    answer = api_media_redownload(request, body, username=viewer.username)
+    answer = api_media_redownload(body, username=viewer.username)
     if answer.status_code == 200 and _body(answer).get("ok") is not False:
         tv_viewer.audit(request, viewer, "redownload", title=body.title, tmdb_id=body.tmdb_id)
     return _relay(request, viewer, answer)

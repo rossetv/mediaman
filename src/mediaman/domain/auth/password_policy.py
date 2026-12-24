@@ -66,18 +66,6 @@ def _load_common_passwords() -> frozenset[str]:
     return frozenset(passwords)
 
 
-def __getattr__(name: str) -> object:
-    """Lazy module attribute for ``_COMMON_PASSWORDS``.
-
-    Exposes ``_COMMON_PASSWORDS`` as a module-level name (tests
-    import it directly) while keeping the actual file
-    read deferred until first use.
-    """
-    if name == "_COMMON_PASSWORDS":
-        return _load_common_passwords()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 MIN_LENGTH = 12
 MIN_UNIQUE_CHARS = 6
 PASSPHRASE_MIN_LENGTH = 20

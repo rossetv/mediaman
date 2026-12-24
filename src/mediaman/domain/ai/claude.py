@@ -23,7 +23,6 @@ from mediaman.domain.ai.client import (
     OpenAIUnavailable,
     _ItemReader,
     items_from_text,
-    screen_web_items,
 )
 from mediaman.domain.ai.models import (
     ANTHROPIC,
@@ -44,7 +43,7 @@ logger = logging.getLogger(__name__)
 _READ_TIMEOUT = 120.0
 _CONNECT_TIMEOUT = 5.0
 _MAX_RETRIES = 2
-# A whole call, paused web searches included, ends after this long, however it streams.
+# A whole call ends after this long, however it streams.
 DEADLINE_SECONDS = 600.0
 # The events that end an answer: one whole by the deadline is kept, however late they come.
 _ENDS = ("message_delta", "message_stop")
@@ -53,16 +52,6 @@ _ENDS = ("message_delta", "message_stop")
 _MAX_TOKENS = 64_000
 
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
-# One call looks up a handful of titles; the cap stops a runaway loop of paid searches. It is
-# for the whole call: each resumed request is given what the earlier ones left.
-_WEB_SEARCH_TOOL: dict[str, Any] = {
-    "type": "web_search_20260318",
-    "name": "web_search",
-    "max_uses": 10,
-}
-# A web search that runs long comes back paused; it is sent on this many more times at most.
-_MAX_CONTINUES = 3
-
 # The digest of the key Anthropic last refused, in memory only: a changed key is not refused.
 _refused_key: str | None = None
 _refused_at = 0.0
@@ -171,7 +160,6 @@ def build_params(
     prompt: str,
     *,
     schema: dict[str, object] | None,
-    web_search: bool,
     live_items: bool = False,
 ) -> dict[str, Any]:
     """The Messages-API request of one call."""
@@ -188,8 +176,6 @@ def build_params(
         "thinking": {"type": "adaptive", "display": "summarized"},
         "output_config": output_config,
     }
-    if web_search:
-        params["tools"] = [_WEB_SEARCH_TOOL]
     # With *live_items* the answer's items are given out as they arrive, so the items of a
     # model that then declined could not be taken back: that call gets no fallback model.
     if not live_items and any(m.id == model and m.fallbacks for m in ANTHROPIC):
@@ -199,8 +185,7 @@ def build_params(
 
 
 def _answer_text(message: Any) -> str:
-    """The text of the answer: what follows the last block that is not text, so words the
-    model wrote before a web search are not read as part of the answer."""
+    """The text of the answer: what follows the last block that is not text."""
     blocks = list(message.content)
     tail: list[str] = []
     for block in reversed(blocks):
@@ -230,7 +215,6 @@ def _usage_of(messages: list[Any], requested: str) -> dict[str, Usage] | None:
             # An attempt with no model named, in a request that fell back, is the declined one.
             model = getattr(step, "model", None) or (requested if fell_back else served)
             add(model, _tokens(step))
-        add(served, Usage(web_searches=_searches_of(used)))
     return parts or None
 
 
@@ -243,12 +227,6 @@ def _tokens(used: Any) -> Usage:
     )
 
 
-def _searches_of(usage: Any) -> int:
-    tools = getattr(usage, "server_tool_use", None)
-    count = getattr(tools, "web_search_requests", None) if tools is not None else None
-    return count if isinstance(count, int) else 0
-
-
 def _check_stop(message: Any) -> None:
     """Raise _NoAnswer for an answer that stopped before it was whole."""
     reason = message.stop_reason
@@ -258,8 +236,6 @@ def _check_stop(message: Any) -> None:
         raise _NoAnswer(f"Anthropic declined to answer (category {category})")
     if reason == "max_tokens":
         raise _NoAnswer("Anthropic's answer was cut off at its token limit")
-    if reason == "pause_turn":
-        raise _NoAnswer("Anthropic's web search did not finish")
 
 
 def _log_error(exc: Exception) -> None:
@@ -327,8 +303,8 @@ def _answered(
     on_item: Callable[[dict[str, object]], None] | None,
     on_event: Callable[[], None] | None,
 ) -> Any:
-    """The message of a call, sent on while a web search comes back paused; *sent* is given
-    each message as it comes, and *on_item* each item of the answer's list once whole."""
+    """The message of a call; *sent* is given what arrived of it, and *on_item* each item of
+    the answer's list once whole."""
     on_text: Callable[[str], None] | None = None
     if on_item is not None:
         reader = _ItemReader()
@@ -337,28 +313,7 @@ def _answered(
             for item in reader.feed(text):
                 on_item(item)
 
-    messages = list(params["messages"])
-    message = _streamed(client, {**params, "messages": messages}, sent, deadline, on_text, on_event)
-    for _ in range(_MAX_CONTINUES):
-        if message.stop_reason != "pause_turn":
-            break
-        if monotonic() > deadline:
-            raise _TooSlow("Anthropic took too long to answer")
-        messages = [*messages, {"role": "assistant", "content": message.content}]
-        resumed = {**params, "messages": messages}
-        if "tools" in params:
-            left = _WEB_SEARCH_TOOL["max_uses"] - sum(
-                _searches_of(getattr(m, "usage", None)) for m in sent
-            )
-            if left <= 0:
-                break
-            resumed["tools"] = [{**_WEB_SEARCH_TOOL, "max_uses": left}]
-        # The search runs in a code-execution container, which the paused turn goes on in.
-        container = getattr(message, "container", None)
-        if container is not None:
-            resumed["container"] = container.id
-        message = _streamed(client, resumed, sent, deadline, on_text, on_event)
-    return message
+    return _streamed(client, params, sent, deadline, on_text, on_event)
 
 
 def ask_claude(
@@ -370,7 +325,6 @@ def ask_claude(
     secret_key: str | None = None,
     effort: str = "medium",
     schema: dict[str, object] | None = None,
-    web_search: bool = False,
     on_item: Callable[[dict[str, object]], None] | None = None,
     on_event: Callable[[], None] | None = None,
     seconds: float | None = None,
@@ -378,14 +332,13 @@ def ask_claude(
     """Ask Claude for *job* and parse the JSON list of its answer.
 
     *effort* is how hard the model thinks, brought to the nearest level the model takes.
-    *web_search* is whether the web-search tool is on, already gated by the caller. Every
-    call is streamed; with *on_item* and no web search each item is given as soon as it has
-    arrived. *on_event* is called at every event, so it may raise to end the call early.
+    Every call is streamed; with *on_item* each item is given as soon as it has arrived.
+    *on_event* is called at every event, so it may raise to end the call early.
     *seconds*, where it is given, is the most the call may take, if under its usual limit.
 
     Raises OpenAIUnavailable when no answer came: no key is set or Anthropic refused it
     (*refused* then), Anthropic could not be reached, declined, was cut off, or answered in a
-    shape that cannot be read, or, with web search, a title looked adversarial.
+    shape that cannot be read.
     """
     global _refused_key, _refused_at
     import anthropic
@@ -397,24 +350,20 @@ def ask_claude(
         raise OpenAIUnavailable(refused=True) from None
 
     model = get_model(conn, job)
-    live_items = on_item is not None and not web_search
     params = build_params(
         model,
         clamp_effort(model, effort),
         instructions,
         prompt,
         schema=schema,
-        web_search=web_search,
-        live_items=live_items,
+        live_items=on_item is not None,
     )
     started = monotonic()
     sent: list[Any] = []
     try:
         client = _client_for(api_key)
         deadline = started + min(DEADLINE_SECONDS, seconds or DEADLINE_SECONDS)
-        message = _answered(
-            client, params, sent, deadline, on_item if live_items else None, on_event
-        )
+        message = _answered(client, params, sent, deadline, on_item, on_event)
         _refused_key = None
         _check_stop(message)
         items = items_from_text(_answer_text(message))
@@ -438,4 +387,4 @@ def ask_claude(
         )
     if items is None:
         raise OpenAIUnavailable
-    return screen_web_items(items) if web_search else items
+    return items

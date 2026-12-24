@@ -13,9 +13,6 @@ from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 
-# What each web search costs, in US dollars: OpenAI and Anthropic both charge $10 for 1,000.
-WEB_SEARCH_FEE = 10 / 1000
-
 # Models Anthropic may fall back to that the settings do not offer, with their input and
 # output prices; a cache read costs a tenth of the input price on each.
 _FALLBACK_PRICES = {
@@ -36,7 +33,6 @@ class Usage:
     cache_write: int = 0
     # Already counted in *output*; None where the provider does not report it.
     reasoning: int | None = None
-    web_searches: int = 0
 
     def __add__(self, other: Usage) -> Usage:
         reasoning = (
@@ -50,7 +46,6 @@ class Usage:
             cache_read=self.cache_read + other.cache_read,
             cache_write=self.cache_write + other.cache_write,
             reasoning=reasoning,
-            web_searches=self.web_searches + other.web_searches,
         )
 
 
@@ -66,7 +61,7 @@ def cost(model_id: str, used: Usage) -> float | None:
         + used.output * output_price
         + used.cache_read * cache_read_price
         + used.cache_write * input_price * CACHE_WRITE_FACTOR
-    ) / 1_000_000 + used.web_searches * WEB_SEARCH_FEE
+    ) / 1_000_000
 
 
 def _prices(model_id: str) -> tuple[float, float, float] | None:
@@ -117,7 +112,7 @@ def log_usage(
     used = sum(parts.values(), Usage())
     logger.info(
         "AI usage job=%s provider=%s model=%s requested=%s seconds=%.1f input=%d output=%d "
-        "cache_read=%d cache_write=%d reasoning=%s web_searches=%d cost_usd=%s",
+        "cache_read=%d cache_write=%d reasoning=%s cost_usd=%s",
         job,
         provider,
         model_id,
@@ -128,7 +123,6 @@ def log_usage(
         used.cache_read,
         used.cache_write,
         "-" if used.reasoning is None else used.reasoning,
-        used.web_searches,
         "-" if estimate is None else f"{estimate:.6f}",
     )
 

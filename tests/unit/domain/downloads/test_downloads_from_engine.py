@@ -225,9 +225,10 @@ def test_on_the_strip_tells_the_engines_titles_by_name_and_id(conn, fake):
 
 def _notice(conn, kind, *, title="Ember Coast"):
     conn.execute(
-        "INSERT INTO eviction_notices (disk_key, kind, detail, need_bytes, for_title, updated_at,"
-        " reclaimable_bytes) VALUES ('/mnt/films', ?, 'for:x', 5368709120, ?, '2026-01-01', 0)",
-        (kind, title),
+        "INSERT INTO eviction_notices (disk_key, kind, detail, need_bytes, for_title, for_key,"
+        " updated_at, reclaimable_bytes)"
+        " VALUES ('/mnt/films', ?, 'for:x', 5368709120, ?, ?, '2026-01-01', 0)",
+        (kind, title, f"movie:{FILM.tmdb_id}"),
     )
     conn.commit()
 
@@ -434,8 +435,6 @@ def test_stopping_a_held_episode_stops_that_episode_alone(conn, fake):
         ("Ember Coast", "tv:501", None),
         ("Ember Coast", "movie:999", None),
         ("Another Name", "movie:501", "making_room"),
-        # Written without a key, a notice is matched by its title.
-        ("Ember Coast", None, "making_room"),
     ],
 )
 def test_a_notice_marks_the_title_it_is_for_by_kind_and_id(conn, fake, title, key, space):

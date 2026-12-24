@@ -16,7 +16,6 @@ from collections.abc import Mapping, Sequence
 from functools import cached_property
 from typing import NamedTuple
 
-from mediaman.domain.downloads.format._parsing import normalise_for_match
 from mediaman.domain.downloads.format._types import DownloadItem
 from mediaman.domain.engine.api import NO_ROOM, Engine, EngineError, TitleKey
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
@@ -57,7 +56,7 @@ class _Notice(NamedTuple):
     kind: str
     need: int | None
     title: str
-    #: The kind and TMDB id it is for; None in a notice written without them.
+    #: The kind and TMDB id it is for.
     key: str | None
     detail: str | None = None
     since: str | None = None
@@ -173,13 +172,10 @@ class Space:
             notice.need, notice.next_bytes, self._config.daily_limit_gb
         )
 
-    def _notice_for(self, key: TitleKey | None, title: str) -> _Notice | None:
+    def _notice_for(self, key: TitleKey | None) -> _Notice | None:
         """The notice of the title; of several, one that has no room coming."""
         ours = notice_key(key) if key else None
-        name = normalise_for_match(title)
-        found = [n for n in self._notices if n.key and n.key == ours] or [
-            n for n in self._notices if not n.key and normalise_for_match(n.title) == name
-        ]
+        found = [n for n in self._notices if n.key and n.key == ours]
         return min(found, key=self._coming, default=None)
 
     def may_remove(self, key: TitleKey) -> bool:
@@ -205,12 +201,12 @@ class Space:
             and room_is_made_on(folder, self._disks)
         )
 
-    def room(self, key: TitleKey, title: str, ref: str, size: int = 0) -> dict[str, object]:
+    def room(self, key: TitleKey, ref: str, size: int = 0) -> dict[str, object]:
         """What the download or search *ref* of the title *key* needs of which disk, as far as
         the evictor's notice tells: the disk's name, the bytes it needs and, while room is made
         for it, those still to go; each None when not known. *size* is that of a copy that is
         fetched only once there is room for it: with no notice of it, that tells what it needs."""
-        notice = self._notice_for(key, title)
+        notice = self._notice_for(key)
         disk = notice.disk if notice else None
         if disk is None and (folder := self._folders.get(ref)):
             found = _by_path(folder, self._disks)
@@ -239,9 +235,9 @@ class Space:
         disk = _by_path(title.folder, self._disks) if title and title.folder else None
         return disk if disk is not None and disk.trusted else None
 
-    def waits(self, key: TitleKey, title: str, ref: str) -> bool:
+    def waits(self, key: TitleKey, ref: str) -> bool:
         """Whether the download *ref*, held for want of room, waits for room that is on its way."""
-        notice = self._notice_for(key, title)
+        notice = self._notice_for(key)
         return self._makes_room_for(ref) if notice is None else self._coming(notice)
 
     def mark(self, item: DownloadItem, key: TitleKey | None, refs: Sequence[str]) -> None:
@@ -252,7 +248,7 @@ class Space:
         held = item["state"] == "needs_attention" and item["attention"] == NO_ROOM
         if not held and item["state"] not in _ON_ITS_WAY:
             return
-        notice = self._notice_for(key, item["title"])
+        notice = self._notice_for(key)
         if held:
             item["held_for_room"] = True
         if notice is not None and self._coming(notice):

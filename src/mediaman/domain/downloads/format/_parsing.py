@@ -1,63 +1,6 @@
-"""Parsing and text-normalisation helpers for the downloads page."""
+"""Text helpers for the downloads page."""
 
 from __future__ import annotations
-
-import re
-import unicodedata
-
-_TOKEN_PAT = re.compile(
-    r"\b(?:(?:19|20)\d{2}|2160p|1080p|720p|480p|4K|UHD|HDR|BDRip|BluRay|WEB[-]?DL|"
-    r"WEBRip|WEB|HDTV|DVDRip|BRRip|Remux|AMZN|NF|DSNP|HMAX|x264|x265|h264|h265|"
-    r"HEVC|AAC|DTS|TrueHD|Atmos|DDP|DD5|AC3|FLAC|S\d{2}E?\d{0,2})\b",
-    flags=re.IGNORECASE,
-)
-
-
-def parse_clean_title(nzb_name: str) -> str:
-    """Extract a clean title from an NZB filename by stripping technical tokens (year,
-    resolution, codec, source, audio, episode markers) from both ends.
-
-    Year-prefixed names like "2021.Dune.1080p.x264" return "Dune", not the year.
-    """
-    name = nzb_name.replace(".", " ").replace("_", " ")
-
-    # Walk left-to-right: find the position of the first token match, take
-    # everything before it.  If that prefix is empty the name starts with a
-    # token (e.g. "2021 Dune 1080p") -- skip past that token and repeat.
-    remaining = name
-    while True:
-        m = _TOKEN_PAT.search(remaining)
-        if m is None:
-            # No tokens found at all -- the whole string is the title.
-            title = remaining.strip().rstrip("- ")
-            break
-        prefix = remaining[: m.start()].strip().rstrip("- ")
-        if prefix:
-            title = prefix
-            break
-        # Leading token -- skip it and continue.
-        remaining = remaining[m.end() :].strip()
-
-    return title
-
-
-_MATCH_NORMALISE = re.compile(r"[^a-z0-9]+")
-
-
-def normalise_for_match(title: str) -> str:
-    """Canonicalise a title for fuzzy matching against NZB names: strip Unicode Cf
-    characters (invisible joiners and marks that make identical-looking strings differ),
-    lowercase, and collapse non-alphanumeric runs to one space.
-
-    This stops punctuation drift such as "Married at First Sight (AU)" versus "Married
-    at First Sight AU" from orphaning episodes in the download queue.
-    """
-    s = (title or "").lower()
-    # Strip Unicode Cf (format) characters — invisible glue that can
-    # silently break equality checks between titles with/without BOM,
-    # zero-width joiners, or directional marks.
-    s = "".join(c for c in s if unicodedata.category(c) != "Cf")
-    return _MATCH_NORMALISE.sub(" ", s).strip()
 
 
 def format_relative_time(ts: float, now: float) -> str:

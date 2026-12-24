@@ -1151,7 +1151,7 @@ def _room_of(
             else:
                 continue
             size = q.size_bytes if q.unfetched or q.status is QueueStatus.SEARCHING else 0
-            found[q.ref] = (waiting, space.room(q.key, q.title, q.ref, size))
+            found[q.ref] = (waiting, space.room(q.key, q.ref, size))
     return found
 
 

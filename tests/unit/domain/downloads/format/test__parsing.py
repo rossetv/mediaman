@@ -4,68 +4,7 @@ from __future__ import annotations
 
 from mediaman.domain.downloads.format import (
     format_relative_time,
-    normalise_for_match,
-    parse_clean_title,
 )
-
-
-class TestParseCleanTitle:
-    def test_standard_title_year_resolution(self):
-        assert parse_clean_title("Dune.2021.1080p.x264") == "Dune"
-
-    def test_year_prefix_not_returned_as_title(self):
-        result = parse_clean_title("2021.Dune.1080p")
-        assert result == "Dune"
-
-    def test_multi_word_title(self):
-        assert parse_clean_title("The.Dark.Knight.2008.BluRay.1080p") == "The Dark Knight"
-
-    def test_episode_marker_stripped(self):
-        assert parse_clean_title("Breaking.Bad.S01E01.720p") == "Breaking Bad"
-
-    def test_no_tokens_returns_full_title(self):
-        assert parse_clean_title("Oppenheimer") == "Oppenheimer"
-
-    def test_underscores_normalised_to_spaces(self):
-        assert parse_clean_title("The_Matrix_1999_720p") == "The Matrix"
-
-    def test_webdl_token_stripped(self):
-        assert parse_clean_title("Succession.S04E09.WEB-DL.1080p") == "Succession"
-
-    def test_resolution_4k_stripped(self):
-        assert parse_clean_title("Avatar.2009.4K.HDR.HEVC") == "Avatar"
-
-    def test_webrip_stripped(self):
-        assert parse_clean_title("Andor.S01.WEBRip.x265") == "Andor"
-
-    def test_trailing_year_stripped(self):
-        assert parse_clean_title("Inception.2010") == "Inception"
-
-    def test_hevc_stripped(self):
-        """HEVC codec token is stripped; year token is also stripped by the parser."""
-        assert parse_clean_title("Dune.HEVC.x265") == "Dune"
-
-    def test_empty_name_returns_empty(self):
-        """A queue entry without NZBName arrives as "" and must not raise."""
-        assert parse_clean_title("") == ""
-
-
-class TestNormaliseForMatch:
-    def test_lowercases_title(self):
-        assert normalise_for_match("DUNE") == "dune"
-
-    def test_punctuation_replaced_by_space(self):
-        assert normalise_for_match("married at first sight (AU)") == "married at first sight au"
-
-    def test_multiple_separators_collapsed(self):
-        assert normalise_for_match("The  Wire") == "the wire"
-
-    def test_empty_string_returns_empty(self):
-        assert normalise_for_match("") == ""
-
-    def test_strips_leading_trailing_spaces(self):
-        result = normalise_for_match("  Dune  ")
-        assert result == "dune"
 
 
 class TestFormatRelativeTime:

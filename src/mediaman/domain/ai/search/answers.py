@@ -539,7 +539,7 @@ def make_answer(
             return None
         stage("checking")
         checks.ends_at = clock() + _CHECK_S
-        # What was not given while the answer came, such as all of it with web search on.
+        # What was not given while the answer came.
         for item in items:
             checks.take(item)
         while checks.failures < _FAILURES_MAX:

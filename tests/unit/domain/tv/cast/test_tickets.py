@@ -114,17 +114,9 @@ def test_the_table_is_set_up_once_per_connection(clock):
     assert sum("CREATE TABLE" in s for s in statements) == 1
 
 
-def test_a_table_an_older_mediaman_made_is_given_the_stream_and_stopped_by_it_after_a_restart(
-    clock,
-):
+def test_a_ticket_kept_before_a_restart_is_stopped_by_its_stream_for_its_owner_only(clock):
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
-    conn.execute(
-        "CREATE TABLE cast_tickets (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL,"
-        " session_hash TEXT NOT NULL, session_ends REAL, expires_at REAL NOT NULL,"
-        " rating_key TEXT NOT NULL, quality TEXT NOT NULL, audio TEXT, subtitle TEXT,"
-        " boot TEXT NOT NULL)"
-    )
     recipe = Recipe("101", "best", None, None)
     TicketStore(clock=clock, db=lambda: conn).issue(
         "s1", "alice", "session", live=lambda t: True, recipe=recipe

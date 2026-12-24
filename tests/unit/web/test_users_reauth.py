@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.auth.login_lockout import is_locked_out, record_failure
+from mediaman.domain.auth.login_lockout import is_locked_out, login_ip_key, record_failure
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import (
     REAUTH_LOCKOUT_PREFIX,
@@ -37,6 +37,9 @@ def _build(app_factory, authed_client, conn, *, with_reauth: bool = False):
     client = authed_client(app, conn, with_reauth=with_reauth)
     token = client.cookies.get(HOST_SESSION_COOKIE)
     return client, token
+
+
+_OTHER_KEY = login_ip_key("other", "203.0.113.7")
 
 
 def _make_other_user(conn, username: str = "other", password: str = "OtherPass!99") -> int:
@@ -239,28 +242,28 @@ class TestAdminUnlockEndpoint:
 
         # Lock the target by recording 5 failures.
         for _ in range(5):
-            record_failure(conn, "other")
+            record_failure(conn, _OTHER_KEY)
 
         resp = client.post(f"/api/users/{target_id}/unlock")
         assert resp.status_code == 403
         assert resp.json()["reauth_required"] is True
         # The lock is still in place.
-        assert is_locked_out(conn, "other") is True
+        assert is_locked_out(conn, _OTHER_KEY) is True
 
     def test_unlock_clears_the_lock(self, app_factory, authed_client, conn):
         client, _ = _build(app_factory, authed_client, conn, with_reauth=True)
         target_id = _make_other_user(conn)
 
         for _ in range(5):
-            record_failure(conn, "other")
-        assert is_locked_out(conn, "other") is True
+            record_failure(conn, _OTHER_KEY)
+        assert is_locked_out(conn, _OTHER_KEY) is True
 
         resp = client.post(f"/api/users/{target_id}/unlock")
         assert resp.status_code == 200
         body = resp.json()
         assert body["ok"] is True
         assert body["had_lock"] is True
-        assert is_locked_out(conn, "other") is False
+        assert is_locked_out(conn, _OTHER_KEY) is False
 
     def test_unlock_log_line_cannot_be_split_by_a_newline_in_the_name(
         self, app_factory, authed_client, conn, caplog
@@ -279,7 +282,7 @@ class TestAdminUnlockEndpoint:
     ):
         client, _ = _build(app_factory, authed_client, conn, with_reauth=True)
         target_id = _make_other_user(conn)
-        record_failure(conn, "other")
+        record_failure(conn, _OTHER_KEY)
 
         resp = client.post(f"/api/users/{target_id}/unlock")
 
@@ -307,7 +310,7 @@ class TestAdminUnlockEndpoint:
         target_id = _make_other_user(conn)
 
         for _ in range(5):
-            record_failure(conn, "other")
+            record_failure(conn, _OTHER_KEY)
 
         client.post(f"/api/users/{target_id}/unlock")
 

@@ -90,7 +90,7 @@ def _engine_state(
         told = swaps.shown(conn, swap)
         if engine is not None and told.step in swaps.UNDER_WAY:
             swaps.start(request.app.state.config.secret_key, told.rating_key)
-        return respond_ok(_plain(swaps.told(conn, told)))
+        return respond_ok(_plain(swaps.state(told)))
     title = _title(request, conn, rating_key)
     if isinstance(title, Response):
         return title

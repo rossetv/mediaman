@@ -206,12 +206,10 @@ class TastePortrait:
     lookup_tries: int = 0
     #: How many times TMDB answered with nothing at all, by case-folded title.
     lookup_empty: Mapping[str, int] = field(default_factory=dict)
-    #: The person's More of (1) and Less of (-1) by style key, as it was made from them; None
-    #: for one kept before those were noted.
-    chosen: Mapping[str, int] | None = None
+    #: The person's More of (1) and Less of (-1) by style key, as it was made from them.
+    chosen: Mapping[str, int] = field(default_factory=dict)
 
     def as_json(self) -> dict[str, object]:
-        kept = {} if self.chosen is None else {"chosen": dict(self.chosen)}
         return {
             "lanes": [
                 {
@@ -241,7 +239,7 @@ class TastePortrait:
             "lookup_at": self.lookup_at,
             "lookup_tries": self.lookup_tries,
             "lookup_empty": dict(self.lookup_empty),
-            **kept,
+            "chosen": dict(self.chosen),
         }
 
 
@@ -262,8 +260,6 @@ class Stored:
     seen_made_at: str | None = None
     #: Who had the portrait made: "scan" or "person".
     made_by: str = "scan"
-    #: When the person last chose More of or Less of a style.
-    chosen_at: str | None = None
 
 
 def _text(raw: object, max_len: int, field: str) -> str | None:
@@ -365,9 +361,9 @@ def parse_portrait(raw: Mapping[str, object]) -> TastePortrait | None:
     )
 
 
-def _chosen(raw: object) -> dict[str, int] | None:
+def _chosen(raw: object) -> dict[str, int]:
     if not isinstance(raw, Mapping):
-        return None
+        return {}
     return {k: v for k, v in raw.items() if isinstance(k, str) and v in (-1, 1)}
 
 
@@ -379,9 +375,7 @@ def _user_id(conn: sqlite3.Connection, username: str) -> int | None:
 def read_portrait(conn: sqlite3.Connection, username: str) -> Stored:
     """*username*'s portrait and note; an empty one when there is neither."""
     row = conn.execute(
-        "SELECT t.*, (SELECT MAX(chosen_at) FROM user_style_choices c"
-        " WHERE c.user_id = t.user_id) AS chosen_at"
-        " FROM taste_portraits t JOIN admin_users u ON u.id = t.user_id WHERE u.username = ?",
+        "SELECT t.* FROM taste_portraits t JOIN admin_users u ON u.id = t.user_id WHERE u.username = ?",
         (username,),
     ).fetchone()
     if row is None:
@@ -403,7 +397,6 @@ def read_portrait(conn: sqlite3.Connection, username: str) -> Stored:
         prev_shares=_shares(row["prev_shares"]),
         seen_made_at=row["seen_made_at"],
         made_by=row["made_by"] or "scan",
-        chosen_at=row["chosen_at"],
     )
 
 
@@ -490,14 +483,9 @@ def _older(earlier: str | None, later: str | None) -> bool:
 
 def choices_moved(stored: Stored, chosen: Mapping[str, int]) -> bool:
     """Whether the person's choices of styles, *chosen* by key, are not those their portrait
-    was made from, a style cleared since included; for a portrait kept before those were
-    noted, whether a style was chosen since it was made."""
+    was made from, a style cleared since included."""
     portrait = stored.portrait
-    if portrait is None:
-        return False
-    if portrait.chosen is not None:
-        return dict(chosen) != dict(portrait.chosen)
-    return _older(stored.made_at, stored.chosen_at)
+    return portrait is not None and dict(chosen) != dict(portrait.chosen)
 
 
 def taken_in(stored: Stored, chosen: Mapping[str, Choice]) -> set[str]:
@@ -505,9 +493,7 @@ def taken_in(stored: Stored, chosen: Mapping[str, Choice]) -> set[str]:
     portrait = stored.portrait
     if portrait is None:
         return set()
-    if portrait.chosen is not None:
-        return {k for k, c in chosen.items() if portrait.chosen.get(k) == c.choice}
-    return {k for k, c in chosen.items() if _older(c.chosen_at, stored.made_at)}
+    return {k for k, c in chosen.items() if portrait.chosen.get(k) == c.choice}
 
 
 def _owed(stored: Stored, chosen: Mapping[str, int]) -> bool:

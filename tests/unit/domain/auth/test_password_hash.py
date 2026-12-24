@@ -237,15 +237,14 @@ class TestDeleteUser:
         for _ in range(5):
             record_failure(conn, login_ip_key("bob", "203.0.113.7"))
             record_failure(conn, login_ip_key("bob", "198.51.100.4"))
-        record_failure(conn, "bob")
         record_failure(conn, reauth_key("bob"))
-        record_failure(conn, "carol")
+        record_failure(conn, login_ip_key("carol", "203.0.113.7"))
         assert is_locked_out(conn, login_ip_key("bob", "203.0.113.7")) is True
 
         assert delete_user(conn, self._uid(conn, "bob"), current_username="alice") is True
 
         left = [r["username"] for r in conn.execute("SELECT username FROM login_failures")]
-        assert left == ["carol"]
+        assert left == [login_ip_key("carol", "203.0.113.7")]
         create_user(conn, "bob", "p3", enforce_policy=False)
         assert authenticate(conn, "bob", "p3", client_ip="203.0.113.7") is True
 
@@ -253,7 +252,7 @@ class TestDeleteUser:
         from mediaman.domain.auth.login_lockout import record_failure
 
         create_user(conn, "alice", "p1", enforce_policy=False)
-        record_failure(conn, "alice")
+        record_failure(conn, login_ip_key("alice", "203.0.113.7"))
         assert delete_user(conn, self._uid(conn, "alice"), current_username="alice") is False
         assert conn.execute("SELECT COUNT(*) FROM login_failures").fetchone()[0] == 1
 

@@ -88,24 +88,6 @@ def test_the_record_of_mailed_picks_round_trips_and_keeps_the_newest_first(db_pa
     assert read_mailed_picks(conn) == {"amy@example.com": [("movie", 3), ("movie", 1), ("tv", 2)]}
 
 
-def test_a_pick_shows_one_star_imdb_s_score_or_tmdb_s_when_imdb_has_none(db_path):
-    from mediaman.domain.mail.newsletter.summary import load_own_picks
-    from tests.helpers.factories import insert_user_pick
-
-    conn = init_db(str(db_path))
-    _amy(conn)
-    day = _NOW.strftime("%Y-%m-%d")
-    with conn:
-        insert_user_pick(
-            conn, "amy", title="Both", tmdb_id=1, batch_id=day, rating=6.4, imdb_rating="6.6"
-        )
-        insert_user_pick(conn, "amy", title="Tmdb", tmdb_id=2, batch_id=day, rating=7.1)
-
-    picks = load_own_picks(conn, ["amy@example.com"], _NOW)["amy@example.com"]
-
-    assert {p["title"]: p["rating"] for p in picks} == {"Both": 6.6, "Tmdb": 7.1}
-
-
 def test_the_mail_leaves_out_picks_rated_marked_watched_or_in_the_library(db_path):
     from mediaman.domain.mail.newsletter.summary import load_own_picks
     from tests.helpers.factories import insert_media_item

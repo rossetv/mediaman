@@ -452,9 +452,7 @@ def _other_title(
         out["reason"] = out["why"] = None
         return out
     out["reason"] = rec.reason or None
-    out["why"] = pick_why(
-        rec.reason, rec.because_of, own=True, disliked=disliked_titles(conn, username)
-    )
+    out["why"] = pick_why(rec.reason, rec.because_of, disliked=disliked_titles(conn, username))
     return out
 
 

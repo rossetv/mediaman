@@ -587,9 +587,7 @@ def test_a_marked_file_costs_no_title_and_its_row_says_how_much_room_is_missing(
         engine = _live(world)
         [row] = engine.queue()
         assert (row.status, row.attention) == (QueueStatus.SEARCHING, NO_ROOM)
-        needs = downloads_space.Space(world.conn, engine).room(
-            row.key, row.title, row.ref, row.size_bytes
-        )
+        needs = downloads_space.Space(world.conn, engine).room(row.key, row.ref, row.size_bytes)
         assert needs["need"] == 3 * UNIT and needs["disk"]
 
 

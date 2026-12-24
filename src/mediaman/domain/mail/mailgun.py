@@ -32,7 +32,7 @@ class MailgunClient:
     _EU_BASE = "https://api.eu.mailgun.net"
     _US_BASE = "https://api.mailgun.net"
 
-    def __init__(self, domain: str, api_key: str, from_address: str, region: str = "eu") -> None:
+    def __init__(self, domain: str, api_key: str, from_address: str) -> None:
         # Defensive validation: a CR/LF/NUL in the configured ``from``
         # address would let an attacker who controlled the settings table
         # (e.g. via a stale admin session) inject arbitrary headers into
@@ -43,7 +43,7 @@ class MailgunClient:
         self._domain = domain
         self._api_key = api_key
         self._from = from_address
-        self._base = self._EU_BASE if region == "eu" else self._US_BASE
+        self._base = self._EU_BASE
         self._session = requests.Session()
         # Mailgun switches region per call, so the SafeHTTPClient is
         # instantiated without a base_url and the absolute URL is
@@ -142,10 +142,3 @@ class MailgunClient:
             raise rejected
         if last_error is not None:
             raise last_error
-
-    def is_reachable(self) -> bool:
-        try:
-            self.check_reachable()
-            return True
-        except (SafeHTTPError, RequestException):
-            return False

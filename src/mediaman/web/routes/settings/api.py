@@ -35,7 +35,6 @@ from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_
 from mediaman.domain.ai import claude
 from mediaman.domain.ai import client as openai_client
 from mediaman.domain.ai.call import PROVIDER_NAMES, get_provider
-from mediaman.domain.ai.models import current_model
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
@@ -124,9 +123,6 @@ _KEY_REFUSED: dict[str, Callable[[sqlite3.Connection, str], bool]] = {
     "anthropic": claude.key_refused,
 }
 
-#: The model settings, read back as the model that replaced a saved one.
-MODEL_KEYS = ("openai_model", "openai_search_model", "anthropic_model", "anthropic_search_model")
-
 
 @router.get("/api/settings")
 def api_get_settings(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
@@ -150,9 +146,6 @@ def api_get_settings(request: Request, admin: str = Depends(get_current_admin)) 
             message="Saved secrets couldn’t be read. Check the secret key.",
         )
     settings = _mask_encrypted_keys(plain, enc_keys)
-    for key in MODEL_KEYS:
-        if isinstance(settings.get(key), str):
-            settings[key] = current_model(str(settings[key]))
     return JSONResponse(settings)
 
 
