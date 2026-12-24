@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from mediaman.domain.library.catalog import folder_year
+from mediaman.web.repository.avatars import find_user_id as find_user_id
 
 STRONG_NO = -2
 
@@ -60,11 +61,6 @@ def suggestible(
     ]
     shown = [(row, level) for row, level in kept if level != STRONG_NO]
     return [row for row, _ in sorted(shown, key=lambda pair: pair[1] < 0)]
-
-
-def find_user_id(conn: sqlite3.Connection, username: str) -> int | None:
-    row = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
-    return row["id"] if row else None
 
 
 def set_level(

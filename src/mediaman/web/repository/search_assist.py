@@ -23,6 +23,7 @@ from mediaman.domain.ai.picks.taste import (
 from mediaman.domain.ai.picks.taste_portrait import portrait_prompt_block
 from mediaman.domain.ai.search import Taste
 from mediaman.shared.settings_reader import get_int_setting
+from mediaman.web.repository.avatars import find_user_id
 from mediaman.web.repository.library_query import ALL_SEASON_TYPES
 from mediaman.web.repository.seen_titles import covered_seasons
 from mediaman.web.repository.watch_progress import ContinueCard
@@ -57,9 +58,7 @@ CHAT = "chat"
 _SPACE_RE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
 
 
-def user_id_of(conn: sqlite3.Connection, username: str) -> int | None:
-    row = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
-    return row["id"] if row else None
+user_id_of = find_user_id
 
 
 # --- History switch ------------------------------------------------------------
