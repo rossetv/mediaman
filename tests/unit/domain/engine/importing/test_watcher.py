@@ -794,9 +794,7 @@ def test_a_warning_from_our_own_disk_holds_the_grab_without_blaming_the_release(
 ):
     gid = _grab(conn)
     _at(conn, gid, "queued")
-    client.finished = [
-        _job(status=JobStatus.WARNING, in_history=True, message="disk full", our_fault=True)
-    ]
+    client.finished = [_job(status=JobStatus.WARNING, in_history=True, message="disk full")]
     client.disk = (10**12, 0)
     make().poll()
     row = state.get_grab(conn, gid)
@@ -1780,8 +1778,7 @@ def _grab_of_another_film(conn):
 
 def _skipped_job(**kw):
     return _job(
-        status=JobStatus.WARNING, in_history=True, message="deleted COPY", our_fault=True,
-        duplicate=True, **kw,
+        status=JobStatus.WARNING, in_history=True, message="deleted COPY", duplicate=True, **kw
     )  # fmt: skip
 
 

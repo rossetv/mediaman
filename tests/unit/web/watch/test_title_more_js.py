@@ -30,9 +30,7 @@ def test_a_new_copy_is_said_once_with_play_first_and_can_be_pressed_as_no_good()
 
 
 def test_a_press_after_a_swap_that_is_over_starts_another() -> None:
-    assert _run("again") == {
-        step: ["Looking for another copy", 1] for step in ("done", "waiting", "limit")
-    }
+    assert _run("again") == {step: ["Looking for another copy", 1] for step in ("done", "waiting")}
 
 
 def test_where_there_is_no_other_copy_that_is_all_that_is_said() -> None:
