@@ -129,6 +129,12 @@ def holds() -> str | None:
     return stand.text if stand is not None and stand.holds else None
 
 
+def setting() -> bool:
+    """Whether NZBGet is being set right now: it restarts for it, and does not answer meanwhile."""
+    stand = _stand
+    return stand is not None and stand.state == "setting"
+
+
 def done() -> str:
     """What was set in NZBGet a moment ago, as a sentence; "" when nothing was."""
     return _done[0] if _done[0] and time.monotonic() - _done[1] < _TOLD_S else ""
