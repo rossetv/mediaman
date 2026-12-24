@@ -316,7 +316,7 @@
   function draw(el, args) {
     var s = {
       el: el, args: args || {}, gone: false, data: null, now: null, parts: null, season: null,
-      seasons: {}, ahead: {}, turn: 0, presses: 0, pressedAt: 0, starts: 0, failing: 0, deafTill: 0,
+      seasons: {}, ahead: {}, turn: 0, presses: 0, pressedAt: 0, starts: 0, deafTill: 0,
     };
     el.mmTitle = s;
     titles.push(s);

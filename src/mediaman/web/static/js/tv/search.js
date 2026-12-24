@@ -996,7 +996,7 @@
     now = s;
     // Its own box: the shell moves the screen in by the screen's own class.
     var page = el.appendChild(element('div', 'tv-search'));
-    var left = s.left = page.appendChild(element('div', 'tv-f-left'));
+    var left = page.appendChild(element('div', 'tv-f-left'));
     var line = TV.focus.row(left.appendChild(element('div', 'tv-f-field')), { beyond: fromLeft });
     var field = s.field = document.createElement('input');
     var attrs = { type: 'search', inputmode: 'none', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off',

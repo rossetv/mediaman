@@ -571,7 +571,7 @@ const scenarios = {
   async limitWords() {
     const said = async (goesOn, left, need = 60) => {
       const p = await page((s) => {
-        s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: need * GB, allow_bytes: 250 * GB, allow_gb: 250, goes_on: goesOn, left_bytes: left * GB }];
+        s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: need * GB, allow_gb: 250, goes_on: goesOn, left_bytes: left * GB }];
       });
       await p.open();
       return p.notices('storage')[0];
@@ -592,7 +592,7 @@ const scenarios = {
 
   async allow() {
     const p = await page((s) => {
-      s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_bytes: 250 * GB, allow_gb: 250, seen: SEEN }];
+      s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_gb: 250, seen: SEEN }];
     });
     await p.open();
     const before = p.notices('storage');
