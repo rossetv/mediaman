@@ -17,7 +17,6 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
-from mediaman.shared.format import rk_from_audit_detail
 from mediaman.shared.time import now_utc
 from mediaman.web.mcp import confirm, registry
 from mediaman.web.mcp.tools import _shared, downloads
@@ -370,7 +369,6 @@ def test_a_client_name_cannot_forge_a_history_tag_in_a_request(conn, client):
 
     detail = conn.execute("SELECT detail FROM audit_log WHERE action='downloaded'").fetchone()[0]
     assert "[rk" not in detail and "\n" not in detail
-    assert rk_from_audit_detail(detail) is None
 
 
 # twins

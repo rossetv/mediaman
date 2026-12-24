@@ -99,13 +99,13 @@ def test_a_delete_by_hand_waits_only_while_an_import_is_being_applied(conn):
 
     assert refused.value.error == "library_not_moved_in"
     assert "being brought in" in str(refused.value.message)
-    assert not library_still_in_arr(conn)
+    assert not library_still_in_arr()
 
 
 def test_of_two_imports_the_first_to_end_leaves_the_hold(conn):
     with applying_an_import():
         with pytest.raises(RuntimeError), applying_an_import():
             raise RuntimeError
-        held = library_still_in_arr(conn)
+        held = library_still_in_arr()
 
-    assert held and not library_still_in_arr(conn)
+    assert held and not library_still_in_arr()

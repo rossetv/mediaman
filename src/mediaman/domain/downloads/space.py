@@ -146,7 +146,7 @@ class Space:
 
     @cached_property
     def _room_is_made(self) -> bool:
-        return self._config.mode == "on" and not library_still_in_arr(self._conn)
+        return self._config.mode == "on" and not library_still_in_arr()
 
     @cached_property
     def _folders(self) -> dict[str, str]:

@@ -443,7 +443,7 @@ def test_nothing_is_deleted_only_while_an_import_is_being_applied(tmp_path, monk
         pass
 
     def watch(phase, done, total):
-        held.append(library_still_in_arr(conn))
+        held.append(library_still_in_arr())
 
     def restart_at_the_third(phase, done, total):
         watch(phase, done, total)
@@ -452,12 +452,12 @@ def test_nothing_is_deleted_only_while_an_import_is_being_applied(tmp_path, monk
 
     with pytest.raises(Restarted):
         service.apply(conn, SECRET_KEY, None, RADARR, restart_at_the_third)
-    during_a_cut_off_import, after_it = set(held), library_still_in_arr(conn)
+    during_a_cut_off_import, after_it = set(held), library_still_in_arr()
     held.clear()
     service.apply(conn, SECRET_KEY, SONARR, None, watch)
 
     assert (during_a_cut_off_import, set(held)) == ({True}, {True})
-    assert (after_it, library_still_in_arr(conn)) == (False, False)
+    assert (after_it, library_still_in_arr()) == (False, False)
     conn.close()
 
 

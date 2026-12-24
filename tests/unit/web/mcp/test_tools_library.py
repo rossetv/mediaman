@@ -22,7 +22,6 @@ from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
-from mediaman.shared.format import rk_from_audit_detail
 from mediaman.web.mcp import confirm, registry
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared, library
@@ -1044,8 +1043,8 @@ def test_a_client_name_cannot_forge_a_history_tag_or_a_line(conn, admin):
 
     kept = conn.execute("SELECT detail FROM audit_log WHERE action='snoozed'").fetchone()[0]
     deleted = conn.execute("SELECT detail FROM audit_log WHERE action='deleted'").fetchone()[0]
-    assert rk_from_audit_detail(deleted) == "rk1"
-    assert rk_from_audit_detail(kept) is None
+    assert deleted.count("[rk:") == 1 and "[rk:rk1]" in deleted
+    assert "[rk:" not in kept
     for detail in (kept, deleted):
         assert "\n" not in detail and "[rk:999" not in detail and len(detail) < 200
     assert "\n" not in named and "[" not in named and "]" not in named and len(named) < 100

@@ -934,7 +934,7 @@ class DeletionExecutor:
         """
         now = now_utc()
         if not self._dry_run:
-            if library_still_in_arr(self._conn):
+            if library_still_in_arr():
                 logger.warning(
                     "engine.delete.import_running — a library is being brought in; deleting nothing"
                 )
