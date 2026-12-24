@@ -327,7 +327,7 @@ def test_episode_groups_are_listed_and_one_groups_order_is_read() -> None:
         }
 
     client, _ = _client(route)
-    assert client.episode_groups(42) == (EpisodeGroupSummary("g1", "Absolute", 2, 5, 1),)
+    assert client.episode_groups(42) == (EpisodeGroupSummary("g1", "Absolute", 2, 5),)
     group = client.episode_group("g1")
     assert [(e.tmdb_episode_id, e.group_order, e.episode_order) for e in group.episodes] == [
         (11, 1, 0),
