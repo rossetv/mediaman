@@ -84,15 +84,14 @@
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
 
-  /* What is said where the library's folder waits for an admin, not for a disk: it is empty, or
-   * takes no writing; '' where it does not. *item.asks* is {folder, page, unwritable}: the page an
-   * admin says it on, '' to a viewer, who is not told which of the two it is. */
+  /* What is said where the library's folder waits for an admin, not for a disk: it takes no
+   * writing; '' where it does not. *item.asks* is {folder, page}: the page an admin says it on,
+   * '' to a viewer, who is not told what is wrong. */
   function waitsFor(item) {
     var asks = item.asks;
     if (!asks) return '';
     if (!asks.page) return 'An admin has to look at the library first.';
-    if (asks.unwritable) return 'mediaman can’t write to the ' + asks.folder + ' folder. Check its permissions.';
-    return 'The ' + asks.folder + ' folder is empty. Say whether its disk is connected.';
+    return 'mediaman can’t write to the ' + asks.folder + ' folder. Check its permissions.';
   }
 
   /* Said to a viewer of a title that is here, but that Plex has under another; as on the title's page. */

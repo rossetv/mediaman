@@ -436,13 +436,11 @@ def test_a_failed_copy_waiting_its_turn_says_it_failed_and_that_another_is_looke
     assert "failed" in said and "turn comes" in said
 
 
-def test_a_title_of_an_empty_folder_waits_for_a_yes_and_not_for_an_absent_disk() -> None:
-    told = _run("emptyFolder")
-    words = "The films folder is empty. Say whether its disk is connected."
+def test_a_title_of_an_unwritable_folder_waits_for_an_admin_and_not_for_an_absent_disk() -> None:
+    told = _run("unwritableFolder")
+    words = "mediaman can’t write to the films folder. Check its permissions."
     assert (told["sub"], told["facts"]) == (words, words)
-    theirs = "An admin has to look at the library first."
-    assert (told["viewers"], told["viewersUnwritable"]) == (theirs, theirs)
-    assert told["unwritable"] == "mediaman can’t write to the films folder. Check its permissions."
+    assert told["viewers"] == "An admin has to look at the library first."
 
 
 def test_a_size_under_a_gigabyte_is_said_in_megabytes() -> None:

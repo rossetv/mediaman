@@ -38,8 +38,7 @@ def pages(conn: sqlite3.Connection) -> dict[str, Asks]:
         first = min(users, key=lambda s: s["kind"] == "anime", default=None)
         page = f"settings/files/library-{first['plex_library_id']}" if first else "settings/files"
         folder = _FOLDERS[(first or root)["kind"]]
-        # downloads/say.js still reads `unwritable`, which is true of every one.
-        found[root["path"]] = Asks(folder, page, unwritable=True)
+        found[root["path"]] = Asks(folder, page)
     return found
 
 

@@ -671,7 +671,7 @@ def test_an_emailed_link_says_of_a_folder_that_waits_what_a_viewer_is_told_elsew
 
     linked = engine_status(conn, fake, FILM, None)
 
-    assert linked["asks"] == {"folder": "films", "page": "", "unwritable": False}
+    assert linked["asks"] == {"folder": "films", "page": ""}
     if how == "held":
         assert linked["stuck"] == "disk"  # what the page words the folder by
 

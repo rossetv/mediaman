@@ -26,4 +26,4 @@ def test_a_folder_not_writable_is_called_by_the_library_that_keeps_it(
     presence.choose(conn, lambda _: False, [str(path)])
 
     page = f"settings/files/library-{len(kinds)}"
-    assert asking.pages(conn) == {str(path): Asks(folder, page, unwritable=True)}
+    assert asking.pages(conn) == {str(path): Asks(folder, page)}

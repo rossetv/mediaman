@@ -769,7 +769,6 @@ def test_a_season_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
     assert _seasons(client, who)[2]["part"]["asks"] == {
         "folder": "anime",
         "page": page,
-        "unwritable": False,
     }
 
 

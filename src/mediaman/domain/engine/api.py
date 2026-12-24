@@ -320,8 +320,6 @@ class Asks:
     folder: str
     #: The page of Settings where it is chosen again.
     page: str
-    #: Always true: no other folder is told of this way.
-    unwritable: bool = False
 
 
 @dataclass(frozen=True)
