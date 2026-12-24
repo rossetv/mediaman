@@ -19,11 +19,12 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from tests.nzbget.plex import Plex
-from tests.nzbget.usenet import API_KEY, Usenet
+from tests.nzbget.usenet import API_KEY, Post, Usenet, video
 
 IMAGE = (
     "nzbgetcom/nzbget:v26.3@sha256:f451d98066cbc0c108146420a61a60f7638de50e067738951461e0105eeaa56d"
@@ -49,6 +50,35 @@ def wait_until[T](what: str, ready: Callable[[], T], seconds: float = 60) -> T:
         time.sleep(0.25)
 
 
+def files_of(library: Path, title: str) -> dict[str, int]:
+    """Every file under the title's folder, whatever it is, with its size."""
+    found = {}
+    for folder in library.glob(f"{title}*"):
+        for at, _, names in os.walk(folder):
+            for name in names:
+                try:
+                    found[os.path.join(at, name)] = os.stat(os.path.join(at, name)).st_size
+                except FileNotFoundError:
+                    continue
+    return found
+
+
+def read(path: Path) -> bytes | None:
+    """What the file holds; None while there is none at that name."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def copying(library: Path, title: str, film: bytes) -> bool:
+    """Whether a copy of *film* is part way into the title's folder, under a name of its own."""
+    return any(
+        0 < size < len(film) and not at.endswith(".mkv")
+        for at, size in files_of(library, title).items()
+    )
+
+
 def _docker(*args: str, check: bool = True) -> str:
     done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=300)
     if check and done.returncode:
@@ -58,6 +88,11 @@ def _docker(*args: str, check: bool = True) -> str:
 
 def _resize(disk: Path, size: int) -> None:
     subprocess.run(["sudo", "mount", "-o", f"remount,size={size}", str(disk)], check=True)
+
+
+def _mount(disk: Path) -> None:
+    options = f"size={DISK_BYTES},uid={os.getuid()},gid={os.getgid()},mode=755"
+    subprocess.run(["sudo", "mount", "-t", "tmpfs", "-o", options, "tmpfs", disk], check=True)
 
 
 def _free_port() -> int:
@@ -243,7 +278,8 @@ class Mediaman:
         return sessions
 
     def start(self, *how: str, under: Sequence[str] = ()) -> None:
-        """Start it, *under* another command where given."""
+        """Start it, *under* another command where given; *how* is one of ``tests.nzbget.app``'s."""
+        self.how = how
         with self.log.open("ab") as log:
             self.process = subprocess.Popen(
                 [*under, sys.executable, "-m", "tests.nzbget.app", self.usenet.url, *how],
@@ -279,6 +315,21 @@ class Mediaman:
             ).fetchall()
         return [(path.rpartition("/")[2], size) for path, size in rows]
 
+    def has_item(self, media_id: int) -> bool:
+        """Whether the library has read the film or season Plex keys so."""
+        with contextlib.closing(sqlite3.connect(self.data / "mediaman.db", timeout=30)) as conn:
+            found = conn.execute("SELECT 1 FROM media_items WHERE id = ?", (str(media_id),))
+            return found.fetchone() is not None
+
+    def grab_state(self, release: str) -> str | None:
+        """Where the download of the release stands, as the database has it."""
+        with contextlib.closing(sqlite3.connect(self.data / "mediaman.db", timeout=30)) as conn:
+            found = conn.execute(
+                "SELECT state FROM engine_grabs WHERE release_title = ? ORDER BY id DESC",
+                (release,),
+            ).fetchone()
+        return None if found is None else str(found[0])
+
     def get(self, path: str, who: str = "amy") -> tuple[int, dict[str, Any]]:
         return self._ask("GET", path, None, who)
 
@@ -302,27 +353,25 @@ class Rig:
         self.films, self.tv = folder / "films", folder / "tv"
         for made in (self.films, self.tv, folder / "downloads"):
             made.mkdir()
-        # The films and what NZBGet still fetches each have a small disk of their own, which a test
+        # Each library and what NZBGet still fetches have a small disk of their own, which a test
         # can fill. The shows' downloads have another, so that a show is copied into its library
-        # and a film only renamed.
-        self.disks = [self.films, folder / "downloads", self.tv / ".mediaman-incoming"]
+        # and a film only renamed. In this order each is mounted, inside what comes before it.
+        self.disks = [self.films, folder / "downloads", self.tv, self.tv / ".mediaman-incoming"]
         for disk in self.disks:
             disk.mkdir(exist_ok=True)
-            options = f"size={DISK_BYTES},uid={os.getuid()},gid={os.getgid()},mode=755"
-            subprocess.run(
-                ["sudo", "mount", "-t", "tmpfs", "-o", options, "tmpfs", disk], check=True
-            )
+            _mount(disk)
         self.usenet = Usenet()
         self.nzbget = Nzbget(folder, self.usenet.news_port)
         self.plex = Plex(self.films, self.tv, self.usenet)
         self.app = Mediaman(folder, self.usenet, self.plex)
 
     def close(self) -> None:
-        self.app.stop()
+        # One run some other way may be hanging on purpose, and would not stop.
+        self.app.kill() if self.app.how else self.app.stop()
         self.nzbget.close()
         self.plex.close()
         self.usenet.close()
-        for disk in self.disks:
+        for disk in reversed(self.disks):
             subprocess.run(["sudo", "umount", "-l", disk], check=False)
 
     def set_up(self) -> None:
@@ -398,16 +447,84 @@ class Rig:
         except AssertionError as exc:
             raise AssertionError(f"{exc}; it stands at {last[0]}") from None
 
+    def wants_room(self, title: str) -> bool:
+        row = self.row(title)
+        return row is not None and (
+            row["state"] == "waiting_for_space" or row.get("stuck") == "room"
+        )
+
+    # --- a copy that is in, and another to come ---
+
+    def first_film(self, tmdb_id: int, title: str) -> Path:
+        """A 720p copy of the film, in the library; where its file is."""
+        ids = self.usenet.film(tmdb_id, title, 2012, 90)
+        name = f"{title.replace(' ', '.')}.2012.720p.WEB-DL.x264-MADEUP"
+        self.usenet.post(Post(name, ids, {f"{name}.mkv": video(90, "gray")}))
+        self.get_film(tmdb_id, title)
+        self.shows(title, "ready")
+        self.nothing_left(name)
+        [path] = files_of(self.films, title)
+        return Path(path)
+
+    def first_episode(self, tmdb_id: int, title: str) -> Path:
+        """A 720p copy of the show's one episode, in the library; where its file is."""
+        ids = self.usenet.show(tmdb_id, title, 2012, 30, {1: 1})
+        name = f"{title.replace(' ', '.')}.S01E01.720p.WEB-DL.x264-MADEUP"
+        self.usenet.post(Post(name, {**ids, "season": "1"}, {f"{name}.mkv": video(30, "gray")}))
+        self.get_season(tmdb_id, title, 1)
+        self.shows(title, "ready")
+        self.nothing_left(name)
+        [path] = files_of(self.tv, title)
+        return Path(path)
+
+    def post_newer(self, ids: dict[str, str], name: str, content: bytes) -> Post:
+        """A release the feed lists as just posted."""
+        return self.usenet.post(Post(name, ids, {f"{name}.mkv": content}, posted=datetime.now(UTC)))
+
+    def kill_once(self, there: Callable[[], object]) -> None:
+        """Kill mediaman as soon as *there*, looked at without a pause."""
+        ends = time.monotonic() + 90
+        while not there():
+            assert time.monotonic() < ends, "the moment to kill it never came"
+        self.app.kill()
+
+    def is_whole(self, library: Path, title: str, name: str, film: bytes) -> None:
+        """The title is in, once, by the disk, the database, NZBGet and the page."""
+        self.shows(title, "ready", 120)
+        self.nothing_left(name)
+        held = [v for at, v in self.library(library).items() if at.startswith(title)]
+        assert held == [film]
+        [(path, size)] = files_of(library, title).items()
+        assert self.app.recorded(title) == [(os.path.basename(path), size)]
+        assert self.usenet.fetched[name] == 1
+
     # --- what is on disk ---
 
     @contextlib.contextmanager
     def full(self, disk: Path, free: int = 16384) -> Iterator[None]:
         """That disk with only so many bytes free."""
-        _resize(disk, shutil.disk_usage(disk).used + free)
+        for tries_left in (4, 3, 2, 1, 0):
+            try:
+                _resize(disk, shutil.disk_usage(disk).used + free)
+                break
+            except subprocess.CalledProcessError:
+                # Written to since it was measured: it cannot be made smaller than it holds.
+                if not tries_left:
+                    raise
+                time.sleep(0.3)
         try:
             yield
         finally:
             _resize(disk, DISK_BYTES)
+
+    @contextlib.contextmanager
+    def unmounted(self, library: Path) -> Iterator[None]:
+        """That library as one whose disk is not mounted: its folder there, with nothing in it."""
+        _mount(library)
+        try:
+            yield
+        finally:
+            subprocess.run(["sudo", "umount", "-l", library], check=True)
 
     def library(self, folder: Path) -> dict[str, bytes]:
         """Each video in a library, the downloads in it left out, by its path there."""

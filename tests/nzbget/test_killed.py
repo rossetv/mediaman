@@ -2,52 +2,17 @@
 
 from __future__ import annotations
 
-import os
-import time
-from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from tests.nzbget.rig import Rig, wait_until
+from tests.nzbget.rig import Rig, files_of, wait_until
 from tests.nzbget.usenet import Post, larger, video
 
 pytestmark = pytest.mark.nzbget
 
 #: A copy this large takes long enough to be cut short.
 LARGE = 60 * 1024 * 1024
-
-
-def _files_of(library: Path, title: str) -> dict[str, int]:
-    """Every file under the title's folder, whatever it is, with its size."""
-    found = {}
-    for folder in library.glob(f"{title}*"):
-        for at, _, names in os.walk(folder):
-            for name in names:
-                try:
-                    found[os.path.join(at, name)] = os.stat(os.path.join(at, name)).st_size
-                except FileNotFoundError:
-                    continue
-    return found
-
-
-def _kill_once(rig: Rig, there: Callable[[], bool]) -> None:
-    ends = time.monotonic() + 60
-    while not there():
-        assert time.monotonic() < ends, "the moment to kill it never came"
-    rig.app.kill()
-
-
-def _is_whole(rig: Rig, library: Path, title: str, name: str, film: bytes) -> None:
-    """The title is in, once, by the disk, the database, NZBGet and the page."""
-    rig.shows(title, "ready", 90)
-    rig.nothing_left(name)
-    held = [v for at, v in rig.library(library).items() if at.startswith(title)]
-    assert held == [film]
-    [(path, size)] = _files_of(library, title).items()
-    assert rig.app.recorded(title) == [(os.path.basename(path), size)]
-    assert rig.usenet.fetched[name] == 1
 
 
 def test_killed_during_the_copy(rig: Rig):
@@ -58,13 +23,13 @@ def test_killed_during_the_copy(rig: Rig):
     rig.get_season(221, "Brass Pigeon", 1)
 
     def copying() -> bool:
-        return any(0 < size < len(film) for size in _files_of(rig.tv, "Brass Pigeon").values())
+        return any(0 < size < len(film) for size in files_of(rig.tv, "Brass Pigeon").values())
 
-    _kill_once(rig, copying)
+    rig.kill_once(copying)
     assert copying(), "the copy was over before mediaman was"
     rig.app.start()
 
-    _is_whole(rig, rig.tv, "Brass Pigeon", name, film)
+    rig.is_whole(rig.tv, "Brass Pigeon", name, film)
 
 
 def test_killed_after_the_rename(rig: Rig):
@@ -73,11 +38,11 @@ def test_killed_after_the_rename(rig: Rig):
     rig.usenet.post(Post(name, ids, {f"{name}.mkv": video(90, "brown")}))
     rig.get_film(121, "Copper Finch")
 
-    _kill_once(rig, lambda: bool(_files_of(rig.films, "Copper Finch")))
+    rig.kill_once(lambda: bool(files_of(rig.films, "Copper Finch")))
     print("recorded when killed:", rig.app.recorded("Copper Finch"))
     rig.app.start()
 
-    _is_whole(rig, rig.films, "Copper Finch", name, video(90, "brown"))
+    rig.is_whole(rig.films, "Copper Finch", name, video(90, "brown"))
 
 
 def test_killed_after_the_record(rig: Rig):
@@ -86,11 +51,11 @@ def test_killed_after_the_record(rig: Rig):
     rig.usenet.post(Post(name, ids, {f"{name}.mkv": video(90, "pink")}))
     rig.get_film(122, "Velvet Anchor")
 
-    _kill_once(rig, lambda: rig.app.recorded("Velvet Anchor"))
+    rig.kill_once(lambda: rig.app.recorded("Velvet Anchor"))
     print("in NZBGet when killed:", rig.nzbget.has(name))
     rig.app.start()
 
-    _is_whole(rig, rig.films, "Velvet Anchor", name, video(90, "pink"))
+    rig.is_whole(rig.films, "Velvet Anchor", name, video(90, "pink"))
 
 
 def test_killed_before_the_job_is_cleared_from_nzbget(rig: Rig):
@@ -106,25 +71,17 @@ def test_killed_before_the_job_is_cleared_from_nzbget(rig: Rig):
     assert rig.nzbget.history(name)
     rig.app.start()
 
-    _is_whole(rig, rig.films, "Amber Turnip", name, video(90, "gold"))
+    rig.is_whole(rig.films, "Amber Turnip", name, video(90, "gold"))
 
 
 def _with_a_first_copy(rig: Rig, tmdb_id: int, title: str) -> tuple[Path, str]:
-    """A film that is in, and a better copy of it for the indexer to post; where its file is."""
-    ids = rig.usenet.film(tmdb_id, title, 2012, 90)
+    """A film that is in, and the name a better copy of it is posted under; where its file is."""
     stem = title.replace(" ", ".")
-    first, better = f"{stem}.2012.720p.WEB-DL.x264-MADEUP", f"{stem}.2012.1080p.BluRay.x264-MADEUP"
-    rig.usenet.post(Post(first, ids, {f"{first}.mkv": video(90, "gray")}))
-    rig.get_film(tmdb_id, title)
-    rig.shows(title, "ready")
-    rig.nothing_left(first)
-    [path] = _files_of(rig.films, title)
-    return Path(path), better
+    return rig.first_film(tmdb_id, title), f"{stem}.2012.1080p.BluRay.x264-MADEUP"
 
 
 def _post_better(rig: Rig, tmdb_id: int, name: str) -> None:
-    ids = {"imdbid": f"tt{tmdb_id:07d}"}
-    rig.usenet.post(Post(name, ids, {f"{name}.mkv": _better()}, posted=datetime.now(UTC)))
+    rig.post_newer({"imdbid": f"tt{tmdb_id:07d}"}, name, _better())
 
 
 def _better() -> bytes:
@@ -134,10 +91,10 @@ def _better() -> bytes:
 def _is_replaced(rig: Rig, title: str, name: str) -> None:
     wait_until(
         "the better copy alone",
-        lambda: list(_files_of(rig.films, title).values()) == [len(_better())],
+        lambda: list(files_of(rig.films, title).values()) == [len(_better())],
         90,
     )
-    _is_whole(rig, rig.films, title, name, _better())
+    rig.is_whole(rig.films, title, name, _better())
 
 
 @pytest.mark.parametrize("call", ["rename", "renameat2"])
@@ -153,12 +110,12 @@ def test_killed_as_a_better_copy_takes_the_name_of_the_first(rig: Rig, call: str
     _post_better(rig, tmdb_id, better)
 
     def is_in() -> bool:
-        return _files_of(rig.films, title).get(str(path)) == len(_better())
+        return files_of(rig.films, title).get(str(path)) == len(_better())
 
     wait_until("the better copy", lambda: rig.app.process.poll() is not None or is_in(), 90)
     if rig.app.process.poll() is None:
         pytest.skip(f"it takes the name with no {call}")
-    print("left when killed:", _files_of(rig.films, title))
+    print("left when killed:", files_of(rig.films, title))
     rig.app.start()
 
     _is_replaced(rig, title, better)
@@ -169,7 +126,7 @@ def test_killed_after_a_better_copy_took_the_name_of_the_first(rig: Rig):
     _post_better(rig, 126, better)
 
     # The name is free for a moment, with the old file moved aside.
-    _kill_once(rig, lambda: _files_of(rig.films, "Linen Compass").get(str(path)) == len(_better()))
+    rig.kill_once(lambda: files_of(rig.films, "Linen Compass").get(str(path)) == len(_better()))
     print("recorded when killed:", rig.app.recorded("Linen Compass"))
     rig.app.start()
 
