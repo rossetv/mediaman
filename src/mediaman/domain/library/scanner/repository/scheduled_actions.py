@@ -23,7 +23,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from mediaman.domain.engine.importing.plex_scan import plan_removed
 from mediaman.domain.eviction.removing import hanging_rows
 from mediaman.domain.library.scanner.repository._protection import (
     cleanup_expired_show_snoozes,
@@ -841,6 +840,8 @@ def _audit_removal(
         season_number=row.season_number,
         title=row.title or "",
     )
+    from mediaman.domain.engine.importing.plex_scan import plan_removed
+
     plan_removed(
         conn, row.media_type or "", row.file_path, row.removed_paths or tracked_paths(row) or ()
     )

@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mediaman.domain.downloads.notifications import record_download_notification
-from mediaman.domain.engine.importing.plex_scan import plan_removed
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
@@ -374,6 +373,8 @@ def finalise_delete_in_tx(
             season_number=snapshot.season_number,
             title=snapshot.title,
         )
+        from mediaman.domain.engine.importing.plex_scan import plan_removed
+
         plan_removed(
             conn,
             snapshot.media_type,

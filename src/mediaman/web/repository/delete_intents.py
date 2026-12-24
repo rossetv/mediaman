@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.importing.plex_scan import plan_removed
 from mediaman.domain.eviction import aside
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.removal import RemovalItem, engine_targets, forget_gone
@@ -390,6 +389,8 @@ def _reconcile_one_intent(
                     title=item["title"],
                 )
                 if not on_disk:
+                    from mediaman.domain.engine.importing.plex_scan import plan_removed
+
                     plan_removed(
                         conn, item["media_type"], item["file_path"], intent_files(intent) or ()
                     )
