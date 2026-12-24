@@ -155,28 +155,29 @@ def test_a_folder_that_takes_no_writing_is_told_so_and_not_called_away(conn, lib
     assert (presence.unmarked(conn), presence.away(conn)) == ([], [])
 
 
-@pytest.mark.parametrize("holds", [False, True])
-def test_a_folder_on_the_disk_of_the_database_is_told_of_and_used(conn, library, holds):
-    if holds:
-        (library / "Show").mkdir()
-    presence.choose(conn, mark_root, [str(library)])
-
-    assert _said(conn) == [presence.SHARED.format(folders=library, verb="is")]
-    assert presence.away(conn) == []
-
-
-@pytest.mark.parametrize("ours", [False, True], ids=["disk of its own", "our disk"])
-def test_several_folders_chosen_together_get_one_line(conn, library, monkeypatch, ours):
-    monkeypatch.setattr(presence, "_is_on_our_disk", lambda *_: ours)
+@pytest.mark.parametrize(
+    ("holds", "said"),
+    [
+        ((False,), ["Your library folder is empty now. New titles go there."]),
+        ((False, False), ["Your library folders are empty now. New titles go there."]),
+        ((True, False), ["One of your library folders is empty now. New titles go there."]),
+        ((True,), []),
+    ],
+)
+def test_nothing_is_said_of_chosen_folders_but_that_some_are_empty(conn, library, holds, said):
+    # tmp_path is on the database's own disk, which is nothing to tell of.
     films = library.with_name("films")
     films.mkdir()
-    store.add_root_folder(conn, "movie", str(films), ISO)
-    presence.choose(conn, mark_root, [str(library), str(films)])
+    folders = [library, films][: len(holds)]
+    if len(folders) > 1:
+        store.add_root_folder(conn, "movie", str(films), ISO)
+    for folder, has in zip(folders, holds, strict=True):
+        if has:
+            (folder / "Title").mkdir()
+    presence.choose(conn, mark_root, [str(f) for f in folders])
 
-    [line] = _said(conn)
-
-    assert str(library) in line and str(films) in line
-    assert ("same disk" in line, "empty" in line) == (ours, not ours)
+    assert _said(conn) == said
+    assert presence.away(conn) == []
 
 
 def test_a_disk_that_came_back_over_a_chosen_mount_point_is_there_once_its_last_title_is_removed(
