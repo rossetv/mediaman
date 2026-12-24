@@ -338,12 +338,12 @@
 .dl-chip__n { flex: none; min-width: 18px; margin-left: 8px; padding: 0 5px; border-radius: var(--r-pill); font-size: calc(11rem / 17); line-height: 1.65; text-align: center; background: var(--s4); }
 .dl-chip__n[hidden] { display: none; }
 @media (max-width: 420px) { .dl-chip:is(.is-on, .is-ready, .is-stopped, .is-off) { padding-right: 10px; } }
-/* On a phone the storage meter gives way while the control has something to say. */
+/* On a phone the storage meter beside it keeps its figure: the ring or the mark says it alone. */
 @media (max-width: 699.98px) {
-  .nav-end:has(> .dl-chip.has-say) > .space-meter { display: none; }
-  .nav-end:has(> .dl-chip.has-say) { min-width: 0; }
+  .nav-end:has(> .space-meter) > .dl-chip { padding: 0 9px; }
+  .nav-end:has(> .space-meter) > .dl-chip > :is(.dl-chip__say, .dl-chip__n) { display: none; }
 }
-/* Narrower still, the count goes, and on the narrowest the word too: the ring alone says it. */
+/* With no meter, the narrow phone drops the count, and the narrowest the word too. */
 @media (max-width: 359.98px) { .dl-chip__n { display: none; } }
 @media (max-width: 339.98px) {
   .dl-chip.has-say .dl-chip__say { display: none; }
