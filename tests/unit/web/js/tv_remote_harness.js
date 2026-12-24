@@ -2023,6 +2023,37 @@ const scenarios = {
     out.push(p.trail());
     return { out, page: p.heardByPage, mark: p.history.state.mm };
   },
+  async backChooser() {
+    const p = await page();
+    await p.open();
+    await p.openTracks();
+    const now = () => ({ ...p.trail(), chooser: !!p.$('.player-av') && p.seen('.player-av') });
+    const out = [now()];
+    await p.step(-1);
+    await p.pass(400);
+    out.push(now());
+    await p.openTracks();
+    p.key('.player-av', 'Escape');
+    await p.pass(400);
+    out.push(now());
+    await p.openTracks();
+    await p.press('[data-close]');
+    await p.pass(400);
+    out.push(now());
+    return { out, page: p.heardByPage };
+  },
+  async restartSaid() {
+    const subtitles = [{ id: '11', label: 'English' }, { id: '12', label: 'Deutsch' }];
+    const out = [];
+    for (const [audios, text] of [[1, ['11', '12']], [2, ['11', '12']], [1, ['11']]]) {
+      const play = aPlay({ audio_tracks: AUDIO.slice(0, audios), subtitle_tracks: subtitles, text_subtitles: text, subtitle_burned: false });
+      const p = await page({ tvs: [aTv({ play })] });
+      await p.open();
+      await p.openTracks();
+      out.push(p.$('.player-av-foot').textContent);
+    }
+    return out;
+  },
   async closedOtherwise() {
     const p = await page();
     await p.open();

@@ -840,6 +840,11 @@ def _audit_removal(
         season_number=row.season_number,
         title=row.title or "",
     )
+    from mediaman.domain.engine.importing.plex_scan import plan_removed
+
+    plan_removed(
+        conn, row.media_type or "", row.file_path, row.removed_paths or tracked_paths(row) or ()
+    )
     return audit_id
 
 

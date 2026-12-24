@@ -20,7 +20,7 @@
  *                                     or a fetch where the next episode waits for it)
  *   POST /api/watch/ratings/ask/<key>  (in the last credits or at the end, the place saved:
  *                                     whether to ask for a rating)
- *   POST /api/cast/stream             {rating_key, quality, audio, subtitle, page, asked_s} → {stream_id,
+ *   POST /api/cast/stream             {rating_key, quality, audio, subtitle, page, asked_s, text_tracks?} → {stream_id,
  *                                     url, audio, subtitle, audio_tracks, subtitle_tracks, loud} (a stream
  *                                     for a TV; watch/play-on.js)
  *   GET  /api/watch/tracks/<key>      (whether a choice of tracks is kept for the title, and the defaults,
@@ -1573,10 +1573,11 @@
     if (lastStart) lastStart.abort();
   }
 
-  /* The start asked for: for this video, or for a TV of the browser's own, which takes nothing
-     said of what this browser plays or draws. */
-  function startBody(forTv) {
-    var here = !away && !forTv;
+  /* The start asked for: for this video, or for a TV of the browser's own, by *toWay*, which takes
+     nothing said of what this browser plays or draws. */
+  function startBody(toWay) {
+    var here = !away && !toWay;
+    var way = away ? away.way : toWay;
     var body = {
       rating_key: item.rating_key,
       quality: asked(),
@@ -1585,6 +1586,8 @@
     };
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
+    /* A Chromecast shows a text subtitle as a track of its own. */
+    if (way && way.id === 'cast') body.text_tracks = true;
     if (here) body.decodes = decodes();
     if (here && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
     /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
@@ -5150,7 +5153,7 @@
        comes from the stop. */
     mine.abort = new AbortController();
     late = setTimeout(function () { mine.abort.abort(); }, START_WAIT_MS);
-    var started = MM.api.post(CAST_URL, Object.assign(startBody(true), { quality: asks }), { signal: mine.abort.signal });
+    var started = MM.api.post(CAST_URL, Object.assign(startBody(mine.way), { quality: asks }), { signal: mine.abort.signal });
     return Promise.all([stopped, started]).then(function (both) {
       var data = both[1];
       at = both[0];
@@ -5181,6 +5184,13 @@
       saved_s: anew,
       duration_s: data.duration_s || item.duration_s,
       paused: paused,
+      quality: data.quality,
+      audio: data.audio,
+      subtitle: data.subtitle,
+      subtitle_tracks: data.subtitle_tracks,
+      subtitle_vtt: data.subtitle_vtt,
+      text_subtitles: data.text_subtitles,
+      text_subtitles_windowed: data.text_subtitles_windowed,
       title: titleNow(),
     };
   }
@@ -5213,6 +5223,8 @@
     takeQualities(data);
     takeTracks(data);
     keepWith();
+    // Again: a Chromecast names its tracks only once it has been told what the title has.
+    showTracks();
     swapping = false;
     render();
     showAway();
@@ -5247,10 +5259,13 @@
     swapping = true;
     away.play.load(stream).then(function () {
       if (gen !== generation) return;
+      // Another, where the TV had to have the subtitle drawn into its picture.
+      streamId = stream.stream_id;
       /* Moved on meanwhile. */
       if (pendingStart !== null && Math.abs(pendingStart - stream.position_s) > 1) video.currentTime = pendingStart;
       swapping = false;
       keepWith();
+      showTracks();
       playAsWanted();
     }, function () {
       if (gen !== generation) return;
@@ -5848,7 +5863,8 @@
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }
 
   function trackState() {
-    return Object.assign({ title: item.title, series: !!showHref, on: away && away.play ? awayName() : null, art: pictureUrl(), loud: loudState() }, tracks);
+    return Object.assign({ title: item.title, series: !!showHref, on: away && away.play ? awayName() : null, art: pictureUrl(), loud: loudState() }, tracks,
+      away && away.play && away.play.tracked && away.play.tracked());
   }
 
   /* The chooser, where it may change what plays: not while a TV with a remote of its own plays it,
@@ -5955,7 +5971,8 @@
       };
       // Original's signs and songs stay off for this play, whatever the new audio's language has.
       if (what === 'audio' && !away && signsOffFor === item.rating_key && asked() === 'original') mine.want.subtitle = null;
-      if (sameTracks(mine.want, mine.before)) {
+      // A Chromecast starting meanwhile has the video: nothing starts here.
+      if (sameTracks(mine.want, mine.before) || opening()) {
         trackSwitch = null;
         chooser.changing(false);
         showTracks();
@@ -5967,6 +5984,9 @@
            named, and the server starts what is kept for the person. */
         audio = mine.want.audio;
         subtitle = mine.want.subtitle || (change.subtitle === 'off' ? 'off' : null);
+        /* Another subtitle alone may be shown on the TV as it plays on. */
+        var shown = mine.want.audio === mine.before.audio && away.play && away.play.retrack && away.play.retrack(mine.want.subtitle || 'off');
+        if (shown) { retracked(mine, shown); return; }
       }
       pressedPlay();
       trackHold = !away;
@@ -5979,6 +5999,20 @@
       chooser.changing(false);
       showTracks();
       if (window.UIFeedback) window.UIFeedback.error(MM.tracks.said(what, trackState(), true));
+    });
+  }
+
+  function retracked(mine, shown) {
+    shown.then(function () {
+      if (trackSwitch !== mine) return;
+      tracks.subtitle = given.subtitle = mine.want.subtitle;
+      subtitleGood = subtitle;
+      keepWith();
+      showTracks();
+      switched(mine.want);
+      pickQueued();
+    }, function () {
+      if (trackSwitch === mine) restartStream(true);
     });
   }
 

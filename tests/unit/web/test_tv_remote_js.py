@@ -429,6 +429,25 @@ def test_back_closes_an_open_menu_then_the_remote_and_the_page_hears_of_neither(
     assert out["mark"] == {"id": "a"}
 
 
+def test_back_closes_audio_and_subtitles_before_the_remote() -> None:
+    out = _run("backChooser")
+    # Back, then Escape, then the remote's own close button, each with the chooser open
+    assert [(t["at"], t["open"], t["chooser"]) for t in out["out"]] == [
+        (2, True, True),
+        (1, True, False),
+        (1, True, False),
+        (0, False, False),
+    ]
+    assert out["page"] == []
+
+
+def test_the_phone_warns_of_a_restart_only_where_a_change_makes_one() -> None:
+    all_text, two_audio, a_picture_subtitle = _run("restartSaid")
+    assert "restarts" not in all_text
+    assert "Another audio track restarts the picture" in two_audio
+    assert "The picture restarts" in a_picture_subtitle
+
+
 def test_closing_by_a_button_steps_back_out_of_its_own_entries() -> None:
     out = _run("closedOtherwise")
     # a chosen row, a menu another episode closed, a remote opened again before the step was made

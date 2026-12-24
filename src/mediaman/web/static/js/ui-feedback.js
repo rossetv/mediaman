@@ -259,12 +259,20 @@
         if (!String(global.getSelection ? global.getSelection() : '')) dismissToast(node);
       });
     }
+    var cameFrom = null; // where the focus was before it came to one of the buttons
+    node.addEventListener('focusin', function (e) {
+      if (e.relatedTarget && !node.contains(e.relatedTarget)) cameFrom = e.relatedTarget;
+    });
+    function giveBack() {
+      if (cameFrom && cameFrom.isConnected && node.contains(document.activeElement)) cameFrom.focus({ preventScroll: true });
+    }
     if (action) {
       node.classList.add('ui-toast--action');
       var btn = el('button', 'ui-toast__action', action.label, { type: 'button' });
       if (opts.dialog) raisedFrom.set(btn, opts.dialog);
       btn.addEventListener('click', function () {
         if (node.classList.contains('is-leaving')) return;
+        giveBack();
         dismissToast(node);
         action.onClick();
       });
@@ -276,6 +284,7 @@
       shut.appendChild(global.MM.dom.icon('i-xmark'));
       shut.addEventListener('click', function () {
         if (node.classList.contains('is-leaving')) return;
+        giveBack();
         dismissToast(node);
         close();
       });

@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import NamedTuple
 
+from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
+from mediaman.shared.evicted import not_evicted
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository.watch_progress import set_aside_film_watches
 
@@ -196,6 +198,29 @@ def _latest(*stamps: str | None) -> str | None:
     return best
 
 
+class Held(NamedTuple):
+    """An item as the question before a delete names it: a season, or a film with no season."""
+
+    id: str
+    season: int | None
+    bytes: int
+
+
+def fetch_delete_question(
+    conn: sqlite3.Connection, media_id: str | None, show_rating_key: str | None
+) -> list[Held]:
+    """Return the seasons the library holds of a show, or, with no *show_rating_key*, the item
+    *media_id*; none of what has left."""
+    column, value = ("show_rating_key", show_rating_key) if show_rating_key else ("id", media_id)
+    # rationale: *column* is one of two names written here; the value is bound
+    rows = conn.execute(  # nosec B608
+        "SELECT id, season_number, file_size_bytes FROM media_items"
+        f" WHERE {column} = ? AND unlisted = 0 AND {not_evicted()} ORDER BY season_number",
+        (value,),
+    )
+    return [Held(r["id"], r["season_number"], r["file_size_bytes"] or 0) for r in rows]
+
+
 def fetch_pruned_places(
     conn: sqlite3.Connection, media_ids: Sequence[str], username: str
 ) -> dict[str, PrunedPlace]:
@@ -256,6 +281,8 @@ class StorageMark(NamedTuple):
     #: Another once a title came, went or was kept, and once a notice of them changed.
     moved: tuple[object, ...]
     last_line: int  #: the newest line of the history
+    #: Titles too new to be evicted: fewer as each passes its day, which changes no row.
+    arrived: int
 
 
 def storage_mark(conn: sqlite3.Connection, *settings: object) -> StorageMark:
@@ -264,17 +291,20 @@ def storage_mark(conn: sqlite3.Connection, *settings: object) -> StorageMark:
         "SELECT key, value FROM settings WHERE key IN ('disk_thresholds', 'plex_libraries',"
         " 'plex_url', 'scan_timezone') ORDER BY key"
     )
-    *counts, last_line = conn.execute(
+    *counts, last_line, arrived = conn.execute(
         "SELECT (SELECT COUNT(*) FROM media_items), (SELECT SUM(file_size_bytes) FROM media_items),"
         " (SELECT SUM(unlisted) FROM media_items),"
         " (SELECT COUNT(*) FROM scheduled_actions), (SELECT MAX(id) FROM scheduled_actions),"
         " (SELECT COUNT(*) FROM kept_shows), (SELECT MAX(id) FROM kept_shows),"
-        " (SELECT MAX(audit_id) FROM eviction_facts), (SELECT MAX(id) FROM audit_log)"
+        " (SELECT MAX(audit_id) FROM eviction_facts), (SELECT MAX(id) FROM audit_log),"
+        " (SELECT COUNT(*) FROM media_items WHERE added_at > ?)",
+        ((now_utc() - ARRIVED_TODAY_FOR).isoformat(),),
     ).fetchone()
     return StorageMark(
         (*settings, *(tuple(row) for row in rows), read_meta(conn, "upgrade_notice")),
         (*counts, *fetch_notices(conn)),
         last_line or 0,
+        arrived,
     )
 
 
@@ -370,12 +400,14 @@ def fetch_reclaimed_chart(conn: sqlite3.Connection, *, limit: int) -> list[Recla
 
 __all__ = [
     "EvictedRow",
+    "Held",
     "NoticeRow",
     "PrunedPlace",
     "ReclaimedWeek",
     "RedownloadAuditRow",
     "StorageMark",
     "TitleFacts",
+    "fetch_delete_question",
     "fetch_deletions_called_off",
     "fetch_evicted",
     "fetch_evicted_progress",
