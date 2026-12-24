@@ -1,0 +1,176 @@
+/* Watch page: the small player that plays a title itself, muted, from the saved place, inside a
+ * card's hover. hoverPlay.start(media, { href, cls, onPlaying, onGone }) puts a video into media
+ * and returns { mute, stop }. A failure or the title's end calls onGone once; stop() calls
+ * nothing. It says nothing to the person, and one plays at a time.
+ * hls.js is loaded here on first need, from the data-hls and data-hls-worker of the page's
+ * [data-hls] element.
+ * Needs core/api.js.
+ */
+(function () {
+  'use strict';
+
+  var watch = window.MMWatch;
+  if (!watch) return;
+
+  var URL_BASE = '/api/watch/hover';
+  var PLAY_RE = /^\/watch\/play\/([0-9]{1,18})(?:\?(.*))?$/;
+  var STUCK_MS = 8000;   // without a picture that moves
+  var BUFFER_S = 10;     // a hover is short, so it downloads little
+
+  var current = null;    // the stop of the one playing
+  var hlsAsked = null;   // hls.js on its way, or come
+
+  function loadHls(from) {
+    if (window.Hls) return Promise.resolve();
+    if (!hlsAsked) {
+      hlsAsked = new Promise(function (resolve, reject) {
+        var script = document.createElement('script');
+        function failed() {
+          hlsAsked = null; // a later hover may fetch it again
+          script.remove();
+          reject(new Error('hls.js'));
+        }
+        script.src = from.getAttribute('data-hls');
+        script.onload = function () { if (window.Hls) resolve(); else failed(); };
+        script.onerror = failed;
+        document.body.appendChild(script);
+      });
+    }
+    return hlsAsked;
+  }
+
+  function newId() {
+    return Array.prototype.map.call(window.crypto.getRandomValues(new Uint8Array(16)), function (b) {
+      return (b < 16 ? '0' : '') + b.toString(16);
+    }).join('');
+  }
+
+  function start(media, opts) {
+    if (current) current();
+
+    var done = false;
+    var muted = true;
+    var played = false;   // the playing event has come
+    var told = false;     // onPlaying has been called
+    var at = 0;           // how far the picture has got
+    var id = null;        // once the server has been asked
+    var ctrl = new AbortController();
+    var timer = null;
+    var hls = null;
+    var video = null;
+
+    function stop() {
+      if (done) return;
+      done = true;
+      if (current === stop) current = null;
+      clearTimeout(timer);
+      ctrl.abort();
+      if (hls) hls.destroy();
+      if (video) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        video.remove();
+      }
+      // Sent though the start is unanswered: the server ends it by the id.
+      if (id) window.MM.api.post(URL_BASE + '/' + id + '/stop', undefined, { keepalive: true, stay: true }).catch(function () {});
+    }
+
+    function gone() {
+      if (done) return;
+      stop();
+      if (opts.onGone) opts.onGone();
+    }
+
+    function wait() {
+      clearTimeout(timer);
+      timer = setTimeout(gone, STUCK_MS);
+    }
+
+    function advanced() {
+      if (done || !played || !(video.currentTime > at)) return;
+      at = video.currentTime;
+      wait();
+      if (told) return;
+      told = true;
+      if (opts.onPlaying) opts.onPlaying();
+    }
+
+    function attach(answer) {
+      var Hls = window.Hls;
+      var from = document.querySelector('[data-hls]');
+      if (!Hls.isSupported() || typeof answer.playlist !== 'string' || !(answer.start_s >= 0)) {
+        gone();
+        return;
+      }
+      var worker = from && from.getAttribute('data-hls-worker');
+      at = answer.start_s;
+      video = document.createElement('video');
+      video.className = opts.cls;
+      // The attribute alone does not mute a video made by script.
+      video.muted = muted;
+      ['muted', 'playsinline', 'disablepictureinpicture', 'disableremoteplayback'].forEach(function (name) {
+        video.setAttribute(name, '');
+      });
+      video.setAttribute('tabindex', '-1');
+      video.setAttribute('aria-hidden', 'true');
+      video.addEventListener('playing', function () { played = true; });
+      video.addEventListener('timeupdate', advanced);
+      video.addEventListener('ended', gone);
+      media.appendChild(video);
+      hls = new Hls({
+        /* The page's CSP allows no blob: worker, so hls.js is given its worker as a file of ours. */
+        enableWorker: !!worker,
+        workerPath: worker || null,
+        startPosition: answer.start_s,
+        maxBufferLength: BUFFER_S,
+        // Without this hls.js reads minutes ahead at a low bitrate.
+        maxMaxBufferLength: BUFFER_S,
+        backBufferLength: BUFFER_S,
+        preferManagedMediaSource: true,
+      });
+      hls.on(Hls.Events.ERROR, function (event, data) { if (data.fatal) gone(); });
+      hls.on(Hls.Events.MANIFEST_PARSED, function () {
+        if (done) return;
+        var playing = video.play();
+        if (playing) playing.catch(gone);
+      });
+      hls.loadSource(answer.playlist);
+      hls.attachMedia(video);
+    }
+
+    function begin() {
+      var match = PLAY_RE.exec(opts.href);
+      if (!match) {
+        // Not before the caller has what start() returns.
+        timer = setTimeout(gone, 0);
+        return;
+      }
+      var from = document.querySelector('[data-hls]');
+      id = newId();
+      wait();
+      var asked = window.MM.api.post(URL_BASE, {
+        id: id,
+        rating_key: match[1],
+        resume: /(?:^|&)resume=1(?:&|$)/.test(match[2] || ''),
+      }, { signal: ctrl.signal, stay: true });
+      var loaded = window.Hls || from ? loadHls(from) : Promise.reject(new Error('no hls.js'));
+      Promise.all([asked, loaded]).then(function (got) {
+        if (!done) attach(got[0]);
+      }).catch(gone);
+    }
+
+    current = stop;
+    begin();
+
+    return {
+      mute: function (on) {
+        muted = !!on;
+        if (video) video.muted = muted;
+      },
+      stop: stop,
+    };
+  }
+
+  watch.hoverPlay = { start: start };
+})();
