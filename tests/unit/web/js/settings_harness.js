@@ -3624,7 +3624,7 @@ const scenarios = {
   // then rests; a close begun meanwhile is not cut short.
   async openInViewRests() {
     const h = build();
-    h.load('settings/rows.js');
+    h.load('core/dom.js'); h.load('settings/rows.js');
     const page = h.add('div', { className: 'setg-pg' });
     const panel = h.add('div', { id: 'p', className: 'setg-fold', hidden: true }, page);
     const rows = h.ctx.MM.settings.rows;
@@ -3689,7 +3689,7 @@ const scenarios = {
   // Opening an integration card folds its body open instead of popping it.
   async integrationFold() {
     const h = build();
-    h.load('settings/rows.js'); h.load('settings/toggles.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/toggles.js');
     const page = h.add('div', { className: 'setg-pg' });
     const card = h.add('div', { className: 'intg-card is-collapsed' }, page);
     const hd = h.add('div', { className: 'intg-card-hd' }, card);
