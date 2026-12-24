@@ -1417,6 +1417,18 @@ def test_an_import_that_keeps_raising_is_handed_over_again_after_longer_and_long
         assert len(imports.calls) == handed + 1
 
 
+def test_an_import_that_has_raised_for_weeks_is_still_handed_over_again(
+    conn, client, imports, make, monkeypatch
+):
+    monkeypatch.setattr(watcher, "IMPORT_TRIES", 10**6)
+    w = _handed_over(conn, client, imports, make)
+    for _ in range(1100):
+        _fail_import(imports, w)
+        w.clock[0] += watcher.MAX_RETRY_SECONDS
+        w.poll()
+    assert len(imports.calls) == 1101
+
+
 def test_an_import_that_works_after_failing_starts_the_waits_again(conn, client, imports, make):
     w = _handed_over(conn, client, imports, make)
     _fail_import(imports, w)
