@@ -93,8 +93,6 @@ def _spend(limiter: RateLimiter, actor: str = "admin") -> None:
         (400, "PATCH", _ME + "/role", {"json": {"role": "viewer"}}),
         (404, "PATCH", "/api/users/999/email", {"json": {"email": ""}}),
         (400, "PATCH", _ME + "/email", {"json": {"email": ""}}),
-        (404, "POST", "/api/users/999/unlock", {}),
-        (400, "POST", _ME + "/unlock", {}),
         (400, "POST", "/api/newsletter/send", {"json": {"recipients": ["reader@example.com"]}}),
     ],
 )
@@ -114,7 +112,6 @@ def test_refused_input_uses_up_no_tries(send, status, method, path, body):
         (_USER_MGMT_LIMITER, "PATCH", _VIC + "/role", {"role": "admin"}),
         (_USER_MGMT_LIMITER, "PATCH", _VIC + "/email", {"email": "vic@example.com"}),
         (_USER_MGMT_LIMITER, "PATCH", "/api/users/me/email", {"email": "me@example.com"}),
-        (_USER_MGMT_LIMITER, "POST", _VIC + "/unlock", None),
     ],
 )
 def test_tries_without_a_recent_password_check_leave_the_action_s_own_and_have_their_own_limit(
@@ -260,7 +257,6 @@ def test_a_wrong_current_password_counts(send):
         (_USER_MGMT_LIMITER, "PATCH", _VIC + "/role", {"json": {"role": "admin"}}),
         (_USER_MGMT_LIMITER, "PATCH", _VIC + "/email", {"json": {"email": ""}}),
         (_USER_MGMT_LIMITER, "PATCH", "/api/users/me/email", {"json": {"email": ""}}),
-        (_USER_MGMT_LIMITER, "POST", _VIC + "/unlock", {}),
         (
             _PASSWORD_CHANGE_LIMITER,
             "POST",

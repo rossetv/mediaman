@@ -2,7 +2,7 @@
 
 The endpoint lets the current authenticated admin set or change their
 notification email; once set it is never removed. It is gated by the same has_recent_reauth ticket
-already used by POST /api/users and POST /api/users/{id}/unlock — a
+already used by POST /api/users — a
 stolen session cookie alone cannot redirect download alerts.
 """
 

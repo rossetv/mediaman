@@ -15,7 +15,6 @@ from mediaman.domain.auth.email_change import (
     pending_email_of,
     start_email_change,
 )
-from mediaman.domain.auth.login_lockout import admin_unlock_with_audit
 from mediaman.domain.auth.middleware import get_current_admin, get_current_user
 from mediaman.domain.auth.password_hash import (
     EmailTakenError,
@@ -561,61 +560,6 @@ def api_set_user_email(
         _sanitise_log_field(target_username),
     )
     return respond_ok({"email": email})
-
-
-@router.post("/api/users/{user_id}/unlock")
-def api_unlock_user(
-    user_id: RowId,
-    request: Request,
-    admin: str = Depends(get_current_admin),
-    session_token: str | None = Depends(read_session_token),
-) -> Response:
-    """Clear the lockout for an admin account.
-
-    An unauthenticated attacker can hammer the login endpoint to hold an admin at the
-    24-hour lock indefinitely; this lets a fellow admin (after a recent reauth) clear it.
-    Refuses to unlock yourself, since a caller with a session gains nothing and it only
-    obscures audit trails, and refuses unknown user IDs so existing IDs do not leak.
-    """
-    reserved = _reserve(request, _USER_MGMT_LIMITER, admin, session_token, "user.unlock")
-    if isinstance(reserved, Response):
-        return reserved
-    conn = get_db()
-
-    # rationale: admin_users is the auth module's table; routes
-    # read it through the sanctioned helper instead of a raw SELECT.
-    target_username = find_username_by_user_id(conn, user_id)
-    if target_username is None:
-        _USER_MGMT_LIMITER.release(admin, reserved)
-        return respond_err("not_found", status=404, message="User not found")
-    if target_username == admin:
-        _USER_MGMT_LIMITER.release(admin, reserved)
-        return respond_err(
-            "cannot_unlock_self", status=400, message="You can’t unlock your own account."
-        )
-
-    try:
-        was_locked, _ = admin_unlock_with_audit(
-            conn,
-            target_username,
-            audit_actor=admin,
-            audit_ip=get_client_ip(request),
-            target_id=user_id,
-        )
-    except sqlite3.Error:
-        logger.exception(
-            "user.unlock failed actor=%s target_id=%d", _sanitise_log_field(admin), user_id
-        )
-        return respond_err(
-            "internal_error", status=500, message="Couldn’t unlock the account. Try again."
-        )
-    logger.info(
-        "user.unlocked actor=%s target=%s had_lock=%s",
-        _sanitise_log_field(admin),
-        _sanitise_log_field(target_username),
-        was_locked,
-    )
-    return respond_ok({"had_lock": was_locked})
 
 
 #: Letters and digits a person cannot mistake for one another when reading them out.

@@ -789,7 +789,6 @@ def admin_unlock_with_audit(
     target_username: str,
     *,
     audit_actor: str,
-    audit_ip: str = "",
     target_id: int,
 ) -> UnlockResult:
     """Clear *target_username*'s lock and audit-log the unlock atomically.
@@ -814,7 +813,6 @@ def admin_unlock_with_audit(
             conn,
             event="user.unlocked",
             actor=audit_actor,
-            ip=audit_ip,
             detail={
                 "target_id": target_id,
                 "target_username": target_username,
