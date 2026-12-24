@@ -9,7 +9,7 @@ body and shapes the answer.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -46,7 +46,6 @@ class _RedownloadRequest(BaseModel):
 
 @router.post("/api/media/redownload")
 def api_media_redownload(
-    request: Request,
     body: _RedownloadRequest,
     username: str = Depends(get_current_user),
 ) -> JSONResponse:
@@ -62,7 +61,6 @@ def api_media_redownload(
         user=username,
         role=get_user_role(conn, username) or "viewer",
         via="web",
-        secret_key=request.app.state.config.secret_key,
     )
     told: dict[str, object] = {"setup": result.setup} if result.setup else {}
     if result.ok:

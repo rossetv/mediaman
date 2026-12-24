@@ -572,7 +572,6 @@ def fresh_copy(
         user=caller.username,
         role=caller.role,
         via=_shared.via(),
-        secret_key=_shared.config().secret_key,
     )
     if result.ok:
         return ok(result.message, {"title": title, "tmdb_id": tmdb_id, "tvdb_id": tvdb_id})

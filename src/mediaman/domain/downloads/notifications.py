@@ -552,7 +552,7 @@ def check_download_notifications(conn: sqlite3.Connection, secret_key: str) -> N
     # Imported here: that module imports this one.
     from mediaman.domain.media_actions.requests import finish_unread_asks
 
-    finish_unread_asks(conn, engine, secret_key)
+    finish_unread_asks(conn, engine)
     pending = _claim_pending_notifications(conn)
     if not pending:
         return

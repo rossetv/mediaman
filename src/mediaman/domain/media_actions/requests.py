@@ -27,7 +27,6 @@ from mediaman.domain.downloads.notifications import record_download_notification
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
-    Added,
     AddOutcome,
     Engine,
     EngineError,
@@ -401,7 +400,7 @@ def noted_while_read(
 
 
 def finish_unread_asks(
-    conn: sqlite3.Connection, engine: Engine, secret_key: str, only: TitleKey | None = None
+    conn: sqlite3.Connection, engine: Engine, only: TitleKey | None = None
 ) -> None:
     """Carry out, as asked, each ask a read did not see to its end: one a restart cut short, or
     one made while another's read then failed. One that cannot be yet is left for the next
@@ -427,13 +426,13 @@ def finish_unread_asks(
         if being_read(row["media_type"], row["tmdb_id"]):
             continue
         try:
-            _carry_out(conn, engine, secret_key, row)
+            _carry_out(conn, engine, row)
         # A ValueError is a season the engine has not read yet.
         except (EngineError, ValueError, sqlite3.Error):
             logger.warning("'%s', asked for, could not be taken yet", row["title"], exc_info=True)
 
 
-def _carry_out(conn: sqlite3.Connection, engine: Engine, secret_key: str, row: sqlite3.Row) -> None:
+def _carry_out(conn: sqlite3.Connection, engine: Engine, row: sqlite3.Row) -> None:
     kind, tmdb_id, title, username = (
         row["media_type"],
         row["tmdb_id"],
@@ -448,10 +447,7 @@ def _carry_out(conn: sqlite3.Connection, engine: Engine, secret_key: str, row: s
         return
     key = TitleKey(kind, tmdb_id)
     wanted = None if seasons is None else frozenset(seasons)
-    if kind == "movie":
-        added = engine.add_title(key)
-    else:
-        added = add_show_to_engine(conn, secret_key, engine, key, wanted)
+    added = engine.add_title(key) if kind == "movie" else engine.add_title(key, wanted)
     with conn:
         conn.execute(
             "UPDATE download_notifications SET unread_ask = NULL WHERE id = ?", (row["id"],)
@@ -579,20 +575,8 @@ def _engine_unavailable(conn: sqlite3.Connection, role: str, exc: EngineUnavaila
     return _no("refused", "unanswered", engine_refusal(conn, role, exc), 503, **extra)
 
 
-def add_show_to_engine(
-    conn: sqlite3.Connection,
-    secret_key: str,
-    engine: Engine,
-    key: TitleKey,
-    seasons: frozenset[int] | None,
-) -> Added:
-    """Have the engine add the show; it tells an anime by itself, so nothing here is read."""
-    return engine.add_title(key, seasons)
-
-
 def _ask_engine(
     conn: sqlite3.Connection,
-    secret_key: str,
     *,
     kind: Literal["movie", "tv"],
     title: str,
@@ -607,12 +591,10 @@ def _ask_engine(
     try:
         engine = current.engine()
         # A press after a restart comes after what it cut short, so that it is asked for once.
-        finish_unread_asks(conn, engine, secret_key, TitleKey(kind, tmdb_id))
+        finish_unread_asks(conn, engine, TitleKey(kind, tmdb_id))
         if kind == "movie":
             return _engine_movie(conn, engine, title, tmdb_id, notify_email, actor, role, via, mark)
-        return _engine_show(
-            conn, engine, secret_key, title, tmdb_id, picks, notify_email, actor, via, mark
-        )
+        return _engine_show(conn, engine, title, tmdb_id, picks, notify_email, actor, via, mark)
     except EngineUnavailable as exc:
         return _engine_unavailable(conn, role, exc)
     except UnknownTitle:
@@ -657,7 +639,6 @@ def _engine_movie(
 def _engine_show(
     conn: sqlite3.Connection,
     engine: Engine,
-    secret_key: str,
     title: str,
     tmdb_id: int,
     picks: SeasonPicks,
@@ -689,7 +670,7 @@ def _engine_show(
     wanted = None if seasons is None else frozenset(seasons)
     try:
         with noted_while_read(conn, engine, "tv", tmdb_id, title, notify_email, actor, wanted):
-            added = add_show_to_engine(conn, secret_key, engine, key, wanted)
+            added = engine.add_title(key, wanted)
     except ValueError:
         return _no("refused", "seasons", "Some of those seasons can’t be asked for yet.", 400)
     tvdb_id = added.title.tvdb_id
@@ -934,7 +915,6 @@ def add_title(
         reading = being_read(kind, tmdb_id)
         result = _ask_engine(
             conn,
-            secret_key,
             kind=kind,
             title=title,
             tmdb_id=tmdb_id,
@@ -1051,7 +1031,6 @@ def _engine_redownload(
     username: str,
     role: str,
     via: str,
-    secret_key: str,
 ) -> Result:
     """A title the engine tracks is wanted again, one it does not is added."""
     tmdb_id, tvdb_id, season_number = item_ref.tmdb_id, item_ref.tvdb_id, item_ref.season_number
@@ -1060,7 +1039,7 @@ def _engine_redownload(
             return _engine_redownload_movie(conn, engine, title, tmdb_id, username, via)
         if tvdb_id is not None and tmdb_id is None and season_number is not None:
             return _engine_redownload_season(
-                conn, engine, secret_key, title, tvdb_id, season_number, username, via
+                conn, engine, title, tvdb_id, season_number, username, via
             )
     except EngineUnavailable as exc:
         return Result(
@@ -1122,7 +1101,6 @@ def _show_tmdb_id(conn: sqlite3.Connection, tvdb_id: int) -> int | None:
 def _engine_redownload_season(
     conn: sqlite3.Connection,
     engine: Engine,
-    secret_key: str,
     title: str,
     tvdb_id: int,
     season_number: int,
@@ -1153,7 +1131,7 @@ def _engine_redownload_season(
         if tmdb_id is None:
             raise UnknownTitle(f"no TMDB id is known for the show tvdb:{tvdb_id}")
         key = TitleKey("tv", tmdb_id)
-        add_show_to_engine(conn, secret_key, engine, key, seasons)
+        engine.add_title(key, seasons)
         message = f"Asked for {what}"
     record_redownload(
         conn,
@@ -1190,7 +1168,6 @@ def redownload(
     user: str,
     role: str,
     via: str,
-    secret_key: str,
 ) -> Result:
     """Bring back a movie (*item_ref* with a TMDB id) or a season of a show (a TVDB id and a
     season number) for *user*. An admin brings back anything deleted; anyone else, only a film
@@ -1224,7 +1201,6 @@ def redownload(
         username=user,
         role=role,
         via=via,
-        secret_key=secret_key,
     )
     if result.ok:
         forget_built()

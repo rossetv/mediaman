@@ -715,7 +715,7 @@ def _ask_season_2(conn, by: str, name: str) -> None:
     else:
         media_requests.redownload(
             conn, media_requests.ItemRef(title="Salt Road", tvdb_id=901, season_number=2),
-            user=name, role="admin", via="web", secret_key="k" * 64,
+            user=name, role="admin", via="web",
         )  # fmt: skip
 
 
