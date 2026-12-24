@@ -612,14 +612,20 @@ def _forgets_what_it_removes(client):
     client.remove = remove
 
 
+def _failed_unpack():
+    """As NZBGet lists a failed unpacking: a folder of the job's own, and the one of its name."""
+    return _job(
+        "trk-old", JobStatus.FAILED, in_history=True, client_id="1", name="Example.Show",
+        output_path=_done().output_path, dest_dir="/downloads/intermediate/Example.Show.#1",
+        removal_deletes_files=True,
+    )  # fmt: skip
+
+
 def _failed_beside_one_of_its_name(conn, client, make, second):
     """A failed download whose folder a second grab of its name, unpacking, importing or held,
     may have files in; polled up to the second try at removing it."""
     _ended_grab(conn, "trk-old", 11, "completed", "importing", "failed", error="unpack FAILURE")
-    client.finished = [
-        _job("trk-old", JobStatus.FAILED, in_history=True, client_id="1", name="Example.Show",
-             output_path=_done().output_path)
-    ]  # fmt: skip
+    client.finished = [_failed_unpack()]
     _forgets_what_it_removes(client)
     client.free = False  # or a job that stands still for an hour is fetched again
     if second == "unpacking":
@@ -717,9 +723,7 @@ def test_a_failed_download_a_guard_refused_is_not_asked_about_again(conn, lib, c
     _, folder = lib
     dest, client.dest = client.dest, "/downloads/.mediaman-incoming/mm-tv/elsewhere"
     _ended_grab(conn, "trk-old", 11, "completed", "importing", "failed", error="unpack FAILURE")
-    client.finished = [
-        _job("trk-old", JobStatus.FAILED, in_history=True, output_path=_done().output_path)
-    ]
+    client.finished = [_failed_unpack()]
     w = make()
     w.poll()
     _rounds(w, watcher.REMOVE_AGAIN_SECONDS)
@@ -727,6 +731,28 @@ def test_a_failed_download_a_guard_refused_is_not_asked_about_again(conn, lib, c
     client.dest = dest
     _rounds(w, watcher.ASK_AGAIN_SECONDS)
     assert folder.exists() and client.removed == []
+
+
+def test_a_failed_download_goes_alone_while_the_next_of_its_name_waits_to_be_imported(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    _ended_grab(conn, "trk-old", 11, "completed", "importing", "failed", error="unpack FAILURE")
+    gid = _ended_grab(conn, "Example.Show", 12, "queued", "downloading")
+    failed, second = _failed_unpack(), _done(tracking="Example.Show", client_id="2")
+    client.finished = [failed, second]
+    _forgets_what_it_removes(client)
+    w = make()
+    w.poll()
+    _rounds(w, watcher.REMOVE_AGAIN_SECONDS)
+    assert client.removed == [failed] and (folder / "Example.Show.S01E01.mkv").exists()
+    assert [job.tracking_id for job, _ in imports.calls] == ["Example.Show"]
+
+    conn.execute("UPDATE engine_grabs SET state = 'imported' WHERE id = ?", (gid,))
+    conn.commit()
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, folder=Folder.MAY_GO))
+    w.poll()
+    assert client.removed == [failed, second] and not folder.exists()
 
 
 def test_an_imported_download_leaves_a_folder_another_job_shares(conn, lib, client, imports, make):
