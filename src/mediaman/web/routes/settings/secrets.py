@@ -1,14 +1,11 @@
 """Settings secrets: the canonical secret, sensitive and all-known key sets, the "unchanged"
-and "delete" write sentinels, and pure masking helpers. Nothing here decrypts, encrypts or
+and "delete" write sentinels, and a pure masking helper. Nothing here decrypts, encrypts or
 touches the DB, so it is safe to import anywhere. Reads of the settings table live in
 mediaman.web.repository.settings.
 """
 
 from __future__ import annotations
 
-from mediaman.web.repository.settings import (
-    INTERNAL_KEYS as INTERNAL_KEYS,
-)
 from mediaman.web.repository.settings import (
     SECRET_CLEAR_SENTINEL as SECRET_CLEAR_SENTINEL,
 )
@@ -137,18 +134,10 @@ def has_sensitive_key_changes(body: dict[str, object]) -> bool:
     return False
 
 
-def mask_secrets(settings: dict[str, object]) -> dict[str, object]:
-    out = dict(settings)
-    for key in SECRET_FIELDS:
-        if out.get(key):
-            out[key] = SECRET_PLACEHOLDER
-    return out
-
-
 def mask_encrypted_keys(settings: dict[str, object], enc_keys: set[str]) -> dict[str, object]:
-    """Return a copy of settings with every encrypted-on-disk key showing '****'. Unlike
-    mask_secrets it takes a precomputed key set, so GET /api/settings need not decrypt
-    secrets only to discard the plaintext.
+    """Return a copy of settings with every encrypted-on-disk key showing '****'. It takes
+    a precomputed key set, so GET /api/settings need not decrypt secrets only to discard the
+    plaintext.
     """
     out = dict(settings)
     for key in enc_keys & SECRET_FIELDS & ALL_KEYS:
