@@ -51,12 +51,15 @@
     name(lead);
   }
 
-  /* Each card's button says which title the lead shows, where a press does nothing. */
+  /* The names that go by which title the lead shows: each card's button, which does nothing for
+     that one, and on a touch screen the card itself, where a tap does not play it. */
   function name(lead) {
+    var touch = window.matchMedia('(hover: none)').matches;
     linksOf(lead).forEach(function (link) {
+      var on = link.getAttribute('aria-current') === 'true';
+      if (touch) link.setAttribute('aria-label', link.getAttribute('data-said') + (on ? ', in the lead' : ', show it in the lead'));
       var show = link.parentNode.querySelector('.watch-lead__show');
       if (!show) return;
-      var on = link.getAttribute('aria-current') === 'true';
       var title = link.getAttribute('data-title');
       show.setAttribute('aria-label', on ? title + ', in the lead' : 'Show ' + title + ' in the lead');
       if (on) show.setAttribute('aria-disabled', 'true');
@@ -157,5 +160,8 @@
     take(link.closest('.watch-lead'), link);
   });
 
-  window.MMWatch.lead = { leave: leave, touched: touched };
+  var first = document.querySelector('.watch-lead[data-lead-dock]');
+  if (first) name(first);
+
+  window.MMWatch.lead = { leave: leave, name: name, touched: touched };
 })();

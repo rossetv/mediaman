@@ -84,6 +84,11 @@ def test_a_title_at_the_foot_takes_the_lead_when_tapped_and_tapped_again_opens(
 
         assert lead["current"] == 2 and page.url == at
         assert page.locator(".ttl:visible").count() == 0
+        names = page.locator(".watch-lead__go").evaluate_all(
+            "(all) => all.map((a) => a.getAttribute('aria-label'))"
+        )
+        assert [n.rsplit(", ", 1)[1] for n in names[1:3]] == ["show it in the lead", "in the lead"]
+        assert not any(n.startswith("Resume ") for n in names)
 
         page.locator(".watch-lead__go").nth(2).tap()
         page.wait_for_selector(".ttl", state="visible")

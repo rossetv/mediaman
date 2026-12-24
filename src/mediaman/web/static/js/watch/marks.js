@@ -492,7 +492,10 @@
   function replaceBanner(banner, fresh, done, redrawn) {
     if (!redrawn && fresh && banner && playOf(fresh) === playOf(banner)) return;
     var lost = banner && focusLost(banner);
-    if (fresh) fresh = document.importNode(fresh, true);
+    if (fresh) {
+      fresh = document.importNode(fresh, true);
+      if (window.MMWatch.lead) window.MMWatch.lead.name(fresh);
+    }
     if (!banner) {
       var browse = byId('watch-browse');
       browse.insertBefore(fresh, browse.children[0] || null);

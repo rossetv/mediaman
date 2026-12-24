@@ -61,7 +61,7 @@
 {% set play = item.primary.href if up_next and not item.primary.opens else '' %}
 {% set dismiss = dismissing(item) if up_next else '' %}
 <article class="watch-card watch-lead__th"{% if dismiss %} data-lead-dismiss="{{ dismiss }}"{% endif %}>
-  <a class="watch-lead__go" href="{{ play or item.href }}"{% if play %} data-play="{{ play }}"{% endif %} data-lead="{{ i }}" data-title-ref="{{ item.ref }}" data-title="{{ item.title }}"{% if item.kind %} data-kind="{{ item.kind }}"{% endif %}{% if current %} aria-current="true"{% endif %} aria-label="{% if play %}{{ item.primary.label }} {% endif %}{{ item.title }}{% if item.dock_line %}, {{ item.dock_line }}{% endif %}">
+  <a class="watch-lead__go" href="{{ play or item.href }}"{% if play %} data-play="{{ play }}"{% endif %} data-lead="{{ i }}" data-title-ref="{{ item.ref }}" data-title="{{ item.title }}"{% if item.kind %} data-kind="{{ item.kind }}"{% endif %}{% if current %} aria-current="true"{% endif %}{% set said = item.title ~ (', ' ~ item.dock_line if item.dock_line else '') %} data-said="{{ said }}" aria-label="{% if play %}{{ item.primary.label }} {% endif %}{{ said }}">
     <span class="watch-lead__pic" data-tint="{{ tint(item.title) }}">
       {% if item.backdrop_url %}{% set at = item.backdrop_url ~ ('&' if '?' in item.backdrop_url else '?') %}<img src="{{ at }}w=640" srcset="{{ at }}w=640 640w, {{ at }}w=960 960w" sizes="(max-width: 599.98px) 64vw, clamp(200px, 17vw, 280px)" alt=""{% if behind or i > 1 %} loading="lazy"{% endif %} decoding="async" data-broken-on-error>{% endif %}
       {% if item.progress_pct %}<progress class="watch-bar" max="100" value="{{ item.progress_pct }}" aria-hidden="true"></progress>{% endif %}

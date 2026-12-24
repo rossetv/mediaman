@@ -2279,6 +2279,7 @@ class TestHomeLead:
         play = "/watch/play/101?resume=1&amp;from=%2F"
         assert f'href="{play}"' in link and f'data-play="{play}"' in link
         assert re.search(r'aria-label="Resume Glasshouse, [^"]* left"', link)
+        assert re.search(r'data-said="Glasshouse, [^"]* left"', link)
         assert 'data-lead-dismiss="movie-101"' in card
         assert "data-dismiss-ref" not in card and "data-mark" not in card
         button = re.search(r'<button type="button" class="watch-lead__show"[^>]*>', dock)[0]

@@ -94,3 +94,18 @@ def test_a_card_s_button_puts_its_title_in_the_lead_and_the_buttons_say_which_is
         ["Brightwater, in the lead", True],
         ["Show Salt in the lead", False],
     ]
+
+
+def test_on_a_touch_screen_an_up_next_card_is_named_for_what_a_tap_does() -> None:
+    out = _run("leadNames")
+    assert out["touch"]["before"] == [
+        "Fieldwork, in the lead",
+        "Brightwater, show it in the lead",
+        "Salt, show it in the lead",
+    ]
+    assert out["touch"]["replaced"] == [
+        "Brightwater, show it in the lead",
+        "Salt, in the lead",
+    ]
+    assert out["mouse"]["before"] == ["Resume Fieldwork", "Resume Brightwater", "Resume Salt"]
+    assert out["mouse"]["replaced"] == ["Resume Brightwater", "Resume Salt"]

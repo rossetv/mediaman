@@ -120,7 +120,7 @@ function load(page, opts = {}) {
     clearTimeout(id) { if (opts.clock) opts.clock.drop(id); else if (id) held[id - 1] = null; },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     getComputedStyle: () => ({ getPropertyValue: () => '', display: 'block', paddingTop: '0', transform: opts.drawn || 'none' }),
-    matchMedia: (query) => ({ matches: opts.motion && /reduced-motion/.test(query) ? false : /coarse/.test(query) ? !!opts.touch : !(opts.touch && /hover/.test(query)) }),
+    matchMedia: (query) => ({ matches: opts.motion && /reduced-motion/.test(query) ? false : /coarse|hover: none/.test(query) ? !!opts.touch : !(opts.touch && /hover/.test(query)) }),
     requestAnimationFrame: (fn) => fn(),
     performance: { now: () => 1e6 + (opts.clock ? opts.clock.now : 0) },
     IntersectionObserver: class { constructor(fn, o) { this.fn = fn; this.margin = o && o.rootMargin; this.seen = new Set(); seers.push(this); nears = (cards) => fn(cards.filter((c) => this.seen.has(c)).map((target) => ({ target, isIntersecting: true })), this); } observe(c) { this.seen.add(c); } unobserve(c) { this.seen.delete(c); } disconnect() { this.seen.clear(); } },
@@ -188,7 +188,7 @@ function leadPage(titles, shown = titles[0]) {
     ['div', { class: 'watch-lead__dock' }, ['p', { class: 'watch-lead__count' }, titles.length + ' you’re in the middle of'],
       ['div', { class: 'watch-row__scroll' }, ...titles.map(([ref, title], i) => ['article', { class: 'watch-card watch-lead__th', 'data-lead-dismiss': ref },
         ['a', { class: 'watch-lead__go', href: '/play/' + ref, 'data-play': '/play/' + ref, 'data-lead': String(i), 'data-title-ref': ref,
-          'data-title': title, 'aria-label': 'Resume ' + title, ...(ref === shown[0] ? { 'aria-current': 'true' } : {}) }, title],
+          'data-title': title, 'data-said': title, 'aria-label': 'Resume ' + title, ...(ref === shown[0] ? { 'aria-current': 'true' } : {}) }, title],
         ['button', { class: 'watch-lead__show', 'aria-label': ref === shown[0] ? title + ', in the lead' : 'Show ' + title + ' in the lead',
           ...(ref === shown[0] ? { 'aria-disabled': 'true' } : {}) }]])],
       ...titles.map(([ref], i) => ['template', { 'data-lead-of': String(i), 'data-dismiss': ref }, body(titles[i])])]]]);
@@ -1692,6 +1692,19 @@ const scenarios = {
     const own = { ...leadNow(p), buttons: showButtons(p) };
     press(1);
     return { own, taken: { ...leadNow(p), buttons: showButtons(p) } };
+  },
+  // Each card's name as loaded, and again under the server's lead after a Dismiss in it.
+  async leadNames() {
+    const names = (p) => p.doc.querySelectorAll('.watch-lead__go').map((a) => a.getAttribute('aria-label'));
+    const out = {};
+    for (const touch of [true, false]) {
+      const p = load(leadPage(NEXT), { lead: true, touch, next: () => leadPage([NEXT[1], NEXT[2]], NEXT[2]) });
+      const before = names(p);
+      click(p.doc, p.doc.querySelector('[data-watch-dismiss]'));
+      await settle();
+      out[touch ? 'touch' : 'mouse'] = { before, replaced: names(p) };
+    }
+    return out;
   },
   async dockDismiss() {
     const p = await dismissedFromFoot(NEXT, 'show-2');
