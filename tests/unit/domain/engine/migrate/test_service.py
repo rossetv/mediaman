@@ -66,7 +66,6 @@ class FakeSonarr:
 
     def __init__(self, root, count: int, extra: list[dict] | None = None) -> None:
         self.root, self.count, self.extra = root, count, extra or []
-        self.notes: list[str] = []
 
     def blocklist(self):
         # One refused release per series, and one that names its series by TVDB id alone.
@@ -118,7 +117,6 @@ class FakeRadarr:
 
     def __init__(self, root, count: int, with_files: int, tmdb: bool = True) -> None:
         self.root, self.count, self.with_files, self.tmdb = root, count, with_files, tmdb
-        self.notes: list[str] = []
 
     def blocklist(self):
         return [

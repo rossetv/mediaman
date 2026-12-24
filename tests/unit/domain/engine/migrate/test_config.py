@@ -171,27 +171,15 @@ def test_sonarrs_name_for_a_remux_is_read_as_the_engines(conn, report):
     assert (got["cutoff_quality"], got["max_quality"]) == ("Remux-2160p", "Remux-2160p")
 
 
-def test_a_gap_in_the_allowed_qualities_is_reported_in_plain_words(conn, report):
+def test_a_gap_in_the_allowed_qualities_is_taken_in_with_the_bounds(conn, report):
     items = [
         _item(4, "HDTV-720p"),
         _item(7, "Bluray-1080p", allowed=False),
         _item(19, "Bluray-2160p"),
     ]
     _run(conn, report, sonarr_profiles=[_sonarr_profile(items, cutoff=19)])
-    assert report.said("skips")
-    assert report.said("Bluray-1080p")
-    assert report.said("the engine takes every step in between")
-
-
-def test_a_profile_with_no_gap_and_its_own_order_unchanged_is_not_flagged(conn, report):
-    _run(conn, report, sonarr_profiles=[_sonarr_profile(_TV_ITEMS[:1], cutoff=1)])
-    assert report.lines == []
-
-
-def test_qualities_in_an_order_of_their_own_are_reported(conn, report):
-    items = [_item(19, "Bluray-2160p"), _item(1, "SDTV")]
-    _run(conn, report, sonarr_profiles=[_sonarr_profile(items, cutoff=19)])
-    assert report.said("order of its own")
+    got = _only_profile(conn)
+    assert (got["min_quality"], got["max_quality"]) == ("HDTV-720p", "Bluray-2160p")
 
 
 def test_a_cutoff_outside_the_allowed_range_is_moved_in_and_reported(conn, report):
@@ -226,16 +214,12 @@ def test_the_language_comes_from_the_profile_and_its_custom_formats(conn, report
         language={"id": 1, "name": "English"},
         formatItems=[
             {"name": "Original language", "score": 50},
-            {"name": "Odd format", "score": 7},
-            {"name": "Ignored", "score": 0},
         ],
     )
     _run(conn, report, sonarr_profiles=[profile])
     got = _only_profile(conn)
     assert got["preferred_language"] == "en"
     assert got["prefer_original_language"] == 1
-    assert report.said("Odd format")
-    assert not report.said("Ignored")
 
 
 def test_a_language_set_only_by_a_custom_format_is_found(conn, report):

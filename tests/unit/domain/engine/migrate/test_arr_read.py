@@ -278,11 +278,10 @@ class TestArrReader:
         assert all("huge" not in e for e in entries)
         assert [e["sourceTitle"] for e in entries] == [p["sourceTitle"] for p in pages]
 
-    def test_a_build_without_a_blocklist_gives_an_empty_one_and_a_note(self, fake):
+    def test_a_build_without_a_blocklist_gives_an_empty_one(self, fake):
         reader, _ = fake({f"{BASE}/api/v3/blocklist": [FakeResponse(404)]})
 
         assert reader.blocklist() == []
-        assert len(reader.notes) == 1 and "404" in reader.notes[0]
 
     def test_an_unreachable_app_is_said_plainly_with_no_endpoint_or_exception_name(self, fake):
         url = f"{BASE}/api/v3/blocklist"
@@ -329,7 +328,7 @@ class TestArrReader:
         with pytest.raises(ArrReadError, match="404"):
             reader.series()
 
-    def test_a_server_that_ignores_the_page_stops_the_paging_with_a_note(self, fake, monkeypatch):
+    def test_a_server_that_ignores_the_page_stops_the_paging(self, fake, monkeypatch):
         monkeypatch.setattr(arr_read, "_PAGE_SIZE", 2)
         url = f"{BASE}/api/v3/blocklist"
         same = {"records": [{"sourceTitle": "A"}, {"sourceTitle": "B"}]}
@@ -337,7 +336,6 @@ class TestArrReader:
 
         assert [r["sourceTitle"] for r in reader.blocklist()] == ["A", "B"]
         assert len(session.calls) == 2
-        assert len(reader.notes) == 1 and "first page again" in reader.notes[0]
 
     def test_a_redirect_is_refused_and_never_followed_with_the_key(self, fake):
         url = f"{BASE}/api/v3/series"

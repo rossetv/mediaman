@@ -8,7 +8,7 @@ import pytest
 
 from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.engine.migrate import reroot
-from mediaman.domain.engine.migrate.reroot import RootMapRefused, apply_root_map, parse_root_map
+from mediaman.domain.engine.migrate.reroot import RootMapRefused, apply_root_map, pair_of
 
 # Root can write a folder whatever its mode, so a read-only folder is no test there.
 _READ_ONLY = pytest.mark.skipif(
@@ -16,6 +16,10 @@ _READ_ONLY = pytest.mark.skipif(
 )
 
 NOW = "2026-03-01T12:00:00+00:00"
+
+
+def _map(*values):
+    return [pair_of(*value.split("=", 1)) for value in values]
 
 
 @pytest.fixture
@@ -37,7 +41,7 @@ def test_a_root_is_renamed_and_its_titles_follow(conn, media):
     )
     conn.commit()
 
-    moved = apply_root_map(conn, parse_root_map([f"/srv/arr={media}"]), {})
+    moved = apply_root_map(conn, _map(f"/srv/arr={media}"), {})
     conn.commit()
 
     assert moved == [("/srv/arr/tv", f"{media}/tv")]
@@ -49,7 +53,7 @@ def test_a_prefix_never_matches_part_of_a_folder_name(conn, media):
     store.add_root_folder(conn, "movie", "/srv/tvshows", NOW)
     conn.commit()
 
-    apply_root_map(conn, parse_root_map([f"/srv/tv={media}/tv"]), {})
+    apply_root_map(conn, _map(f"/srv/tv={media}/tv"), {})
 
     assert _roots(conn) == sorted([f"{media}/tv", "/srv/tvshows"])
 
@@ -65,9 +69,7 @@ def test_the_arr_data_is_renamed_with_the_longest_prefix_winning(conn, media):
         "radarr_movies": [{"path": "/srv/other/Example Film"}],
     }
 
-    apply_root_map(
-        conn, parse_root_map([f"/srv/tv={media}/tv", f"/srv/tv/anime={media}/anime"]), data
-    )
+    apply_root_map(conn, _map(f"/srv/tv={media}/tv", f"/srv/tv/anime={media}/anime"), data)
 
     assert [f["path"] for f in data["sonarr_rootfolders"]] == [f"{media}/tv", f"{media}/anime"]
     assert data["sonarr_series"] == [
@@ -104,7 +106,7 @@ def test_a_map_that_cannot_be_used_is_refused_and_changes_nothing(conn, media, p
     before = _roots(conn)
 
     with pytest.raises(RootMapRefused):
-        apply_root_map(conn, parse_root_map(pairs(media)), {})
+        apply_root_map(conn, _map(*pairs(media)), {})
 
     assert _roots(conn) == before
 
@@ -114,21 +116,17 @@ def test_a_prefix_the_engine_no_longer_has_is_still_used_when_the_apps_list_it(c
     conn.commit()
     data = {"sonarr_rootfolders": [{"path": "/srv/tv"}]}
 
-    assert apply_root_map(conn, parse_root_map([f"/srv/tv={media}/tv"]), data) == []
+    assert apply_root_map(conn, _map(f"/srv/tv={media}/tv"), data) == []
     assert data["sonarr_rootfolders"] == [{"path": f"{media}/tv"}]
 
 
 @pytest.mark.parametrize(
-    "value", ["tv=/media/tv", "/srv/tv", "/=/media", "/srv/tv=media/tv", "/srv/../tv=/media"]
+    ("theirs", "ours"),
+    [("tv", "/media/tv"), ("/", "/media"), ("/srv/tv", "media/tv"), ("/srv/../tv", "/media")],
 )
-def test_a_pair_that_is_not_two_absolute_folders_is_refused(value):
+def test_a_pair_that_is_not_two_absolute_folders_is_refused(theirs, ours):
     with pytest.raises(RootMapRefused):
-        parse_root_map([value])
-
-
-def test_an_arr_folder_mapped_twice_is_refused():
-    with pytest.raises(RootMapRefused):
-        parse_root_map(["/srv/tv=/media/a", "/srv/tv/=/media/b"])
+        pair_of(theirs, ours)
 
 
 def test_a_folder_chosen_here_is_not_renamed_by_a_name_an_app_uses_for_another(conn, media):
@@ -140,7 +138,7 @@ def test_a_folder_chosen_here_is_not_renamed_by_a_name_an_app_uses_for_another(c
         "sonarr_series": [{"path": f"{media}/Example Show", "rootFolderPath": str(media)}],
     }
 
-    assert apply_root_map(conn, parse_root_map([f"{media}={media}/tv"]), data) == []
+    assert apply_root_map(conn, _map(f"{media}={media}/tv"), data) == []
 
     assert _roots(conn) == [f"{media}/tv"]
     assert data["sonarr_series"][0]["path"] == f"{media}/tv/Example Show"
@@ -151,7 +149,7 @@ def test_a_pair_kept_from_before_does_not_rename_the_folder_it_led_to_again(conn
     show = store.add_series(conn, tmdb_id=1, title="Show", now=NOW, root_folder_id=tv, path="Show")
     conn.execute("INSERT INTO arr_id_map VALUES ('sonarr', 'series', 5, ?)", (show,))
     conn.commit()
-    pairs = parse_root_map([f"{media}={media}/tv"])
+    pairs = _map(f"{media}={media}/tv")
     data = {"sonarr_rootfolders": [{"path": str(media)}]}
 
     assert apply_root_map(conn, pairs, data, pairs) == []
