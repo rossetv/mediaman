@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -101,6 +102,29 @@ def test_the_card_of_a_film_still_in_cinemas_says_when_it_is_at_home(monkeypatch
     assert card is not None
     assert card["comes"] == card_words.date_words("movie", home, at_home=True)
     assert card["release_date"] == home.isoformat()
+
+
+@pytest.mark.parametrize(
+    ("held", "state"),
+    [("movie-9", None), (None, "in_library")],
+    ids=["listed", "downloaded-not-yet-listed"],
+)
+def test_the_card_of_a_film_already_in_the_library_names_no_home_date(monkeypatch, held, state):
+    out, home = now_utc().date() - timedelta(days=20), now_utc().date() + timedelta(days=40)
+    monkeypatch.setattr(
+        _discover, "held_details", lambda *_a: {"home_date": home.isoformat(), "poster_url": None}
+    )
+    view = SimpleNamespace(state=lambda *_a: (state, None), says=lambda *_a, **_k: None)
+
+    card = catalog.tmdb_card(
+        {"id": FILM.tmdb_id, "media_type": "movie", "release_date": out.isoformat()},
+        catalog.LibraryIndex(),
+        view,
+        held,
+    )
+
+    assert card is not None
+    assert "comes" not in card and "release_date" not in card
 
 
 @pytest.mark.parametrize(
