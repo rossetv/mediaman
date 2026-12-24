@@ -159,13 +159,24 @@ class TestConsentPage:
         ]
         assert "form-action 'self' http://127.0.0.1:5123;" in policy + ";"
 
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            ("get", "/oauth/consent"),
+            ("post", "/oauth/consent"),
+            ("get", "/oauth/reauth"),
+            ("post", "/oauth/reauth"),
+        ],
+    )
     def test_the_whole_feature_is_off_without_an_https_public_address(
-        self, admin, conn, client_id, secret_key
+        self, app, admin, conn, method, path
     ):
         conn.execute("UPDATE settings SET value = 'http://mm.example.test' WHERE key='base_url'")
         conn.commit()
-        resp = admin.get("/oauth/consent", params={"req": _req(secret_key, client_id)})
-        assert resp.status_code == 404
+        anon = TestClient(app, base_url=HOST, follow_redirects=False)
+        for client in (admin, anon):
+            resp = client.request(method, path, headers={"origin": HOST})
+            assert resp.status_code == 404
 
 
 class TestDecision:
