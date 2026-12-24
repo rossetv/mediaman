@@ -131,7 +131,8 @@ def holds() -> str | None:
 
 def setting() -> bool:
     """Whether NZBGet is being set right now: it restarts for it, and does not answer meanwhile."""
-    return _stand is not None and _stand.state == "setting"
+    stand = _stand
+    return stand is not None and stand.state == "setting"
 
 
 def done() -> str:
