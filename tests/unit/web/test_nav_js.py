@@ -4,22 +4,16 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "nav_harness.js"
 NAV_CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_nav.css"
 
 
 def _run(scenario: str, **opts) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario, json.dumps(opts)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario, json.dumps(opts))
 
 
 def test_the_avatar_opens_the_menu_on_its_first_item_and_closes_it_again() -> None:

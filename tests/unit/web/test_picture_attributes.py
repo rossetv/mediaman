@@ -3,12 +3,11 @@ pictures ask the smallest TMDB size."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 _JS = Path(__file__).parent / "js"
 _TEMPLATES = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "templates"
@@ -16,9 +15,7 @@ _ENV = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
 
 
 def _run(harness: str, scenario: str):
-    result = run_node(_JS / harness, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(_JS / harness, scenario)
 
 
 def test_an_avatar_picture_loads_lazily_and_decodes_off_the_main_thread() -> None:

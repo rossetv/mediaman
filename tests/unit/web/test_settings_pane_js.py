@@ -6,19 +6,15 @@ under node against a small fake DOM with the shell's API stubbed.
 
 from __future__ import annotations
 
-import json
-import subprocess
+from functools import partial
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "settings_pane_harness.js"
 
 
-def _run(scenario: str):
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_a_malformed_escape_in_the_pane_address_names_no_section() -> None:

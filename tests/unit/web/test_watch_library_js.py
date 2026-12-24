@@ -5,11 +5,11 @@ Nothing here reloads the page: every action ends with the grid changed in place.
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
 from mediaman.web.bundles import BUNDLES
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_library_harness.js"
 
@@ -23,10 +23,7 @@ MADE = {
 OPEN_CHANGED = "changed while this was open"
 
 
-def _run(scenario: str) -> dict:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_an_admin_s_card_has_one_button_named_for_its_title_that_opens_a_menu() -> None:

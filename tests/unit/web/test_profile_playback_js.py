@@ -2,22 +2,18 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
+from functools import partial
 from pathlib import Path
 
 import jinja2
+
+from tests.helpers.node_batch import run_harness
 
 WEB = Path(__file__).parents[3] / "src" / "mediaman" / "web"
 HARNESS = Path(__file__).parent / "js" / "profile_playback_harness.js"
 
 
-def _run(scenario: str) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=60
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, timeout=60)
 
 
 def test_the_hub_says_what_is_set_and_each_view_checks_it() -> None:

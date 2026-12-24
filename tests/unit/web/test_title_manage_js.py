@@ -3,12 +3,12 @@ password prompt: what each press asks first, what it sends, and what is never de
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "title_manage_harness.js"
 DELETE = "POST /api/media/4401/delete"
@@ -19,10 +19,7 @@ BOTH = {
 }
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_seasons_are_named_in_one_question_and_deleted_by_one_request() -> None:

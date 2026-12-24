@@ -668,16 +668,6 @@ def test_an_untrusted_disk_adds_its_keep_free_to_the_total_as_its_available_take
     assert storage.keep_free_bytes == 40 * GB
 
 
-@pytest.fixture
-def utc_process(monkeypatch):
-    """A process whose own zone is UTC, as in a slim container with no system zone data."""
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
-
-
 # 02:00 UTC on 2 June is still 1 June in New York.
 NEW_YORK_LATE = datetime(2026, 6, 2, 2, 0, tzinfo=UTC)
 

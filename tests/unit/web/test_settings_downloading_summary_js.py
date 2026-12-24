@@ -3,21 +3,17 @@ words against a small fake DOM."""
 
 from __future__ import annotations
 
-import json
-import subprocess
 from functools import cache
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "settings_downloading_summary_harness.js"
 
 
 @cache
 def _run(scenario: str):
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=30
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario)
 
 
 def test_the_entry_in_the_list_says_the_verdict_and_counts_what_needs_someone() -> None:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import itertools
 import json
 import random
-import subprocess
 from functools import cache
 from pathlib import Path
 
@@ -13,6 +12,7 @@ import pytest
 
 from mediaman.domain.auth.password_policy import MAX_BYTES, password_issues
 from mediaman.web.routes.users.passwords import rules_of
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "password_form_harness.js"
 # What each line of the page stands for among the server's rules.
@@ -25,16 +25,7 @@ _LINES = {
 
 @cache
 def _run(scenario: str, given: str = "") -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario],
-        input=given,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario, input=given, timeout=60)
 
 
 def _made_up() -> list[tuple[str, str]]:

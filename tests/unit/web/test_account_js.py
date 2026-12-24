@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 WEB = Path(__file__).parents[3] / "src" / "mediaman" / "web"
 HARNESS = Path(__file__).parent / "js" / "account_harness.js"
@@ -14,9 +13,7 @@ HARNESS = Path(__file__).parent / "js" / "account_harness.js"
 
 def _run(scenario: str, zone: str = "UTC") -> dict:
     # The page shows dates in the reader's zone, so the expected days hold in one zone only.
-    result = run_node(HARNESS, scenario, env={"TZ": zone}, timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario, env={"TZ": zone}, timeout=60)
 
 
 def test_live_sign_ins_are_listed_and_the_others_can_be_signed_out() -> None:

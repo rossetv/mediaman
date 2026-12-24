@@ -25,16 +25,8 @@ from mediaman.domain.engine.search import few, runner
 from mediaman.domain.engine.search.context import load_context
 from tests.helpers.import_steps import begin_step
 
-from .everyday_home import NOW, Home, _file, post
+from .everyday_home import NOW, _file, post
 from .test_further import START, _Indexer, world  # noqa: F401
-
-
-@pytest.fixture
-def home(conn, monkeypatch, tmp_path):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    made = Home(conn, monkeypatch, tmp_path)
-    yield made
-    made.close()
 
 
 def _copy(season: int, episode: int, group: str, *, gb: float = 1.5, hours: float = 300):

@@ -4,25 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime
 
 import pytest
 
-from mediaman.domain.engine import current
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.platform.db import init_db
 from mediaman.shared.delete_root_state import read_delete_root_state
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
-from tests.helpers.fake_engine import FakeEngine
 
-
-@pytest.fixture(autouse=True)
-def _engine_on(monkeypatch):
-    """A delete needs the running engine; this one holds no title, so only Plex's files go."""
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(
-        current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
-    )
+pytestmark = pytest.mark.usefixtures("engine_on")
 
 
 @pytest.fixture

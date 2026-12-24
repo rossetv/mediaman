@@ -40,7 +40,7 @@ from mediaman.web.repository import activity
 from mediaman.web.repository.history import Filters, Viewer, history_page
 from mediaman.web.routes.history import _build_item
 from tests.helpers.fake_engine import FakeEngine
-from tests.unit.domain.engine.search.everyday_home import NOW, Home, post
+from tests.unit.domain.engine.search.everyday_home import NOW, post
 from tests.unit.domain.engine.search.test_few import (
     _all_arrive,
     _episodes,
@@ -86,14 +86,6 @@ def conn(db_path, monkeypatch):
         sqlite3, "connect", lambda *a, **k: real(*a, **{**k, "check_same_thread": False})
     )
     made = init_db(str(db_path))
-    yield made
-    made.close()
-
-
-@pytest.fixture
-def home(conn, monkeypatch, tmp_path):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    made = Home(conn, monkeypatch, tmp_path)
     yield made
     made.close()
 

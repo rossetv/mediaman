@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
+from functools import partial
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HINT = "You already have a TV with this name. You can still use it."
 HARNESS = Path(__file__).parent / "js" / "pair_harness.js"
 
 
-def _run(scenario: str) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=60
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, timeout=60)
 
 
 def test_a_code_from_a_qr_code_pairs_nothing_until_the_person_agrees() -> None:

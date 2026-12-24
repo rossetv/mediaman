@@ -34,14 +34,6 @@ from .everyday_home import NOW, Home, Post, post
 DAY = timedelta(days=1)
 
 
-@pytest.fixture
-def home(conn, monkeypatch, tmp_path):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    made = Home(conn, monkeypatch, tmp_path)
-    yield made
-    made.close()
-
-
 class Job(NamedTuple):
     #: Puts the title in the home and returns what is searched for.
     library: Callable[[Home], Unit]

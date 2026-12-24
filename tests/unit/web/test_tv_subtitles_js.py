@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "tv_subtitles_harness.js"
 VTT = "/api/cast/t/subtitles/31.vtt?from="
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(HARNESS, scenario, *args, node_args=("--expose-internals",), timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, node_args=("--expose-internals",), timeout=60)
 
 
 def test_the_tv_says_it_draws_and_reads_the_window_it_plays_in_then_the_next_and_after_a_seek():

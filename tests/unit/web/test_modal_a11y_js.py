@@ -3,19 +3,15 @@ Tab and Escape go, and what has the keyboard first."""
 
 from __future__ import annotations
 
-import json
-import subprocess
+from functools import partial
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "modal_a11y_harness.js"
 
 
-def _run(scenario: str):
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=20
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_the_page_behind_a_confirm_is_inert_but_for_the_toasts_and_is_given_back() -> None:

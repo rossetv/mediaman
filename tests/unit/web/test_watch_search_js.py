@@ -3,23 +3,20 @@ node against a fake DOM."""
 
 from __future__ import annotations
 
-import json
 import re
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 from tests.unit.web._css import px, style
 from tests.unit.web._css import rules as css_rules
 
 HARNESS = Path(__file__).parent / "js" / "watch_search_harness.js"
 
 
-def _run(scenario: str) -> dict:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_the_library_group_shows_before_tmdb_answers_and_tmdb_fills_its_own_place() -> None:

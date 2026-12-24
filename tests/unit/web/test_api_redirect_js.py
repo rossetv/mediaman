@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "api_redirect_harness.js"
 ORIGIN = "https://mm.example"
@@ -14,11 +15,7 @@ ORIGIN = "https://mm.example"
 
 def _run(pathname="/settings", search="", answer=None, **case) -> dict:
     case.update(location={"pathname": pathname, "search": search}, answer=answer or {})
-    result = subprocess.run(
-        ["node", str(HARNESS), json.dumps(case)], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, json.dumps(case))
 
 
 def _redirect(to: str) -> dict:

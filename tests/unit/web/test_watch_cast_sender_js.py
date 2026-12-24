@@ -5,22 +5,19 @@ title's place while no player follows it."""
 from __future__ import annotations
 
 import functools
-import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_cast_sender_harness.js"
 SDK = "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"
 
 
-def _run(*scenario: str) -> Any:
-    result = run_node(HARNESS, *scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_googles_script_is_asked_for_once_and_only_when_play_on_is_opened() -> None:

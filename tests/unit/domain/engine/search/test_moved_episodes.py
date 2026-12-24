@@ -8,17 +8,9 @@ import pytest
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import ticker
 
-from .everyday_home import Home, post
+from .everyday_home import post
 
 COUNT = 12
-
-
-@pytest.fixture
-def home(conn, monkeypatch, tmp_path):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    made = Home(conn, monkeypatch, tmp_path)
-    yield made
-    made.close()
 
 
 def _name(season, number, group="ALPHA"):

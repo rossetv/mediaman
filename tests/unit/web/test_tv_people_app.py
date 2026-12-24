@@ -4,25 +4,20 @@ leaving the app and coming back, and Settings."""
 
 from __future__ import annotations
 
-import json
 import re
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/tv-people.css"
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(
-        HARNESS, "people", scenario, *args, node_args=("--expose-internals",), timeout=60
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, "people", node_args=("--expose-internals",), timeout=60)
 
 
 def test_with_two_people_a_cold_open_asks_who_is_watching_on_the_face_picked_last() -> None:

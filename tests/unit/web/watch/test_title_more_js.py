@@ -3,18 +3,15 @@ what it sends."""
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "title_more_harness.js"
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario, timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, timeout=60)
 
 
 def test_one_press_gets_another_copy_and_it_is_asked_after_only_while_seen() -> None:
