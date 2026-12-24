@@ -25,6 +25,7 @@ from mediaman.app import _start_stream_reaper, create_app
 from mediaman.config import Config
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.metadata import plex_stream
+from mediaman.domain.library.metadata.plex_hover import HoverStreams
 from mediaman.domain.library.metadata.plex_level import Levelled
 from mediaman.domain.library.metadata.plex_quality import Decodes
 from mediaman.domain.library.metadata.plex_stream import StreamManager
@@ -94,6 +95,8 @@ class FakePlex:
         #: Whether Plex refuses to change a part's selected tracks.
         self.refuses_puts = False
         self.refusal = ""
+        #: How many of the decisions to come are answered 400.
+        self.refusals = 0
 
     def request(self, method, url, *, params=None, headers=None, **kwargs):
         self.calls.append({"path": urlsplit(url).path, "params": dict(params or {})})
@@ -105,6 +108,9 @@ class FakePlex:
             return FakeResponse(403)
         if path == f"{TRANSCODE}/start.m3u8":
             return FakeResponse(200, f"#EXTM3U\nsession/{session}/base/index.m3u8\n".encode())
+        if path == f"{TRANSCODE}/decision" and self.refusals:
+            self.refusals -= 1
+            return FakeResponse(400)
         if path == f"{TRANSCODE}/decision":
             stream = f'<Stream streamType="1" decision="{self.video_decision}"/>'
             if "audioStreamID" in (params or {}) and self.knows_tracks:
@@ -252,6 +258,42 @@ def test_an_ask_whose_title_took_plex_too_long_gives_up_before_the_proxy_does(
     resp = _start(alice)
     assert (resp.status_code, resp.json()) == (502, {"ok": False, "error": "unreachable"})
     assert not any(c["path"] == f"{TRANSCODE}/decision" for c in plex.calls)
+
+
+def _hover(rating_key: str, stopped: bool = False) -> None:
+    """A hover of carol's, stopped again where she has left it."""
+    hovers = HoverStreams(plex_stream._manager)
+    with hovers.starting("carol", "h" * 22) as hover:
+        hovers.open(hover, rating_key, 40, hovers.now() + 8)
+    if stopped:
+        hovers.stop("carol", "h" * 22)
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["still playing", "just stopped"])
+def test_a_play_refused_once_beside_a_hover_of_its_title_is_still_the_original_for_all(
+    alice, bob, plex, clock, stopped
+):
+    _hover("400", stopped)
+    plex.refusals = 1
+
+    first = _start(alice, "400", "original").json()
+    clock.now += 40
+    second = _start(bob, "400", "original").json()
+
+    for answer in (first, second):
+        assert (answer["quality"], answer["original_why"]) == ("original", None)
+
+
+def test_a_refusal_with_no_hover_of_the_title_is_believed_and_remembered(alice, bob, plex):
+    _hover("101")
+    plex.refusals = 1
+
+    first = _start(alice, "400", "original").json()
+    second = _start(bob, "400", "original").json()
+
+    for answer in (first, second):
+        assert answer["original_why"] == "plex_converts"
+        assert answer["quality"] != "original"
 
 
 def _stream(client, rating_key: str = "101") -> str:

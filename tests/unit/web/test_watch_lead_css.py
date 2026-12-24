@@ -30,3 +30,9 @@ def test_the_lead_and_the_doors_light_only_where_a_fine_pointer_hovers() -> None
     ]
     assert hovered
     assert all("(pointer: fine)" in " ".join(where) for where, _ in hovered), hovered
+
+
+def test_a_card_s_button_takes_no_room_and_no_click_until_a_key_reaches_it() -> None:
+    hidden = style(".watch-lead__show", SHEET)
+    assert (hidden["position"], hidden["clip-path"]) == ("absolute", "inset(50%)")
+    assert style(".watch-lead__show:focus-visible", SHEET)["clip-path"] == "none"

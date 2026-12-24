@@ -561,6 +561,7 @@ class TestServerLogs:
             ("GET", "/healthz", 200, False),
             ("HEAD", "/healthz", 200, False),
             ("GET", "/api/cast/abc.DEF-123/seg/12.ts", 206, False),
+            ("GET", "/api/watch/hover/abc.DEF-123/seg/00012.ts", 200, False),
             ("GET", "/api/tvs/7?x=1", 200, False),
             ("GET", "/api/downloads/strip", 200, False),
             ("GET", "/api/downloads/strip", 500, True),

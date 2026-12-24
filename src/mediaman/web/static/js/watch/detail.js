@@ -204,11 +204,14 @@
     return go;
   }
 
+  /* A card's picture: a poster card's, or that of one at the lead's foot. */
+  var PICTURE = '.watch-card__poster, .watch-lead__pic';
+
   /* The sheet grows out of the card that opened it (desktop only). */
   function growFrom(origin) {
     sheet.style.transformOrigin = '';
     if (!origin || !document.body.contains(origin) || !wide()) return;
-    var from = (origin.querySelector && origin.querySelector('.watch-card__poster')) || origin;
+    var from = (origin.querySelector && origin.querySelector(PICTURE)) || origin;
     var r = from.getBoundingClientRect();
     var s = sheet.getBoundingClientRect();
     sheet.style.transformOrigin = Math.round(r.left + r.width / 2 - s.left) + 'px ' +
@@ -223,7 +226,7 @@
      suggestion) has none to grow out of. */
   function cardBox(origin) {
     if (!origin || !origin.hasAttribute || !origin.hasAttribute('data-title-ref') || !document.body.contains(origin) || origin.closest('.is-leaving')) return null;
-    var from = origin.querySelector('.watch-card__poster');
+    var from = origin.querySelector(PICTURE);
     if (!from) return null;
     var r = from.getBoundingClientRect();
     var x = r.left + r.width / 2;
@@ -1515,7 +1518,7 @@
 
   /* ── The hero's picture ── */
 
-  /* *standing*: a card's poster standing in stays. */
+  /* *standing*: a card's picture standing in stays. */
   function clearPictures(standing) {
     pictures = '';
     trying = false;
@@ -1523,7 +1526,7 @@
     [art, fill, poster].forEach(function (img) {
       // One standing in that loads late settles nothing: the title's own pictures are waited for.
       img.onload = img.onerror = null;
-      if (standing && img !== art) return;
+      if (standing && !img.hidden) return;
       hide(img, true);
       img.removeAttribute('src');
       img.removeAttribute('data-broken');
@@ -1568,21 +1571,27 @@
     onSettled = go;
   }
 
-  /* The poster of the card *card*, loaded already, in the hero of the title growing out of it, till the title's
+  /* The picture of the card *card*, loaded already, in the hero of the title growing out of it, till the title's
      own pictures come. */
   function standIn(card) {
-    var img = card.querySelector('.watch-card__poster img');
+    var img = card.querySelector('.watch-card__poster img, .watch-lead__pic img');
     var src = img && img.complete && img.naturalWidth && !img.hasAttribute('data-broken') && (img.currentSrc || img.getAttribute('src'));
-    if (src) showPoster(src);
+    if (!src) return;
+    if (!img.closest('.watch-lead__pic')) return showPoster(src);
+    // That picture is a wide one: it stands where the title's wide one comes, not as a poster.
+    hide(heroSkel, true);
+    hide(art, false);
+    art.setAttribute('src', src);
+    art.classList.add('is-loaded');
   }
 
-  /* The first picture that loads and is wide, else the poster as a poster. A card's poster standing in
+  /* The first picture that loads and is wide, else the poster as a poster. A card's picture standing in
      stays till one is on show. */
   function showPictures(d) {
     var wide = widePictures(d);
     var last = safePath(d.poster_url);
     var wanted = wide.concat(last || '').join(' ');
-    var standing = !pictures && !poster.hidden;
+    var standing = !pictures && !(poster.hidden && art.hidden);
     if (wanted === pictures) {
       // None at all: nothing will come to take the skeleton's place.
       if (!wanted) {
@@ -2753,7 +2762,8 @@
   document.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var card = cardPressed(e.target);
-    if (!card) return;
+    // A card that plays is followed as a link, except by a finger.
+    if (!card || (card.hasAttribute('data-play') && !window.MMWatch.lead.touched(e))) return;
     e.preventDefault();
     openCard(card);
   });
@@ -2767,7 +2777,10 @@
     if (sheet.contains(e.target) || !document.elementsFromPoint) return;
     var under = document.elementsFromPoint(e.clientX, e.clientY).filter(function (n) { return !root.contains(n); })[0];
     var card = cardPressed(under);
-    if (card) openCard(card);
+    if (!card) return;
+    // As at rest: a card that plays is followed as a link, except by a finger.
+    if (card.hasAttribute('data-play') && !window.MMWatch.lead.touched(e)) card.click();
+    else openCard(card);
   }, true);
 
   /* ── Pulled down ── */

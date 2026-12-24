@@ -21,7 +21,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-import requests
 from PIL import Image
 
 from mediaman.web.cookies import session_cookie_name
@@ -394,18 +393,14 @@ def test_presses_along_a_season_of_thousands_land_one_episode_each_without_a_han
 
 # ── mediaman killed while a TV plays, and started again ──
 
-TRANSCODE = "/video/:/transcode/universal"
 FILM = "1000"  # the stand-in library's first film
-# Three seconds of H.264 and AAC in MPEG-TS, the film's one segment. Its audio and video start on
-# the same timestamp: a gap at the start made hls.js before 1.6.18 seek over it, a seek Linux
-# WebKit's GStreamer media can leave unfinished, so the film never plays.
-FILM_TS = Path(__file__).with_name("film.ts")
 HLS_WORKER = "/static/vendor/hls/hls.worker.js"
 
 
 def _serve(data_dir: Path, port: int) -> None:
     """The stand-in server, keeping its key and its library through a restart, with Plex
     answering a stream's start and its playlist."""
+    from tests.e2e import fake_transcode
     from tests.e2e import server as stand_in
 
     key_file = data_dir / "secret"
@@ -439,33 +434,6 @@ def _serve(data_dir: Path, port: int) -> None:
 
     from mediaman.domain.library.metadata import plex_stream
 
-    def streams(url: str, params: dict | None) -> requests.Response | None:
-        path, xml = urlsplit(url).path, "application/xml"
-        if path == f"{TRANSCODE}/decision":
-            return stand_in._answer(
-                200,
-                '<MediaContainer><Media selected="1">'
-                '<Stream id="2" streamType="2" selected="1"/></Media></MediaContainer>',
-                xml,
-            )
-        if path == f"{TRANSCODE}/start.m3u8":
-            playlist = f"#EXTM3U\nsession/{(params or {}).get('session')}/base/index.m3u8"
-            return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
-        if path.endswith("/base/index.m3u8"):
-            # The same segment, again and again after a break in the timeline, for a film that
-            # plays on for as long as a test needs.
-            parts = [
-                f"{'#EXT-X-DISCONTINUITY' + chr(10) if n else ''}#EXTINF:3.0,\n{n:05d}.ts\n"
-                for n in range(int(os.environ.get("E2E_FILM_SEGMENTS", "1")))
-            ]
-            playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n" + "".join(parts) + "#EXT-X-ENDLIST\n"
-            return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
-        if path.endswith(".ts"):
-            return stand_in._answer(200, FILM_TS.read_bytes(), "video/mp2t")
-        if "/:/timeline" in path or path.startswith(f"{TRANSCODE}/stop") or "/ping" in path:
-            return stand_in._answer(200, "<MediaContainer/>", xml)
-        return None
-
     make_manager = plex_stream.init_stream_manager
 
     def init_stream_manager(credentials, **kwargs):
@@ -474,7 +442,9 @@ def _serve(data_dir: Path, port: int) -> None:
 
         class Session:
             def request(self, method, url, *, params=None, **rest):
-                return streams(url, params) or plex.request(method, url, params=params, **rest)
+                segments = int(os.environ.get("E2E_FILM_SEGMENTS", "1"))
+                answered = fake_transcode.answer(url, params, segments)
+                return answered or plex.request(method, url, params=params, **rest)
 
             def close(self) -> None:
                 pass
