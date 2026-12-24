@@ -464,20 +464,15 @@ class TestExplorePage:
         assert [p for p, _ in tmdb.asked] == ["/discover/movie"]
 
 
-class TestGenrePosters:
-    def test_tiles_fill_in_the_background_and_share_no_poster(self, tmdb):
-        shared = [{"id": n, "poster_path": f"/p{n}.jpg"} for n in range(60)]
-        tmdb.pages = {"/discover/movie": _list(*shared), "/discover/tv": _list(*shared)}
+class TestWarmGenrePages:
+    def test_the_first_pages_are_fetched_so_a_category_opens_from_the_cache(self, tmdb):
+        tmdb.pages = {"/discover/movie": _list({"id": 1}), "/discover/tv": _list({"id": 2})}
 
-        assert not any(catalog.genre_posters(tmdb.client).values())
-        posters = catalog.genre_posters(tmdb.client)
+        catalog.warm_genre_pages(tmdb.client)
+        warmed = len(tmdb.asked)
+        _explore_ids(tmdb, "action")
 
-        assert posters["action"] == [
-            "/api/watch/img/tmdb/w185/p0.jpg",
-            "/api/watch/img/tmdb/w185/p1.jpg",
-        ]
-        flat = [url for urls in posters.values() for url in urls]
-        assert len(flat) == len(set(flat)) == 2 * len(catalog.GENRES)
+        assert (warmed, len(tmdb.asked)) == (len(catalog.GENRES), len(catalog.GENRES) + 1)
 
     def test_a_cache_that_cannot_be_written_does_not_ask_for_them_on_every_call(
         self, tmdb, tmp_path
@@ -486,23 +481,23 @@ class TestGenrePosters:
         tmdb.pages = {"/discover/movie": _list({"id": 1}), "/discover/tv": _list({"id": 2})}
 
         for _ in range(3):
-            assert not any(catalog.genre_posters(tmdb.client).values())
+            catalog.warm_genre_pages(tmdb.client)
 
         assert len(tmdb.asked) == len(catalog.GENRES)
 
-    def test_tiles_are_asked_for_again_later(self, tmdb, monkeypatch):
+    def test_a_list_is_asked_for_again_later(self, tmdb, monkeypatch):
         now = [1000.0]
         monkeypatch.setattr(_explore, "_clock", lambda: now[0])
         tmdb.pages = {"/discover/movie": _failed(500), "/discover/tv": _failed(500)}
-        catalog.genre_posters(tmdb.client)
+        catalog.warm_genre_pages(tmdb.client)
         tmdb.pages = {"/discover/movie": _list({"id": 1}), "/discover/tv": _list({"id": 2})}
         asked = []
         for _ in range(2):
-            catalog.genre_posters(tmdb.client)
+            catalog.warm_genre_pages(tmdb.client)
             asked.append(len(tmdb.asked))
 
         now[0] += _explore._TILES_PAUSE_S
-        catalog.genre_posters(tmdb.client)
+        catalog.warm_genre_pages(tmdb.client)
 
         # All but the one that failed, and that one in its own time.
         assert (asked, len(tmdb.asked)) == ([len(catalog.GENRES)] * 2, len(catalog.GENRES) + 1)
@@ -510,18 +505,18 @@ class TestGenrePosters:
     def test_the_first_list_that_fails_ends_the_asking(self, tmdb):
         tmdb.pages = {"/discover/movie": _failed(500), "/discover/tv": _failed(500)}
 
-        catalog.genre_posters(tmdb.client)
+        catalog.warm_genre_pages(tmdb.client)
 
         assert len(tmdb.asked) == 1
 
-    def test_a_list_that_failed_for_a_tile_holds_nobody_back(self, tmdb):
+    def test_a_list_that_failed_while_warming_holds_nobody_back(self, tmdb):
         tmdb.pages = {"/discover/movie": _failed(500), "/discover/tv": _failed(500)}
-        catalog.genre_posters(tmdb.client)
+        catalog.warm_genre_pages(tmdb.client)
         tmdb.pages = {"/discover/movie": _list({"id": 1}), "/discover/tv": _list({"id": 2})}
 
         assert _explore_ids(tmdb, "action") == [("movie", 1), ("tv", 2)]
 
-    def test_a_list_that_cannot_be_read_leaves_a_plain_tile_and_fails_as_tmdb_does(
+    def test_a_list_that_cannot_be_read_leaves_a_page_unkept_and_fails_as_tmdb_does(
         self, tmdb, monkeypatch
     ):
         def fault(_):
@@ -529,17 +524,10 @@ class TestGenrePosters:
 
         tmdb.pages = {"/discover/movie": _list({"id": 1}), "/discover/tv": _list()}
         monkeypatch.setattr(_explore, "dicts", fault)
-        catalog.genre_posters(tmdb.client)
+        catalog.warm_genre_pages(tmdb.client)
 
         with pytest.raises(catalog.TmdbUnavailable):
             _explore_ids(tmdb, "horror")
-
-    def test_tmdb_down_leaves_plain_tiles(self, tmdb):
-        tmdb.pages = {"/discover/movie": _failed(500), "/discover/tv": _failed(500)}
-
-        catalog.genre_posters(tmdb.client)
-
-        assert not any(catalog.genre_posters(tmdb.client).values())
 
 
 class TestSearchPeople:
