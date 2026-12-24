@@ -14,8 +14,8 @@ The download side is settled by the watcher as it reads the client, with the cal
 * a job the client reports as deleted by hand cancels its grab
   (engine.failures.job_deleted); one it merely lacks is held, as it may have left the
   client's history while the engine was off;
-* ``uncleaned`` finds the finished jobs of grabs imported by the old process whose folder
-  and history entry it never removed, so they are handed over once more and cleaned up after;
+* ``ended`` finds the grabs the old process imported, or failed for their release, whose folder
+  and history entry it may never have removed, so that they are cleaned up after;
 * ``stray`` finds the grabs lately over whose job the client may still hold: an add that
   landed after a cancel, or a job whose removal the old process forgot or the client did not
   answer. The watcher removes a cancelled one before it downloads what is no longer wanted;
@@ -26,10 +26,8 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Mapping
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.search_state import requeue_interrupted
 from mediaman.platform.db.connection import write_transaction
 from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
@@ -39,6 +37,10 @@ logger = logging.getLogger(__name__)
 LOST_SEND = "the engine stopped before the download client took it"
 #: How long after its cancel a grab's job is still looked for in the client.
 STRAY_DAYS = 30
+
+_OPEN = "s.step IN ({})".format(", ".join(f"'{step}'" for step in state.IMPORT_STEPS[:-1]))
+#: Whether an import step of the grab g is still open.
+_IS_OPEN = f"EXISTS (SELECT 1 FROM engine_import_steps s WHERE s.grab_id = g.id AND {_OPEN})"
 
 
 def reconcile(conn: sqlite3.Connection, *, now: str) -> int:
@@ -80,31 +82,33 @@ def late(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def uncleaned(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:
-    """The finished jobs, from *history* by tracking id, of grabs imported with every import
-    step closed: their cleanup never ran. One with a step still open is the tidy's to finish."""
-    if not history:
-        return []
-    rows = conn.execute(
-        "SELECT g.tracking_id FROM engine_grabs g WHERE g.state = 'imported'"
-        " AND NOT EXISTS (SELECT 1 FROM engine_import_steps s WHERE s.grab_id = g.id"
-        " AND s.step NOT IN (?, ?)) ORDER BY g.id",
-        (state.IMPORT_STEPS[-1], state.IMPORT_FAILED),
+def ended(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The grabs imported, or failed for their release, whenever that was, each with whether an
+    import step of it is ``open``."""
+    return conn.execute(
+        f"SELECT g.tracking_id, g.kind, g.release_title, g.state, {_IS_OPEN} AS open"
+        " FROM engine_grabs g WHERE g.state = 'imported' OR (g.state = 'failed' AND g.our_fault = 0)"
+        " ORDER BY g.id"
     ).fetchall()
-    return [history[r[0]] for r in rows if r[0] in history]
 
 
-def stray(conn: sqlite3.Connection, *, since: str) -> list[tuple[str, str, str]]:
-    """The grabs over at or after *since* with no import step open, as (tracking id, when,
-    state): a job the client holds for one is nobody's. One whose import is still open keeps
-    its job until the import stops, and one that is ``late`` is seen to as such."""
-    marks = ", ".join("?" for _ in state.IMPORT_STEPS[:-1])
+def left_open(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """The grabs that are over with an import step still open, as (tracking id, release title)."""
     rows = conn.execute(
-        "SELECT g.tracking_id, g.state_since, g.state FROM engine_grabs g"
+        "SELECT g.tracking_id, g.release_title FROM engine_grabs g"
+        f" WHERE g.state IN ('imported', 'cancelled', 'failed') AND {_IS_OPEN}"
+    ).fetchall()
+    return [(str(r[0]), str(r[1])) for r in rows]
+
+
+def stray(conn: sqlite3.Connection, *, since: str) -> list[sqlite3.Row]:
+    """The grabs over at or after *since* with no import step open: a job the client holds for one
+    is nobody's. One whose import is still open keeps its job until the import stops, and one that
+    is ``late`` is seen to as such."""
+    return conn.execute(
+        "SELECT g.tracking_id, g.kind, g.release_title, g.state, g.state_since, g.last_error"
+        " FROM engine_grabs g"
         " WHERE g.state IN ('cancelled', 'failed', 'imported') AND g.state_since >= ?"
-        " AND COALESCE(g.last_error, '') != ?"
-        " AND NOT EXISTS (SELECT 1 FROM engine_import_steps s WHERE s.grab_id = g.id"
-        f" AND s.step IN ({marks})) ORDER BY g.id",
-        (since, LOST_SEND, *state.IMPORT_STEPS[:-1]),
+        f" AND COALESCE(g.last_error, '') != ? AND NOT {_IS_OPEN} ORDER BY g.id",
+        (since, LOST_SEND),
     ).fetchall()
-    return [(str(r[0]), str(r[1]), str(r[2])) for r in rows]

@@ -658,7 +658,7 @@ def test_a_kept_download_is_asked_about_no_more_once_its_job_is_gone(
     _rounds(w, watcher.ASK_AGAIN_SECONDS)
     _rounds(w)
     assert w.taken_out(conn, "trk-old") == "gone" and not w.refused()
-    assert not w._kept and not w._told
+    assert not w._told
     reads = (client.reads, client.history_reads)
     for _ in range(3):
         _rounds(w, watcher.ASK_AGAIN_SECONDS)
@@ -2008,6 +2008,20 @@ def test_the_job_of_a_cancelled_grab_whose_import_is_still_open_is_kept(conn, cl
     assert client.removed == []
 
 
+def test_the_job_of_a_cancelled_grab_is_kept_while_its_import_stays_open_after_a_try(
+    conn, client, imports, make
+):
+    gid = _cancelled(conn)
+    begin_step(conn, gid, "/downloads/x.mkv", NOW, target_path="/lib/x.mkv")
+    client.finished = [_done()]
+    w = make()
+    w.poll()
+    imports.futures[0].set_result(ImportResult(Result.HELD, gid))
+    for _ in range(3):
+        _rounds(w)
+    assert client.removed == []
+
+
 def _switched_on(conn):
     row = conn.execute("SELECT value FROM engine_meta WHERE key = 'switched_on_at'").fetchone()
     return None if row is None else row[0]
@@ -2569,6 +2583,20 @@ def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
     w.clock[0] = LONG_AFTER.timestamp() + watcher.SENDING_GRACE
     w.poll()
     assert folder.exists() is (other == "held")
+
+
+def test_a_dropped_downloads_folder_stays_while_another_of_its_name_is_being_sent(
+    conn, lib, client, make
+):
+    folder = _movie_job_folder(lib, "Trk-Kept")
+    _ended_grab(conn, "Trk-Kept", 11, "queued", "cancelled", error="no longer wanted")
+    gid = _ended_grab(conn, "trk-same", 12)
+    conn.execute("UPDATE engine_grabs SET release_title = 'trk-kept' WHERE id = ?", (gid,))
+    conn.commit()
+    w = make()
+    w.clock[0] += watcher.SENDING_GRACE
+    w.poll()
+    assert folder.exists()
 
 
 @pytest.mark.parametrize("said", ["unpack FAILURE", "par FAILURE"])
