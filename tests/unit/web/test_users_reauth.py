@@ -22,13 +22,13 @@ from mediaman.domain.auth.reauth import (
 )
 from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_LIMITER,
     _REAUTH_LIMITER,
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
 )
-from mediaman.web.routes.users import router as users_router
 
 
 def _build(app_factory, authed_client, conn, *, with_reauth: bool = False):

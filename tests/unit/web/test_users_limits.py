@@ -10,7 +10,9 @@ from mediaman.platform.rate_limit import RateLimiter, limiters
 from mediaman.platform.rate_limit.instances import NEWSLETTER_LIMITER
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.newsletter import router as newsletter_router
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import crud
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_IP_LIMITER,
     _PASSWORD_CHANGE_LIMITER,
     _REAUTH_LIMITER,
@@ -18,9 +20,7 @@ from mediaman.web.routes.users import (
     _UNTICKETED_LIMITER,
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
-    crud,
 )
-from mediaman.web.routes.users import router as users_router
 from tests.helpers.factories import insert_admin_user
 
 _GOOD = "Tr1cky-Enough-Pass"

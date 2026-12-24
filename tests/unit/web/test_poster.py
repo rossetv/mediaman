@@ -44,30 +44,30 @@ def _reset_poster_module_state():
 
 class TestRatingKeyValidation:
     def test_rejects_path_traversal(self):
-        from mediaman.web.routes.poster import _validate_rating_key
+        from mediaman.web.routes.poster.fetch import is_valid_rating_key
 
-        assert _validate_rating_key("../../admin") is False
-        assert _validate_rating_key("..%2F..%2Fidentity") is False
-        assert _validate_rating_key("123/../../foo") is False
+        assert is_valid_rating_key("../../admin") is False
+        assert is_valid_rating_key("..%2F..%2Fidentity") is False
+        assert is_valid_rating_key("123/../../foo") is False
 
     def test_accepts_numeric_keys(self):
-        from mediaman.web.routes.poster import _validate_rating_key
+        from mediaman.web.routes.poster.fetch import is_valid_rating_key
 
-        assert _validate_rating_key("12345") is True
-        assert _validate_rating_key("1") is True
+        assert is_valid_rating_key("12345") is True
+        assert is_valid_rating_key("1") is True
 
     def test_rejects_non_numeric(self):
-        from mediaman.web.routes.poster import _validate_rating_key
+        from mediaman.web.routes.poster.fetch import is_valid_rating_key
 
-        assert _validate_rating_key("abc") is False
-        assert _validate_rating_key("") is False
-        assert _validate_rating_key("12a") is False
-        assert _validate_rating_key("1²") is False
+        assert is_valid_rating_key("abc") is False
+        assert is_valid_rating_key("") is False
+        assert is_valid_rating_key("12a") is False
+        assert is_valid_rating_key("1²") is False
 
     def test_rejects_oversized_rating_key(self):
-        from mediaman.web.routes.poster import _validate_rating_key
+        from mediaman.web.routes.poster.fetch import is_valid_rating_key
 
-        assert _validate_rating_key("1" * 13) is False
+        assert is_valid_rating_key("1" * 13) is False
 
 
 class TestPosterSignature:
@@ -82,8 +82,10 @@ class TestPosterSignature:
     _KEY = "0123456789abcdef" * 4  # 64 hex chars, 16 unique — passes entropy check
 
     def test_sign_and_verify_roundtrip(self):
-        from mediaman.platform.crypto import validate_poster_token
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import (
+            sign_poster_url,
+            validate_poster_token,
+        )
 
         url = sign_poster_url("12345", self._KEY)
         assert url.startswith("/api/poster/12345?sig=")
@@ -94,8 +96,10 @@ class TestPosterSignature:
 
     def test_verify_rejects_tampered_rating_key(self):
         """Token for "12345" must not authorise access to "99999"."""
-        from mediaman.platform.crypto import validate_poster_token
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import (
+            sign_poster_url,
+            validate_poster_token,
+        )
 
         url = sign_poster_url("12345", self._KEY)
         sig = url.split("?sig=", 1)[1]
@@ -114,8 +118,10 @@ class TestPosterSignature:
         assert validate_poster_token("", self._KEY) is None
 
     def test_verify_rejects_wrong_secret(self):
-        from mediaman.platform.crypto import validate_poster_token
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import (
+            sign_poster_url,
+            validate_poster_token,
+        )
 
         url = sign_poster_url("12345", self._KEY)
         sig = url.split("?sig=", 1)[1]
@@ -161,19 +167,19 @@ class TestAllowedPosterHost:
     _ALLOWED = frozenset({"image.tmdb.org", "m.media-amazon.com", "images.amazon.com"})
 
     def _allow(self, url: str) -> bool:
-        """Run ``_is_allowed_poster_host`` with DNS check stubbed to True."""
+        """Run ``is_allowed_poster_host`` with DNS check stubbed to True."""
         from unittest.mock import patch
 
-        from mediaman.web.routes.poster import _is_allowed_poster_host
+        from mediaman.web.routes.poster.fetch import is_allowed_poster_host
 
         with patch("mediaman.web.routes.poster.fetch.is_safe_outbound_url", return_value=True):
-            return _is_allowed_poster_host(url, allowed_hosts=self._ALLOWED)
+            return is_allowed_poster_host(url, allowed_hosts=self._ALLOWED)
 
     def _deny(self, url: str) -> bool:
-        """Run ``_is_allowed_poster_host`` without stubbing (rejects before DNS)."""
-        from mediaman.web.routes.poster import _is_allowed_poster_host
+        """Run ``is_allowed_poster_host`` without stubbing (rejects before DNS)."""
+        from mediaman.web.routes.poster.fetch import is_allowed_poster_host
 
-        return _is_allowed_poster_host(url, allowed_hosts=self._ALLOWED)
+        return is_allowed_poster_host(url, allowed_hosts=self._ALLOWED)
 
     def test_accepts_image_tmdb_org(self):
         assert self._allow("https://image.tmdb.org/t/p/w500/x.jpg")
@@ -230,10 +236,10 @@ class TestAllowedPosterHost:
         """If is_safe_outbound_url returns False (e.g. DNS resolves private IP), reject."""
         from unittest.mock import patch
 
-        from mediaman.web.routes.poster import _is_allowed_poster_host
+        from mediaman.web.routes.poster.fetch import is_allowed_poster_host
 
         with patch("mediaman.web.routes.poster.fetch.is_safe_outbound_url", return_value=False):
-            assert not _is_allowed_poster_host(
+            assert not is_allowed_poster_host(
                 "https://image.tmdb.org/t/p/w500/x.jpg", allowed_hosts=self._ALLOWED
             )
 
@@ -293,7 +299,7 @@ class TestPosterEndpointAuth:
         assert r.status_code == 401
 
     def test_valid_signature_accepted(self, tmp_path):
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         client, _ = self._build_test_app(tmp_path, self._KEY)
 
@@ -321,7 +327,7 @@ class TestPosterEndpointAuth:
     def test_a_session_s_poster_is_for_that_browser_and_a_signed_one_for_any_cache(self, tmp_path):
         from unittest.mock import MagicMock, patch
 
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         client, conn = self._build_test_app(tmp_path, self._KEY, stub_cache=False)
         insert_settings(conn, plex_url="https://localhost", plex_token="fake-token")
@@ -534,7 +540,7 @@ class TestPosterCacheAtomicWrite:
     def test_no_tmp_file_left_after_successful_cache_write(self, tmp_path):
         from unittest.mock import MagicMock, patch
 
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         client, conn = self._build_test_app(tmp_path, self._KEY)
 
@@ -601,7 +607,7 @@ class TestPosterTimeoutFallback:
         now: return 503, not 500 nor a 404 that says there is no poster."""
         from unittest.mock import MagicMock, patch
 
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         client, conn = self._build_test_app(tmp_path, self._KEY)
 
@@ -664,7 +670,7 @@ class TestPosterPublicRateLimit:
 
     def test_a_mail_opened_again_and_again_keeps_its_signed_posters(self, tmp_path):
         """Well past the unsigned allowance of 60 a minute, signed posters are still served."""
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         client, _ = self._setup(tmp_path)
         signed = sign_poster_url("12345", self._KEY)
@@ -687,9 +693,9 @@ class TestPosterPublicRateLimit:
         assert client.get("/api/poster/12345").status_code == 429
 
     def test_signed_requests_beyond_their_own_allowance_are_throttled(self, tmp_path, monkeypatch):
+        from mediaman.platform.crypto import sign_poster_url
         from mediaman.platform.rate_limit import RateLimiter
         from mediaman.web.routes import poster as poster_mod
-        from mediaman.web.routes.poster import sign_poster_url
 
         client, _ = self._setup(tmp_path)
         monkeypatch.setattr(poster_mod, "_POSTER_SIGNED_LIMITER", RateLimiter(max_attempts=3))
@@ -753,7 +759,7 @@ class TestPosterCacheSidecarMime:
     def test_png_first_fetch_persists_sidecar_and_serves_correct_mime(self, tmp_path):
         from unittest.mock import MagicMock, patch
 
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         client, conn = self._setup(tmp_path)
         insert_settings(conn, plex_url="https://localhost", plex_token="fake-token")
@@ -790,7 +796,7 @@ class TestPosterCacheSidecarMime:
         sidecar; the route must serve image/jpeg rather than 500."""
         import hashlib as _hashlib
 
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         client, _ = self._setup(tmp_path)
         cache_dir = tmp_path / "poster_cache"
@@ -808,7 +814,7 @@ class TestPosterCacheSidecarMime:
         never reach the wire — defaults back to image/jpeg."""
         import hashlib as _hashlib
 
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         client, _ = self._setup(tmp_path)
         cache_dir = tmp_path / "poster_cache"
@@ -895,8 +901,8 @@ class TestPosterTempCleanupOnFailure:
         import os
         from unittest.mock import MagicMock, patch
 
+        from mediaman.platform.crypto import sign_poster_url
         from mediaman.web.routes import poster as poster_mod
-        from mediaman.web.routes.poster import sign_poster_url
 
         os.environ["MEDIAMAN_SECRET_KEY"] = self._KEY
         os.environ["MEDIAMAN_DATA_DIR"] = str(tmp_path)
@@ -1009,7 +1015,7 @@ class TestOversizedPlexPoster:
     def _fetch(self, client, stub, key="12345"):
         from unittest.mock import patch
 
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         with (
             patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=stub),
@@ -1187,7 +1193,7 @@ class TestPosterBackdrop:
     def _get(self, client, stub, query="&kind=art"):
         from unittest.mock import patch
 
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         with (
             patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=stub),
@@ -1253,7 +1259,7 @@ class TestPosterBackdrop:
         assert r.headers["cache-control"] == "public, max-age=604800"
 
     def test_without_plex_credentials_the_backdrop_is_a_404_not_the_cached_poster(self, tmp_path):
-        from mediaman.web.routes.poster import sign_poster_url
+        from mediaman.platform.crypto import sign_poster_url
 
         client, conn = TestPosterEndpointAuth._build_test_app(self, tmp_path, self._KEY)
         conn.execute("DELETE FROM settings WHERE key IN ('plex_url', 'plex_token')")
@@ -1277,7 +1283,8 @@ class TestPosterTmdbBackdrop:
         from mediaman.domain.auth.session_store import create_session
         from mediaman.domain.library import catalog as watch_catalog
         from mediaman.domain.library.metadata.tmdb import TmdbClient
-        from mediaman.web.routes.poster import sign_poster_url, title_art
+        from mediaman.platform.crypto import sign_poster_url
+        from mediaman.web.routes.poster import title_art
 
         now = [1000.0]
         timeouts = []

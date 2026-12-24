@@ -110,7 +110,7 @@ def _cookie_kept(request: Request) -> bool:
     """Whether the browser will keep the session cookie: one marked Secure is dropped over
     plain http from any host but localhost.
     """
-    if not is_request_secure(request) or request.url.scheme == "https":
+    if not is_request_secure() or request.url.scheme == "https":
         return True
     peer = request.client.host if request.client else None
     proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
@@ -267,7 +267,7 @@ def setup_account(request: Request, body: _AccountBody) -> Response:
     grant_recent_reauth(conn, token, username, window_seconds=SETUP_REAUTH_SECONDS)
     response = respond_ok({"username": username})
     set_session_cookie(
-        response, token, secure=is_request_secure(request), ends_at=remembered_until(conn, token)
+        response, token, secure=is_request_secure(), ends_at=remembered_until(conn, token)
     )
     return response
 

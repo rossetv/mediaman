@@ -15,8 +15,6 @@ from datetime import UTC
 
 import pytest
 
-from mediaman.web.routes.download import reset_used_tokens
-
 # rationale: _mark_token_used, _unmark_token_used, _USED_TOKENS, and
 # _USED_TOKENS_LOCK are the replay-protection internals. No public
 # surface exposes the per-token digest or LRU eviction behaviour; the
@@ -26,6 +24,7 @@ from mediaman.web.routes.download._tokens import (
     _USED_TOKENS_LOCK,
     _mark_token_used,
     _unmark_token_used,
+    reset_used_tokens,
 )
 
 

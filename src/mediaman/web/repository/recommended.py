@@ -16,13 +16,6 @@ from mediaman.domain.ai.picks.user_picks import (
 from mediaman.domain.library.catalog import normalise_title
 from mediaman.web.repository.ratings import suggestible
 
-_SUGGESTIONS_COLS = (
-    "id, title, year, media_type, category, tmdb_id, description, reason, "
-    "poster_url, trailer_url, rating, rt_rating, tagline, runtime, genres, cast_json, "
-    "director, trailer_key, imdb_rating, metascore, batch_id, downloaded_at, created_at, "
-    "backdrop_url"
-)
-
 
 # rationale: a repository may return ``list[dict]`` at a documented
 # boundary. ``mediaman.web.routes.watch.recommended_api`` groups these rows by
@@ -30,13 +23,13 @@ _SUGGESTIONS_COLS = (
 # Watch page's cards from it with ``.get(...)``; a dataclass would add ceremony
 # without removing that column coupling.
 def fetch_recommendations(conn: sqlite3.Connection, username: str) -> list[dict[str, object]]:
-    """Return **all** of *username*'s own picks, newest batch first, each with ``own`` true.
+    """Return **all** of *username*'s own picks, newest batch first.
     The shared picks once made for everyone are never among them.
 
     Returns ``dict[str, object]`` rather than a dataclass: the caller reads
     rows with ``.get(...)`` and annotates them in place.
     """
-    rows: list[dict[str, object]] = [{**row, "own": True} for row in fetch_picks(conn, username)]
+    rows: list[dict[str, object]] = [dict(row) for row in fetch_picks(conn, username)]
     rows.sort(key=_batch_of, reverse=True)
     return rows
 

@@ -16,9 +16,6 @@ from ._common import ACTION_SCHEDULED_DELETION as ACTION_SCHEDULED_DELETION
 from ._common import ACTION_SNOOZED as ACTION_SNOOZED
 from ._common import VALID_KEEP_DURATIONS as VALID_KEEP_DURATIONS
 from ._common import _reject_crlf as _reject_crlf
-from .auth import KeepRequest as KeepRequest
-from .auth import LoginRequest as LoginRequest
-from .settings import DiskThresholds as DiskThresholds
 from .settings import SettingsUpdate as SettingsUpdate
 from .users import ChangePasswordBody as ChangePasswordBody
 from .users import CreateUserBody as CreateUserBody
@@ -35,9 +32,6 @@ __all__ = [
     # Public models
     "ChangePasswordBody",
     "CreateUserBody",
-    "DiskThresholds",
-    "KeepRequest",
-    "LoginRequest",
     "ReauthBody",
     "SettingsUpdate",
     "UpdateEmailBody",

@@ -45,7 +45,6 @@ SECRET_FIELDS: frozenset[str] = frozenset(
         "mailgun_api_key",
         "ses_secret_access_key",
         "smtp_password",
-        "tmdb_api_key",
         "tmdb_read_token",
         "openai_api_key",
         "anthropic_api_key",

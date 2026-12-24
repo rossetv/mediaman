@@ -1,8 +1,7 @@
 """Settings-update payload models.
 
 ``SettingsUpdate`` is the canonical schema for the admin settings page
-— every key the UI can persist must be declared here.  ``DiskThresholds``
-is a smaller helper used for the per-path scanner thresholds.
+— every key the UI can persist must be declared here.
 
 ``_validate_url`` lives here because ``SettingsUpdate`` is its only
 caller; if a future model needs URL validation it should be promoted
@@ -20,7 +19,6 @@ from pydantic import (
     Field,
     ValidationInfo,
     field_validator,
-    model_validator,
 )
 
 from mediaman.bootstrap.validators import validate_scan_day, validate_scan_time
@@ -101,58 +99,9 @@ _AI_OPTION_LABELS = {
 _PICKS_EVERY_REFUSAL = "New picks must be made daily, every 3 days or weekly"
 
 
-# Keys once saved here and still sent by an older page; they are dropped, not refused.
-_RETIRED_KEYS = frozenset(
-    {
-        "server_memory_gb",
-        "server_cores",
-        "sonarr_url",
-        "sonarr_public_url",
-        "sonarr_api_key",
-        "radarr_url",
-        "radarr_public_url",
-        "radarr_api_key",
-        "nzbget_url",
-        "nzbget_public_url",
-        "nzbget_username",
-        "nzbget_password",
-        "auto_abandon_enabled",
-        "import_retry_enabled",
-        "import_fix_folder",
-    }
-)
-
-
 def _ai_option_range(key: str) -> str:
     _, low, high = AI_OPTIONS[key]
     return f"{_AI_OPTION_LABELS[key]} must be between {low} and {high}"
-
-
-class DiskThresholds(BaseModel):
-    """Per-path disk-space warning thresholds, expressed as integer percentages.
-
-    Keys are filesystem paths (e.g. ``"/media"``); values are the usage
-    percentage (0–100) at which a warning should be surfaced.
-
-    ``max_length=64`` on the ``thresholds`` dict caps the number of
-    libraries an admin can configure in one request — an admin
-    typically tracks 5–10 libraries; 64 is a generous bound that still
-    refuses a payload of millions of bogus paths designed to OOM the
-    JSON parser.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    thresholds: dict[str, int] = Field(default_factory=dict, max_length=64)
-
-    @field_validator("thresholds")
-    @classmethod
-    def validate_thresholds(cls, v: dict[str, int]) -> dict[str, int]:
-        for path, pct in v.items():
-            _reject_crlf(path)
-            if not isinstance(pct, int) or not (0 <= pct <= 100):
-                raise ValueError(f"threshold for {path!r} must be an integer in 0–100, got {pct!r}")
-        return v
 
 
 class SettingsUpdate(BaseModel):
@@ -172,7 +121,6 @@ class SettingsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plex_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    plex_public_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
     plex_token: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     plex_libraries: Annotated[
         list[Annotated[str, Field(max_length=_HOST_MAX)]] | None,
@@ -199,7 +147,6 @@ class SettingsUpdate(BaseModel):
     smtp_password: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     smtp_from_address: Annotated[str | None, Field(max_length=_MAX_EMAIL_LEN)] = None
 
-    tmdb_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     tmdb_read_token: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
 
     openai_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
@@ -273,16 +220,10 @@ class SettingsUpdate(BaseModel):
         list[Literal["email", "address", "delete"]] | None, Field(max_length=3)
     ] = None
 
-    # Never stored or read: a settings page left open from an earlier version still sends them.
-    older_tvs_enabled: bool | None = None
-    older_tvs_http: bool | None = None
-    tv_address: str | None = None
     google_cast_enabled: bool | None = None
-    docker_proxy_url: str | None = None
 
     @field_validator(
         "plex_url",
-        "plex_public_url",
         "base_url",
         mode="before",
     )
@@ -292,20 +233,11 @@ class SettingsUpdate(BaseModel):
             return _validate_url(v)
         return v
 
-    @model_validator(mode="before")
-    @classmethod
-    def drop_retired_keys(cls, data: object) -> object:
-        """A page open since before a setting went still sends it."""
-        if isinstance(data, dict):
-            return {k: v for k, v in data.items() if k not in _RETIRED_KEYS}
-        return data
-
     @field_validator(
         "plex_token",
         "mailgun_api_key",
         "ses_secret_access_key",
         "smtp_password",
-        "tmdb_api_key",
         "tmdb_read_token",
         "openai_api_key",
         "anthropic_api_key",

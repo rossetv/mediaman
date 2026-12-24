@@ -15,8 +15,6 @@ just to ask the cookie-scheme question.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
-
 import pytest
 
 from mediaman.web.cookies import _secure_cookie_override, is_request_secure
@@ -24,17 +22,6 @@ from mediaman.web.routes.auth import (
     _sanitise_log_field,
     _ua_hash,
 )
-
-
-def _request(headers=None, peer="203.0.113.99", scheme="http"):
-    """Build a minimal FastAPI Request-alike for ``is_request_secure``."""
-    req = MagicMock()
-    req.headers = headers or {}
-    req.client = MagicMock()
-    req.client.host = peer
-    req.url = MagicMock()
-    req.url.scheme = scheme
-    return req
 
 
 @pytest.fixture(autouse=True)
@@ -52,61 +39,18 @@ def _reset_secure_cookie_cache():
 
 class TestIsRequestSecure:
     def test_default_is_secure(self, monkeypatch):
-        """Default behaviour is to report the request as secure.
-
-        This is the intended production default — cookies ship with
-        Secure=True unless the operator explicitly opts out for a
-        dev/loopback deployment.
-        """
+        """Cookies ship with Secure unless the operator explicitly opts out."""
         monkeypatch.delenv("MEDIAMAN_FORCE_SECURE_COOKIES", raising=False)
-        monkeypatch.delenv("MEDIAMAN_TRUSTED_PROXIES", raising=False)
-
-        req = _request(headers={}, peer="203.0.113.99", scheme="http")
-        assert is_request_secure(req) is True
+        assert is_request_secure() is True
 
     def test_force_false_opt_out(self, monkeypatch):
         """Operator can force-off Secure cookies for local dev."""
         monkeypatch.setenv("MEDIAMAN_FORCE_SECURE_COOKIES", "false")
-        req = _request(headers={}, peer="127.0.0.1", scheme="http")
-        assert is_request_secure(req) is False
+        assert is_request_secure() is False
 
     def test_force_true_override(self, monkeypatch):
-        """MEDIAMAN_FORCE_SECURE_COOKIES=true wins regardless of headers."""
         monkeypatch.setenv("MEDIAMAN_FORCE_SECURE_COOKIES", "true")
-        req = _request(headers={}, peer="203.0.113.99", scheme="http")
-        assert is_request_secure(req) is True
-
-    def test_direct_https_request(self, monkeypatch):
-        monkeypatch.delenv("MEDIAMAN_FORCE_SECURE_COOKIES", raising=False)
-        monkeypatch.delenv("MEDIAMAN_TRUSTED_PROXIES", raising=False)
-
-        req = _request(headers={}, peer="203.0.113.99", scheme="https")
-        assert is_request_secure(req) is True
-
-    def test_trusted_proxy_header_honoured(self, monkeypatch):
-        """Trusted-peer X-Forwarded-Proto still honoured (belt-and-braces)."""
-        monkeypatch.delenv("MEDIAMAN_FORCE_SECURE_COOKIES", raising=False)
-        monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
-
-        req = _request(
-            headers={"x-forwarded-proto": "https"},
-            peer="10.1.2.3",
-            scheme="http",
-        )
-        assert is_request_secure(req) is True
-
-    def test_spoofed_header_without_trusted_proxy_still_secure_by_default(self, monkeypatch):
-        """Default-secure: attacker spoofing XFP without being a trusted peer
-        doesn't downgrade the cookie — the default is already secure."""
-        monkeypatch.delenv("MEDIAMAN_FORCE_SECURE_COOKIES", raising=False)
-        monkeypatch.delenv("MEDIAMAN_TRUSTED_PROXIES", raising=False)
-
-        req = _request(
-            headers={"x-forwarded-proto": "https"},
-            peer="203.0.113.99",
-            scheme="http",
-        )
-        assert is_request_secure(req) is True
+        assert is_request_secure() is True
 
 
 class TestSanitiseLogField:

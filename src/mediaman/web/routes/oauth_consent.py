@@ -9,27 +9,26 @@ import sqlite3
 from typing import cast
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-from fastapi import APIRouter, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import resolve_page_session
-from mediaman.domain.auth.oauth import pending, provider, store
+from mediaman.domain.auth.oauth import pending, store
 from mediaman.domain.auth.oauth.pending import Pending
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.reauth import reauth_window_seconds, verify_reauth_password
-from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.shared.audit import security_event
 from mediaman.web.repository.search_assist import user_id_of
-from mediaman.web.routes.oauth import unknown_page
+from mediaman.web.routes.oauth import _feature_base, unknown_page
 from mediaman.web.routes.users.rate_limits import _REAUTH_LIMITER, _wait_text
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(_feature_base)])
 
 _NAME_MAX = 60
 _LOCAL_APP = "App on this computer"
@@ -82,8 +81,6 @@ def _read(request: Request, token: str) -> Pending | None:
 
 @router.get("/oauth/consent", response_class=HTMLResponse)
 def consent_page(request: Request, req: str = Query(default="")) -> Response:
-    if provider.oauth_base_url(get_db()) is None:
-        raise HTTPException(status_code=404)
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
@@ -103,8 +100,6 @@ def consent_submit(
     req: str = Form(default=""),
     decision: str = Form(default=""),
 ) -> Response:
-    if provider.oauth_base_url(get_db()) is None:
-        raise HTTPException(status_code=404)
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
@@ -164,8 +159,6 @@ def _reauth_page(
 
 @router.get("/oauth/reauth", response_class=HTMLResponse)
 def reauth_page(request: Request, c: str = Query(default="")) -> Response:
-    if provider.oauth_base_url(get_db()) is None:
-        raise HTTPException(status_code=404)
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
@@ -180,8 +173,6 @@ def reauth_page(request: Request, c: str = Query(default="")) -> Response:
 def reauth_submit(
     request: Request, c: str = Form(default=""), password: str = Form(default="")
 ) -> Response:
-    if provider.oauth_base_url(get_db()) is None:
-        raise HTTPException(status_code=404)
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved

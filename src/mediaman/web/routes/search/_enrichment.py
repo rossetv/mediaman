@@ -18,11 +18,9 @@ from datetime import timedelta
 from functools import lru_cache
 
 import requests as _requests
-from fastapi import Request
 
 from mediaman.domain.library.catalog import TmdbUnavailable, tmdb_image_url
 from mediaman.domain.library.metadata.omdb import get_omdb_key, lookup_ratings
-from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
@@ -238,10 +236,6 @@ def _drain_futures(
     if unanswered and not answered and len(futures) >= _OUTAGE_MIN_MISSES:
         _paused_until = time.monotonic() + _NO_ANSWER_PAUSE_SECONDS
     return pending_writes
-
-
-def _stamp_omdb_ratings(results: list[dict[str, object]], request: Request) -> None:
-    stamp_omdb_ratings(results, get_db(), request.app.state.config.secret_key)
 
 
 def stamp_omdb_ratings(

@@ -39,7 +39,6 @@ class TestSensitiveKeySetMembership:
     def test_every_url_field_is_sensitive(self):
         for key in (
             "plex_url",
-            "plex_public_url",
             "base_url",
         ):
             assert key in SENSITIVE_KEYS, f"URL {key!r} missing from SENSITIVE_KEYS"
@@ -199,18 +198,6 @@ class TestSensitiveSettingsRequireReauth:
 
         resp = client.put("/api/settings", json={"plex_token": "****"})
         assert resp.status_code == 200
-
-    def test_the_tv_keys_a_page_left_open_still_sends_are_ignored(
-        self, app_factory, authed_client, conn
-    ):
-        client = _client(app_factory, authed_client, conn, with_reauth=False)
-        old = {"older_tvs_enabled": True, "older_tvs_http": True, "tv_address": "http://localhost"}
-
-        resp = client.put("/api/settings", json={"scan_day": "mon", **old})
-        assert resp.status_code == 200
-        assert set(resp.json()["ignored"]) == set(old)
-        stored = {row["key"] for row in conn.execute("SELECT key FROM settings")}
-        assert "scan_day" in stored and stored.isdisjoint(old)
 
     def test_with_reauth_succeeds(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn, with_reauth=True)

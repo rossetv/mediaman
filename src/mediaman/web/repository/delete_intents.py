@@ -205,9 +205,8 @@ VerifyGone = Callable[[sqlite3.Row], bool | None]
 def build_verify_gone(conn: sqlite3.Connection) -> VerifyGone:
     """Return a `VerifyGone` that looks at the disk.
 
-    A delete made through the download engine (kind ``engine``) is gone once none of its
-    files is on disk, or may be; with no delete folders set that cannot be told. Any other
-    kind answers ``None``: nothing can say.
+    A delete is gone once none of its files is on disk, or may be; with no delete folders
+    set, or no files recorded, that cannot be told and the answer is ``None``.
     """
 
     def engine_gone(media_item_id: str) -> bool | None:
@@ -220,8 +219,6 @@ def build_verify_gone(conn: sqlite3.Connection) -> VerifyGone:
         return not _tracked_file_on_disk(conn, media_item_id, roots)
 
     def verify_gone(intent: sqlite3.Row) -> bool | None:
-        if intent["target_kind"] != "engine":
-            return None
         # rationale: a reconcile must never book an item deleted on doubt;
         # any failure to look counts as "cannot tell".
         try:
@@ -350,7 +347,7 @@ def _reconcile_one_intent(
         on_disk = gone and _tracked_file_on_disk(
             conn, media_item_id, delete_roots or [], intent_files(intent) or ()
         )
-        if gone and not on_disk and intent["target_kind"] == "engine":
+        if gone and not on_disk:
             _engine_forgets(conn, item, media_item_id, intent_files(intent))
         if on_disk and not confirmed:
             _fail_delete_intent(
@@ -479,7 +476,7 @@ def reconcile_pending_delete_intents(
     Returns the number of intents resolved during this call.
     """
     sql = (
-        "SELECT id, media_item_id, target_kind, target_id, started_at, last_error, confirmed_at,"
+        "SELECT id, media_item_id, target_id, started_at, last_error, confirmed_at,"
         " files "
         "FROM delete_intents WHERE completed_at IS NULL"
     )

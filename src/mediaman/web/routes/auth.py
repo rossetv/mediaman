@@ -322,7 +322,7 @@ def login_submit(
     target = safe_return_path(next_page) or _landing(conn, username)
     response = RedirectResponse(target, status_code=302)
     set_session_cookie(
-        response, token, secure=is_request_secure(request), ends_at=remembered_until(conn, token)
+        response, token, secure=is_request_secure(), ends_at=remembered_until(conn, token)
     )
     # Only here, with the sign-in done: a refused attempt never sets or clears it.
     set_known_device(request, response, conn, username, token)
@@ -350,7 +350,7 @@ def logout(request: Request) -> Response:
         client_ip=client_ip,
         request_supplied=True,
     )
-    secure = is_request_secure(request)
+    secure = is_request_secure()
     if username is None:
         # Stale / forged token — return 401 and clear the cookie so the
         # browser doesn't keep sending a known-bad token on every

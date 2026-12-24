@@ -1,8 +1,6 @@
 """Hardening tests for ``mediaman.web.models``.
 
-These tests cover ``extra="forbid"`` on the legacy ``LoginRequest`` /
-``KeepRequest`` models, NUL rejection in the CRLF
-guard, the ``DiskThresholds.thresholds`` size cap, and the per-field
+These tests cover NUL rejection in the CRLF guard and the per-field
 ``max_length`` caps on ``SettingsUpdate``.
 """
 
@@ -14,61 +12,10 @@ from pydantic import ValidationError
 from mediaman.web.models import (
     ChangePasswordBody,
     CreateUserBody,
-    DiskThresholds,
-    KeepRequest,
-    LoginRequest,
     ReauthBody,
     SettingsUpdate,
     _reject_crlf,
 )
-
-
-class TestLoginRequestForbidsExtra:
-    """``LoginRequest`` rejects unknown keys (``extra="forbid"``)."""
-
-    def test_basic_login_passes(self):
-        req = LoginRequest(username="admin", password="pw")
-        assert req.username == "admin"
-        assert req.password == "pw"
-
-    def test_unknown_key_rejected(self):
-        with pytest.raises(ValidationError, match="is_admin") as exc:
-            LoginRequest(username="admin", password="pw", is_admin=True)
-        assert "is_admin" in str(exc.value)
-
-    def test_username_too_long_rejected(self):
-        with pytest.raises(ValidationError):
-            LoginRequest(username="a" * 257, password="pw")
-
-    def test_password_too_long_rejected(self):
-        with pytest.raises(ValidationError):
-            LoginRequest(username="admin", password="a" * 1025)
-
-    def test_empty_username_rejected(self):
-        with pytest.raises(ValidationError):
-            LoginRequest(username="", password="pw")
-
-    def test_empty_password_rejected(self):
-        with pytest.raises(ValidationError):
-            LoginRequest(username="admin", password="")
-
-
-class TestKeepRequestForbidsExtra:
-    """``KeepRequest`` rejects unknown keys (``extra="forbid"``)."""
-
-    def test_valid_duration_passes(self):
-        req = KeepRequest(duration="7 days")
-        assert req.duration == "7 days"
-
-    def test_unknown_key_rejected(self):
-        with pytest.raises(ValidationError, match="note") as exc:
-            KeepRequest(duration="7 days", note="hidden")
-        assert "note" in str(exc.value)
-
-    def test_too_long_duration_rejected(self):
-        """Duration max length is 32 — anything longer is bogus."""
-        with pytest.raises(ValidationError):
-            KeepRequest(duration="x" * 33)
 
 
 class TestRejectCRLFAlsoRejectsNUL:
@@ -104,24 +51,6 @@ class TestRejectCRLFAlsoRejectsNUL:
         """Make sure the model-level CRLF validator picks up NUL too."""
         with pytest.raises(ValidationError, match="CR, LF, or NUL"):
             SettingsUpdate(mailgun_domain="user\x00evil")
-
-
-class TestDiskThresholdsSizeCap:
-    """``DiskThresholds.thresholds`` is bounded at 64 entries."""
-
-    def test_one_entry_passes(self):
-        cfg = DiskThresholds(thresholds={"/media": 80})
-        assert cfg.thresholds == {"/media": 80}
-
-    def test_at_cap_passes(self):
-        v = {f"/p/{i}": 50 for i in range(64)}
-        cfg = DiskThresholds(thresholds=v)
-        assert len(cfg.thresholds) == 64
-
-    def test_over_cap_rejected(self):
-        v = {f"/p/{i}": 50 for i in range(65)}
-        with pytest.raises(ValidationError):
-            DiskThresholds(thresholds=v)
 
 
 class TestSettingsUpdateMaxLengthCaps:

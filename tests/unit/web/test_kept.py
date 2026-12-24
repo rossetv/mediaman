@@ -306,24 +306,24 @@ class TestResolveShowRatingKey:
     """Helper unit tests."""
 
     def test_empty_supplied_key_is_refused(self, conn):
-        from mediaman.web.routes.kept import _resolve_show_rating_key
+        from mediaman.web.repository.kept import resolve_show_rating_key
 
-        resolved, err = _resolve_show_rating_key(conn, "")
+        resolved, err = resolve_show_rating_key(conn, "")
         assert resolved is None
         assert err is not None
 
     def test_known_key_resolves(self, conn):
-        from mediaman.web.routes.kept import _resolve_show_rating_key
+        from mediaman.web.repository.kept import resolve_show_rating_key
 
         _insert_season(conn, "m-A", "rk-known", "Show", season=1)
-        resolved, err = _resolve_show_rating_key(conn, "rk-known")
+        resolved, err = resolve_show_rating_key(conn, "rk-known")
         assert resolved == "rk-known"
         assert err is None
 
     def test_unknown_key_returns_error(self, conn):
-        from mediaman.web.routes.kept import _resolve_show_rating_key
+        from mediaman.web.repository.kept import resolve_show_rating_key
 
-        resolved, err = _resolve_show_rating_key(conn, "rk-unknown")
+        resolved, err = resolve_show_rating_key(conn, "rk-unknown")
         assert resolved is None
         assert err is not None
 

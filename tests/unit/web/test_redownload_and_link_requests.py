@@ -12,7 +12,7 @@ from mediaman.domain.engine.api import TitleKey
 from mediaman.platform.crypto import generate_download_token
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
-from mediaman.web.routes.download import reset_used_tokens
+from mediaman.web.routes.download._tokens import reset_used_tokens
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
 from mediaman.web.routes.library_api import router as library_api_router

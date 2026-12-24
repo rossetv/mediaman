@@ -1,7 +1,4 @@
-"""Repository functions for the TVs to play on, and who they belong to.
-
-Only paired TVs count: a row of any other kind in the table is passed over everywhere.
-"""
+"""Repository functions for the TVs to play on, and who they belong to."""
 
 from __future__ import annotations
 
@@ -49,7 +46,6 @@ _SELECT = (
     " tvs.created_at AS paired_at, tvs.last_seen_at"
     " FROM tvs LEFT JOIN admin_users u ON u.id = tvs.owner_id"
 )
-_PAIRED = "tvs.kind = 'page'"
 
 
 def _tv(row: sqlite3.Row | None) -> Tv | None:
@@ -57,7 +53,7 @@ def _tv(row: sqlite3.Row | None) -> Tv | None:
 
 
 def find(conn: sqlite3.Connection, tv_id: int) -> Tv | None:
-    return _tv(conn.execute(f"{_SELECT} WHERE tvs.id = ? AND {_PAIRED}", (tv_id,)).fetchone())
+    return _tv(conn.execute(f"{_SELECT} WHERE tvs.id = ?", (tv_id,)).fetchone())
 
 
 def find_by_token(
@@ -65,7 +61,7 @@ def find_by_token(
 ) -> Tv | None:
     """The paired TV that holds the token; None, and the TV unpaired, where it was last seen more
     than IDLE_DAYS ago. A TV never seen counts as seen now."""
-    sql = f"{_SELECT} WHERE tvs.token_hash = ? AND {_PAIRED}"
+    sql = f"{_SELECT} WHERE tvs.token_hash = ?"
     tv = _tv(conn.execute(sql, (token_hash,)).fetchone())
     seen = parse_iso_utc(tv.last_seen_at) if tv is not None else None
     if tv is None or seen is None or (now or now_utc()) - seen <= timedelta(days=IDLE_DAYS):
@@ -145,7 +141,7 @@ def viewer(conn: sqlite3.Connection, tv_id: int) -> tuple[int, str] | None:
     row = conn.execute(
         "SELECT u.id, u.username FROM tvs JOIN tv_people p ON p.tv_id = tvs.id"
         " AND p.user_id = tvs.viewer_id JOIN admin_users u ON u.id = p.user_id"
-        f" WHERE tvs.id = ? AND {_PAIRED}",
+        " WHERE tvs.id = ?",
         (tv_id,),
     ).fetchone()
     return (row[0], row[1]) if row is not None else None
@@ -218,7 +214,6 @@ def shares_a_tv(conn: sqlite3.Connection, username: str, user_id: int) -> bool:
     row = conn.execute(
         "SELECT 1 FROM tv_people mine JOIN admin_users u ON u.id = mine.user_id"
         " JOIN tv_people theirs ON theirs.tv_id = mine.tv_id"
-        f" JOIN tvs ON tvs.id = mine.tv_id AND {_PAIRED}"
         " WHERE u.username = ? AND theirs.user_id = ?",
         (username, user_id),
     ).fetchone()
@@ -229,7 +224,7 @@ def owned(conn: sqlite3.Connection, username: str) -> list[Tv]:
     """The TVs paired with *username*, each as theirs."""
     rows = conn.execute(
         f"{_SELECT} JOIN tv_people p ON p.tv_id = tvs.id"
-        f" JOIN admin_users me ON me.id = p.user_id WHERE me.username = ? AND {_PAIRED}"
+        " JOIN admin_users me ON me.id = p.user_id WHERE me.username = ?"
         " ORDER BY tvs.id",
         (username,),
     )
@@ -237,7 +232,7 @@ def owned(conn: sqlite3.Connection, username: str) -> list[Tv]:
 
 
 def every(conn: sqlite3.Connection) -> list[Tv]:
-    return [Tv(**dict(row)) for row in conn.execute(f"{_SELECT} WHERE {_PAIRED} ORDER BY tvs.id")]
+    return [Tv(**dict(row)) for row in conn.execute(f"{_SELECT} ORDER BY tvs.id")]
 
 
 def has_session(conn: sqlite3.Connection, username: str, session_hash: str) -> bool:

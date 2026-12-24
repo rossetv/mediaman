@@ -29,8 +29,7 @@ under the other would sign the person out on every page (a login loop).
 (scheme, ``X-Forwarded-Proto``, a trusted proxy or not) can turn ``Secure``
 off for it.  Keep it so.
 
-Allowed dependencies: `mediaman.platform.rate_limit` for the
-trusted-proxy CIDR helpers, `mediaman.shared.time` for the clock, plus FastAPI / Starlette
+Allowed dependencies: `mediaman.shared.time` for the clock, plus FastAPI / Starlette
 primitives.  Must NOT
 import from `mediaman.web.routes` or `mediaman.domain.auth` — those
 layers import from here.
@@ -46,7 +45,6 @@ from functools import lru_cache
 from fastapi import HTTPException, Request
 from starlette.responses import Response
 
-from mediaman.platform.rate_limit import peer_is_trusted, trusted_proxies
 from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
@@ -63,9 +61,7 @@ SESSION_COOKIE_MAX_AGE: int = 86400  # 24 hours
 HOST_SESSION_COOKIE = "__Host-session_token"
 
 #: The session cookie's name while ``MEDIAMAN_FORCE_SECURE_COOKIES=false``.  A browser refuses
-#: a ``__Host-`` cookie without ``Secure``, so plain http keeps the unprefixed name.  It is also
-#: the name every session cookie had before the prefix, so a Secure deployment still meets it
-#: once per browser after the upgrade.
+#: a ``__Host-`` cookie without ``Secure``, so plain http keeps the unprefixed name.
 PLAIN_SESSION_COOKIE = "session_token"
 
 
@@ -81,9 +77,8 @@ def read_session_token(request: Request) -> str | None:
     ``session_token`` alongside it is never taken as the session: anyone who can set a
     cookie for a sibling subdomain, or on an http:// page of this host, can plant that one,
     and accepting it would sign the victim into the planter's account (session fixation).
-    `LegacySessionCookieMiddleware` expires it instead.
     """
-    return request.cookies.get(session_cookie_name(secure=is_request_secure(request))) or None
+    return request.cookies.get(session_cookie_name(secure=is_request_secure())) or None
 
 
 def require_session_token(request: Request) -> str:
@@ -133,8 +128,8 @@ def clear_session_cookie(response: Response, *, secure: bool) -> None:
 
     A deletion Set-Cookie matches by (name, domain, path), so the attributes are pinned to
     the ones `set_session_cookie` writes.  Clearing the other name too means signing out
-    leaves no session cookie behind after the operator has switched ``Secure`` on or off,
-    and takes the pre-prefix cookie with it.  The ``__Host-`` deletion must itself be
+    leaves no session cookie behind after the operator has switched ``Secure`` on or off.
+    The ``__Host-`` deletion must itself be
     ``Secure``, or the browser ignores it.
     """
     response.delete_cookie(
@@ -153,7 +148,7 @@ PLAIN_DEVICE_COOKIE = "known_device"
 
 def read_device_token(request: Request) -> str | None:
     """The known-device token *request* carries, or None; under the one name, as the session's."""
-    name = HOST_DEVICE_COOKIE if is_request_secure(request) else PLAIN_DEVICE_COOKIE
+    name = HOST_DEVICE_COOKIE if is_request_secure() else PLAIN_DEVICE_COOKIE
     return request.cookies.get(name) or None
 
 
@@ -175,24 +170,6 @@ def set_device_cookie(response: Response, token: str, *, secure: bool, max_age: 
     )
 
 
-def carries_unused_plain_cookie(request: Request) -> bool:
-    """True when *request* carries a plain ``session_token`` that cookies being ``Secure``
-    means it cannot use."""
-    return PLAIN_SESSION_COOKIE in request.cookies and is_request_secure(request)
-
-
-def expire_plain_session_cookie(response: Response) -> None:
-    """Expire a plain ``session_token`` on *response*, with the attributes it was set with.
-
-    Only for while cookies are ``Secure``: the cookie was written ``Secure`` then too.  A
-    copy planted with a ``Domain`` of a parent domain is not removed by this (its
-    (name, domain, path) differs), but it is ignored all the same.
-    """
-    response.delete_cookie(
-        PLAIN_SESSION_COOKIE, path="/", samesite="strict", secure=True, httponly=True
-    )
-
-
 @lru_cache(maxsize=1)
 def _secure_cookie_override() -> str | None:
     """Return the resolved value of ``MEDIAMAN_FORCE_SECURE_COOKIES``.
@@ -201,8 +178,7 @@ def _secure_cookie_override() -> str | None:
     on every request.  Tests that mutate the env mid-process must call
     `_secure_cookie_override.cache_clear` to invalidate.
 
-    Returns ``"true"``, ``"false"``, or ``None`` (meaning "not set" /
-    fall through to scheme detection).
+    Returns ``"true"``, ``"false"``, or ``None`` (meaning "not set").
     """
     raw = os.environ.get("MEDIAMAN_FORCE_SECURE_COOKIES", "").strip().lower()
     if raw in ("true", "false"):
@@ -210,50 +186,15 @@ def _secure_cookie_override() -> str | None:
     return None
 
 
-def is_request_secure(request: Request) -> bool:
-    """Return True when the effective scheme is HTTPS.
+def is_request_secure() -> bool:
+    """Whether cookies carry ``Secure``: yes unless ``MEDIAMAN_FORCE_SECURE_COOKIES=false``.
 
-    Resolution order:
-
-    1. ``MEDIAMAN_FORCE_SECURE_COOKIES=true`` — unconditional yes.
-    2. ``MEDIAMAN_FORCE_SECURE_COOKIES=false`` — unconditional no
-       (development / plaintext loopback).
-    3. Otherwise default to **secure**. Mediaman is intended to be
-       served over HTTPS on any public deployment, and failing open
-       to plaintext cookies is exactly the scenario that turns a
-       misconfigured reverse proxy into session theft. The uvicorn
-       ``proxy_headers`` / ``forwarded_allow_ips`` machinery already
-       rewrites ``request.url.scheme`` to match ``X-Forwarded-Proto``
-       when a trusted peer sets it, and the per-app override below
-       is a belt-and-braces check: if the app genuinely sees an HTTP
-       request AND the operator hasn't opted out, we STILL set the
-       cookie Secure so it can't be sent on a plaintext loopback.
-
-    The answer is therefore the same for every request a process serves,
-    which the session cookie's name relies on (see the module docstring).
+    Secure is the default whatever a request looks like, so that a misconfigured reverse
+    proxy cannot put a session cookie on plaintext.  The answer is the same for every
+    request a process serves, which the session cookie's name relies on (see the module
+    docstring).
     """
-    override = _secure_cookie_override()
-    if override == "true":
-        return True
-    if override == "false":
-        return False
-
-    # Best-effort scheme detection: honour X-Forwarded-Proto from a
-    # trusted peer if the uvicorn rewrite didn't already promote the
-    # scheme (e.g. deployment didn't pass ``forwarded_allow_ips``).
-    if request.url.scheme == "https":
-        return True
-    peer = request.client.host if request.client else None
-    trusted = trusted_proxies()
-    if peer_is_trusted(peer, trusted):
-        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-        if forwarded_proto == "https":
-            return True
-
-    # Default to True on a public-facing app — operators who genuinely
-    # need plaintext (localhost-only dev) can set
-    # ``MEDIAMAN_FORCE_SECURE_COOKIES=false``.
-    return True
+    return _secure_cookie_override() != "false"
 
 
 # Startup warning: log once when an operator has explicitly opted out of

@@ -78,7 +78,7 @@ async def _renew(scope: Scope, message: Message) -> None:
     token = read_session_token(request)
     if token is None:
         return
-    secure = is_request_secure(request)
+    secure = is_request_secure()
     name = session_cookie_name(secure=secure)
     # An answer that sets or clears the cookie itself has the last word on it.
     if any(value.startswith(f"{name}=") for value in headers.getlist("set-cookie")):

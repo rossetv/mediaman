@@ -5,34 +5,13 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from mediaman.web.models import KeepRequest, LoginRequest, SettingsUpdate
-
-
-class TestKeepRequest:
-    def test_valid_duration(self):
-        req = KeepRequest(duration="7 days")
-        assert req.duration == "7 days"
-
-    def test_forever(self):
-        req = KeepRequest(duration="forever")
-        assert req.duration == "forever"
-
-    def test_invalid_duration_raises(self):
-        with pytest.raises(ValidationError):
-            KeepRequest(duration="invalid")
-
-
-class TestLoginRequest:
-    def test_valid(self):
-        req = LoginRequest(username="admin", password="test1234")
-        assert req.username == "admin"
+from mediaman.web.models import SettingsUpdate
 
 
 class TestSettingsUpdate:
     def test_partial_update(self):
         update = SettingsUpdate(plex_url="http://plex:32400")
         assert update.plex_url == "http://plex:32400"
-        assert update.plex_public_url is None
 
     def test_all_none_by_default(self):
         update = SettingsUpdate()
@@ -130,24 +109,6 @@ class TestSettingsUpdate:
     def test_valid_https_url_passes(self):
         update = SettingsUpdate(base_url="https://media.example.com")
         assert update.base_url == "https://media.example.com"
-
-    def test_public_url_fields_are_present(self):
-        """All *_public_url fields must exist on the model."""
-        update = SettingsUpdate(
-            plex_public_url="http://plex.example.com",
-        )
-        assert update.plex_public_url == "http://plex.example.com"
-
-    def test_a_page_left_open_from_before_saves_without_what_has_gone(self):
-        update = SettingsUpdate(
-            sonarr_url="http://sonarr.example.com",
-            radarr_api_key="****",
-            nzbget_url="http://nzbget.example.com",
-            auto_abandon_enabled="true",
-            import_fix_folder="/downloads",
-            grace_days=3,
-        )
-        assert update.model_dump(exclude_none=True) == {"grace_days": 3}
 
     def test_valid_timezone_passes(self):
         update = SettingsUpdate(scan_timezone="Europe/London")

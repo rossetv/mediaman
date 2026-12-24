@@ -348,7 +348,7 @@ def test_a_title_picked_on_the_tv_asks_nobody_and_saves_for_whoever_watches_it_t
 ):
     # From an earlier night: no phone is in a hand to ask, and none is needed.
     (bob_id,) = conn.execute("SELECT id FROM admin_users WHERE username = 'bob'").fetchone()
-    assert watch_together.add(conn, home, "amy", bob_id, "101", now_utc())
+    assert watch_together.add(conn, "amy", bob_id, "101", now_utc())
     tv.post("play", {"rating_key": "101"})
     play = _tv_of(amy, home)["play"]
     assert (play["asks"], play["together"]) == (False, ["bob"])

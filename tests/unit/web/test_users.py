@@ -13,7 +13,8 @@ from mediaman.domain.library.plex_link import repository as plex_links
 from mediaman.domain.library.plex_link.plex_tv import PlexIdentity
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.avatars import avatar_url, find_user_id, set_drawn
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_IP_LIMITER,
     _PASSWORD_CHANGE_LIMITER,
     _REAUTH_LIMITER,
@@ -23,7 +24,6 @@ from mediaman.web.routes.users import (
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
 )
-from mediaman.web.routes.users import router as users_router
 from tests.helpers.factories import insert_download_notification
 
 

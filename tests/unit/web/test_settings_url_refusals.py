@@ -38,17 +38,16 @@ def test_every_refused_address_is_listed_and_the_first_message_is_kept(
     body = client.put(
         "/api/settings",
         json={
-            "plex_public_url": "http://169.254.169.254/",
             "plex_url": "http://no.such.host.invalid/",
-            "base_url": "https://media.example.org",
+            "base_url": "https://u:p@media.example.org",
         },
     ).json()
-    assert body["error"] == "ssrf_blocked"
-    assert body["message"].startswith("Plex URL ")
-    assert _refused(body) == ["plex_url", "plex_public_url"]
+    assert body["error"] == "invalid_url"
+    assert body["message"].startswith("Web address ")
+    assert _refused(body) == ["base_url", "plex_url"]
     texts = [d["text"] for d in body["detail"]]
     assert texts[0] == body["message"]
-    assert texts[1].startswith("Plex Public URL ")
+    assert texts[1].startswith("Plex URL ")
 
 
 def test_a_refused_address_saves_nothing(client, conn, nothing_resolves) -> None:
@@ -86,11 +85,11 @@ def test_a_name_that_does_not_resolve_is_told_apart_from_one_mediaman_may_not_us
         "/api/settings",
         json={
             "plex_url": "http://plexx.lan.invalid:32400",
-            "plex_public_url": "http://169.254.169.254/",
+            "base_url": "https://u:p@media.example.org",
         },
     ).json()
     why = {d["loc"][1]: d.get("why") for d in body["detail"]}
-    assert why == {"plex_url": "not_found", "plex_public_url": None}
+    assert why == {"plex_url": "not_found", "base_url": None}
 
 
 @pytest.mark.parametrize("host", ["a..b", "a" * 64 + ".lan"])

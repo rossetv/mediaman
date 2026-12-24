@@ -14,7 +14,7 @@ from mediaman.domain.engine.config_store import add_client, add_indexer
 from mediaman.platform.crypto import generate_download_token, validate_poll_token
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
-from mediaman.web.routes.download import reset_used_tokens
+from mediaman.web.routes.download._tokens import reset_used_tokens
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
 from tests.helpers.fake_engine import FakeEngine

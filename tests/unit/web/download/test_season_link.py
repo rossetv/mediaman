@@ -16,9 +16,9 @@ from mediaman.shared.time import now_utc
 from mediaman.web.routes.download import (
     reset_download_caches,
     reset_download_limiters,
-    reset_used_tokens,
 )
 from mediaman.web.routes.download import router as download_router
+from mediaman.web.routes.download._tokens import reset_used_tokens
 from tests.helpers.factories import insert_audit_log
 from tests.helpers.fake_engine import FakeEngine
 

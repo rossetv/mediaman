@@ -9,12 +9,12 @@ from mediaman.domain.auth.password_hash import (
     get_user_role,
     user_must_change_password,
 )
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _REAUTH_LIMITER,
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
 )
-from mediaman.web.routes.users import router as users_router
 from tests.helpers.factories import insert_admin_user
 
 _STRONG = "Correct-Horse-Battery-9!"
