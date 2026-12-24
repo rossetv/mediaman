@@ -14,7 +14,6 @@ from mediaman.domain.auth.login_lockout import (
     clear_unlocked_login_failures,
     is_locked_out,
     login_ip_key,
-    login_key,
     reauth_key,
     record_failure,
     record_success,
@@ -361,7 +360,6 @@ class TestPerClientIp:
         for _ in range(5):
             record_failure(conn, login_ip_key("alice", "198.51.100.4"))
             record_failure(conn, login_ip_key("alice", "2001:db8::1"))
-        record_failure(conn, "alice")
         record_failure(conn, login_ip_key("al_ce", "198.51.100.4"))
         record_failure(conn, login_ip_key("al%", "198.51.100.4"))
         record_failure(conn, login_ip_key("x\x1falice", "198.51.100.4"))
@@ -376,39 +374,21 @@ class TestPerClientIp:
             login_ip_key("x\x1falice", "198.51.100.4"),
         }
 
-    def test_a_username_only_lock_refuses_login_from_any_ip(self, conn):
+    def test_a_failed_attempt_does_not_extend_a_lock(self, conn):
         create_user(conn, "alice", "correct-password-123", enforce_policy=False)
         for _ in range(5):
-            record_failure(conn, "alice")
-
-        for ip in ("198.51.100.4", "203.0.113.7"):
-            assert authenticate(conn, "alice", "correct-password-123", client_ip=ip) is False
-
-    def test_a_failed_attempt_does_not_extend_a_username_only_lock(self, conn):
-        create_user(conn, "alice", "correct-password-123", enforce_policy=False)
-        for _ in range(5):
-            record_failure(conn, "alice")
-        before = tuple(
-            conn.execute(
-                "SELECT failure_count, locked_until FROM login_failures WHERE username = ?",
-                ("alice",),
-            ).fetchone()
-        )
+            record_failure(conn, login_ip_key("alice", "203.0.113.7"))
+        row = "SELECT locked_until FROM login_failures WHERE username = ?"
+        before = conn.execute(row, (login_ip_key("alice", "203.0.113.7"),)).fetchone()[0]
 
         authenticate(conn, "alice", "wrong-password", client_ip="203.0.113.7")
 
-        after = tuple(
-            conn.execute(
-                "SELECT failure_count, locked_until FROM login_failures WHERE username = ?",
-                ("alice",),
-            ).fetchone()
-        )
-        assert after == before
+        assert conn.execute(row, (login_ip_key("alice", "203.0.113.7"),)).fetchone()[0] == before
 
-    def test_admin_unlock_lifts_a_username_only_lock(self, conn):
+    def test_admin_unlock_lets_a_locked_address_sign_in_again(self, conn):
         create_user(conn, "alice", "correct-password-123", enforce_policy=False)
         for _ in range(5):
-            record_failure(conn, "alice")
+            record_failure(conn, login_ip_key("alice", "203.0.113.7"))
 
         admin_unlock(conn, "alice")
         conn.commit()
@@ -655,16 +635,16 @@ class TestAdminUnlock:
 
     def test_unlock_clears_an_existing_lock(self, conn):
         for _ in range(5):
-            record_failure(conn, "alice")
-        assert is_locked_out(conn, "alice") is True
+            record_failure(conn, login_ip_key("alice", "203.0.113.7"))
+        assert is_locked_out(conn, login_ip_key("alice", "203.0.113.7")) is True
 
         cleared = admin_unlock(conn, "alice")
         conn.commit()  # admin_unlock leaves commit to caller for tx control
         assert cleared is True
-        assert is_locked_out(conn, "alice") is False
+        assert is_locked_out(conn, login_ip_key("alice", "203.0.113.7")) is False
         row = conn.execute(
             "SELECT * FROM login_failures WHERE username = ?",
-            ("alice",),
+            (login_ip_key("alice", "203.0.113.7"),),
         ).fetchone()
         assert row is None
 
@@ -673,44 +653,21 @@ class TestAdminUnlock:
         conn.commit()
         assert cleared is False
 
-    def test_unlock_is_case_sensitive(self, conn):
-        """The lockout key is the verbatim username — NOT lowercased —
-        so it stays aligned with the case-sensitive ``admin_users.username``
-        lookup. ``admin_unlock`` therefore only clears the EXACT-case key.
-
-        A different-case unlock attempt is a no-op (there is no row under
-        that key), and the original-case record is left untouched.
-        """
-        for _ in range(5):
-            record_failure(conn, "Alice")  # stored verbatim as "Alice"
-
-        # Wrong case clears nothing — the keys are distinct identities.
-        cleared_wrong_case = admin_unlock(conn, "ALICE")
-        conn.commit()
-        assert cleared_wrong_case is False
-        assert is_locked_out(conn, "Alice") is True
-
-        # Exact case clears the real record.
-        cleared = admin_unlock(conn, "Alice")
-        conn.commit()
-        assert cleared is True
-        assert is_locked_out(conn, "Alice") is False
-
     def test_unlock_does_not_commit(self, conn):
         """Caller owns the transaction so unlock + audit land atomically."""
         for _ in range(5):
-            record_failure(conn, "alice")
+            record_failure(conn, login_ip_key("alice", "203.0.113.7"))
         admin_unlock(conn, "alice")
         # Roll back — the unlock must not have been auto-committed.
         conn.rollback()
         # The lock should still be in place because admin_unlock didn't commit.
-        assert is_locked_out(conn, "alice") is True
+        assert is_locked_out(conn, login_ip_key("alice", "203.0.113.7")) is True
 
 
 def _seed_login_row(conn, username, *, count, locked_until):
     conn.execute(
         "INSERT INTO login_failures (username, failure_count, locked_until) VALUES (?, ?, ?)",
-        (login_key(username), count, locked_until),
+        (login_ip_key(username, "203.0.113.7"), count, locked_until),
     )
     conn.commit()
 
@@ -718,7 +675,7 @@ def _seed_login_row(conn, username, *, count, locked_until):
 def _login_row(conn, username):
     return conn.execute(
         "SELECT failure_count, locked_until FROM login_failures WHERE username = ?",
-        (login_key(username),),
+        (login_ip_key(username, "203.0.113.7"),),
     ).fetchone()
 
 
@@ -925,7 +882,7 @@ class TestAdminUnlockWithAudit:
         return '"had_lock":true' in row["detail"]
 
     def test_failures_without_a_lock_are_audited_as_not_locked(self, conn):
-        record_failure(conn, "alice")
+        record_failure(conn, login_ip_key("alice", "203.0.113.7"))
 
         result = admin_unlock_with_audit(conn, "alice", audit_actor="admin", target_id=1)
 
@@ -935,7 +892,7 @@ class TestAdminUnlockWithAudit:
 
     def test_a_login_lock_is_audited_as_locked(self, conn):
         for _ in range(5):
-            record_failure(conn, "alice")
+            record_failure(conn, login_ip_key("alice", "203.0.113.7"))
 
         result = admin_unlock_with_audit(conn, "alice", audit_actor="admin", target_id=1)
 

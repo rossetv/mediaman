@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth import cli as cli_mod
-from mediaman.domain.auth.login_lockout import admin_unlock, record_failure, spelled_login_ip_key
+from mediaman.domain.auth.login_lockout import admin_unlock
 from mediaman.domain.auth.password_hash import UserExistsError, create_user, list_users
 from mediaman.domain.auth.session_store import validate_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -83,13 +83,6 @@ def test_a_sixth_capitals_variant_is_refused_unchecked_whoever_has_the_name(
     for name in stored:
         _insert_unchecked(conn, name, _PASSWORD)
     assert _password_checks_after_five_variants(client, sixth) == 0
-
-
-def test_a_lock_kept_under_the_name_as_spelled_still_holds(client, conn):
-    create_user(conn, "Admin", _PASSWORD, enforce_policy=False)
-    for _ in range(5):
-        record_failure(conn, spelled_login_ip_key("Admin", "testclient"))
-    assert HOST_SESSION_COOKIE not in _sign_in(client, "Admin", _PASSWORD).cookies
 
 
 def test_unlocking_an_account_clears_the_lock_its_capitals_variants_set(client, conn):
