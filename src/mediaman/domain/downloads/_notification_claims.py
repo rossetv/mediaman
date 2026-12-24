@@ -75,70 +75,27 @@ def _row_to_claimed(row: sqlite3.Row, claimed_at: str) -> ClaimedNotificationRow
 
 def _claim_pending_notifications(conn: sqlite3.Connection) -> list[ClaimedNotificationRow]:
     """Atomically claim every un-notified row with UPDATE ... WHERE notified=0 RETURNING,
-    so a concurrent worker or re-entrant tick cannot claim the same row.
-
-    Without RETURNING support (SQLite before 3.35) it falls back to SELECT-then-UPDATE
-    inside an IMMEDIATE transaction so the write lock blocks any concurrent claim.
-    """
+    so a concurrent worker or re-entrant tick cannot claim the same row."""
     # A claim a crash left behind is freed here, every tick, not only at startup; the
     # one-hour grace keeps a send still in flight from being claimed a second time.
     if _ending.is_set():
         return []
     reconcile_stranded_notifications(conn)
     claim_iso = now_iso()
-    try:
-        with conn:
-            rows = conn.execute(
-                "UPDATE download_notifications SET notified=2, claimed_at=? "
-                f"WHERE notified=0 AND {STILL_LIVE} "
-                "RETURNING id, email, title, media_type, tmdb_id, tvdb_id, service, season_number, "
-                "username",
-                (claim_iso, live_since()),
-            ).fetchall()
-            # Build the return value before the commit so the rows are safely in a
-            # local variable — a Python exception between commit and return would
-            # otherwise strand them at notified=2.
-            claimed = [_row_to_claimed(r, claim_iso) for r in rows]
-        _note_claim(claim_iso, len(claimed))
-        return claimed
-    except sqlite3.OperationalError:
-        # Older SQLite without RETURNING — fall back to lock-then-claim.
-        # ``with conn:`` commits on normal exit and rolls back on exception;
-        # BEGIN IMMEDIATE here preserves write-lock semantics so a sibling
-        # worker cannot pick up the same rows concurrently.
-        #
-        # NOTE: this pattern is correct ONLY because db/connection.py
-        # creates connections with the DEFAULT isolation_level (legacy mode),
-        # meaning ``with conn:`` does NOT auto-BEGIN — the explicit
-        # ``BEGIN IMMEDIATE`` below is the first and only transaction start.
-        # Do NOT change connection.py to use isolation_level=None (autocommit)
-        # without updating this fallback path.
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            rows = conn.execute(
-                "SELECT id, email, title, media_type, tmdb_id, tvdb_id, service, season_number, "
-                "username "
-                f"FROM download_notifications WHERE notified=0 AND {STILL_LIVE}",
-                (live_since(),),
-            ).fetchall()
-            if rows:
-                ids = [r["id"] for r in rows]
-                # rationale: placeholder list built from integer row IDs only; no user input reaches the SQL string
-                placeholders = ",".join("?" * len(ids))
-                conn.execute(
-                    f"UPDATE download_notifications SET notified=2, claimed_at=? WHERE id IN ({placeholders})",
-                    (claim_iso, *ids),
-                )
-            # Materialise the rows into a local list BEFORE exiting the
-            # ``with conn:`` block (which issues the commit). The RETURNING
-            # path above commits first and then returns, so the fallback must
-            # match that ordering: commit-then-return, not return-inside-with.
-            # A deferred commit failure in the ``with`` block would otherwise
-            # cause emails to be sent for rows that were never marked notified
-            # → duplicate emails on the next tick.
-            claimed = [_row_to_claimed(r, claim_iso) for r in rows]
-        _note_claim(claim_iso, len(claimed))
-        return claimed
+    with conn:
+        rows = conn.execute(
+            "UPDATE download_notifications SET notified=2, claimed_at=? "
+            f"WHERE notified=0 AND {STILL_LIVE} "
+            "RETURNING id, email, title, media_type, tmdb_id, tvdb_id, service, season_number, "
+            "username",
+            (claim_iso, live_since()),
+        ).fetchall()
+        # Build the return value before the commit so the rows are safely in a
+        # local variable — a Python exception between commit and return would
+        # otherwise strand them at notified=2.
+        claimed = [_row_to_claimed(r, claim_iso) for r in rows]
+    _note_claim(claim_iso, len(claimed))
+    return claimed
 
 
 # The stamps of this process's claims within the grace; a row still carrying one has not
