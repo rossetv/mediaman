@@ -19,7 +19,6 @@ from pydantic import (
     Field,
     ValidationInfo,
     field_validator,
-    model_validator,
 )
 
 from mediaman.bootstrap.validators import validate_scan_day, validate_scan_time
@@ -99,28 +98,6 @@ _AI_OPTION_LABELS = {
     "ai_phrases": "Suggested phrases",
 }
 _PICKS_EVERY_REFUSAL = "New picks must be made daily, every 3 days or weekly"
-
-
-# Keys once saved here and still sent by an older page; they are dropped, not refused.
-_RETIRED_KEYS = frozenset(
-    {
-        "server_memory_gb",
-        "server_cores",
-        "sonarr_url",
-        "sonarr_public_url",
-        "sonarr_api_key",
-        "radarr_url",
-        "radarr_public_url",
-        "radarr_api_key",
-        "nzbget_url",
-        "nzbget_public_url",
-        "nzbget_username",
-        "nzbget_password",
-        "auto_abandon_enabled",
-        "import_retry_enabled",
-        "import_fix_folder",
-    }
-)
 
 
 def _ai_option_range(key: str) -> str:
@@ -247,12 +224,7 @@ class SettingsUpdate(BaseModel):
         list[Literal["email", "address", "delete"]] | None, Field(max_length=3)
     ] = None
 
-    # Never stored or read: a settings page left open from an earlier version still sends them.
-    older_tvs_enabled: bool | None = None
-    older_tvs_http: bool | None = None
-    tv_address: str | None = None
     google_cast_enabled: bool | None = None
-    docker_proxy_url: str | None = None
 
     @field_validator(
         "plex_url",
@@ -265,14 +237,6 @@ class SettingsUpdate(BaseModel):
         if isinstance(v, str):
             return _validate_url(v)
         return v
-
-    @model_validator(mode="before")
-    @classmethod
-    def drop_retired_keys(cls, data: object) -> object:
-        """A page open since before a setting went still sends it."""
-        if isinstance(data, dict):
-            return {k: v for k, v in data.items() if k not in _RETIRED_KEYS}
-        return data
 
     @field_validator(
         "plex_token",

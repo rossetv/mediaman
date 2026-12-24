@@ -14,7 +14,6 @@ from typing import Any
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.web.bundles import BUNDLES
-from mediaman.web.models.settings import SettingsUpdate
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "settings_harness.js"
@@ -329,14 +328,6 @@ def test_the_save_bar_is_hidden_when_its_slide_away_ends_and_not_before() -> Non
 
 def test_a_save_from_a_card_gives_the_focus_back_only_for_a_key_press() -> None:
     assert _run("saveFrom") == {"pointer": False, "keyboard": True}
-
-
-def test_an_address_for_tvs_from_a_page_left_open_is_not_refused() -> None:
-    # Nothing reads it any more, so what such a page sends is never a reason to refuse the save.
-    for sent in ("http://localhost", "watch.example.org", "https://u:p@watch.example.org/x?y"):
-        assert SettingsUpdate(tv_address=sent).tv_address == sent
-    long = "https://watch.example.org/" + "x" * 5000
-    assert SettingsUpdate(tv_address=long).tv_address == long
 
 
 def test_a_refused_save_brings_the_refused_field_out_from_under_the_bar() -> None:

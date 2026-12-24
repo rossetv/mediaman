@@ -432,15 +432,6 @@ def test_settings_offers_no_docker_connection(section) -> None:
     assert "docker" not in html.lower()
 
 
-def test_a_page_left_open_that_still_sends_the_docker_address_saves_the_rest(client, conn) -> None:
-    body = {"docker_proxy_url": "http://169.254.169.254/", "base_url": "https://media.example.org"}
-    resp = client.put("/api/settings", json=body)
-    assert resp.status_code == 200, resp.json()
-    rows = dict(conn.execute("SELECT key, value FROM settings"))
-    assert rows["base_url"] == body["base_url"]
-    assert "docker_proxy_url" not in rows
-
-
 @pytest.mark.parametrize(
     ("key", "label"),
     [("keep_free_gb", "Keep free on each disk"), ("daily_limit_gb", "Most per disk each day")],

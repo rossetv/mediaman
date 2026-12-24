@@ -118,17 +118,6 @@ class TestSettingsUpdate:
         )
         assert update.plex_public_url == "http://plex.example.com"
 
-    def test_a_page_left_open_from_before_saves_without_what_has_gone(self):
-        update = SettingsUpdate(
-            sonarr_url="http://sonarr.example.com",
-            radarr_api_key="****",
-            nzbget_url="http://nzbget.example.com",
-            auto_abandon_enabled="true",
-            import_fix_folder="/downloads",
-            grace_days=3,
-        )
-        assert update.model_dump(exclude_none=True) == {"grace_days": 3}
-
     def test_valid_timezone_passes(self):
         update = SettingsUpdate(scan_timezone="Europe/London")
         assert update.scan_timezone == "Europe/London"
