@@ -176,9 +176,6 @@
   var BUBBLE_EDGE = 12;
   /* How long it shows where a key on the bar led. */
   var PEEK_MS = 1000;
-  /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
-     this near the edge of an intro or the credits is cut on that edge. */
-  var GAP_APART_PX = 8;
   /* Chapter pictures: this many asked for at once, and one the server is too busy for asked again
      after a rest, a few times at most. */
   var THUMBS_AT_ONCE = 2;
@@ -2870,47 +2867,8 @@
     if (nextPending) askNext();
   }
 
-  function addMark(className, fromS, toS) {
-    var d = duration();
-    var mark = document.createElement('span');
-    mark.className = className;
-    mark.style.left = (fromS / d) * 100 + '%';
-    if (toS) mark.style.width = ((toS - fromS) / d) * 100 + '%';
-    els.marks.appendChild(mark);
-  }
-
   function drawMarks() {
-    els.marks.textContent = '';
-    var d = duration();
-    if (!(d > 0)) return;
-    var width = els.seek.getBoundingClientRect().width;
-    var px = function (s) { return (s / d) * width; };
-    markers.forEach(function (m) {
-      // Where the bar itself ends, a band is not cut off.
-      addMark('player-band' + (px(m.start_s) < BAND_CUT_PX ? ' is-first' : '') + (px(d - m.end_s) < BAND_CUT_PX ? ' is-last' : ''),
-        m.start_s, m.end_s);
-    });
-    var edges = [];
-    markers.forEach(function (m) { edges.push(px(m.start_s), px(m.end_s)); });
-    var last = 0;
-    var mask = '#000 0';
-    chapters.forEach(function (c) {
-      var at = px(c.start_s);
-      var x = at;
-      var near = GAP_APART_PX;
-      edges.forEach(function (e) {
-        if (Math.abs(e - at) >= near) return;
-        near = Math.abs(e - at);
-        x = e;
-      });
-      if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
-      last = x;
-      mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
-    });
-    /* Cut out of each layer of the bar, so that what is behind shows through on both sides of the thumb. */
-    var track = els.marks.parentNode;
-    track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
-    track.style.setProperty('--seek-w', width + 'px');
+    MM.tracks.seekMarks(els.marks, markers, chapters, duration(), els.seek.getBoundingClientRect().width, BAND_CUT_PX);
   }
   window.addEventListener('resize', drawMarks);
   onVideo('durationchange', drawMarks);
@@ -6300,7 +6258,6 @@
   });
 
   var playHost = {
-    title: function () { return item.title; },
     what: function () {
       return {
         rating_key: String(item.rating_key),
