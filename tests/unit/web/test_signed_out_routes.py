@@ -18,7 +18,7 @@ _OPEN = {
     ("POST", "/api/setup/code"),
     ("POST", "/api/setup/account"),
     ("GET", "/setup"),
-    ("GET", "/setup/{step}"),
+    ("GET", "/setup/plex"),
     ("GET", "/readyz"),
     ("GET", "/login"),
     ("POST", "/login"),
@@ -29,7 +29,6 @@ _OPEN = {
     ("GET", "/api/poster/{rating_key}"),
     ("GET", "/api/download/status"),
     ("GET", "/keep/{token}"),
-    ("POST", "/keep/{token}"),
     ("GET", "/download/{token}"),
     ("POST", "/download/{token}"),
     ("GET", "/email/confirm"),
@@ -64,8 +63,6 @@ _OPEN = {
     ("GET", "/api/tv/device/app/title/{ref}/now"),
     ("GET", "/api/tv/device/app/title/{ref}/season/{number}"),
     ("GET", "/api/tv/device/app/person/{person_id}"),
-    ("POST", "/api/tv/device/app/keep"),
-    ("POST", "/api/tv/device/app/unkeep"),
     ("POST", "/api/tv/device/app/request"),
     ("POST", "/api/tv/device/app/redownload"),
     ("POST", "/api/tv/device/app/stop"),
@@ -163,7 +160,6 @@ def test_the_open_list_names_routes_that_exist_and_leaves_the_api_guarded(signed
     assert set(_routes(app)) >= _OPEN | _BEARER
     guarded = set(_protected(app))
     assert {
-        ("GET", "/api/kept"),
         ("POST", "/api/media/{media_item_id}/unprotect"),
         ("GET", "/api/show/{show_rating_key}/seasons"),
         ("GET", "/api/library"),

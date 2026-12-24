@@ -306,7 +306,6 @@ class TestExemptRoutesAllowlist:
 
     The exact patterns are:
       POST /download/{token}   — single-segment token only
-      POST /keep/{token}       — single-segment token only
       POST /unsubscribe        — exact path match
     """
 
@@ -318,20 +317,12 @@ class TestExemptRoutesAllowlist:
         def _download(token: str):
             return {"ok": True}
 
-        @app.post("/keep/{token}")
-        def _keep(token: str):
-            return {"ok": True}
-
         @app.post("/unsubscribe")
         def _unsubscribe():
             return {"ok": True}
 
         @app.post("/download/{token}/extra")
         def _download_extra(token: str):
-            return {"ok": True}
-
-        @app.post("/keep/{token}/forever")
-        def _keep_forever(token: str):
             return {"ok": True}
 
         @app.post("/unsubscribe/all")
@@ -350,12 +341,6 @@ class TestExemptRoutesAllowlist:
         resp = client.post("/download/abc123", headers={"Origin": "https://mail.example.com"})
         assert resp.status_code == 200
 
-    def test_post_keep_token_exempt_from_cross_origin(self):
-        """POST /keep/{token} is on the allowlist — cross-origin Origin accepted."""
-        client = TestClient(self._app_with_exempt_routes())
-        resp = client.post("/keep/abc123", headers={"Origin": "https://mail.example.com"})
-        assert resp.status_code == 200
-
     def test_post_unsubscribe_exact_path_exempt(self):
         """POST /unsubscribe (exact) is on the allowlist — cross-origin accepted."""
         client = TestClient(self._app_with_exempt_routes())
@@ -369,12 +354,6 @@ class TestExemptRoutesAllowlist:
         resp = client.post("/download/abc/extra", headers={"Origin": "https://evil.example.com"})
         assert resp.status_code == 403
 
-    def test_keep_nested_path_not_exempt(self):
-        """POST /keep/{token}/forever has two segments — not exempt."""
-        client = TestClient(self._app_with_exempt_routes())
-        resp = client.post("/keep/abc/forever", headers={"Origin": "https://evil.example.com"})
-        assert resp.status_code == 403
-
     def test_unsubscribe_sub_path_not_exempt(self):
         """POST /unsubscribe/all is not the exact /unsubscribe path — not exempt."""
         client = TestClient(self._app_with_exempt_routes())
@@ -386,7 +365,7 @@ class TestExemptRoutesAllowlist:
         session-cookie + no-Origin guard."""
         client = TestClient(self._app_with_exempt_routes())
         client.cookies.set(HOST_SESSION_COOKIE, "some-token")
-        resp = client.post("/keep/mytoken")
+        resp = client.post("/download/mytoken")
         assert resp.status_code == 200
 
     def test_non_exempt_api_route_checked_normally(self):
@@ -402,12 +381,12 @@ class TestExemptRoutesAllowlist:
         app = FastAPI()
         app.add_middleware(CSRFOriginMiddleware)
 
-        @app.get("/keep/{token}")
-        def _keep_get(token: str):
+        @app.get("/download/{token}")
+        def _download_get(token: str):
             return {"ok": True}
 
         client = TestClient(app)
-        resp = client.get("/keep/abc", headers={"Origin": "https://evil.example.com"})
+        resp = client.get("/download/abc", headers={"Origin": "https://evil.example.com"})
         assert resp.status_code == 200
 
 
@@ -493,19 +472,19 @@ class TestCsrfNoOriginWithCookie:
         assert resp.status_code == 200
 
     def test_csrf_exempt_path_still_allowed_without_origin(self):
-        """Keep/download paths are exempt — even with a cookie."""
+        """Download paths are exempt — even with a cookie."""
         from mediaman.web import register_security_middleware
 
         app = FastAPI()
         register_security_middleware(app)
 
-        @app.post("/keep/{token}")
-        def _keep(token: str):
+        @app.post("/download/{token}")
+        def _download(token: str):
             return {"ok": True}
 
         client = TestClient(app)
         client.cookies.set(HOST_SESSION_COOKIE, "some-session")
-        resp = client.post("/keep/testtoken")
+        resp = client.post("/download/testtoken")
         assert resp.status_code == 200
 
 
@@ -708,15 +687,12 @@ class TestExemptMatcherIsAnchored:
         from mediaman.web.middleware.csrf import _csrf_route_is_exempt
 
         assert _csrf_route_is_exempt("POST", "/download/abc123") is True
-        assert _csrf_route_is_exempt("POST", "/keep/abc123") is True
         assert _csrf_route_is_exempt("POST", "/unsubscribe") is True
 
     def test_nested_path_is_not_exempt(self):
         from mediaman.web.middleware.csrf import _csrf_route_is_exempt
 
         assert _csrf_route_is_exempt("POST", "/download/a/b") is False
-        assert _csrf_route_is_exempt("POST", "/keep/a/b") is False
-        assert _csrf_route_is_exempt("POST", "/keep/abc/forever") is False
         assert _csrf_route_is_exempt("POST", "/unsubscribe/all") is False
 
     def test_wrong_method_is_not_exempt(self):

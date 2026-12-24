@@ -14,7 +14,7 @@ from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.web.routes import keep, library_api
+from mediaman.web.routes import library_api
 from mediaman.web.routes.download import status, submit
 from mediaman.web.routes.library_api import delete, redownload
 from mediaman.web.routes.recommended import api as recommended
@@ -48,7 +48,6 @@ _FILM = {"media_type": "movie", "tmdb_id": 1, "title": "Salt"}
             "/api/watch/picks/1/download",
             {},
         ),
-        (keep, "_KEEP_POST_LIMITER", "ip", "POST", "/api/keep/tok/forever", {}),
         (
             status,
             "_DOWNLOAD_STATUS_LIMITER",

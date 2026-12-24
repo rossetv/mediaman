@@ -59,8 +59,6 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/watch/play/{rating_key}"),
         ("GET", "/api/watch/search"),
         # Kept reachable so a viewer's Keep is refused in words, not with a bare 403.
-        ("POST", "/api/watch/keep"),
-        ("POST", "/api/watch/unkeep"),
         # Download again of a film evicted for room; the route refuses a viewer anything else.
         ("POST", "/api/media/redownload"),
         ("GET", "/api/watch/thumb/{rating_key}"),
@@ -181,7 +179,6 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/oauth/consent"),
         ("GET", "/oauth/reauth"),
         ("POST", "/oauth/reauth"),
-        ("GET", "/api/account/avatar"),
         ("PUT", "/api/account/avatar"),
         ("DELETE", "/api/account/avatar"),
         ("PUT", "/api/account/avatar/photo"),
@@ -205,7 +202,6 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/healthz"),
         ("GET", "/readyz"),
         ("GET", "/keep/{token}"),
-        ("POST", "/keep/{token}"),
         ("GET", "/email/confirm"),
         ("POST", "/email/confirm"),
         ("GET", "/download/{token}"),

@@ -105,8 +105,6 @@ VIEWER_TWINS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
         ("GET", "/api/watch/title/{ref}/season/{number}"),
     ),
     ("GET", "/api/tv/device/app/person/{person_id}"): (("GET", "/api/watch/person/{person_id}"),),
-    ("POST", "/api/tv/device/app/keep"): (("POST", "/api/watch/keep"),),
-    ("POST", "/api/tv/device/app/unkeep"): (("POST", "/api/watch/unkeep"),),
     ("POST", "/api/tv/device/app/request"): (("POST", "/api/search/download"),),
     ("POST", "/api/tv/device/app/stop"): (("POST", "/api/downloads/{key}/forget"),),
     ("POST", "/api/tv/device/app/redownload"): (("POST", "/api/media/redownload"),),

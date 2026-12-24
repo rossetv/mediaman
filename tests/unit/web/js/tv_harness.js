@@ -934,12 +934,12 @@ const APP = {
     const t = await opened({ script: "TV.people = { gone: function (why) { log.push('gone ' + why); } };" });
     const home = t.last('app/home');
     t.answers['app/title/x'] = [404, { ok: false, error: 'not_found' }];
-    t.answers['app/keep'] = [409, { ok: false, error: 'viewer_gone' }];
+    t.answers['app/stop'] = [409, { ok: false, error: 'viewer_gone' }];
     const got = [];
     t.win.TV.api.get('app/title/x', (status) => got.push(status));
-    t.win.TV.api.post('app/keep', { ref: 'r1' }, (status, body) => got.push([status, body.error]));
+    t.win.TV.api.post('app/stop', { ref: 'r1' }, (status, body) => got.push([status, body.error]));
     await t.step(3000);
-    return { home: { method: home.method, token: home.token }, got, keep: t.last('app/keep').body, log: t.log(), token: t.store['mm-tv'], polled: t.last('poll').token };
+    return { home: { method: home.method, token: home.token }, got, sent: t.last('app/stop').body, log: t.log(), token: t.store['mm-tv'], polled: t.last('poll').token };
   },
   // node's own copy of acorn reads every file of the app as ES5.
   async es5() {
