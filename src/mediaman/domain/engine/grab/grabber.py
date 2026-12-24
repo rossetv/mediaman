@@ -348,7 +348,6 @@ class Grabber:
                 raise LibraryShut(presence.why_away(conn, folder), asks)
             raise LibraryAway(presence.why_away(conn, folder))
 
-        # Before ``picked`` counts as asked: it alone does not put a grab ahead.
         waited_for = origin == "press" or asked
         asked = asked or picked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)

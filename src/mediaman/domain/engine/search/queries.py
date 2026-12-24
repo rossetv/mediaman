@@ -107,24 +107,6 @@ def season_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[Searc
     return _unique(found)
 
 
-def every_query(ctx: TitleContext, episodes: Collection[Episode]) -> list[SearchRequest]:
-    """Every query by which a search can have found a release of *episodes*, or of the film, however
-    many others were searched for with them."""
-    if ctx.unit.kind == "movie":
-        found = [movie_query(ctx), *name_queries(ctx, ()), *other_name_queries(ctx, ())]
-        return _unique([*found, *filter(None, [yearless_movie_query(ctx)])])
-    found = [*season_queries(ctx, episodes)]
-    for e in episodes:
-        found += [
-            *episode_queries(ctx, [e]),
-            *name_queries(ctx, [e]),
-            *other_name_queries(ctx, [e]),
-        ]
-    # By a name a season is asked for as one where several of its episodes are.
-    found += [replace(r, episode=None) for r in found if r.season is not None and r.ids is None]
-    return _unique(found)
-
-
 def is_for(request: SearchRequest, episodes: Iterable[Episode]) -> bool:
     """Whether *request* asks for any of *episodes*; one that names no season always may."""
     return request.season is None or any(

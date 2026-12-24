@@ -228,9 +228,6 @@ class _Found:
     rests: tuple[IndexerOutcome, ...] = ()
     #: The indexers that left a later question without an answer.
     unheard: frozenset[int] = frozenset()
-    #: Each query read to its last page, as the indexer and the ``way`` it was asked, and each read
-    #: at least as far as a search ever does.
-    read: frozenset[tuple[int, str]] = frozenset()
 
     @property
     def heard(self) -> frozenset[int]:
@@ -257,16 +254,6 @@ class _Asked(NamedTuple):
     aired: frozenset[int]
     episodes: list[Episode]
     requests: list[SearchRequest]
-
-
-def _read(outcomes: Iterable[IndexerOutcome]) -> frozenset[tuple[int, str]]:
-    """The queries of *outcomes* that have no page more. A page is asked for only after the one
-    before it was read."""
-    return frozenset(
-        (o.indexer_id, o.way)
-        for o in outcomes
-        if o.status == "ok" and o.next_offset is None and not o.hollow
-    )
 
 
 def searches_wait(conn: sqlite3.Connection) -> bool:
@@ -639,8 +626,6 @@ class SearchRunner:
         asked, missed = self._turns.get(job["id"], (frozenset[int](), frozenset[int]()))
         nothing = (
             *_NOTHING,
-            search_state.CHOSEN_GONE,
-            search_state.CHOSEN_OVER,
             "unavailable",
             search_state.UNHEARD,
         )
@@ -749,7 +734,6 @@ class SearchRunner:
                     limited=found.limited | (more.limited - resting),
                     rests=found.rests,
                     unheard=found.unheard,
-                    read=found.read | more.read,
                 )
         answered = frozenset(o.indexer_id for o in found.outcomes if o.status == "ok")
         self._turns[job["id"]] = answered, frozenset() if asked else found.limited
@@ -1902,7 +1886,6 @@ class SearchRunner:
             outcomes=result.outcomes,
             ends=ends,
             limited=kept_out | self._limited(calls, result.outcomes, pressed=pressed),
-            read=_read(result.outcomes),
         )
 
     def _send(self, calls: list[SearchCall], *, pressed: bool, deadline_s: float) -> SearchResult:
@@ -2005,7 +1988,6 @@ class SearchRunner:
                 limited=found.limited | self._limited(calls, result.outcomes, pressed=asked),
                 rests=(*found.rests, *rests),
                 unheard=found.unheard | {o.indexer_id for o in result.outcomes if o.status != "ok"},
-                read=found.read | _read(result.outcomes),
             )
         return found, False
 
