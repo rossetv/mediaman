@@ -19,15 +19,12 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
-import socket
 import sqlite3
 import threading
 from collections.abc import Iterator
-from datetime import timedelta
 from pathlib import Path
 
-from mediaman.shared.time import now_iso, now_utc
+from mediaman.shared.time import now_iso
 
 from .engine_schema import apply_engine_schema, check_engine_schema
 from .schema_definition import SCHEMA
@@ -688,143 +685,21 @@ def close_db() -> None:
             _thread_local.conn = None
 
 
-# Heartbeat lease: a running job renews its ``heartbeat_at`` column at
-# least once per _JOB_HEARTBEAT_INTERVAL_SECONDS. A row whose
-# heartbeat is older than _JOB_HEARTBEAT_STALE_SECONDS is
-# considered crashed and no longer blocks new runs.
-_JOB_HEARTBEAT_INTERVAL_SECONDS = 60
-_JOB_HEARTBEAT_STALE_SECONDS = 5 * 60
-assert _JOB_HEARTBEAT_INTERVAL_SECONDS < _JOB_HEARTBEAT_STALE_SECONDS, (
-    "heartbeat interval must be shorter than the stale threshold"
-)
-
-# Allow-list of job-run table names. Used to guard the internal helpers
-# below so a future caller cannot accidentally interpolate
-# attacker-controlled strings into the f-strings (B608 false positive).
-_JOB_RUN_TABLES = frozenset({"scan_runs"})
-
-
-def _check_job_table(table: str) -> None:
-    if table not in _JOB_RUN_TABLES:
-        raise ValueError(f"Unknown job-run table: {table!r}")
-
-
-def _get_job_owner_id() -> str:
-    """Return a per-process id used to attribute job-run rows.
-
-    Uses the OS PID — strictly informational; we never compare owners
-    when deciding whether to start a new run because the heartbeat is
-    already an unforgeable liveness signal.
-    """
-    try:
-        host = socket.gethostname()
-    except OSError:
-        host = "unknown"
-    return f"{host}:{os.getpid()}"
-
-
-def _is_job_running(conn: sqlite3.Connection, table: str) -> bool:
-    """Return True if a run row for *table* still has a live heartbeat.
-
-    A row counts as alive when ``finished_at`` is unset and
-    ``heartbeat_at`` is within the stale window. Crashed rows fall out
-    so a new run can start cleanly.
-    """
-    _check_job_table(table)
-    cutoff = (now_utc() - timedelta(seconds=_JOB_HEARTBEAT_STALE_SECONDS)).isoformat()
-    row = conn.execute(
-        f"SELECT id FROM {table} WHERE finished_at IS NULL AND heartbeat_at > ? LIMIT 1",
-        (cutoff,),
-    ).fetchone()
+def is_scan_running(conn: sqlite3.Connection) -> bool:
+    row = conn.execute("SELECT 1 FROM scan_runs WHERE finished_at IS NULL LIMIT 1").fetchone()
     return row is not None
 
 
-def _start_job_run(conn: sqlite3.Connection, table: str) -> int | None:
-    """Insert a new 'running' row in *table* and return its id.
-
-    Stamps ``owner_id`` and ``heartbeat_at`` so subsequent
-    heartbeat_job_run calls keep the row visible as live.
-
-    Precondition: *conn* must not already have an open transaction.
-    This function issues ``BEGIN IMMEDIATE`` directly; calling it inside
-    an existing transaction raises ``sqlite3.OperationalError`` and leaves
-    the outer transaction in an undefined state.
-    """
-    _check_job_table(table)
-    # ``BEGIN IMMEDIATE`` obtains a reserved write lock upfront, preventing
-    # SQLITE_BUSY when the INSERT races with another writer.  The ``with conn:``
-    # context manager issues a deferred ``BEGIN`` instead, which does not
-    # guarantee the write lock until the first write statement — a second
-    # concurrent writer can acquire its own deferred lock and cause a collision.
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        if _is_job_running(conn, table):
-            conn.execute("ROLLBACK")
-            return None
-        now = now_iso()
-        owner = _get_job_owner_id()
-        cursor = conn.execute(
-            f"INSERT INTO {table} "
-            "(started_at, status, owner_id, heartbeat_at) "
-            "VALUES (?, 'running', ?, ?)",
-            (now, owner, now),
-        )
-        run_id = cursor.lastrowid
-        conn.execute("COMMIT")
-        return run_id
-    except sqlite3.Error:
-        with contextlib.suppress(sqlite3.Error):
-            conn.execute("ROLLBACK")
-        raise
-
-
-def _finish_job_run(
-    conn: sqlite3.Connection,
-    table: str,
-    run_id: int,
-    status: str,
-    error: str | None = None,
-) -> None:
-    """Mark *run_id* in *table* as finished with the given *status*."""
-    _check_job_table(table)
-    now = now_iso()
-    conn.execute(
-        f"UPDATE {table} SET finished_at=?, status=?, error=?, heartbeat_at=? WHERE id=?",
-        (now, status, error, now, run_id),
-    )
-    conn.commit()
-
-
-def _heartbeat_job_run(conn: sqlite3.Connection, table: str, run_id: int) -> None:
-    """Stamp ``heartbeat_at`` for *run_id* with the current UTC time.
-
-    Long-running scans should call this periodically (every minute is
-    enough — see _JOB_HEARTBEAT_INTERVAL_SECONDS) so a sibling
-    invocation does not mistake the run for crashed and start an
-    overlapping job. Best-effort: a transient lock failure is logged
-    but not propagated.
-    """
-    _check_job_table(table)
-    try:
-        conn.execute(
-            f"UPDATE {table} SET heartbeat_at=? WHERE id=? AND finished_at IS NULL",
-            (now_iso(), run_id),
-        )
-        conn.commit()
-    except sqlite3.Error:
-        logger.warning("job heartbeat failed table=%s id=%s", table, run_id, exc_info=True)
-
-
-def is_scan_running(conn: sqlite3.Connection) -> bool:
-    return _is_job_running(conn, "scan_runs")
-
-
 def start_scan_run(conn: sqlite3.Connection) -> int | None:
-    """Begin a scan run. Returns the run id or None if one is already active.
-
-    Must not be called inside an existing transaction — see _start_job_run.
-    """
-    return _start_job_run(conn, "scan_runs")
+    """Begin a scan run. Returns the run id, or None if one is already running."""
+    # One statement, so that of two starts at the same instant only one inserts.
+    with conn:
+        cursor = conn.execute(
+            "INSERT INTO scan_runs (started_at, status) SELECT ?, 'running'"
+            " WHERE NOT EXISTS (SELECT 1 FROM scan_runs WHERE finished_at IS NULL)",
+            (now_iso(),),
+        )
+    return cursor.lastrowid if cursor.rowcount else None
 
 
 def finish_scan_run(
@@ -834,9 +709,18 @@ def finish_scan_run(
     error: str | None = None,
 ) -> None:
     """Complete a scan run row."""
-    _finish_job_run(conn, "scan_runs", run_id, status, error)
+    with conn:
+        conn.execute(
+            "UPDATE scan_runs SET finished_at=?, status=?, error=? WHERE id=?",
+            (now_iso(), status, error, run_id),
+        )
 
 
-def heartbeat_scan_run(conn: sqlite3.Connection, run_id: int) -> None:
-    """Renew a scan run's heartbeat so the lease stays live."""
-    _heartbeat_job_run(conn, "scan_runs", run_id)
+def close_open_scan_runs(conn: sqlite3.Connection) -> None:
+    """Close the runs a stopped app left open. Only for the app's start: it would close a
+    running scan's row too."""
+    with conn:
+        conn.execute(
+            "UPDATE scan_runs SET finished_at=?, status='error', error=? WHERE finished_at IS NULL",
+            (now_iso(), "the app stopped during the scan"),
+        )

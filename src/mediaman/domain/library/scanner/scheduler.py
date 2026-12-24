@@ -57,8 +57,7 @@ _FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
 _DAILY_PICKS_AT = (4, 30)
 # The indexers about to expire are mailed at this hour of the same time zone.
 _EXPIRY_MAIL_HOUR = 9
-# A missed weekly run waits this long after a start: past the five-minute lease of a scan the
-# restart cut, and time for Plex to come up after the same reboot.
+# A missed weekly run waits this long after a start: time for Plex to come up after the same reboot.
 _CATCH_UP_AFTER_A_START = timedelta(minutes=10)
 # It ends in a mail, so it begins only between these hours of the scan's time zone.
 _CATCH_UP_FROM_HOUR, _CATCH_UP_UNTIL_HOUR = 9, 21

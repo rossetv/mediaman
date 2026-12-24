@@ -21,7 +21,6 @@ from mediaman.domain.library.scanner.runner import (
 from mediaman.platform.db import (
     finish_scan_run,
     get_db,
-    heartbeat_scan_run,
     is_scan_running,
     open_thread_connection,
     start_scan_run,
@@ -63,8 +62,6 @@ def trigger_scan(
     The scan reads Plex plays, picks and people and sends the weekly email; it clears nothing,
     which ``message`` says.
 
-    A heartbeat thread renews the scan_runs lease every minute, or a long Plex
-    round-trip would let it lapse and a competing cron scan would fire a duplicate run.
     Rate-limited per admin (3/min, 20/day) so a leaked session cookie cannot chain scans,
     and audit-logged via security_event(scan.triggered).
     """
@@ -84,28 +81,6 @@ def trigger_scan(
     db_path = request.app.state.db_path
     secret_key = request.app.state.config.secret_key
 
-    stop_heartbeat = threading.Event()
-
-    def _heartbeat_loop() -> None:
-        try:
-            hb_conn = open_thread_connection(db_path)
-        except sqlite3.Error:
-            logger.exception("manual scan heartbeat thread could not open DB")
-            return
-        try:
-            while not stop_heartbeat.wait(60):
-                heartbeat_scan_run(hb_conn, run_id)
-        finally:
-            try:
-                hb_conn.close()
-            except sqlite3.Error:  # pragma: no cover — best-effort close
-                logger.debug("manual scan heartbeat close failed", exc_info=True)
-
-    heartbeat_thread = threading.Thread(
-        target=_heartbeat_loop, name="manual-scan-heartbeat", daemon=True
-    )
-    heartbeat_thread.start()
-
     def run() -> None:
         thread_conn: sqlite3.Connection | None = None
         try:
@@ -115,7 +90,7 @@ def trigger_scan(
             reconcile_before_scan(thread_conn, secret_key)
             summary = run_scan_from_db(thread_conn, secret_key)
             finish_scan_run(thread_conn, run_id, *scan_end(summary))
-        except Exception as exc:  # rationale: background job runner; a single bad scan must not leak a stuck "running" lease.
+        except Exception as exc:  # rationale: background job runner; a single bad scan must not leave its row open.
             logger.exception("Background scan failed")
             # Fall back to a fresh connection when the worker one never opened.
             try:
@@ -128,8 +103,6 @@ def trigger_scan(
             except (sqlite3.Error, OSError):
                 logger.exception("Could not mark the failed scan run as finished")
         finally:
-            stop_heartbeat.set()
-            heartbeat_thread.join(timeout=5)
             if thread_conn is not None:
                 thread_conn.close()
 

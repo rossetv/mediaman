@@ -56,66 +56,6 @@ class TestScanTrigger:
         # Said so that nobody waits for a cleanup the scan no longer does.
         assert "on demand" in resp.json()["message"]
 
-    def test_trigger_spawns_heartbeat_thread(self, app_factory, authed_client, conn, db_path):
-        """The manual scan must start a heartbeat thread
-        alongside the scan worker so the lease is renewed during long
-        Plex round-trips. Pre-fix the manual route only had the
-        scan worker, so a long scan would let the lease lapse and a
-        cron scan would (correctly) treat the row as stale and fire a
-        duplicate run.
-        """
-        import threading
-
-        app = _app(app_factory, conn, db_path)
-        client = authed_client(app, conn)
-
-        before = {t.name for t in threading.enumerate()}
-        # Block the scan inside run_scan_from_db so the heartbeat is
-        # observable before the scan worker exits.
-        scan_running = threading.Event()
-        scan_proceed = threading.Event()
-
-        def fake_scan(*args, **kwargs):
-            scan_running.set()
-            # Wait until the test releases us.
-            scan_proceed.wait(timeout=5)
-            return {}
-
-        with patch(
-            "mediaman.domain.library.scanner.runner.run_scan_from_db", side_effect=fake_scan
-        ):
-            resp = client.post("/api/scan/trigger")
-            assert resp.status_code == 200
-
-            # Wait for the scan worker to start so the heartbeat
-            # thread is guaranteed to have been started too.
-            assert scan_running.wait(timeout=5), "scan worker never started"
-
-            # The manual scan heartbeat thread must be alive while
-            # the scan is running.
-            heartbeat_threads = [
-                t for t in threading.enumerate() if t.name == "manual-scan-heartbeat"
-            ]
-            assert heartbeat_threads, (
-                "manual scan must spawn a heartbeat thread named 'manual-scan-heartbeat'"
-            )
-
-            # Release the scan worker so it can finish and stop the
-            # heartbeat (clean shutdown).
-            scan_proceed.set()
-
-        # Best-effort wait for the heartbeat thread to clean up.
-        for t in threading.enumerate():
-            if t.name in {"manual-scan-heartbeat"} and t.ident not in {
-                u.ident for u in [threading.current_thread()]
-            }:
-                t.join(timeout=5)
-        # Ensure no leftover heartbeat threads from this test pollute
-        # the rest of the suite.
-        leftover = {t.name for t in threading.enumerate()} - before
-        # The heartbeat name should NOT be in leftover (clean shutdown).
-        assert "manual-scan-heartbeat" not in leftover
-
     def test_trigger_already_running(self, app_factory, authed_client, conn, db_path):
         """A scan already in the DB blocks a second trigger."""
         from mediaman.platform.db import start_scan_run
@@ -129,33 +69,12 @@ class TestScanTrigger:
         # How long it has run, so the page counts from the scan's own start.
         assert 0 <= body["elapsed_seconds"] <= 5
 
-    def test_trigger_crashed_run_eventually_releases(
-        self, app_factory, authed_client, conn, db_path
-    ):
-        """A scan that crashed (no finish_scan_run called) is released after the
-        sanity timeout. We simulate this by inserting a stale row."""
-        from datetime import datetime, timedelta
-
-        app = _app(app_factory, conn, db_path)
-        client = authed_client(app, conn)
-        # Insert a row older than the 2-hour sanity timeout.
-        stale_time = (datetime.now(UTC) - timedelta(hours=3)).isoformat()
-        conn.execute(
-            "INSERT INTO scan_runs (started_at, status) VALUES (?, 'running')",
-            (stale_time,),
-        )
-        conn.commit()
-        # The route should treat the stale row as expired and allow a new run.
-        with patch("mediaman.domain.library.scanner.runner.run_scan_from_db"):
-            resp = client.post("/api/scan/trigger")
-        assert resp.json()["status"] == "started"
-
 
 class TestScanWorkerFailure:
     def test_connection_failure_finishes_run_as_error(
         self, app_factory, authed_client, conn, db_path
     ):
-        """A worker connection that cannot open must not leave the lease live."""
+        """A worker connection that cannot open must not leave the run open."""
         import sqlite3
         import threading
 
@@ -165,7 +84,7 @@ class TestScanWorkerFailure:
         failed = {"done": False}
 
         def flaky_open(path):
-            # Only the worker's first open fails; the heartbeat and the recovery open succeed.
+            # Only the worker's first open fails; the recovery open succeeds.
             if threading.current_thread().name == "manual-scan-worker" and not failed["done"]:
                 failed["done"] = True
                 raise sqlite3.OperationalError("unable to open database file")
@@ -242,8 +161,8 @@ class TestScanStatusRunning:
 
         began = (datetime.now(UTC) - timedelta(seconds=95)).isoformat()
         conn.execute(
-            "INSERT INTO scan_runs (started_at, status, heartbeat_at) VALUES (?, 'running', ?)",
-            (began, datetime.now(UTC).isoformat()),
+            "INSERT INTO scan_runs (started_at, status) VALUES (?, 'running')",
+            (began,),
         )
         conn.commit()
         client = authed_client(_app(app_factory, conn, db_path), conn)

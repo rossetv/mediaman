@@ -224,8 +224,8 @@ class TestConcurrentScanGuard:
     """Manual and cron scans cannot both run simultaneously.
 
     The DB-backed ``scan_runs`` table is the single concurrency gate.
-    ``start_scan_run`` uses ``BEGIN IMMEDIATE`` so only one caller
-    wins the lock; the second gets ``None`` back and must abort.
+    ``start_scan_run`` inserts only while no run is open, so only one caller
+    wins; the second gets ``None`` back and must abort.
     """
 
     def test_concurrent_manual_and_cron_does_not_double_fire(self, conn):

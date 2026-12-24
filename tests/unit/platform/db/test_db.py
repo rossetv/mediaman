@@ -312,80 +312,26 @@ class TestJobRunHelpers:
         finish_scan_run(conn, run_id, "error", "something went wrong")
         assert is_scan_running(conn) is False
 
-    def test_stale_scan_run_does_not_block(self, db_path):
-        """A row whose heartbeat lapsed beyond the stale window is treated as crashed."""
-        from datetime import datetime, timedelta
+    def test_two_starts_at_the_same_instant_give_one_scan(self, db_path):
+        from mediaman.platform.db import open_thread_connection, start_scan_run
 
-        from mediaman.platform.db import is_scan_running
+        first = init_db(str(db_path))
+        first.execute("BEGIN IMMEDIATE")
+        first.execute("INSERT INTO scan_runs (started_at, status) VALUES ('t', 'running')")
+        second: list[int | None] = []
 
-        conn = init_db(str(db_path))
-        stale = (datetime.now(UTC) - timedelta(hours=3)).isoformat()
-        conn.execute(
-            "INSERT INTO scan_runs (started_at, status) VALUES (?, 'running')",
-            (stale,),
-        )
-        conn.commit()
-        assert is_scan_running(conn) is False
+        def press() -> None:
+            conn = open_thread_connection(str(db_path))
+            second.append(start_scan_run(conn))
+            conn.close()
 
-    def test_heartbeat_keeps_long_run_alive(self, db_path):
-        """A long scan that renews its heartbeat must stay marked running.
+        thread = threading.Thread(target=press)
+        thread.start()
+        thread.join(0.1)  # held back by the first start's write lock
+        first.commit()
+        thread.join(5)
 
-        Previously the fixed two-hour cutoff
-        meant a slow scan would silently appear "stale" while still
-        running, allowing a sibling worker to start an overlapping job.
-        With the heartbeat lease the live run keeps blocking new starts
-        as long as it ticks within the stale window.
-        """
-        from datetime import datetime, timedelta
-
-        from mediaman.platform.db import heartbeat_scan_run, is_scan_running, start_scan_run
-
-        conn = init_db(str(db_path))
-        run_id = start_scan_run(conn)
-        assert run_id is not None
-
-        # Pretend three hours have passed, but the worker is still
-        # heartbeating — the row must not be considered stale.
-        conn.execute(
-            "UPDATE scan_runs SET started_at = ? WHERE id = ?",
-            (
-                (datetime.now(UTC) - timedelta(hours=3)).isoformat(),
-                run_id,
-            ),
-        )
-        conn.commit()
-        heartbeat_scan_run(conn, run_id)
-        assert is_scan_running(conn) is True
-
-    def test_lapsed_heartbeat_unblocks_new_run(self, db_path):
-        """A run whose heartbeat is older than the stale window is ignored."""
-        from datetime import datetime, timedelta
-
-        from mediaman.platform.db import is_scan_running, start_scan_run
-
-        conn = init_db(str(db_path))
-        run_id = start_scan_run(conn)
-        # Force the heartbeat back into the past beyond the stale window.
-        long_ago = (datetime.now(UTC) - timedelta(minutes=30)).isoformat()
-        conn.execute(
-            "UPDATE scan_runs SET heartbeat_at = ?, started_at = ? WHERE id = ?",
-            (long_ago, long_ago, run_id),
-        )
-        conn.commit()
-        assert is_scan_running(conn) is False
-        # And a new run can start.
-        new_id = start_scan_run(conn)
-        assert new_id is not None
-        assert new_id != run_id
-
-    def test_owner_id_is_recorded(self, db_path):
-        """Every new run row carries a non-empty owner_id."""
-        from mediaman.platform.db import start_scan_run
-
-        conn = init_db(str(db_path))
-        run_id = start_scan_run(conn)
-        row = conn.execute("SELECT owner_id FROM scan_runs WHERE id = ?", (run_id,)).fetchone()
-        assert row["owner_id"]
+        assert second == [None]
 
 
 class TestSchemaV18KeepTokensUsed:

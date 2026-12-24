@@ -18,7 +18,7 @@ from mediaman.domain.library.scanner.repository import (
     clear_pending_deletions,
     delete_show_scheduled_deletions,
 )
-from mediaman.platform.db import init_db, start_scan_run
+from mediaman.platform.db import close_open_scan_runs, init_db, start_scan_run
 from mediaman.platform.storage import DeletionRefused
 from mediaman.platform.storage import deletion as storage
 from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
@@ -760,8 +760,7 @@ class TestRemovalWithNoRecordedOutcome:
             assert start_scan_run(conn)
         _die_at_the_removal(conn, monkeypatch)
         if scan == "died":
-            conn.execute("UPDATE scan_runs SET heartbeat_at = '2020-01-01T00:00:00+00:00'")
-            conn.commit()
+            close_open_scan_runs(conn)
 
         clear_pending_deletions(conn)
 
