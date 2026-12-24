@@ -188,7 +188,9 @@ function leadPage(titles, shown = titles[0]) {
     ['div', { class: 'watch-lead__dock' }, ['p', { class: 'watch-lead__count' }, titles.length + ' you’re in the middle of'],
       ['div', { class: 'watch-row__scroll' }, ...titles.map(([ref, title], i) => ['article', { class: 'watch-card watch-lead__th', 'data-lead-dismiss': ref },
         ['a', { class: 'watch-lead__go', href: '/play/' + ref, 'data-play': '/play/' + ref, 'data-lead': String(i), 'data-title-ref': ref,
-          'aria-label': 'Resume ' + title, ...(ref === shown[0] ? { 'aria-current': 'true' } : {}) }, title]])],
+          'data-title': title, 'aria-label': 'Resume ' + title, ...(ref === shown[0] ? { 'aria-current': 'true' } : {}) }, title],
+        ['button', { class: 'watch-lead__show', 'aria-label': ref === shown[0] ? title + ', in the lead' : 'Show ' + title + ' in the lead',
+          ...(ref === shown[0] ? { 'aria-disabled': 'true' } : {}) }]])],
       ...titles.map(([ref], i) => ['template', { 'data-lead-of': String(i), 'data-dismiss': ref }, body(titles[i])])]]]);
 }
 
@@ -216,6 +218,11 @@ function clickFoot(at, { down, ...click_ }) {
   if (down) fire(p.doc, link, 'pointerdown', { pointerType: down });
   click(p.doc, link, { ...click_, preventDefault() { held = true; this.defaultPrevented = true; } });
   return { held, ...leadNow(p), label: link.getAttribute('aria-label') };
+}
+
+/* What each card's button at the foot is named, and whether it says a press does nothing. */
+function showButtons(p) {
+  return p.doc.querySelectorAll('.watch-lead__show').map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-disabled') === 'true']);
 }
 
 async function dismissedFromFoot(titles, ref, opts) {
@@ -1677,6 +1684,14 @@ const scenarios = {
       untyped: clickFoot(1, { detail: 1, down: 'touch' }),
       newTab: clickFoot(1, { pointerType: 'touch', detail: 1, metaKey: true }),
     };
+  },
+  async leadShow() {
+    const p = load(leadPage(NEXT), { lead: true });
+    const press = (at) => click(p.doc, p.doc.querySelectorAll('.watch-lead__show')[at]);
+    press(0);
+    const own = { ...leadNow(p), buttons: showButtons(p) };
+    press(1);
+    return { own, taken: { ...leadNow(p), buttons: showButtons(p) } };
   },
   async dockDismiss() {
     const p = await dismissedFromFoot(NEXT, 'show-2');

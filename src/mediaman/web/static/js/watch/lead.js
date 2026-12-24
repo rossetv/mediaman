@@ -48,6 +48,20 @@
       if (on) other.setAttribute('aria-current', 'true');
       else other.removeAttribute('aria-current');
     });
+    name(lead);
+  }
+
+  /* Each card's button says which title the lead shows, where a press does nothing. */
+  function name(lead) {
+    linksOf(lead).forEach(function (link) {
+      var show = link.parentNode.querySelector('.watch-lead__show');
+      if (!show) return;
+      var on = link.getAttribute('aria-current') === 'true';
+      var title = link.getAttribute('data-title');
+      show.setAttribute('aria-label', on ? title + ', in the lead' : 'Show ' + title + ' in the lead');
+      if (on) show.setAttribute('aria-disabled', 'true');
+      else show.removeAttribute('aria-disabled');
+    });
   }
 
   function linksOf(lead) { return core.toArray(lead.querySelectorAll('.watch-lead__go')); }
@@ -90,6 +104,7 @@
       count(lead);
       // Not over a title chosen since.
       if (led && left[0] && left[0].getAttribute('aria-current') === 'true') take(lead, link, true);
+      else name(lead);
     } };
   }
 
@@ -129,6 +144,11 @@
   }
 
   document.addEventListener('click', function (e) {
+    var show = e.target.closest && e.target.closest('.watch-lead[data-lead-dock] .watch-lead__show');
+    if (show) {
+      if (show.getAttribute('aria-disabled') !== 'true') take(show.closest('.watch-lead'), show.parentNode.querySelector('.watch-lead__go'));
+      return;
+    }
     var link = e.target.closest && e.target.closest('.watch-lead[data-lead-dock] .watch-lead__go');
     if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     // The one in the lead opens, as a card does.

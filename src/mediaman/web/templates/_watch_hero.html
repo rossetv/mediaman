@@ -68,6 +68,8 @@
     </span>
     <span class="watch-lead__text"><b>{{ item.title }}</b>{% if item.dock_line %}<span>{{ item.dock_line }}</span>{% endif %}</span>
   </a>
+  {# An Up next card plays, and Dismiss and Details are the lead's: this is the way there without a finger. #}
+  {% if up_next %}<button type="button" class="watch-lead__show"{% if current %} aria-label="{{ item.title }}, in the lead" aria-disabled="true"{% else %} aria-label="Show {{ item.title }} in the lead"{% endif %}>{{ icon("i-arrow-up") }}</button>{% endif %}
 </article>
 {%- endmacro %}
 

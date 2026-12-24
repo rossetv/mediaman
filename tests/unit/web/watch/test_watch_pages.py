@@ -2281,6 +2281,8 @@ class TestHomeLead:
         assert re.search(r'aria-label="Resume Glasshouse, [^"]* left"', link)
         assert 'data-lead-dismiss="movie-101"' in card
         assert "data-dismiss-ref" not in card and "data-mark" not in card
+        button = re.search(r'<button type="button" class="watch-lead__show"[^>]*>', dock)[0]
+        assert 'aria-label="Glasshouse, in the lead"' in button
         assert re.search(r'data-hls="/static/vendor/hls/hls\.min\.js\?v=[^"]*"', html)
         assert re.search(r'data-hls-worker="/static/vendor/hls/hls\.worker\.js\?v=[^"]*"', html)
 
@@ -2292,6 +2294,7 @@ class TestHomeLead:
         link = re.search(r'<a class="watch-lead__go"[^>]*>', dock)[0]
 
         assert "data-play" not in link and "data-lead-dismiss" not in dock
+        assert "watch-lead__show" not in dock
         assert re.search(r'href="/(?!watch/play)[^"]*"', link)
         assert re.search(r'aria-label="Glasshouse(, [^"]*)?"', link)
         assert "in the lead" not in link

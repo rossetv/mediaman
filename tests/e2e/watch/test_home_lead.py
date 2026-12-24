@@ -114,6 +114,32 @@ def test_a_click_or_enter_on_an_up_next_card_plays_it(
 
 
 @pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_the_keyboard_puts_an_up_next_title_in_the_lead_from_beside_its_card(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _home(browser, watch_state, "amy")
+    try:
+        at = page.url
+        show = page.locator(".watch-lead__show").nth(2)
+        assert show.bounding_box()["width"] <= 1
+        page.locator(".watch-lead__go").nth(2).focus()
+        # The row's buttons are under its arrow keys, not Tab.
+        page.keyboard.press("ArrowDown")
+
+        assert show.evaluate("(b) => b === document.activeElement")
+        assert show.bounding_box()["width"] > 20
+        page.keyboard.press("Enter")
+        page.wait_for_function(
+            "() => document.querySelector('.watch-lead > .watch-banner__body .watch-banner__title').textContent === 'Lowlands'"
+        )
+
+        assert page.evaluate(_LEAD)["current"] == 2 and page.url == at
+        assert show.get_attribute("aria-label") == "Lowlands, in the lead"
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
 def test_a_film_that_was_deleted_leaves_the_lead_and_its_foot_at_once(
     browser: Any, watch_state: WatchApp
 ) -> None:

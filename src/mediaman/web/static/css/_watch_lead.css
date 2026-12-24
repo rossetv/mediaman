@@ -85,6 +85,12 @@
 @media (prefers-reduced-motion: reduce) { .watch-lead__go:active .watch-lead__pic { transform: none; } }
 .watch-lead__go:focus-visible { outline: none; }
 .watch-lead__go:focus-visible .watch-lead__pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--g-focus); }
+/* A card's way into the lead for a keyboard and a screen reader: clipped away, so that no
+   pointer can hit it, until a key reaches it. */
+.watch-lead__show { position: absolute; top: 8px; right: 8px; z-index: 1; display: grid; place-items: center; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); background: var(--s3); color: var(--t1); }
+.watch-lead__show:focus-visible { width: 28px; height: 28px; border-radius: 50%; clip-path: none; outline: 2px solid var(--g-focus); outline-offset: 1px; }
+.watch-lead__show > .ico { width: 14px; height: 14px; }
+.watch-lead__show[aria-disabled="true"] > .ico { opacity: .4; }
 /* A new picture in the lead comes over the old one. */
 .watch-lead > img.is-leaving { opacity: 0; transition: opacity calc(var(--dur) * 1.8) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) { .watch-lead__go:hover .watch-lead__pic { transform: none; } }

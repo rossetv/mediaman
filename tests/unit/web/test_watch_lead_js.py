@@ -83,3 +83,14 @@ def test_after_every_title_was_dismissed_each_undo_brings_its_card_back_in_its_p
     assert all("is back in Continue watching" in step["said"] for step in out["steps"])
     assert out["end"]["count"] == "3 you’re in the middle of"
     assert len(out["end"]["current"]) <= 1
+
+
+def test_a_card_s_button_puts_its_title_in_the_lead_and_the_buttons_say_which_is_there() -> None:
+    out = _run("leadShow")
+    assert out["own"]["lead"] == "Fieldwork"
+    assert (out["taken"]["lead"], out["taken"]["current"]) == ("Brightwater", ["Brightwater"])
+    assert out["taken"]["buttons"] == [
+        ["Show Fieldwork in the lead", False],
+        ["Brightwater, in the lead", True],
+        ["Show Salt in the lead", False],
+    ]
