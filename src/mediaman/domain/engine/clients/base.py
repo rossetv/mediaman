@@ -77,6 +77,9 @@ class DownloadJob:
     in_history: bool
     #: Where the client left the files, as the client sees the path. History only.
     output_path: str | None = None
+    #: The folder of the job's own that the client deletes with its history entry, where
+    #: ``removal_deletes_files``; ``output_path`` may be another. History only.
+    dest_dir: str | None = None
     #: Why a job failed or warned. Empty when it did not.
     message: str = ""
     #: A warning caused by our side (a full disk, a failed post-processing script), not by
