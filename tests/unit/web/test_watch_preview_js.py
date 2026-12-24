@@ -857,3 +857,85 @@ def test_a_title_kept_before_setup_is_finished_is_not_said_to_have_failed() -> N
     [said] = _run("downloadKept")
     assert "asked for already" in said and "searched for yet" in said
     assert "Couldn’t" not in said
+
+
+def test_a_card_of_up_next_grows_into_a_preview_that_plays_its_title_muted() -> None:
+    assert _run("footPlays") == {
+        "title": "Fieldwork",
+        "meta": "1 h 10 min left · Drama",
+        "pct": 40,
+        "first": ["Resume", "/watch/play/1?resume=1&from=/"],
+        "picture": "/watch/play/1?resume=1&from=/",
+        "streams": ["/watch/play/1?resume=1&from=/"],
+        "iframe": False,
+        "before": [False, "Play preview"],
+        "playing": [True, "Turn sound on"],
+        "on": [False, "Turn sound off"],
+        "off": True,
+        "still": [1, False, False],
+        "next": ["Play", "Drama"],
+    }
+
+
+def test_a_mouse_passing_along_up_next_begins_no_stream() -> None:
+    assert _run("footPassed") == {"grown": ["Fieldwork", 0], "after": 0}
+
+
+def test_a_newly_added_card_at_the_leads_foot_is_an_ordinary_card() -> None:
+    assert _run("footNewlyAdded") == {
+        "title": "Fieldwork",
+        "streams": 0,
+        "iframe": True,
+        "first": "Play",
+    }
+
+
+def test_a_finger_held_on_a_card_at_the_leads_foot_is_left_to_the_browser() -> None:
+    assert _run("footFinger") == {"gets": [], "open": None, "kept": False}
+
+
+def test_the_stream_stops_when_its_preview_the_page_or_a_full_play_ends_the_hover() -> None:
+    out = _run("footStops")
+    assert out == dict.fromkeys(out, True)
+    assert len(out) == 9
+
+
+def test_a_page_left_while_the_preview_folds_stops_its_stream_at_once() -> None:
+    assert _run("footHidesWhileFolding") == [1, True]
+
+
+def test_a_card_pressed_before_the_preview_stands_grown_begins_no_stream() -> None:
+    assert _run("footPlayPressedEarly") == 0
+
+
+def test_a_stream_that_fails_leaves_the_still_and_a_button_but_no_trailer() -> None:
+    assert _run("footGone") == {
+        "after": [False, "Play preview"],
+        "title": "Fieldwork",
+        "iframe": False,
+        "tried": 1,
+        "again": 2,
+        "nextHover": 3,
+        "late": ["A field.", 1],
+    }
+
+
+def test_a_title_plays_by_its_button_alone_where_nothing_should_start_by_itself() -> None:
+    assert _run("footNotByItself") == {
+        "reduced": [0, 1, False],
+        "saving": [0, 1, False],
+        "off": [0, 1, False],
+        "switched": [True, "off"],
+    }
+
+
+def test_dismiss_in_an_up_next_preview_takes_that_title_out_of_up_next() -> None:
+    assert _run("footDismiss") == {
+        "items": ["dismiss", "details"],
+        "pressed": [["movie-1", "Fieldwork"]],
+        "stopped": True,
+    }
+
+
+def test_a_preview_scrolled_open_keeps_its_stream_until_the_page_has_its_picture() -> None:
+    assert _run("footScrolled") == {"moved": [True, False, "/api/poster/1"], "after": True}
