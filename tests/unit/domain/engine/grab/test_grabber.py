@@ -192,11 +192,9 @@ class World:
             pubdate=NOW,
             indexer_id=indexer,
             categories=(),
-            grabs=None,
             tvdbid=None,
             imdbid=None,
             tmdbid=None,
-            tvmazeid=None,
         )
         return build_candidate(item, ctx)
 

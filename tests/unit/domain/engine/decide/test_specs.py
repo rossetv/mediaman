@@ -90,11 +90,9 @@ def _judge(
         pubdate=POSTED,
         indexer_id=3,
         categories=(5040,),
-        grabs=None,
         tvdbid=ids.get("tvdbid"),
         imdbid=ids.get("imdbid"),
         tmdbid=ids.get("tmdbid"),
-        tvmazeid=None,
     )
     candidate = build_candidate(item, ctx)
     return evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free_bytes)

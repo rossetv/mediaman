@@ -64,11 +64,9 @@ def _item(title: str) -> NewznabItem:
         pubdate=None,
         indexer_id=3,
         categories=(),
-        grabs=None,
         tvdbid=None,
         imdbid=None,
         tmdbid=None,
-        tvmazeid=None,
     )
 
 

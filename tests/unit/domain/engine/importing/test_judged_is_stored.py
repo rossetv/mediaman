@@ -127,7 +127,7 @@ class _World:
         item = NewznabItem(
             title=name, guid=f"guid-{name}", link=f"https://dl.example.invalid/{name}",
             size=2 * 1024**3, pubdate=NOW, indexer_id=next(iter(self.slots)), categories=(),
-            grabs=None, tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
+            tvdbid=None, imdbid=None, tmdbid=None,
         )  # fmt: skip
         return evaluate(build_candidate(item, ctx), ctx, blocklisted=False, free_bytes=None), ctx
 

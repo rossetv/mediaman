@@ -1279,7 +1279,7 @@ class _Indexer:
             NewznabItem(
                 title=name, guid="g" if name == OFFERED else name, link="https://dl.example.invalid/get",
                 size=units * UNIT, pubdate=NOW - timedelta(hours=3), indexer_id=1,
-                categories=(), grabs=None, tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
+                categories=(), tvdbid=None, imdbid=None, tmdbid=None,
             )
             for name, units in self.offers.items()
         ]  # fmt: skip

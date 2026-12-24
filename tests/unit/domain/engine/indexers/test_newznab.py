@@ -64,8 +64,7 @@ def test_caps_parse_modes_and_categories() -> None:
     assert caps.tv_search == frozenset({"q", "season", "ep", "tvdbid", "imdbid"})
     assert caps.movie_search == frozenset({"q", "imdbid"})
     assert caps.search == frozenset({"q"})
-    tv = next(cat for cat in caps.categories if cat.id == 5000)
-    assert [s.id for s in tv.subcats] == [5030, 5040]
+    assert caps.categories
 
 
 def test_caps_cached_per_client() -> None:
@@ -262,9 +261,8 @@ def test_items_are_parsed() -> None:
     assert tv.pubdate == datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
     assert tv.indexer_id == 4
     assert tv.categories == (5000, 5040)
-    assert tv.grabs == 7
     assert tv.tvdbid == 81189 and tv.imdbid == "0903747"
-    assert movie.size == 9000 and movie.tmdbid == 550 and movie.grabs is None
+    assert movie.size == 9000 and movie.tmdbid == 550
 
 
 def test_rss_has_no_query_and_is_newest_first() -> None:

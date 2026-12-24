@@ -66,8 +66,6 @@ def _item(name: str, indexer_id: int, **ids) -> NewznabItem:
         pubdate=NOW - timedelta(hours=1),
         indexer_id=indexer_id,
         categories=(2040,),
-        grabs=None,
-        tvmazeid=None,
         **fields,
     )
 

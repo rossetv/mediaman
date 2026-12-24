@@ -65,11 +65,9 @@ class Indexer:
                 pubdate=NOW - p.age,
                 indexer_id=self.id,
                 categories=(),
-                grabs=None,
                 tvdbid=None,
                 imdbid=None,
                 tmdbid=None,
-                tvmazeid=None,
             )
             for p in sorted(self.posts, key=lambda p: p.age)
             if NOW - p.age <= self.home.now

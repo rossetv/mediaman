@@ -67,7 +67,7 @@ class _Indexer:
         return NewznabItem(
             title=name, guid=f"guid-{self.id}-{name}", link="https://dl.example.invalid/get",
             size=2 * 1024**3, pubdate=START - timedelta(days=20), indexer_id=self.id,
-            categories=(), grabs=None, tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
+            categories=(), tvdbid=None, imdbid=None, tmdbid=None,
         )  # fmt: skip
 
 

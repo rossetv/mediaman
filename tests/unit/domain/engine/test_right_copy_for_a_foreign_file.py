@@ -57,8 +57,8 @@ class _Indexer:
             NewznabItem(
                 title=name, guid=f"post-{n}", link="https://dl.example.invalid/get",
                 size=_size(name) + n * 1024**2, pubdate=NOW - timedelta(hours=3 + n),
-                indexer_id=indexer_id, categories=(5040,), grabs=None, tvdbid=None, imdbid=None,
-                tmdbid=None, tvmazeid=None,
+                indexer_id=indexer_id, categories=(5040,), tvdbid=None, imdbid=None,
+                tmdbid=None,
             )
             for n, name in enumerate(posts)
         ]  # fmt: skip

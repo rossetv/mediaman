@@ -1022,11 +1022,9 @@ def _candidate(entry: dict[str, object], kind: str) -> Candidate:
             pubdate=None,
             indexer_id=int(entry["indexer_id"]),  # type: ignore[call-overload]
             categories=(),
-            grabs=None,
             tvdbid=None,
             imdbid=None,
             tmdbid=None,
-            tvmazeid=None,
         ),
         indexer_priority=0,
         parsed=parse_release(title, kind),  # type: ignore[arg-type]

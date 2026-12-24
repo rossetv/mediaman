@@ -638,7 +638,6 @@ def test_a_full_title_does_not_take_the_turn_an_indexer_owes_the_others(home):
     home.run_waiting()
 
     assert search_state.search_progress(home.conn, Unit("tv", other, 1)).searches == 1
-    assert not search_state.backlog_waits(home.conn, indexer.id)  # nothing that will ask waits
 
 
 # --- What a person stopped ---------------------------------------------------

@@ -58,8 +58,7 @@ class _Indexer:
             NewznabItem(
                 title=name, guid=f"guid-{name}", link="https://dl.example.invalid/get",
                 size=2 * 1024**3, pubdate=NOW - timedelta(hours=3), indexer_id=self.id,
-                categories=(5040,), grabs=None, tvdbid=None, imdbid=None, tmdbid=None,
-                tvmazeid=None,
+                categories=(5040,), tvdbid=None, imdbid=None, tmdbid=None,
             )
             for name in self.names
         ]  # fmt: skip
