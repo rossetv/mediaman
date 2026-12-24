@@ -2912,7 +2912,7 @@
       // The meter too: it can lose its room inside an island that stays as wide.
       [end, bar.querySelector('.brand'), bar, meter].forEach(function (n) { if (n) sized.observe(n); });
     }
-    // The Downloads control's word comes and goes, and on a phone the meter with it: what was dropped for the meter comes back.
+    // The Downloads control's word comes and goes: what was dropped to make room for it comes back.
     var chip = bar.querySelector('.dl-chip');
     if (chip && window.MutationObserver) new window.MutationObserver(fitAgain).observe(chip, { attributes: true, attributeFilter: ['class'] });
     bar.addEventListener('focusin', sync);
