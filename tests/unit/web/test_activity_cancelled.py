@@ -5,7 +5,6 @@ own request that an admin ended. By the presses of the pages."""
 
 from __future__ import annotations
 
-import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -20,7 +19,7 @@ from mediaman.domain.media_actions import jobs
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes import activity, downloads_act, history
+from mediaman.web.routes import downloads_act, history
 from mediaman.web.routes.watch import manage_api
 from tests.unit.web.test_downloads_presses import (  # noqa: F401 - fixtures
     FILM,
@@ -47,7 +46,6 @@ def page(app_factory, conn):
     app = app_factory(
         downloads_act.router,
         manage_api.router,
-        activity.router,
         history.router,
         conn=conn,
         state_extras={"templates": TEMPLATES},
@@ -80,12 +78,22 @@ def _asked(conn, name: str, *, film: bool = True, seasons=None, started: bool = 
 
 
 def _told(page, name: str) -> list[str]:
-    """Each line of *name*'s Activity as their page words it, with what stands under it."""
-    said = page(name).get("/history?pane=1")
+    """Each line of *name*'s Activity in short, with what stands under it."""
+    said = page(name).get("/api/history")
     assert said.status_code == 200
-    rows = re.findall(r'<span class="ac-say">(.*?)</span><time', said.text, re.S)
-    words = [re.sub(r"</span><span[^>]*>", " | ", row) for row in rows]
-    return sorted(" ".join(re.sub(r"<[^>]+>", "", row).split()) for row in words)
+    rows = []
+    for item in said.json()["items"]:
+        if item["is_security"]:
+            continue
+        if "before" in item:
+            words = f"{item['before']} {item['title']} {item['after']}"
+        else:
+            deed = {"downloaded": "asked for", "download cancelled": "cancelled"}
+            label = item["action_label"]
+            words = f"{item['who']['name']} {deed.get(label, label)} {item['line_title']}"
+        under = "" if item["summary"] == "Added to downloads" else item["summary"]
+        rows.append(" | ".join(p for p in (" ".join(words.split()), under) if p))
+    return sorted(rows)
 
 
 def _stop(page, conn) -> None:
@@ -111,22 +119,22 @@ def test_every_way_of_cancelling_is_told_to_the_admin_and_to_who_asked(fake, pag
 
     cancel(page, conn)
 
-    assert _told(page, "alex") == ["You cancelled Ember Coast", "sam asked for Ember Coast"]
+    assert _told(page, "alex") == ["alex cancelled Ember Coast", "sam asked for Ember Coast"]
     assert _told(page, "sam") == [
-        "You asked for Ember Coast",
         "alex cancelled your request for Ember Coast",
+        "sam asked for Ember Coast",
     ]
     assert _told(page, "maya") == []
 
 
-def test_one_s_own_take_back_leaves_nothing_of_the_ask_but_is_told_to_the_admin(fake, page, conn):
+def test_one_s_own_take_back_reads_as_their_own_cancel_to_them_and_to_the_admin(fake, page, conn):
     fake.add_title(FILM)
     _asked(conn, "sam")
 
     assert _press(page("sam"), "movie-501", "forget").status_code == 200
 
-    assert _told(page, "sam") == []
-    assert _told(page, "alex") == ["sam asked for Ember Coast", "sam cancelled Ember Coast"]
+    both = ["sam asked for Ember Coast", "sam cancelled Ember Coast"]
+    assert _told(page, "sam") == _told(page, "alex") == both
 
 
 def test_an_ask_made_anew_after_a_take_back_is_told(fake, page, conn):
@@ -137,7 +145,7 @@ def test_an_ask_made_anew_after_a_take_back_is_told(fake, page, conn):
 
     _asked(conn, "sam")
 
-    assert _told(page, "sam") == ["You asked for Ember Coast"]
+    assert _told(page, "sam") == ["sam asked for Ember Coast"]
 
 
 def test_an_admin_taking_back_their_own_ask_cancels_nobody_else_s(fake, page, conn):
@@ -147,7 +155,7 @@ def test_an_admin_taking_back_their_own_ask_cancels_nobody_else_s(fake, page, co
 
     assert _press(page("alex"), "movie-501", "forget").status_code == 200
 
-    assert _told(page, "sam") == ["You asked for Ember Coast"]
+    assert _told(page, "sam") == ["sam asked for Ember Coast"]
 
 
 def test_a_season_is_named_and_one_who_asked_for_another_hears_nothing(fake, page, conn):
@@ -157,12 +165,12 @@ def test_a_season_is_named_and_one_who_asked_for_another_hears_nothing(fake, pag
 
     assert _press(page("alex"), "tv-601", "stop", seasons=[2]).status_code == 200
 
-    assert "You cancelled Salt Road | Season 2" in _told(page, "alex")
+    assert "alex cancelled Salt Road | Season 2" in _told(page, "alex")
     assert _told(page, "sam") == [
-        "You asked for Salt Road",
         "alex cancelled your request for Salt Road | Season 2",
+        "sam asked for Salt Road",
     ]
-    assert _told(page, "maya") == ["You asked for Salt Road"]
+    assert _told(page, "maya") == ["maya asked for Salt Road"]
 
 
 def test_a_whole_show_cancelled_at_once_names_no_season_to_who_asked_for_all(fake, page, conn):
@@ -184,7 +192,7 @@ def test_nobody_is_told_of_a_request_that_had_all_come_in(fake, page, conn):
     )
 
     assert said.status_code == 200
-    assert _told(page, "sam") == ["You asked for Salt Road"]
+    assert _told(page, "sam") == ["sam asked for Salt Road"]
     assert _told(page, "alex") == ["sam asked for Salt Road"]
 
 
@@ -198,8 +206,8 @@ def test_a_better_copy_stopped_is_no_cancel_of_anybody_s_request(fake, page, con
 
     assert _press(page("alex"), "movie-501:better:copy", "stop").status_code == 200
 
-    assert _told(page, "sam") == ["You asked for Ember Coast"]
-    assert "You cancelled a new copy of Ember Coast" in _told(page, "alex")
+    assert _told(page, "sam") == ["sam asked for Ember Coast"]
+    assert "alex cancelled a new copy of Ember Coast" in _told(page, "alex")
 
 
 def test_an_undo_takes_the_cancelled_line_away_and_a_later_cancel_is_told(fake, page, conn):
@@ -210,7 +218,7 @@ def test_an_undo_takes_the_cancelled_line_away_and_a_later_cancel_is_told(fake, 
     undone = page("alex").post("/api/watch/manage/tmdb-movie-501/wanted", json={"wanted": True})
 
     assert undone.status_code == 200
-    assert _told(page, "sam") == ["You asked for Ember Coast"]
+    assert _told(page, "sam") == ["sam asked for Ember Coast"]
     _switch_off(page, conn)
     assert "alex cancelled your request for Ember Coast" in _told(page, "sam")
 

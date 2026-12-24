@@ -36,9 +36,9 @@ from mediaman.domain.engine.search import runner as search_runner
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.media_actions.releases import engine_copies_with
 from mediaman.platform.db import init_db
-from mediaman.shared.time import now_utc
 from mediaman.web.repository import activity
-from mediaman.web.repository.history import Viewer
+from mediaman.web.repository.history import Filters, Viewer, history_page
+from mediaman.web.routes.history import _build_item
 from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.engine.search.everyday_home import NOW, Home, post
 from tests.unit.domain.engine.search.test_few import (
@@ -146,8 +146,15 @@ def _refuses(monkeypatch, reason):
 
 def _activity(home):
     viewer = Viewer(1, "alex", "2026-01-01", is_admin=True)
-    days = activity.days(home.conn, viewer, now_utc(), UTC)
-    return [(line.before, line.title, line.more) for day in days for line in day.lines]
+    entries = history_page(home.conn, viewer, Filters(action="downloads")).entries
+    said = []
+    for entry in entries:
+        if isinstance(entry, activity.Outcome):
+            said.append((entry.before, entry.title, entry.why))
+        else:
+            item = _build_item(entry)
+            said.append((item["action"], item["line_title"], item["summary"]))
+    return said
 
 
 @pytest.mark.parametrize("newer", ["fetched at once", "waits too"])
@@ -164,8 +171,8 @@ def test_activity_says_a_waiting_choice_gave_way_to_a_newer_one(home, monkeypatc
     if newer == "fetched at once":
         live.choose(key, releases[OTHER].id)
 
-    chose = [("A copy was chosen of", "Example Film", name) for name in (WEB, OTHER)]
-    gave_way = ("Stopped waiting for a copy of", "Example Film", "You chose another")
+    chose = [("copy_chosen", "Example Film", name) for name in (WEB, OTHER)]
+    gave_way = ("copy_given_up", "Example Film", "You chose another")
     assert sorted(_activity(home)) == sorted([*chose, gave_way])
 
 
@@ -180,7 +187,7 @@ def test_activity_says_a_choice_waited_a_day_for_room_in_vain(home, monkeypatch)
 
     _look(home)
 
-    gave_up = ("Stopped waiting for a copy of", "Example Film", "There was no room for it in a day")
+    gave_up = ("copy_given_up", "Example Film", "There was no room for it in a day")
     assert gave_up in _activity(home)
 
 
@@ -811,7 +818,7 @@ def test_activity_blames_a_chosen_copy_only_for_its_own_fault(home, reason, blam
 
     assert home.client.sent == [LARGE, sent]
     viewer = Viewer(1, "alex", "2026-01-01", is_admin=True)
-    lines = [line for day in activity.days(home.conn, viewer, now_utc(), UTC) for line in day.lines]
+    lines = activity.outcomes(home.conn, viewer, UTC)
     assert [line.after for line in lines if line.before == "The chosen copy of"] == [said]
 
 
@@ -844,7 +851,7 @@ def test_activity_tells_what_became_of_the_second_try(home, second, found, said)
     failures.release_failed(home.conn, grab, second, now=at, next_release=next_release)
 
     viewer = Viewer(1, "alex", "2026-01-01", is_admin=True)
-    lines = [line for day in activity.days(home.conn, viewer, now_utc(), UTC) for line in day.lines]
+    lines = activity.outcomes(home.conn, viewer, UTC)
     assert [line.after for line in lines if line.before == "The chosen copy of"] == [
         said,
         "didn’t arrive, so it was fetched again",

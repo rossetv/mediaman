@@ -1,4 +1,4 @@
-"""What the History page says about one audit event: a short summary and every detail.
+"""What Activity says about one audit event: a short summary and every detail.
 
 Pure functions over the stored columns. The list line carries only the summary;
 the full detail list sits behind the row and is the one place a person, an
@@ -32,6 +32,7 @@ from mediaman.web.history_text import (
     redact_text,
     scrub_control,
 )
+from mediaman.web.repository.activity import Outcome
 from mediaman.web.repository.history import (
     _SITTING_DAYS,
     EvictedFacts,
@@ -55,6 +56,11 @@ _DROPPED_KEYS = frozenset({"ua_hash"})
 _LEGACY_BODY_RE = re.compile(r"^actor=(.+?) ip=(\S+)(?: (.*))?$", re.S)
 _KEPT_RE = re.compile(r"Kept (?:for [\w ]+?|forever)(?= by| \(|;|$)")
 _ADDED_RE = re.compile(r"Added (?:(?:film|show) '.*' by |'.*' to (?:Radarr|Sonarr))")
+
+
+_ASKED_ACTIONS = ("downloaded", "re_downloaded", "download_cancelled")
+#: What a request, or its cancel, of one season is recorded under.
+_SEASON_ID = re.compile(r"(?:tmdb|tvdb):\d+:s(\d+)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -459,6 +465,13 @@ def _media_summary(
         return reason[:1].upper() + reason[1:]
     if action == "plex_match_mended":
         return _clean_text(detail)
+    if action == "copy_chosen":
+        return _clean_text(detail.partition("': ")[2].removesuffix("."))
+    if action == "copy_given_up":
+        # The stored text ends in the reason, after the release's name.
+        return _clean_text(detail.rstrip(".").rpartition(". ")[2])
+    if action in _ASKED_ACTIONS and (season := _SEASON_ID.fullmatch(media_item_id)):
+        return f"Season {season[1]}" if int(season[1]) else "Specials"
     if space_impact:
         return space_impact
     if kept := _KEPT_RE.match(detail):
@@ -851,6 +864,51 @@ def play_item(
         "runtime_text": _duration(runtime) if runtime else None,
         "year": play.year,
     }
+
+
+def outcome_item(outcome: Outcome, *, in_full: bool) -> dict[str, object]:
+    """What came of a request or a download in the shape of an event's item; the releases are
+    told *in_full* alone."""
+    title, part = outcome.title, outcome.part
+    chosen = outcome.what.startswith("chosen")
+    said = f"{outcome.before} {title} {outcome.after}".strip()
+    fields = [
+        _field("who", "Who", outcome.who or "mediaman, by itself"),
+        _time_field(outcome.created_at),
+        _field("event", "Event", said[:1].upper() + said[1:]),
+        _field("title", "Title", title),
+        _field("episodes", "Episodes", part),
+        _field("why", "Why", outcome.why),
+    ]
+    if in_full:
+        fields += [
+            _field("release", _several("Release", outcome.releases), "\n".join(outcome.releases)),
+            _field("quality", "Quality", ", ".join(outcome.qualities)),
+        ]
+    return {
+        "id": outcome.ref,
+        "media_item_id": "",
+        "action": outcome.what,
+        "action_label": outcome.after,
+        "badge_class": "badge-action-downloaded",
+        "detail": "",
+        "space_impact": "",
+        "created_at": outcome.created_at,
+        "title": title,
+        "line_title": title,
+        "plex_rating_key": None,
+        "is_security": False,
+        "summary": _DOT.join(p for p in (part, outcome.why if chosen else "") if p),
+        "actor": outcome.who or None,
+        "ip": None,
+        "fields": fields,
+        "before": outcome.before,
+        "after": outcome.after,
+    }
+
+
+def _several(word: str, of: Collection[str]) -> str:
+    return word if len(of) < 2 else word + "s"
 
 
 def shown_name(who: Who) -> str:

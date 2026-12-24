@@ -62,6 +62,14 @@ def test_the_profile_pane_pictures_load_lazily_but_the_head_photo_does_not() -> 
     assert all('loading="lazy"' in t and 'decoding="async"' in t for t in rest)
 
 
+def test_a_history_row_avatar_loads_lazily() -> None:
+    assert _run("history_harness.js", "avatarPicture") == {
+        "src": "/a/1",
+        "loading": "lazy",
+        "decoding": "async",
+    }
+
+
 def test_small_results_posters_ask_the_smallest_tmdb_size_and_leave_other_addresses_be() -> None:
     out = _run("watch_search_harness.js", "miniPictures")
     assert [i["src"] for i in out] == [

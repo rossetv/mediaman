@@ -195,11 +195,11 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
         (
             f"{W}templates/_you.html",
             f"{W}templates/panes/_profile.html",
-            f"{W}templates/panes/_activity.html",
+            f"{W}templates/panes/_history.html",
             f"{W}static/js/watch/you.js",
             f"{W}static/js/profile-*.js",
             f"{W}static/js/account.js",
-            f"{W}static/js/activity.js",
+            f"{W}static/js/history.js",
             f"{W}static/css/_you.css",
         ),
         (

@@ -166,6 +166,7 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/img/tmdb/{size}/{name}"),
         ("GET", "/history"),
         ("GET", "/api/history"),
+        ("GET", "/api/history/menu"),
         ("GET", "/account"),
         ("GET", "/api/account/plex"),
         ("POST", "/api/account/plex"),

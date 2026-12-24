@@ -7,7 +7,7 @@ import pytest
 from mediaman.domain.library.plex_link import repository, sync
 from mediaman.domain.library.plex_link.plex_tv import PlexIdentity
 from mediaman.web.routes.account import router as account_router
-from mediaman.web.routes.activity import router as activity_router
+from mediaman.web.routes.history import router as history_router
 from tests.helpers.fake_plex import SERVER_ID
 
 
@@ -38,7 +38,7 @@ def reads(monkeypatch):
 @pytest.fixture
 def client(app_factory, authed_client, conn, templates_stub, clock, reads):
     app = app_factory(
-        activity_router,
+        history_router,
         account_router,
         conn=conn,
         state_extras={"templates": templates_stub, "db_path": "the.db"},
