@@ -76,9 +76,6 @@
 @keyframes share-in { from { opacity: 0; transform: translateY(10px); } }
 .share-hero .watch-banner__bg--art { animation: share-art calc(var(--dur) * 6) var(--ease-out) backwards; }
 @keyframes share-art { from { transform: scale(1.04); } }
-/* The same page again, kept: only its date turns. */
-.share-page.is-just .share-info > *, .share-page.is-just .watch-banner__bg--art { animation: none; }
-.share-page.is-just .watch-banner__bg:not([data-retrying]) { opacity: 1; transition: none; }
 
 @media (min-width: 600px) and (max-width: 1279.98px) {
   /* The dark is the words' own box, faded in from above, and the rest of the picture stays clear. */
@@ -118,28 +115,13 @@
 .share-act .btn { min-height: 46px; }
 .share-act .btn--primary { min-width: 168px; padding-inline: 26px; font-size: calc(16rem / 17); font-weight: 600; }
 .share-stack { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
-.share-stack--wide { gap: 22px; }
 .share-say { max-width: 56ch; font-size: calc(14rem / 17); line-height: 1.5; color: var(--t2); text-wrap: pretty; }
 .share-say b { color: var(--t1); font-weight: 600; }
 .share-say .ico { margin-right: 6px; color: var(--t2); }
-.share-say--big { font-size: 1rem; color: var(--t1); }
-.share-say--big > span { display: block; font-size: calc(14rem / 17); color: var(--t2); }
 .share-link { position: relative; color: var(--accent-text); font-weight: 600; }
 /* A line of text: the press reaches past it without moving the lines around it. */
 .share-link::after { content: ""; position: absolute; inset: -14px -6px; }
 
-/* Done: the tick draws itself, once what holds it is there to be seen. */
-.share-info { --share-after: calc(var(--dur-slow) * 1.2); }
-.is-just .share-info { --share-after: var(--dur-fast); }
-.share-act > .is-swapping-in { --share-after: 0s; }
-.share-done { display: flex; align-items: center; gap: 14px; }
-.share-done strong { display: block; font-size: calc(19rem / 17); font-weight: 600; letter-spacing: -.01em; }
-.share-done strong:focus { outline: none; }
-.share-done span { font-size: calc(14rem / 17); color: var(--t2); }
-.share-tick { flex: none; width: 46px; height: 46px; fill: none; stroke: var(--success); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.share-tick circle { stroke-dasharray: 151; stroke-dashoffset: 0; transform: rotate(-90deg); transform-origin: 50% 50%; animation: share-ring calc(var(--dur) * 3) var(--share-after) var(--ease-out) backwards; }
-.share-tick path { stroke-dasharray: 60; animation: share-line calc(var(--dur-slow) * 1.4) calc(var(--dur) * 2 + var(--share-after)) var(--ease-out) backwards; }
-@keyframes share-ring { from { stroke-dashoffset: 151; } }
 @keyframes share-line { from { stroke-dashoffset: 60; } }
 
 /* ── A page with only something to say ── */
@@ -204,13 +186,13 @@
   .share-page .share-hero { padding-top: 88px !important; }
   /* No poster either where it stands over the words' place. */
   @media (max-width: 699.98px) { .share-page .watch-banner__poster { display: none; } }
-  .share-tick, .share-note__mark { stroke: CanvasText; }
+  .share-note__mark { stroke: CanvasText; }
 }
 
 /* Nothing travels, pulses or draws itself; what changes fades. */
 @media (prefers-reduced-motion: reduce) {
   .share-info > *, .share-body > *, .share-hero .watch-banner__bg--art, .share-note .login-card,
-  .share-tick *, .share-note__mark * { animation: none !important; }
+  .share-note__mark * { animation: none !important; }
   .share-hero .watch-banner__bg { transition: none !important; }
   .share-note__mark.is-count .ring { stroke: var(--t2); }
 }

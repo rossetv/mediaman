@@ -2,22 +2,19 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
 
 def _run(how: str, scenario: str = "restartHeld"):
-    result = run_node(
+    out = run_harness(
         HARNESS, "adapting", scenario, how, node_args=("--expose-internals",), timeout=60
     )
-    assert result.returncode == 0, result.stderr
-    out = json.loads(result.stdout)
     assert out["errors"] == []
     return out
 

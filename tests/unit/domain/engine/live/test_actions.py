@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Reason, Unit
 from mediaman.domain.engine.failures import NO_VIDEO
 from mediaman.domain.engine.importing.run import DISK_AWAY, NOT_AT
+from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live import actions, reads
@@ -50,6 +52,7 @@ class Client:
     jobs: list[DownloadJob] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     root: str = "/dl"
+    queue_paused: bool = False
 
     def queue(self):
         return [job for job in self.jobs if not job.in_history]
@@ -148,9 +151,9 @@ def press():
     return Pressed()
 
 
-def _add(conn, key, seasons=None, *, press, refresh=None, tmdb=None, mode="on", **kw):
+def _add(conn, key, seasons=None, *, press, refresh=None, tmdb=None, **kw):
     return actions.add_title(
-        conn, mode, key, seasons, now=NOW,
+        conn, key, seasons, now=NOW,
         sources=SimpleNamespace(tmdb=tmdb or Tmdb()),
         refresh_title=refresh or Refresher(), press=press, **kw,
     )  # fmt: skip
@@ -194,39 +197,9 @@ def _state(conn, grab_id):
     return state.get_grab(conn, grab_id)["state"]
 
 
-# --- off ----------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("mode", ["off"])
-def test_no_write_runs_unless_the_engine_is_on_and_each_leaves_the_tables_alone(
-    conn, film, press, mode
-):
-    gid = _grab(conn, "movie", film, "t1")
-    client = Client([_job("t1")])
-    calls = [
-        lambda: _add(conn, TitleKey("movie", 22), press=press, mode=mode),
-        lambda: actions.set_wanted(
-            conn, mode, FILM, False, now=NOW, press=press, client=client, mapper=MAPPER
-        ),
-        lambda: actions.set_overrides(conn, mode, FILM, Overrides(refused_terms=("cam",))),
-        lambda: actions.forget_files(conn, mode, FILM, now=NOW, client=client, mapper=MAPPER),
-        lambda: actions.cancel(conn, mode, "t1", now=NOW, client=client, mapper=MAPPER),
-        lambda: actions.retry(
-            conn, mode, "t1", now=NOW, client=client, mapper=MAPPER, next_release=lambda u, r: None
-        ),
-    ]
-    for call in calls:
-        with pytest.raises(EngineUnavailable):
-            call()
-
-    movie = store.get_movie(conn, film)
-    assert (movie["monitored"], movie["evicted_at"], movie["profile_overrides"]) == (1, None, None)
-    assert (
-        _state(conn, gid) == "downloading"
-        and client.removed == []
-        and list(press) == [Unit("movie", film, None)]
-    )
-    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
+def _watched(conn, client):
+    """What takes a stopped download's job out of the client: the watcher, at its next read."""
+    Watcher(lambda: conn, lambda: client, MAPPER, lambda *_: Future(), clock=NOW.timestamp).poll()
 
 
 # --- add_title ----------------------------------------------------------------------
@@ -346,7 +319,7 @@ def test_a_new_show_added_for_some_seasons_wants_those_alone_and_none_added_late
 
 
 def test_a_show_asked_for_whole_but_for_some_seasons_follows_the_later_ones(conn, show, press):
-    actions.forget_files(conn, "on", SHOW, now=NOW, client=None, mapper=MAPPER)
+    actions.forget_files(conn, SHOW, now=NOW)
 
     _add(conn, SHOW, frozenset({1}), press=press, follow=True)
 
@@ -452,7 +425,7 @@ def test_adding_a_tracked_show_for_more_seasons_wants_them_and_says_so(conn, lib
 
 
 def test_an_evicted_season_stays_unwanted_when_added_with_a_new_one(conn, show, press):
-    actions.forget_files(conn, "on", SHOW, 1, now=NOW, client=None, mapper=MAPPER)
+    actions.forget_files(conn, SHOW, 1, now=NOW)
     press.clear()
 
     added = _add(conn, SHOW, frozenset({1, 2}), press=press)
@@ -480,7 +453,8 @@ def test_a_movie_no_longer_wanted_cancels_its_download_and_keeps_its_file(conn, 
     gid = _grab(conn, "movie", film, "t1")
     client = Client([_job("t1")])
 
-    actions.set_wanted(conn, "on", FILM, False, now=NOW, press=press, client=client, mapper=MAPPER)
+    actions.set_wanted(conn, FILM, False, now=NOW, press=press)
+    _watched(conn, client)
 
     movie = store.get_movie(conn, film)
     assert movie["monitored"] == 0 and movie["file_id"] is not None
@@ -492,7 +466,8 @@ def test_a_download_being_imported_is_left_when_its_title_is_no_longer_wanted(co
     gid = _grab(conn, "movie", film, "t1", "importing")
     client = Client([_job("t1")])
 
-    actions.set_wanted(conn, "on", FILM, False, now=NOW, press=press, client=client, mapper=MAPPER)
+    actions.set_wanted(conn, FILM, False, now=NOW, press=press)
+    _watched(conn, client)
 
     assert _state(conn, gid) == "importing" and client.removed == []
 
@@ -500,22 +475,20 @@ def test_a_download_being_imported_is_left_when_its_title_is_no_longer_wanted(co
 def test_a_season_no_longer_wanted_stops_only_its_own_downloads(conn, show, press):
     one = _grab(conn, "tv", show, "t1")
 
-    actions.set_wanted(
-        conn, "on", SHOW, False, frozenset({2}), now=NOW, press=press, client=None, mapper=MAPPER
-    )
+    actions.set_wanted(conn, SHOW, False, frozenset({2}), now=NOW, press=press)
     assert _state(conn, one) == "downloading"
     assert _seasons(conn, SHOW)[2] == (False, False) and _seasons(conn, SHOW)[1] == (True, False)
 
-    actions.set_wanted(conn, "on", SHOW, False, now=NOW, press=press, client=None, mapper=MAPPER)
+    actions.set_wanted(conn, SHOW, False, now=NOW, press=press)
     assert _state(conn, one) == "cancelled"
     assert store.get_series(conn, show)["monitor_new"] == "none"
 
 
 def test_wanting_an_evicted_movie_again_clears_the_eviction_and_searches(conn, film, press):
-    actions.forget_files(conn, "on", FILM, now=NOW, client=None, mapper=MAPPER)
+    actions.forget_files(conn, FILM, now=NOW)
     press.clear()
 
-    actions.set_wanted(conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER)
+    actions.set_wanted(conn, FILM, True, now=NOW, press=press)
 
     movie = store.get_movie(conn, film)
     assert (movie["monitored"], movie["evicted_at"]) == (1, None)
@@ -523,30 +496,28 @@ def test_wanting_an_evicted_movie_again_clears_the_eviction_and_searches(conn, f
 
 
 def test_wanting_a_show_again_searches_its_seasons_but_not_specials_unless_asked(conn, show, press):
-    actions.forget_files(conn, "on", SHOW, now=NOW, client=None, mapper=MAPPER)
+    actions.forget_files(conn, SHOW, now=NOW)
     press.clear()
 
-    actions.set_wanted(conn, "on", SHOW, True, now=NOW, press=press, client=None, mapper=MAPPER)
+    actions.set_wanted(conn, SHOW, True, now=NOW, press=press)
     assert sorted(u.season for u in press) == [1, 2]
     assert _seasons(conn, SHOW) == {0: (False, False), 1: (True, False), 2: (True, False)}
 
     press.clear()
-    actions.set_wanted(
-        conn, "on", SHOW, True, frozenset({0}), now=NOW, press=press, client=None, mapper=MAPPER
-    )
+    actions.set_wanted(conn, SHOW, True, frozenset({0}), now=NOW, press=press)
     assert [u.season for u in press] == [0] and _seasons(conn, SHOW)[0] == (True, False)
 
 
 def test_set_wanted_refuses_an_untracked_title_and_a_season_the_title_lacks(
     conn, film, show, press
 ):
-    args = {"now": NOW, "press": press, "client": None, "mapper": MAPPER}
+    args = {"now": NOW, "press": press}
     with pytest.raises(UnknownTitle):
-        actions.set_wanted(conn, "on", TitleKey("movie", 5), True, **args)
+        actions.set_wanted(conn, TitleKey("movie", 5), True, **args)
     with pytest.raises(ValueError):
-        actions.set_wanted(conn, "on", SHOW, True, frozenset({7}), **args)
+        actions.set_wanted(conn, SHOW, True, frozenset({7}), **args)
     with pytest.raises(ValueError):
-        actions.set_wanted(conn, "on", FILM, False, frozenset({1}), **args)
+        actions.set_wanted(conn, FILM, False, frozenset({1}), **args)
 
 
 # --- forget_files -------------------------------------------------------------------
@@ -560,7 +531,8 @@ def test_forgetting_a_movies_files_returns_them_drops_their_rows_and_stops_its_d
     client = Client([_job("t1")])
     [file] = reads.files_of(conn, FILM)
 
-    got = actions.forget_files(conn, "on", FILM, now=NOW, client=client, mapper=MAPPER)
+    got = actions.forget_files(conn, FILM, now=NOW)
+    _watched(conn, client)
 
     assert got == (file,)
     assert reads.files_of(conn, FILM) == () and reads.imported_at(conn) == {}
@@ -577,7 +549,7 @@ def test_forgetting_one_season_leaves_the_others_and_forgets_only_its_files(conn
             conn, ep["id"], f"s{ep['season_number']}e{ep['episode_number']}.mkv", STAMP
         )
 
-    got = actions.forget_files(conn, "on", SHOW, 1, now=NOW, client=None, mapper=MAPPER)
+    got = actions.forget_files(conn, SHOW, 1, now=NOW)
 
     assert [f.path.rsplit("/", 1)[1] for f in got] == ["s1e1.mkv", "s1e2.mkv"]
     assert [f.path.rsplit("/", 1)[1] for f in reads.files_of(conn, SHOW)] == [
@@ -594,7 +566,7 @@ def test_forgetting_a_season_leaves_out_a_file_another_season_still_holds(conn, 
     store.add_episode_file(conn, eps[(1, 1)], "s1e1.mkv", STAMP)
     store.add_episode_file(conn, [eps[(1, 2)], eps[(2, 1)]], "s1e2-s2e1.mkv", STAMP)
 
-    got = actions.forget_files(conn, "on", SHOW, 1, now=NOW, client=None, mapper=MAPPER)
+    got = actions.forget_files(conn, SHOW, 1, now=NOW)
 
     assert [f.path.rsplit("/", 1)[1] for f in got] == ["s1e1.mkv"]
     assert [f.path.rsplit("/", 1)[1] for f in reads.files_of(conn, SHOW, 2)] == ["s1e2-s2e1.mkv"]
@@ -608,7 +580,7 @@ def test_forgetting_only_the_files_that_went_keeps_one_that_came_since_on_record
     store.add_episode_file(conn, eps[(1, 2)], "came.mkv", STAMP)
     gone = {f.path for f in reads.files_of(conn, SHOW) if f.path.endswith("s1e1.mkv")}
 
-    got = actions.forget_files(conn, "on", SHOW, 1, gone, now=NOW, client=None, mapper=MAPPER)
+    got = actions.forget_files(conn, SHOW, 1, gone, now=NOW)
 
     assert {f.path for f in got} == gone
     assert [f.path.rsplit("/", 1)[-1] for f in reads.files_of(conn, SHOW, 1)] == ["came.mkv"]
@@ -616,7 +588,7 @@ def test_forgetting_only_the_files_that_went_keeps_one_that_came_since_on_record
 
 
 def test_forgetting_a_whole_show_evicts_every_season_and_the_ones_added_later(conn, show, press):
-    actions.forget_files(conn, "on", SHOW, now=NOW, client=None, mapper=MAPPER)
+    actions.forget_files(conn, SHOW, now=NOW)
     assert all(evicted for _, evicted in _seasons(conn, SHOW).values())
 
     store.refresh_episodes(conn, show, [_ep(1, 1), _ep(3, 1)], NOW.isoformat())
@@ -626,9 +598,9 @@ def test_forgetting_a_whole_show_evicts_every_season_and_the_ones_added_later(co
 
 def test_forgetting_an_untracked_title_or_a_missing_season_is_refused(conn, film, show):
     with pytest.raises(UnknownTitle):
-        actions.forget_files(conn, "on", TitleKey("tv", 5), now=NOW, client=None, mapper=MAPPER)
+        actions.forget_files(conn, TitleKey("tv", 5), now=NOW)
     with pytest.raises(ValueError):
-        actions.forget_files(conn, "on", SHOW, 9, now=NOW, client=None, mapper=MAPPER)
+        actions.forget_files(conn, SHOW, 9, now=NOW)
     assert _seasons(conn, SHOW)[1] == (True, False)
 
 
@@ -646,10 +618,10 @@ def test_overrides_round_trip_through_the_read_side_and_are_replaced_whole(conn,
     profile = _profile(conn)
     overrides = Overrides(profile, ("hd cam",), False)
 
-    actions.set_overrides(conn, "on", FILM, overrides)
+    actions.set_overrides(conn, FILM, overrides)
     assert reads.title_for(conn, "movie", tmdb_id=21).overrides == overrides
 
-    actions.set_overrides(conn, "on", FILM, Overrides())
+    actions.set_overrides(conn, FILM, Overrides())
     assert reads.title_for(conn, "movie", tmdb_id=21).overrides == Overrides()
     assert store.get_movie(conn, film)["profile_overrides"] is None
 
@@ -658,9 +630,9 @@ def test_overrides_naming_a_profile_that_does_not_exist_or_an_untracked_title_ar
     conn, film
 ):
     with pytest.raises(ValueError):
-        actions.set_overrides(conn, "on", FILM, Overrides(quality_profile_id=404))
+        actions.set_overrides(conn, FILM, Overrides(quality_profile_id=404))
     with pytest.raises(UnknownTitle):
-        actions.set_overrides(conn, "on", TitleKey("movie", 5), Overrides())
+        actions.set_overrides(conn, TitleKey("movie", 5), Overrides())
     assert reads.title_for(conn, "movie", tmdb_id=21).overrides == Overrides()
 
 
@@ -673,14 +645,15 @@ def test_a_cancelled_download_ends_cancelled_its_job_goes_and_it_cannot_be_cance
     gid = _grab(conn, "movie", film, "t1")
     client = Client([_job("t1")])
 
-    actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+    actions.cancel(conn, "t1", now=NOW)
+    _watched(conn, client)
 
     assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
     assert store.get_movie(conn, film)["monitored"] == 1
     with pytest.raises(UnknownDownload):
-        actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+        actions.cancel(conn, "t1", now=NOW)
     with pytest.raises(UnknownDownload):
-        actions.cancel(conn, "on", "nope", now=NOW, client=client, mapper=MAPPER)
+        actions.cancel(conn, "nope", now=NOW)
 
 
 @pytest.mark.parametrize("held", [True, False])
@@ -697,7 +670,8 @@ def test_a_cancelled_download_leaves_its_folder_only_while_a_held_grab_uses_it(
     job = replace(_job("t1"), status=JobStatus.COMPLETED, in_history=True, output_path=str(folder))
     client = Client([job], root=str(root))
 
-    actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+    actions.cancel(conn, "t1", now=NOW)
+    _watched(conn, client)
 
     assert folder.exists() is held
 
@@ -709,15 +683,17 @@ def test_an_import_that_only_waits_can_be_stopped(conn, film, press):
     client = Client([_job("t1")])
 
     if press == "stop":
-        actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+        actions.cancel(conn, "t1", now=NOW)
     else:
         asked = []
         actions.retry(
-            conn, "on", "t1", now=NOW, client=client, mapper=MAPPER,
+            conn, "t1", now=NOW, client=client, mapper=MAPPER,
             next_release=lambda unit, _: asked.append(unit),
         )  # fmt: skip
         assert len(asked) == 1
 
+    if press == "stop":
+        _watched(conn, client)
     assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
     # An import that was about to take it up finds it stopped.
     with pytest.raises(ValueError, match="failed"):
@@ -734,7 +710,7 @@ def test_an_import_that_waits_with_a_file_of_it_in_place_cannot_be_stopped(conn,
         for to in steps:
             state.advance_import_step(conn, step, to, "2026-01-01")
     with pytest.raises(AlreadyImporting):
-        actions.cancel(conn, "on", "t1", now=NOW, client=Client([]), mapper=MAPPER)
+        actions.cancel(conn, "t1", now=NOW)
 
 
 def test_a_download_being_imported_cannot_be_cancelled_or_retried(conn, film):
@@ -743,10 +719,10 @@ def test_a_download_being_imported_cannot_be_cancelled_or_retried(conn, film):
     client = Client([_job("t1")])
 
     with pytest.raises(AlreadyImporting):
-        actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+        actions.cancel(conn, "t1", now=NOW)
     with pytest.raises(AlreadyImporting):
         actions.retry(
-            conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=lambda u, r: None
+            conn, "t1", now=NOW, client=client, mapper=MAPPER, next_release=lambda u, r: None
         )
 
     assert _state(conn, gid) == held_state and client.removed == []
@@ -756,17 +732,11 @@ def test_a_download_being_imported_cannot_be_cancelled_or_retried(conn, film):
 @pytest.mark.parametrize(
     "stop",
     [
-        lambda conn, press, client: actions.cancel(
-            conn, "on", "t1", now=NOW, client=client, mapper=MAPPER
-        ),
-        lambda conn, press, client: actions.set_wanted(
-            conn, "on", FILM, False, now=NOW, press=press, client=client, mapper=MAPPER
-        ),
-        lambda conn, press, client: actions.forget_files(
-            conn, "on", FILM, now=NOW, client=client, mapper=MAPPER
-        ),
+        lambda conn, press, client: actions.cancel(conn, "t1", now=NOW),
+        lambda conn, press, client: actions.set_wanted(conn, FILM, False, now=NOW, press=press),
+        lambda conn, press, client: actions.forget_files(conn, FILM, now=NOW),
         lambda conn, press, client: actions.retry(
-            conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=lambda u, r: None
+            conn, "t1", now=NOW, client=client, mapper=MAPPER, next_release=lambda u, r: None
         ),
     ],
     ids=["cancel", "not-wanted", "evicted", "retried"],
@@ -786,12 +756,12 @@ def test_a_download_still_waiting_to_be_sent_is_stopped_with_one_cancelled_event
 def test_a_completed_download_can_be_cancelled(conn, film):
     gid = _grab(conn, "movie", film, "t1", "completed")
 
-    actions.cancel(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER)
+    actions.cancel(conn, "t1", now=NOW)
 
     assert _state(conn, gid) == "cancelled"
 
 
-def test_a_retry_blocklists_the_release_asks_for_the_next_and_returns_its_ref(conn, film):
+def test_a_retry_blocklists_the_release_and_asks_for_the_next(conn, film):
     old = _grab(conn, "movie", film, "t1")
     client = Client([_job("t1")])
     asked = []
@@ -800,11 +770,9 @@ def test_a_retry_blocklists_the_release_asks_for_the_next_and_returns_its_ref(co
         asked.append((unit.kind, unit.title_id, replacing))
         _grab(conn, "movie", film, "t2")
 
-    new = actions.retry(
-        conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=next_release
-    )
+    actions.retry(conn, "t1", now=NOW, client=client, mapper=MAPPER, next_release=next_release)
 
-    assert new == "t2" and asked == [("movie", film, frozenset())]
+    assert asked == [("movie", film, frozenset())]
     assert _state(conn, old) == "cancelled" and client.removed == ["t1"]
     assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
     # a failure would count toward the cap; a retry does not
@@ -818,12 +786,12 @@ def test_a_retried_replacement_asks_to_replace_only_what_it_was_for(conn, film):
     _grab(conn, "movie", film, "t1", origin="upgrade")
     asked = []
 
-    new = actions.retry(
-        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+    actions.retry(
+        conn, "t1", now=NOW, client=None, mapper=MAPPER,
         next_release=lambda unit, replacing: asked.append(replacing),
     )  # fmt: skip
 
-    assert asked == [frozenset({film})] and new is None
+    assert asked == [frozenset({film})]
 
 
 @pytest.mark.parametrize(
@@ -846,7 +814,7 @@ def test_another_copy_of_a_download_that_brought_something_missing_replaces_no_o
     asked = []
 
     actions.retry(
-        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        conn, "t1", now=NOW, client=None, mapper=MAPPER,
         next_release=lambda unit, replacing: asked.append(replacing),
     )  # fmt: skip
 
@@ -872,23 +840,20 @@ def test_another_copy_of_a_swap_partly_in_replaces_what_is_still_on_its_old_file
     asked = []
 
     actions.retry(
-        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        conn, "t1", now=NOW, client=None, mapper=MAPPER,
         next_release=lambda unit, replacing: asked.append(replacing),
     )  # fmt: skip
 
     assert asked == [frozenset({last} if had_a_file else ())]
 
 
-def test_a_retry_with_nothing_taken_returns_none_and_one_that_fails_queues_a_search(conn, film):
+def test_a_retry_that_fails_queues_a_search(conn, film):
     _grab(conn, "movie", film, "t1")
 
     def broken(unit, replace):
         raise RuntimeError("indexers down")
 
-    assert (
-        actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=broken)
-        is None
-    )
+    actions.retry(conn, "t1", now=NOW, client=None, mapper=MAPPER, next_release=broken)
     row = conn.execute("SELECT kind, title_id FROM engine_search_jobs").fetchone()
     assert (row["kind"], row["title_id"]) == ("movie", film)
 
@@ -902,7 +867,7 @@ def test_a_retry_blocklists_the_release_before_anything_that_could_fail(conn, fi
     monkeypatch.setattr(actions, "_stop_grabs", stopped)
 
     with pytest.raises(RuntimeError):
-        actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=stopped)
+        actions.retry(conn, "t1", now=NOW, client=None, mapper=MAPPER, next_release=stopped)
 
     assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
 
@@ -931,7 +896,7 @@ def test_no_other_copy_is_fetched_for_a_download_whose_disk_is_away(
 
     with pytest.raises(EngineUnavailable, match=f"{told}.*by itself"):
         actions.retry(
-            conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+            conn, "t1", now=NOW, client=None, mapper=MAPPER,
             next_release=lambda *a: asked.append(a), disk_missing=lambda _ref: missing,
         )  # fmt: skip
 
@@ -943,7 +908,7 @@ def test_a_download_whose_disk_is_away_can_be_stopped(conn, film):
     gid = _held(conn, film, DISK_AWAY)
 
     actions.retry(
-        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        conn, "t1", now=NOW, client=None, mapper=MAPPER,
         next_release=None, disk_missing=lambda _ref: DISK_AWAY,
     )  # fmt: skip
 
@@ -955,7 +920,7 @@ def test_another_copy_is_fetched_once_the_disk_is_back_without_the_files(conn, f
     asked = []
 
     actions.retry(
-        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        conn, "t1", now=NOW, client=None, mapper=MAPPER,
         next_release=lambda *a: asked.append(a), disk_missing=lambda _ref: f"{NOT_AT}/gone",
     )  # fmt: skip
 
@@ -968,7 +933,7 @@ def test_a_download_dropped_with_nothing_to_follow_leaves_the_film_wanted_with_i
     gid = _grab(conn, "movie", film, "t1", origin="upgrade")
     client = Client([_job("t1")])
 
-    actions.retry(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=None)
+    actions.retry(conn, "t1", now=NOW, client=client, mapper=MAPPER, next_release=None)
 
     movie = store.get_movie(conn, film)
     assert movie["monitored"] == 1 and movie["file_id"] is not None
@@ -988,7 +953,7 @@ def test_a_stop_blocks_no_release_but_one_that_failed(conn, film, has_file, held
     if held_as:
         state.set_grab_state(conn, gid, "held", STAMP, error=held_as, our_fault=True)
 
-    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    actions.retry(conn, "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
 
     assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1") is bool(held_as)
 
@@ -999,7 +964,7 @@ def test_wanting_a_title_again_lifts_what_a_stop_blocklisted_and_nothing_else(co
     state.add_blocklist(conn, "movie", film, "Rel.1", STAMP, guid="g-t1", reason=reason)
     state.add_blocklist(conn, "movie", film, "Bad.1", STAMP, guid="g-bad", reason="it failed")
 
-    actions.set_wanted(conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER)
+    actions.set_wanted(conn, FILM, True, now=NOW, press=press)
 
     assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
     assert state.is_blocklisted(conn, "movie", "Bad.1", guid="g-bad")
@@ -1028,8 +993,7 @@ def _better_copy(conn) -> set[Reason]:
     item = NewznabItem(
         title="The.Glass.Orchard.2024.1080p.WEB-DL-GRP", guid="g-better",
         link="https://indexer.example.invalid/get/1", size=2 * 1024**3, pubdate=NOW,
-        indexer_id=3, categories=(2040,), grabs=None, tvdbid=None, imdbid=None, tmdbid=21,
-        tvmazeid=None,
+        indexer_id=3, categories=(2040,), tvdbid=None, imdbid=None, tmdbid=21,
     )  # fmt: skip
     verdict = evaluate(build_candidate(item, ctx), ctx, blocklisted=False, free_bytes=None)
     return {r.reason for r in verdict.rejections}
@@ -1042,7 +1006,7 @@ def _swept(conn) -> bool:
 
 def _stop_copy(conn, film) -> None:
     _grab(conn, "movie", film, "t1", origin="upgrade")
-    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    actions.retry(conn, "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
 
 
 @pytest.mark.parametrize("by", ["want", "want without a search", "a new ask"])
@@ -1060,7 +1024,7 @@ def test_no_search_fetches_another_copy_after_a_stop_until_a_person_asks_again(
     else:
         press.clear()
         actions.set_wanted(
-            conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER,
+            conn, FILM, True, now=NOW, press=press,
             search=by == "want",
         )  # fmt: skip
         assert bool(press) == (by == "want")
@@ -1072,9 +1036,7 @@ def test_a_film_switched_off_has_its_copies_stopped_until_it_is_wanted_again(con
     assert not wanted.copies_stopped(conn, "movie", film)
 
     for now_wanted in (False, True):
-        actions.set_wanted(
-            conn, "on", FILM, now_wanted, now=NOW, press=press, client=None, mapper=MAPPER
-        )
+        actions.set_wanted(conn, FILM, now_wanted, now=NOW, press=press)
         assert wanted.copies_stopped(conn, "movie", film) is not now_wanted
 
 
@@ -1083,10 +1045,10 @@ def test_a_season_or_an_episode_switched_off_has_its_own_copies_stopped_alone(co
     for episode in store.list_episodes(conn, show):
         ids[episode["season_number"], episode["episode_number"]] = episode["id"]
         store.add_episode_file(conn, episode["id"], f"e{episode['id']}.mkv", STAMP)
-    how = {"now": NOW, "press": press, "client": None, "mapper": MAPPER}
+    how = {"now": NOW, "press": press}
 
-    actions.set_wanted(conn, "on", SHOW, False, frozenset({2}), **how)
-    actions.set_episodes_wanted(conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), False, **how)
+    actions.set_wanted(conn, SHOW, False, frozenset({2}), **how)
+    actions.set_episodes_wanted(conn, SHOW, frozenset({EpisodeRef(1, 2)}), False, **how)
 
     stopped = {e for e, i in ids.items() if wanted.copies_stopped(conn, "tv", show, [i])}
     assert stopped == {(2, 1), (1, 2)}
@@ -1111,18 +1073,16 @@ def test_a_stopped_copy_of_episodes_holds_those_files_alone(conn, show, press, b
         return {u.unit.season for u in planner.wanted_lists(conn, NOW).cutoff_unmet}
 
     _grab(conn, "tv", show, "t1", origin="upgrade")  # both episodes of season 1
-    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    actions.retry(conn, "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
     assert swept() == {2}
 
     if by == "the season":
         actions.set_wanted(
-            conn, "on", SHOW, True, frozenset({1}), now=NOW, press=press, client=None,
-            mapper=MAPPER,
+            conn, SHOW, True, frozenset({1}), now=NOW, press=press,
         )  # fmt: skip
     else:
         actions.set_episodes_wanted(
-            conn, "on", SHOW, frozenset({EpisodeRef(1, 1)}), True, now=NOW, press=press,
-            client=None, mapper=MAPPER,
+            conn, SHOW, frozenset({EpisodeRef(1, 1)}), True, now=NOW, press=press,
         )  # fmt: skip
     assert swept() == {1, 2}
 
@@ -1141,14 +1101,13 @@ def test_a_stop_holds_for_episodes_whose_files_are_another_shows(conn, show, pre
         return [len(u.slots) for u in lists.missing if u.unit.season == 1]
 
     _grab(conn, "tv", show, "t1", origin="backlog")
-    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    actions.retry(conn, "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
     assert searched() == []
     # The only copy of the show's own episodes, maybe: nothing keeps it from being taken later.
     assert not state.is_blocklisted(conn, "tv", "Rel.1", guid="g-t1")
 
     actions.set_episodes_wanted(
-        conn, "on", SHOW, frozenset({EpisodeRef(1, 1)}), True, now=NOW, press=press,
-        client=None, mapper=MAPPER,
+        conn, SHOW, frozenset({EpisodeRef(1, 1)}), True, now=NOW, press=press,
     )  # fmt: skip
     assert searched() == [1]
 
@@ -1161,12 +1120,12 @@ def test_a_stop_holds_for_a_film_whose_file_is_another_films(conn, film, press):
     assert len(planner.wanted_lists(conn, NOW).missing) == 1
 
     _grab(conn, "movie", film, "t1", origin="backlog")
-    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    actions.retry(conn, "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
     assert planner.wanted_lists(conn, NOW).missing == ()
     # The only copy of the film itself, maybe: nothing keeps it from being taken later.
     assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
 
-    actions.set_wanted(conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER)
+    actions.set_wanted(conn, FILM, True, now=NOW, press=press)
     assert len(planner.wanted_lists(conn, NOW).missing) == 1
 
 
@@ -1184,12 +1143,11 @@ def test_wanting_what_a_stopped_pack_was_to_bring_lets_that_pack_be_taken_again(
     first, second = (e["id"] for e in store.list_episodes(conn, show) if e["season_number"] == 1)
     store.add_episode_file(conn, first, "e1.mkv", STAMP)
     _grab(conn, "tv", show, "t1", origin="upgrade")  # both episodes of season 1
-    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    actions.retry(conn, "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
     assert wanted.copies_stopped(conn, "tv", show, [first])
 
     actions.set_episodes_wanted(
-        conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), True, now=NOW, press=press,
-        client=None, mapper=MAPPER, copies=copies,
+        conn, SHOW, frozenset({EpisodeRef(1, 2)}), True, now=NOW, press=press, copies=copies,
     )  # fmt: skip
 
     assert wanted.copies_stopped(conn, "tv", show, [first]) is not copies
@@ -1203,11 +1161,10 @@ def test_wanting_a_missing_episode_leaves_a_copy_stopped_by_itself_stopped(conn,
             conn, tracking_id=tracking, kind="tv", title_id=show, release_title="Rel.1",
             origin="upgrade", now=STAMP, guid=f"g-{tracking}", episode_ids=episodes,
         )  # fmt: skip
-        actions.retry(conn, "on", tracking, now=NOW, client=None, mapper=MAPPER, next_release=None)
+        actions.retry(conn, tracking, now=NOW, client=None, mapper=MAPPER, next_release=None)
 
     actions.set_episodes_wanted(
-        conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), True, now=NOW, press=press,
-        client=None, mapper=MAPPER,
+        conn, SHOW, frozenset({EpisodeRef(1, 2)}), True, now=NOW, press=press,
     )  # fmt: skip
 
     assert wanted.copies_stopped(conn, "tv", show, [first])
@@ -1217,7 +1174,7 @@ def test_stopping_the_search_for_another_copy_keeps_the_upgrade_search_off_the_f
     _upgradable(conn, film)
     _grab(conn, "movie", film, "t1", origin="upgrade")
     actions.retry(
-        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        conn, "t1", now=NOW, client=None, mapper=MAPPER,
         next_release=lambda unit, replacing: search_state.enqueue(conn, unit, "retry", STAMP),
     )  # fmt: skip
     assert _swept(conn)
@@ -1231,10 +1188,9 @@ def test_a_season_still_wanted_whole_gets_its_later_listed_episodes_though_none_
     conn, show, press
 ):
     actions.set_episodes_wanted(
-        conn, "on", SHOW, frozenset({EpisodeRef(1, 2)}), False, now=NOW, press=press,
-        client=None, mapper=MAPPER,
+        conn, SHOW, frozenset({EpisodeRef(1, 2)}), False, now=NOW, press=press,
     )  # fmt: skip
-    actions.unfollow(conn, "on", SHOW)
+    actions.unfollow(conn, SHOW)
 
     store.refresh_episodes(conn, show, [*EPISODES, _ep(1, 3), _ep(2, 2), _ep(3, 1)], STAMP)
 
@@ -1249,7 +1205,7 @@ def test_a_season_still_wanted_whole_gets_its_later_listed_episodes_though_none_
 def test_stopping_to_follow_a_show_leaves_new_seasons_unwanted_and_the_rest_as_it_was(conn, show):
     before = _seasons(conn, SHOW)
 
-    actions.unfollow(conn, "on", SHOW)
+    actions.unfollow(conn, SHOW)
     store.add_episode(conn, show, 3, 1)
 
     assert _seasons(conn, SHOW) == before | {3: (False, False)}
@@ -1269,6 +1225,6 @@ def test_a_press_on_a_download_held_for_a_folder_that_takes_no_writing_says_so(
 
     with pytest.raises(EngineUnavailable, match="can’t write to the films folder"):
         actions.retry(
-            conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+            conn, "t1", now=NOW, client=None, mapper=MAPPER,
             next_release=lambda *a: None, disk_missing=lambda _ref: why,
         )  # fmt: skip

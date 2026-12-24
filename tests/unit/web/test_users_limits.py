@@ -10,7 +10,9 @@ from mediaman.platform.rate_limit import RateLimiter, limiters
 from mediaman.platform.rate_limit.instances import NEWSLETTER_LIMITER
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.newsletter import router as newsletter_router
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import crud
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_IP_LIMITER,
     _PASSWORD_CHANGE_LIMITER,
     _REAUTH_LIMITER,
@@ -18,9 +20,7 @@ from mediaman.web.routes.users import (
     _UNTICKETED_LIMITER,
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
-    crud,
 )
-from mediaman.web.routes.users import router as users_router
 from tests.helpers.factories import insert_admin_user
 
 _GOOD = "Tr1cky-Enough-Pass"
@@ -69,9 +69,24 @@ def _spend(limiter: RateLimiter, actor: str = "admin") -> None:
 @pytest.mark.parametrize(
     ("status", "method", "path", "body"),
     [
-        (400, "POST", "/api/users", {"json": {"username": "ab", "password": _GOOD}}),
-        (400, "POST", "/api/users", {"json": {"username": "riley", "password": "weak"}}),
-        (409, "POST", "/api/users", {"json": {"username": "casey", "password": _GOOD}}),
+        (
+            400,
+            "POST",
+            "/api/users",
+            {"json": {"username": "ab", "password": _GOOD, "role": "admin"}},
+        ),
+        (
+            400,
+            "POST",
+            "/api/users",
+            {"json": {"username": "riley", "password": "weak", "role": "admin"}},
+        ),
+        (
+            409,
+            "POST",
+            "/api/users",
+            {"json": {"username": "casey", "password": _GOOD, "role": "admin"}},
+        ),
         (400, "PATCH", "/api/users/me/email", {"json": {"email": "nope"}}),
         (400, "PATCH", _VIC + "/email", {"json": {"email": "nope"}}),
         (409, "PATCH", _VIC + "/email", {"json": {"email": "casey@example.com"}}),
@@ -93,8 +108,6 @@ def _spend(limiter: RateLimiter, actor: str = "admin") -> None:
         (400, "PATCH", _ME + "/role", {"json": {"role": "viewer"}}),
         (404, "PATCH", "/api/users/999/email", {"json": {"email": ""}}),
         (400, "PATCH", _ME + "/email", {"json": {"email": ""}}),
-        (404, "POST", "/api/users/999/unlock", {}),
-        (400, "POST", _ME + "/unlock", {}),
         (400, "POST", "/api/newsletter/send", {"json": {"recipients": ["reader@example.com"]}}),
     ],
 )
@@ -109,12 +122,16 @@ def test_refused_input_uses_up_no_tries(send, status, method, path, body):
 @pytest.mark.parametrize(
     ("limiter", "method", "path", "body"),
     [
-        (_USER_CREATE_LIMITER, "POST", "/api/users", {"username": "riley", "password": _GOOD}),
+        (
+            _USER_CREATE_LIMITER,
+            "POST",
+            "/api/users",
+            {"username": "riley", "password": _GOOD, "role": "admin"},
+        ),
         (_USER_MGMT_LIMITER, "DELETE", _VIC, None),
         (_USER_MGMT_LIMITER, "PATCH", _VIC + "/role", {"role": "admin"}),
         (_USER_MGMT_LIMITER, "PATCH", _VIC + "/email", {"email": "vic@example.com"}),
         (_USER_MGMT_LIMITER, "PATCH", "/api/users/me/email", {"email": "me@example.com"}),
-        (_USER_MGMT_LIMITER, "POST", _VIC + "/unlock", None),
     ],
 )
 def test_tries_without_a_recent_password_check_leave_the_action_s_own_and_have_their_own_limit(
@@ -136,7 +153,12 @@ def test_tries_without_a_recent_password_check_leave_the_action_s_own_and_have_t
 @pytest.mark.parametrize(
     ("limiter", "method", "path", "body"),
     [
-        (_USER_CREATE_LIMITER, "POST", "/api/users", {"username": "riley", "password": _GOOD}),
+        (
+            _USER_CREATE_LIMITER,
+            "POST",
+            "/api/users",
+            {"username": "riley", "password": _GOOD, "role": "admin"},
+        ),
         (_USER_MGMT_LIMITER, "DELETE", _VIC, None),
     ],
 )
@@ -154,7 +176,7 @@ def test_a_flood_without_a_recent_password_check_takes_nothing_from_one_with_it(
 
 def test_many_tries_without_a_password_check_shut_nobody_out_for_the_day(send, conn, now):
     sent = send(reauth=False)
-    body = {"username": "riley", "password": _GOOD}
+    body = {"username": "riley", "password": _GOOD, "role": "admin"}
     for _ in range(200):
         now[0] += 3
         assert sent("POST", "/api/users", json=body).status_code == 403
@@ -171,7 +193,9 @@ def test_a_spent_limit_is_said_before_the_password_is_asked_for(send):
     sent = send(reauth=False)
     _spend(_USER_CREATE_LIMITER)
 
-    resp = sent("POST", "/api/users", json={"username": "riley", "password": _GOOD})
+    resp = sent(
+        "POST", "/api/users", json={"username": "riley", "password": _GOOD, "role": "admin"}
+    )
 
     assert resp.status_code == 429
 
@@ -180,7 +204,7 @@ def test_adding_a_user_is_one_try_though_the_page_asks_twice_when_the_password_i
     sent = send(reauth=False)
     answers = []
     for name in ("riley", "jules", "robin"):
-        body = {"username": name, "password": _GOOD}
+        body = {"username": name, "password": _GOOD, "role": "admin"}
         answers.append(sent("POST", "/api/users", json=body).status_code)
         sent("POST", "/api/auth/reauth", json={"password": "password1234"})
         answers.append(sent("POST", "/api/users", json=body).status_code)
@@ -188,7 +212,9 @@ def test_adding_a_user_is_one_try_though_the_page_asks_twice_when_the_password_i
 
     assert answers == [403, 200] * 3
     grant_recent_reauth(conn, sent.token, "admin")
-    fourth = sent("POST", "/api/users", json={"username": "sasha", "password": _GOOD})
+    fourth = sent(
+        "POST", "/api/users", json={"username": "sasha", "password": _GOOD, "role": "admin"}
+    )
     assert fourth.status_code == 429
 
 
@@ -254,13 +280,12 @@ def test_a_wrong_current_password_counts(send):
             _USER_CREATE_LIMITER,
             "POST",
             "/api/users",
-            {"json": {"username": "riley", "password": _GOOD}},
+            {"json": {"username": "riley", "password": _GOOD, "role": "admin"}},
         ),
         (_USER_MGMT_LIMITER, "DELETE", _VIC, {}),
         (_USER_MGMT_LIMITER, "PATCH", _VIC + "/role", {"json": {"role": "admin"}}),
         (_USER_MGMT_LIMITER, "PATCH", _VIC + "/email", {"json": {"email": ""}}),
         (_USER_MGMT_LIMITER, "PATCH", "/api/users/me/email", {"json": {"email": ""}}),
-        (_USER_MGMT_LIMITER, "POST", _VIC + "/unlock", {}),
         (
             _PASSWORD_CHANGE_LIMITER,
             "POST",
@@ -309,7 +334,9 @@ def test_a_wait_is_said_in_the_unit_that_suits_it_and_never_too_short(send, now,
     _spend(_USER_CREATE_LIMITER)
     now[0] += later
 
-    resp = sent("POST", "/api/users", json={"username": "riley", "password": _GOOD})
+    resp = sent(
+        "POST", "/api/users", json={"username": "riley", "password": _GOOD, "role": "admin"}
+    )
 
     assert f"in {said}." in resp.json()["message"]
 

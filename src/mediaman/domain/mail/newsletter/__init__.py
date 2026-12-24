@@ -12,7 +12,7 @@ submodules:
 * summary     — a person's own picks.
 * enrich      — per-card download-state annotation.
 * recipients  — who gets it, each copy, and the send loop.
-* render      — Jinja2 env, size fitting, subject line.
+* render      — size fitting, subject line.
 
 Callers keep importing ``send_newsletter`` and ``NewsletterConfigError``
 from mediaman.domain.mail.newsletter.
@@ -24,10 +24,10 @@ import logging
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.mail.email_change import mail_template
 from mediaman.domain.mail.provider import (
     REQUIRED_SETTINGS,
     build_mailer,
@@ -49,7 +49,6 @@ from .personal import (
     trending,
 )
 from .recipients import Shared, _load_recipients, _send_to_recipients
-from .render import _TEMPLATE_DIR, _get_jinja_env
 from .sent import (
     WEEK,
     Sent,
@@ -65,9 +64,6 @@ from .sent import (
     write_sent,
 )
 from .summary import load_own_picks
-
-if TYPE_CHECKING:
-    from jinja2 import Template as _JinjaTemplate
 
 logger = logging.getLogger(__name__)
 
@@ -130,16 +126,6 @@ def _load_mail_settings(conn: sqlite3.Connection, secret_key: str) -> MailSettin
         )
 
     return MailSettings(provider=provider, values=values, base_url=base_url)
-
-
-def _template() -> _JinjaTemplate:
-    """The mail's template. Raises jinja2.TemplateNotFound if newsletter.html is missing."""
-    env = _get_jinja_env()
-    if env is None:  # pragma: no cover
-        from jinja2 import Environment, FileSystemLoader
-
-        env = Environment(loader=FileSystemLoader(str(_TEMPLATE_DIR)), autoescape=True)
-    return env.get_template("newsletter.html")
 
 
 def _calendar(since: datetime, now: datetime) -> Calendar:
@@ -271,7 +257,7 @@ def send_newsletter(
         recipient_emails=recipient_emails,
         shared=shared,
         persons=people(conn, recipient_emails),
-        template=_template(),
+        template=mail_template("newsletter.html"),
         mailer=build_mailer(mail_settings.provider, mail_settings.values),
         weekly=mark_notified,
         write_down=write_down,

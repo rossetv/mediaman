@@ -39,7 +39,6 @@ class TestSensitiveKeySetMembership:
     def test_every_url_field_is_sensitive(self):
         for key in (
             "plex_url",
-            "plex_public_url",
             "base_url",
         ):
             assert key in SENSITIVE_KEYS, f"URL {key!r} missing from SENSITIVE_KEYS"
@@ -48,10 +47,6 @@ class TestSensitiveKeySetMembership:
         from mediaman.domain.mail.provider import MAIL_SETTING_KEYS
 
         for key in MAIL_SETTING_KEYS:
-            assert key in SENSITIVE_KEYS, f"{key!r} missing from SENSITIVE_KEYS"
-
-    def test_deletion_settings_are_sensitive(self):
-        for key in ("grace_days", "min_age_days", "inactivity_days", "dry_run"):
             assert key in SENSITIVE_KEYS, f"{key!r} missing from SENSITIVE_KEYS"
 
     def test_eviction_settings_are_sensitive(self):
@@ -199,18 +194,6 @@ class TestSensitiveSettingsRequireReauth:
 
         resp = client.put("/api/settings", json={"plex_token": "****"})
         assert resp.status_code == 200
-
-    def test_the_tv_keys_a_page_left_open_still_sends_are_ignored(
-        self, app_factory, authed_client, conn
-    ):
-        client = _client(app_factory, authed_client, conn, with_reauth=False)
-        old = {"older_tvs_enabled": True, "older_tvs_http": True, "tv_address": "http://localhost"}
-
-        resp = client.put("/api/settings", json={"scan_day": "mon", **old})
-        assert resp.status_code == 200
-        assert set(resp.json()["ignored"]) == set(old)
-        stored = {row["key"] for row in conn.execute("SELECT key FROM settings")}
-        assert "scan_day" in stored and stored.isdisjoint(old)
 
     def test_with_reauth_succeeds(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn, with_reauth=True)

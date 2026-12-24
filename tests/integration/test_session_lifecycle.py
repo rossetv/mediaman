@@ -20,7 +20,6 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.web.cookies import HOST_SESSION_COOKIE, PLAIN_SESSION_COOKIE
-from mediaman.web.middleware.legacy_session_cookie import LegacySessionCookieMiddleware
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.downloads import router as downloads_router
 
@@ -86,29 +85,21 @@ class TestSessionLifecycle:
         resp = client.get("/api/downloads")
         assert resp.status_code == 401
 
-    def test_a_secure_cycle_uses_the_host_cookie_and_expires_the_plain_one(
+    def test_a_secure_cycle_uses_the_host_cookie_and_refuses_the_plain_one(
         self, app_factory, conn, monkeypatch
     ):
-        """After the upgrade: the old cookie is no session, is expired, and signing in works."""
+        """The plain cookie is no session, and signing in works."""
         monkeypatch.delenv("MEDIAMAN_FORCE_SECURE_COOKIES", raising=False)
         create_user(conn, "admin", "P@ssw0rd!Str0ng", enforce_policy=False)
         app = _app(app_factory, conn)
-        app.add_middleware(LegacySessionCookieMiddleware)
         client = TestClient(app, base_url="https://testserver", follow_redirects=False)
 
-        # A browser from before the upgrade: a plain cookie of a session still in the DB.
+        # A plain cookie, though of a session still in the DB.
         from mediaman.domain.auth.session_store import create_session
 
         client.cookies.set(PLAIN_SESSION_COOKIE, create_session(conn, "admin"))
         resp = client.get("/api/downloads")
         assert resp.status_code == 401
-        expired = [
-            h
-            for h in resp.headers.get_list("set-cookie")
-            if h.startswith(f"{PLAIN_SESSION_COOKIE}=")
-        ]
-        assert len(expired) == 1
-        assert "max-age=0" in expired[0].lower()
         client.cookies.delete(PLAIN_SESSION_COOKIE)
 
         resp = client.post("/login", data={"username": "admin", "password": "P@ssw0rd!Str0ng"})

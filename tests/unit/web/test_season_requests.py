@@ -441,9 +441,7 @@ def test_episodes_somebody_stopped_are_fetched_again_when_their_season_is_asked_
         assert answer.extra["seasons"] == [{"number": 1, "result": "asked"}]
     else:
         item = media_requests.ItemRef(title="Example Show", tvdb_id=7000, season_number=1)
-        result = media_requests.redownload(
-            conn, item, user="boss", role="admin", via="web", secret_key="0123456789abcdef" * 4
-        )
+        result = media_requests.redownload(conn, item, user="boss", role="admin", via="web")
         assert result.ok, result.message
 
     wanted = {e.episode.number for e in engine.episodes(key, 1) if e.wanted}

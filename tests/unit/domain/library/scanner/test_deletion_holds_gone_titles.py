@@ -8,9 +8,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.domain.engine import current
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.domain.library.scanner.engine import ScanEngine
+from mediaman.domain.library.scanner.phases.delete import remove_orphans
 from mediaman.domain.library.scanner.repository._protection import follow_taken_keep
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_gone_library_ids
 from mediaman.platform.db import init_db
@@ -21,19 +21,12 @@ from tests.helpers.factories import (
     insert_kept_show,
     insert_media_item,
     insert_scheduled_action,
+    scheduled_ids,
 )
-from tests.helpers.fake_engine import FakeEngine
+
+pytestmark = pytest.mark.usefixtures("engine_on")
 
 _SEASON = {"media_type": "tv_season", "show_title": "Title"}
-
-
-@pytest.fixture(autouse=True)
-def _engine_on(monkeypatch):
-    """A delete needs the running engine; this one holds no title, so only Plex's files go."""
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(
-        current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
-    )
 
 
 @pytest.fixture
@@ -155,10 +148,16 @@ class _GoneLibrary:
             unread_libraries=engine._left_out,
             gone_libraries=gone,
             import_dates=engine._import_dates,
+            only=scheduled_ids(self.conn),
         )
 
     def _scan_until_pruned(self):
-        self._scan(2)
+        self._scan(1)
+        # Removed as a scan removes what left a library: only the second look at an empty one does.
+        for _ in range(2):
+            remove_orphans(self.conn, set(), {1})
+            self.conn.commit()
+        self._scan(1)
         assert not self.conn.execute("SELECT 1 FROM media_items WHERE id = '10'").fetchone()
 
     def _scan_until_due(self, *keys):
@@ -202,7 +201,6 @@ class _GoneLibrary:
         return [row[0] for row in rows]
 
 
-@pytest.mark.usefixtures("prune_gone_libraries")
 class TestFileOfATitleOfAGoneLibraryListedLaterAsAnother(_GoneLibrary):
     """Once the title of library 1 is pruned, Plex lists a file of it as another title."""
 
@@ -435,7 +433,6 @@ class TestFileOfATitleOfAGoneLibraryListedLaterAsAnother(_GoneLibrary):
         assert not episode.exists()
 
 
-@pytest.mark.usefixtures("prune_gone_libraries")
 class TestFilesOfAKeepATitleTook(_GoneLibrary):
     """Film "10" is kept with the files a and b; Plex lists a as the film "30", which takes the keep."""
 
@@ -683,7 +680,6 @@ class TestFilesOfAKeepATitleTook(_GoneLibrary):
         assert "cancelled" in said[0][0]
 
 
-@pytest.mark.usefixtures("prune_gone_libraries")
 class TestKeepAnotherTitleWithTheFileRefused(_GoneLibrary):
     """ "10" and "30" have the file a and were both kept; a person removed the keep of "30"."""
 
@@ -768,10 +764,6 @@ class TestGoneLibraryAsShipped(_GoneLibrary):
             )
         ]
 
-    def _marked(self):
-        stored = self.conn.execute("SELECT value FROM settings WHERE key = 'gone_libraries'")
-        return json.loads(stored.fetchone()[0])
-
     @pytest.mark.parametrize("ticked", [("2", "4"), ("1", "2", "4")], ids=["unticked", "ticked"])
     @pytest.mark.parametrize("run", ["run_scan", "sync_library"])
     def test_its_titles_stay_with_their_keeps_and_watches_and_nothing_is_scheduled(
@@ -821,24 +813,6 @@ class TestGoneLibraryAsShipped(_GoneLibrary):
         said = self._said("20")
         assert said
         assert all("while" in why and "does not list its library" in why for why in said)
-
-    @pytest.mark.parametrize("run", ["run_scan", "sync_library"])
-    def test_it_is_still_noted_since_when_it_is_gone_until_plex_lists_it_again(self, run):
-        film = self._file("a.mkv")
-        self._gone(film, [film])
-        since = datetime.now(UTC).isoformat()
-
-        self._scan(3, run, every=self._WEEK)
-        assert self._marked() == {"1": since}
-
-        self.libraries["1"] = "movie"
-        self._scan(1, run)
-        assert self._marked() == {}
-
-        del self.libraries["1"]
-        again = datetime.now(UTC).isoformat()
-        self._scan(3, run, every=self._WEEK)
-        assert self._marked() == {"1": again}
 
     def test_a_due_title_that_may_be_one_of_its_goes_on_waiting(self):
         film, copy = self._file("a.mkv"), self._file("b.mkv")

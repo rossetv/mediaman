@@ -5,11 +5,11 @@ Nothing here reloads the page: every action ends with the grid changed in place.
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
 from mediaman.web.bundles import BUNDLES
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_library_harness.js"
 
@@ -23,10 +23,7 @@ MADE = {
 OPEN_CHANGED = "changed while this was open"
 
 
-def _run(scenario: str) -> dict:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_an_admin_s_card_has_one_button_named_for_its_title_that_opens_a_menu() -> None:
@@ -626,9 +623,6 @@ def test_a_delete_refused_as_kept_shows_the_keep_on_its_card() -> None:
     out = _run("deleteRefusedAsKept")
     assert out["kept"] == {"reads": 1, "kept": True, "busy": False, "errors": 1}
     assert out["delete_refused"] == {"reads": 0, "kept": False, "busy": False, "errors": 1}
-
-
-BY_SIZE = ["push", "/watch?view=list&type=movie&sort=size_desc"]
 
 
 def test_a_keep_says_it_is_kept_holds_its_menu_and_a_failure_puts_both_back() -> None:

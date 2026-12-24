@@ -58,9 +58,3 @@ services:
     # counts the wait for a shared folder's disk as CPU time, so with a cap a
     # disk that takes seconds to answer uses it up and freezes the whole app.
     cpu_shares: 512
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${MEDIAMAN_PORT:-8282}/healthz')\" || exit 1"]
-      interval: 30s
-      timeout: 5s
-      start_period: 15s
-      retries: 3

@@ -293,21 +293,6 @@ def test_a_turn_owed_to_a_film_whose_disk_is_away_goes_to_the_next_and_stays_owe
     assert search_state.queue_owed(conn, {7}, {away, other}) == away
 
 
-@pytest.mark.parametrize("waits_as", ["a search", "a turn owed"])
-def test_the_backlog_does_not_wait_for_an_indexer_while_all_of_it_waits_for_a_disk(
-    conn, movies, library, waits_as
-):
-    unit = Unit("movie", movies[0])
-    if waits_as == "a search":
-        search_state.enqueue(conn, unit, "backlog", T0)
-    else:
-        search_state.note_turns(conn, unit, T0, asked=(), missed=(7,))
-
-    assert not search_state.backlog_waits(conn, 7)
-    (library / "Example Film").mkdir(parents=True)
-    assert search_state.backlog_waits(conn, 7)
-
-
 def test_a_sweep_for_a_library_whose_disk_is_away_keeps_no_other_from_its_turn(
     conn, movies, library
 ):

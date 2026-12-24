@@ -13,7 +13,6 @@ from mediaman.domain.engine.decide.whose import name_of
 from mediaman.domain.engine.metadata.refresh import _of_one_name
 from mediaman.domain.engine.metadata.tmdb import (
     EpisodeGroupSummary,
-    FoundEpisode,
     TmdbAuthError,
     TmdbError,
     TmdbMetadataClient,
@@ -202,25 +201,6 @@ def test_an_answer_without_the_tvdb_id_key_is_a_response_error() -> None:
         client.tvdb_episode_ids(42, [(1, 1)])
 
 
-def test_latest_seasons_reads_only_the_last_regular_seasons() -> None:
-    client, http = _client(_series_route({0: 2, 1: 3, 2: 2, 3: 4}))
-    seasons = client.latest_seasons(42, 2)
-
-    assert [(s.season_number, len(s.episodes)) for s in seasons] == [(2, 2), (3, 4)]
-    appended = [
-        _appends(c.kwargs["params"])
-        for c in http.get.call_args_list
-        if "season/" in c.kwargs["params"].get("append_to_response", "")
-    ]
-    assert appended == [["season/2", "season/3"]]
-
-
-def test_latest_seasons_needs_a_count_of_at_least_one() -> None:
-    client, _ = _client(_series_route({1: 1}))
-    with pytest.raises(ValueError):
-        client.latest_seasons(42, 0)
-
-
 def test_a_season_missing_from_the_answer_fails_instead_of_returning_a_short_series() -> None:
     base = _series_route({1: 2, 2: 2})
 
@@ -356,25 +336,16 @@ def test_episode_groups_are_listed_and_one_groups_order_is_read() -> None:
     assert (group.episodes[1].season_number, group.episodes[1].episode_number) == (2, 1)
 
 
-def test_find_by_tvdb_id_returns_the_series_and_the_episodes_it_matches() -> None:
+def test_find_by_tvdb_id_returns_the_series_it_matches() -> None:
     def route(path: str, params: dict[str, Any]) -> Any:
         assert (path, params) == ("/find/7001", {"external_source": "tvdb_id"})
-        return {
-            "tv_results": [{"id": 42}],
-            "tv_episode_results": [
-                {"id": 11002, "show_id": 42, "season_number": 1, "episode_number": 2},
-                {"id": 5, "show_id": 42, "season_number": 1},
-            ],
-        }
+        return {"tv_results": [{"id": 42}]}
 
-    found = _client(route)[0].find_by_tvdb(7001)
-    assert found.series_tmdb_id == 42
-    assert found.episodes == (FoundEpisode(42, 11002, 1, 2),)
+    assert _client(route)[0].find_by_tvdb(7001) == 42
 
 
 def test_find_by_tvdb_id_with_no_match_is_empty_not_an_error() -> None:
-    found = _client(lambda p, q: {"tv_results": [], "tv_episode_results": []})[0].find_by_tvdb(1)
-    assert (found.series_tmdb_id, found.episodes) == (None, ())
+    assert _client(lambda p, q: {"tv_results": []})[0].find_by_tvdb(1) is None
 
 
 @pytest.mark.parametrize(

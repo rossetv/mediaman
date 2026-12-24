@@ -44,10 +44,6 @@ def test_a_model_anthropic_may_fall_back_to_is_priced_at_its_own_rate(model, dol
     assert cost(model, used) == pytest.approx(dollars)
 
 
-def test_each_web_search_adds_its_fee_of_ten_dollars_a_thousand():
-    assert cost("claude-opus-5-5", Usage(input=1_000_000, web_searches=3)) == pytest.approx(4.03)
-
-
 NOON = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 
 

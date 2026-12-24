@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import tracemalloc
 
+import pytest
+
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.report import MigrationReport
 from mediaman.platform.db import init_db
@@ -15,8 +17,6 @@ _PADDING = "x" * 1500  # an overview or media info the migration never reads
 
 class FakeArr:
     """A Sonarr of *count* series that builds each answer fresh and keeps none of them."""
-
-    notes: list[str] = []
 
     def __init__(self, count: int) -> None:
         self._count = count
@@ -74,6 +74,13 @@ class FakeArr:
         ]  # fmt: skip
 
 
+@pytest.fixture(autouse=True)
+def _no_disks_and_no_waiting(monkeypatch):
+    # The apps' folders are not on this machine, and nobody else wants the database.
+    monkeypatch.setattr(service, "missing_root_folders", lambda *_: {})
+    monkeypatch.setattr(service, "BATCH_PAUSE_SECONDS", 0)
+
+
 def _peak_bytes(tmp_path, count: int) -> int:
     conn = init_db(str(tmp_path / f"{count}.db"))
     report = MigrationReport()
@@ -81,7 +88,7 @@ def _peak_bytes(tmp_path, count: int) -> int:
     arr.conn = conn
     tracemalloc.start()
     try:
-        data = service.read_arrs(arr, None, report)
+        data = service.read_arrs(arr, None)
         service.run_adopters(conn, data, report)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
@@ -131,7 +138,7 @@ def test_no_arr_is_read_while_a_write_is_open(tmp_path):
     sonarr.conn = radarr.conn = conn
     report = MigrationReport()
 
-    data = service.read_arrs(sonarr, radarr, report)
+    data = service.read_arrs(sonarr, radarr)
     service.run_adopters(conn, data, report)
 
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 60

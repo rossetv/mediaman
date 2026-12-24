@@ -26,10 +26,14 @@ from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.removal import RemovalItem, engine_targets, forget_gone
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
-    read_delete_allowed_roots_setting,
 )
 from mediaman.platform.db import write_transaction
-from mediaman.platform.storage import Stamp, saw_it_go, unavailable_folder
+from mediaman.platform.storage import (
+    Stamp,
+    configured_delete_roots,
+    saw_it_go,
+    unavailable_folder,
+)
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.library_api import _parse_tracked_files
@@ -205,13 +209,12 @@ VerifyGone = Callable[[sqlite3.Row], bool | None]
 def build_verify_gone(conn: sqlite3.Connection) -> VerifyGone:
     """Return a `VerifyGone` that looks at the disk.
 
-    A delete made through the download engine (kind ``engine``) is gone once none of its
-    files is on disk, or may be; with no delete folders set that cannot be told. Any other
-    kind answers ``None``: nothing can say.
+    A delete is gone once none of its files is on disk, or may be; with no delete folders
+    set, or no files recorded, that cannot be told and the answer is ``None``.
     """
 
     def engine_gone(media_item_id: str) -> bool | None:
-        roots = read_delete_allowed_roots_setting(conn, quiet=True)
+        roots = configured_delete_roots()
         row = conn.execute(
             "SELECT tracked_files FROM media_items WHERE id = ?", (media_item_id,)
         ).fetchone()
@@ -220,8 +223,6 @@ def build_verify_gone(conn: sqlite3.Connection) -> VerifyGone:
         return not _tracked_file_on_disk(conn, media_item_id, roots)
 
     def verify_gone(intent: sqlite3.Row) -> bool | None:
-        if intent["target_kind"] != "engine":
-            return None
         # rationale: a reconcile must never book an item deleted on doubt;
         # any failure to look counts as "cannot tell".
         try:
@@ -350,7 +351,7 @@ def _reconcile_one_intent(
         on_disk = gone and _tracked_file_on_disk(
             conn, media_item_id, delete_roots or [], intent_files(intent) or ()
         )
-        if gone and not on_disk and intent["target_kind"] == "engine":
+        if gone and not on_disk:
             _engine_forgets(conn, item, media_item_id, intent_files(intent))
         if on_disk and not confirmed:
             _fail_delete_intent(
@@ -479,7 +480,7 @@ def reconcile_pending_delete_intents(
     Returns the number of intents resolved during this call.
     """
     sql = (
-        "SELECT id, media_item_id, target_kind, target_id, started_at, last_error, confirmed_at,"
+        "SELECT id, media_item_id, target_id, started_at, last_error, confirmed_at,"
         " files "
         "FROM delete_intents WHERE completed_at IS NULL"
     )
@@ -511,7 +512,7 @@ def reconcile_before_scan(conn: sqlite3.Connection, secret_key: str = "") -> Non
             conn,
             verify_gone=build_verify_gone(conn),
             started_before=(now_utc() - _IN_FLIGHT).isoformat(),
-            delete_roots=read_delete_allowed_roots_setting(conn),
+            delete_roots=configured_delete_roots(),
             secret_key=secret_key,
         )
     except Exception:

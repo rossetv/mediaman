@@ -18,7 +18,7 @@ from mediaman.domain.engine.api import (
     TitleStatus,
 )
 from mediaman.domain.library import catalog
-from mediaman.shared.format import format_bytes, time_left
+from mediaman.shared.format import format_bytes
 
 # Words for the states the list adds to those the poll's page knows.
 _LABELS = {
@@ -77,8 +77,6 @@ def engine_status(
         poster_url="",
         state=state,
         progress=progress,
-        eta="",
-        size_done="",
         size_total="",
     )
     if note:
@@ -102,10 +100,6 @@ def _listed(dl_id: str, name: str, media_type: str, listed: titles.Item) -> Down
     state: str = listed["state"]
     size = listed.get("size")
     minutes = listed.get("left", listed["minutes"])
-    if state == "almost_ready":
-        eta = "Post-processing…"
-    else:
-        eta = "" if minutes is None else time_left(minutes)
     space = ""
     # The page tells a download that waits for room as one being put in its place, with the
     # wait in ``space``. Who holds the link can have no title removed for it.
@@ -118,9 +112,7 @@ def _listed(dl_id: str, name: str, media_type: str, listed: titles.Item) -> Down
         poster_url="",
         state=state,
         progress=listed["percent"] or 0,
-        eta=eta,
         minutes_left=minutes,
-        size_done=format_bytes(size["done"] or 0) if size else "",
         size_total=format_bytes(size["total"]) if size else "",
         attention=listed.get("why", "") or (NO_ROOM_WORDS if listed.get("stuck") == "room" else ""),
     )
@@ -138,9 +130,8 @@ def _with_list_fields(
     item: DownloadItem, media_type: str, listed: titles.Item | None
 ) -> DownloadItem:
     """*item* with what the list's row says besides: whoever holds the link is told no name, no
-    reason and no disk, and no long release name."""
+    reason and no disk."""
     told = cast("dict[str, object]", item)
-    del told["release_label"]
     told["kind"] = "film" if media_type == "movie" else "show"
     told.update(season=None, ready=0, of=0)
     if listed is None:

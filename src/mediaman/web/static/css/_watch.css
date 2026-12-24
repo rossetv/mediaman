@@ -212,8 +212,7 @@
     pointer-events: none;
   }
 }
-.watch-banner__kicker { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; font-size: calc(12rem / 17); letter-spacing: .08em; text-transform: uppercase; color: var(--t2); }
-/* Whom the person watches it with, after the kicker's words. */
+/* Whom the person watches it with, after the words before it. */
 .watch-banner__with { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; margin-left: 4px; letter-spacing: 0; text-transform: none; }
 .watch-banner__with > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .watch-banner__with > .avatar { width: 16px; height: 16px; }
@@ -878,7 +877,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
     background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--scrim) 12%, transparent) 20px, color-mix(in srgb, var(--scrim) 34%, transparent) 46px, color-mix(in srgb, var(--scrim) 60%, transparent) 74px, color-mix(in srgb, var(--scrim) 80%, transparent) 110px, color-mix(in srgb, var(--scrim) 88%, transparent));
   }
   .watch-banner__body { width: 100%; gap: 8px; max-width: none; }
-  .watch-banner__kicker { font-size: calc(11rem / 17); }
   .watch-banner__title { --title-lines: 4; font-size: calc(30rem / 17); }
   .watch-banner__title--long { --title-lines: 6; font-size: calc(24rem / 17); }
   .watch-banner__title--longest { --title-lines: 8; font-size: calc(20rem / 17); }

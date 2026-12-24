@@ -6,8 +6,6 @@ from mediaman.platform.storage import (
     DeletionRefused,
     delete_tracked_files,
     get_aggregate_disk_usage,
-    get_directory_size,
-    get_disk_usage_for_paths,
     unavailable_folder,
 )
 
@@ -67,7 +65,7 @@ class TestUnavailableFolder:
 
 
 class TestAggregateDiskUsage:
-    def test_returns_usage_for_single_device(self, tmp_path, mocker):
+    def test_returns_usage_for_single_device(self, tmp_path, monkeypatch):
         """When all subdirs are on the same device, result has expected keys.
 
         ``shutil.disk_usage`` is pinned to a fixed reading: a live disk read
@@ -79,7 +77,7 @@ class TestAggregateDiskUsage:
         from collections import namedtuple
 
         usage = namedtuple("usage", ["total", "used", "free"])(1000, 400, 600)
-        mocker.patch("shutil.disk_usage", return_value=usage)
+        monkeypatch.setattr("shutil.disk_usage", lambda p: usage)
 
         (tmp_path / "subdir").mkdir()
         agg = get_aggregate_disk_usage(str(tmp_path))
@@ -98,7 +96,7 @@ class TestAggregateDiskUsage:
         assert agg["total_bytes"] > 0
         assert agg["free_bytes"] > 0
 
-    def test_separate_drives_behind_one_stdev_are_still_summed(self, tmp_path, mocker):
+    def test_separate_drives_behind_one_stdev_are_still_summed(self, tmp_path, monkeypatch):
         """Container binds share a synthetic ``st_dev``; the dedup must also
         key on the total size so genuinely-separate drives are summed while
         same-drive subdirs are merged.
@@ -120,7 +118,7 @@ class TestAggregateDiskUsage:
             str(tv): usage(13_000, 209, 12_791),  # HDD14
             str(anime): usage(13_000, 209, 12_791),  # also HDD14 — same reading
         }
-        mocker.patch("shutil.disk_usage", side_effect=lambda p: readings[p])
+        monkeypatch.setattr("shutil.disk_usage", lambda p: readings[p])
 
         agg = get_aggregate_disk_usage(str(tmp_path))
         # base + movies + tv; anime is the same disk as tv (deduped).
@@ -128,28 +126,9 @@ class TestAggregateDiskUsage:
         assert agg["used_bytes"] == 100 + 221 + 209
 
 
-class TestDiskUsageForPaths:
-    def test_sums_distinct_disks(self, tmp_path, mocker):
-        """Separate drives (different readings) are summed."""
-        from collections import namedtuple
-
-        usage = namedtuple("usage", ["total", "used", "free"])
-        movies = tmp_path / "movies"
-        tv = tmp_path / "tv"
-        for d in (movies, tv):
-            d.mkdir()
-        readings = {
-            str(movies): usage(4_600, 221, 4_379),
-            str(tv): usage(13_000, 209, 12_791),
-        }
-        mocker.patch("shutil.disk_usage", side_effect=lambda p: readings[p])
-
-        agg = get_disk_usage_for_paths([str(movies), str(tv)])
-        assert agg["total_bytes"] == 4_600 + 13_000
-        assert agg["used_bytes"] == 221 + 209
-
+class TestDiskUsageAcrossFolders:
     def test_two_equal_big_drives_with_different_free_space_are_both_counted(
-        self, tmp_path, mocker
+        self, tmp_path, monkeypatch
     ):
         """0.1% of a 16 TB drive is 16 GB: a nearly full drive and an empty one are two."""
         from collections import namedtuple
@@ -164,47 +143,13 @@ class TestDiskUsageForPaths:
             str(a): usage(16 * tb, 16 * tb, 0),
             str(b): usage(16 * tb, 16 * tb - 10 * 10**9, 10 * 10**9),
         }
-        mocker.patch("shutil.disk_usage", side_effect=lambda p: readings[p])
+        monkeypatch.setattr("shutil.disk_usage", lambda p: readings.get(p, readings[str(a)]))
 
-        agg = get_disk_usage_for_paths([str(a), str(b)])
+        agg = get_aggregate_disk_usage(str(tmp_path))
 
         assert agg["total_bytes"] == 32 * tb
 
-    def test_same_disk_paths_counted_once(self, tmp_path, mocker):
-        """Two library folders on one physical drive must not double-count."""
-        from collections import namedtuple
-
-        usage = namedtuple("usage", ["total", "used", "free"])
-        tv = tmp_path / "tv"
-        anime = tmp_path / "anime"
-        for d in (tv, anime):
-            d.mkdir()
-        same = usage(13_000, 209, 12_791)
-        mocker.patch("shutil.disk_usage", return_value=same)
-
-        agg = get_disk_usage_for_paths([str(tv), str(anime)])
-        assert agg["total_bytes"] == 13_000  # not 26_000
-        assert agg["used_bytes"] == 209
-
-    def test_one_disk_read_twice_a_moment_apart_is_counted_once(self, tmp_path, mocker):
-        """A live disk's used/free bytes move between two reads; the same device is still one disk."""
-        from collections import namedtuple
-
-        usage = namedtuple("usage", ["total", "used", "free"])
-        tv = tmp_path / "tv"
-        anime = tmp_path / "anime"
-        for d in (tv, anime):
-            d.mkdir()
-        readings = {
-            str(tv): usage(13_000, 209, 12_791),
-            str(anime): usage(13_000, 211, 12_789),
-        }
-        mocker.patch("shutil.disk_usage", side_effect=lambda p: readings[p])
-
-        agg = get_disk_usage_for_paths([str(tv), str(anime)])
-        assert agg == {"total_bytes": 13_000, "used_bytes": 209, "free_bytes": 12_791}
-
-    def test_aggregate_counts_one_disk_once_when_its_reading_moves(self, tmp_path, mocker):
+    def test_aggregate_counts_one_disk_once_when_its_reading_moves(self, tmp_path, monkeypatch):
         from collections import namedtuple
 
         usage = namedtuple("usage", ["total", "used", "free"])
@@ -213,11 +158,13 @@ class TestDiskUsageForPaths:
             str(tmp_path): usage(13_000, 209, 12_791),
             str(tmp_path / "a"): usage(13_000, 215, 12_785),
         }
-        mocker.patch("shutil.disk_usage", side_effect=lambda p: readings[p])
+        monkeypatch.setattr("shutil.disk_usage", lambda p: readings[p])
 
         assert get_aggregate_disk_usage(str(tmp_path))["total_bytes"] == 13_000
 
-    def test_equal_sized_drives_with_different_free_space_are_both_counted(self, tmp_path, mocker):
+    def test_equal_sized_drives_with_different_free_space_are_both_counted(
+        self, tmp_path, monkeypatch
+    ):
         from collections import namedtuple
 
         usage = namedtuple("usage", ["total", "used", "free"])
@@ -229,12 +176,12 @@ class TestDiskUsageForPaths:
             str(tv): usage(13_000, 1_000, 12_000),
             str(anime): usage(13_000, 8_000, 5_000),
         }
-        mocker.patch("shutil.disk_usage", side_effect=lambda p: readings[p])
+        monkeypatch.setattr("shutil.disk_usage", lambda p: readings.get(p, readings[str(tv)]))
 
-        agg = get_disk_usage_for_paths([str(tv), str(anime)])
+        agg = get_aggregate_disk_usage(str(tmp_path))
         assert agg == {"total_bytes": 26_000, "used_bytes": 9_000, "free_bytes": 17_000}
 
-    def test_one_filesystem_under_two_device_ids_is_counted_once(self, tmp_path, mocker):
+    def test_one_filesystem_under_two_device_ids_is_counted_once(self, tmp_path, monkeypatch):
         import os
         from collections import namedtuple
 
@@ -243,7 +190,7 @@ class TestDiskUsageForPaths:
         anime = tmp_path / "anime"
         for d in (tv, anime):
             d.mkdir()
-        mocker.patch("shutil.disk_usage", return_value=usage(13_000, 209, 12_791))
+        monkeypatch.setattr("shutil.disk_usage", lambda p: usage(13_000, 209, 12_791))
         real_stat = os.stat
 
         def stat_with_own_device(path, *args, **kwargs):
@@ -254,26 +201,10 @@ class TestDiskUsageForPaths:
             fields[2] = st.st_dev + 1  # st_dev is index 2
             return os.stat_result(fields)
 
-        mocker.patch("os.stat", side_effect=stat_with_own_device)
+        monkeypatch.setattr("os.stat", stat_with_own_device)
 
-        agg = get_disk_usage_for_paths([str(tv), str(anime)])
+        agg = get_aggregate_disk_usage(str(tmp_path))
         assert agg["total_bytes"] == 13_000
-
-    def test_skips_missing_paths(self, tmp_path, mocker):
-        """A non-existent configured path is ignored, not fatal."""
-        from collections import namedtuple
-
-        usage = namedtuple("usage", ["total", "used", "free"])
-        real = tmp_path / "movies"
-        real.mkdir()
-        mocker.patch("shutil.disk_usage", return_value=usage(100, 10, 90))
-
-        agg = get_disk_usage_for_paths([str(real), str(tmp_path / "ghost")])
-        assert agg["total_bytes"] == 100
-
-    def test_empty_paths_returns_zeroes(self):
-        agg = get_disk_usage_for_paths([])
-        assert agg == {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0}
 
 
 class TestRemovalValidation:
@@ -568,44 +499,3 @@ class TestForbiddenRootsMacOS:
     def test_private_subtrees_refused(self, root):
         with pytest.raises(DeletionRefused, match="system / mount-root"):
             _remove(f"{root}/somefile", [root])
-
-
-class TestGetDirectorySize:
-    def test_calculates_total_size(self, tmp_path):
-        (tmp_path / "a.txt").write_bytes(b"x" * 100)
-        (tmp_path / "b.txt").write_bytes(b"y" * 200)
-        size = get_directory_size(str(tmp_path))
-        assert size == 300
-
-    def test_does_not_follow_directory_symlink_cycle(self, tmp_path):
-        """A symlink cycle must not hang or double-count.
-
-        ``os.walk(followlinks=False)`` must refuse to descend through a
-        directory symlink, so ``a/loop -> a`` terminates and the loop's
-        target files are counted exactly once (here: not at all, since the
-        only regular file lives directly under the walked root).
-        """
-        root = tmp_path / "lib"
-        root.mkdir()
-        (root / "movie.mkv").write_bytes(b"x" * 500)
-        sub = root / "sub"
-        sub.mkdir()
-        # Self-referential cycle: sub/loop -> root.
-        (sub / "loop").symlink_to(root, target_is_directory=True)
-
-        # Must terminate (no infinite loop) and count movie.mkv exactly once.
-        assert get_directory_size(str(root)) == 500
-
-    def test_does_not_double_count_symlinked_sibling_tree(self, tmp_path):
-        """A directory symlink to a sibling tree is not followed, so its
-        files are not counted via the link (avoids inflation)."""
-        root = tmp_path / "lib"
-        root.mkdir()
-        (root / "here.bin").write_bytes(b"a" * 100)
-        other = tmp_path / "other"
-        other.mkdir()
-        (other / "elsewhere.bin").write_bytes(b"b" * 999)
-        (root / "shortcut").symlink_to(other, target_is_directory=True)
-
-        # Only here.bin counts; the symlinked sibling tree is skipped.
-        assert get_directory_size(str(root)) == 100

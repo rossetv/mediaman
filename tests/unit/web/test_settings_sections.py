@@ -227,7 +227,6 @@ def test_a_secret_of_spaces_alone_never_replaces_the_stored_one(client, conn) ->
     ("key", "label"),
     [
         ("plex_url", "Plex URL"),
-        ("plex_public_url", "Plex Public URL"),
     ],
 )
 def test_a_refused_address_is_named_as_the_page_names_it(client, monkeypatch, key, label) -> None:
@@ -272,7 +271,7 @@ def test_what_the_page_no_longer_shows_is_neither_answered_nor_lost(client, conn
     for key in ("radarr_api_key", "nzbget_password"):
         insert_settings(conn, **{key: "cipher"}, encrypted=1)
 
-    assert client.put("/api/settings", json={"grace_days": 9}).status_code == 200
+    assert client.put("/api/settings", json={"keep_free_gb": 9}).status_code == 200
 
     stored = client.get("/api/settings").json()
     gone = {"sonarr_url", "nzbget_username", "radarr_api_key", "nzbget_password"}
@@ -430,15 +429,6 @@ def test_settings_offers_no_docker_connection(section) -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template(f"settings/{section}").render(settings={})
     assert "docker" not in html.lower()
-
-
-def test_a_page_left_open_that_still_sends_the_docker_address_saves_the_rest(client, conn) -> None:
-    body = {"docker_proxy_url": "http://169.254.169.254/", "base_url": "https://media.example.org"}
-    resp = client.put("/api/settings", json=body)
-    assert resp.status_code == 200, resp.json()
-    rows = dict(conn.execute("SELECT key, value FROM settings"))
-    assert rows["base_url"] == body["base_url"]
-    assert "docker_proxy_url" not in rows
 
 
 @pytest.mark.parametrize(

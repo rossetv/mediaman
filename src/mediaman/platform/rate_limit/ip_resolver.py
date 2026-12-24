@@ -261,47 +261,11 @@ _shared_lookups = 0
 _shared_forwarded = False
 _shared_watched = False
 
-_SHARED_GATEWAY_WARNING = (
-    "Every client so far has reached mediaman from %s, the default gateway of the "
-    "network it runs on, so they all share one address and one set of rate limits: "
-    "one person’s failed sign-ins lock everyone out. If a reverse proxy sits at that "
-    "address, list it in MEDIAMAN_TRUSTED_PROXIES. If mediaman runs in a container "
-    "on a bridge network, run the container with host networking so each client’s "
-    "own address reaches it."
-)
-_SHARED_NETWORK_WARNING = (
-    "Every client so far has reached mediaman from %s, the base address of a network "
-    "it is on (such as a Docker bridge), not a device’s own address, so they all share "
-    "one address and one set of rate limits: one person’s failed sign-ins lock everyone "
-    "out. If mediaman runs in a container, run it with host networking so each client’s "
-    "own address reaches mediaman."
-)
-_SHARED_NETWORKS_WARNING = (
-    "Every client so far has reached mediaman from %s, the base addresses of networks "
-    "it is on (such as Docker bridges), not devices' own addresses, so they all share "
-    "those addresses and their rate limits: one person’s failed sign-ins lock everyone "
-    "out. If mediaman runs in a container, run it with host networking so each client’s "
-    "own address reaches mediaman."
-)
-_SHARED_GATEWAY_AND_NETWORKS_WARNING = (
-    "Every client so far has reached mediaman from %s, the default gateway of the network "
-    "it runs on, or from %s, not from devices' own addresses, so they all share those "
-    "addresses and their rate limits: one person’s failed sign-ins lock everyone out. If a "
-    "reverse proxy sits at the gateway, list it in MEDIAMAN_TRUSTED_PROXIES. If mediaman "
-    "runs in a container, run it with host networking so each client’s own address "
-    "reaches mediaman."
-)
-_UNLISTED_PROXY_WARNING = (
-    "Every client so far has reached mediaman from %s, which sends X-Forwarded-For "
-    "but is not in MEDIAMAN_TRUSTED_PROXIES, so they all share one address and one "
-    "set of rate limits: one person’s failed sign-ins lock everyone out. List that "
-    "proxy in MEDIAMAN_TRUSTED_PROXIES."
-)
-_UNLISTED_PROXIES_WARNING = (
-    "Every client so far has reached mediaman from %s, which send X-Forwarded-For "
-    "but are not in MEDIAMAN_TRUSTED_PROXIES, so they all share those addresses and "
-    "their rate limits: one person’s failed sign-ins lock everyone out. List those "
-    "proxies in MEDIAMAN_TRUSTED_PROXIES."
+_SHARED_WARNING = (
+    "Every client so far has reached mediaman from %s, not from their own addresses, so "
+    "they share rate limits: one person’s failed sign-ins lock everyone out. If a reverse "
+    "proxy sits there, list it in MEDIAMAN_TRUSTED_PROXIES. If mediaman runs in a "
+    "container, run it with host networking so each client’s own address reaches it."
 )
 
 
@@ -345,27 +309,12 @@ def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) 
         if _shared_lookups < _SHARED_LOOKUPS:
             return
         _shared_watched = True
-        others = [seen for seen in _shared_peers if seen != gateway]
-        shared: tuple[str | None, ...]
-        if _shared_forwarded:
-            several = len(_shared_peers) > 1
-            warning = _UNLISTED_PROXIES_WARNING if several else _UNLISTED_PROXY_WARNING
-            shared = (_joined(_shared_peers),)
-        elif not others:
-            warning, shared = _SHARED_GATEWAY_WARNING, (gateway,)
-        elif not all(seen in networks for seen in _shared_peers):
+        gateway_only = all(seen == gateway for seen in _shared_peers)
+        if not (_shared_forwarded or gateway_only or all(s in networks for s in _shared_peers)):
             # One device on the network so far, which is no cause for alarm.
             return
-        elif len(others) < len(_shared_peers):
-            several = len(others) > 1
-            bases = "the base addresses of networks" if several else "the base address of a network"
-            where = f"{bases} it is on ({_joined(others)})"
-            warning, shared = _SHARED_GATEWAY_AND_NETWORKS_WARNING, (gateway, where)
-        elif len(others) > 1:
-            warning, shared = _SHARED_NETWORKS_WARNING, (_joined(others),)
-        else:
-            warning, shared = _SHARED_NETWORK_WARNING, (others[0],)
-    logger.warning(warning, *shared)
+        addresses = _joined(_shared_peers)
+    logger.warning(_SHARED_WARNING, addresses)
 
 
 def unmap_ipv4(addr: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:

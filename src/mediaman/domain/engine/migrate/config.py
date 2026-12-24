@@ -8,8 +8,7 @@ yet: it takes the app's profile and folder, and keeps the rest of what the perso
 
 A quality profile becomes the engine's three bounds on its own ladder: the lowest allowed
 quality, the cutoff and the highest allowed. The arrs allow any set of qualities in any
-order; the engine allows every step between the bounds, in its own order. Where that is
-more than the arr allowed, the report says so.
+order; the engine allows every step between the bounds, in its own order.
 """
 
 from __future__ import annotations
@@ -39,7 +38,6 @@ _LANGUAGE_CODES = {
     "russian": "ru", "swedish": "sv", "norwegian": "no", "danish": "da", "finnish": "fi",
     "polish": "pl", "hindi": "hi", "arabic": "ar", "turkish": "tr", "greek": "el",
 }  # fmt: skip
-_MAX_NAMED = 5
 
 
 class Report(Protocol):
@@ -54,11 +52,6 @@ def _list(data: Data, key: str) -> list[dict[str, Any]]:
 
 def _clean_path(path: str) -> str:
     return "/" + "/".join(p for p in path.split("/") if p not in ("", "."))
-
-
-def _named(names: list[str]) -> str:
-    shown = ", ".join(names[:_MAX_NAMED])
-    return shown if len(names) <= _MAX_NAMED else f"{shown} and {len(names) - _MAX_NAMED} more"
 
 
 # === Root folders ===
@@ -127,8 +120,8 @@ def _entries(profile: dict[str, Any]) -> list[tuple[Any, bool, list[str]]]:
     return out
 
 
-def _language(profile: dict[str, Any]) -> tuple[str | None, bool, list[str]]:
-    """The preferred language, whether to prefer the original, and custom formats left out."""
+def _language(profile: dict[str, Any]) -> tuple[str | None, bool]:
+    """The preferred language, and whether to prefer the original."""
     preferred = None
     original = False
     name = str((profile.get("language") or {}).get("name") or "").lower()
@@ -136,21 +129,13 @@ def _language(profile: dict[str, Any]) -> tuple[str | None, bool, list[str]]:
         original = True
     elif name in _LANGUAGE_CODES:
         preferred = _LANGUAGE_CODES[name]
-    left_out = []
     for item in profile.get("formatItems") or []:
-        score, label = item.get("score") or 0, str(item.get("name") or "")
-        lowered = label.lower()
-        if score > 0 and "original" in lowered:
+        score, label = item.get("score") or 0, str(item.get("name") or "").lower()
+        if score > 0 and "original" in label:
             original = True
-        elif score > 0 and not lowered.startswith("no "):
-            code = next((c for n, c in _LANGUAGE_CODES.items() if n in lowered), None)
-            if code is not None and preferred is None:
-                preferred = code
-                continue
-            left_out.append(label)
-        elif score:
-            left_out.append(label)
-    return preferred, original, left_out
+        elif score > 0 and not label.startswith("no ") and preferred is None:
+            preferred = next((c for n, c in _LANGUAGE_CODES.items() if n in label), None)
+    return preferred, original
 
 
 def _translate(app: str, profile: dict[str, Any], report: Report) -> dict[str, Any] | None:
@@ -158,20 +143,14 @@ def _translate(app: str, profile: dict[str, Any], report: Report) -> dict[str, A
     kind = _KIND_OF_APP[app]
     label = f"The {_APP_NAME[app]}’s profile {profile.get('name')!r}"
     entries = _entries(profile)
-    # (tier, place in the arr's own order, quality) of every allowed quality on the ladder
-    allowed: list[tuple[int, int, q.Quality]] = []
-    off_ladder = []
-    for order, (_, is_allowed, names) in enumerate(entries):
-        for name in names if is_allowed else []:
-            found = _place(kind, name)
-            if found is not None:
-                allowed.append((found[0], order, found[1]))
-            elif name != "Unknown":
-                off_ladder.append(name)
-    if off_ladder:
-        report.unresolved(
-            "quality profiles", f"{label} allows {_named(off_ladder)}, which the engine never takes"
-        )
+    # (tier, quality) of every allowed quality on the ladder
+    allowed = [
+        found
+        for _, is_allowed, names in entries
+        if is_allowed
+        for name in names
+        if (found := _place(kind, name)) is not None
+    ]
     if not allowed:
         report.unresolved("quality profiles", f"{label} allows no quality the engine can take")
         return None
@@ -182,8 +161,7 @@ def _translate(app: str, profile: dict[str, Any], report: Report) -> dict[str, A
     group = next((names for entry_id, _, names in entries if entry_id == profile.get("cutoff")), [])
     placed = [p for n in group if (p := _place(kind, n)) is not None]
     if placed:
-        tier, quality = min(placed, key=lambda p: p[0])
-        cutoff = (tier, 0, quality)
+        cutoff = min(placed, key=lambda p: p[0])
     else:
         report.unresolved(
             "quality profiles", f"{label} has no usable cutoff; set to its highest allowed quality"
@@ -192,38 +170,17 @@ def _translate(app: str, profile: dict[str, Any], report: Report) -> dict[str, A
         moved = low if cutoff[0] < low[0] else high
         report.unresolved(
             "quality profiles",
-            f"{label} has its cutoff {cutoff[2].name} outside what it allows;"
-            f" moved to {moved[2].name}",
+            f"{label} has its cutoff {cutoff[1].name} outside what it allows;"
+            f" moved to {moved[1].name}",
         )
         cutoff = moved
 
-    tiers = {a[0] for a in allowed}
-    ladder = q.ladder(kind)
-    skipped = [ladder[i][0].name for i in range(low[0] + 1, high[0]) if i not in tiers]
-    if skipped:
-        report.unresolved(
-            "quality profiles",
-            f"{label} skips {_named(skipped)} between {low[2].name} and {high[2].name};"
-            " the engine takes every step in between",
-        )
-    in_arr_order = [a[0] for a in sorted(allowed, key=lambda a: a[1])]
-    if in_arr_order != sorted(in_arr_order):
-        report.unresolved(
-            "quality profiles",
-            f"{label} ranks its qualities in an order of its own; the engine uses its own order",
-        )
-
-    preferred, original, left_out = _language(profile)
-    if left_out:
-        report.unresolved(
-            "quality profiles",
-            f"{label} has custom format scores not carried over: {_named(left_out)}",
-        )
+    preferred, original = _language(profile)
     return {
         "kind": kind,
-        "min_quality": low[2].name,
-        "cutoff_quality": cutoff[2].name,
-        "max_quality": high[2].name,
+        "min_quality": low[1].name,
+        "cutoff_quality": cutoff[1].name,
+        "max_quality": high[1].name,
         "upgrades_allowed": bool(profile.get("upgradeAllowed")),
         "dolby_vision_allowed": True,
         "preferred_language": preferred,

@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 _RUNNER = Path(__file__).with_name("node_batch.js")
 
@@ -115,6 +116,13 @@ def run_node(
     )
     _answered[key] = done
     return done
+
+
+def run_harness(harness: Path, *args: str, **options: Any) -> Any:
+    """What a harness that ran well printed as JSON; ``options`` are :func:`run_node`'s."""
+    result = run_node(harness, *args, **options)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
 
 
 @atexit.register

@@ -24,7 +24,6 @@ logger = logging.getLogger(__name__)
 _URL_LABELS: dict[str, str] = {
     "base_url": "Web address",
     "plex_url": "Plex URL",
-    "plex_public_url": "Plex Public URL",
 }
 
 _URL_FIELDS: frozenset[str] = frozenset(_URL_LABELS)

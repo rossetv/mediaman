@@ -49,13 +49,10 @@ from mediaman.shared.settings_reader import get_media_path as _get_media_path
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.dashboard import (
     NoticeRow,
-    fetch_deletions_called_off,
     fetch_evicted_progress,
     fetch_last_evicted,
     fetch_media_type_sizes,
     fetch_notices,
-    read_meta,
-    sum_reclaimed_bytes,
 )
 
 logger = logging.getLogger(__name__)
@@ -490,8 +487,6 @@ def _notices(
     ):
         if files := [{"title": t, "path": p} for t, p, said in held if said == why]:
             out.append(_notice_dict(kind, files=files))
-    if read_meta(conn, "upgrade_notice") == "pending":
-        out.append(_notice_dict("upgrade", called_off=fetch_deletions_called_off(conn)))
     return out
 
 
@@ -611,16 +606,12 @@ def space_reading(conn: sqlite3.Connection, secret_key: str) -> Reading:
         states = {}
         storage = _media_root_figures(conn)
         notices = _notices(conn, None, cfg, rows, limits)
-    reclaimed = sum_reclaimed_bytes(conn)
     stats: dict[str, object] = {
         "mode": cfg.mode,
         "storage": storage,
         "notices": notices,
         "foot": _foot(cfg, states, {d.disk.disk_key: d.disk.name for d in st.disks}),
         "last_evicted": _last_evicted(conn, [d.disk for d in st.disks]),
-        "reclaimed_total_bytes": reclaimed,
-        "reclaimed_total": format_bytes(reclaimed),
-        "plex_configured": plex_configured,
         "show_storage": _show_storage(storage, plex_configured),
         "lines": _lines_mark(st),
     }

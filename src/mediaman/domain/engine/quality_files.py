@@ -18,11 +18,10 @@ from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.config import media_roots
 from mediaman.domain.engine.release import quality as q
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
 from mediaman.platform.db import write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
-from mediaman.platform.storage import delete_state
+from mediaman.platform.storage import configured_delete_roots, delete_state
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.mounts import MountTable
 from mediaman.shared.settings_reader import get_setting
@@ -143,9 +142,9 @@ def _read_folder(key: str, delete_roots: list[str]) -> Any:
     }
 
 
-def _look(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, Any]:
+def _look(keys: Iterable[str]) -> dict[str, Any]:
     """``_read_folder`` of each key, together; None for a disk that did not answer in time."""
-    delete_roots = read_delete_allowed_roots_setting(conn, quiet=True)
+    delete_roots = configured_delete_roots()
     return _disk_reads.read_all(dict.fromkeys(keys), lambda key: _read_folder(key, delete_roots))
 
 
@@ -163,7 +162,7 @@ def typed_folder(conn: sqlite3.Connection, path: str) -> bool | None:
 def is_folder(conn: sqlite3.Connection, path: str) -> bool | None:
     """Whether *path* is a folder here; None where its disk does not answer, so nothing is
     known of it."""
-    facts = _look(conn, [path])[path]
+    facts = _look([path])[path]
     return None if facts is None else bool(facts["exists"])
 
 
@@ -221,7 +220,7 @@ def guesses(
     if wanted_paths:
         known, listings = _media_folders(conn)
         chosen = [r["path"] for r in store.list_root_folders(conn)]
-        facts = _look(conn, [*(p for ps in wanted_paths.values() for p in ps), *known, *listings])
+        facts = _look([*(p for ps in wanted_paths.values() for p in ps), *known, *listings])
         found = _found(facts, known, listings, chosen)
 
     out: dict[str, tuple[str | None, str | None]] = {}
@@ -312,7 +311,6 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
     mappings = config_store.list_path_mappings(conn)
     known, listings = _media_folders(conn)
     facts = _look(
-        conn,
         [*(r["path"] for r in roots), *(m["local_prefix"] for m in mappings), *known, *listings],
     )
     unread = dict.fromkeys(("exists", "total_bytes", "free_bytes", "deletable"))

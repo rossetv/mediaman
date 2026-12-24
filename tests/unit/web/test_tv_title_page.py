@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "tv_title_page_harness.js"
 FIXTURES = json.loads((Path(__file__).parent / "js" / "title_fixtures.json").read_text())["titles"]
@@ -17,9 +17,7 @@ FIXTURES = json.loads((Path(__file__).parent / "js" / "title_fixtures.json").rea
 
 def _run(scenario: str, *more: str | int):
     args = (scenario, *map(str, more))
-    result = run_node(HARNESS, *args, node_args=("--expose-internals",), timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, *args, node_args=("--expose-internals",), timeout=60)
 
 
 @pytest.mark.parametrize("name", sorted(FIXTURES))

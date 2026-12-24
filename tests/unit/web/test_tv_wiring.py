@@ -215,31 +215,3 @@ def root(whole, conn):
 )
 def test_there_is_no_route_for_older_tvs(root, url):
     assert root.get(url).status_code == 404
-
-
-@pytest.fixture
-def older(conn):
-    """An older TV's row, as the table may still hold one."""
-    tv_id = conn.execute(
-        "INSERT INTO tvs (kind, name, address, created_at)"
-        " VALUES ('older', 'Kitchen', '192.0.2.7', '2020')"
-    ).lastrowid
-    conn.commit()
-    return tv_id
-
-
-def test_an_older_tvs_row_is_listed_nowhere(amy, root, home, older):
-    assert [tv["id"] for tv in amy.get("/api/tvs").json()["tvs"]] == [home]
-    assert [tv["id"] for tv in root.get("/api/tvs/all").json()["tvs"]] == [home]
-
-
-def test_an_older_tvs_row_cannot_be_played_on_steered_or_changed(amy, root, older, conn):
-    asked = [
-        amy.get(f"/api/tvs/{older}"),
-        _play(amy, older),
-        amy.post(f"/api/tvs/{older}/commands", json={"kind": "stop"}),
-        root.patch(f"/api/tvs/{older}", json={"name": "Den"}),
-        root.delete(f"/api/tvs/{older}?everyone=1"),
-    ]
-    assert [answer.status_code for answer in asked] == [404] * len(asked)
-    assert conn.execute("SELECT name FROM tvs WHERE id = ?", (older,)).fetchone()[0] == "Kitchen"

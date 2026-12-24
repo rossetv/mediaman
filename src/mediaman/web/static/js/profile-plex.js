@@ -91,20 +91,12 @@
     }
   }
 
-  // Marks the pane's root as wired by `name`; false where it already was.
-  function mount(root, name) {
-    var on = (root.getAttribute('data-mounted') || '').split(' ').filter(Boolean);
-    if (on.indexOf(name) >= 0) return false;
-    root.setAttribute('data-mounted', on.concat(name).join(' '));
-    return true;
-  }
-
   function shown() { return MM.you.shown('profile'); }
 
   function initOwn() {
     var card = byId('plex-link');
     var root = card && card.closest('[data-you-group="profile"]');
-    if (!root || !mount(root, 'plex')) return;
+    if (!root || !MM.dom.mount(root, 'plex')) return;
     var row = byId('account-row-plex');
     var panels = MM.dom.qa('[data-plex-panel]', card);
     /* WebKit gives a clicked button's focus to the section around it, which can hold it. */

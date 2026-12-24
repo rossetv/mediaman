@@ -287,7 +287,7 @@ jobs:
           cache: pip
 
       - name: Install ruff
-        run: pip install "ruff~=0.17.6"
+        run: pip install "ruff~=0.17.8"
 
       - name: ruff check
         run: ruff check .
@@ -339,7 +339,7 @@ jobs:
           cache: pip
 
       - name: Install bandit
-        run: pip install bandit[toml]
+        run: pip install bandit
 
       - name: bandit
         # `-ll` reports MEDIUM severity and above, so LOW findings never fail

@@ -17,7 +17,10 @@ from urllib.parse import urlencode
 from starlette.requests import Request
 from starlette.responses import Response
 
+from mediaman.domain.auth.middleware import resolve_cached_session
+from mediaman.domain.auth.password_hash import user_must_change_password
 from mediaman.domain.auth.return_path import safe_return_path
+from mediaman.platform.db import get_db
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 from mediaman.web.middleware.viewer_guard import is_ticket_route, run_session_check
@@ -25,19 +28,6 @@ from mediaman.web.middleware.viewer_guard import is_ticket_route, run_session_ch
 
 def _must_change_password(request: Request, token: str) -> bool:
     """Whether *token* is a valid session of a user flagged to change their password."""
-    # Cheap check — avoid importing the DB layer at module load
-    # to keep this middleware testable in isolation.
-    try:
-        from mediaman.domain.auth.middleware import resolve_cached_session
-        from mediaman.domain.auth.password_hash import user_must_change_password
-        from mediaman.platform.db import get_db
-    except ImportError:
-        # If the DB / auth submodules cannot even be imported the whole
-        # app is in a broken state — the middleware cannot meaningfully
-        # gate the request, so fall through. Anything more aggressive
-        # would mask the real startup failure with a misleading 500.
-        return False
-
     try:
         conn = get_db()
     except RuntimeError:

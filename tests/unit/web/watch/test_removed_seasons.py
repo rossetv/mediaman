@@ -233,7 +233,6 @@ def test_an_eviction_asks_plex_to_scan_the_folders_its_files_were_in(library):
         media_item_id="100",
         action="scheduled_deletion",
         file_path="/media/films/Brightwater (2019)/Brightwater.mkv",
-        file_size_bytes=1,
         title="Brightwater",
         plex_rating_key="100",
         season_number=None,
@@ -246,7 +245,10 @@ def test_an_eviction_asks_plex_to_scan_the_folders_its_files_were_in(library):
     assert _planned(library) == ["/media/films/Brightwater (2019)"]
 
 
-def test_a_delete_cut_short_and_confirmed_later_asks_for_the_scan_too(library):
+def test_a_delete_cut_short_and_confirmed_later_asks_for_the_scan_too(library, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    monkeypatch.setattr(current, "_published", [engine])
     delete_intents._record_delete_intent(library, "501", "plex", "501")
 
     delete_intents.reconcile_pending_delete_intents(library, lambda _intent: True)

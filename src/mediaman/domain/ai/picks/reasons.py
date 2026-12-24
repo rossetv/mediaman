@@ -60,13 +60,6 @@ _ONE_MORE_RE = re.compile(
     r"\s*(?:,\s*and|,|and|&)\s*(?:the\s+)?[A-Z0-9][\w'’:-]*"
     r"(?:\s+(?:of|the|a|an|in|on|to|&|[A-Z0-9][\w'’:-]*))*\s*(?:,|$)"
 )
-# What would word a pick everyone sees as one made for a person or this household.
-_PERSONAL_WORDS = re.compile(
-    r"\b(?:recent (?:viewing|watches)|(?:viewing|watch) history|this (?:household|viewer|person)"
-    r"|already (?:watched|seen|enjoyed|loved)|(?:been|recently) watch(?:ing|ed)"
-    r"|personal(?:ly)? (?:pick|picked|chosen|recommended)|we|us|our)\b",
-    re.IGNORECASE,
-)
 # A reason with this many words in a row of TMDB's description retells it.
 _COPIED_WORDS = 8
 _HYPHEN_RE = re.compile(r"(?<=\w)[-‐‑](\w)")
@@ -104,25 +97,23 @@ def checked_reason(
     sent_titles: Iterable[str],
     *,
     own_titles: Iterable[str] = (),
-    shared: bool = False,
     description: str | None = None,
     loved: Iterable[str] | None = None,
 ) -> str:
     """*reason* as it may be shown, cut to whole sentences; empty when it holds an address, an
     id, markdown or an empty phrase, names one of *sent_titles* that is none of *own_titles*
     (the titles that led to the pick), copies *description*, or cannot be cut. It may speak to
-    the person ("you") only when it is for them alone and names one of *own_titles*, and may
-    say they played only those, and loved only those of *loved* where that is given. A
-    *shared* pick's may not sound made for one person.
+    the person ("you") only when it names one of *own_titles*, and may say they played only
+    those, and loved only those of *loved* where that is given.
     """
     if _REASON_REFUSED.search(reason) or _copies(reason, description) or _MARK in reason:
         return ""
     own = list(own_titles)
     # "You" can be the title that led to the pick.
     spellings = [_without(text, own) for text in _spellings(reason)]
-    if _EMPTY_WORDS.search(spellings[0]) or (shared and _PERSONAL_WORDS.search(spellings[0])):
+    if _EMPTY_WORDS.search(spellings[0]):
         return ""
-    if _SECOND_PERSON.search(spellings[0]) and (shared or spellings[0] == _spellings(reason)[0]):
+    if _SECOND_PERSON.search(spellings[0]) and spellings[0] == _spellings(reason)[0]:
         return ""
     if not _claims_only(spellings[0], loved=False):
         return ""
@@ -157,8 +148,6 @@ def checked_intro(intro: str, titles: Iterable[str]) -> str:
     return intro[: ends[0]] if ends else ""
 
 
-#: What the card of a pick made for everyone says: nothing of it came from this person.
-SHARED_WHY = "Chosen for everyone here, not from your own viewing."
 _NO_TITLES_WHY = "From what you’ve been watching lately."
 
 
@@ -166,18 +155,13 @@ def pick_why(
     reason: str | None,
     because_of: Sequence[str],
     *,
-    own: bool,
     disliked: Iterable[str] = (),
 ) -> str:
     """Why a pick suits the person it is shown to, never what happens in it: the *reason* the
     model wrote for it, checked as it was saved, else a line made of the titles of *because_of*
-    they have not since rated down (*disliked*), else a plain one. Their own (*own*) pick's
-    reason may not name a title they rated down; a shared one's, written for everyone, may not
-    speak to one person, and with none its card says it was made for everyone."""
+    they have not since rated down (*disliked*), else a plain one. The reason may not name a
+    title they rated down."""
     reason = (reason or "").strip()
-    if not own:
-        personal = _SECOND_PERSON.search(reason) or _PERSONAL_WORDS.search(reason)
-        return reason if reason and not personal else SHARED_WHY
     if reason and not names_any(reason, disliked):
         return reason
     down = {title.casefold() for title in disliked}

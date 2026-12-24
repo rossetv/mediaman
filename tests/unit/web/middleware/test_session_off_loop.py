@@ -11,7 +11,7 @@ import asyncio
 import threading
 from datetime import timedelta
 
-import httpx
+import httpx2
 import pytest
 from fastapi import Depends, FastAPI
 
@@ -67,8 +67,8 @@ def test_another_request_is_answered_while_a_session_write_waits_on_the_lock(
         return {"ok": True}
 
     async def scenario():
-        transport = httpx.ASGITransport(app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        transport = httpx2.ASGITransport(app)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
             signed_in = asyncio.create_task(
                 client.get("/me", headers={"cookie": f"{HOST_SESSION_COOKIE}={token}"})
             )

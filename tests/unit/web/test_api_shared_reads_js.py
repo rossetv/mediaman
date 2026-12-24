@@ -2,22 +2,18 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "api_shared_reads_harness.js"
 
 
 @pytest.fixture(scope="module")
 def seen():
-    result = subprocess.run(
-        ["node", str(HARNESS)], capture_output=True, text=True, check=False, timeout=30
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_two_who_ask_at_once_are_answered_by_one_request(seen) -> None:

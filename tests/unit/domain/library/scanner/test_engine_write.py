@@ -17,22 +17,11 @@ from mediaman.platform.db import init_db
 from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.helpers.library_index import library_movies
-from tests.helpers.plex_library import PlexLibrary
 
 
 @pytest.fixture
 def conn(db_path):
     return init_db(str(db_path))
-
-
-@pytest.fixture
-def mock_plex():
-    client = PlexLibrary()
-    client.get_movie_items.return_value = []
-    client.get_show_seasons.return_value = []
-    client.get_watch_history.return_value = []
-    client.get_season_watch_history.return_value = []
-    return client
 
 
 def _scan(conn, plex):
@@ -255,10 +244,10 @@ class TestIdsTrackedFilesAndFileDates:
     ):
         assert library_movies(conn) == {}
         mock_plex.get_movie_items.return_value = [self._movie()]
-        prune = ScanEngine._remove_items_of_gone_libraries
+        restore = repository.restore_progress
 
-        def write_then_fail(engine, *args, **kwargs):
-            prune(engine, *args, **kwargs)
+        def write_then_fail(*args, **kwargs):
+            restore(*args, **kwargs)
             raise RuntimeError("boom")
 
         engine = ScanEngine(
@@ -269,7 +258,7 @@ class TestIdsTrackedFilesAndFileDates:
             secret_key="k",
         )
         with (
-            patch.object(ScanEngine, "_remove_items_of_gone_libraries", write_then_fail),
+            patch.object(repository, "restore_progress", write_then_fail),
             pytest.raises(RuntimeError, match="boom"),
         ):
             engine.sync_library()
@@ -469,7 +458,7 @@ class TestAWriteByAnotherConnection:
         assert outcomes[0] == "database is locked"
 
     @pytest.mark.parametrize("run", ["sync_library", "run_scan"])
-    @pytest.mark.parametrize("carry", ["carry_stranded_keeps", "carry_show_keeps"])
+    @pytest.mark.parametrize("carry", ["carry_show_keeps"])
     def test_cannot_change_the_keeps_while_they_are_carried(
         self, conn, db_path, mock_plex, monkeypatch, carry, run
     ):

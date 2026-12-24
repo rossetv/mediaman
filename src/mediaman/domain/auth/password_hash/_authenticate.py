@@ -51,9 +51,7 @@ def _short_circuit_authenticate(
     from mediaman.domain.auth.login_lockout import (
         is_locked_out,
         login_ip_key,
-        login_key,
         record_failure,
-        spelled_login_ip_key,
         take_login_turn,
     )
 
@@ -69,16 +67,7 @@ def _short_circuit_authenticate(
     # CPU. record_failure keeps acquiring the writer lock, which is
     # the price of the escalation property.
     key = login_ip_key(username, client_ip)
-    # A lock stored under the bare username predates per-IP keys, and one under
-    # the name as spelled predates case-folded keys; both still hold. They are
-    # only read: nothing writes those keys any more, so they cannot be extended
-    # and age out or are cleared by admin unlock. The refusal matches a per-IP
-    # lock, failure count included, so it reveals nothing.
-    if (
-        is_locked_out(conn, key)
-        or is_locked_out(conn, spelled_login_ip_key(username, client_ip))
-        or is_locked_out(conn, login_key(username))
-    ):
+    if is_locked_out(conn, key):
         record_failure(conn, key)
         logger.warning(
             "auth.account_locked user=%s ip=%s reason=lockout_active",

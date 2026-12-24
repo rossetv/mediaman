@@ -9,14 +9,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current
+from mediaman.domain.media_actions.requests import (
+    DOWNLOAD_ADMIN_LIMITER,
+    DOWNLOAD_IP_LIMITER,
+    _download_dedup,
+)
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.search import (
-    _DOWNLOAD_ADMIN_LIMITER,
-    _DOWNLOAD_IP_LIMITER,
-    _download_dedup,
-)
 from tests.helpers.fake_engine import FakeEngine
 
 # NOTE: this file deliberately keeps its own ``app`` / ``authed_client``
@@ -74,8 +74,8 @@ def _valid_body(media_type: str = "movie", tmdb_id: int = 42):
 
 
 def _setup_limiters():
-    _DOWNLOAD_ADMIN_LIMITER.reset()
-    _DOWNLOAD_IP_LIMITER.reset()
+    DOWNLOAD_ADMIN_LIMITER.reset()
+    DOWNLOAD_IP_LIMITER.reset()
     _download_dedup.clear()
 
 
@@ -92,7 +92,7 @@ class TestSearchDownloadRateLimit:
         assert resp.status_code == 200
 
     def test_eleventh_admin_request_in_window_returns_429(self, authed_client, engine):
-        for i in range(_DOWNLOAD_ADMIN_LIMITER._max_attempts):
+        for i in range(DOWNLOAD_ADMIN_LIMITER._max_attempts):
             _download_dedup.clear()  # prevent dedup firing
             resp = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=1000 + i))
             assert resp.status_code != 429, f"Rate limit fired too early (iteration {i})"

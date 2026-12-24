@@ -1509,7 +1509,7 @@ def _recommended_title(
     down = {title.casefold() for title in disliked}
     out.update(
         reason=rec.reason or None,
-        why=pick_why(rec.reason, rec.because_of, own=True, disliked=disliked),
+        why=pick_why(rec.reason, rec.because_of, disliked=disliked),
         ai_pick=True,
         because_of=[title for title in rec.because_of if title.casefold() not in down],
     )

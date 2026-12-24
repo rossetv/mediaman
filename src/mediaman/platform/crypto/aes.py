@@ -37,7 +37,7 @@ from ._aes_key import (
     CryptoInputError,
     _derive_aes_key_hkdf,
     _get_db_path,
-    _resolve_salt,
+    _load_or_create_salt,
     _salt_cache_pop,
 )
 from ._keyring import previous_secret_key
@@ -49,20 +49,11 @@ def encrypt_value(
     plaintext: str,
     secret_key: str,
     *,
-    conn: sqlite3.Connection | None = None,
-    salt: bytes | None = None,
+    conn: sqlite3.Connection,
     aad: bytes | None = None,
 ) -> str:
-    """Encrypt a string with AES-256-GCM using an HKDF-derived key.
-
-    Raises:
-        ValueError: If neither *conn* nor *salt* is provided — a salt source
-            is required to derive the encryption key.
-    """
-    resolved_salt = _resolve_salt(conn, salt)
-    if resolved_salt is None:
-        raise ValueError("encrypt_value requires a salt source — pass conn=... or salt=...")
-    key = _derive_aes_key_hkdf(secret_key, resolved_salt)
+    """Encrypt a string with AES-256-GCM using an HKDF-derived key."""
+    key = _derive_aes_key_hkdf(secret_key, _load_or_create_salt(conn))
     aesgcm = AESGCM(key)
     nonce = secrets.token_bytes(_GCM_NONCE_BYTES)
     ciphertext = aesgcm.encrypt(nonce, plaintext.encode(), aad)
@@ -73,8 +64,7 @@ def decrypt_value(
     encrypted: str,
     secret_key: str,
     *,
-    conn: sqlite3.Connection | None = None,
-    salt: bytes | None = None,
+    conn: sqlite3.Connection,
     aad: bytes | None = None,
 ) -> str:
     """Decrypt an AES-256-GCM v2 value produced by encrypt_value.
@@ -85,23 +75,18 @@ def decrypt_value(
     Args:
         encrypted: Base64url-encoded ciphertext.
         secret_key: Master ``MEDIAMAN_SECRET_KEY``.
-        conn: Optional SQLite connection — used to look up the per-install
-            HKDF salt.
-        salt: Optional explicit salt. Wins over ``conn``.
+        conn: SQLite connection — used to look up the per-install HKDF salt.
         aad: Optional Additional Authenticated Data — typically the
             settings row's key name.
 
     Raises:
         CryptoInputError: If *encrypted* is empty, exceeds the maximum
             ciphertext length, or is not valid base64url.
-        ValueError: On a v2-shaped ciphertext when no salt source is
-            supplied (neither *conn* nor *salt*) — a key-material
-            configuration error, distinct from an authentication failure.
         InvalidTag: When the ciphertext fails authentication under every
             accepted key.
     """
     try:
-        return _decrypt_with_key(encrypted, secret_key, conn=conn, salt=salt, aad=aad)
+        return _decrypt_with_key(encrypted, secret_key, conn=conn, aad=aad)
     except InvalidTag:
         previous = previous_secret_key()
         if previous is None:
@@ -109,7 +94,7 @@ def decrypt_value(
         # rationale: a settings ciphertext comes from the local DB, not from a
         # request, so which key opened it is no timing oracle worth hiding.
         try:
-            return _decrypt_with_key(encrypted, previous, conn=conn, salt=salt, aad=aad)
+            return _decrypt_with_key(encrypted, previous, conn=conn, aad=aad)
         except InvalidTag:
             raise InvalidTag() from None
 
@@ -118,8 +103,7 @@ def _decrypt_with_key(
     encrypted: str,
     secret_key: str,
     *,
-    conn: sqlite3.Connection | None = None,
-    salt: bytes | None = None,
+    conn: sqlite3.Connection,
     aad: bytes | None = None,
 ) -> str:
     """Decrypt *encrypted* under *secret_key* alone; same contract as decrypt_value."""
@@ -138,13 +122,7 @@ def _decrypt_with_key(
         raise CryptoInputError("decrypt_value: ciphertext is not valid base64") from exc
 
     if len(raw) >= 1 + _GCM_NONCE_BYTES + _GCM_TAG_BYTES and raw[:1] == _V2_PREFIX:
-        resolved_salt = _resolve_salt(conn, salt)
-        if resolved_salt is None:
-            # v2-shaped input but no key material — a programming/config
-            # error, not a tampered ciphertext. Raise a distinct ValueError
-            # (matching encrypt_value) rather than a misleading InvalidTag.
-            raise ValueError("decrypt_value requires a salt source — pass conn=... or salt=...")
-        key = _derive_aes_key_hkdf(secret_key, resolved_salt)
+        key = _derive_aes_key_hkdf(secret_key, _load_or_create_salt(conn))
         aesgcm = AESGCM(key)
         nonce = raw[1 : 1 + _GCM_NONCE_BYTES]
         ciphertext = raw[1 + _GCM_NONCE_BYTES :]

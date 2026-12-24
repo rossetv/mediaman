@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness, run_node
 from tests.unit.web._css import px, rgb, rules, style, text
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
@@ -17,9 +17,7 @@ HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
 def _run(scenario: str, arg: str | None = None):
     args = ("app", scenario) + ((arg,) if arg is not None else ())
-    result = run_node(HARNESS, *args, node_args=("--expose-internals",), timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, *args, node_args=("--expose-internals",), timeout=60)
 
 
 def test_a_film_resumes_by_ok_and_starts_over_from_nought_with_its_title_as_text() -> None:

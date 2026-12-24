@@ -57,8 +57,7 @@ _FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
 _DAILY_PICKS_AT = (4, 30)
 # The indexers about to expire are mailed at this hour of the same time zone.
 _EXPIRY_MAIL_HOUR = 9
-# A missed weekly run waits this long after a start: past the five-minute lease of a scan the
-# restart cut, and time for Plex to come up after the same reboot.
+# A missed weekly run waits this long after a start: time for Plex to come up after the same reboot.
 _CATCH_UP_AFTER_A_START = timedelta(minutes=10)
 # It ends in a mail, so it begins only between these hours of the scan's time zone.
 _CATCH_UP_FROM_HOUR, _CATCH_UP_UNTIL_HOUR = 9, 21
@@ -77,13 +76,6 @@ def _open_db_for_job() -> sqlite3.Connection:
     from mediaman.platform.db import get_db
 
     return get_db()
-
-
-def _remove_stale_dry_run_copies(conn: sqlite3.Connection) -> None:
-    # Imported here: the move's code is only needed for this one sweep.
-    from mediaman.domain.engine.migrate.service import remove_stale_dry_run_copies
-
-    remove_stale_dry_run_copies(conn)
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,7 +404,7 @@ def make_daily_picks(conn: sqlite3.Connection, secret_key: str) -> int:
     from mediaman.shared.settings_reader import ConfigDecryptError, get_bool_setting
     from mediaman.shared.time import now_utc
 
-    if not get_bool_setting(conn, "suggestions_enabled", default=True) or is_scan_running(conn):
+    if not get_bool_setting(conn, "suggestions_enabled", default=True) or is_scan_running():
         return 0
     if paused_until(conn, now_utc()) is not None:
         return 0
@@ -451,6 +443,17 @@ def _look_for_plex(conn: sqlite3.Connection, secret_key: str) -> None:
     on_fire.look_for_plex(conn, secret_key, now_utc())
 
 
+def _sweep_expired(conn: sqlite3.Connection) -> None:
+    """Delete the expired OAuth rows and used download links."""
+    from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
+    from mediaman.shared.time import now_utc
+    from mediaman.web.repository.download import purge_expired_download_tokens
+
+    sweep_oauth(conn)
+    # An hour's grace: a press checked just before its link expired may not have claimed it yet.
+    purge_expired_download_tokens(conn, now_iso=(now_utc() - timedelta(hours=1)).isoformat())
+
+
 def _register_maintenance_jobs(
     scheduler: BackgroundScheduler,
     *,
@@ -465,10 +468,8 @@ def _register_maintenance_jobs(
     all-jobs-or-no-jobs registration window is preserved.
     """
     from apscheduler.triggers.cron import CronTrigger
-    from apscheduler.triggers.date import DateTrigger
     from apscheduler.triggers.interval import IntervalTrigger
 
-    from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
     from mediaman.domain.downloads.request_updates import mail_request_updates
     from mediaman.domain.library.catalog import fill_title_meta
     from mediaman.domain.library.plex_link.sync import read_plays
@@ -489,9 +490,9 @@ def _register_maintenance_jobs(
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
     )
     scheduler.add_job(
-        lambda: sweep_oauth(_open_db_for_job()),
+        lambda: _sweep_expired(_open_db_for_job()),
         IntervalTrigger(minutes=10),
-        id="sweep_oauth",
+        id="sweep_expired",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
@@ -547,14 +548,6 @@ def _register_maintenance_jobs(
         coalesce=True,
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
         next_run_time=datetime.now(UTC) + _SOON_AFTER_A_START,
-    )
-    # Once after a start: a dry run killed part-way leaves a copy of the whole database behind.
-    scheduler.add_job(
-        lambda: _remove_stale_dry_run_copies(_open_db_for_job()),
-        DateTrigger(run_date=datetime.now(UTC) + _SOON_AFTER_A_START),
-        id="remove_stale_dry_run_copies",
-        replace_existing=True,
-        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
     )
     # Admins are mailed as the month's AI spending nears its cap, and again at it.
     scheduler.add_job(

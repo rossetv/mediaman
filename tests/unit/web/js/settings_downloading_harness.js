@@ -398,7 +398,7 @@ const scenarios = {
   },
 
   async shutFolder() {
-    const away = problem('library_away', { kinds: ['movie'], path: '/media/films', id: null, asks: { folder: 'films', page: 'settings/files/library-1', unwritable: true },
+    const away = problem('library_away', { kinds: ['movie'], path: '/media/films', id: null, asks: { folder: 'films', page: 'settings/files/library-1' },
       text: 'The folder takes no writing.' });
     const p = await page(body([away], { libraries: [{ kind: 'movie', folder: '/media/films', more: 0, state: 'library_away' }] }));
     return { card: p.card().textContent, file: Array.from(p.all('[data-group="file"] .yo-row__sub')).map((n) => n.textContent),

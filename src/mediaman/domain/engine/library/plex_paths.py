@@ -16,12 +16,7 @@ from collections.abc import Callable
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import on_disk, plex_folders
-from mediaman.domain.engine.library.plex_folders import (
-    Decisions,
-    Library,
-    plex_folder,
-    posix,
-)
+from mediaman.domain.engine.library.plex_folders import Decisions, Library, posix
 from mediaman.domain.engine.library.plex_folders import under as _under
 from mediaman.shared.evicted import NOT_EVICTED, has_titles
 from mediaman.shared.settings_reader import get_setting
@@ -32,28 +27,6 @@ LOCATIONS_KEY = "setup_plex_locations"
 DECIDED_KEY = "plex_folders_decided"
 #: How long someone who waits gives a disk to say what a folder is.
 _LIVE_SECONDS = 2.0
-
-__all__ = [
-    "DECIDED_KEY",
-    "LOCATIONS_KEY",
-    "ToPlex",
-    "as_mediaman_sees",
-    "decided",
-    "found_mapper",
-    "in_force",
-    "is_in_library",
-    "is_plexs_word",
-    "libraries",
-    "locations",
-    "lost",
-    "may_hold",
-    "path_mapper",
-    "placed",
-    "plex_folder",
-    "posix",
-    "recorded",
-    "stored_mapper",
-]
 
 
 def locations(conn: sqlite3.Connection) -> dict[str, list[str]]:

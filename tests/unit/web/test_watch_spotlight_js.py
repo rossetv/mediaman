@@ -3,19 +3,15 @@ what makes it wait, what stops it, the order of its picks, and how it is named t
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
-from typing import Any
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_spotlight_harness.js"
 
 
-def _run(scenario: str) -> Any:
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_it_keeps_turning_by_itself_round_and_round() -> None:

@@ -152,7 +152,6 @@ const NONE = { configured: true, start_in: 0, link: null, attempt: null };
 const BOB = { id: 3, username: '<i>bob</i>', linked_at: '2026-03-01T12:00:00Z' };
 const CAT = { id: 4, username: 'cat', linked_at: '2026-03-01T12:00:00Z' };
 const LINK = { name: 'amy', linked_at: '2026-03-01T12:00:00Z', last_read_at: null, reading: true };
-answers['GET /api/users/plex-links'] = [{ links: [] }];
 answers['POST /api/account/plex/cancel'] = [{ signed_out: true }];
 
 at('plex-start').textContent = 'Link Plex account';

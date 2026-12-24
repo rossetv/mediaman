@@ -127,24 +127,6 @@ class EpisodeGroup:
 
 
 @dataclass(frozen=True, slots=True)
-class FoundEpisode:
-    """An episode /find matched by its TVDB id."""
-
-    series_tmdb_id: int
-    tmdb_episode_id: int
-    season_number: int
-    episode_number: int
-
-
-@dataclass(frozen=True, slots=True)
-class FindResult:
-    """What /find holds for a TVDB id: a series, an episode, both or neither."""
-
-    series_tmdb_id: int | None = None
-    episodes: tuple[FoundEpisode, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class NamedTitle:
     """A series or a film a search by name gives."""
 
@@ -340,15 +322,6 @@ class TmdbMetadataClient:
             )
         except (ValueError, TypeError) as exc:
             raise TmdbResponseError(f"TMDB's series {tmdb_id} was unusable: {exc}") from None
-
-    def latest_seasons(self, tmdb_id: int, count: int = 1) -> tuple[SeasonInfo, ...]:
-        """The last *count* regular seasons TMDB lists for the series, with their episodes
-        (tvdb_episode_id not fetched, as in ``series``): two calls however long the series
-        is. Only these seasons come back, so this is never a whole series."""
-        if count < 1:
-            raise ValueError(f"count must be at least 1: {count}")
-        regular = sorted(n for n in _season_numbers(self._get(f"/tv/{tmdb_id}")) if n > 0)
-        return self._seasons(tmdb_id, regular[-count:])
 
     def tvdb_episode_ids(
         self, tmdb_id: int, episodes: Iterable[tuple[int, int]]
@@ -546,10 +519,10 @@ class TmdbMetadataClient:
             episodes=tuple(episodes),
         )
 
-    def find_by_tvdb(self, tvdb_id: int) -> FindResult:
-        """What TMDB holds for a TVDB id: the series and the episodes it matches."""
+    def find_by_tvdb(self, tvdb_id: int) -> int | None:
+        """The id of the series TMDB holds for a TVDB id, or None."""
         payload = self._get(f"/find/{tvdb_id}", {"external_source": "tvdb_id"})
-        series = next(
+        return next(
             (
                 found
                 for entry in dicts_in(payload, "tv_results")
@@ -557,15 +530,6 @@ class TmdbMetadataClient:
             ),
             None,
         )
-        episodes: list[FoundEpisode] = []
-        for entry in dicts_in(payload, "tv_episode_results"):
-            show_id = _positive(entry.get("show_id"))
-            episode_id = _positive(entry.get("id"))
-            season = _int(entry.get("season_number"))
-            number = _positive(entry.get("episode_number"))
-            if show_id and episode_id and season is not None and number:
-                episodes.append(FoundEpisode(show_id, episode_id, season, number))
-        return FindResult(series_tmdb_id=series, episodes=tuple(episodes))
 
     def _seasons(self, tmdb_id: int, numbers: list[int]) -> tuple[SeasonInfo, ...]:
         payloads: dict[int, Mapping[str, Any]] = {}

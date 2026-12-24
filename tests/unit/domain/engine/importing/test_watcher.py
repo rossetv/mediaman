@@ -411,26 +411,6 @@ def test_the_first_round_removes_a_download_an_earlier_process_refused(
     assert not folder.exists() and client.removed == client.finished
 
 
-@pytest.mark.parametrize("listed", [True, False])
-def test_a_download_an_earlier_version_held_for_a_person_goes_at_the_first_round(
-    conn, lib, client, make, listed
-):
-    """Listed by the client still, or only its folder is there."""
-    folder = _movie_job_folder(lib, "trk-a")
-    grab = _ended_grab(
-        conn,
-        "trk-a",
-        11,
-        "completed",
-        "held",
-        error="mediaman couldn’t place the video in this download: x",
-    )
-    path = "/downloads/.mediaman-incoming/mm-movies/trk-a"
-    client.finished = [_done(path, tracking="trk-a", category="mm-movies")] if listed else []
-    make(hand_over=_looking(conn, lambda _p: 3000.0)).poll()
-    assert state.get_grab(conn, grab)["state"] == "failed" and not folder.exists()
-
-
 def _look_through(w):
     """The first round, and the next once what it had looked through is found worthless."""
     w.poll()
@@ -2874,7 +2854,7 @@ def test_try_again_on_a_disk_that_is_away_changes_nothing_and_imports_at_once_wh
     films = _Films(conn, tmp_path, client, move=move)
     searched: list[object] = []
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, grabber=None, workers=None, slots={},
+        connect=lambda: conn, grabber=None, slots={},
         runner=SimpleNamespace(retry_later=lambda *a, **_k: searched.append(a)),  # type: ignore[arg-type]
         watcher=films.watcher, client_for=lambda: client,
         mapper=PathMapper([("/films", str(films.root))]),
@@ -3322,51 +3302,6 @@ def _hold_many(conn, films, root, held_for):
             conn.commit()
         failures.hold(conn, gid, why, now=NOW)
         films.client.finished.append(_done(folder, tracking=name, category="mm-movies"))
-
-
-def _waiting(conn, title, at=NOW, *, kind="movie", through=("completed", "held")):
-    """A finished download that waits to be imported, which the client lists no more."""
-    if kind == "movie":
-        what = {"title_id": (movie := store.add_movie(conn, tmdb_id=9000, title="Waits", now=NOW))}
-        what["movie_id"] = movie
-    else:
-        what = {"title_id": (show := store.add_series(conn, tmdb_id=9000, title="Waits", now=NOW))}
-        what["episode_ids"] = [store.add_episode(conn, show, 1, 1)]
-    gid = state.begin_grab(
-        conn, tracking_id="waits", kind=kind, release_title=title, origin="press", now=at, **what
-    )
-    for step in through:
-        state.set_grab_state(conn, gid, step, at)
-    return gid
-
-
-@pytest.fixture
-def unplugged(conn, lib, tmp_path):
-    """Takes away the disk of the library, which mediaman has seen there, and leaves *bare* of it;
-    what it answers puts the disk back."""
-    root, away = lib[0], tmp_path / "unplugged"
-    (root / "Some Film").mkdir()
-    store.add_root_folder(conn, "movie", str(root), NOW)
-    presence.note_seen(conn, mark_root)
-
-    def unplug(bare):
-        root.rename(away)
-        if bare != "nothing":
-            (root / ".mediaman-incoming" / "mm-movies" if bare == "its folders" else root).mkdir(
-                parents=True
-            )
-
-        def plug():
-            shutil.rmtree(root, ignore_errors=True)
-            away.rename(root)
-
-        return plug
-
-    return unplug
-
-
-def _raises():
-    raise DownloadClientError("no answer")
 
 
 def _stopped(films):

@@ -35,14 +35,6 @@ class XemError(Exception):
     """Base of every error this module raises."""
 
 
-class XemRateLimitedError(XemError):
-    """XEM's request limit is reached; retry_after is its Retry-After in seconds, if sent."""
-
-    def __init__(self, message: str, retry_after: float | None = None) -> None:
-        super().__init__(message)
-        self.retry_after = retry_after
-
-
 class XemResponseError(XemError):
     """XEM answered with something that is not the data asked for."""
 
@@ -159,8 +151,8 @@ class XemClient:
                 headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
                 max_bytes=_MAX_BYTES,
             )
-        except SafeHTTPRateLimited as exc:
-            raise XemRateLimitedError("XEM's request limit is reached", exc.retry_after) from None
+        except SafeHTTPRateLimited:
+            raise XemError("XEM's request limit is reached") from None
         except SafeHTTPError as exc:
             raise XemError(f"XEM request failed ({exc.status_words})") from None
         except (SSRFRefused, requests.RequestException) as exc:

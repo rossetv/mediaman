@@ -313,8 +313,8 @@ def _reconcile_delete_intents_in_background(started_before: str, secret_key: str
     # rationale: runs on a daemon thread; an exception here must be logged,
     # never allowed to propagate out of the thread.
     try:
-        from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
         from mediaman.platform.db import close_db, get_db
+        from mediaman.platform.storage import configured_delete_roots
         from mediaman.web.repository.delete_intents import (
             build_verify_gone,
             reconcile_pending_delete_intents,
@@ -324,18 +324,11 @@ def _reconcile_delete_intents_in_background(started_before: str, secret_key: str
         try:
             if conn.execute("SELECT 1 FROM delete_intents WHERE completed_at IS NULL").fetchone():
                 _wait_for_engine()
-            try:
-                delete_roots = read_delete_allowed_roots_setting(conn)
-            except Exception:
-                # Without roots the reconcile only skips the on-disk check; it
-                # must still close the intents it can.
-                logger.exception("could not read delete roots; reconciling without them")
-                delete_roots = []
             reconciled = reconcile_pending_delete_intents(
                 conn,
                 verify_gone=build_verify_gone(conn),
                 started_before=started_before,
-                delete_roots=delete_roots,
+                delete_roots=configured_delete_roots(),
                 secret_key=secret_key,
             )
         finally:

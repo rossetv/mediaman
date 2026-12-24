@@ -34,14 +34,6 @@ from .everyday_home import NOW, Home, Post, post
 DAY = timedelta(days=1)
 
 
-@pytest.fixture
-def home(conn, monkeypatch, tmp_path):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    made = Home(conn, monkeypatch, tmp_path)
-    yield made
-    made.close()
-
-
 class Job(NamedTuple):
     #: Puts the title in the home and returns what is searched for.
     library: Callable[[Home], Unit]
@@ -172,10 +164,6 @@ def _season_under_way(home):
 
 def _anime_post(number, version="", group="Subs"):
     return f"[{group}] Example Anime - {number}{version} (1080p) [WEB-DL]"
-
-
-def _xfail(reason: str):
-    return pytest.mark.xfail(strict=True, reason=reason)
 
 
 def _job(name: str, job: Job, *marks):
@@ -601,8 +589,8 @@ def _engine(home, monkeypatch):
     runner, _, grabber = home.parts
     engine = LiveEngine(
         RuntimeParts(
-            mode="on", connect=lambda: home.conn, runner=runner, grabber=grabber,
-            watcher=None, workers=None, client_for=lambda: None,
+            connect=lambda: home.conn, runner=runner, grabber=grabber,
+            watcher=None, client_for=lambda: None,
             mapper=PathMapper([]), slots=home.slots, indexer_status=home.status,
         ),
         clock=home.clock,

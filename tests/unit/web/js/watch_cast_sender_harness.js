@@ -1571,7 +1571,7 @@ const scenarios = {
       page.replies['/api/cast/stream'] = (body) => {
         n += 1;
         return Promise.resolve({
-          stream_id: 'st' + n, url: ticket(n) + 'index.m3u8', master_url: ticket(n) + 'master.m3u8', duration_s: 2000,
+          stream_id: 'st' + n, url: ticket(n) + 'index.m3u8', duration_s: 2000,
           quality: body.quality, subtitle: body.subtitle, subtitle_burned: !body.text_tracks,
           subtitle_vtt: body.text_tracks ? ticket(n) + 'subtitles/' + body.subtitle + '.vtt' : null,
           text_subtitles: body.text_tracks ? ['35', '36'] : [], text_subtitles_windowed: body.text_tracks ? ['35'] : [],

@@ -212,19 +212,6 @@ def test_a_portrait_is_made_again_only_when_due(made_days_ago, same, noted, due)
     assert tp.needs_portrait(stored, "f1" if same else "f2", NOW, {}) is due
 
 
-@pytest.mark.parametrize("same", [False, True])
-def test_a_style_chosen_since_a_portrait_kept_without_its_choices_has_it_made_again(same):
-    stored = tp.Stored(
-        portrait=tp.parse_portrait(_portrait()),
-        made_at=_ago(days=2),
-        fingerprint="f1",
-        chosen_at=_ago(days=1),
-    )
-
-    # Whether its history changed or not, as the update is owed either way.
-    assert tp.needs_portrait(stored, "f1" if same else "f2", NOW, {"quiet": 1}) is True
-
-
 @pytest.mark.parametrize(("cleared", "made"), [(True, True), (False, False)])
 def test_an_update_asked_for_is_made_once_a_cleared_style_changed_what_it_is_from(
     conn, model, monkeypatch, freezer, cleared, made
@@ -297,17 +284,6 @@ def test_no_update_is_owed_of_someone_left_with_no_history_to_make_one_from(conn
 
     assert tp.update_owed(conn, "amy", tp.read_portrait(conn, "amy")) is False
     assert tp.make_portrait(conn, "amy", later, secret_key="k") is False
-
-
-def test_the_newest_choice_of_a_style_is_read_with_the_portrait(conn):
-    conn.execute(
-        "INSERT INTO taste_portraits (user_id, note) VALUES (?, 'hi')", (_uid(conn, "amy"),)
-    )
-    conn.commit()
-    for name, when in (("amy", NOW - timedelta(hours=2)), ("amy", NOW), ("bob", NOW)):
-        styles.set_choice(conn, _uid(conn, name), f"k-{when.hour}", "K", (), 1, when)
-
-    assert tp.read_portrait(conn, "amy").chosen_at == NOW.isoformat()
 
 
 def test_someone_without_a_portrait_has_one_made_and_kept(conn, model):

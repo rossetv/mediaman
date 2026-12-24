@@ -149,16 +149,8 @@ def test_component_primitives_present():
         ".btn--danger",
         ".btn--accent-soft",
         ".pill",
-        ".pill--movie",
-        ".pill--tv",
-        ".pill--anime",
         ".pill--kept",
-        ".pill--stale",
-        ".pill--queued",
-        ".pill--neutral",
         ".fpill",
-        ".fpill--movie",
-        ".fpill--tv",
         ".card",
         ".card--bordered",
         ".watch-all__filters",
@@ -169,7 +161,6 @@ def test_component_primitives_present():
         ".conn",
         ".hist",
         ".empty",
-        ".eyebrow",
         ".modal-backdrop",
         ".modal-sheet",
     )
@@ -311,15 +302,10 @@ def test_components_macros_importable():
     components = _tpl("_components.html")
     for macro in (
         "macro btn(",
-        "macro pill(",
         "macro fpill(",
         "macro setg_card(",
         "macro setg_row(",
-        "macro tog(",
-        "macro inp(",
-        "macro conn(",
         "macro empty(",
-        "macro eyebrow(",
     ):
         assert macro in components, f"missing macro: {macro}"
 

@@ -18,8 +18,6 @@ class TestBuildItem:
             poster_url="https://example.com/poster.jpg",
             state="downloading",
             progress=67,
-            eta="~12 min remaining",
-            size_done="4.2 GB",
             size_total="6.3 GB",
         )
         assert item["id"] == "engine:Dune"
@@ -42,44 +40,12 @@ class TestBuildItem:
             poster_url="",
             state="downloading",
             progress=72,
-            eta="~20 min remaining",
-            size_done="3.4 GB",
             size_total="4.7 GB",
             episodes=episodes,
         )
         assert item["media_type"] == "series"
         assert len(item["episodes"]) == 2
         assert item["episodes"][0]["state"] == "ready"
-
-    def test_upcoming_item_has_release_label(self):
-        item = build_item(
-            dl_id="engine:FutureFilm",
-            title="Future Film",
-            media_type="movie",
-            poster_url="",
-            state="upcoming",
-            progress=0,
-            eta="",
-            size_done="",
-            size_total="",
-            release_label="Releases 14 Jun 2099",
-        )
-        assert item["state"] == "upcoming"
-        assert item["release_label"] == "Releases 14 Jun 2099"
-
-    def test_default_release_label_is_empty(self):
-        item = build_item(
-            dl_id="engine:Dune",
-            title="Dune",
-            media_type="movie",
-            poster_url="",
-            state="downloading",
-            progress=50,
-            eta="",
-            size_done="",
-            size_total="",
-        )
-        assert item["release_label"] == ""
 
 
 class TestHeroSelection:
@@ -92,8 +58,6 @@ class TestHeroSelection:
                 poster_url="",
                 state="downloading",
                 progress=50,
-                eta="",
-                size_done="",
                 size_total="",
             )
         ]
@@ -111,8 +75,6 @@ class TestHeroSelection:
                 poster_url="",
                 state="searching",
                 progress=0,
-                eta="",
-                size_done="",
                 size_total="",
             ),
             build_item(
@@ -122,8 +84,6 @@ class TestHeroSelection:
                 poster_url="",
                 state="downloading",
                 progress=30,
-                eta="",
-                size_done="",
                 size_total="",
             ),
             build_item(
@@ -133,8 +93,6 @@ class TestHeroSelection:
                 poster_url="",
                 state="downloading",
                 progress=80,
-                eta="",
-                size_done="",
                 size_total="",
             ),
         ]
@@ -152,8 +110,6 @@ class TestHeroSelection:
                 poster_url="",
                 state="searching",
                 progress=0,
-                eta="",
-                size_done="",
                 size_total="",
             ),
             build_item(
@@ -163,16 +119,9 @@ class TestHeroSelection:
                 poster_url="",
                 state="searching",
                 progress=0,
-                eta="",
-                size_done="",
                 size_total="",
             ),
         ]
         hero, rest = select_hero(items)
         assert hero["id"] == "r:A"
         assert len(rest) == 1
-
-    def test_empty_queue_returns_none(self):
-        hero, rest = select_hero([])
-        assert hero is None
-        assert rest == []

@@ -35,14 +35,12 @@ from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_
 from mediaman.domain.ai import claude
 from mediaman.domain.ai import client as openai_client
 from mediaman.domain.ai.call import PROVIDER_NAMES, get_provider
-from mediaman.domain.ai.models import current_model
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.engine.current import DOWNLOADS_OFF
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.platform.rate_limit import get_client_ip
@@ -55,6 +53,7 @@ from mediaman.platform.rate_limit.instances import (
 )
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER as _SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import (
+    configured_delete_roots,
     delete_state,
     disk_usage_allowed_roots,
     resolve_safe_readonly_path,
@@ -124,9 +123,6 @@ _KEY_REFUSED: dict[str, Callable[[sqlite3.Connection, str], bool]] = {
     "anthropic": claude.key_refused,
 }
 
-#: The model settings, read back as the model that replaced a saved one.
-MODEL_KEYS = ("openai_model", "openai_search_model", "anthropic_model", "anthropic_search_model")
-
 
 @router.get("/api/settings")
 def api_get_settings(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
@@ -150,9 +146,6 @@ def api_get_settings(request: Request, admin: str = Depends(get_current_admin)) 
             message="Saved secrets couldn’t be read. Check the secret key.",
         )
     settings = _mask_encrypted_keys(plain, enc_keys)
-    for key in MODEL_KEYS:
-        if isinstance(settings.get(key), str):
-            settings[key] = current_model(str(settings[key]))
     return JSONResponse(settings)
 
 
@@ -258,7 +251,7 @@ def _persist_settings(
         _read_owed_plex(request, admin)
     if SCHEDULE_SETTING_KEYS.intersection(written):
         try:
-            reschedule_scan_jobs(conn, request.app.state.db_path, secret_key)
+            reschedule_scan_jobs(conn, secret_key)
         # rationale: the save is already committed and the scheduler reads it at the next restart.
         except Exception:
             logger.warning("settings.reschedule_failed", exc_info=True)
@@ -300,8 +293,8 @@ def _merge_disk_thresholds(
 ) -> dict[str, object] | None:
     """Return the stored thresholds with *sent* laid over them, or None when nothing was sent.
 
-    A library that was not sent keeps its entry; only one sent with neither a path nor a
-    threshold removes it. The threshold is kept as it was stored: nothing reads it.
+    A library that was not sent keeps its entry; one sent replaces it, and only one sent with
+    neither a path nor a threshold removes it. Nothing reads the threshold.
     """
     if not sent:
         return None
@@ -810,7 +803,7 @@ def api_disk_usage(
         return respond_err("not_allowed", status=403, message="This page may not read this folder.")
     if usage is _MISSING:
         return respond_err("not_found", status=404, message="Folder not found.")
-    roots = read_delete_allowed_roots_setting(get_db(), quiet=True)
+    roots = configured_delete_roots()
     states = _delete_checks.read_all(files, lambda folder: delete_state(folder, roots))
     deletable = {folder: state for folder, state in states.items() if state is not None}
     return JSONResponse({**usage, "deletable": deletable})

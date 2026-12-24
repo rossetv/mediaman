@@ -1,5 +1,5 @@
 """The admin's actions in the storage panel: allow more to be evicted today, have a disk
-eviction stopped on checked again, and have read what changed with the upgrade."""
+eviction stopped on checked again."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import rate_limit
-from mediaman.web.repository.dashboard import mark_upgrade_notice_seen
 from mediaman.web.responses import respond_err, respond_ok
 
 logger = logging.getLogger(__name__)
@@ -41,12 +40,11 @@ class _LimitSeen(BaseModel):
 
 
 class _AllowBody(_DiskBody):
-    #: The limit notice's own ``seen``; a page that sends none was drawn by an older version.
-    seen: _LimitSeen | None = None
+    seen: _LimitSeen
 
 
 @router.post("/api/eviction/allow")
-@rate_limit(_ALLOW_LIMITER, key="actor")
+@rate_limit(_ALLOW_LIMITER)
 def api_eviction_allow(
     request: Request, body: _AllowBody, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
@@ -61,11 +59,11 @@ def api_eviction_allow(
         )
     if body.disk_key not in {d.disk_key for d in library_disks(conn)}:
         return respond_err("unknown_disk", status=404, message="No library disk has that path.")
-    seen = LimitState(**body.seen.model_dump()) if body.seen else None
-    allowed = allow_more_today(conn, body.disk_key, seen=seen, actor=admin) if seen else None
+    seen = LimitState(**body.seen.model_dump())
+    allowed = allow_more_today(conn, body.disk_key, seen=seen, actor=admin)
     if allowed is None:
         now = limit_states(conn)[body.disk_key]
-        more = seen is not None and seen.day == now.day and now.allowed_bytes > seen.allowed_bytes
+        more = seen.day == now.day and now.allowed_bytes > seen.allowed_bytes
         return respond_err(
             "limit_changed",
             status=409,
@@ -86,7 +84,7 @@ _CHECK_LIMITER = RateLimiter(max_attempts=5, window_seconds=60, max_per_day=50, 
 
 
 @router.post("/api/eviction/check-again")
-@rate_limit(_CHECK_LIMITER, key="actor")
+@rate_limit(_CHECK_LIMITER)
 def api_eviction_check_again(
     request: Request, body: _DiskBody, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
@@ -101,9 +99,3 @@ def api_eviction_check_again(
         )
     logger.info("eviction.check_again user=%s", _sanitise_log_field(admin))
     return respond_ok({"disk": body.disk_key, "rise_bytes": checked.rise_bytes})
-
-
-@router.post("/api/eviction/upgrade-notice/seen")
-def api_eviction_upgrade_notice_seen(admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """Mark the notice shown once after the upgrade as read, for every admin."""
-    return respond_ok({"seen": mark_upgrade_notice_seen(get_db())})

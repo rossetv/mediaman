@@ -74,12 +74,12 @@ from mediaman.domain.library.scanner.removal import (
     forget_gone,
     plan_removal,
 )
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.library.scanner.repository.scheduled_actions import is_latest_audit
 from mediaman.platform.db import write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import (
     DeletionRefused,
+    configured_delete_roots,
     delete_tracked_files,
     remove_empty_folders,
     same_file,
@@ -627,7 +627,7 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str
             _fail_delete_intent(conn, intent_id, media_id, detail, said)
             return True
         engine = current.engine()
-        roots = read_delete_allowed_roots_setting(conn)
+        roots = configured_delete_roots()
         try:
             plan = _work_out(conn, engine, found, roots, recorded=files)
             # One not on the disk may have been moved: that it is another's says nothing then.
@@ -877,7 +877,7 @@ def _require_admin(role: str) -> None:
 
 
 def _require_moved_in(conn: sqlite3.Connection) -> None:
-    if library_still_in_arr(conn):
+    if library_still_in_arr():
         raise DeleteRefused(MOVE_IN_FIRST, error="library_not_moved_in")
 
 
@@ -1452,7 +1452,7 @@ def _delete_all(
     with deleting(plan.ids) as mine:
         if not mine:
             raise DeleteRefused("It is already being deleted.", error="already_deleting")
-        roots = read_delete_allowed_roots_setting(conn)
+        roots = configured_delete_roots()
         removal = _work_out(conn, engine, found, roots)
         # Somebody may have asked for a season since the person was told the show ends.
         if plan.ends_following and _still_followed(conn, engine, removal, found, username):

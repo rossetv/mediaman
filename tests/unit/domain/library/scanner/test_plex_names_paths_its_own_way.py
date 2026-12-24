@@ -142,8 +142,8 @@ class House:
 def house(conn, tmp_path, monkeypatch):
     made = House(conn, tmp_path / "media")
     parts = RuntimeParts(
-        mode="on", connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
-        grabber=None, watcher=None, workers=None, client_for=lambda: None,
+        connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
+        grabber=None, watcher=None, client_for=lambda: None,
         mapper=PathMapper([]), slots={},
     )  # fmt: skip
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(made.media))

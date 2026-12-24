@@ -3,21 +3,17 @@ one another, run under node against a fake DOM, and the one rule that stops the 
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
+from functools import partial
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "page_hold_harness.js"
 CSS_DIR = Path(__file__).resolve().parents[3] / "src" / "mediaman" / "web" / "static" / "css"
 
 
-def _run(scenario: str):
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=20
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_the_scrollbar_s_width_is_held_until_the_last_of_two_dialogs_has_closed() -> None:

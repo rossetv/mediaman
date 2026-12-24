@@ -315,5 +315,5 @@ def test_a_title_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
     conn.commit()
     [theirs] = _rows(admin)
 
-    assert mine["asks"] == {"folder": "films", "page": page, "unwritable": False}
-    assert theirs["asks"] == {"folder": "films", "page": "", "unwritable": False}
+    assert mine["asks"] == {"folder": "films", "page": page}
+    assert theirs["asks"] == {"folder": "films", "page": ""}

@@ -10,10 +10,10 @@ from __future__ import annotations
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import cast
 
-from mediaman.domain.downloads.format import build_episode_summary, build_item
+from mediaman.domain.downloads.format import build_item
 from mediaman.domain.downloads.format._parsing import format_relative_time
 from mediaman.domain.downloads.format._types import (
     ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
@@ -34,7 +34,7 @@ from mediaman.domain.engine.api import (
     TitleStatus,
 )
 from mediaman.domain.library.catalog import whole_status
-from mediaman.shared.format import format_bytes, format_day_month, time_left
+from mediaman.shared.format import format_bytes
 
 #: What every id of a card the engine gives begins with.
 ID_PREFIX = "engine:"
@@ -112,13 +112,6 @@ def _download_card(q: QueueItem) -> DownloadItem:
         ]
     seconds = q.seconds_left
     minutes = None if seconds is None else seconds // 60
-    eta = (
-        "Post-processing…"
-        if state == "almost_ready"
-        else ""
-        if minutes is None
-        else time_left(minutes)
-    )
     item = build_item(
         dl_id=ID_PREFIX + q.ref,
         title=q.title,
@@ -126,13 +119,9 @@ def _download_card(q: QueueItem) -> DownloadItem:
         poster_url="",
         state=state,
         progress=progress,
-        eta=eta,
         minutes_left=minutes,
-        size_done=format_bytes(q.size_bytes - max(q.remaining_bytes, 0)),
         size_total=format_bytes(q.size_bytes),
         episodes=episodes,
-        episode_summary=build_episode_summary(episodes) if episodes else "",
-        has_pack=bool(episodes) and len(q.episodes) > 1,
         added_at=_epoch(q.added_at),
         kind=_media_type(q.key),
         attention=q.attention,
@@ -171,11 +160,8 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         poster_url="",
         state="searching",
         progress=0,
-        eta="",
-        size_done="",
         size_total="",
         search_count=count,
-        last_search_ts=last,
         searching_since=since,
         search_hint=hint,
         abandon_visible=since > 0 and now - since >= ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
@@ -248,8 +234,6 @@ def not_out_yet(engine: Engine, queue: Iterable[QueueItem], today: date) -> set[
 
 
 def _upcoming_card(entry: CalendarEntry) -> DownloadItem:
-    day = format_day_month(datetime(entry.date.year, entry.date.month, entry.date.day, tzinfo=UTC))
-    word = "Releases" if entry.key.kind == "movie" else "Premieres"
     item = build_item(
         dl_id=_search_id(entry.key),
         title=entry.title,
@@ -257,10 +241,7 @@ def _upcoming_card(entry: CalendarEntry) -> DownloadItem:
         poster_url="",
         state="upcoming",
         progress=0,
-        eta="",
-        size_done="",
         size_total="",
-        release_label=f"{word} {day}",
         kind=_media_type(entry.key),
     )
     cast(dict[str, object], item)["entry"] = entry

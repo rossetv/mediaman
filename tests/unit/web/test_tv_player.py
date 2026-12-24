@@ -5,21 +5,17 @@ from __future__ import annotations
 
 import json
 import re
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness, run_node
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(
-        HARNESS, "player", scenario, *args, node_args=("--expose-internals",), timeout=60
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, "player", node_args=("--expose-internals",), timeout=60)
 
 
 def test_the_controls_offer_tracks_and_the_next_episode_only_where_there_are_some() -> None:

@@ -114,4 +114,4 @@ def set_known_device(
         expires_at=int(now_utc().timestamp()) + _MAX_AGE,
         secret_key=secret_key,
     )
-    set_device_cookie(response, token, secure=is_request_secure(request), max_age=_MAX_AGE)
+    set_device_cookie(response, token, secure=is_request_secure(), max_age=_MAX_AGE)

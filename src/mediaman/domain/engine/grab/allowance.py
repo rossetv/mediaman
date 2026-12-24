@@ -93,7 +93,7 @@ def room_after_removals(
 
     cfg = read_eviction_config(conn)
     row = conn.execute(_ROOT_OF[unit.kind], (unit.title_id,)).fetchone()
-    if cfg.mode != "on" or row is None or library_still_in_arr(conn):
+    if cfg.mode != "on" or row is None or library_still_in_arr():
         return lambda _slots: -1
     rooms = Rooms(conn)
     ways = rooms.ways(row["path"], row["kind"])

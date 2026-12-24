@@ -8,11 +8,10 @@ from datetime import date, timedelta
 
 import pytest
 
-from mediaman.domain.engine import restart, state
+from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.numbering import plan_refresh
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
-from mediaman.domain.engine.metadata.tvmaze import TvmazeShow
 from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo, SeriesInfo
 
 DAY = timedelta(days=1)
@@ -284,19 +283,6 @@ def test_nights_a_refresh_before_could_not_place_get_their_place(show):
     assert all(r["monitored"] for r in store.list_episodes(show.conn, show.id))
 
 
-def test_nights_an_older_version_held_back_keep_no_later_one_out_after_the_start(show):
-    show.adopt(8)
-    _show_only(show, range(9, 12))
-    show.conn.execute(
-        "UPDATE engine_episodes SET numbering_review = 1, review_reason = ? WHERE season_number = 12",
-        (store.NOT_PLACED,),
-    )
-    show.conn.commit()
-    restart.reconcile(show.conn, now=NOW)
-    show.refresh()
-    assert show.rows() == show.expected()
-
-
 @pytest.mark.parametrize("whole", [False, True], ids=["one night", "the season"])
 def test_what_a_person_stopped_wanting_stays_so_when_it_gets_its_place(show, whole):
     show.adopt(8)
@@ -355,7 +341,7 @@ def _refresh_from_the_sources(show) -> None:
 
     class Tvmaze:
         def lookup(self, **_ids):
-            return TvmazeShow(tvmaze_id=77, title="Made Up Tonight")
+            return 77
 
         def episodes(self, _id):
             return show.tvmaze()

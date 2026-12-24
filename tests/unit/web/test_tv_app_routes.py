@@ -34,7 +34,7 @@ from mediaman.web.routes import downloads_strip, poster, tv_app
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.users.sessions import router as sessions_router
 from mediaman.web.routes.watch import stream_api
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.factories import insert_media_item
 from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
 from tests.unit.web.test_tv_device_app import App, _with_thumb, amy, bob, home, tv  # noqa: F401
@@ -52,8 +52,6 @@ _ROUTES = [
     ("get", "app/title/movie-101", None),
     ("get", "app/title/show-300/season/1", None),
     ("get", "app/person/31", None),
-    ("post", "app/keep", {"media_item_id": "101", "days": 7}),
-    ("post", "app/unkeep", {"media_item_id": "101"}),
     ("post", "app/request", {"media_type": "movie", "tmdb_id": 5, "title": "Dune"}),
 ]
 
@@ -748,46 +746,11 @@ def test_a_library_title_without_a_tmdb_backdrop_gets_plexs(tv, home, library):
     assert title["backdrop_url"].startswith(f"/api/tv/device/img/{home}/plex-art/101?k=")
 
 
-# ── keep ──
-
-
-def test_a_viewer_chosen_on_the_tv_is_told_only_an_admin_keeps(tv, home, library, conn):
-    insert_scheduled_action(
-        conn, media_item_id="101", execute_at=(now_utc() + timedelta(days=3)).isoformat()
-    )
-    conn.commit()
-
-    for path, body in (
-        ("app/keep", {"media_item_id": "101", "days": 7}),
-        ("app/unkeep", {"media_item_id": "101"}),
-    ):
-        resp = tv.post(path, body)
-        assert resp.status_code == 403, resp.text
-        assert "admin" in resp.json()["message"]
-    (action,) = conn.execute("SELECT action FROM scheduled_actions").fetchone()
-    assert action == "scheduled_deletion"
-    assert not conn.execute("SELECT 1 FROM audit_log WHERE action = 'sec:tv.app.keep'").fetchone()
-
-
-@pytest.mark.parametrize(
-    ("path", "body"),
-    [
-        ("app/keep", {"media_item_id": "101", "days": 7}),
-        ("app/unkeep", {"media_item_id": "101"}),
-    ],
-)
-def test_keeps_from_one_tv_are_held_to_the_write_limit(tv, home, library, monkeypatch, path, body):
-    monkeypatch.setattr(
-        tv_app, "_KEEPS", RateLimiter(max_attempts=1, window_seconds=60, key="actor")
-    )
-    tv.post("app/unkeep", {"media_item_id": "101"})
-    assert _err(tv.post(path, body)) == (429, "rate_limited")
-    # Reads keep their own limit.
-    assert tv.get("app/search?q=x").status_code == 200
+# ── writes ──
 
 
 def test_an_app_write_refuses_a_field_it_does_not_know(tv, home):
-    resp = tv.post("app/keep", {"media_item_id": "101", "days": 7, "admin": True})
+    resp = tv.post("app/stop", {"key": "movie:1", "admin": True})
     assert resp.status_code == 422
 
 

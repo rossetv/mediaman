@@ -36,7 +36,7 @@ function aPlay(more) {
   return {
     play_id: 'p1', state: 'playing', title: 'Glass Orchard', year: 2022, season: 1, episode: 4,
     episode_title: 'The Grafting Knife', duration_s: 2880, markers: [], chapters: [], next: null,
-    upnext_in_s: null, still_in_s: null, still_since_s: null, error: null, rating_key: '9001',
+    upnext_in_s: null, still_in_s: null, error: null, rating_key: '9001',
     position_s: 1200, quality: 'auto', subtitle_tracks: [{ id: '11', label: 'English' }], subtitle: null, ...more,
   };
 }
@@ -1690,7 +1690,7 @@ const scenarios = {
   async still() {
     const p = await page();
     await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
+    p.api.tvs[0].play = aPlay({ state: 'still', still_in_s: 540 });
     await p.pass(1100);
     const out = { card: p.card(), line: p.$('[data-card-line]').textContent, focus: p.doc.activeElement.textContent };
     await p.pressText('Continue');
@@ -2537,7 +2537,7 @@ const scenarios = {
       menu.push(at()[0]);
       await p.press('[data-po-close]');
       await p.pass(goes);
-      p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
+      p.api.tvs[0].play = aPlay({ state: 'still', still_in_s: 540 });
       await p.pass(1100);
       const card = [at()];
       p.api.tvs[0].play = aPlay({ play_id: 'p2' });
@@ -2545,7 +2545,7 @@ const scenarios = {
       for (let i = 0; i < 100 && at()[2] === 'there'; i++) await p.pass(20);
       card.push(at(), p.$('[data-card]').inert);
       // Back before it has gone.
-      p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
+      p.api.tvs[0].play = aPlay({ state: 'still', still_in_s: 540 });
       await p.pass(1500);
       card.push(at(), p.$('[data-card]').inert);
       out[still ? 'still' : 'moves'] = { menu, card };
@@ -2555,7 +2555,7 @@ const scenarios = {
   async stillIcon() {
     const p = await page();
     await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
+    p.api.tvs[0].play = aPlay({ state: 'still', still_in_s: 540 });
     await p.pass(1100);
     const out = [p.$('[data-play]').querySelector('use').getAttribute('href')];
     p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: null });
@@ -2588,7 +2588,7 @@ const scenarios = {
       await p.open();
       p.$('[data-play]').focus();
       if (from === 'upnext') p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8, next: NEXT });
-      if (from === 'still') p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
+      if (from === 'still') p.api.tvs[0].play = aPlay({ state: 'still', still_in_s: 540 });
       if (from === 'waits') p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: null });
       await p.pass(1100);
       if (from === 'waits') p.$('#tv-remote').focus(); // where a browser's focus goes from what is out of reach
@@ -2606,7 +2606,7 @@ const scenarios = {
       p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: s, next: { season: 1, episode: 5, title: 'x' } });
       await p.pass(1100);
       out.push([p.$('[data-card-line]').textContent, p.$('[data-ctl]').contains(p.$('[data-card]'))]);
-      p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
+      p.api.tvs[0].play = aPlay({ state: 'still', still_in_s: 540 });
       await p.pass(1100);
       out[out.length - 1].push(p.$('[data-ctl]').contains(p.$('[data-card]')));
     }
@@ -2892,7 +2892,7 @@ const scenarios = {
   // After the next-episode card, each card that follows leaves no word of its countdown behind.
   async statusFollows() {
     const out = {};
-    for (const [name, play] of [['still', { state: 'still', still_since_s: 60, still_in_s: 540 }], ['failed', { state: 'failed', error: 'tv' }]]) {
+    for (const [name, play] of [['still', { state: 'still', still_in_s: 540 }], ['failed', { state: 'failed', error: 'tv' }]]) {
       const p = await page();
       await p.open();
       p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8, next: NEXT });

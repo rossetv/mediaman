@@ -41,7 +41,6 @@ from mediaman.platform.db import get_db
 from mediaman.platform.storage import deletion as storage
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_iso
-from mediaman.web.repository.dashboard import sum_reclaimed_bytes
 from mediaman.web.repository.delete_intents import (
     build_verify_gone,
     reconcile_pending_delete_intents,
@@ -76,9 +75,9 @@ class World:
         self.tv_root = store.add_root_folder(conn, "tv", str(self.tv), STAMP)
         parts = RuntimeParts(
             # No person waits for a search.
-            mode="on", connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
+            connect=lambda: conn, runner=SimpleNamespace(waited_for=frozenset),
             grabber=None, watcher=None,
-            workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+            client_for=lambda: None, mapper=PathMapper([]), slots={},
         )  # fmt: skip
         self.engine = LiveEngine(parts, clock=lambda: NOW)
 
@@ -195,7 +194,6 @@ def evict(conn, name: str) -> str:
     return "\n".join(f"{r['action']}: {r['detail']}" for r in rows)
 
 
-Delete = Callable[..., str]
 both_doors = pytest.mark.parametrize("delete", [press, evict])
 
 
@@ -785,6 +783,13 @@ def _refuse_unlink_of(monkeypatch, stuck: str) -> None:
     monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
 
 
+def _reclaimed(conn) -> int:
+    return conn.execute(
+        "SELECT SUM(space_reclaimed_bytes) FROM audit_log "
+        "WHERE action IN ('deleted', 'evicted', 'delete_failed')"
+    ).fetchone()[0]
+
+
 def test_a_delete_that_fails_half_way_says_what_went_and_lists_what_stayed(world, monkeypatch):
     show = world.show(11, "Salt Road")
     files = [world.episode(show, 1, number) for number in (1, 2, 3)]
@@ -796,14 +801,14 @@ def test_a_delete_that_fails_half_way_says_what_went_and_lists_what_stayed(world
     assert "2 of 3 files were deleted" in said and "S01E02" in said
     assert world.listed("s1") == (100, [files[1]])
     assert world.held() == [files[1]]
-    assert sum_reclaimed_bytes(world.conn) == 200
+    assert _reclaimed(world.conn) == 200
     [season] = world.engine.states([SHOW])[SHOW].seasons
     assert season.evicted and season.with_file == 1
 
     press(world.conn, "s1")
 
     assert not os.path.exists(files[1]) and world.listed("s1") is None and world.held() == []
-    assert sum_reclaimed_bytes(world.conn) == 300
+    assert _reclaimed(world.conn) == 300
 
 
 def test_a_refusal_among_several_seasons_names_the_season_and_leaves_the_title_to_be_said(world):

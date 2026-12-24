@@ -208,22 +208,7 @@ def test_every_job_has_misfire_grace_time(mock_cls):
 
 
 class TestResolveBindHost:
-    """MEDIAMAN_BIND_HOST controls the uvicorn bind address."""
-
-    def test_defaults_to_localhost(self, monkeypatch):
-        monkeypatch.delenv("MEDIAMAN_BIND_HOST", raising=False)
-        from mediaman.main import _resolve_bind_host
-
-        assert _resolve_bind_host() == "127.0.0.1"
-
-    def test_respects_env_override(self, monkeypatch):
-        monkeypatch.setenv("MEDIAMAN_BIND_HOST", "0.0.0.0")
-        from mediaman.main import _resolve_bind_host
-
-        assert _resolve_bind_host() == "0.0.0.0"
-
-    def test_empty_env_falls_back_to_localhost(self, monkeypatch):
-        monkeypatch.setenv("MEDIAMAN_BIND_HOST", "")
+    def test_defaults_to_localhost_outside_a_container(self):
         from mediaman.main import _resolve_bind_host
 
         assert _resolve_bind_host() == "127.0.0.1"
@@ -462,38 +447,6 @@ def test_swaps_are_looked_at_again_daily_from_an_hour_after_a_start(mock_cls, mo
 
 
 @patch("apscheduler.schedulers.background.BackgroundScheduler")
-def test_stale_dry_run_copies_are_swept_once_soon_after_a_start(mock_cls, monkeypatch, tmp_path):
-    import os
-    import sqlite3
-    import time
-    from datetime import UTC, datetime, timedelta
-
-    mock_instance = MagicMock()
-    mock_cls.return_value = mock_instance
-    db = tmp_path / "mediaman.db"
-    job_conn = sqlite3.connect(db)
-    monkeypatch.setattr(_sched_module, "_open_db_for_job", lambda: job_conn)
-    stale = tmp_path / ".migrate-dry-run-old.db"
-    fresh = tmp_path / ".migrate-dry-run-new.db"
-    for copy in (stale, fresh):
-        copy.write_bytes(b"x")
-    long_ago = time.time() - 7200
-    os.utime(stale, (long_ago, long_ago))
-
-    start_scheduler(scan_fn=lambda: None, secret_key="test")
-
-    (job,) = [
-        c
-        for c in mock_instance.add_job.call_args_list
-        if c.kwargs.get("id") == "remove_stale_dry_run_copies"
-    ]
-    assert timedelta(0) < job.args[1].run_date - datetime.now(UTC) <= timedelta(minutes=3)
-    job.args[0]()
-    job_conn.close()
-    assert not stale.exists() and fresh.exists()
-
-
-@patch("apscheduler.schedulers.background.BackgroundScheduler")
 def test_the_evictor_runs_every_minute_one_pass_at_a_time(mock_cls):
     from datetime import timedelta
 
@@ -535,41 +488,6 @@ def test_sync_eviction_and_the_title_fill_do_not_start_in_the_same_second(mock_c
     assert evict.interval == fill.interval == timedelta(minutes=1)
     assert evict.start_date != fill.start_date
     assert abs((fill.start_date - evict.start_date).total_seconds()) >= 10
-
-
-def _with_upgrade(monkeypatch, run_upgrade):
-    import sys
-    import types
-
-    module = types.ModuleType("mediaman.domain.eviction.upgrade")
-    module.run_upgrade = run_upgrade  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "mediaman.domain.eviction.upgrade", module)
-
-
-def test_eviction_starts_once_the_setup_is_carried_over_and_stopped_disks_stay_stopped(
-    conn, monkeypatch
-):
-    from mediaman.bootstrap.scan_jobs import _prepare_eviction_at_boot
-
-    upgraded = []
-    _with_upgrade(monkeypatch, upgraded.append)
-    conn.execute("INSERT INTO eviction_notices (disk_key, kind) VALUES ('/m', 'stopped')")
-    conn.commit()
-
-    assert _prepare_eviction_at_boot(conn) is True
-    assert upgraded == [conn]
-    assert [r[0] for r in conn.execute("SELECT kind FROM eviction_notices")] == ["stopped"]
-
-
-def test_no_eviction_runs_when_the_setup_could_not_be_carried_over(conn, monkeypatch):
-    from mediaman.bootstrap.scan_jobs import _prepare_eviction_at_boot
-
-    def fails(conn):
-        raise sqlite3.OperationalError("database is locked")
-
-    _with_upgrade(monkeypatch, fails)
-
-    assert _prepare_eviction_at_boot(conn) is False
 
 
 def test_the_library_sync_is_brought_forward_once_a_couple_of_minutes(monkeypatch):
@@ -685,3 +603,25 @@ def test_the_scheduled_job_mails_those_waiting_on_a_title_still_searched_for(
     jobs.get("mail_request_updates", lambda: None)()
 
     assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["a@example.com"]
+
+
+@patch("apscheduler.schedulers.background.BackgroundScheduler")
+def test_the_sweep_job_drops_expired_download_links_and_keeps_live_ones(
+    mock_cls, monkeypatch, conn
+):
+    from mediaman.web.repository.download import claim_download_token, download_token_claimed
+
+    mock_instance = MagicMock()
+    mock_cls.return_value = mock_instance
+    monkeypatch.setattr(_sched_module, "_open_db_for_job", lambda: conn)
+    claim_download_token(conn, digest="expired", exp=1_600_000_000)
+    claim_download_token(conn, digest="live", exp=4_000_000_000)
+
+    start_scheduler(scan_fn=lambda: None, secret_key="test")
+    (job,) = [
+        c for c in mock_instance.add_job.call_args_list if c.kwargs.get("id") == "sweep_expired"
+    ]
+    job.args[0]()
+
+    assert not download_token_claimed(conn, "expired")
+    assert download_token_claimed(conn, "live")

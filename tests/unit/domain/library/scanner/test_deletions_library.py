@@ -8,22 +8,16 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.domain.engine import current
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
-from mediaman.domain.library.scanner.repository import is_already_scheduled
 from mediaman.platform.db import init_db
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
-from tests.helpers.fake_engine import FakeEngine
+from tests.helpers.factories import (
+    insert_media_item,
+    insert_scheduled_action,
+    scheduled_ids,
+)
 
-
-@pytest.fixture(autouse=True)
-def _engine_on(monkeypatch):
-    """A delete needs the running engine; this one holds no title, so only Plex's files go."""
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(
-        current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
-    )
+pytestmark = pytest.mark.usefixtures("engine_on")
 
 
 class _Died(BaseException):
@@ -119,7 +113,7 @@ def test_a_due_deletion_of_an_unselected_library_is_cancelled(conn, root, select
         _select(conn, selected)
 
     for _ in range(2):
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert film.exists()
     assert _status(conn, "m1") is None
@@ -131,7 +125,7 @@ def test_a_due_deletion_of_a_selected_library_goes_ahead(conn, root, selected):
     film = _due(conn, "m1", root / "Film" / "film.mkv")
     _select(conn, selected)
 
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert not film.exists()
 
@@ -139,15 +133,15 @@ def test_a_due_deletion_of_a_selected_library_goes_ahead(conn, root, selected):
 def test_a_library_selected_again_starts_with_a_new_schedule(conn, root):
     film = _due(conn, "m1", root / "Film" / "film.mkv")
     _select(conn, "[]")
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     _select(conn, '["1"]')
 
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     assert film.exists()
 
-    assert not is_already_scheduled(conn, "m1")
+    assert not scheduled_ids(conn)
     _schedule(conn, "m1", grace_days=14)
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     assert film.exists()
 
 
@@ -158,12 +152,12 @@ def test_a_library_selected_again_before_a_folder_is_set_starts_with_a_new_sched
     other = _due(conn, "m2", root / "Other" / "other.mkv", library=2)
     _select(conn, '["2"]')
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "")
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     assert (_status(conn, "m1"), _status(conn, "m2")) == (None, "pending")
 
     _select(conn, '["1", "2"]')
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert film.exists()
     assert not other.exists()
@@ -175,10 +169,10 @@ def test_a_part_removed_deletion_of_an_unselected_library_is_booked_and_cancelle
     removed = json.dumps({"paths": [str(root / "gone.mkv")], "bytes": 4})
     conn.execute("UPDATE scheduled_actions SET removed_files = ?", (removed,))
     _select(conn, "[]")
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     _select(conn, '["1"]')
 
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert film.exists()
     assert _status(conn, "m1") is None
@@ -189,51 +183,13 @@ def test_a_part_removed_deletion_of_an_unselected_library_is_booked_and_cancelle
     assert freed == 4
 
 
-def test_a_dry_run_does_not_list_a_held_deletion(conn, root):
-    _due(conn, "m1", root / "Film" / "film.mkv")
-    _select(conn, "[]")
-
-    DeletionExecutor(conn=conn, dry_run=True, cleanup_snoozes=False).execute()
-
-    assert _audits(conn, "m1") == ["delete_awaiting_scan"]
-
-
-def test_a_library_selected_again_after_dry_runs_alone_starts_with_a_new_schedule(conn, root):
-    film = _due(conn, "m1", root / "Film" / "film.mkv")
-    _select(conn, "[]")
-    for _ in range(2):
-        DeletionExecutor(conn=conn, dry_run=True, cleanup_snoozes=False).execute()
-    assert _status(conn, "m1") == "pending"
-    _select(conn, '["1"]')
-    DeletionExecutor(conn=conn, dry_run=True, cleanup_snoozes=False).execute()
-
-    DeletionExecutor(conn=conn).execute()
-
-    assert film.exists()
-    assert _audits(conn, "m1") == ["delete_awaiting_scan", "delete_refused"]
-    _schedule(conn, "m1", grace_days=0)
-    conn.commit()
-    DeletionExecutor(conn=conn).execute()
-    assert not film.exists()
-
-
-def test_a_dry_run_does_not_list_the_deletions_of_a_library_plex_did_not_answer_for(conn, root):
-    _due(conn, "m1", root / "Film" / "film.mkv")
-    _due(conn, "m2", root / "Other" / "other.mkv", library=2)
-    _select(conn, '["1", "2"]')
-
-    DeletionExecutor(conn=conn, dry_run=True).execute(unread_libraries={"1"})
-
-    assert (_audits(conn, "m1"), _audits(conn, "m2")) == ([], ["dry_run_skip"])
-
-
 def test_an_unselected_librarys_film_inside_a_due_folder_holds_the_folder_back(conn, root):
     folder = root / "Films"
     outer = _due(conn, "m1", folder / "a.mkv", path=folder)
     inner = _due(conn, "m2", folder / "b" / "b.mkv", library=2)
     _select(conn, '["1"]')
 
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert outer.exists()
     assert inner.exists()
@@ -250,7 +206,7 @@ def test_a_library_unselected_after_the_claim_keeps_its_files(conn, db_path, roo
         return real(row)
 
     monkeypatch.setattr(deletions, "_new_copy", unselect)
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert film.exists()
     assert _status(conn, "m1") == "pending"
@@ -261,11 +217,11 @@ def test_a_removal_finished_before_its_library_was_unselected_is_booked(conn, ro
     with monkeypatch.context() as m:
         m.setattr(deletions, "_remove_bare_folders", MagicMock(side_effect=_Died))
         with pytest.raises(_Died):
-            DeletionExecutor(conn=conn).execute()
+            DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
     deletions.recover_stuck_deletions(conn, book=False)
     _select(conn, "[]")
 
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert _status(conn, "m1") is None
     assert _audits(conn, "m1") == ["deleted"]
@@ -275,10 +231,10 @@ def test_a_wait_seen_while_no_delete_folder_is_set_still_ends_the_notice(conn, r
     film = _due(conn, "m1", root / "Film" / "film.mkv")
     _select(conn, '["1"]')
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "")
-    DeletionExecutor(conn=conn).execute(gone_libraries=[1])
+    DeletionExecutor(conn=conn).execute(gone_libraries=[1], only=scheduled_ids(conn))
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
 
-    DeletionExecutor(conn=conn).execute()
+    DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
     assert film.exists()
     assert _audits(conn, "m1") == ["delete_awaiting_scan", "delete_refused"]

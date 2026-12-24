@@ -223,7 +223,6 @@ def _library_row(title: lib.LibraryMovie | lib.LibraryShow, watched: set[str]) -
 
 def watch_library(
     conn: sqlite3.Connection,
-    config: Config,
     *,
     user: str,
     q: str | None = None,
@@ -235,7 +234,6 @@ def watch_library(
     Each row's ``library_item`` is the library's own id for the title. ``total`` counts every
     match; a page holds 40 rows.
     """
-    del config
     if kind not in (None, "movie", "show"):
         raise BrowseError("bad_kind", "kind must be 'movie' or 'show'")
     if page < 1:

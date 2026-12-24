@@ -7,7 +7,6 @@ import logging
 import sqlite3
 import threading
 import time
-from datetime import UTC, datetime, timedelta
 
 import pytest
 from cryptography.exceptions import InvalidTag
@@ -40,7 +39,7 @@ from mediaman.platform.crypto import (
 )
 from mediaman.platform.crypto import rotation as rotation_mod
 from mediaman.platform.crypto import tokens as tokens_mod
-from mediaman.platform.crypto.tokens import generate_tmdb_image_token, rebuild_keep_token
+from mediaman.platform.crypto.tokens import generate_tmdb_image_token
 from mediaman.platform.db import init_db
 
 OLD_KEY = "0123456789abcdef" * 4
@@ -592,49 +591,3 @@ class TestTokensDuringRotation:
         for key_digest, _purpose in tokens_mod._subkey_cache:
             assert OLD_KEY.encode() not in key_digest
             assert NEW_KEY.encode() not in key_digest
-
-
-class TestRebuildKeepTokenDuringRotation:
-    SCHEDULED = datetime(2026, 12, 1, tzinfo=UTC)
-    EXECUTE = SCHEDULED + timedelta(days=14)
-
-    def _mailed_under(self, secret: str) -> tuple[str, str]:
-        token = generate_keep_token(
-            media_item_id="mi1",
-            action_id=9,
-            expires_at=tokens_mod.keep_token_expiry(self.SCHEDULED, self.EXECUTE),
-            secret_key=secret,
-        )
-        return token, hashlib.sha256(token.encode()).hexdigest()
-
-    def _rebuild(self, token_hash: str) -> str | None:
-        return rebuild_keep_token(
-            media_item_id="mi1",
-            action_id=9,
-            scheduled_at=self.SCHEDULED,
-            execute_at=self.EXECUTE,
-            token_hash=token_hash,
-            secret_key=NEW_KEY,
-        )
-
-    def test_finds_a_token_minted_under_the_previous_key(self, freezer):
-        freezer.move_to(self.SCHEDULED)
-        token, token_hash = self._mailed_under(OLD_KEY)
-        set_previous_secret_key(OLD_KEY)
-        assert self._rebuild(token_hash) == token
-        assert validate_keep_token(token, NEW_KEY) is not None
-
-    def test_finds_a_token_minted_under_the_current_key(self, freezer):
-        freezer.move_to(self.SCHEDULED)
-        token, token_hash = self._mailed_under(NEW_KEY)
-        set_previous_secret_key(OLD_KEY)
-        assert self._rebuild(token_hash) == token
-
-    def test_without_the_previous_key_an_old_token_is_not_found(self):
-        _token, token_hash = self._mailed_under(OLD_KEY)
-        assert self._rebuild(token_hash) is None
-
-    def test_a_token_under_neither_key_is_not_found(self):
-        _token, token_hash = self._mailed_under(OTHER_KEY)
-        set_previous_secret_key(OLD_KEY)
-        assert self._rebuild(token_hash) is None

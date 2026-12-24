@@ -1,8 +1,8 @@
 """Low-level transport and per-request helpers for the outbound HTTP client.
 
 This module owns the request-engine seam that ``_core.SafeHTTPClient``
-composes: the single-attempt transport function (``_dispatch``), the
-per-call SSRF helper (``_resolve_outbound``), and the module-level timeout / size-cap defaults.
+composes: the single-attempt transport function (``_dispatch``) and the module-level
+timeout / size-cap defaults.
 
 The transport and the SSRF guard are module globals of ``_core``, which
 passes them to the helpers here; tests patch them there, as
@@ -11,7 +11,6 @@ passes them to the helpers here; tests patch them there, as
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 import requests
@@ -85,25 +84,3 @@ def _dispatch(
         stream=True,
     )
     return resp
-
-
-def _resolve_outbound(
-    resolve: Callable[..., tuple[bool, str | None, tuple[str, ...] | None]],
-    url: str,
-    allowed_hosts: frozenset[str] | None,
-    strict_egress: bool = False,
-) -> tuple[bool, str | None, tuple[str, ...] | None]:
-    """Run the SSRF guard *resolve* on *url*, returning ``(safe, hostname, pinned_ips)``.
-
-    ``strict_egress`` is forwarded only when true, for the same reason.
-    ``allowed_hosts`` is only forwarded when the caller actually supplied an
-    allowlist: a ``None`` allowlist is equivalent to omitting the kwarg from
-    the upstream call, which preserves compatibility with monkeypatches that
-    accept ``url`` alone (and the older ``url, strict_egress=...`` shape).
-    """
-    kwargs: dict[str, Any] = {}
-    if allowed_hosts is not None:
-        kwargs["allowed_hosts"] = allowed_hosts
-    if strict_egress:
-        kwargs["strict_egress"] = True
-    return resolve(url, **kwargs)

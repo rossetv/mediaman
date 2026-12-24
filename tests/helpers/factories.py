@@ -176,6 +176,11 @@ def insert_scheduled_action(conn: sqlite3.Connection, **fields) -> int:
     return int(cursor.lastrowid)
 
 
+def scheduled_ids(conn: sqlite3.Connection) -> set[int]:
+    """Every ``scheduled_actions`` id, for a deletion pass that is to take each due row."""
+    return {row[0] for row in conn.execute("SELECT id FROM scheduled_actions")}
+
+
 def insert_settings(conn: sqlite3.Connection, **fields) -> None:
     """Persist one or more rows to the ``settings`` table.
 
@@ -355,36 +360,6 @@ def insert_user_pick(conn: sqlite3.Connection, username: str, **fields) -> int:
     cursor = conn.execute(
         f"INSERT INTO user_picks ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
         tuple(row.values()),
-    )
-    conn.commit()
-    return int(cursor.lastrowid)
-
-
-def insert_recent_download(conn: sqlite3.Connection, **fields) -> int:
-    """Persist a ``recent_downloads`` row; return the assigned id.
-
-    Defaults to a minimal completed movie download.
-    """
-    row: dict = {
-        "dl_id": "nzbget-12345",
-        "title": "Test Movie",
-        "media_type": "movie",
-        "poster_url": "",
-        "completed_at": datetime.now(UTC).isoformat(),
-        **fields,
-    }
-    if isinstance(row.get("completed_at"), datetime):
-        row["completed_at"] = row["completed_at"].isoformat()
-    cursor = conn.execute(
-        "INSERT INTO recent_downloads (dl_id, title, media_type, poster_url, completed_at)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (
-            row["dl_id"],
-            row["title"],
-            row["media_type"],
-            row["poster_url"],
-            row["completed_at"],
-        ),
     )
     conn.commit()
     return int(cursor.lastrowid)

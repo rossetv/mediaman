@@ -120,7 +120,6 @@ class Model:
         self.error: Exception | None = None
 
     def __call__(self, job, instructions, prompt, conn, *, secret_key=None, **kw):
-        assert not kw.get("web_search")
         self.prompts.append(f"{instructions}\n{prompt}")
         self.asked.append({"job": job, **kw})
         self.meanwhile(conn)
@@ -393,17 +392,20 @@ class TestSearches:
     def test_a_short_search_made_after_a_longer_one_it_begins_is_kept(self, amy, conn):
         _searched_at(conn, ("italy", 0), ("it", 1))
 
-        assert repo.recent_searches(conn, _id(conn), 10) == ["it", "italy"]
+        assert [p for p, _ in repo.recent_searches_at(conn, _id(conn), 10)] == ["it", "italy"]
 
     def test_a_search_completed_a_minute_later_is_folded_into_its_completion(self, amy, conn):
         _searched_at(conn, ("orch", 0), ("orchard keepers", 1))
 
-        assert repo.recent_searches(conn, _id(conn), 10) == ["orchard keepers"]
+        assert [p for p, _ in repo.recent_searches_at(conn, _id(conn), 10)] == ["orchard keepers"]
 
     def test_a_search_begun_again_a_day_later_is_not_folded(self, amy, conn):
         _searched_at(conn, ("orch", 0), ("orchard keepers", 24 * 60))
 
-        assert repo.recent_searches(conn, _id(conn), 10) == ["orchard keepers", "orch"]
+        assert [p for p, _ in repo.recent_searches_at(conn, _id(conn), 10)] == [
+            "orchard keepers",
+            "orch",
+        ]
 
     def test_the_recommendations_are_told_the_searches_folded(self, amy, conn):
         _searched_at(conn, ("orch", 0), ("orchard keepers", 1), ("it", 2))

@@ -89,13 +89,8 @@ def test_with_no_users_the_page_is_served_with_no_inline_script(client):
     assert any("/static/bundle/setup.js" in attributes for attributes in scripts)
 
 
-@pytest.mark.parametrize("step", ["welcome", "account", "plex", "done"])
-def test_with_no_users_every_old_address_leads_to_the_start(client, step):
-    assert _to(client.get(f"/setup/{step}")) == (302, "/setup")
-
-
-def test_an_unknown_step_is_not_found(client):
-    assert client.get("/setup/nowhere").status_code == 404
+def test_with_no_users_the_way_to_plex_leads_to_the_start(client):
+    assert _to(client.get("/setup/plex")) == (302, "/setup")
 
 
 def test_once_someone_has_an_account_nobody_signed_in_is_sent_to_sign_in(client, conn):
@@ -105,44 +100,25 @@ def test_once_someone_has_an_account_nobody_signed_in_is_sent_to_sign_in(client,
     assert resp.headers["location"].startswith("/login")
 
 
-@pytest.mark.parametrize("path", ["/setup", "/setup/plex", "/setup/email"])
+@pytest.mark.parametrize("path", ["/setup", "/setup/plex"])
 def test_a_viewer_cannot_reach_setup(app, conn, path):
     assert _to(_signed_in(app, conn, "bob", "viewer").get(path)) == (303, "/")
 
 
-@pytest.mark.parametrize(
-    ("step", "unfinished", "finished"),
-    [
-        (None, None, "/"),
-        ("welcome", "/setup", "/"),
-        ("account", "/setup", "/"),
-        ("done", "/setup", "/"),
-        ("plex", "/setup#plex", "/settings/overview/plex"),
-        ("libraries", "/setup#plex", "/settings/overview/plex"),
-        ("source", "/setup#library", "/settings/overview/library"),
-        ("apps", "/setup#nzbget", "/settings/overview/nzbget"),
-        ("email", "/settings/overview/email", "/settings/overview/email"),
-        ("address", "/settings/overview/address", "/settings/overview/address"),
-    ],
-)
-def test_each_old_address_leads_to_the_row_it_is_now(app, conn, step, unfinished, finished):
+def test_the_way_to_plex_leads_to_its_row_in_setup_then_in_settings(app, conn):
     admin = _signed_in(app, conn, "amy", "admin")
-    path = f"/setup/{step}" if step else "/setup"
 
-    before = admin.get(path)
+    before = admin.get("/setup/plex")
     with conn:
         conn.execute(
             "INSERT INTO settings (key, value, encrypted, updated_at) "
             "VALUES ('setup_finished', 'true', 0, '2026-01-01T00:00:00+00:00')"
         )
-    after = admin.get(path)
 
-    assert _to(before) == ((302, unfinished) if unfinished else (200, None))
-    assert _to(after) == (302, finished)
-    # No address it leads to is one Settings has no page at.
-    for target in (unfinished, finished):
-        if target and target.startswith("/settings/"):
-            assert settings_section_valid(*target.removeprefix("/settings/").split("/")), target
+    assert _to(before) == (302, "/setup#plex")
+    assert _to(admin.get("/setup/plex")) == (302, "/settings/overview/plex")
+    assert settings_section_valid("overview", "plex")
+    assert _to(admin.get("/setup")) == (302, "/")
 
 
 # What the page may offer
@@ -217,7 +193,7 @@ def test_too_many_wrong_codes_from_one_address_are_slowed(client, setup_code):
 # The address setup is opened at
 
 
-@pytest.mark.parametrize("path", ["/setup", "/setup/account"])
+@pytest.mark.parametrize("path", ["/setup", "/setup/plex"])
 def test_a_setup_page_opened_by_name_is_refused(app, setup_code, path):
     resp = TestClient(app, base_url="http://media.example.com", client=_HOME).get(path)
     assert resp.status_code == 403

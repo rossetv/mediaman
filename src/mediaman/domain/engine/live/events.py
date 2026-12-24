@@ -42,12 +42,11 @@ def read_events(
     conn: sqlite3.Connection,
     after: int = 0,
     *,
-    limit: int | None = None,
     since: datetime | None = None,
     kinds: Collection[api.EventKind] | None = None,
 ) -> tuple[api.Event, ...]:
     """Events with a ``seq`` above *after*, from *since* on and of *kinds* alone when given,
-    oldest first; at most *limit* of them."""
+    oldest first."""
     where: list[str] = []
     params: list[object] = []
     if since is not None:
@@ -68,20 +67,17 @@ def read_events(
         where.append(f"kind IN ({', '.join('?' for _ in kinds)})")
         params += [str(k) for k in kinds]
     rows = conn.execute(
-        f"SELECT * FROM engine_events WHERE {' AND '.join(['id > ?', *where])} ORDER BY id LIMIT ?",
-        (after, *params, -1 if limit is None else limit),
+        f"SELECT * FROM engine_events WHERE {' AND '.join(['id > ?', *where])} ORDER BY id",
+        (after, *params),
     ).fetchall()
     return tuple(_event(r) for r in rows)
 
 
-def prune(conn: sqlite3.Connection, now: datetime | str) -> int:
+def prune(conn: sqlite3.Connection, now: datetime) -> int:
     """Delete events older than ``RETENTION``; returns how many went."""
-    moment = parse_iso_utc(now) if isinstance(now, str) else now
-    if moment is None:
-        raise ValueError(f"not a time: {now!r}")
     with state.own_transaction(conn):
         cur = conn.execute(
             "DELETE FROM engine_events WHERE at < ?",
-            ((moment.astimezone(UTC) - RETENTION).isoformat(),),
+            ((now.astimezone(UTC) - RETENTION).isoformat(),),
         )
     return cur.rowcount

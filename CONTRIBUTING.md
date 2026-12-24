@@ -12,7 +12,7 @@ You need Python 3.12 and Node.js.
 git clone https://github.com/rossetv/mediaman.git
 cd mediaman
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]" "bandit[toml]" pip-audit
+pip install -e ".[dev]" bandit pip-audit
 ```
 
 ## Run it

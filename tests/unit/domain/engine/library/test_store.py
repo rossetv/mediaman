@@ -649,16 +649,6 @@ def test_an_absolute_number_two_episodes_have_stays_with_the_one_the_source_give
     assert _wanted_ids(conn) == {r["id"] for r in rows}
 
 
-def test_the_engine_start_gives_back_the_episodes_held_over_their_number(conn, series):
-    from mediaman.domain.engine import restart
-
-    ep = store.add_episode(conn, series, 1, 1)
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1, review_reason = 'in doubt'")
-    conn.commit()
-    restart.reconcile(conn, now=LATER)
-    assert _wanted_ids(conn) == {ep}
-
-
 @pytest.mark.parametrize("taken", [False, True])
 def test_a_new_episode_a_frozen_series_cannot_place_is_wanted_at_the_sources_number(conn, taken):
     sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")

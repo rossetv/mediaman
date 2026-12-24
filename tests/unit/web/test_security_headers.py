@@ -235,16 +235,16 @@ class TestCSRFOriginMiddleware:
         assert resp.status_code == 200
 
     def test_token_endpoints_exempt(self):
-        """/keep/, /download/, /unsubscribe are exempt (they are token-authed)."""
+        """/download/, /unsubscribe are exempt (they are token-authed)."""
         app = FastAPI()
         register_security_middleware(app)
 
-        @app.post("/keep/{token}")
-        def _keep(token: str):
+        @app.post("/download/{token}")
+        def _download(token: str):
             return {"ok": True}
 
         client = TestClient(app)
-        resp = client.post("/keep/abc", headers={"Origin": "https://mail.example.com"})
+        resp = client.post("/download/abc", headers={"Origin": "https://mail.example.com"})
         assert resp.status_code == 200
 
     def test_get_not_checked(self):
@@ -265,7 +265,7 @@ class TestCSRFExemptAllowlist:
     """Per-route CSRF exemption — allowlisted paths only.
 
     Previously the exemption was prefix-based: any new POST under
-    ``/download/...``, ``/keep/...``, or ``/unsubscribe/...`` would
+    ``/download/...`` or ``/unsubscribe/...`` would
     inherit the exemption silently.  The fix is to enumerate the
     exact (method, path-pattern) pairs that bypass the Origin check,
     so a future POST under one of those prefixes that isn't on the
@@ -282,18 +282,6 @@ class TestCSRFExemptAllowlist:
 
         client = TestClient(app)
         resp = client.post("/download/abc", headers={"Origin": "https://mail.example.com"})
-        assert resp.status_code == 200
-
-    def test_post_keep_token_exempt(self):
-        app = FastAPI()
-        register_security_middleware(app)
-
-        @app.post("/keep/{token}")
-        def _keep(token: str):
-            return {"ok": True}
-
-        client = TestClient(app)
-        resp = client.post("/keep/abc", headers={"Origin": "https://mail.example.com"})
         assert resp.status_code == 200
 
     def test_post_unsubscribe_exact_exempt(self):
@@ -328,19 +316,6 @@ class TestCSRFExemptAllowlist:
             "New POST under /download/ silently inherited CSRF exemption — "
             "this is exactly the regression we are guarding against."
         )
-
-    def test_new_post_under_keep_prefix_is_checked(self):
-        """Mirror of the above for /keep/."""
-        app = FastAPI()
-        register_security_middleware(app)
-
-        @app.post("/keep/{token}/forever")
-        def _new_keep(token: str):
-            return {"ok": True}
-
-        client = TestClient(app)
-        resp = client.post("/keep/abc/forever", headers={"Origin": "https://evil.example.com"})
-        assert resp.status_code == 403
 
     def test_new_post_under_unsubscribe_prefix_is_checked(self):
         """A POST to /unsubscribe/<anything> is not exempt — only

@@ -548,7 +548,6 @@
   border-radius: var(--r-lg);
 }
 .player-menu--up { bottom: calc(100% + 4px); }
-.player-menu--down { top: calc(100% + 4px); }
 .player-menu-item {
   flex: none;
   min-height: 44px;
@@ -709,7 +708,6 @@
 .player-menu,
 .player-card,
 .player-lost-text { animation: player-pop var(--dur) var(--ease-out); }
-.player-menu--down { --pop-y: -6px; }
 .player .is-leaving {
   animation: player-drop var(--dur-fast) var(--ease-out) forwards;
   pointer-events: none;
@@ -1724,12 +1722,6 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .player-av-foot > .ico { flex: none; font-size: 14px; color: var(--t3); }
 .player-av-foot-text { flex: 1; min-width: 0; }
 .player-av-foot-text:focus { outline: 0; }
-/* Every language named runs to lines: its mark stays beside the first. */
-.player-av-foot.is-all { flex-wrap: wrap; align-items: flex-start; row-gap: 8px; padding-block: 12px 8px; }
-.player-av-foot.is-all > .ico { margin-top: 2px; }
-/* Under the line, in columns lined up with its words. */
-.player-av-langs { flex: 1 0 100%; margin: 0; padding: 0 0 0 26px; list-style: none; columns: 3 120px; column-gap: 16px; color: var(--t1); }
-.player-av-langs > li { break-inside: avoid; padding-block: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-av-foot-text b { font-weight: 600; color: var(--t1); }
 .player-av-link {
   flex: none;

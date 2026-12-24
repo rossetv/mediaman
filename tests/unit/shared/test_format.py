@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta, timezone
 
 from mediaman.shared.format import (
+    calendar_days_until,
     days_ago,
     ensure_tz,
     format_bytes,
     format_day_month,
     mask_email,
     parse_iso_utc,
-    relative_day_label,
     title_from_audit_detail,
 )
 
@@ -211,67 +211,6 @@ class TestDaysAgo:
         assert days_ago(past) == "10 days ago"
 
 
-class TestRelativeDayLabel:
-    """Relative day labels.
-
-    Covers every branch: same-day, tomorrow, future, past-with-producer,
-    and past-without-producer (collapses to ``today``).
-    """
-
-    _NOW = datetime(2026, 6, 5, 12, 0, tzinfo=UTC)
-
-    def _future(self, days: int) -> str:
-        return f"in {days} days"
-
-    def _past(self, days: int) -> str:
-        return f"{days} days ago"
-
-    def test_same_day_returns_today(self):
-        target = self._NOW + timedelta(hours=3)
-        assert (
-            relative_day_label(target, now=self._NOW, future=self._future, past=self._past)
-            == "today"
-        )
-
-    def test_tomorrow(self):
-        target = self._NOW + timedelta(days=1)
-        assert (
-            relative_day_label(target, now=self._NOW, future=self._future, past=self._past)
-            == "tomorrow"
-        )
-
-    def test_future_days(self):
-        target = self._NOW + timedelta(days=5)
-        assert (
-            relative_day_label(target, now=self._NOW, future=self._future, past=self._past)
-            == "in 5 days"
-        )
-
-    def test_past_with_producer(self):
-        target = self._NOW - timedelta(days=3)
-        assert (
-            relative_day_label(target, now=self._NOW, future=self._future, past=self._past)
-            == "3 days ago"
-        )
-
-    def test_past_without_producer_collapses_to_today(self):
-        target = self._NOW - timedelta(days=3)
-        assert relative_day_label(target, now=self._NOW, future=self._future, past=None) == "today"
-
-    def test_custom_today_tomorrow_labels(self):
-        target = self._NOW
-        assert (
-            relative_day_label(
-                target,
-                now=self._NOW,
-                today="Expires today",
-                tomorrow="Expires tomorrow",
-                future=self._future,
-            )
-            == "Expires today"
-        )
-
-
 class TestTitleFromAuditDetailNoMatch:
     """A non-empty no-match echoes the (capped) input rather than
     returning ``"Unknown"``.
@@ -293,12 +232,11 @@ class TestSeasonTypesAndCalendarDays:
         assert normalise_media_type("anime_season") == "anime"
         assert normalise_media_type("season") == "tv"
 
-    def test_label_counts_calendar_days_not_elapsed_time(self):
+    def test_days_are_calendar_days_not_elapsed_time(self):
         now = datetime(2026, 5, 1, 22, 0, tzinfo=UTC)
-        kwargs = {"now": now, "future": lambda d: f"in {d} days"}
         # 23 hours away but already the next calendar day.
-        assert relative_day_label(now + timedelta(hours=23), **kwargs) == "tomorrow"
+        assert calendar_days_until(now + timedelta(hours=23), now) == 1
         # Later today.
-        assert relative_day_label(now + timedelta(hours=1), **kwargs) == "today"
+        assert calendar_days_until(now + timedelta(hours=1), now) == 0
         # Exactly three days on.
-        assert relative_day_label(now + timedelta(days=3), **kwargs) == "in 3 days"
+        assert calendar_days_until(now + timedelta(days=3), now) == 3

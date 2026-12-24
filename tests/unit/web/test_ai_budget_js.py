@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
-from typing import Any
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "ai_budget_harness.js"
 
 
-def _run(scenario: str) -> Any:
-    result = run_node(HARNESS, scenario, timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, timeout=60)
 
 
 def test_the_pop_up_leads_to_settings_from_anywhere_else() -> None:

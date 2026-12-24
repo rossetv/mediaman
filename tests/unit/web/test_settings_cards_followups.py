@@ -10,8 +10,6 @@ from pathlib import Path
 import jinja2
 import pytest
 
-from mediaman.shared.settings_reader import get_setting
-from mediaman.web.routes.settings import router
 from tests.helpers.templates import with_app_globals
 from tests.unit.web._css import style
 
@@ -99,17 +97,6 @@ def test_each_fold_button_is_described_by_its_cards_subtitle() -> None:
 
 
 # What a save keeps
-
-
-def test_a_save_without_the_tmdb_api_key_keeps_the_one_stored(
-    app_factory, authed_client, conn, secret_key
-) -> None:
-    client = authed_client(app_factory(router, conn=conn), conn, with_reauth=True)
-    assert client.put("/api/settings", json={"tmdb_api_key": "stored-v3-key"}).status_code == 200
-    # What the page sends now: no such field.
-    assert client.put("/api/settings", json={"tmdb_read_token": "read-token"}).status_code == 200
-    assert get_setting(conn, "tmdb_api_key", secret_key=secret_key) == "stored-v3-key"
-    assert get_setting(conn, "tmdb_read_token", secret_key=secret_key) == "read-token"
 
 
 # Sync now's toasts

@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS cast_tickets (
 )
 """
 
-# Each after the table, and after a table made before ``stream_id`` was has it added.
+# Each after the table.
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_cast_tickets_session ON cast_tickets (session_hash)",
     "CREATE INDEX IF NOT EXISTS idx_cast_tickets_expires ON cast_tickets (expires_at)",
@@ -114,9 +114,6 @@ class TicketStore:
         conn = self._db()
         if self._ready.get(id(conn)) is not conn:
             conn.execute(_TABLE)
-            columns = {row[1] for row in conn.execute("PRAGMA table_info(cast_tickets)")}
-            if "stream_id" not in columns:
-                conn.execute("ALTER TABLE cast_tickets ADD COLUMN stream_id TEXT")
             for statement in _INDEXES:
                 conn.execute(statement)
             conn.commit()

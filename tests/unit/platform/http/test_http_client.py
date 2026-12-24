@@ -148,7 +148,7 @@ class TestSSRFReCheck:
         monkeypatch.setattr(
             http_core,
             "resolve_safe_outbound_url",
-            lambda url, strict_egress=None: (False, None, None),
+            lambda url, **_: (False, None, None),
         )
         dispatched: list = []
         monkeypatch.setattr(
@@ -531,7 +531,9 @@ class TestBufferedBodyReattached:
 class TestSafeHTTPErrorShape:
     @pytest.fixture(autouse=True)
     def _guard_allows(self, monkeypatch):
-        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+        monkeypatch.setattr(
+            http_core, "resolve_safe_outbound_url", lambda url, **_: (True, None, None)
+        )
 
     def test_carries_status_body_url(self, monkeypatch):
         monkeypatch.setattr(
@@ -758,7 +760,7 @@ class TestDNSPinning:
         monkeypatch.setattr(
             http_core,
             "resolve_safe_outbound_url",
-            lambda url, strict_egress=None: (True, "host.example.test", ("203.0.113.7",)),
+            lambda url, **_: (True, "host.example.test", ("203.0.113.7",)),
         )
         # Make sure the global patch is active.
         monkeypatch.setattr(socket, "getaddrinfo", _dns_pinning._patched_getaddrinfo)
@@ -784,7 +786,7 @@ class TestDNSPinning:
         monkeypatch.setattr(
             http_core,
             "resolve_safe_outbound_url",
-            lambda url, strict_egress=None: (True, "vanish.example.test", ("203.0.113.8",)),
+            lambda url, **_: (True, "vanish.example.test", ("203.0.113.8",)),
         )
         monkeypatch.setattr(socket, "getaddrinfo", _dns_pinning._patched_getaddrinfo)
 
@@ -820,7 +822,7 @@ class TestDNSPinning:
             http_core,
             "resolve_safe_outbound_url",
             # Literal IP path: hostname is the IP and the pin is itself.
-            lambda url, strict_egress=None: (True, "192.0.2.1", ("192.0.2.1",)),
+            lambda url, **_: (True, "192.0.2.1", ("192.0.2.1",)),
         )
         monkeypatch.setattr(socket, "getaddrinfo", _dns_pinning._patched_getaddrinfo)
 
@@ -868,7 +870,7 @@ class TestDNSPinning:
         monkeypatch.setattr(
             http_core,
             "resolve_safe_outbound_url",
-            lambda url, strict_egress=None: (True, "tamper.example.test", ("203.0.113.7",)),
+            lambda url, **_: (True, "tamper.example.test", ("203.0.113.7",)),
         )
         monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: _response(body=b"{}"))
 
@@ -902,7 +904,7 @@ class TestDNSPinning:
         monkeypatch.setattr(
             http_core,
             "resolve_safe_outbound_url",
-            lambda url, strict_egress=None: (True, "rebind.example.test", ("93.184.216.34",)),
+            lambda url, **_: (True, "rebind.example.test", ("93.184.216.34",)),
         )
         monkeypatch.setattr(socket, "getaddrinfo", _dns_pinning._patched_getaddrinfo)
 
@@ -1010,7 +1012,7 @@ def _serve(monkeypatch, routes: dict) -> list:
         return routes[url]
 
     monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
-    monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+    monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url, **_: (True, None, None))
     monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
     return hit
 
@@ -1059,7 +1061,7 @@ class TestFollowRedirects:
         monkeypatch.setattr(
             http_core,
             "resolve_safe_outbound_url",
-            lambda url: (not url.startswith("http://169.254."), None, None),
+            lambda url, **_: (not url.startswith("http://169.254."), None, None),
         )
         with pytest.raises(SafeHTTPError, match="refused by SSRF guard"):
             SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
@@ -1107,7 +1109,9 @@ class TestFollowRedirects:
             return _response(body=b"ok")
 
         monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
-        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+        monkeypatch.setattr(
+            http_core, "resolve_safe_outbound_url", lambda url, **_: (True, None, None)
+        )
         SafeHTTPClient().get(
             "http://a.example.invalid/", params={"apikey": "secret"}, follow_redirects=True
         )
@@ -1175,6 +1179,12 @@ class TestFollowRedirects:
         assert hit == []
         SafeHTTPClient().get("http://192.168.1.5/x")
         assert served == ["http://192.168.1.5/x"]
+
+    def test_the_environment_s_strict_mode_holds_for_a_call_that_does_not_ask(self, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_STRICT_EGRESS", "1")
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **k: _response(body=b"ok"))
+        with pytest.raises(SafeHTTPError, match="refused by SSRF guard"):
+            SafeHTTPClient().get("http://192.168.1.5/x")
 
 
 class TestRateLimited:
@@ -1347,7 +1357,9 @@ class TestTotalReadDeadline:
             return routes[url]
 
         monkeypatch.setattr(http_core, "_dispatch", dispatch)
-        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+        monkeypatch.setattr(
+            http_core, "resolve_safe_outbound_url", lambda url, **_: (True, None, None)
+        )
         monkeypatch.setattr(http_core, "time", MagicMock(monotonic=lambda: now[0]))
         with pytest.raises(SafeHTTPError, match="total deadline"):
             SafeHTTPClient().get(

@@ -6,6 +6,7 @@
   'use strict';
 
   var TV = window.TV = window.TV || {};
+  var element = TV.element;
   if (!window.MMTV || !TV.screen || !TV.people) return;
 
   var SWITCHES = [
@@ -19,12 +20,6 @@
   var READ_TRIES = 3;      // the first read of the switches is tried this often, a few seconds apart
   var READ_GAP_MS = 2500;
 
-  function element(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
   function button(parent, className, text, go) {
     var node = parent.appendChild(element('button', className, text));
     node.setAttribute('type', 'button');

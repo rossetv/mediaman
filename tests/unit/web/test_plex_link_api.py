@@ -188,7 +188,6 @@ def test_linking_needs_a_recent_password(client_for, plex):
         ("POST", "/api/account/plex/check"),
         ("POST", "/api/account/plex/cancel"),
         ("DELETE", "/api/account/plex/notice?moved_at=2026"),
-        ("GET", "/api/users/plex-links"),
         ("DELETE", "/api/users/1/plex-link"),
     ],
 )
@@ -878,30 +877,25 @@ def test_unlinking_is_the_persons_own_and_needs_no_password(client_for, conn):
     assert [link.username for link in repository.list_links(conn)] == ["bob"]
 
 
-def test_an_admin_sees_who_is_linked_and_can_unlink_but_not_which_account(client_for, conn):
+def test_an_admin_can_unlink_someone_else(client_for, conn):
     client_for("amy")
     repository.save_link(
         conn, "amy", PlexIdentity(3141592653, 3141592653, "secretname"), SERVER_ID, ip=""
     )
     boss = client_for("boss", role="admin")
     repository.save_link(conn, "boss", PlexIdentity(7, 7, "own"), SERVER_ID, ip="")
-    resp = boss.get("/api/users/plex-links")
-    (entry,) = resp.json()["links"]
-    assert entry["username"] == "amy"
-    assert "secretname" not in resp.text
-    assert "3141592653" not in resp.text
-    assert boss.delete(f"/api/users/{entry['id']}/plex-link").status_code == 200
+    user_id = conn.execute("SELECT id FROM admin_users WHERE username='amy'").fetchone()[0]
+    assert boss.delete(f"/api/users/{user_id}/plex-link").status_code == 200
     assert repository.get_link(conn, "amy") is None
     assert any("actor=boss" in line and "amy" in line for line in audit(conn))
-    assert boss.delete(f"/api/users/{entry['id']}/plex-link").status_code == 404
+    assert boss.delete(f"/api/users/{user_id}/plex-link").status_code == 404
 
 
-def test_a_viewer_cannot_see_or_end_other_peoples_links(client_for, conn):
+def test_a_viewer_cannot_end_other_peoples_links(client_for, conn):
     client_for("amy")
     repository.save_link(conn, "amy", PlexIdentity(5, 5, "a"), SERVER_ID, ip="")
     bob = client_for("bob")
     user_id = conn.execute("SELECT id FROM admin_users WHERE username='amy'").fetchone()[0]
-    assert bob.get("/api/users/plex-links").status_code == 403
     assert bob.delete(f"/api/users/{user_id}/plex-link").status_code == 403
     assert repository.get_link(conn, "amy") is not None
 

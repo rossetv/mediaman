@@ -79,7 +79,8 @@ class TestMailgunClient:
 
     def test_test_connection(self, client, fake_http, fake_response):
         fake_http.queue("GET", fake_response(json_data={"domain": {"name": "example.com"}}))
-        assert client.is_reachable() is True
+        client.check_reachable()
+        assert [c[0] for c in fake_http.calls] == ["GET"]
 
 
 class TestMailgunSend:
@@ -107,7 +108,7 @@ class TestMailgunSend:
 
     def test_404_retried_against_alternate_region(self, fake_http, fake_response):
         """A 404 on the first region triggers a retry against the alternate region."""
-        client = MailgunClient("example.com", "key-xxx", "noreply@example.com", region="eu")
+        client = MailgunClient("example.com", "key-xxx", "noreply@example.com")
         fake_http.queue("POST", fake_response(status=404, text="domain not found"))
         fake_http.queue("POST", fake_response(status=200, content=b""))
         client.send(to="user@example.com", subject="Test", html="<p>Hi</p>")
@@ -125,7 +126,7 @@ class TestMailgunRetryPolicy:
     """
 
     def _client(self) -> MailgunClient:
-        return MailgunClient("example.com", "key-xxx", "noreply@example.com", region="eu")
+        return MailgunClient("example.com", "key-xxx", "noreply@example.com")
 
     def test_send_retries_on_429(self, fake_http, fake_response):
         client = self._client()
@@ -292,4 +293,3 @@ class TestMailgunCheckReachable:
         fake_http.raise_on("GET", requests.ConnectionError("down"))
         with pytest.raises((requests.RequestException, SafeHTTPError)):
             client.check_reachable()
-        assert client.is_reachable() is False

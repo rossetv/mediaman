@@ -17,17 +17,18 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import ticker
 from mediaman.domain.engine.release.same import release_key
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
+from tests.helpers.grabbers import grabber_for
+from tests.helpers.status_store import InMemoryStatusStore
 from tests.unit.domain.engine.test_dubbed_files import DANISH, _Dubs, _marked
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NOW
 
@@ -56,8 +57,8 @@ class _Indexer:
             NewznabItem(
                 title=name, guid=f"post-{n}", link="https://dl.example.invalid/get",
                 size=_size(name) + n * 1024**2, pubdate=NOW - timedelta(hours=3 + n),
-                indexer_id=indexer_id, categories=(5040,), grabs=None, tvdbid=None, imdbid=None,
-                tmdbid=None, tvmazeid=None,
+                indexer_id=indexer_id, categories=(5040,), tvdbid=None, imdbid=None,
+                tmdbid=None,
             )
             for n, name in enumerate(posts)
         ]  # fmt: skip
@@ -92,7 +93,7 @@ class _Whole(_Dubs):
         self.minutes, self.client, self.at, self.done = minutes, _Client(), NOW, 0
         self.status = IndexerStatusService(InMemoryStatusStore(), clock=self.now)
         self.steps, self.took, self.times = [], {}, {"search": 0}
-        self.grabber = Grabber(
+        self.grabber = grabber_for(
             self.client,
             {slot.id: self.slot},
             self.status,
@@ -155,7 +156,6 @@ class _Whole(_Dubs):
 
     def turn(self) -> None:
         """What the engine does before it queues searches."""
-        failures.recount_give_ups(self.conn, self.at.isoformat())
         namesakes.replace_wrong(self.conn, self.at.isoformat())
         failures.lift_refusals(self.conn, self.at.isoformat())
 
@@ -559,27 +559,6 @@ def test_a_person_who_asks_again_has_the_same_posts_tried_again(show):
         state.count_anew(show.conn, show.old, 1, show.at.isoformat())
     search_state.enqueue(show.conn, show.unit, "backlog", show.at.isoformat())
     assert len(show.go_on()) == 6
-
-
-def test_a_give_up_that_dead_posts_made_is_taken_back_once_and_one_that_was_earned_is_not(show):
-    for post in range(state.FAILURE_CAP):
-        show.refused_before(f"{PLAIN}{post}", post=post, reason="deleted HEALTH; par FAILURE")
-    film = store.add_movie(show.conn, tmdb_id=77, title="Quiet Orchard", now=ISO)
-    for post in range(state.FAILURE_CAP):
-        grab = state.begin_grab(
-            show.conn, tracking_id=f"film-{post}", kind="movie", title_id=film, origin="backlog",
-            release_title=f"Quiet.Orchard.{post}", now=ISO, movie_id=film,
-        )  # fmt: skip
-        state.set_grab_state(show.conn, grab, "downloading", ISO)
-        failures.release_failed(
-            show.conn, grab, failures.NOT_A_VIDEO, now=ISO, next_release=lambda _unit: None
-        )
-    assert failures.recount_give_ups(show.conn, ISO) == 1
-    assert show.attempts() == (0, None)
-    assert state.given_up_items(show.conn, "movie", film) == {film}
-    show.conn.execute("UPDATE engine_wanted_attempts SET gave_up_at = ?", (ISO,))
-    show.conn.commit()
-    assert failures.recount_give_ups(show.conn, ISO) == 0
 
 
 # --- A whole show of wrong files ------------------------------------------------

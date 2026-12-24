@@ -466,7 +466,7 @@ def _ai_source(
         for row in cast(list[dict[str, object]], batch["items"]):
             if place == 0:
                 above.update(_row_keys(row))
-            elif row.get("own"):
+            else:
                 rows.append(row)
     if not rows:
         return Source("ai", 0, [])

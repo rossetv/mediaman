@@ -143,8 +143,8 @@ def client(app_factory, conn, home, pressed, monkeypatch):
         waited_for=frozenset,
     )
     parts = RuntimeParts(
-        mode="on", connect=lambda: title_now.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
-        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: title_now.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
+        watcher=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])

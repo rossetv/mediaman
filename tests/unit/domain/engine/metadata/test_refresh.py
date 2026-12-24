@@ -12,7 +12,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.metadata import refresh
-from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLookup
+from mediaman.domain.engine.metadata.anime_lists import AnimeLookup
 from mediaman.domain.engine.metadata.refresh import (
     RETRY_AFTER,
     RefreshSources,
@@ -29,7 +29,7 @@ from mediaman.domain.engine.metadata.tmdb import (
     TmdbRateLimitedError,
     TmdbUnreachableError,
 )
-from mediaman.domain.engine.metadata.tvmaze import TvmazeError, TvmazeNotFoundError, TvmazeShow
+from mediaman.domain.engine.metadata.tvmaze import TvmazeError, TvmazeNotFoundError
 from mediaman.domain.engine.metadata.types import (
     AltTitle,
     EpisodeInfo,
@@ -115,7 +115,7 @@ class FakeTvmaze:
     def lookup(self, *, tvdb_id=None, imdb_id=None):
         if self.error:
             raise self.error
-        return TvmazeShow(tvmaze_id=77, title="Example Show", tvdb_id=tvdb_id)
+        return 77
 
     def episodes(self, tvmaze_id):
         if self.error:
@@ -293,8 +293,8 @@ def _taken(conn, series_id, name):
     """The (season, episode) places a release of this name is read as holding."""
     item = NewznabItem(
         title=name, guid=name, link="https://indexer.example.invalid/get", size=None,
-        pubdate=None, indexer_id=1, categories=(), grabs=None, tvdbid=None, imdbid=None,
-        tmdbid=None, tvmazeid=None,
+        pubdate=None, indexer_id=1, categories=(), tvdbid=None, imdbid=None,
+        tmdbid=None,
     )  # fmt: skip
     places = {
         r["id"]: (r["season_number"], r["episode_number"])
@@ -407,7 +407,7 @@ def test_the_tvmaze_id_found_is_kept_for_the_next_refresh(conn):
 
 def test_the_anime_list_that_marks_an_anime_series_absolute_numbers_its_episodes(conn):
     series = _series(conn, series_type="anime")
-    anime = FakeAnime({1: (AnimeEntry(1, None, 0, absolute=True),)})
+    anime = FakeAnime({1: (True,)})
     refresh_title(conn, "series", series, NOW, _sources(conn, anime=anime))
     assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [1, 2, 3]
     other = _series(conn, tmdb_id=2, series_type="anime")

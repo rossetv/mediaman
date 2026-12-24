@@ -7,7 +7,6 @@ The real scripts run under node against a small fake DOM.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,22 +14,14 @@ from pathlib import Path
 import pytest
 
 from mediaman.domain.engine.problems import CODES, Facts, LibraryFacts, judge, state
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "settings_downloading_harness.js"
 
 
 @pytest.fixture(scope="module")
 def seen():
-    result = subprocess.run(
-        ["node", str(HARNESS)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "TZ": "UTC"},
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS)
 
 
 def test_the_page_has_words_for_every_code_the_server_gives(seen) -> None:

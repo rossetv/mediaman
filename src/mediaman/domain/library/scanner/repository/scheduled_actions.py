@@ -1,15 +1,5 @@
-"""Deletion-lifecycle SQL on ``scheduled_actions`` and re-exports for protection/snooze.
-
-# rationale: protection/snooze reads live in _protection; this module
-# owns the deletion-lifecycle mutations (DeletionRow, fetch/mark/delete helpers)
-# and re-exports the protection names so callers can import them from here.
-
-``DeletionRow`` and the fetch/mark/delete helpers are kept here because
-they form one tight concept: the shape of a row being deleted, how to
-retrieve it, and how to advance its state machine. The protection/snooze
-read functions are separate because they have no dependency on
-``DeletionRow`` and are called from scan-loop hot paths that never need
-deletion-state mutations.
+"""Deletion-lifecycle SQL on ``scheduled_actions``: the row being deleted, how it is retrieved
+and how its state advances. The protection and snooze reads are in _protection.
 """
 
 from __future__ import annotations
@@ -18,25 +8,12 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 from mediaman.domain.eviction.removing import hanging_rows
-from mediaman.domain.library.scanner.repository._protection import (
-    cleanup_expired_show_snoozes,
-    cleanup_expired_snoozes,
-    fetch_kept_show_keys,
-    fetch_protected_media_ids,
-    is_already_scheduled,
-    is_protected,
-    is_show_kept,
-    is_show_kept_pure,
-    restore_keeps,
-    save_pruned_keeps,
-    take_pruned_keeps,
-)
 from mediaman.platform.db import is_scan_running
 from mediaman.platform.storage import Stamp, folded
 from mediaman.shared.audit import log_audit
@@ -47,60 +24,6 @@ logger = logging.getLogger(__name__)
 
 # The action that means deletion is already lined up.
 DELETION_ACTION = "scheduled_deletion"
-
-# Re-export protection names so ``from .scheduled_actions import …``
-# call sites resolve.
-__all__ = [
-    "DELETION_ACTION",
-    "ClearedDeletions",
-    "DeletionRow",
-    "audit_lost_removal",
-    "audit_lost_removals",
-    "book_deletion",
-    "book_finished_deletions",
-    "book_removed_files",
-    "book_removed_files_where",
-    "claim_due_deletion",
-    "claim_due_deletions_under",
-    "cleanup_expired_show_snoozes",
-    "cleanup_expired_snoozes",
-    "clear_pending_deletions",
-    "clear_removal_intent",
-    "count_pending_deletions",
-    "delete_actions_for_media_items",
-    "delete_scheduled_action",
-    "delete_show_scheduled_deletions",
-    "drop_eviction",
-    "drop_unstarted_eviction",
-    "fetch_deletion",
-    "fetch_due_deletions_under",
-    "fetch_eviction_ids",
-    "fetch_gone_library_ids",
-    "fetch_kept_show_keys",
-    "fetch_media_held_outside_pass",
-    "fetch_others_paths",
-    "fetch_pending_deletions",
-    "fetch_protected_media_ids",
-    "fetch_stuck_deletions",
-    "fetch_unbooked_media_ids",
-    "forget_finished_evictions",
-    "forget_unremoved_files",
-    "is_already_scheduled",
-    "is_claimed_deletion",
-    "is_fully_removed",
-    "is_latest_audit",
-    "is_protected",
-    "is_show_kept",
-    "is_show_kept_pure",
-    "mark_delete_status",
-    "record_removal_intent",
-    "record_removed_files",
-    "restore_keeps",
-    "save_pruned_keeps",
-    "schedule_eviction",
-    "take_pruned_keeps",
-    "tracked_paths",
-]
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +43,6 @@ class DeletionRow:
     media_item_id: str
     action: str | None
     file_path: str | None
-    file_size_bytes: int | None
     title: str | None
     plex_rating_key: str | None
     season_number: int | None
@@ -168,7 +90,7 @@ def is_fully_removed(row: DeletionRow) -> bool:
 
 
 _DELETION_COLUMNS = (
-    "sa.id, sa.media_item_id, sa.action, mi.file_path, mi.file_size_bytes, "
+    "sa.id, sa.media_item_id, sa.action, mi.file_path, "
     "mi.title, mi.plex_rating_key, mi.season_number, "
     "mi.media_type, mi.tmdb_id, mi.tvdb_id, mi.tracked_files, sa.removed_files, "
     f"{LIBRARY_SELECTED} AS library_selected, CAST(mi.plex_library_id AS TEXT) AS library_id, "
@@ -302,18 +224,15 @@ def record_removed_files(
     removed_bytes: int,
     sizes: Mapping[str, int],
     left: Collection[str],
-    *,
-    intent: Mapping[str, Stamp | None] | None = None,
 ) -> bool:
     """Store what this deletion has removed so far, so a later pass can finish it.
 
     *sizes* gives the tracked size of each removed path that has one; *left*
-    holds the tracked paths still to remove; *intent* a removal still to be
-    settled. Returns False when the row is gone.
+    holds the tracked paths still to remove. Returns False when the row is gone.
     """
     cursor = conn.execute(
         "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
-        (_removed_json(paths, removed_bytes, sizes, left, intent), action_id),
+        (_removed_json(paths, removed_bytes, sizes, left), action_id),
     )
     return cursor.rowcount == 1
 
@@ -325,7 +244,6 @@ def _row_to_deletion_row(row: sqlite3.Row) -> DeletionRow:
         media_item_id=row["media_item_id"],
         action=row["action"],
         file_path=row["file_path"],
-        file_size_bytes=row["file_size_bytes"],
         title=row["title"],
         plex_rating_key=row["plex_rating_key"],
         season_number=row["season_number"],
@@ -705,7 +623,7 @@ def audit_lost_removals(
     """
     from mediaman.domain.eviction.run import PASS_LOCK
 
-    claimed = "0" if is_scan_running(conn) or PASS_LOCK.locked() else "1"
+    claimed = "0" if is_scan_running() or PASS_LOCK.locked() else "1"
     given_up = ",".join(map(str, hanging_rows()))
     # rationale: the interpolated fragments are fixed strings; every value is bound
     rows = conn.execute(  # nosec B608
@@ -726,8 +644,6 @@ def delete_scheduled_action(conn: sqlite3.Connection, action_id: int) -> None:
 
 # eviction_meta key of a deletion row lined up by the evictor; its value names what the room is for.
 _EVICTION_KEY = "evicting:"
-# After that key, the admin it was lined up for, in a row from a version that let one press for it.
-_PRESSED_BY = ":by"
 
 
 def schedule_eviction(
@@ -814,9 +730,9 @@ def forget_finished_evictions(conn: sqlite3.Connection) -> None:
     )
 
 
-def _noted(conn: sqlite3.Connection, action_id: int, what: str = "") -> str | None:
+def _noted(conn: sqlite3.Connection, action_id: int) -> str | None:
     row = conn.execute(
-        "SELECT value FROM eviction_meta WHERE key = ?", (f"{_EVICTION_KEY}{action_id}{what}",)
+        "SELECT value FROM eviction_meta WHERE key = ?", (f"{_EVICTION_KEY}{action_id}",)
     ).fetchone()
     return None if row is None else str(row["value"])
 
@@ -824,13 +740,13 @@ def _noted(conn: sqlite3.Connection, action_id: int, what: str = "") -> str | No
 def _audit_removal(
     conn: sqlite3.Connection, row: DeletionRow, label: str, space_bytes: int | None
 ) -> int:
-    evicted_for, by = _noted(conn, row.id), None
+    evicted_for = _noted(conn, row.id)
     if evicted_for is not None:
-        action, detail, by = "evicted", evicted_for, _noted(conn, row.id, _PRESSED_BY)
+        action, detail = "evicted", evicted_for
     else:
         rk = row.plex_rating_key
         action, detail = "deleted", f"{label}: {row.title}" + (f" [rk:{rk}]" if rk else "")
-    audit_id = log_audit(conn, row.media_item_id, action, detail, space_bytes=space_bytes, actor=by)
+    audit_id = log_audit(conn, row.media_item_id, action, detail, space_bytes=space_bytes)
     record_deleted_media(
         conn,
         audit_id,
@@ -945,116 +861,3 @@ def delete_actions_for_media_items(conn: sqlite3.Connection, ids: list[str]) -> 
             f"DELETE FROM scheduled_actions WHERE media_item_id IN ({placeholders})",
             tuple(chunk),
         )
-
-
-def count_pending_deletions(conn: sqlite3.Connection) -> int:
-    """Return the number of pending ``scheduled_deletion`` rows.
-
-    Counts only rows whose token has not yet been used and whose removal is
-    not running now. Snoozes and protect-forever rows are not counted.
-    """
-    return int(
-        conn.execute(
-            "SELECT COUNT(*) FROM scheduled_actions "
-            "WHERE action='scheduled_deletion' AND token_used=0 "
-            "  AND delete_status IS NOT 'deleting'"
-        ).fetchone()[0]
-    )
-
-
-class ClearedDeletions(NamedTuple):
-    """Rows clear_pending_deletions found: those cleared while waiting, and those begun."""
-
-    cleared: int
-    already_deleting: int
-
-
-def clear_pending_deletions(
-    conn: sqlite3.Connection,
-    *,
-    audit_actor: str | None = None,
-    audit_ip: str = "",
-    then: Callable[[sqlite3.Connection, ClearedDeletions], None] | None = None,
-) -> ClearedDeletions:
-    """Delete every pending ``scheduled_deletion`` row in one transaction.
-
-    Snoozes and protect-forever rows are untouched — this only sweeps
-    deletions whose token has not yet been used. A row the deletion pass is
-    removing right now goes too, so a removal that fails is not retried; it
-    is counted apart, since its files may already be gone. One whose pass
-    died as it began is told in the history: nothing records what it took.
-
-    A row whose files are all removed has nothing left to cancel: it stays
-    for the next pass to book, counted with those being
-    removed. One with part of its files removed is booked with what it freed
-    as it goes.
-
-    Audit-in-transaction: when *audit_actor* is supplied, a
-    ``sec:scan.cleared`` row is written inside the same
-    ``BEGIN IMMEDIATE`` that deletes the rows. The pre-delete counts
-    land in the audit detail. If the audit insert raises, the entire
-    delete rolls back — we never end up with rows removed but no audit
-    trail (the audit insert and the delete are atomic by design; neither
-    commits without the other). The waiting count is read by
-    count_pending_deletions so the count is independently
-    callable.
-
-    *then*, when given, is called with what was found inside that same transaction, so what
-    it writes commits with the delete or not at all.
-    """
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")
-        unbooked = [found for found in _fetch_unbooked(conn) if found[0].action == DELETION_ACTION]
-        finished = [(row, claimed) for row, claimed in unbooked if is_fully_removed(row)]
-        waiting = sum(1 for _, claimed in finished if not claimed)
-        cleared = count_pending_deletions(conn) - waiting
-        already_deleting = waiting + int(
-            conn.execute(
-                "SELECT COUNT(*) FROM scheduled_actions "
-                "WHERE action='scheduled_deletion' AND token_used=0 "
-                "  AND delete_status = 'deleting'"
-            ).fetchone()[0]
-        )
-        dropped = (
-            "action='scheduled_deletion' AND token_used=0 "
-            f"AND id NOT IN ({','.join('?' * len(finished))})"
-        )
-        waiting_ids = [row.id for row, _ in finished]
-        audit_lost_removals(conn, dropped, waiting_ids)
-        for row, _ in unbooked:
-            if not is_fully_removed(row):
-                book_deletion(conn, row, "Deleted", row.removed_bytes or None)
-        # rationale: only "?" placeholders are interpolated; every value is bound
-        conn.execute(f"DELETE FROM scheduled_actions WHERE {dropped}", waiting_ids)  # nosec B608
-        if audit_actor is not None:
-            from mediaman.shared.audit import security_event_or_raise
-
-            security_event_or_raise(
-                conn,
-                event="scan.cleared",
-                actor=audit_actor,
-                ip=audit_ip,
-                detail={"count": cleared, "already_deleting": already_deleting},
-            )
-        if then is not None:
-            then(conn, ClearedDeletions(cleared, already_deleting))
-    return ClearedDeletions(cleared, already_deleting)
-
-
-def book_finished_deletions(conn: sqlite3.Connection) -> int:
-    """Book every unclaimed deletion that has removed all its files; return how many.
-
-    Each is booked as an ordinary deletion. One
-    the removal is running now is left to it, or to recovery.
-    """
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")
-        finished = [
-            row
-            for row, claimed in _fetch_unbooked(conn)
-            if row.action == DELETION_ACTION and not claimed and is_fully_removed(row)
-        ]
-        for row in finished:
-            audit_lost_removal(conn, row, booked=True)
-            book_deletion(conn, row, "Deleted (recovered)", row.removed_bytes or None)
-    return len(finished)

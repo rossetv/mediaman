@@ -13,8 +13,7 @@
  *     whether or not the library is selected
  *   - Work out which libraries' folders a save has to send
  *
- * A library's entry is {path, threshold}: the folder is what is edited here, and the
- * threshold is kept as it was stored, for nothing reads it any more.
+ * A library's entry is {path}: its folder.
  *
  * Cross-module dependencies:
  *   MM.api                    (core/api.js)
@@ -23,7 +22,6 @@
  *
  * Exposes:
  *   MM.settings.diskThresholds.init({ selectedLibs, diskThresholds })
- *   MM.settings.diskThresholds.getSelectedLibs()
  *   MM.settings.diskThresholds.state() / restore(state) — for save and Discard
  *   MM.settings.diskThresholds.show(state)              — draws it round what is being typed
  *   MM.settings.diskThresholds.changes(from, to)        — for collectSettings
@@ -281,7 +279,7 @@
   // One library's entry as the page shows it.
   function shown(cfg) {
     cfg = isObject(cfg) ? cfg : {};
-    return { path: String(cfg.path || '').trim(), threshold: parseInt(cfg.threshold, 10) || 0 };
+    return { path: String(cfg.path || '').trim() };
   }
 
   function pathOf(card) {
@@ -291,9 +289,8 @@
   // An entry whose folder was not touched stays exactly as it was saved.
   function entryOf(card) {
     var entry = DISK_THRESHOLDS[card.dataset.libId];
-    var was = shown(entry);
     var path = pathOf(card);
-    return path === was.path ? entry : { path: path, threshold: was.threshold };
+    return path === shown(entry).path ? entry : { path: path };
   }
 
   function keepTyped() {
@@ -579,6 +576,5 @@
     fromServer: fromServer,
     titleOf: titleOf,
     loadLibraries: function () { if (WANTED) loadPlexLibraries(); },
-    getSelectedLibs: function () { return SELECTED_LIBS; },
   };
 })();

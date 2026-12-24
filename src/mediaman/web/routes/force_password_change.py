@@ -26,7 +26,6 @@ from mediaman.domain.auth.password_hash._change_password import change_lock, is_
 from mediaman.domain.auth.password_policy import password_issues, policy_summary
 from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.domain.auth.session_store import remembered_until
-from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.audit import security_event
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
@@ -52,17 +51,6 @@ _FORCE_CHANGE_IP_LIMITER = RateLimiter(
 )
 
 
-def _resolve_session(request: Request) -> tuple[str, None] | tuple[None, RedirectResponse]:
-    """Return (username, None) for a valid session, or (None, RedirectResponse) when the caller
-    must be redirected.
-    """
-    resolved = resolve_page_session(request)
-    if isinstance(resolved, RedirectResponse):
-        return None, resolved
-    username, _conn = resolved
-    return username, None
-
-
 class _Refusal(NamedTuple):
     """Why the page comes back: in words, by rule name, and the field it is about, if one is."""
 
@@ -70,7 +58,6 @@ class _Refusal(NamedTuple):
     field: str | None = None
     issues: list[str] | None = None
     rules: list[str] | None = None
-    locked: bool = False
 
 
 def _throttled(limiter: RateLimiter, actor: str) -> _Refusal:
@@ -91,7 +78,6 @@ def _render(
             "issues": refusal.issues or [],
             "field": refusal.field,
             "rules": refusal.rules or [],
-            "locked": refusal.locked,
             "next": safe_return_path(next_page) or "",
         },
     )
@@ -101,9 +87,10 @@ def _render(
 def force_change_page(
     request: Request, next_page: str = Query(default="", alias="next")
 ) -> Response:
-    username, redirect = _resolve_session(request)
-    if redirect is not None:
-        return redirect
+    resolved = resolve_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    username, _conn = resolved
 
     return _render(request, username, _Refusal(), next_page)
 
@@ -202,14 +189,11 @@ def force_change_submit(
     confirm_password: str = Form(default=""),
     next_page: str = Query(default="", alias="next"),
 ) -> Response:
-    username, redirect = _resolve_session(request)
-    if redirect is not None:
-        return redirect
-    # _resolve_session returns (str, None) | (None, Response); the early return
-    # above leaves username as str, but mypy cannot narrow through union tuples.
-    username = cast(str, username)
+    resolved = resolve_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    username, conn = resolved
 
-    conn = get_db()
     client_ip = get_client_ip(request)
 
     def refuse(refusal: _Refusal) -> HTMLResponse:
@@ -247,10 +231,10 @@ def force_change_submit(
         # Read after the try, so that the one that sets the lock says so.
         lock = change_lock(conn, username)
         if lock is not None:
-            return refuse(_Refusal(lock_words(lock), "old_password", locked=True))
+            return refuse(_Refusal(lock_words(lock), "old_password"))
         return refuse(_Refusal("Current password is incorrect.", "old_password"))
 
     response = RedirectResponse(safe_return_path(next_page) or LANDING_PATH, status_code=302)
-    set_session_cookie(response, new_token, secure=is_request_secure(request), ends_at=ends)
+    set_session_cookie(response, new_token, secure=is_request_secure(), ends_at=ends)
     logger.info("force_password_change.ok user=%s ip=%s", _sanitise_log_field(username), client_ip)
     return response

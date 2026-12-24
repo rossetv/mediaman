@@ -7,7 +7,6 @@ import os
 import socket
 import sys
 import threading
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import bcrypt
@@ -16,42 +15,8 @@ import pytest
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 
-# Tests directory root, used by ``pytest_collection_modifyitems`` to attach
-# unit/integration markers based on which subtree a test file lives under.
-_TESTS_ROOT = Path(__file__).resolve().parent
-
 # A test's own template environment has no digests; the app's gives each asset its own.
 jinja2.defaults.DEFAULT_NAMESPACE.setdefault("asset_v", lambda path: "")
-
-
-def pytest_collection_modifyitems(config, items):
-    """Auto-apply ``unit`` / ``integration`` markers based on test path.
-
-    The pyproject declares both markers under ``[tool.pytest.ini_options]``
-    but every test file would otherwise need to opt in manually. We tag
-    everything under ``tests/unit/`` with ``@pytest.mark.unit`` and anything
-    under ``tests/integration/`` with ``@pytest.mark.integration`` so
-    selecting a subset via ``-m unit`` or ``-m integration`` works without
-    editing every test.
-
-    Tests that explicitly mark themselves keep their existing marker — we
-    only add when missing. Tests outside both subtrees are left unmarked
-    so the strict-markers config doesn't trip on ad-hoc placements.
-    """
-    unit_root = _TESTS_ROOT / "unit"
-    integration_root = _TESTS_ROOT / "integration"
-    for item in items:
-        try:
-            item_path = Path(item.path).resolve()
-        except Exception:
-            continue
-        if unit_root in item_path.parents:
-            if "unit" not in {m.name for m in item.iter_markers()}:
-                item.add_marker(pytest.mark.unit)
-        elif integration_root in item_path.parents and "integration" not in {
-            m.name for m in item.iter_markers()
-        }:
-            item.add_marker(pytest.mark.integration)
 
 
 def pytest_addoption(parser):
@@ -314,6 +279,12 @@ _READ_DISKS = (
     "mediaman.domain.engine.search.space",
     "mediaman.domain.eviction.run",
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_scan_left_running(monkeypatch):
+    """A scan one test began and never ended must not refuse the next test's."""
+    monkeypatch.setattr("mediaman.platform.db.connection._running_scan", None)
 
 
 @pytest.fixture(autouse=True)

@@ -56,7 +56,7 @@ def load_own_picks(
             had = set((mailed or {}).get(email.lower(), ()))
             pool = [p for p in pool if (p["media_type"], p["tmdb_id"]) not in had]
             disliked = disliked_titles(conn, people[0]["username"])
-            items = [_rec_item(p, None, base_url, secret_key) for p in pool]
+            items = [_rec_item(p, base_url, secret_key) for p in pool]
             # A grey tile only fills a place no pick with a poster can.
             drawn = [i for i in items if i["poster_url"]] + [
                 i for i in items if not i["poster_url"]
@@ -68,30 +68,16 @@ def load_own_picks(
     return found
 
 
-def _star(row: Mapping[str, Any] | sqlite3.Row) -> float | None:
-    """The one star a card shows: IMDb's score, TMDB's when IMDb has none (as the app's cards do)."""
-    try:
-        imdb = float(row["imdb_rating"])
-    except (TypeError, ValueError):
-        imdb = 0.0
-    return imdb or row["rating"]
-
-
 def _rec_item(
-    row: Mapping[str, Any] | sqlite3.Row, rec_id: int | None, base_url: str, secret_key: str
+    row: Mapping[str, Any] | sqlite3.Row, base_url: str, secret_key: str
 ) -> NewsletterRecItem:
     return {
-        "id": rec_id,
         "title": row["title"],
         "media_type": row["media_type"],
-        "category": row["category"],
-        "description": row["description"],
         "reason": row["reason"],
         # From this site where it can be, so TMDB never learns who opens the mail.
         "poster_url": mail_tmdb_image_url(row["poster_url"], "w342", secret_key, base_url) or "",
         "tmdb_id": row["tmdb_id"],
         "year": dict(row).get("year"),
         "runtime": dict(row).get("runtime") or None,
-        "rating": _star(row),
-        "rt_rating": row["rt_rating"],
     }

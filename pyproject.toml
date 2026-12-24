@@ -64,17 +64,14 @@ dependencies = [
 dev = [
     "pytest~=9.2",
     "pytest-cov~=7.1",
-    "pytest-mock~=3.17",
-    "pytest-asyncio~=1.5",
     "pytest-xdist~=3.9",
-    "httpx~=0.29",
     "ruff~=0.17.8",
     "mypy~=2.5",
     "coverage[toml]~=7.18",
     "types-requests~=2.33",
     # freezegun is the canonical clock for tests that exercise time-dependent
     # behaviour (lockout windows, session idle expiry, "X days ago" formatters).
-    # Use the ``freezer`` fixture in tests/unit/web/conftest.py rather than
+    # Use the ``freezer`` fixture in tests/conftest.py rather than
     # reaching for ``datetime.now()`` directly.
     "freezegun~=1.5",
 ]
@@ -91,8 +88,8 @@ Issues = "https://github.com/rossetv/mediaman/issues"
 
 [project.scripts]
 mediaman = "mediaman.main:cli_main"
-mediaman-create-user = "mediaman.cli.accounts:create_user_cli"
-mediaman-unlock-user = "mediaman.cli.accounts:unlock_user_cli"
+mediaman-create-user = "mediaman.domain.auth.cli:create_user_cli"
+mediaman-unlock-user = "mediaman.domain.auth.cli:unlock_user_cli"
 mediaman-rotate-key = "mediaman.cli.rotate_key:rotate_key_cli"
 
 [tool.setuptools.packages.find]
@@ -110,12 +107,9 @@ mediaman = [
 ]
 
 [tool.pytest.ini_options]
-asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["src"]
 testpaths = ["tests"]
 markers = [
-    "unit: Unit tests (fast, no I/O)",
-    "integration: Integration tests (module boundaries)",
     "e2e: /tv in real browsers (tests/e2e); run with -m e2e once Playwright's browsers are installed",
     "frames: a browser test that judges motion frame by frame; CI runs these nightly, -m 'e2e and not frames' leaves them out",
     "nzbget: the app beside a real NZBGet in a container (tests/nzbget); CI runs them, -m nzbget needs Docker, ffmpeg and 7z",
@@ -183,10 +177,6 @@ ignore_missing_imports = true
 [tool.coverage.run]
 source = ["mediaman"]
 branch = true
-omit = [
-    "*/tests/*",
-    "*/web/templates/*",
-]
 
 [tool.coverage.report]
 show_missing = true

@@ -13,7 +13,8 @@ from mediaman.domain.library.plex_link import repository as plex_links
 from mediaman.domain.library.plex_link.plex_tv import PlexIdentity
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.avatars import avatar_url, find_user_id, set_drawn
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_IP_LIMITER,
     _PASSWORD_CHANGE_LIMITER,
     _REAUTH_LIMITER,
@@ -23,7 +24,6 @@ from mediaman.web.routes.users import (
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
 )
-from mediaman.web.routes.users import router as users_router
 from tests.helpers.factories import insert_download_notification
 
 
@@ -123,12 +123,16 @@ class TestCreateUser:
     def test_create_requires_auth(self, app_factory, conn):
         app = _app(app_factory, conn)
         client = TestClient(app, raise_server_exceptions=True)
-        resp = client.post("/api/users", json={"username": "newadmin", "password": "ValidPass!99"})
+        resp = client.post(
+            "/api/users", json={"username": "newadmin", "password": "ValidPass!99", "role": "admin"}
+        )
         assert resp.status_code == 401
 
     def test_create_user_happy_path(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
-        resp = client.post("/api/users", json={"username": "newadmin", "password": "ValidPass!99"})
+        resp = client.post(
+            "/api/users", json={"username": "newadmin", "password": "ValidPass!99", "role": "admin"}
+        )
         assert resp.status_code == 200
         assert resp.json() == {"ok": True, "username": "newadmin"}
         row = conn.execute("SELECT id FROM admin_users WHERE username='newadmin'").fetchone()
@@ -136,18 +140,24 @@ class TestCreateUser:
 
     def test_create_user_short_username_returns_400(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
-        resp = client.post("/api/users", json={"username": "ab", "password": "ValidPass!99"})
+        resp = client.post(
+            "/api/users", json={"username": "ab", "password": "ValidPass!99", "role": "admin"}
+        )
         assert resp.status_code == 400
         assert resp.json()["error"] == "invalid_username"
 
     def test_create_user_long_username_returns_400(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
-        resp = client.post("/api/users", json={"username": "a" * 65, "password": "ValidPass!99"})
+        resp = client.post(
+            "/api/users", json={"username": "a" * 65, "password": "ValidPass!99", "role": "admin"}
+        )
         assert resp.status_code == 400
 
     def test_create_user_weak_password_returns_400(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
-        resp = client.post("/api/users", json={"username": "validname", "password": "short"})
+        resp = client.post(
+            "/api/users", json={"username": "validname", "password": "short", "role": "admin"}
+        )
         assert resp.status_code == 400
         assert "issues" in resp.json()
 
@@ -155,7 +165,7 @@ class TestCreateUser:
         self, app_factory, authed_client, conn
     ):
         client = _client(app_factory, authed_client, conn)
-        weak = {"username": "validname", "password": "validname"}
+        weak = {"username": "validname", "password": "validname", "role": "admin"}
         body = client.post("/api/users", json=weak).json()
         assert body["field"] == "password"
         assert body["rules"] == ["length", "username", "mix"]
@@ -163,7 +173,9 @@ class TestCreateUser:
 
     def test_create_user_duplicate_returns_409(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
-        resp = client.post("/api/users", json={"username": "admin", "password": "ValidPass!99"})
+        resp = client.post(
+            "/api/users", json={"username": "admin", "password": "ValidPass!99", "role": "admin"}
+        )
         assert resp.status_code == 409
 
 

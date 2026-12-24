@@ -2,24 +2,19 @@
 
 from __future__ import annotations
 
-import json
 import re
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 JS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/js"
 
 
-def _run(scenario: str, *args: str):
-    result = run_node(
-        HARNESS, "player", scenario, *args, node_args=("--expose-internals",), timeout=60
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, "player", node_args=("--expose-internals",), timeout=60)
 
 
 def test_the_tv_offers_the_swap_with_one_button_and_follows_it_to_the_new_copy() -> None:

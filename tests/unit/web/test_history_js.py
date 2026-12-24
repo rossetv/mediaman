@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "history_harness.js"
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_an_open_row_plays_its_exit_before_it_folds_and_drops_its_link() -> None:
@@ -160,9 +157,7 @@ def test_a_line_says_who_did_what_and_names_no_typed_name_or_address() -> None:
         "ana entered their password again",
         "ana cleared the leaving list",
         "ana reset the password of eve",
-        "mediaman left Film 1 monitored: the other app may download it again",
-        "mediaman unmonitored Film 1 in the other app once it answered",
-        "mediaman found Film 1 no longer in the other app, so it will not download it again",
+        "ana asked for Film 1 again",
         "ana finished Show",
         "ana started Film",
         "ana watched 2 episodes of Show",

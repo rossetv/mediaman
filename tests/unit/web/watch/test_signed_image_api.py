@@ -17,17 +17,10 @@ from mediaman.platform.storage import disk_cache
 from mediaman.shared.scrub_filter import AccessLogFilter
 from mediaman.web.routes.watch import image_api, signed_image_api
 
+pytestmark = pytest.mark.usefixtures("fresh_disk_cache")
+
 PNG = b"\x89PNG\r\n\x1a\nimage"
 DAY = 86400
-
-
-@pytest.fixture(autouse=True)
-def cache(tmp_path, monkeypatch):
-    monkeypatch.setattr(disk_cache, "_root", None)
-    monkeypatch.setattr(disk_cache, "_failed", {})
-    monkeypatch.setattr(disk_cache, "_inflight", {})
-    monkeypatch.setattr(disk_cache, "sync", True)
-    disk_cache.init(tmp_path)
 
 
 @pytest.fixture(autouse=True)

@@ -1,8 +1,8 @@
 """Shared service helpers for the ``scheduled_actions`` table.
 
 The single source of truth for execute-at parsing, the token-hash insert
-into ``keep_tokens_used``, the guarded snooze/forever UPDATEs and the snooze undo and the
-human-readable expiry formatter, so the route layer stays thin.
+into ``keep_tokens_used``, the guarded snooze/forever UPDATEs and the snooze undo, so the
+route layer stays thin.
 
 All DB-bound helpers take ``conn: sqlite3.Connection`` as the first
 positional argument and never call ``conn.commit()`` themselves —
@@ -13,12 +13,10 @@ Package layout:
 - ``_types``: ``KeepDecision``, ``VerifiedKeepAction``, ``resolve_keep_decision``
 - ``_lookup``: token hash, DB lookups, ``mark_token_consumed``
 - ``_mutations``: date-parsing predicates, guarded UPDATE helpers
-- ``_display``: the human-readable expiry formatter
 """
 
 from __future__ import annotations
 
-from mediaman.domain.scheduled_actions._display import format_expiry
 from mediaman.domain.scheduled_actions._lookup import (
     is_keep_token_consumed,
     lookup_verified_action,
@@ -43,7 +41,6 @@ __all__ = [
     "VerifiedKeepAction",
     "apply_keep_forever",
     "apply_keep_snooze",
-    "format_expiry",
     "is_keep_token_consumed",
     "is_pending",
     "lookup_verified_action",

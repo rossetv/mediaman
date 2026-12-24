@@ -13,7 +13,7 @@ import threading
 from typing import Annotated, cast
 
 import bcrypt
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field
@@ -56,21 +56,6 @@ router = APIRouter()
 router.include_router(setup_import.router)
 router.include_router(setup_libraries.router)
 
-#: The addresses the page's steps once had, still in bookmarks and pages left open, each with
-#: the row it is now; "" for the steps that are no row.
-_OLD_STEPS = {
-    "welcome": "",
-    "account": "",
-    "plex": "plex",
-    "libraries": "plex",
-    "source": "library",
-    "apps": "nzbget",
-    "email": "email",
-    "address": "address",
-    "done": "",
-}
-#: The rows that are on Settings' Overview alone.
-_OVERVIEW_ONLY = ("email", "address")
 #: Long enough for the whole setup, so its saves of addresses and keys ask for no password.
 SETUP_REAUTH_SECONDS = 1800
 
@@ -110,7 +95,7 @@ def _cookie_kept(request: Request) -> bool:
     """Whether the browser will keep the session cookie: one marked Secure is dropped over
     plain http from any host but localhost.
     """
-    if not is_request_secure(request) or request.url.scheme == "https":
+    if not is_request_secure() or request.url.scheme == "https":
         return True
     peer = request.client.host if request.client else None
     proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
@@ -267,7 +252,7 @@ def setup_account(request: Request, body: _AccountBody) -> Response:
     grant_recent_reauth(conn, token, username, window_seconds=SETUP_REAUTH_SECONDS)
     response = respond_ok({"username": username})
     set_session_cookie(
-        response, token, secure=is_request_secure(request), ends_at=remembered_until(conn, token)
+        response, token, secure=is_request_secure(), ends_at=remembered_until(conn, token)
     )
     return response
 
@@ -341,23 +326,16 @@ def setup_page(request: Request) -> Response:
     return _render(request)
 
 
-@router.get("/setup/{step}")
-def old_setup_step(request: Request, step: str) -> Response:
-    """Where an address of the earlier page leads now."""
-    if step not in _OLD_STEPS:
-        raise HTTPException(status_code=404)
+@router.get("/setup/plex")
+def setup_plex_page(request: Request) -> Response:
+    """Where the links to connecting Plex lead: setup's row for it, or Settings' once finished."""
     conn = get_db()
     if not guard.has_users(conn):
         return RedirectResponse("/setup", status_code=302)
     resolved = resolve_admin_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
-    row = _OLD_STEPS[step]
     finished = read_progress(conn)["finished"]
-    if row in _OVERVIEW_ONLY or (row and finished):
-        target = f"/settings/overview/{row}"
-    elif finished:
-        target = LANDING_PATH
-    else:
-        target = f"/setup#{row}" if row else "/setup"
-    return RedirectResponse(target, status_code=302)
+    return RedirectResponse(
+        "/settings/overview/plex" if finished else "/setup#plex", status_code=302
+    )

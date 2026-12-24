@@ -142,23 +142,3 @@ class MovieInfo:
         _positive("MovieInfo", tmdb_id=self.tmdb_id, runtime_minutes=self.runtime_minutes)
         if not self.title.strip():
             raise ValueError("MovieInfo.title must not be empty")
-
-
-@dataclass(frozen=True, slots=True)
-class Dispute:
-    """A regular-season episode two sources number differently; an admin settles it.
-
-    episode_number is None when the sources disagree about the season as a whole.
-    """
-
-    season_number: int
-    episode_number: int | None
-    reason: str
-    tmdb: str | None = None
-    tvmaze: str | None = None
-
-    def __post_init__(self) -> None:
-        # Specials are not cross-checked, so a dispute in season 0 is a caller's mistake.
-        _positive("Dispute", season_number=self.season_number, episode_number=self.episode_number)
-        if not self.reason.strip():
-            raise ValueError("Dispute.reason must not be empty")

@@ -66,7 +66,6 @@
     unheard: 'The place that had a copy didn’t answer. mediaman asks it again by itself.',
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
     failed: 'The last copy failed. Another is looked for when its turn comes.',
-    none_better: 'The copy you have is the best there is right now.',
     another: 'Looking for another copy.',
     turn: 'It’s looked for by itself when its turn comes.',
     news_server: 'NZBGet gets nothing from its news server. This goes on by itself once the server answers.'
@@ -84,15 +83,14 @@
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
 
-  /* What is said where the library's folder waits for an admin, not for a disk: it is empty, or
-   * takes no writing; '' where it does not. *item.asks* is {folder, page, unwritable}: the page an
-   * admin says it on, '' to a viewer, who is not told which of the two it is. */
+  /* What is said where the library's folder waits for an admin, not for a disk: it takes no
+   * writing; '' where it does not. *item.asks* is {folder, page}: the page an admin says it on,
+   * '' to a viewer, who is not told what is wrong. */
   function waitsFor(item) {
     var asks = item.asks;
     if (!asks) return '';
     if (!asks.page) return 'An admin has to look at the library first.';
-    if (asks.unwritable) return 'mediaman can’t write to the ' + asks.folder + ' folder. Check its permissions.';
-    return 'The ' + asks.folder + ' folder is empty. Say whether its disk is connected.';
+    return 'mediaman can’t write to the ' + asks.folder + ' folder. Check its permissions.';
   }
 
   /* Said to a viewer of a title that is here, but that Plex has under another; as on the title's page. */
@@ -200,15 +198,6 @@
     var out = { when: when, sub: sub, pct: null, live: false, soft: true };
     for (var key in more) out[key] = more[key];
     return out;
-  }
-
-  /* Which episodes of one season come, as [season, number] in their order: "S3 E1", "S3 E1–4", or
-     "S3, 4 episodes" where they are no run. */
-  function numbered(season, episodes) {
-    var name = season === 0 ? 'Specials' : 'S' + season;
-    var first = episodes[0][1], last = episodes[episodes.length - 1][1];
-    if (episodes.length === 1) return name + ' E' + first;
-    return last - first === episodes.length - 1 ? name + ' E' + first + '–' + last : name + ', ' + episodes.length + ' episodes';
   }
 
   /* "Searches are used up until 00:00", by an answer's *stops*; '' where they are not. */

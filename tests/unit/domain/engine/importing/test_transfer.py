@@ -13,7 +13,7 @@ from mediaman.domain.engine.importing import transfer as tr
 from mediaman.domain.engine.importing.transfer import Failed, Failure, Placed, transfer
 
 _real_rename = os.rename
-_real_link = os.link
+
 _real_write = os.write
 
 

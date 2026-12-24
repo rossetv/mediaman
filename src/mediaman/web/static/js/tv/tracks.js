@@ -17,6 +17,7 @@
   'use strict';
 
   var TV = window.TV = window.TV || {};
+  var element = TV.element;
   var ROW_PX = 104;          // an option and the space under it, as tv.css draws them
   var ROWS = 5;              // seen at once in a column; the rest scroll into view
   var OUT_MS = 200;          // as long as tv.css takes to slide it away
@@ -63,12 +64,6 @@
     subtitle_unreadable: 'Not with these subtitles: turn them off',
   };
 
-  function element(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
   function tracksOf(play, kind) {
     var list = play && play[kind + '_tracks'];
     return list && list.length ? list : [];

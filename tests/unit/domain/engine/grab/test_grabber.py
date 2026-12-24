@@ -50,12 +50,14 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabRateLimitedError,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
 from tests.helpers.factories import insert_media_item
+from tests.helpers.grabbers import grabber_for
+from tests.helpers.status_store import InMemoryStatusStore
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -156,7 +158,7 @@ class World:
         pacer = HostPacer(clock=lambda: 0.0, sleep=self.slept.append)
         options = {"pacer": pacer, "clock": lambda: self.now, **options}
         options.setdefault("connect", lambda: self.conn)
-        return Grabber(self.client, slots, self.status, **options)
+        return grabber_for(self.client, slots, self.status, **options)
 
     def tv(self, **changes) -> TitleContext:  # type: ignore[no-untyped-def]
         fields = {
@@ -191,11 +193,9 @@ class World:
             pubdate=NOW,
             indexer_id=indexer,
             categories=(),
-            grabs=None,
             tvdbid=None,
             imdbid=None,
             tmdbid=None,
-            tvmazeid=None,
         )
         return build_candidate(item, ctx)
 
@@ -1306,9 +1306,7 @@ def test_a_release_a_person_picked_is_asked_for_however_many_of_the_title_are_go
         with pytest.raises(ReleaseGone):
             g.grab(Verdict(release), ctx, origin="backlog")
     runner = SimpleNamespace(verdict_for=lambda _release, **_: (Verdict(picked), ctx))
-    engine = LiveEngine(
-        SimpleNamespace(mode="on", connect=lambda: world.conn, grabber=g, runner=runner)
-    )  # type: ignore[arg-type]
+    engine = LiveEngine(SimpleNamespace(connect=lambda: world.conn, grabber=g, runner=runner))  # type: ignore[arg-type]
     engine.grab(object(), picked=True)  # type: ignore[arg-type]
     assert len(source.links) == 6 and len(world.client.adds) == 1
 

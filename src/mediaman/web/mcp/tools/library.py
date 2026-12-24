@@ -31,7 +31,8 @@ from mediaman.web.middleware.rate_limit import refusal as wait_words
 from mediaman.web.repository.kept import KeepRow, fetch_keep, fetch_seasons_for_show
 from mediaman.web.repository.library_query import VALID_SORTS, VALID_TYPES
 from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
-from mediaman.web.routes.library_api import _DELETE_LIMITER, _KEEP_LIMITER
+from mediaman.web.routes.library_api import _KEEP_LIMITER
+from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
 from mediaman.web.routes.users.rate_limits import _wait_text
 
 _DELETE = "delete"
@@ -113,7 +114,6 @@ def watch_library(
     try:
         found = browse.watch_library(
             get_db(),
-            _shared.config(),
             user=caller.username,
             q=q or None,
             kind=None if kind is None else "movie" if kind == "movie" else "show",
@@ -175,7 +175,7 @@ def _day(value: str | None, name: str) -> str | None:
         raise ValueError(f"{name} must be a date such as 2024-01-31") from None
 
 
-@tool(role="admin", twin="GET /api/library", read_only=True)
+@tool(role="admin", twin="GET /library", read_only=True)
 def library_list(
     q: Annotated[str, Field(max_length=200)] = "",
     kind: Literal["movie", "tv", "anime", "kept"] | None = None,
@@ -572,7 +572,6 @@ def fresh_copy(
         user=caller.username,
         role=caller.role,
         via=_shared.via(),
-        secret_key=_shared.config().secret_key,
     )
     if result.ok:
         return ok(result.message, {"title": title, "tmdb_id": tmdb_id, "tvdb_id": tvdb_id})

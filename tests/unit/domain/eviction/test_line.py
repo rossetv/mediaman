@@ -17,7 +17,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import reads
-from mediaman.domain.eviction import aside
+from mediaman.domain.eviction import aside, run
 from mediaman.domain.eviction import line as line_module
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.disks import LibraryDisk
@@ -668,16 +668,6 @@ def test_an_untrusted_disk_adds_its_keep_free_to_the_total_as_its_available_take
     assert storage.keep_free_bytes == 40 * GB
 
 
-@pytest.fixture
-def utc_process(monkeypatch):
-    """A process whose own zone is UTC, as in a slim container with no system zone data."""
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
-
-
 # 02:00 UTC on 2 June is still 1 June in New York.
 NEW_YORK_LATE = datetime(2026, 6, 2, 2, 0, tzinfo=UTC)
 
@@ -897,3 +887,30 @@ def test_a_reading_of_many_titles_asks_the_engine_for_them_at_once(conn, root, m
 
     assert [c.status for c in line] == ["unchecked"] * 350
     assert len(statements) <= 60
+
+
+def test_a_notice_keeps_when_it_began_until_it_says_something_else(conn, monkeypatch):
+    now = ["first"]
+    monkeypatch.setattr(run, "now_iso", lambda: now[0])
+
+    def written() -> tuple:
+        return tuple(conn.execute("SELECT updated_at, need_bytes FROM eviction_notices").fetchone())
+
+    run._set_notice(conn, "/d", "waiting", None, need=1)
+    now[0] = "second"
+    run._set_notice(conn, "/d", "waiting", None, need=2)
+    assert written() == ("first", 2)
+    run._set_notice(conn, "/d", "waiting", "for:Dune", need=3)
+    assert written() == ("second", 3)
+
+
+@pytest.mark.parametrize(("evicted_gb", "stopped"), [(249, False), (250, True)])
+def test_the_limit_has_stopped_eviction_once_todays_is_used_up(conn, evicted_gb, stopped):
+    limited = EvictionConfig("on", 20, 250, True, True)
+    conn.execute(
+        "INSERT INTO eviction_days (disk_key, day, evicted_bytes, allowed_bytes) "
+        "VALUES ('/d', ?, ?, 0)",
+        (eviction_day(NOW, scan_zone(conn)), evicted_gb * GB),
+    )
+
+    assert line_module.limit_stopped(conn, "/d", limited, NOW) is stopped

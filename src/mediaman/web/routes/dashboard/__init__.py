@@ -20,13 +20,11 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import Storage, eviction_day, scan_zone
 from mediaman.platform.db import get_db, open_thread_connection
-from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.dashboard import (
     StorageMark,
     fetch_delete_question,
     fetch_notices,
-    fetch_reclaimed_chart,
     last_press,
     storage_mark,
 )
@@ -170,25 +168,6 @@ def api_dashboard_evicted(
     conn = get_db()
     secret_key = request.app.state.config.secret_key
     return JSONResponse(evicted_list(conn, secret_key, read_eviction_config(conn), username))
-
-
-@router.get("/api/dashboard/reclaimed-chart")
-def api_dashboard_reclaimed_chart(username: str = Depends(get_current_admin)) -> JSONResponse:
-    """Return weekly reclaimed space by ISO week: {week: 'YYYY-WNN', reclaimed_bytes: int,
-    reclaimed: str}.
-    """
-    conn = get_db()
-    weeks = fetch_reclaimed_chart(conn, limit=12)
-
-    data = [
-        {
-            "week": w.week,
-            "reclaimed_bytes": w.reclaimed_bytes,
-            "reclaimed": format_bytes(w.reclaimed_bytes),
-        }
-        for w in weeks
-    ]
-    return JSONResponse({"weeks": data})
 
 
 __all__ = [

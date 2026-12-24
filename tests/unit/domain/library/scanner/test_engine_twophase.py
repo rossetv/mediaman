@@ -9,67 +9,20 @@ from unittest.mock import patch
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.library.scanner import repository
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.platform.db import init_db
 from mediaman.platform.storage import DeletionRefused, TrackedFilesResult
-from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.helpers.factories import (
+    insert_media_item,
+    insert_scheduled_action,
+    scheduled_ids,
+)
 from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture
 def conn(db_path):
     return init_db(str(db_path))
-
-
-class TestDeleteRootsSeparator:
-    """MEDIAMAN_DELETE_ROOTS must accept both ':' and ',' separators
-    with ':' being canonical and ',' deprecated."""
-
-    def test_colon_separator_parses(self, conn, monkeypatch):
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/a:/b:/c")
-        roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == ["/a", "/b", "/c"]
-
-    def test_comma_separator_parses_with_deprecation_warning(
-        self,
-        conn,
-        monkeypatch,
-        caplog,
-    ):
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/a,/b,/c")
-        with caplog.at_level("WARNING", logger="mediaman"):
-            roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == ["/a", "/b", "/c"]
-        msgs = " ".join(r.getMessage() for r in caplog.records)
-        assert "deprecated" in msgs.lower()
-
-    def test_mixed_separators_errors_but_still_parses(
-        self,
-        conn,
-        monkeypatch,
-        caplog,
-    ):
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/a:/b,/c")
-        with caplog.at_level("ERROR", logger="mediaman"):
-            roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == ["/a", "/b", "/c"]
-        assert any("both" in r.getMessage().lower() for r in caplog.records)
-
-    def test_empty_value_returns_empty_and_says_deletion_is_off(
-        self,
-        conn,
-        monkeypatch,
-        caplog,
-    ):
-        import mediaman.domain.library.scanner.repository.settings as roots_settings
-
-        monkeypatch.setattr(roots_settings, "_said_deletion_off", False)
-        monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
-        with caplog.at_level("INFO", logger="mediaman"):
-            roots = repository.read_delete_allowed_roots_setting(conn)
-        assert roots == []
-        assert any("deletion is off" in r.getMessage() for r in caplog.records)
 
 
 class TestTwoPhaseDelete:
@@ -143,7 +96,7 @@ class TestTwoPhaseDelete:
             side_effect=fake_delete,
         ):
             executor = DeletionExecutor(conn=conn)
-            result = executor.execute()
+            result = executor.execute(only=scheduled_ids(conn))
 
         assert seen["status_during_rm"] == "deleting"
         assert result["deleted"] == 1
@@ -163,7 +116,7 @@ class TestTwoPhaseDelete:
             side_effect=DeletionRefused("outside allowed roots"),
         ) as removal:
             executor = DeletionExecutor(conn=conn)
-            executor.execute()
+            executor.execute(only=scheduled_ids(conn))
 
         removal.assert_called_once()
 

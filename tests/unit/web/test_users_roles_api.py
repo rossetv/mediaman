@@ -9,12 +9,12 @@ from mediaman.domain.auth.password_hash import (
     get_user_role,
     user_must_change_password,
 )
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _REAUTH_LIMITER,
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
 )
-from mediaman.web.routes.users import router as users_router
 from tests.helpers.factories import insert_admin_user
 
 _STRONG = "Correct-Horse-Battery-9!"
@@ -48,8 +48,10 @@ def test_a_user_created_as_viewer_is_a_viewer_who_must_change_their_password(cli
     assert user_must_change_password(conn, "vic") is True
 
 
-def test_the_api_default_role_is_admin_and_still_forces_a_password_change(client, conn):
-    resp = client.post("/api/users", json={"username": "newadmin", "password": _STRONG})
+def test_a_user_created_as_admin_must_change_their_password_too(client, conn):
+    resp = client.post(
+        "/api/users", json={"username": "newadmin", "password": _STRONG, "role": "admin"}
+    )
 
     assert resp.status_code == 200
     assert get_user_role(conn, "newadmin") == "admin"

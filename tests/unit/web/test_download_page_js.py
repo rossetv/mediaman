@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -15,6 +14,7 @@ import pytest
 from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download.confirm import _watch_href
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js/download_page_harness.js"
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
@@ -78,15 +78,7 @@ def _page(**item: object) -> list:
 
 
 def _run(scenario: str, *args: str, **item: object) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario, *args],
-        input=json.dumps(_page(**item)),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario, *args, input=json.dumps(_page(**item)))
 
 
 _NOT_STARTED = "Couldn’t start the download."

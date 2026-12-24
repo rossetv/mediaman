@@ -16,7 +16,6 @@ special is season 0, numbered 1, 2, ... in the order TVmaze lists them.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -42,27 +41,8 @@ class TvmazeNotFoundError(TvmazeError):
     """TVmaze has no such show."""
 
 
-class TvmazeRateLimitedError(TvmazeError):
-    """TVmaze's request limit is reached; retry_after is its Retry-After in seconds, if sent."""
-
-    def __init__(self, message: str, retry_after: float | None = None) -> None:
-        super().__init__(message)
-        self.retry_after = retry_after
-
-
 class TvmazeResponseError(TvmazeError):
     """TVmaze answered with something that is not the data asked for, or from another host."""
-
-
-@dataclass(frozen=True, slots=True)
-class TvmazeShow:
-    tvmaze_id: int
-    title: str
-    tvdb_id: int | None = None
-    imdb_id: str | None = None
-    year: int | None = None
-    status: str | None = None
-    runtime_minutes: int | None = None
 
 
 def _positive(value: object) -> int | None:
@@ -87,11 +67,6 @@ def _air_time(entry: Mapping[str, Any]) -> str | None:
     return _text(entry.get("airdate"))
 
 
-def _year(value: object) -> int | None:
-    text = _text(value)
-    return int(text[:4]) if text and text[:4].isdigit() else None
-
-
 class TvmazeClient:
     def __init__(self, *, http: SafeHTTPClient | None = None, timeout: float = 20.0) -> None:
         self._http = http or SafeHTTPClient(
@@ -100,8 +75,9 @@ class TvmazeClient:
             allowed_hosts=frozenset({_HOST}),
         )
 
-    def lookup(self, *, tvdb_id: int | None = None, imdb_id: str | None = None) -> TvmazeShow:
-        """The show with this TVDB or IMDb id. Raises TvmazeNotFoundError when TVmaze has none."""
+    def lookup(self, *, tvdb_id: int | None = None, imdb_id: str | None = None) -> int:
+        """TVmaze's id for the show with this TVDB or IMDb id. Raises TvmazeNotFoundError when
+        TVmaze has none."""
         if (tvdb_id is None) == (imdb_id is None):
             raise ValueError("give exactly one of tvdb_id and imdb_id")
         params: dict[str, object] = (
@@ -110,21 +86,10 @@ class TvmazeClient:
         show = self._get("/lookup/shows", params, follow=True)
         if not isinstance(show, Mapping):
             raise TvmazeResponseError("TVmaze's show was not an object")
-        externals = show.get("externals")
-        externals = externals if isinstance(externals, Mapping) else {}
         tvmaze_id = _positive(show.get("id"))
-        title = _text(show.get("name"))
-        if tvmaze_id is None or title is None:
+        if tvmaze_id is None or _text(show.get("name")) is None:
             raise TvmazeResponseError("TVmaze's show had no id or name")
-        return TvmazeShow(
-            tvmaze_id=tvmaze_id,
-            title=title,
-            tvdb_id=_positive(externals.get("thetvdb")),
-            imdb_id=_text(externals.get("imdb")),
-            year=_year(show.get("premiered")),
-            status=_text(show.get("status")),
-            runtime_minutes=_positive(show.get("averageRuntime")) or _positive(show.get("runtime")),
-        )
+        return tvmaze_id
 
     def episodes(self, tvmaze_id: int) -> tuple[SeasonInfo, ...]:
         """Every episode, specials included (as season 0), grouped by season in order."""
@@ -167,10 +132,8 @@ class TvmazeClient:
                 max_bytes=_MAX_BYTES,
                 follow_redirects=follow,
             )
-        except SafeHTTPRateLimited as exc:
-            raise TvmazeRateLimitedError(
-                "TVmaze's request limit is reached", exc.retry_after
-            ) from None
+        except SafeHTTPRateLimited:
+            raise TvmazeError("TVmaze's request limit is reached") from None
         except SafeHTTPError as exc:
             if no_answer(exc):
                 raise TvmazeError("TVmaze did not answer") from None

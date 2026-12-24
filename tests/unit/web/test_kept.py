@@ -7,7 +7,12 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from mediaman.web.routes.kept import router as kept_router
-from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
+from tests.helpers.factories import (
+    insert_kept_show,
+    insert_media_item,
+    insert_scheduled_action,
+    scheduled_ids,
+)
 
 
 def _insert_protection(conn, media_item_id: str, action: str = "protected_forever") -> None:
@@ -38,32 +43,6 @@ def _insert_season(
         show_title=show_title,
         season_number=season,
     )
-
-
-class TestApiKept:
-    def test_returns_empty(self, app_factory, authed_client, conn):
-        app = app_factory(kept_router, conn=conn)
-        client = authed_client(app, conn)
-        resp = client.get("/api/kept")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert "forever" in body
-        assert "snoozed" in body
-        assert body["forever"] == []
-        assert body["snoozed"] == []
-
-    def test_returns_protected_items(self, app_factory, authed_client, conn):
-        app = app_factory(kept_router, conn=conn)
-        client = authed_client(app, conn)
-        insert_media_item(
-            conn, id="m1", title="Inception", plex_rating_key="rk1", file_size_bytes=0
-        )
-        _insert_protection(conn, "m1", "protected_forever")
-        resp = client.get("/api/kept")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert len(body["forever"]) == 1
-        assert body["forever"][0]["title"] == "Inception"
 
 
 class TestApiUnprotect:
@@ -306,78 +285,26 @@ class TestResolveShowRatingKey:
     """Helper unit tests."""
 
     def test_empty_supplied_key_is_refused(self, conn):
-        from mediaman.web.routes.kept import _resolve_show_rating_key
+        from mediaman.web.repository.kept import resolve_show_rating_key
 
-        resolved, err = _resolve_show_rating_key(conn, "")
+        resolved, err = resolve_show_rating_key(conn, "")
         assert resolved is None
         assert err is not None
 
     def test_known_key_resolves(self, conn):
-        from mediaman.web.routes.kept import _resolve_show_rating_key
+        from mediaman.web.repository.kept import resolve_show_rating_key
 
         _insert_season(conn, "m-A", "rk-known", "Show", season=1)
-        resolved, err = _resolve_show_rating_key(conn, "rk-known")
+        resolved, err = resolve_show_rating_key(conn, "rk-known")
         assert resolved == "rk-known"
         assert err is None
 
     def test_unknown_key_returns_error(self, conn):
-        from mediaman.web.routes.kept import _resolve_show_rating_key
+        from mediaman.web.repository.kept import resolve_show_rating_key
 
-        resolved, err = _resolve_show_rating_key(conn, "rk-unknown")
+        resolved, err = resolve_show_rating_key(conn, "rk-unknown")
         assert resolved is None
         assert err is not None
-
-
-class TestKeptPageRedirects:
-    """Auth-gated /kept and /kept/page redirect behaviour."""
-
-    def test_kept_unauthenticated_redirects_to_login(self, app_factory, conn):
-        app = app_factory(kept_router, conn=conn)
-        client = TestClient(app, raise_server_exceptions=True)
-        resp = client.get("/kept", follow_redirects=False)
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/login?next=%2Fkept"
-
-    def test_kept_authenticated_redirects_to_the_watch_kept_list(
-        self, app_factory, authed_client, conn
-    ):
-        """GET /kept with a valid session 301-redirects to /all/library?type=kept."""
-        app = app_factory(kept_router, conn=conn)
-        client = authed_client(app, conn)
-        resp = client.get("/kept", follow_redirects=False)
-        assert resp.status_code == 301
-        assert resp.headers["location"] == "/all/library?type=kept"
-
-    def test_kept_page_unauthenticated_redirects_to_login(self, app_factory, conn):
-        app = app_factory(kept_router, conn=conn)
-        client = TestClient(app, raise_server_exceptions=True)
-        resp = client.get("/kept/page", follow_redirects=False)
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/login?next=%2Fkept%2Fpage"
-
-    def test_kept_page_authenticated_redirects_to_the_watch_kept_list(
-        self, app_factory, authed_client, conn
-    ):
-        client = authed_client(app_factory(kept_router, conn=conn), conn)
-        resp = client.get("/kept/page", follow_redirects=False)
-        assert resp.status_code == 301
-        assert resp.headers["location"] == "/all/library?type=kept"
-
-    def test_protected_redirect_unauthenticated(self, app_factory, conn):
-        """GET /protected without a session redirects to /login and back."""
-        app = app_factory(kept_router, conn=conn)
-        client = TestClient(app, raise_server_exceptions=True)
-        resp = client.get("/protected", follow_redirects=False)
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/login?next=%2Fprotected"
-
-    def test_protected_redirect_authenticated(self, app_factory, authed_client, conn):
-        """GET /protected with a valid session 301-redirects to /all/library?type=kept."""
-        app = app_factory(kept_router, conn=conn)
-        client = authed_client(app, conn)
-        resp = client.get("/protected", follow_redirects=False)
-        assert resp.status_code == 301
-        assert resp.headers["location"] == "/all/library?type=kept"
 
 
 class TestApiRemoveShowKeep:
@@ -563,7 +490,7 @@ class TestKeepShowCoversUnlistedSeasons:
         resp = client.post(
             "/api/show/show1/keep", json={"duration": "forever", "season_ids": ["s1"]}
         )
-        DeletionExecutor(conn=conn).execute()
+        DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
 
         assert resp.status_code == 200
         assert all(folder.exists() for folder in folders)
@@ -619,17 +546,3 @@ class TestKeepShowCoversUnlistedSeasons:
             "WHERE media_item_id = 'a2' AND action = 'scheduled_deletion'"
         ).fetchone()
         assert row is not None and row["delete_status"] == "deleting"
-
-
-class TestSeasonBadge:
-    def test_kept_season_shows_the_shows_badge_and_season_suffix(
-        self, app_factory, authed_client, conn
-    ):
-        _insert_season(conn, "s1", "show-1", "Some Show", season=2)
-        _insert_protection(conn, "s1")
-        client = authed_client(app_factory(kept_router, conn=conn), conn)
-
-        item = client.get("/api/kept").json()["forever"][0]
-
-        assert item["type_label"] == "TV \u00b7 S2"
-        assert item["badge_class"] == "badge-tv"

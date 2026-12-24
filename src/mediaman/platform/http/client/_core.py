@@ -27,7 +27,6 @@ from mediaman.platform.http.client._request import (
     _DEFAULT_TIMEOUT_SECONDS,
     _USER_AGENT,
     _dispatch,
-    _resolve_outbound,
 )
 from mediaman.platform.http.dns_pinning import ensure_hook_installed, pin
 from mediaman.platform.http.retry import (
@@ -201,35 +200,6 @@ class SafeHTTPClient:
             retry_transport_error=retry_transport_error,
             on_event=on_event,
             strict_egress=strict_egress,
-        )
-
-    def put(
-        self,
-        path_or_url: str,
-        *,
-        retry: bool = False,
-        timeout: tuple[float, float] | None = None,
-        max_bytes: int | None = None,
-        headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-        json: Any = None,
-        data: Any = None,
-        auth: Any = None,
-        expected_content_type: str | None = None,
-    ) -> requests.Response:
-        """Perform an SSRF-checked PUT; no retries unless ``retry=True``."""
-        return self._request(
-            "PUT",
-            path_or_url,
-            retry=retry,
-            timeout=timeout,
-            max_bytes=max_bytes,
-            headers=headers,
-            params=params,
-            json=json,
-            data=data,
-            auth=auth,
-            expected_content_type=expected_content_type,
         )
 
     def delete(
@@ -410,8 +380,9 @@ class SafeHTTPClient:
         """One hop of ``_request``: SSRF check, dispatch with retries, capped read, all within
         *deadline* (a ``time.monotonic`` instant) when it is given."""
         # SSRF re-validation on every call (re-resolves DNS — the rebind defence).
-        safe, hostname, pinned_ips = _resolve_outbound(
-            resolve_safe_outbound_url, url, self._allowed_hosts, strict_egress
+        # ``or None``: a False would override the environment's strict-egress setting.
+        safe, hostname, pinned_ips = resolve_safe_outbound_url(
+            url, allowed_hosts=self._allowed_hosts, strict_egress=strict_egress or None
         )
         shown = redact_secrets(url, secrets)
         if not safe:

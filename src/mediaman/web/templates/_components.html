@@ -68,55 +68,10 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
 {%- endmacro %}
 
 
-{# Pill — colour variants: movie, tv, anime, kept, stale, queued, neutral. #}
-{% macro pill(label, variant="neutral", extra_class="") -%}
-  <span class="pill pill--{{ variant }}{% if extra_class %} {{ extra_class }}{% endif %}">{{ label }}</span>
-{%- endmacro %}
-
-
-{# Filter pill — segmented bar. `on` highlights, variant tints the active state.
-   `href` sets the link destination when tag="a". `data_attrs` is a dict of
-   data-* attributes that are auto-escaped; there is no raw-HTML `attrs`
-   parameter (XSS). #}
-{% macro fpill(label, on=false, variant="", tag="button", href="", data_attrs=none) -%}
-  {%- set classes = ["fpill"] -%}
-  {%- if variant %}{% set _ = classes.append("fpill--" ~ variant) %}{% endif -%}
-  {%- if on %}{% set _ = classes.append("on") %}{% endif -%}
-  {%- if tag == "a" -%}
-    <a class="{{ classes | join(' ') }}" href="{{ href }}"
-       {%- if on %} aria-current="page"{% endif -%}
-       {%- if data_attrs %}{% for k, v in data_attrs.items() %} data-{{ k | e }}="{{ v | e }}"{% endfor %}{% endif %}>{{ label }}</a>
-  {%- else -%}
-    <button type="button" class="{{ classes | join(' ') }}"
-            {%- if on %} aria-current="true"{% endif -%}
-            {%- if data_attrs %}{% for k, v in data_attrs.items() %} data-{{ k | e }}="{{ v | e }}"{% endfor %}{% endif %}>{{ label }}</button>
-  {%- endif -%}
-{%- endmacro %}
-
-
-{# Toggle switch — checkbox with id, optional `on` for default state.
-   There is no raw-HTML `attrs` parameter (XSS). #}
-{% macro tog(id, on=false, label="") -%}
-  <span class="tog {% if on %}on{% endif %}" data-toggle role="switch" tabindex="0"{% if label %} aria-label="{{ label }}"{% endif %} aria-checked="{{ 'true' if on else 'false' }}" data-target="{{ id }}"></span>
-  <input type="hidden" id="{{ id }}" value="{{ 'true' if on else 'false' }}">
-{%- endmacro %}
-
-
-{# Plain input — `.inp` style. Wrap with a label externally.
-   There is no raw-HTML `attrs` parameter (XSS).
-   Pass `autocomplete` or `required` explicitly if needed. #}
-{% macro inp(id, value="", placeholder="", type="text", autocomplete="", required=false) -%}
-  <input class="inp" id="{{ id }}" name="{{ id }}" type="{{ type }}" value="{{ value }}" placeholder="{{ placeholder }}"
-         {%- if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}
-         {%- if required %} required{% endif %}>
-{%- endmacro %}
-
-
-{# Connection status dot — variants: ok (default), off, warn. #}
-{% macro conn(label, status="ok") -%}
-<span class="conn">
-  <span class="conn-dot{% if status != 'ok' %} {{ status }}{% endif %}"></span>{{ label }}
-</span>
+{# Filter pill — a link in a segmented bar, `on` marking the current one. #}
+{% macro fpill(label, on=false, href="") -%}
+  <a class="fpill{% if on %} on{% endif %}" href="{{ href }}"
+     {%- if on %} aria-current="page"{% endif %}>{{ label }}</a>
 {%- endmacro %}
 
 
@@ -130,24 +85,8 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
 {%- endmacro %}
 
 
-{# Eyebrow label above a page heading. #}
-{% macro eyebrow(label) -%}
-<div class="eyebrow">{{ label }}</div>
-{%- endmacro %}
-
-
 {# Settings v2 primitives — used by templates/settings/_sec_*.html.
    All rendered markup is scoped under `.setg-pg` on the page root. #}
-
-{# Rail nav item — href-anchored link in the left sidebar. #}
-{% macro setg_rail_item(href, label, icon_svg, count="", count_tone="") -%}
-<a href="{{ href }}" class="setg-rail-item">
-  {{ icon_svg|safe }}
-  {{ label }}
-  {% if count %}<span class="rail-count{% if count_tone %} {{ count_tone }}{% endif %}">{{ count }}</span>{% endif %}
-</a>
-{%- endmacro %}
-
 
 {# Block (section container with scroll anchor + heading). Use via {% call %}. #}
 {% macro setg_block(id, title, sub="") -%}

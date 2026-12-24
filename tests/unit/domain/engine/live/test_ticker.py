@@ -14,7 +14,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import ticker
-from mediaman.domain.engine.live.ticker import Job, Ticker
+from mediaman.domain.engine.live.ticker import Ticker
 from mediaman.domain.engine.search.runner import searches_wait
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -58,7 +58,9 @@ def test_a_job_that_raises_is_logged_and_the_others_and_its_next_turn_still_run(
         calls.append("bad")
         raise RuntimeError("boom")
 
-    tk = Ticker([Job("bad", 5, bad), Job("good", 5, lambda: calls.append("good"))], clock)
+    tk = Ticker(clock)
+    tk.register("bad", 5, bad)
+    tk.register("good", 5, lambda: calls.append("good"))
     with caplog.at_level(logging.ERROR):
         tk.run_due()
         clock.t += 5
@@ -175,15 +177,6 @@ def _waiting_titles(conn):
         "SELECT title_id FROM engine_search_jobs WHERE started_at IS NULL ORDER BY id"
     ).fetchall()
     return [r[0] for r in rows]
-
-
-def _started_ago(conn, movie_id, ago):
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, reason, created_at, started_at,"
-        " finished_at, outcome) VALUES ('movie', ?, 'backlog', ?, ?, ?, 'none_found')",
-        (movie_id, NOW.isoformat(), (NOW - ago).isoformat(), (NOW - ago).isoformat()),
-    )
-    conn.commit()
 
 
 def test_an_engine_that_is_on_queues_every_due_search(conn, movies, monkeypatch):

@@ -224,8 +224,8 @@ class TestConcurrentScanGuard:
     """Manual and cron scans cannot both run simultaneously.
 
     The DB-backed ``scan_runs`` table is the single concurrency gate.
-    ``start_scan_run`` uses ``BEGIN IMMEDIATE`` so only one caller
-    wins the lock; the second gets ``None`` back and must abort.
+    ``start_scan_run`` inserts only while no run is open, so only one caller
+    wins; the second gets ``None`` back and must abort.
     """
 
     def test_concurrent_manual_and_cron_does_not_double_fire(self, conn):
@@ -238,7 +238,7 @@ class TestConcurrentScanGuard:
         # Simulate the manual scan acquiring the lock first.
         run_id = start_scan_run(conn)
         assert run_id is not None, "First (manual) caller must acquire the lock"
-        assert is_scan_running(conn), "Scan should be marked running after start"
+        assert is_scan_running(), "Scan should be marked running after start"
 
         # Simulate the cron path arriving while the manual scan is active.
         cron_run_id = start_scan_run(conn)
@@ -248,7 +248,7 @@ class TestConcurrentScanGuard:
 
         # Clean up: finish the manual scan run.
         finish_scan_run(conn, run_id, "done")
-        assert not is_scan_running(conn), "Scan should no longer be running after finish"
+        assert not is_scan_running(), "Scan should no longer be running after finish"
 
     def test_second_scan_can_start_after_first_finishes(self, conn):
         """After the first scan completes, a new one can acquire the lock."""

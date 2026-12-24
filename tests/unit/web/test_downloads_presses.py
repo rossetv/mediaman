@@ -41,7 +41,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked
 from mediaman.web.routes import downloads_act
-from mediaman.web.routes.download import reset_used_tokens, submit
+from mediaman.web.routes.download import submit
 from mediaman.web.routes.search import download as search_download
 from mediaman.web.routes.watch import manage_api
 from tests.helpers.factories import insert_download_notification
@@ -62,7 +62,6 @@ def fake(monkeypatch):
         clear_library_index()
         forget_built()
         reset()
-        reset_used_tokens()
         media_requests._reset_download_dedup_for_tests()
         submit._DOWNLOAD_LIMITER_POST.reset()
         downloads_act._done.clear()
@@ -322,7 +321,7 @@ def test_stop_of_a_copy_of_what_a_show_has_drops_it_and_keeps_those_wanted(fake,
 
     assert fake.queue() == ()
     assert [(e.has_file, e.wanted) for e in fake.episodes(SHOW, 1)] == [(True, True)] * 2
-    assert fake.blocklist(SHOW) == ()
+    assert not fake.blocked(release)
 
 
 def test_stop_of_a_show_with_a_copy_on_its_way_stops_only_what_is_not_here(fake, admin):
@@ -349,7 +348,7 @@ def test_stop_of_a_pack_that_also_brings_what_is_missing_refuses_no_release(fake
     _keys(_press(admin, "tv-601", "stop", seasons=[1]))
 
     assert fake.queue() == ()
-    assert fake.blocklist(SHOW) == ()
+    assert not fake.blocked(pack)
 
 
 def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
@@ -363,7 +362,7 @@ def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
 
     assert fake.queue() == ()
     assert _still_wanted(fake)
-    assert fake.blocklist(FILM) == ()
+    assert not fake.blocked(release)
 
 
 def _still_wanted(engine: FakeEngine) -> bool:
@@ -517,8 +516,8 @@ def others_file(fake, conn, tmp_path, monkeypatch) -> int:
         waited_for=frozenset,
     )
     parts = RuntimeParts(
-        mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
-        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
+        watcher=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
     return show
@@ -715,7 +714,7 @@ def _ask_season_2(conn, by: str, name: str) -> None:
     else:
         media_requests.redownload(
             conn, media_requests.ItemRef(title="Salt Road", tvdb_id=901, season_number=2),
-            user=name, role="admin", via="web", secret_key="k" * 64,
+            user=name, role="admin", via="web",
         )  # fmt: skip
 
 

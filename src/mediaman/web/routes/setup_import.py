@@ -316,7 +316,7 @@ def look_again_if_no_import_can_follow(conn: sqlite3.Connection) -> None:
         if not read_progress(conn)["finished"]:
             return
         let_waiting_moves_go()
-        if not library_still_in_arr(conn):
+        if not library_still_in_arr():
             with write_transaction(conn):
                 want_left_out(conn)
     except Exception as exc:  # rationale: the import or setup that is ending keeps its own result.

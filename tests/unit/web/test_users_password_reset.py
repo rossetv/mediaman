@@ -17,8 +17,11 @@ from mediaman.domain.auth.password_policy import password_issues
 from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.users import _UNTICKETED_LIMITER, _USER_MGMT_LIMITER
 from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
+    _UNTICKETED_LIMITER,
+    _USER_MGMT_LIMITER,
+)
 
 
 @pytest.fixture(autouse=True)

@@ -31,7 +31,6 @@ from mediaman.domain.engine.importing.run import (
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import presence, store, wanted
-from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.eviction.removed import removals
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
@@ -430,7 +429,7 @@ def test_an_old_file_whose_folder_looks_unmounted_is_kept_and_its_step_waits(con
     _video(job / f"{RELEASE}.mkv")
     gid = _grab(conn, [eps[0]])
     result = _importer(conn).import_job(_job(), str(job))
-    assert result.result is Result.IMPORTED and result.old_files_waiting
+    assert result.result is Result.IMPORTED
     assert _steps(conn, gid) == ["recorded"]
     assert store.get_episode_file(conn, old) is not None
 
@@ -1268,7 +1267,7 @@ def test_an_old_file_outside_the_configured_delete_folders_is_kept(
     _video(job / f"{RELEASE}.mkv")
     gid = _grab(conn, [eps[0]])
     result = _importer(conn).import_job(_job(), str(job))
-    assert result.result is Result.IMPORTED and result.old_files_waiting
+    assert result.result is Result.IMPORTED
     assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
     assert _steps(conn, gid) == ["recorded"]
     assert store.get_episode_file(conn, old) is not None
@@ -1660,11 +1659,6 @@ def test_every_whole_episode_of_a_pack_is_imported_whatever_its_name(conn, lib, 
     assert {n: row and row["size_bytes"] // 1024 // 1024 for n, row in placed.items()} == taken
 
 
-def _asked(conn, tracking="trk-1"):
-    grab = conn.execute("SELECT * FROM engine_grabs WHERE tracking_id = ?", (tracking,)).fetchone()
-    return reads.kept_copy(conn, grab)
-
-
 @pytest.fixture
 def lengths():
     """The minutes of each file by its size, whatever its name, and what reads them."""
@@ -1875,9 +1869,9 @@ def test_an_old_file_still_holding_another_episode_is_kept_with_its_subtitles(co
     _old_file(conn, root, eps, "Season 1/Example Show - S01E01-E02.mkv")
     subtitle = _video(root / "Example Show" / "Season 1" / "Example Show - S01E01-E02.en.srt")
     _video(job / f"{RELEASE}.mkv")
-    _grab(conn, [eps[0]])
+    gid = _grab(conn, [eps[0]])
     result = _importer(conn).import_job(_job(), str(job))
-    assert result.result is Result.IMPORTED and not result.old_files_waiting
+    assert result.result is Result.IMPORTED and "recorded" not in _steps(conn, gid)
     kept = root / "Example Show" / _current(conn, eps[1])["relative_path"]
     assert kept.read_bytes() == b"old video" and subtitle.exists()
 
@@ -1958,12 +1952,13 @@ def test_an_import_whose_old_file_waits_keeps_its_folder_while_the_library_is_no
     _, eps = show
     _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
     _video(job / f"{RELEASE}.mkv")
-    _grab(conn, [eps[0]])
+    gid = _grab(conn, [eps[0]])
 
     def busy(files, **_kw):
         return TrackedFilesResult([], 0, [], failed=[(files[0]["path"], "busy")])
 
-    assert _importer(conn, delete=busy).import_job(_job(), str(job)).old_files_waiting
+    _importer(conn, delete=busy).import_job(_job(), str(job))
+    assert _steps(conn, gid) == ["recorded"]
     _video(job / "Example.Show.S01E07.mkv")
     shutil.rmtree(root / "Example Show")
     (root / "Other Show").rmdir()
@@ -2022,9 +2017,9 @@ def test_the_old_file_goes_only_once_the_new_one_and_its_folder_are_on_the_disk(
     result = _importer(conn, delete=delete).import_job(_job(), str(job))
     assert result.result is Result.IMPORTED
     if disk == "sound":
-        assert {new, old.parent.stat().st_ino} <= at_delete[0] and not result.old_files_waiting
+        assert {new, old.parent.stat().st_ino} <= at_delete[0]
     else:
-        assert at_delete == [] and result.old_files_waiting
+        assert at_delete == []
         assert Path(aside_path(str(old))).read_bytes() == b"old film"
         monkeypatch.setattr(os, "fsync", real)
         _importer(conn, delete=delete).resume(gid)

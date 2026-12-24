@@ -94,11 +94,9 @@ def _candidate(name: str, ctx: TitleContext, *, tagged: int | None = None) -> Ca
         pubdate=datetime(2026, 12, 1, tzinfo=UTC),
         indexer_id=1,
         categories=(),
-        grabs=None,
         tvdbid=tagged if ctx.unit.kind == "tv" else None,
         imdbid=None,
         tmdbid=tagged if ctx.unit.kind == "movie" else None,
-        tvmazeid=None,
     )
     return build_candidate(item, ctx)
 

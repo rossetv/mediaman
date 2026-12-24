@@ -1,8 +1,7 @@
 """Proxy Plex poster images with on-disk caching, keeping the Plex token out of the frontend.
 
 Package layout: cache.py holds the filesystem cache, fetch.py the outbound fetch logic, SSRF
-guards and URL/mime helpers, and this module the route handler, rate limiters, auth gate and
-re-exports of the names tests patch at mediaman.web.routes.poster.<name>.
+guards and URL/mime helpers, and this module the route handler, rate limiters and auth gate.
 
 Access control: anyone logged in, admin or viewer, can fetch the poster of an item in the
 scanned libraries (or of its show, or of an item recorded as deleted); any other key is a 404. Email clients have no
@@ -31,10 +30,7 @@ from mediaman.config import Config
 from mediaman.domain.auth.middleware import get_optional_user
 from mediaman.domain.library.catalog import tmdb_image_url
 from mediaman.domain.library.pictures import stored_poster
-from mediaman.platform.crypto import (
-    sign_poster_url,
-    validate_poster_token,
-)
+from mediaman.platform.crypto import validate_poster_token
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import get_client_ip
@@ -75,12 +71,6 @@ from mediaman.web.routes.poster.cache import (
 from mediaman.web.routes.poster.cache import (
     write_poster_cache as _write_poster_cache,
 )
-
-# These names are imported for test patching purposes only — tests that
-# need to mock poster-fetch internals patch them via the absolute path
-# ``mediaman.web.routes.poster.<name>``.  They are not re-exported in
-# ``__all__`` (private names must not be in a public surface) but must
-# be importable from this module for the test suite to patch them.
 from mediaman.web.routes.poster.fetch import ART_WIDTH as _ART_WIDTH
 from mediaman.web.routes.poster.fetch import ART_WIDTHS as _ART_WIDTHS
 from mediaman.web.routes.poster.fetch import POSTER_WIDTH as _POSTER_WIDTH
@@ -89,14 +79,10 @@ from mediaman.web.routes.poster.fetch import PlexUnreachable as _PlexUnreachable
 from mediaman.web.routes.poster.fetch import Unresized as _Unresized
 from mediaman.web.routes.poster.fetch import fetch_plex_art as _fetch_plex_art
 from mediaman.web.routes.poster.fetch import (
-    is_allowed_poster_host as _is_allowed_poster_host,  # noqa: F401
-)
-from mediaman.web.routes.poster.fetch import (
     is_valid_rating_key as _validate_rating_key,
 )
 from mediaman.web.routes.poster.fetch import load_plex_credentials as _load_plex_credentials
 from mediaman.web.routes.poster.fetch import resolve_poster_content as _resolve_poster_content
-from mediaman.web.routes.poster.fetch import safe_mime as _safe_mime  # noqa: F401
 from mediaman.web.routes.poster.fetch import snap_width as _snap_width
 from mediaman.web.routes.poster.fetch import unreachable_response as _unreachable_response
 from mediaman.web.routes.poster.title_art import tmdb_backdrop_url
@@ -119,16 +105,6 @@ _refreshing: set[Path] = set()
 # again for that long.
 _refresh_failed: dict[Path, float] = {}
 _refreshing_lock = threading.Lock()
-
-__all__ = [
-    # Public names this barrel re-exports for callers.
-    # Private names (_is_allowed_poster_host, etc.) are patched by
-    # tests via their absolute module paths, so they stay out of __all__.
-    "is_not_modified",
-    "proxy_poster",
-    "router",
-    "sign_poster_url",
-]
 
 logger = logging.getLogger(__name__)
 

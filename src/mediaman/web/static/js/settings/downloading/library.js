@@ -133,25 +133,8 @@
     v.base = read();
   }
 
-  /* A page over plain http has no clipboard API: a selected textarea is copied instead. */
-  function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
-    return new Promise(function (resolve, reject) {
-      var ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.className = 'sr-only';
-      document.body.appendChild(ta);
-      ta.select();
-      var ok = false;
-      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-      ta.remove();
-      if (ok) resolve(); else reject(new Error('copy failed'));
-    });
-  }
-
   function copy(v, button) {
-    copyText(button.getAttribute('data-text')).then(function () {
+    MM.dom.copyText(button.getAttribute('data-text')).then(function () {
       // As wide as it was, so the row does not move for a tick.
       button.style.minWidth = button.offsetWidth + 'px';
       button.innerHTML = D.ico('i-check');

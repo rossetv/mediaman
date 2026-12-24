@@ -30,12 +30,12 @@ from starlette.responses import Response
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
+from mediaman.platform.storage import configured_delete_roots
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso, now_utc
 from mediaman.web.responses import not_found, respond_err, respond_ok
@@ -256,7 +256,7 @@ def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Foun
     found = health_check.find(
         conn,
         secret_key,
-        read_delete_allowed_roots_setting(conn, quiet=True),
+        configured_delete_roots(),
         mode=mode,
         now=now,
         started=mode != "on" or engine is not None,
@@ -564,7 +564,7 @@ def _to_ask(
 def _ask_indexer(slot: IndexerSlot, categories: list[int]) -> IndexerOutcome:
     """One small search, its failure told as the engine's own searches tell theirs."""
     from mediaman.domain.engine.indexers.newznab import SearchKind
-    from mediaman.domain.engine.indexers.search import SearchRequest, search_many
+    from mediaman.domain.engine.indexers.search import SearchRequest, search_calls
 
     # Films when every category is a film one, else TV.
     films = bool(categories) and all(2000 <= category < 3000 for category in categories)
@@ -574,9 +574,8 @@ def _ask_indexer(slot: IndexerSlot, categories: list[int]) -> IndexerOutcome:
         categories=categories or None,
         limit=1,
     )
-    return search_many(
-        [slot],
-        [asked],
+    return search_calls(
+        [(asked, slot)],
         may_send=lambda _slot: True,
         deadline_s=_INDEXER_S,
         per_indexer_s=_INDEXER_S,

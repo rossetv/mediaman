@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth import cli as cli_mod
-from mediaman.domain.auth.login_lockout import admin_unlock, record_failure, spelled_login_ip_key
+from mediaman.domain.auth.login_lockout import admin_unlock
 from mediaman.domain.auth.password_hash import UserExistsError, create_user, list_users
 from mediaman.domain.auth.session_store import validate_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -85,13 +85,6 @@ def test_a_sixth_capitals_variant_is_refused_unchecked_whoever_has_the_name(
     assert _password_checks_after_five_variants(client, sixth) == 0
 
 
-def test_a_lock_kept_under_the_name_as_spelled_still_holds(client, conn):
-    create_user(conn, "Admin", _PASSWORD, enforce_policy=False)
-    for _ in range(5):
-        record_failure(conn, spelled_login_ip_key("Admin", "testclient"))
-    assert HOST_SESSION_COOKIE not in _sign_in(client, "Admin", _PASSWORD).cookies
-
-
 def test_unlocking_an_account_clears_the_lock_its_capitals_variants_set(client, conn):
     create_user(conn, "Admin", _PASSWORD, enforce_policy=False)
     for typed in ("ADMIN", "admin", "aDMIN", "AdMiN", "ADMIn"):
@@ -154,7 +147,7 @@ def test_the_users_page_refuses_a_name_that_differs_only_in_capitals(
     app_factory, authed_client, conn
 ):
     client = authed_client(app_factory(users_router, conn=conn), conn, with_reauth=True)
-    body = {"username": "dupuser", "password": "ValidPass!99"}
+    body = {"username": "dupuser", "password": "ValidPass!99", "role": "admin"}
     assert client.post("/api/users", json=body).status_code == 200
     resp = client.post("/api/users", json={**body, "username": "DupUser"})
     assert resp.status_code == 409

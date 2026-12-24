@@ -66,8 +66,6 @@ def _item(name: str, indexer_id: int, **ids) -> NewznabItem:
         pubdate=NOW - timedelta(hours=1),
         indexer_id=indexer_id,
         categories=(2040,),
-        grabs=None,
-        tvmazeid=None,
         **fields,
     )
 
@@ -235,20 +233,6 @@ def test_an_on_engine_sends_and_marks_its_roots(conn, monkeypatch, tmp_path, sto
 def _grabs(conn) -> list[tuple[str, int, str]]:
     rows = conn.execute("SELECT state, client_id, tracking_id FROM engine_grabs ORDER BY id")
     return [tuple(r) for r in rows]
-
-
-def test_a_start_keeps_the_nzbget_in_use_and_drops_the_other(conn, monkeypatch, tmp_path, stopped):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-    other = config_store.add_client(conn, "k" * 64, kind="nzbget", name="Other", url=MOVED)
-    config_store.add_path_mapping(conn, world.client_id, "/downloads", "/media/downloads")
-    config_store.add_path_mapping(conn, other, "/other", "/media/other")
-
-    world.runtime.start()
-    world.wait_for(lambda: "add_nzb" in world.client.calls)
-
-    assert [c["id"] for c in config_store.list_clients(conn, "k" * 64)] == [world.client_id]
-    assert [m["client_id"] for m in config_store.list_path_mappings(conn)] == [world.client_id]
 
 
 def test_a_client_saved_after_the_start_gets_the_next_grab_without_a_restart(
@@ -674,7 +658,7 @@ import sys, threading
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.workers import ImportWorkers
-from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_many
+from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_calls
 from mediaman.domain.engine.live.runtime import Runtime
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import init_db
@@ -710,8 +694,8 @@ workers.hand_over(
 engine = Runtime("k" * 64, sys.argv[2])
 engine.runner = runner
 engine._retry_soon(Unit("movie", 2))
-asked = threading.Thread(target=search_many, daemon=True, args=(
-    [IndexerSlot(id=1, name="stuck", client=Stuck())], [SearchRequest(kind="search", query="x")]
+asked = threading.Thread(target=search_calls, daemon=True, args=(
+    [(SearchRequest(kind="search", query="x"), IndexerSlot(id=1, name="stuck", client=Stuck()))],
 ), kwargs={"may_send": lambda _slot: True, "deadline_s": 0.2, "per_indexer_s": 0.2})
 asked.start()
 busy.wait()

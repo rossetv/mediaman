@@ -911,7 +911,7 @@ def test_a_folder_that_takes_no_writing_is_told_with_its_librarys_page(api, work
     [told] = [p for p in body["problems"] if p.get("path") == shows]
     assert (told["code"], told["asks"]) == (
         "library_away",
-        {"folder": "TV", "page": "settings/files/library-tv", "unwritable": True},
+        {"folder": "TV", "page": "settings/files/library-tv"},
     )
 
 
@@ -1050,7 +1050,7 @@ def test_a_renamed_indexer_keeps_all_that_is_held_about_it_and_is_not_asked(
     renamed = api.put(f"/api/engine/indexers/{indexer_id}", json={"name": "  My <b>one</b>  "})
 
     assert renamed.status_code == 200, renamed.text
-    assert renamed.json()["indexer"]["name"] == "My <b>one</b>"
+    assert config_store.get_indexer(conn, secret_key, indexer_id)["name"] == "My <b>one</b>"
     assert _kept(conn, secret_key, indexer_id) == before
     assert net.asked == []
 

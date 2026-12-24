@@ -1,4 +1,4 @@
-"""Shared TMDB shaping, caching and ratings-enrichment helpers for page.py and detail.py. All
+"""TMDB shaping, caching and ratings-enrichment helpers for the lookups and the search page. All
 module-level singletons (rate limiters, in-memory caches, the enrichment thread pool) live
 here so the route modules stay focused on request/response shaping.
 """
@@ -18,11 +18,9 @@ from datetime import timedelta
 from functools import lru_cache
 
 import requests as _requests
-from fastapi import Request
 
 from mediaman.domain.library.catalog import TmdbUnavailable, tmdb_image_url
 from mediaman.domain.library.metadata.omdb import get_omdb_key, lookup_ratings
-from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
@@ -89,9 +87,9 @@ def _get_executor() -> IdlePool:
     return IdlePool(6, "search_enrich")
 
 
-# /api/search and /api/search/discover query limiter. Both endpoints fan
+# TMDB lookup limiter (domain.library.browse). Search and discover fan
 # out to TMDB and the per-result rating-enrichment threadpool. Even
-# authenticated, an admin who scripts the endpoint (or an attacker holding
+# authenticated, an admin who scripts the lookups (or an attacker holding
 # a session cookie) can rapidly exhaust TMDB's quota or our worker pool.
 # 30 per minute / 200 per day per admin keeps the typeahead UX snappy
 # while blocking sustained abuse.
@@ -238,10 +236,6 @@ def _drain_futures(
     if unanswered and not answered and len(futures) >= _OUTAGE_MIN_MISSES:
         _paused_until = time.monotonic() + _NO_ANSWER_PAUSE_SECONDS
     return pending_writes
-
-
-def _stamp_omdb_ratings(results: list[dict[str, object]], request: Request) -> None:
-    stamp_omdb_ratings(results, get_db(), request.app.state.config.secret_key)
 
 
 def stamp_omdb_ratings(

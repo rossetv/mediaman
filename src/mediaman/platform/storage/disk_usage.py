@@ -1,8 +1,6 @@
-"""Disk-usage and directory-size queries — the read-only side of storage.
+"""Disk-usage queries — the read-only side of storage.
 
-This module owns the non-destructive filesystem queries:
-``get_aggregate_disk_usage`` (multi-device usage roll-up) and
-``get_directory_size`` (recursive byte count). The destructive
+This module owns ``get_aggregate_disk_usage`` (multi-device usage roll-up). The destructive
 deletion operations live in ``deletion``; the delete-root allowlist
 validation lives in ``_delete_roots``.
 """
@@ -12,7 +10,6 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import stat as _stat
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -66,17 +63,6 @@ def _accumulate_unique_disks(paths: Iterable[str]) -> dict[str, int]:
     return {"total_bytes": total, "used_bytes": used, "free_bytes": free}
 
 
-def get_disk_usage_for_paths(paths: Iterable[str]) -> dict[str, int]:
-    """Return combined disk usage across an explicit list of *paths*.
-
-    Each underlying physical disk is counted once (see
-    ``_accumulate_unique_disks``).  Use this when the media libraries
-    live on a known set of mount points (e.g. the configured per-library
-    paths) rather than under a single base directory.
-    """
-    return _accumulate_unique_disks(paths)
-
-
 def get_aggregate_disk_usage(base_path: str) -> dict[str, int]:
     """Return combined disk usage across all unique disks under *base_path*.
 
@@ -96,26 +82,3 @@ def get_aggregate_disk_usage(base_path: str) -> dict[str, int]:
         logger.debug("Cannot scandir %s — skipping subdirectory enumeration", base_path)
 
     return _accumulate_unique_disks(paths)
-
-
-def get_directory_size(path: str) -> int:
-    """Return the total size in bytes of all regular files under *path*.
-
-    Walks with ``os.walk(..., followlinks=False)`` so directory symlinks are
-    never followed: a symlink cycle (``a/b -> a``) would otherwise loop until
-    the path-length limit, and a symlink to a sibling tree would double-count
-    its files. Symlinked *files* are skipped (``Path.is_file`` follows the
-    link, but a broken or out-of-tree link should not contribute its target's
-    size to this tree); only regular files are counted, via ``os.lstat`` so
-    the stat itself never follows a link.
-    """
-    total = 0
-    for dirpath, _dirnames, filenames in os.walk(path, followlinks=False):
-        for name in filenames:
-            try:
-                st = os.lstat(os.path.join(dirpath, name))
-            except OSError:
-                continue
-            if _stat.S_ISREG(st.st_mode):
-                total += st.st_size
-    return total

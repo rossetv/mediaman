@@ -28,8 +28,8 @@ PATH = "/api/engine/turned-down"
 def api(app_factory, authed_client, conn, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     parts = RuntimeParts(
-        mode="on", connect=get_db, runner=SimpleNamespace(problems=list, waited_for=frozenset),  # type: ignore[arg-type]
-        grabber=None, watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]),
+        connect=get_db, runner=SimpleNamespace(problems=list, waited_for=frozenset),  # type: ignore[arg-type]
+        grabber=None, watcher=None, client_for=lambda: None, mapper=PathMapper([]),
         slots={},
     )  # fmt: skip
     monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])

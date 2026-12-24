@@ -689,35 +689,39 @@ class TestPollThrottleVsFailureBackoff:
         finally:
             _clear_backoff(row_id)
 
-    def test_failure_backoff_grows_exponentially(self):
-        """_record_failure must accumulate exponential delay across retries."""
-        from datetime import datetime
-
+    def test_the_failure_delay_doubles_up_to_half_an_hour(self):
         from mediaman.domain.downloads._notification_backoff import (
-            _BACKOFF_BASE_SECONDS,
             _backoff_state,
-            _backoff_state_lock,
             _clear_backoff,
             _record_failure,
         )
 
         row_id = 99002
-
-        _clear_backoff(row_id)
+        now = datetime(2026, 1, 1, tzinfo=UTC)
         try:
-            base = datetime.now(UTC)
-            _record_failure(row_id, base)  # attempt 1 → 60 s
-            with _backoff_state_lock:
-                _, next1 = _backoff_state[row_id]
-            delay1 = (next1 - base).total_seconds()
+            delays = []
+            for _ in range(7):
+                _record_failure(row_id, now)
+                delays.append((_backoff_state[row_id][1] - now).total_seconds())
 
-            _record_failure(row_id, base)  # attempt 2 → 120 s
-            with _backoff_state_lock:
-                _, next2 = _backoff_state[row_id]
-            delay2 = (next2 - base).total_seconds()
+            assert delays == [60, 120, 240, 480, 960, 1800, 1800]
+        finally:
+            _clear_backoff(row_id)
 
-            assert delay2 > delay1, "arr-failure backoff should grow with retries"
-            assert delay1 >= _BACKOFF_BASE_SECONDS - 1
+    def test_a_row_that_has_failed_for_weeks_still_waits_half_an_hour(self):
+        from mediaman.domain.downloads._notification_backoff import (
+            _backoff_state,
+            _clear_backoff,
+            _record_failure,
+        )
+
+        row_id = 99003
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        _backoff_state[row_id] = (1024, now)
+        try:
+            _record_failure(row_id, now)
+
+            assert _backoff_state[row_id] == (1025, now + timedelta(minutes=30))
         finally:
             _clear_backoff(row_id)
 

@@ -155,6 +155,8 @@ def test_neither_plex_nor_a_disk_is_asked(conn, monkeypatch):
         (("/media/films", "/media/tv/shows"), "/media/films:/media/tv", "ok", None),
         # A root nothing may be deleted under stops every deletion, so it is not kept.
         (("/media/films", "/media/tv"), "/media:/media/films", "none", "/media/films:/media/tv"),
+        # Commas separate nothing, and the line does not carry that entry on.
+        (("/media/films", "/media/tv"), "/srv/a,/srv/b", "none", "/media/films:/media/tv"),
         (("/media", "/films"), None, "cannot", None),
         (("/srv/a:b", "/media/tv"), None, "cannot", None),
     ],

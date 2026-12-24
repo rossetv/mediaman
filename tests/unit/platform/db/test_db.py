@@ -228,11 +228,6 @@ class TestSchemaV14DeleteStatus:
         ).fetchone()[0]
         assert status == "pending"
 
-    def test_migration_idempotent(self, db_path):
-        """Running init_db twice must not raise on the v14 step."""
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()
-
 
 class TestSchemaV15JobRunTables:
     """v15 adds ``scan_runs`` and ``refresh_runs`` for DB-backed job state."""
@@ -256,10 +251,6 @@ class TestSchemaV15JobRunTables:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(refresh_runs)").fetchall()}
         assert cols >= {"id", "started_at", "finished_at", "status", "error"}
 
-    def test_migration_idempotent(self, db_path):
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()
-
 
 class TestJobRunHelpers:
     """Tests for the scan_runs DB helper functions."""
@@ -267,8 +258,8 @@ class TestJobRunHelpers:
     def test_is_scan_running_false_when_empty(self, db_path):
         from mediaman.platform.db import is_scan_running
 
-        conn = init_db(str(db_path))
-        assert is_scan_running(conn) is False
+        init_db(str(db_path))
+        assert is_scan_running() is False
 
     def test_start_scan_run_returns_id(self, db_path):
         from mediaman.platform.db import start_scan_run
@@ -283,7 +274,7 @@ class TestJobRunHelpers:
 
         conn = init_db(str(db_path))
         start_scan_run(conn)
-        assert is_scan_running(conn) is True
+        assert is_scan_running() is True
 
     def test_start_scan_run_returns_none_when_already_running(self, db_path):
         from mediaman.platform.db import start_scan_run
@@ -299,9 +290,9 @@ class TestJobRunHelpers:
 
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
-        assert is_scan_running(conn) is True
+        assert is_scan_running() is True
         finish_scan_run(conn, run_id, "done")
-        assert is_scan_running(conn) is False
+        assert is_scan_running() is False
 
     def test_finish_scan_run_on_error_still_releases_lock(self, db_path):
         """A crashed run (finished with 'error') must release the lock."""
@@ -310,82 +301,51 @@ class TestJobRunHelpers:
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
         finish_scan_run(conn, run_id, "error", "something went wrong")
-        assert is_scan_running(conn) is False
+        assert is_scan_running() is False
 
-    def test_stale_scan_run_does_not_block(self, db_path):
-        """A row whose heartbeat lapsed beyond the stale window is treated as crashed."""
-        from datetime import datetime, timedelta
+    def test_two_starts_at_the_same_instant_give_one_scan(self, db_path):
+        from mediaman.platform.db import open_thread_connection, start_scan_run
 
-        from mediaman.platform.db import is_scan_running
+        holder = init_db(str(db_path))
+        holder.execute("BEGIN IMMEDIATE")
+        got: list[int | None] = []
+
+        def press() -> None:
+            conn = open_thread_connection(str(db_path))
+            got.append(start_scan_run(conn))
+            conn.close()
+
+        threads = [threading.Thread(target=press) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        threads[1].join(0.1)  # both are inside start_scan_run, held back by the write lock
+        holder.commit()
+        for thread in threads:
+            thread.join(5)
+
+        assert len(got) == 2
+        assert got.count(None) == 1
+
+    def test_a_run_whose_end_could_not_be_written_blocks_no_later_one(self, db_path, caplog):
+        from mediaman.platform.db import finish_scan_run, start_scan_run
 
         conn = init_db(str(db_path))
-        stale = (datetime.now(UTC) - timedelta(hours=3)).isoformat()
+        first = start_scan_run(conn)
         conn.execute(
-            "INSERT INTO scan_runs (started_at, status) VALUES (?, 'running')",
-            (stale,),
+            "CREATE TRIGGER full BEFORE UPDATE ON scan_runs"
+            " BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
         )
-        conn.commit()
-        assert is_scan_running(conn) is False
+        with pytest.raises(sqlite3.IntegrityError):
+            finish_scan_run(conn, first, "done")
+        conn.execute("DROP TRIGGER full")
 
-    def test_heartbeat_keeps_long_run_alive(self, db_path):
-        """A long scan that renews its heartbeat must stay marked running.
-
-        Previously the fixed two-hour cutoff
-        meant a slow scan would silently appear "stale" while still
-        running, allowing a sibling worker to start an overlapping job.
-        With the heartbeat lease the live run keeps blocking new starts
-        as long as it ticks within the stale window.
-        """
-        from datetime import datetime, timedelta
-
-        from mediaman.platform.db import heartbeat_scan_run, is_scan_running, start_scan_run
-
-        conn = init_db(str(db_path))
-        run_id = start_scan_run(conn)
-        assert run_id is not None
-
-        # Pretend three hours have passed, but the worker is still
-        # heartbeating — the row must not be considered stale.
-        conn.execute(
-            "UPDATE scan_runs SET started_at = ? WHERE id = ?",
-            (
-                (datetime.now(UTC) - timedelta(hours=3)).isoformat(),
-                run_id,
-            ),
-        )
-        conn.commit()
-        heartbeat_scan_run(conn, run_id)
-        assert is_scan_running(conn) is True
-
-    def test_lapsed_heartbeat_unblocks_new_run(self, db_path):
-        """A run whose heartbeat is older than the stale window is ignored."""
-        from datetime import datetime, timedelta
-
-        from mediaman.platform.db import is_scan_running, start_scan_run
-
-        conn = init_db(str(db_path))
-        run_id = start_scan_run(conn)
-        # Force the heartbeat back into the past beyond the stale window.
-        long_ago = (datetime.now(UTC) - timedelta(minutes=30)).isoformat()
-        conn.execute(
-            "UPDATE scan_runs SET heartbeat_at = ?, started_at = ? WHERE id = ?",
-            (long_ago, long_ago, run_id),
-        )
-        conn.commit()
-        assert is_scan_running(conn) is False
-        # And a new run can start.
-        new_id = start_scan_run(conn)
-        assert new_id is not None
-        assert new_id != run_id
-
-    def test_owner_id_is_recorded(self, db_path):
-        """Every new run row carries a non-empty owner_id."""
-        from mediaman.platform.db import start_scan_run
-
-        conn = init_db(str(db_path))
-        run_id = start_scan_run(conn)
-        row = conn.execute("SELECT owner_id FROM scan_runs WHERE id = ?", (run_id,)).fetchone()
-        assert row["owner_id"]
+        assert start_scan_run(conn)
+        closed = conn.execute(
+            "SELECT status, finished_at FROM scan_runs WHERE id = ?", (first,)
+        ).fetchone()
+        assert closed["status"] == "error"
+        assert closed["finished_at"]
+        assert "scan.interrupted_run_closed" in caplog.text
 
 
 class TestSchemaV18KeepTokensUsed:
@@ -415,10 +375,6 @@ class TestSchemaV18KeepTokensUsed:
             "INSERT OR IGNORE INTO keep_tokens_used (token_hash, used_at) VALUES ('abc', ?)", (now,)
         )
         assert cursor.rowcount == 0, "Duplicate insert must be ignored"
-
-    def test_migration_idempotent(self, db_path):
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()  # must not raise
 
 
 class TestSchemaV25UniqueActiveDeletion:
@@ -608,11 +564,6 @@ class TestSchemaV31AuditActor:
         assert len(rows) == 1
         conn.close()
 
-    def test_migration_idempotent(self, db_path):
-        """Running init_db twice must not raise on the v31 step."""
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()
-
 
 class TestSchemaV32HotPathIndexes:
     """v32 adds two indexes for previously full-scan WHERE clauses."""
@@ -634,11 +585,6 @@ class TestSchemaV32HotPathIndexes:
         ).fetchall()
         assert len(rows) == 1
         conn.close()
-
-    def test_migration_idempotent(self, db_path):
-        """Running init_db twice must not raise on the v32 step."""
-        init_db(str(db_path)).close()
-        init_db(str(db_path)).close()
 
 
 class TestSchemaV33AuditLogTamperEvidence:

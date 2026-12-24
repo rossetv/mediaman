@@ -15,7 +15,12 @@ from pathlib import Path
 import pytest
 
 from mediaman.shared import scrub_filter
-from mediaman.shared.scrub_filter import AccessLogFilter, ScrubFilter, install_root_filter
+from mediaman.shared.scrub_filter import (
+    AccessLogFilter,
+    ScrubFilter,
+    install_root_filter,
+    is_routine_request,
+)
 
 
 def _make_record(msg: str, args: tuple | None = None) -> logging.LogRecord:
@@ -535,17 +540,6 @@ class TestServerLogs:
         assert 'GET /api/tv/device/img/7/poster/42?k=***&w=300 HTTP/1.1" 404' in out
         assert "abc.DEF-123" not in out
 
-    def test_a_routine_device_image_answer_is_not_logged(self, server_logs) -> None:
-        logging.getLogger("uvicorn.access").info(
-            '%s - "%s %s HTTP/%s" %d',
-            "10.0.0.1:5000",
-            "GET",
-            "/api/tv/device/img/7/poster/42?k=abc.DEF-123&w=300",
-            "1.1",
-            200,
-        )
-        assert server_logs[0].getvalue() == ""
-
     def test_a_refused_segment_is_logged_with_its_ticket_masked(self, server_logs) -> None:
         logging.getLogger("uvicorn.access").info(
             '%s - "%s %s HTTP/%s" %d',
@@ -583,13 +577,10 @@ class TestServerLogs:
             ("GET", "/downloads", 200, True),
         ],
     )
-    def test_only_routine_requests_that_succeeded_leave_the_access_log(
-        self, server_logs, method, target, status, kept
+    def test_only_requests_made_over_and_over_that_succeeded_are_routine(
+        self, method, target, status, kept
     ) -> None:
-        logging.getLogger("uvicorn.access").info(
-            '%s - "%s %s HTTP/%s" %d', "10.0.0.1:5000", method, target, "1.1", status
-        )
-        assert (f'" {status}' in server_logs[0].getvalue()) is kept
+        assert is_routine_request(method, target, status) is not kept
 
     def test_set_up_after_the_servers_own_writes_a_line_once_and_scrubbed(
         self, server_logs, capsys

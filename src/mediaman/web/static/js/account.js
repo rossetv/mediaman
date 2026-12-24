@@ -143,11 +143,7 @@
     }
 
     function saved(data) {
-      var others = devices.others();
-      var known = typeof data.signed_out === 'number' && Array.isArray(data.unpaired);
-      var words = known ? signedOut(data.signed_out, data.unpaired.length)
-        : others && devices.tvs() !== null ? signedOut(others.length, devices.tvs())
-          : 'Your other devices were signed out, and your TVs unpaired.';
+      var words = signedOut(data.signed_out, data.unpaired.length);
       pw.forget();
       fresh = true;
       live.textContent = 'Password changed. ' + words;
@@ -1135,17 +1131,9 @@
     };
   }
 
-  // Marks the pane's root as wired by `name`; false where it already was.
-  function mount(root, name) {
-    var on = (root.getAttribute('data-mounted') || '').split(' ').filter(Boolean);
-    if (on.indexOf(name) >= 0) return false;
-    root.setAttribute('data-mounted', on.concat(name).join(' '));
-    return true;
-  }
-
   function start() {
     var root = document.querySelector('[data-you-group="profile"]');
-    if (!root || !mount(root, 'account')) return;
+    if (!root || !MM.dom.mount(root, 'account')) return;
     var devicesRow = document.getElementById('account-row-devices');
     var password = null;
     function told() {

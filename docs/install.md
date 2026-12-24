@@ -60,21 +60,6 @@ docker compose exec mediaman mediaman-create-user --role viewer
 docker compose exec mediaman mediaman-unlock-user maren   # after too many wrong passwords
 ```
 
-## Moving from `docker run`
-
-1. [Back up](backup.md), with `docker stop mediaman` and `docker start mediaman` in place of the two `docker compose` lines.
-2. Write the `docker-compose.yml` with your own mounts, port and settings, and add `external: true` under `name: mediaman-data`. If you gave a `MEDIAMAN_SECRET_KEY`, keep that same key: the database opens only with it.
-3. Swap them:
-
-   ```bash
-   docker stop mediaman
-   docker update --restart=no mediaman
-   docker rename mediaman mediaman-old
-   docker compose up -d
-   ```
-
-To go back: `docker compose down`, `docker rename mediaman-old mediaman`, [restore the backup](backup.md#restore), `docker start mediaman`.
-
 ## Your own key
 
 mediaman makes its secret key by itself. To set your own, or keep it in a file, see [The secret key](keys.md#your-own-key).

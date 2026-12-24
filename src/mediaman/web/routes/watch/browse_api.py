@@ -1,5 +1,4 @@
-"""Watch JSON endpoints: title search, episode thumbnails, and the old Keep and its Undo,
-which now refuse in words since nothing leaves on a date.
+"""Watch JSON endpoints: title search and episode thumbnails.
 
 Search reads only items in the scanned libraries; a thumbnail is served
 only for a Plex item in one of them. Plex addresses and tokens never reach the
@@ -20,7 +19,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_user
@@ -40,7 +38,6 @@ from mediaman.platform.storage import disk_cache
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_query import FORGIVEN, TitleSearch, title_distance
-from mediaman.web.responses import respond_err
 from mediaman.web.routes.poster import is_not_modified
 from mediaman.web.routes.poster.fetch import (
     ART_WIDTHS,
@@ -87,16 +84,6 @@ _THUMB_LIMITER = RateLimiter(max_attempts=240, window_seconds=60, key="actor")
 
 class _PlexBusy(PlexUnavailable):
     """No Plex read came free, which says nothing of whether Plex can be reached."""
-
-
-class _KeepBody(BaseModel):
-    # Loosely typed: the body is read only to be refused, whatever it holds.
-    media_item_id: Any = None
-    days: Any = None
-
-
-class _UnkeepBody(BaseModel):
-    media_item_id: Any = None
 
 
 @router.get("/api/watch/search")
@@ -150,38 +137,6 @@ def library_items(
         {**card, "ref": f"{'movie' if isinstance(title, lib.LibraryMovie) else 'show'}-{title.key}"}
         for title, card in zip(titles, cards, strict=True)
     ]
-
-
-def _nothing_to_keep(username: str) -> JSONResponse:
-    """The answer to a Keep or its Undo from Watch, which keep nothing now that nothing leaves
-    on a date: a viewer is told only an admin keeps, an admin that there is nothing to keep."""
-    if get_user_role(get_db(), username) != "admin":
-        return respond_err("admins_only", status=403, message="Only an admin can keep a title.")
-    return respond_err(
-        "keep_retired",
-        status=410,
-        message="Nothing leaves on a date any more, so there is nothing here to keep.",
-    )
-
-
-@router.post("/api/watch/keep")
-def api_watch_keep(
-    body: _KeepBody,
-    username: str = Depends(get_current_user),
-) -> JSONResponse:
-    """Refuse a Keep in words: nothing is scheduled to leave, so nothing can be kept here."""
-    del body
-    return _nothing_to_keep(username)
-
-
-@router.post("/api/watch/unkeep")
-def api_watch_unkeep(
-    body: _UnkeepBody,
-    username: str = Depends(get_current_user),
-) -> JSONResponse:
-    """Refuse the Undo of a Keep in words, as a Keep is refused."""
-    del body
-    return _nothing_to_keep(username)
 
 
 @router.get("/api/watch/thumb/{rating_key}")

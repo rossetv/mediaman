@@ -15,7 +15,6 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.indexers.newznab import (
     NewznabItem,
     NewznabPage,
@@ -23,12 +22,14 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabUnsupportedSearchError,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import engine, ticker
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.search.runner import SearchRunner, take_query
 from mediaman.platform.db import get_db
+from tests.helpers.grabbers import grabber_for
+from tests.helpers.status_store import InMemoryStatusStore
 
 from .test_runner import _Client
 
@@ -66,7 +67,7 @@ class _Indexer:
         return NewznabItem(
             title=name, guid=f"guid-{self.id}-{name}", link="https://dl.example.invalid/get",
             size=2 * 1024**3, pubdate=START - timedelta(days=20), indexer_id=self.id,
-            categories=(), grabs=None, tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
+            categories=(), tvdbid=None, imdbid=None, tmdbid=None,
         )  # fmt: skip
 
 
@@ -559,9 +560,9 @@ def test_a_release_picked_from_the_list_is_grabbed_though_reading_the_list_met_t
     [pick, *_] = world.runner.search_releases(TitleKey("tv", 901), 1)
     assert world.status.is_blocked(indexer.id)
     slots = {s.id: s for s in world._slots}
-    grabber = Grabber(client, slots, world.status, clock=world.clock)
+    grabber = grabber_for(client, slots, world.status, clock=world.clock)
     engine = LiveEngine(
-        SimpleNamespace(mode="on", connect=lambda: world.conn, grabber=grabber, runner=world.runner)
+        SimpleNamespace(connect=lambda: world.conn, grabber=grabber, runner=world.runner)
     )
 
     engine.grab(pick, picked=True)

@@ -40,8 +40,7 @@ Semantics
   ``locked_until`` window forwards. Otherwise an unauthenticated
   attacker can keep an admin permanently locked out by pinging the
   login endpoint in a loop — denial of service against the operator.
-  An admin unlock path (``POST /api/users/{id}/unlock``) lets a fellow
-  admin clear the lock once they've reauthenticated.
+  The ``mediaman-unlock-user`` command clears a lock.
 
 Guesses from many addresses
 ---------------------------
@@ -109,26 +108,13 @@ def _window_for_count(count: int) -> int | None:
     return None
 
 
-#: Every counter key that is not a plain login key starts with this mark.
-#: Usernames have no character rule, so `login_key` escapes the rare
-#: username that starts with it: no username can produce another
+#: Every counter key starts with this mark and its namespace. Usernames have
+#: no character rule, so the name comes last: no username can produce another
 #: namespace's key.
 _NAMESPACE_MARK = "\x1f"
 
 #: Prefix of the re-auth failure counter keys (see `reauth_key`).
 REAUTH_LOCKOUT_PREFIX = f"{_NAMESPACE_MARK}reauth:"
-
-_ESCAPED_LOGIN_PREFIX = f"{_NAMESPACE_MARK}login:"
-
-
-def login_key(username: str) -> str:
-    """Return the login failure counter key for *username*.
-
-    The username itself, unless it starts with the namespace mark.
-    """
-    if username.startswith(_NAMESPACE_MARK):
-        return f"{_ESCAPED_LOGIN_PREFIX}{username}"
-    return username
 
 
 def reauth_key(username: str) -> str:
@@ -163,12 +149,7 @@ def login_ip_key(username: str, client_ip: str) -> str:
     Case-folded, so every capitals variant of a name shares one counter
     whether or not an account has it.
     """
-    return spelled_login_ip_key(username.casefold(), client_ip)
-
-
-def spelled_login_ip_key(username: str, client_ip: str) -> str:
-    """Return the per-IP key exactly as *username* is spelled, as keys were once stored."""
-    return f"{_LOGIN_IP_PREFIX}{_ip_bucket(client_ip)}{_NAMESPACE_MARK}{username}"
+    return f"{_LOGIN_IP_PREFIX}{_ip_bucket(client_ip)}{_NAMESPACE_MARK}{username.casefold()}"
 
 
 _LOGIN_DEVICE_PREFIX = f"{_NAMESPACE_MARK}login-device:"
@@ -219,8 +200,6 @@ def _log_fields(key: str) -> tuple[str, str, str]:
             return scope, _sanitise_log_field(bucket), _sanitise_log_field(name)
     if key.startswith(REAUTH_LOCKOUT_PREFIX):
         return "reauth", "-", _sanitise_log_field(key[len(REAUTH_LOCKOUT_PREFIX) :])
-    if key.startswith(_ESCAPED_LOGIN_PREFIX):
-        return "login", "-", _sanitise_log_field(key[len(_ESCAPED_LOGIN_PREFIX) :])
     return "login", "-", _sanitise_log_field(key)
 
 
@@ -229,8 +208,7 @@ def _user_login_keys(
 ) -> list[str]:
     """Return every stored login counter key of *username*, across all IPs and capitals.
 
-    Includes the username-only key older rows were stored under, and with
-    *devices* those of its known browsers. Matched by splitting each key
+    With *devices*, those of its known browsers too. Matched by splitting each key
     in Python rather than with ``LIKE``, whose wildcards a username may
     contain.
     """
@@ -246,7 +224,6 @@ def _user_login_keys(
             for row in rows
             if row["username"][len(prefix) :].partition(_NAMESPACE_MARK)[2].casefold() == folded
         ]
-    keys.append(login_key(username))
     return keys
 
 
@@ -261,15 +238,8 @@ def is_locked_out(conn: sqlite3.Connection, username: str) -> bool:
     Does not mutate state. Intended to be called before the password
     check so a locked account short-circuits bcrypt entirely.
 
-    The *username* is used verbatim as the lockout key — NOT lowercased.
-    ``admin_users.username`` is a case-sensitive column (no ``NOCASE``
-    collation), so the credential lookup in ``_verify_credentials_against_db``
-    matches case-sensitively. Lowercasing the lockout key here would
-    desynchronise the two: ``Admin`` and ``admin`` would share one
-    counter but be two distinct rows, enabling a cross-case lockout-DoS
-    (lock ``Admin`` to lock out the real ``admin``) and a success-path
-    counter mismatch. Keep the lockout key identical to the authentication
-    boundary's identity.
+    *username* is the counter key, used verbatim: the functions that build
+    keys decide which names share one.
     """
     if not username:
         return False
@@ -520,9 +490,7 @@ def record_failure(conn: sqlite3.Connection, username: str) -> int | None:
     still not exposed to the HTTP client — the caller translates the
     duration into a generic retry window).
 
-    The *username* is used verbatim as the lockout key — NOT lowercased —
-    so the counter aligns with the case-sensitive ``admin_users.username``
-    lookup at the authentication boundary (see `is_locked_out`).
+    *username* is the counter key, used verbatim (see `is_locked_out`).
     """
     if not username:
         return None
@@ -789,7 +757,6 @@ def admin_unlock_with_audit(
     target_username: str,
     *,
     audit_actor: str,
-    audit_ip: str = "",
     target_id: int,
 ) -> UnlockResult:
     """Clear *target_username*'s lock and audit-log the unlock atomically.
@@ -814,7 +781,6 @@ def admin_unlock_with_audit(
             conn,
             event="user.unlocked",
             actor=audit_actor,
-            ip=audit_ip,
             detail={
                 "target_id": target_id,
                 "target_username": target_username,

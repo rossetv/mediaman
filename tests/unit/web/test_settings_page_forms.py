@@ -149,11 +149,3 @@ def test_the_search_model_shows_the_fast_one_until_saved_as_the_main_ones(
     if stored is not None:
         insert_settings(conn, openai_search_model=stored)
     assert _models_shown(app_factory, authed_client, conn)["openai_search_model"] == shown
-
-
-@pytest.mark.parametrize("key", ["openai_model", "openai_search_model"])
-def test_a_saved_6_2_astra_shows_as_the_6_3_that_replaced_it(app_factory, authed_client, conn, key):
-    from tests.helpers.factories import insert_settings
-
-    insert_settings(conn, **{key: "gpt-6.2-astra"})
-    assert _models_shown(app_factory, authed_client, conn)[key] == "gpt-6.3-astra"

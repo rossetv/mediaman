@@ -5,17 +5,18 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
+from fastapi.templating import Jinja2Templates
 
+import mediaman.web
 from mediaman.domain.engine import current
 from mediaman.domain.scheduled_actions import token_hash
 from mediaman.platform.crypto import generate_download_token, generate_keep_token
 from mediaman.shared.time import now_utc
-from mediaman.web.routes.download import reset_used_tokens
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
-from mediaman.web.routes.keep import _KEEP_POST_LIMITER
 from mediaman.web.routes.keep import router as keep_router
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.helpers.fake_engine import FakeEngine
@@ -23,9 +24,7 @@ from tests.helpers.fake_engine import FakeEngine
 
 @pytest.fixture(autouse=True)
 def _clear():
-    reset_used_tokens()
     _DOWNLOAD_LIMITER_POST.reset()
-    _KEEP_POST_LIMITER.reset()
 
 
 def _actor(conn):
@@ -51,16 +50,18 @@ def _keep_token(conn, secret_key):
     return token
 
 
-@pytest.mark.parametrize("path", ["/keep/{}", "/api/keep/{}/forever"])
 def test_an_old_keep_link_records_nothing_whoever_opens_it(
-    conn, app_factory, authed_client, secret_key, path
+    conn, app_factory, authed_client, secret_key
 ):
     token = _keep_token(conn, secret_key)
     client = authed_client(app_factory(keep_router, conn=conn), conn)
 
-    reply = client.post(path.format(token), data={"duration": "30 days"}, follow_redirects=False)
+    client.app.state.templates = Jinja2Templates(
+        directory=Path(mediaman.web.__file__).parent / "templates"
+    )
+    reply = client.get(f"/keep/{token}")
 
-    assert reply.status_code == 410
+    assert reply.status_code == 200
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
 
 

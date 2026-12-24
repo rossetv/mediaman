@@ -36,7 +36,6 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.mail.choices import goes_to
 from mediaman.domain.media_actions.requests import (
-    add_show_to_engine,
     being_read,
     engine_refusal,
     keep_if_read_fails,
@@ -398,10 +397,7 @@ def _submit_to_engine(
             payload["username"],
             seasons,
         ):
-            if movie:
-                added = engine.add_title(key)
-            else:
-                added = add_show_to_engine(conn, payload["secret_key"], engine, key, seasons)
+            added = engine.add_title(key) if movie else engine.add_title(key, seasons)
         tvdb_id = tvdb_id or added.title.tvdb_id
     payload["started"] = started != frozenset()
     payload["started_seasons"] = started
@@ -463,9 +459,7 @@ def _claim_token(token: str, exp_value: float) -> JSONResponse | None:
     try:
         claimed = _mark_token_used(token, int(exp_value))
     except sqlite3.Error:
-        # The token persistence layer already logs CRITICAL with a
-        # traceback; here we only need to translate the failure into a
-        # retryable response to the client.
+        logger.critical("download token claim failed; refusing the link", exc_info=True)
         return respond_failure("Service temporarily unavailable, please retry", status=503)
     if not claimed:
         return respond_failure("This download link has already been used", status=409)

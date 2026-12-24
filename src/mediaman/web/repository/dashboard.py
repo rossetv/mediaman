@@ -12,7 +12,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import NamedTuple
 
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
@@ -49,7 +49,6 @@ class EvictedRow:
     tmdb_id: int | None
     tvdb_id: int | None
     season_number: int | None
-    plex_rating_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -301,7 +300,7 @@ def storage_mark(conn: sqlite3.Connection, *settings: object) -> StorageMark:
         ((now_utc() - ARRIVED_TODAY_FOR).isoformat(),),
     ).fetchone()
     return StorageMark(
-        (*settings, *(tuple(row) for row in rows), read_meta(conn, "upgrade_notice")),
+        (*settings, *(tuple(row) for row in rows)),
         (*counts, *fetch_notices(conn)),
         last_line or 0,
         arrived,
@@ -321,33 +320,6 @@ def last_press(conn: sqlite3.Connection, username: str) -> int:
     return int(row[0])
 
 
-def read_meta(conn: sqlite3.Connection, key: str) -> str | None:
-    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (key,)).fetchone()
-    return None if row is None else row["value"]
-
-
-def mark_upgrade_notice_seen(conn: sqlite3.Connection) -> bool:
-    """Mark the one-time upgrade notice seen; False when there was none waiting."""
-    with conn:
-        cursor = conn.execute(
-            "UPDATE eviction_meta SET value = 'seen' WHERE key = 'upgrade_notice' "
-            "AND value = 'pending'"
-        )
-    return cursor.rowcount == 1
-
-
-def fetch_deletions_called_off(conn: sqlite3.Connection) -> int:
-    """Return how many scheduled deletions the upgrade called off."""
-    row = conn.execute(
-        "SELECT detail FROM audit_log WHERE action = 'deletions_called_off' "
-        "ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    try:
-        return int(row["detail"]) if row else 0
-    except (TypeError, ValueError):
-        return 0
-
-
 def fetch_media_type_sizes(conn: sqlite3.Connection) -> dict[str, int]:
     """Return what the library holds of each media type, in bytes."""
     rows = conn.execute(
@@ -356,71 +328,23 @@ def fetch_media_type_sizes(conn: sqlite3.Connection) -> dict[str, int]:
     return {r["media_type"]: int(r["total"] or 0) for r in rows}
 
 
-def sum_reclaimed_bytes(conn: sqlite3.Connection) -> int:
-    # A failed delete holds the bytes of the files that went before it failed.
-    row = conn.execute(
-        "SELECT SUM(space_reclaimed_bytes) AS total FROM audit_log "
-        "WHERE action IN ('deleted', 'evicted', 'delete_failed')"
-    ).fetchone()
-    return int(row["total"] or 0)
-
-
-@dataclass(frozen=True)
-class ReclaimedWeek:
-    week: str
-    reclaimed_bytes: int
-
-
-def fetch_reclaimed_chart(conn: sqlite3.Connection, *, limit: int) -> list[ReclaimedWeek]:
-    rows = conn.execute(
-        """
-        SELECT
-            date(created_at, '-6 days', 'weekday 1') AS week_start,
-            SUM(space_reclaimed_bytes)     AS reclaimed_bytes
-        FROM audit_log
-        WHERE action IN ('deleted', 'evicted', 'delete_failed')
-          AND space_reclaimed_bytes IS NOT NULL
-        GROUP BY week_start
-        ORDER BY week_start DESC
-        LIMIT ?
-        """,
-        (limit,),
-    ).fetchall()
-    # Grouped by the Monday that starts each ISO week, so the New Year week is
-    # one bucket; the label is the ISO year-week of that Monday.
-    return [
-        ReclaimedWeek(
-            week="{}-W{:02d}".format(*date.fromisoformat(r["week_start"]).isocalendar()[:2]),
-            reclaimed_bytes=int(r["reclaimed_bytes"] or 0),
-        )
-        for r in rows
-        if r["week_start"] is not None
-    ]
-
-
 __all__ = [
     "EvictedRow",
     "Held",
     "NoticeRow",
     "PrunedPlace",
-    "ReclaimedWeek",
     "RedownloadAuditRow",
     "StorageMark",
     "TitleFacts",
     "fetch_delete_question",
-    "fetch_deletions_called_off",
     "fetch_evicted",
     "fetch_evicted_progress",
     "fetch_last_evicted",
     "fetch_media_type_sizes",
     "fetch_notices",
     "fetch_pruned_places",
-    "fetch_reclaimed_chart",
     "fetch_redownload_audit_rows",
     "fetch_title_facts",
     "last_press",
-    "mark_upgrade_notice_seen",
-    "read_meta",
     "storage_mark",
-    "sum_reclaimed_bytes",
 ]

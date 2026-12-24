@@ -42,7 +42,6 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     delete_show_scheduled_deletions,
     fetch_deletion,
 )
-from mediaman.domain.library.scanner.repository.settings import read_setting
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 
@@ -455,44 +454,6 @@ def other_keys(
     ]
 
 
-def held_beside_another_title(
-    conn: sqlite3.Connection, media_ids: Collection[str], inactivity_days: int
-) -> set[str]:
-    """Return those of *media_ids*, about to be removed, that must stay: kept, or watched lately.
-
-    Such a one has a file that a title not in *media_ids* tracks too and that is
-    not it: of another season, or a season where it is a film. That title takes
-    no keep and no watch, so the file would go with it once this one is forgotten.
-    """
-    now, staying = now_iso(), set()
-    tracking: dict[str, set[str]] | None = None
-    for media_id in media_ids:
-        title = fetch_title(conn, media_id)
-        if title is None or not (
-            is_protected(conn, media_id)
-            or is_show_kept_pure(conn, title["show_rating_key"], now_iso_str=now)
-            or is_watched_lately(conn, media_id, inactivity_days)
-        ):
-            continue
-        if tracking is None:
-            tracking = _ids_by_tracked_file(conn)
-        files = map(os.path.normpath, title_files(title))
-        others = set().union(*(tracking.get(file, ()) for file in files))
-        others.difference_update(media_ids)
-        if others and others - {other["id"] for other in other_keys(conn, media_id, media_ids)}:
-            staying.add(media_id)
-    return staying
-
-
-def _ids_by_tracked_file(conn: sqlite3.Connection) -> dict[str, set[str]]:
-    """Return the ids of the library's titles that track each file, however its path is spelled."""
-    tracking: dict[str, set[str]] = {}
-    for row in conn.execute("SELECT id, tracked_files FROM media_items WHERE tracked_files != ''"):
-        for file in title_files({"tracked_files": row["tracked_files"], "episode_keys": None}):
-            tracking.setdefault(os.path.normpath(file), set()).add(row["id"])
-    return tracking
-
-
 def is_watched_lately(conn: sqlite3.Connection, media_id: str, inactivity_days: int) -> bool:
     """Return True if the last watch of the title would keep it from being scheduled today."""
     # rationale: the interpolated expression is a fixed string; every value is bound
@@ -509,9 +470,6 @@ def _is_lately(watched: str | None, inactivity_days: int) -> bool:
 
 
 # --- Keeps of one film or season ----------------------------------------------
-
-# Settings key holding the last of pruned_keeps looked at for a key that should have had it.
-_CARRIED_UP_TO_KEY = "pruned_keeps_carried_up_to"
 
 _LIVE_ITEM_KEEP = (
     "(sa.action = 'protected_forever' OR (sa.action = 'snoozed' AND sa.execute_at >= ?))"
@@ -866,7 +824,6 @@ def carry_pruned_keeps(conn: sqlite3.Connection, media_ids: Collection[str]) -> 
                 "UPDATE pruned_keeps SET tracked_files = ? WHERE id = ?",
                 (files_json(fetch_title(conn, keep["media_item_id"])), keep["id"]),
             )
-    _set_carried_up_to(conn)
 
 
 def carry_film_keeps(conn: sqlite3.Connection) -> None:
@@ -967,28 +924,6 @@ def _store_claim(
     conn.execute(f"UPDATE {table} SET {change} WHERE id = ?", (*params, pruned_id))  # nosec B608
 
 
-def carry_stranded_keeps(conn: sqlite3.Connection) -> None:
-    """Give the keeps an older mediaman set aside to the keys left at their path and season.
-
-    It left them where no key in the library could take them. Nothing tells
-    which ids their titles had, so each also stays to be taken by a new key.
-    """
-    up_to = _carried_up_to(conn)
-    keeps = conn.execute(
-        "SELECT * FROM pruned_keeps WHERE id > ? AND file_path != '' "
-        "AND (action = 'protected_forever' OR execute_at >= ?)",
-        (up_to, now_iso()),
-    ).fetchall()
-    for keep in keeps:
-        for row in conn.execute(
-            "SELECT id FROM media_items WHERE file_path = ? AND season_number IS ?",
-            (keep["file_path"], keep["season_number"]),
-        ).fetchall():
-            _give_keep(conn, keep, row["id"])
-    if keeps:
-        _set_carried_up_to(conn)
-
-
 def carry_stray_keeps(conn: sqlite3.Connection) -> None:
     """Give each keep set aside in a place its library is not in any more to the titles of the
     library it may be of: of the same name and folder, with no id that says otherwise. That of a
@@ -1059,22 +994,6 @@ def season_of_folder(folder: str) -> int | None:
         return 0
     match = _SEASON_FOLDER.fullmatch(name)
     return int(match.group(1)) if match else None
-
-
-def _carried_up_to(conn: sqlite3.Connection) -> int:
-    raw = read_setting(conn, _CARRIED_UP_TO_KEY)
-    return int(raw) if raw and raw.isdecimal() else 0
-
-
-def _set_carried_up_to(conn: sqlite3.Connection) -> None:
-    last = conn.execute("SELECT MAX(id) AS id FROM pruned_keeps").fetchone()["id"]
-    if last is None or last <= _carried_up_to(conn):
-        return
-    conn.execute(
-        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        (_CARRIED_UP_TO_KEY, str(last), now_iso()),
-    )
 
 
 # --- Whole-show keeps ---------------------------------------------------------

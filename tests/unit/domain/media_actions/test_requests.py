@@ -477,7 +477,6 @@ def _again(conn, role: str = "admin", **ref):
         user="boss" if role == "admin" else "guest",
         role=role,
         via="web",
-        secret_key=_KEY,
     )
 
 
@@ -627,7 +626,6 @@ def test_a_fresh_copy_with_no_title_is_refused_before_anything_is_asked(conn, us
         user="boss",
         role="admin",
         via="claude",
-        secret_key=_KEY,
     )
     assert (result.ok, result.status, result.message) == (False, 400, "No title provided")
     assert fake.states([FILM]) == {}

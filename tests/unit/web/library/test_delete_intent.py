@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -12,24 +11,24 @@ from mediaman.bootstrap import scan_jobs
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, QueueStatus, Release, TitleKey
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions import deletion as delete_route
 from mediaman.platform.db import get_db
+from mediaman.platform.storage import configured_delete_roots
 from mediaman.shared.scheduled_action_kinds import (
     ACTION_PROTECTED_FOREVER,
     ACTION_SCHEDULED_DELETION,
 )
 from mediaman.shared.time import now_utc
-from mediaman.web.repository.delete_intents import build_verify_gone, reconcile_before_scan
-from mediaman.web.routes.library import router as library_router
-from mediaman.web.routes.library_api import (
-    _DELETE_LIMITER,
+from mediaman.web.repository.delete_intents import (
     _complete_delete_intent,
     _record_delete_intent,
+    build_verify_gone,
+    reconcile_before_scan,
     reconcile_pending_delete_intents,
 )
+from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.library_api import router as library_api_router
-from mediaman.web.routes.scan import router as scan_router
+from mediaman.web.routes.library_api.delete import _DELETE_LIMITER
 from tests.helpers.factories import insert_scheduled_action
 from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.library_index import library_movies
@@ -39,6 +38,14 @@ from tests.unit.web.test_library_mutations import (
     _paths,
     library,  # noqa: F401
 )
+
+
+@pytest.fixture
+def engine_on(monkeypatch):
+    """A running engine that holds nothing: what a reconcile tells before it books a title."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    monkeypatch.setattr(current, "_published", [engine])
 
 
 def _app(app_factory, conn):
@@ -531,11 +538,6 @@ class TestVerifyGoneOfAnEngineDelete:
 
         assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is None
 
-    def test_an_intent_of_any_other_kind_cannot_be_told(self, conn, film):
-        film.unlink()
-
-        assert build_verify_gone(conn)(_intent(conn, "radarr", "101", "m1")) is None
-
 
 class TestReconcilingAnEngineDeleteCutShort:
     """Files unlinked but the engine not told to forget: not booked while it holds the title."""
@@ -569,7 +571,7 @@ class TestReconcilingAnEngineDeleteCutShort:
         return reconcile_pending_delete_intents(
             conn,
             verify_gone=build_verify_gone(conn),
-            delete_roots=read_delete_allowed_roots_setting(conn),
+            delete_roots=configured_delete_roots(),
         )
 
     def _booked(self, conn) -> bool:
@@ -656,15 +658,12 @@ class TestStartupReconciliationIsOffTheStartupPath:
         assert reconcile.call_args.args == (conn,)
         assert reconcile.call_args.kwargs["started_before"] == "2026-01-01T00:00:00+00:00"
 
-    def test_background_job_passes_the_stored_delete_roots_to_the_reconcile(self, conn):
+    def test_background_job_passes_the_configured_delete_roots_to_the_reconcile(
+        self, conn, monkeypatch
+    ):
         from mediaman import app as app_factory
 
-        conn.execute(
-            "INSERT INTO settings (key, value, encrypted, updated_at) "
-            "VALUES ('delete_allowed_roots', ?, 0, '2026-01-01T00:00:00+00:00')",
-            (json.dumps(["/media/a", "/media/b"]),),
-        )
-        conn.commit()
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media/a:/media/b")
 
         with (
             patch("mediaman.platform.db.get_db", return_value=conn),
@@ -677,26 +676,6 @@ class TestStartupReconciliationIsOffTheStartupPath:
             app_factory._reconcile_delete_intents_in_background("2026-01-01T00:00:00+00:00")
 
         assert reconcile.call_args.kwargs["delete_roots"] == ["/media/a", "/media/b"]
-
-    def test_background_job_still_reconciles_with_no_roots_when_they_cannot_be_read(self, conn):
-        from mediaman import app as app_factory
-
-        with (
-            patch("mediaman.platform.db.get_db", return_value=conn),
-            patch("mediaman.platform.db.close_db"),
-            patch(
-                "mediaman.domain.library.scanner.repository.read_delete_allowed_roots_setting",
-                side_effect=RuntimeError("settings unreadable"),
-            ),
-            patch(
-                "mediaman.web.repository.delete_intents.reconcile_pending_delete_intents",
-                return_value=0,
-            ) as reconcile,
-        ):
-            app_factory._reconcile_delete_intents_in_background("2026-01-01T00:00:00+00:00")
-
-        reconcile.assert_called_once()
-        assert reconcile.call_args.kwargs["delete_roots"] == []
 
     def test_background_job_closes_its_connection_even_when_reconcile_fails(self, conn):
         from mediaman import app as app_factory
@@ -794,27 +773,8 @@ class TestReconcileBeforeAScan:
             lambda c, *a, **k: open_at_scan.append(self._open(c)),
         )
 
-        scan_jobs._run_scheduled_scan(None, "0123456789abcdef" * 4)
+        scan_jobs._run_scheduled_scan("0123456789abcdef" * 4)
 
-        assert open_at_scan == [0]
-
-    def test_a_manual_scan_starts_with_it(
-        self, app_factory, authed_client, conn, db_path, monkeypatch
-    ):
-        self._leave_open(conn, hours=2)
-        open_at_scan, scanned = [], threading.Event()
-
-        def scan(c, *args, **kwargs):
-            open_at_scan.append(self._open(c))
-            scanned.set()
-            return {}
-
-        monkeypatch.setattr("mediaman.domain.library.scanner.runner.run_scan_from_db", scan)
-        app = app_factory(scan_router, conn=conn, state_extras={"db_path": str(db_path)})
-
-        assert authed_client(app, conn).post("/api/scan/trigger").status_code == 200
-
-        assert scanned.wait(timeout=5)
         assert open_at_scan == [0]
 
     def test_a_delete_still_in_flight_is_left_to_its_request(self, conn):
@@ -833,6 +793,7 @@ class TestReconcileBeforeAScan:
         assert not conn.in_transaction
 
     @pytest.mark.parametrize("gone", [True, False])
+    @pytest.mark.usefixtures("engine_on")
     def test_two_reconciles_at_once_close_an_intent_once(self, conn, gone):
         _insert_movie(conn)
         _record_delete_intent(conn, "m1", "radarr", "42")
@@ -846,6 +807,7 @@ class TestReconcileBeforeAScan:
         assert _audit_actions(conn, "m1") == ["deleted" if gone else "delete_failed"]
 
 
+@pytest.mark.usefixtures("engine_on")
 def test_reconciling_a_verified_gone_season_drops_its_episodes_progress(conn):
     _insert_tv_season(conn, "s1")
     _insert_tv_season(conn, "s2", season=2)

@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.adopt_plex import ALREADY, AdoptSummary, adopt_from_plex
-from mediaman.domain.engine.library import on_disk, plex_paths, store
+from mediaman.domain.engine.library import on_disk, plex_folders, plex_paths, store
 from mediaman.domain.engine.migrate.report import common_cause
 from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.plex_server import store_setting
@@ -124,13 +124,13 @@ def suggest_libraries(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     read yet is left out: see ``ensure_scanned``.
     """
     locations = plex_paths.locations(conn)
-    here = on_disk.folders(f for folders in locations.values() for f in plex_paths.posix(folders))
+    here = on_disk.folders(f for folders in locations.values() for f in plex_folders.posix(folders))
     suggestions = []
     for library in chosen_libraries(conn):
         kind = _library_kind(conn, library)
         if kind is None:
             continue
-        folder = next(iter(plex_paths.posix(locations.get(library, []))), "")
+        folder = next(iter(plex_folders.posix(locations.get(library, []))), "")
         suggestions.append(
             {
                 "plex_library": library,
@@ -154,7 +154,7 @@ def _folders_here(conn: sqlite3.Connection, paths: Iterable[str]) -> dict[str, b
     """Whether each of *paths* is a folder here; None for one whose disk does not answer. All
     are looked at together, so that hung disks hold the caller no longer than one of them would.
     """
-    facts = quality_files._look(conn, paths)
+    facts = quality_files._look(paths)
     return {path: None if found is None else found["exists"] for path, found in facts.items()}
 
 
@@ -429,7 +429,7 @@ def library_choices(
         library = str(section["id"])
         mine = saved.get(library, {})
         listed = section.get("folders") or []
-        posix = plex_paths.posix(listed)
+        posix = plex_folders.posix(listed)
         kind, found = guesses[library]
         folder = roots.get(mine.get("root_folder_id")) or found or next(iter(posix), "")
         choices.append(
@@ -439,7 +439,7 @@ def library_choices(
                 "kind": mine.get("kind") or kind,
                 "count": section.get("count"),
                 "folder": folder,
-                "plex_folder": (folder and plex_paths.plex_folder(posix, folder))
+                "plex_folder": (folder and plex_folders.plex_folder(posix, folder))
                 or next(iter(listed), ""),
                 "on": not ticked or library in ticked,
             }

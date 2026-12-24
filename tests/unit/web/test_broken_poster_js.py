@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
+from functools import partial
 from pathlib import Path
 
 from mediaman.platform.storage import disk_cache
 from mediaman.web.routes.watch import image_api
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "broken_poster_harness.js"
 
 
-def _run() -> dict:
-    result = subprocess.run(["node", str(HARNESS)], capture_output=True, text=True, check=False)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS)
 
 
 def test_art_too_square_or_too_small_for_a_wide_hero_counts_as_failed() -> None:

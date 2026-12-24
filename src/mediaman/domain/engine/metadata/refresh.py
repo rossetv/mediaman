@@ -54,7 +54,7 @@ from mediaman.domain.engine.config_store import get_library_settings, list_libra
 from mediaman.domain.engine.decide.whose import Show, Told, film_name_of, name_of, plain_name
 from mediaman.domain.engine.library import anime_fit, namesakes, store
 from mediaman.domain.engine.metadata import schedule
-from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLists
+from mediaman.domain.engine.metadata.anime_lists import AnimeLists
 from mediaman.domain.engine.metadata.numbering import RefreshPlan, plan_refresh
 from mediaman.domain.engine.metadata.tmdb import (
     NamedTitle,
@@ -235,7 +235,7 @@ def refresh_title(
     sources.retry_at.pop(key, None)
     if isinstance(read, _Series):
         return read.plan
-    return RefreshPlan(episodes=(), disputes=())
+    return RefreshPlan(episodes=())
 
 
 def _failed(sources: RefreshSources, key: tuple[str, int], at: datetime, why: str) -> None:
@@ -447,9 +447,6 @@ def _read_series(
     tracked_so = row["series_type"] == "anime"
     anime = tracked_so or series_type_of(info, library) == "anime"
     source = row["numbering_source"]
-    group = (
-        tmdb.episode_group(source.partition(":")[2]) if source.startswith("tmdb_group:") else None
-    )
     xem: tuple[EpisodeInfo, ...] = ()
     xem_mapped = None
     awaits_xem = False
@@ -478,7 +475,6 @@ def _read_series(
         plan_refresh,
         info,
         source,
-        group=group,
         tvmaze=listing,
         absolute_group=absolute_group,
         stored=stored,
@@ -667,9 +663,9 @@ def _read_tvmaze(
         return tvmaze_id, None
     try:
         if tvmaze_id is None and tvdb_id is not None:
-            tvmaze_id = sources.tvmaze.lookup(tvdb_id=tvdb_id).tvmaze_id
+            tvmaze_id = sources.tvmaze.lookup(tvdb_id=tvdb_id)
         elif tvmaze_id is None and imdb_id is not None:
-            tvmaze_id = sources.tvmaze.lookup(imdb_id=imdb_id).tvmaze_id
+            tvmaze_id = sources.tvmaze.lookup(imdb_id=imdb_id)
         return tvmaze_id, () if tvmaze_id is None else sources.tvmaze.episodes(tvmaze_id)
     except TvmazeNotFoundError:
         return tvmaze_id, ()
@@ -727,10 +723,10 @@ def _read_tvdb_ids(
     return ids, remember
 
 
-def _anime_entries(sources: RefreshSources, tmdb_id: int) -> tuple[AnimeEntry, ...]:
+def _anime_entries(sources: RefreshSources, tmdb_id: int) -> tuple[bool, ...]:
     """The list's entries for the series by its TMDB id. A TVDB id is not used: one TVDB series
-    can hold a sequel TMDB lists on its own, and the entry's offset puts that sequel's episodes
-    past the first part's, which this refresh does not apply."""
+    can hold a sequel TMDB lists on its own, whose episodes are numbered past the first part's,
+    which this refresh does not apply."""
     return () if sources.anime is None else sources.anime.lookup().for_tmdb(tmdb_id)
 
 

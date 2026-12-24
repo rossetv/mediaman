@@ -58,11 +58,7 @@ from mediaman.web.routes.watch import pages, title_now
 from mediaman.web.routes.watch.another_copy_api import _Ask, another_copy_state, get_another_copy
 from mediaman.web.routes.watch.asked_api import api_watch_asked, owed_cards, ready_cards
 from mediaman.web.routes.watch.browse_api import (
-    _KeepBody,
-    _UnkeepBody,
-    api_watch_keep,
     api_watch_search,
-    api_watch_unkeep,
 )
 from mediaman.web.routes.watch.catalog_api import (
     REF_RE,
@@ -96,8 +92,6 @@ _HOME_ROWS = IdlePool(8, "tv-home")
 # row that hangs holds one thread of the pool, never one more for each Home opened.
 _MAKING: dict[tuple[str, str], Future[tuple[Any, str | None]]] = {}
 _MAKING_LOCK = threading.Lock()
-# Per TV token: keeps and their undo are writes, held to fewer than the reads.
-_KEEPS = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 
 # A width a TV or a page says: a few ASCII digits, never a digit int() refuses or a number past use.
 _WIDTH = re.compile(r"[0-9]{1,5}")
@@ -137,14 +131,6 @@ _PLAY_HREF = re.compile(r"/watch/play/([0-9]{1,18})(?:\?.*)?")
 _TITLE_HREF = re.compile(r"/watch/(movie|show)/([0-9]{1,18})")
 
 
-class _Keep(_KeepBody):
-    model_config = ConfigDict(extra="forbid")
-
-
-class _Unkeep(_UnkeepBody):
-    model_config = ConfigDict(extra="forbid")
-
-
 class _Stop(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -181,7 +167,6 @@ def _allowed(
 
 
 _ReadsViewer = Annotated[Viewer | Response, Depends(_allowed(lambda: tv_viewer.READS))]
-_KeepsViewer = Annotated[Viewer | Response, Depends(_allowed(lambda: _KEEPS))]
 _RequestsViewer = Annotated[Viewer | Response, Depends(_allowed(lambda: tv_viewer.REQUESTS))]
 
 
@@ -1005,26 +990,6 @@ def app_person(request: Request, person_id: str, viewer: _ReadsViewer) -> Respon
     return _relay(request, viewer, answer)
 
 
-@router.post("/api/tv/device/app/keep")
-def app_keep(
-    request: Request, viewer: _KeepsViewer, body: Annotated[_Keep, Depends(_read(_Keep))]
-) -> Response:
-    """Refuse a Keep in words, as Watch does: nothing leaves on a date, so nothing is kept."""
-    if isinstance(viewer, Response):
-        return viewer
-    return _relay(request, viewer, api_watch_keep(body, username=viewer.username))
-
-
-@router.post("/api/tv/device/app/unkeep")
-def app_unkeep(
-    request: Request, viewer: _KeepsViewer, body: Annotated[_Unkeep, Depends(_read(_Unkeep))]
-) -> Response:
-    """Refuse the Undo of a Keep in words, as Watch does."""
-    if isinstance(viewer, Response):
-        return viewer
-    return _relay(request, viewer, api_watch_unkeep(body, username=viewer.username))
-
-
 def _outcome(body: _DownloadRequest, answer: Response) -> str:
     """What became of a request: queued, already_asked, already_downloading, season_leaving,
     over_quota or refused."""
@@ -1109,7 +1074,7 @@ def app_redownload(
     """Download again a film evicted for room, as anyone may on Watch; an admin, anything deleted."""
     if isinstance(viewer, Response):
         return viewer
-    answer = api_media_redownload(request, body, username=viewer.username)
+    answer = api_media_redownload(body, username=viewer.username)
     if answer.status_code == 200 and _body(answer).get("ok") is not False:
         tv_viewer.audit(request, viewer, "redownload", title=body.title, tmdb_id=body.tmdb_id)
     return _relay(request, viewer, answer)

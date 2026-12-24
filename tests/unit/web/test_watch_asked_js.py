@@ -3,25 +3,16 @@ fake DOM."""
 
 from __future__ import annotations
 
-import json
-import os
 import re
-import subprocess
+from functools import partial
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "watch_asked_harness.js"
 
 
-def _run(scenario: str) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "TZ": "Europe/Dublin"},
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, env={"TZ": "Europe/Dublin"})
 
 
 def test_each_card_says_what_the_panel_says_of_the_title() -> None:

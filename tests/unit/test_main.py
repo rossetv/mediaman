@@ -44,6 +44,19 @@ def uvicorn_run(monkeypatch):
     return calls
 
 
+def test_an_argument_is_refused_before_anything_starts(data_dir, uvicorn_run, monkeypatch, capsys):
+    """An old command typed in a running container must not start a second app."""
+    monkeypatch.setattr("sys.argv", ["mediaman", "create-user"])
+    monkeypatch.setattr(main, "create_app", lambda: pytest.fail("the app was built"))
+
+    with pytest.raises(SystemExit) as excinfo:
+        main.cli_main()
+
+    assert excinfo.value.code == 2
+    assert uvicorn_run == []
+    assert "mediaman-create-user" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("version", [1, 35])
 def test_an_old_database_stops_startup_before_uvicorn_with_no_traceback(
     data_dir, uvicorn_run, capsys, version

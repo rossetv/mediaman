@@ -68,8 +68,8 @@ def _note(conn, unit, *names, now=NOW, blocklisted=False):
     for name in names:
         item = NewznabItem(
             title=name, guid=name, link="https://dl.example.invalid/get", size=700 * 1024**2,
-            pubdate=now - timedelta(hours=3), indexer_id=1, categories=(), grabs=None,
-            tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
+            pubdate=now - timedelta(hours=3), indexer_id=1, categories=(),
+            tvdbid=None, imdbid=None, tmdbid=None,
         )  # fmt: skip
         candidate = build_candidate(item, ctx, indexer_priority=1)
         verdicts.append(evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=None))

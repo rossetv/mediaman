@@ -30,7 +30,6 @@ class Model:
     speed: str | None
     reasoning: str | None
     context_window: int
-    web_search: bool
     input: float | None
     output: float | None
     cache_read: float | None
@@ -51,7 +50,6 @@ OPENAI: tuple[Model, ...] = (
         speed=None,
         reasoning="State-of-the-art",
         context_window=1_050_000,
-        web_search=True,
         input=8.00,
         output=40.00,
         cache_read=0.40,
@@ -65,7 +63,6 @@ OPENAI: tuple[Model, ...] = (
         speed=None,
         reasoning=None,
         context_window=1_050_000,
-        web_search=True,
         input=2.00,
         output=10.00,
         cache_read=0.10,
@@ -79,7 +76,6 @@ OPENAI: tuple[Model, ...] = (
         speed="Fast",
         reasoning=None,
         context_window=1_050_000,
-        web_search=True,
         input=1.00,
         output=5.00,
         cache_read=0.05,
@@ -93,7 +89,6 @@ OPENAI: tuple[Model, ...] = (
         speed=None,
         reasoning=None,
         context_window=1_050_000,
-        web_search=True,
         input=0.10,
         output=0.50,
         cache_read=0.01,
@@ -110,7 +105,6 @@ ANTHROPIC: tuple[Model, ...] = (
         speed="Moderate",
         reasoning=None,
         context_window=1_000_000,
-        web_search=True,
         input=8.00,
         output=40.00,
         cache_read=0.20,
@@ -125,7 +119,6 @@ ANTHROPIC: tuple[Model, ...] = (
         speed="Moderate",
         reasoning=None,
         context_window=1_000_000,
-        web_search=True,
         input=4.00,
         output=20.00,
         cache_read=0.20,
@@ -140,7 +133,6 @@ ANTHROPIC: tuple[Model, ...] = (
         speed="Fast",
         reasoning=None,
         context_window=1_000_000,
-        web_search=True,
         input=2.00,
         output=10.00,
         cache_read=0.10,
@@ -155,7 +147,6 @@ ANTHROPIC: tuple[Model, ...] = (
         speed="Fastest",
         reasoning=None,
         context_window=1_000_000,
-        web_search=True,
         input=0.10,
         output=0.50,
         cache_read=0.01,
@@ -167,15 +158,6 @@ ANTHROPIC: tuple[Model, ...] = (
 #: The ids the settings accept, in the order they are offered.
 OPENAI_MODELS: tuple[str, ...] = tuple(m.id for m in OPENAI)
 ANTHROPIC_MODELS: tuple[str, ...] = tuple(m.id for m in ANTHROPIC)
-
-
-# Models a provider has since replaced under the same name; a saved choice reads as its successor.
-_SUCCEEDED = {"gpt-6.2-astra": "gpt-6.3-astra"}
-
-
-def current_model(model: str) -> str:
-    """*model*, or the model that replaced it when a saved choice is an old one."""
-    return _SUCCEEDED.get(model, model)
 
 
 def _model(models: tuple[Model, ...], model_id: str) -> str:

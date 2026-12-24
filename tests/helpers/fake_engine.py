@@ -32,7 +32,6 @@ from mediaman.domain.engine.api import (
     AddOutcome,
     AlreadyComing,
     AlreadyImporting,
-    BlockedRelease,
     CalendarEntry,
     Choice,
     DiskUse,
@@ -176,8 +175,8 @@ class FakeEngine:
         self._catalog: dict[TitleKey, _Meta] = {}
         self._titles: dict[TitleKey, _Tracked] = {}
         self._offers: list[Release] = []
-        #: By id: each entry, with the (indexer id, guid) it refuses.
-        self._blocklist: dict[int, tuple[BlockedRelease, int, str]] = {}
+        #: The reason each refused (title, indexer id, guid) was refused for.
+        self._blocklist: dict[tuple[TitleKey, int, str], str] = {}
         self._ids = itertools.count(1)
         #: Row ids as ``ids_of`` gives them, made the first time each is asked for.
         self._row_ids: dict[tuple[str, object], int] = {}
@@ -330,10 +329,6 @@ class FakeEngine:
             self._emit(EventKind.GAVE_UP, grab, reason=reason)
         for release in picks:
             self._start(release, replace_existing=False)
-
-    def block(self, key: TitleKey, release_name: str, reason: str = "") -> int:
-        """A release refused for the title, as if a download of it had failed; its id."""
-        return self._add_block(key, release_name, -1, release_name, "", reason)
 
     def set_trouble(self, problem: str | None) -> None:
         """No indexer or download client answers while *problem* is set."""
@@ -853,24 +848,20 @@ class FakeEngine:
         del self._grabs[ref]
         self._emit(EventKind.CANCELLED, grab, reason="cancelled")
 
-    def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
+    def retry(self, ref: str, *, fetch_next: bool = True) -> None:
         self._answering()
         grab = self._stoppable(ref)
         del self._grabs[ref]
         if not fetch_next:
             self._emit(EventKind.CANCELLED, grab, reason=STOPPED)
-            return None
+            return
         key = grab.release.key
         self._block_release(grab.release, "tried another release")
         self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
-        if grab.replace_existing:
-            started = [
-                self._start(r, replace_existing=True, asked=True) for r in self._replacements(grab)
-            ]
-        else:
-            started = [self._start(r, replace_existing=False, asked=True) for r in self._picks(key)]
+        picks = self._replacements(grab) if grab.replace_existing else self._picks(key)
+        for r in picks:
+            self._start(r, replace_existing=grab.replace_existing, asked=True)
         self._ask(key)
-        return started[0] if started else None
 
     def resume(self, ref: str) -> bool:
         self._answering()
@@ -1010,22 +1001,6 @@ class FakeEngine:
         if search:
             self._ask(key)
 
-    def blocklist(self, key: TitleKey) -> tuple[BlockedRelease, ...]:
-        self._tracked(key)
-        entries = [b for b, _, _ in self._blocklist.values() if b.key == key]
-        return tuple(sorted(entries, key=lambda b: (b.blocked_at, b.id), reverse=True))
-
-    def unblock(self, key: TitleKey, ids: frozenset[int] | None = None) -> int:
-        self._tracked(key)
-        gone = [
-            i
-            for i, (b, _, _) in self._blocklist.items()
-            if b.key == key and (ids is None or i in ids)
-        ]
-        for i in gone:
-            del self._blocklist[i]
-        return len(gone)
-
     def ids_of(self, key: TitleKey) -> TitleIds:
         tracked = self._tracked(key)
         episodes = (
@@ -1050,31 +1025,16 @@ class FakeEngine:
 
     def _unblock_stopped(self, key: TitleKey) -> None:
         self._blocklist = {
-            i: entry
-            for i, entry in self._blocklist.items()
-            if (entry[0].key, entry[0].reason) != (key, STOPPED)
+            entry: reason
+            for entry, reason in self._blocklist.items()
+            if (entry[0], reason) != (key, STOPPED)
         }
 
     def _block_release(self, release: Release, reason: str) -> None:
-        if self._blocked(release):
-            return
-        self._add_block(
-            release.key, release.name, release.indexer_id, release.guid, release.indexer, reason
-        )
+        self._blocklist.setdefault((release.key, release.indexer_id, release.guid), reason)
 
-    def _blocked(self, release: Release) -> bool:
-        return any(
-            (b.key, i, g) == (release.key, release.indexer_id, release.guid)
-            for b, i, g in self._blocklist.values()
-        )
-
-    def _add_block(
-        self, key: TitleKey, name: str, indexer_id: int, guid: str, indexer: str, reason: str
-    ) -> int:
-        entry_id = next(self._ids)
-        entry = BlockedRelease(entry_id, key, name, indexer, reason, self._now)
-        self._blocklist[entry_id] = (entry, indexer_id, guid)
-        return entry_id
+    def blocked(self, release: Release) -> bool:
+        return (release.key, release.indexer_id, release.guid) in self._blocklist
 
     def _tracked(self, key: TitleKey) -> _Tracked:
         tracked = self._titles.get(key)
@@ -1205,7 +1165,7 @@ class FakeEngine:
 
     def _rejections(self, release: Release) -> tuple[Rejection, ...]:
         found = [*release.rejections]
-        if self._blocked(release):
+        if self.blocked(release):
             found.append(
                 Rejection(
                     RejectionKind.BLOCKLISTED, "a download of it failed before", Reason.BLOCKLISTED

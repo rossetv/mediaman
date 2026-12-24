@@ -5,20 +5,10 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-import pytest
-
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.decide.types import Unit
 
 from .search.everyday_home import Home, post
-
-
-@pytest.fixture
-def home(conn, monkeypatch, tmp_path):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    made = Home(conn, monkeypatch, tmp_path)
-    yield made
-    made.close()
 
 
 def _name(group: str, quality: str = "1080p") -> str:

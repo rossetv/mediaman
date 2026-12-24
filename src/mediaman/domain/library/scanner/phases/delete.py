@@ -18,9 +18,9 @@ import os
 import sqlite3
 
 from mediaman.domain.library.scanner import repository
+from mediaman.domain.library.scanner._eligibility import INACTIVITY_DAYS
 from mediaman.domain.library.scanner.repository.rekeyed import (
     fetch_titles_in_two_libraries,
-    held_beside_another_title,
     hold_files_of_kept_titles,
     note_listing,
     title_files,
@@ -179,20 +179,12 @@ def _listed_without_files(
     return without
 
 
-def _inactivity_days(conn: sqlite3.Connection) -> int:
-    # Not at the top: the runner imports the engine, which imports this module.
-    from mediaman.domain.library.scanner.runner import DAY_SETTING_DEFAULTS, get_day_setting
-
-    return get_day_setting(conn, "inactivity_days", default=DAY_SETTING_DEFAULTS["inactivity_days"])
-
-
 def remove_orphans(
     conn: sqlite3.Connection,
     seen_keys: set[str],
     scanned_libs: set[int],
     *,
     listed_since: str | None = None,
-    confirmed: bool = False,
 ) -> int:
     """Remove ``media_items`` whose ``plex_rating_key`` is gone from Plex.
 
@@ -215,8 +207,6 @@ def remove_orphans(
       are the only record of them);
     * an item another run saw, or anyone scheduled or kept, after the run
       began (the run's list may predate it);
-    * where *confirmed*, an item kept or watched lately whose file another
-      title has too and takes no keep or watch for, while it is there.
 
     Which items are listed, and which listed item with a copy in another library
     has none of its files on the disk, is noted for every scanned library whether
@@ -228,9 +218,6 @@ def remove_orphans(
         seen_keys: Set of ``plex_rating_key`` values observed in the scan.
         scanned_libs: Integer library IDs that were successfully fetched.
         listed_since: When the run began, before it listed anything.
-        confirmed: Whether an earlier run already found the same, so that no
-            drop is suspicious: the libraries are gone from Plex, which read
-            nothing of them, so no deletion of their items is carried out.
 
     Returns:
         Number of rows deleted.
@@ -241,12 +228,11 @@ def remove_orphans(
     # The disk is read with no write lock held, which a mount that hangs would keep.
     conn.commit()
     without_files = _listed_without_files(conn, scanned_libs, seen_keys)
-    inactivity_days = _inactivity_days(conn)
 
     previous_count = repository.count_items_in_libraries(conn, list(scanned_libs))
     current_count = len(seen_keys)
 
-    reason = None if confirmed else _suspicious_reason(current_count, previous_count)
+    reason = _suspicious_reason(current_count, previous_count)
     prune_libs = _resolve_prune_libs(conn, scanned_libs, reason, current_count, previous_count)
     with conn:
         if not conn.in_transaction:
@@ -262,7 +248,7 @@ def remove_orphans(
                 since,
                 trusted=library_id in prune_libs,
                 without_files=without_files,
-                inactivity_days=inactivity_days,
+                inactivity_days=INACTIVITY_DAYS,
             )
     if not prune_libs:
         return 0
@@ -288,9 +274,6 @@ def remove_orphans(
         unbooked = repository.fetch_unbooked_media_ids(conn)
         repository.forget_unremoved_files(conn, unbooked.intersection(unlisted))
         orphan_ids = [i for i in unlisted if i not in unbooked]
-        if confirmed:
-            staying = held_beside_another_title(conn, set(orphan_ids), inactivity_days)
-            orphan_ids = [i for i in orphan_ids if i not in staying]
         hold_files_of_kept_titles(conn, orphan_ids)
         repository.save_pruned_keeps(conn, orphan_ids)
         repository.carry_pruned_keeps(conn, set(orphan_ids))

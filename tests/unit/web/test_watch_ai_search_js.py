@@ -3,19 +3,15 @@ cards every row has, and what is said when it goes wrong. Run under node against
 
 from __future__ import annotations
 
-import json
-import subprocess
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 JS = Path(__file__).parent / "js"
 
 
 def _run(scenario: str, harness: str = "watch_search_harness.js") -> dict:
-    result = subprocess.run(
-        ["node", str(JS / harness), scenario], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(JS / harness, scenario)
 
 
 def test_similar_to_finds_the_title_it_names_and_holds_the_answers_place_under_it() -> None:

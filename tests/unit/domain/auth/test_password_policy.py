@@ -13,28 +13,28 @@ class TestCommonPasswordsDataFile:
     """Common passwords are loaded from the data file, not an inline tuple."""
 
     def test_common_passwords_is_frozenset(self):
-        from mediaman.domain.auth.password_policy import _COMMON_PASSWORDS
+        from mediaman.domain.auth.password_policy import _load_common_passwords
 
-        assert isinstance(_COMMON_PASSWORDS, frozenset)
+        assert isinstance(_load_common_passwords(), frozenset)
 
     def test_common_passwords_non_empty(self):
-        from mediaman.domain.auth.password_policy import _COMMON_PASSWORDS
+        from mediaman.domain.auth.password_policy import _load_common_passwords
 
-        assert len(_COMMON_PASSWORDS) > 50
+        assert len(_load_common_passwords()) > 50
 
     def test_no_duplicates(self):
         """Deduplication is guaranteed because we load into a set before frozenset."""
-        from mediaman.domain.auth.password_policy import _COMMON_PASSWORDS
+        from mediaman.domain.auth.password_policy import _load_common_passwords
 
         # Duplicate check is trivially true for a set, but verify
         # that the canonical entries are all lowercase.
-        assert all(entry == entry.lower() for entry in _COMMON_PASSWORDS)
+        assert all(entry == entry.lower() for entry in _load_common_passwords())
 
     def test_known_entries_present(self):
-        from mediaman.domain.auth.password_policy import _COMMON_PASSWORDS
+        from mediaman.domain.auth.password_policy import _load_common_passwords
 
         for expected in ("password", "trustno1", "qwerty", "admin", "letmein"):
-            assert expected in _COMMON_PASSWORDS
+            assert expected in _load_common_passwords()
 
     def test_data_file_exists(self):
         from pathlib import Path

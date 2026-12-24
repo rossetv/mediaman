@@ -16,16 +16,6 @@ from tests.e2e.watch.library import GB
 
 pytestmark = pytest.mark.e2e
 
-FILMS = (
-    "Windward",
-    "Sundial",
-    "Tallow Hill",
-    "Harbour Lights",
-    "A Field in June",
-    "Marrow",
-    "The Understudy",
-)
-
 _RECT = """sel => {
   const r = document.querySelector(sel).getBoundingClientRect();
   return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };

@@ -23,7 +23,7 @@ from typing import Any, NamedTuple
 
 from mediaman.domain.eviction.removed import await_stopped
 from mediaman.platform.db import write_transaction
-from mediaman.shared.time import now_iso, parse_iso_utc
+from mediaman.shared.time import parse_iso_utc
 
 GRAB_ORIGINS = frozenset({"press", "rss", "upgrade", "backlog", "retry"})
 SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"})
@@ -83,14 +83,6 @@ _FINISHED = frozenset({"imported", "failed", "cancelled"})
 _SENT = frozenset({"queued", "downloading", "completed"})
 
 FAILURE_CAP = 8
-#: How the reasons start for which earlier versions held a download for a person.
-_ONCE_KEPT = (
-    "mediaman couldn’t place the video in this download%",
-    "The videos’ names don’t say which episode each one is%",
-    "The video’s name doesn’t say which episode it is%",
-    "NZBGet kept 1 of the %",
-    "It’s being put in its place%",
-)
 _WRONG_SQL = f"(b.reason LIKE '{OTHER_SHOW}%' OR b.reason LIKE '{MAYBE_OTHER_SHOW}%')"
 #: The downloads behind the title's entries b of the blocklist, with their episodes.
 _BLOCKED_SQL = (
@@ -165,7 +157,6 @@ def open_search_job(
     *,
     season_number: int | None = None,
     priority: int = 0,
-    requested_by: int | None = None,
 ) -> int:
     """Record that a search is starting and return its id."""
     _check(kind, _KINDS, "kind")
@@ -173,8 +164,8 @@ def open_search_job(
     with own_transaction(conn):
         cur = conn.execute(
             "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
-            " requested_by, created_at, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (kind, title_id, season_number, reason, priority, requested_by, now, now),
+            " created_at, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (kind, title_id, season_number, reason, priority, now, now),
         )
     return int(cur.lastrowid or 0)
 
@@ -581,27 +572,6 @@ def free_length(conn: sqlite3.Connection, grab_id: int) -> bool:
             (f"{NOTHING_TO_IMPORT}%", grab_id),
         )
     return freed.rowcount > 0
-
-
-def fail_kept(conn: sqlite3.Connection, now: str) -> int:
-    """Fail for good the downloads an earlier version held for a person to say what is in them; how
-    many. Their releases are blocked already, and the watcher removes them as any that failed."""
-    # Imported here: it writes through this module.
-    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
-
-    held = " OR ".join("last_error LIKE ?" for _ in _ONCE_KEPT)
-    with own_transaction(conn):
-        grabs = conn.execute(
-            f"SELECT id FROM engine_grabs WHERE state = 'held' AND ({held})", _ONCE_KEPT
-        ).fetchall()
-        for (grab_id,) in grabs:
-            conn.execute(
-                "UPDATE engine_grabs SET state = 'failed', our_fault = 0, last_error = ?,"
-                " updated_at = ? WHERE id = ?",
-                (NOTHING_TO_IMPORT, now, grab_id),
-            )
-            conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
-    return len(grabs)
 
 
 def grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:
@@ -1034,57 +1004,10 @@ def block_reasons(
             yield row["reason"] or ""
 
 
-def blocklist_of(conn: sqlite3.Connection, kind: str, title_id: int) -> list[sqlite3.Row]:
-    """The title's entries, newest first, each with its indexer's name (None once the
-    indexer is gone)."""
-    _check(kind, _KINDS, "kind")
-    return conn.execute(
-        "SELECT b.id, b.release_title, b.reason, b.created_at, i.name AS indexer"
-        " FROM engine_blocklist b LEFT JOIN engine_indexers i ON i.id = b.indexer_id"
-        " WHERE b.kind = ? AND b.title_id = ? ORDER BY b.created_at DESC, b.id DESC",
-        (kind, title_id),
-    ).fetchall()
-
-
-def remove_blocklist(
-    conn: sqlite3.Connection,
-    kind: str,
-    title_id: int,
-    ids: Iterable[int] | None = None,
-    *,
-    now: str | None = None,
-) -> int:
-    """Remove these entries of the title (None: all of them); how many went. An id of another
-    title is left alone. A season they tell of another show's downloads for starts its counts
-    again: without them those would read as failures of its own."""
-    _check(kind, _KINDS, "kind")
-    picked = None if ids is None else sorted(set(ids))
+def remove_blocklist(conn: sqlite3.Connection, ids: Iterable[int]) -> None:
+    """Take back these entries."""
     with own_transaction(conn):
-        seasons = conn.execute(
-            f"SELECT DISTINCT e.season_number{_BLOCKED_SQL}"
-            f" WHERE b.kind = 'tv' AND b.kind = ? AND b.title_id = ? AND {_WRONG_SQL}"
-            " AND (? IS NULL OR b.id IN (SELECT value FROM json_each(?)))",
-            (kind, title_id, *(2 * [None if picked is None else json.dumps(picked)])),
-        ).fetchall()
-        stamp = now or now_iso()
-        for (season,) in seasons:
-            conn.execute(RESET_ATTEMPTS_SQL, (kind, title_id, season, stamp))
-            count_anew(conn, title_id, season, stamp)
-        if picked is None:
-            cur = conn.execute(
-                "DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ?", (kind, title_id)
-            )
-            return cur.rowcount
-        gone = 0
-        for start in range(0, len(picked), 500):
-            chunk = picked[start : start + 500]
-            marks = ", ".join("?" for _ in chunk)
-            cur = conn.execute(
-                f"DELETE FROM engine_blocklist WHERE kind = ? AND title_id = ? AND id IN ({marks})",
-                (kind, title_id, *chunk),
-            )
-            gone += cur.rowcount
-        return gone
+        conn.executemany("DELETE FROM engine_blocklist WHERE id = ?", [(i,) for i in ids])
 
 
 def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: str) -> None:
@@ -1339,14 +1262,6 @@ def forget_chosen(
 
 #: What tells a post of a release from another.
 _POST = ("guid", "indexer_id", "release_title", "published_at")
-
-
-def _copies(conn: sqlite3.Connection, job_id: int, rank: int) -> list[sqlite3.Row]:
-    return conn.execute(
-        f"SELECT {', '.join(_POST)}, size_bytes, parsed FROM engine_release_candidates"  # nosec B608
-        " WHERE search_job_id = ? AND rank = ?",
-        (job_id, rank),
-    ).fetchall()
 
 
 def _without(

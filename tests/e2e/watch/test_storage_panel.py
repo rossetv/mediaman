@@ -981,10 +981,6 @@ def test_storage_a_slow_undo_moves_the_pane_end_once(
         capture.close(page)
 
 
-def _button(page: Any) -> str:
-    return _text(page, "#space-evicted .space-item[data-id] .space-go")
-
-
 @pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_download_again_runs_the_way_back_and_the_row_leaves(
@@ -1186,21 +1182,6 @@ def test_storage_a_saved_trial_run_reads_as_off(browser: Any, watch_state: Watch
         assert _text(page, "#space-storage .space-notice").startswith("Automatic eviction is off.")
         _tab(page, "evicted")
         assert "Dockside" not in _text(page, "#space-evicted")
-    finally:
-        capture.close(page)
-
-
-@pytest.mark.parametrize("watch_state", ["upgrade"], indirect=True)
-def test_storage_the_upgrade_notice_is_shown_once(browser: Any, watch_state: WatchApp) -> None:
-    app = watch_state
-    page = _open(browser, app)
-    try:
-        _panel(page)
-        assert "Cleanup works differently now." in _text(page, "#space-storage .space-notice")
-        page.click("[data-act='seen']")
-        page.wait_for_selector("#space-storage .space-notice", state="detached")
-        notices = app.get_json("/api/dashboard/stats", who="amy")["notices"]
-        assert [n["kind"] for n in notices] == []
     finally:
         capture.close(page)
 

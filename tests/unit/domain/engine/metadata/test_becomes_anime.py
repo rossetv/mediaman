@@ -6,7 +6,6 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
@@ -88,7 +87,7 @@ class Sources:
         return dict.fromkeys(episodes)
 
     def lookup(self, **_ids):
-        return SimpleNamespace(tvmaze_id=77)
+        return 77
 
     def episodes(self, _tvmaze_id):
         if isinstance(self.listing, Exception):
@@ -162,9 +161,8 @@ def _held(conn, series: int) -> tuple:
 
 def _post(name: str) -> NewznabItem:
     return NewznabItem(
-        title=name, guid="g", size=None, pubdate=None, indexer_id=1, categories=(), grabs=None,
+        title=name, guid="g", size=None, pubdate=None, indexer_id=1, categories=(),
         link="https://indexer.example.invalid/get", tvdbid=None, imdbid=None, tmdbid=None,
-        tvmazeid=None,
     )  # fmt: skip
 
 

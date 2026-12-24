@@ -15,26 +15,18 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import rss
 
-from .everyday_home import NOW, Home, Indexer, post
+from .everyday_home import NOW, Indexer, post
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
-
-
-@pytest.fixture
-def home(conn, monkeypatch, tmp_path):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    made = Home(conn, monkeypatch, tmp_path)
-    yield made
-    made.close()
 
 
 def _engine(home, monkeypatch) -> LiveEngine:
     runner, _, grabber = home.parts
     engine = LiveEngine(
         RuntimeParts(
-            mode="on", connect=lambda: home.conn, runner=runner, grabber=grabber,
-            watcher=None, workers=None, client_for=lambda: None,
+            connect=lambda: home.conn, runner=runner, grabber=grabber,
+            watcher=None, client_for=lambda: None,
             mapper=PathMapper([]), slots=home.slots, indexer_status=home.status,
         ),
         clock=home.clock,

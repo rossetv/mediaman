@@ -288,45 +288,6 @@ def _is_counted(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> boo
     return any(there) or len(there) < len(state.grab_slots(conn, grab["id"]))
 
 
-def recount_give_ups(conn: sqlite3.Connection, now: str) -> int:
-    """Once: take back each give-up that what arrived and failed since the title was last asked for
-    is too little for, as dead posts were counted before. Returns how many."""
-    with state.own_transaction(conn):
-        if not conn.execute(
-            "INSERT OR IGNORE INTO engine_meta (key, value) VALUES ('give_ups_recounted', ?)",
-            (now,),
-        ).rowcount:
-            return 0
-        back = []
-        for a in conn.execute(
-            f"SELECT * FROM engine_wanted_attempts a WHERE {state.GAVE_UP_SQL}"
-        ).fetchall():
-            unit = (a["kind"], a["title_id"], a["season_number"])
-            failed = conn.execute(
-                "SELECT DISTINCT g.* FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
-                " LEFT JOIN engine_episodes e ON e.id = i.episode_id WHERE g.kind = ?"
-                " AND g.title_id = ? AND COALESCE(e.season_number, -1) = ? AND g.state = 'failed'"
-                " AND NOT g.our_fault AND g.origin != 'upgrade' AND g.state_since >= ?",
-                (*unit, a["reset_at"] or ""),
-            ).fetchall()
-            count = sum(
-                grab["last_error"] != STOOD_STILL
-                and "deleted HEALTH" not in (grab["last_error"] or "").split("; ")
-                and _is_counted(conn, grab, grab["last_error"] or "")
-                for grab in failed
-            )
-            if count < state.FAILURE_CAP:
-                conn.execute(
-                    "UPDATE engine_wanted_attempts SET failures = ?, gave_up_at = NULL"
-                    " WHERE kind = ? AND title_id = ? AND season_number = ?",
-                    (count, *unit),
-                )
-                back.append(unit)
-    for kind, title_id, season in back:
-        _next(conn, Unit(kind, title_id, None if kind == "movie" else season), now, None)
-    return len(back)
-
-
 def _ended_so_before(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, now: str) -> bool:
     """Whether another download of the same release for the title failed for *reason* within
     ``AGAIN_WITHIN``."""
@@ -1022,11 +983,9 @@ def _candidate(entry: dict[str, object], kind: str) -> Candidate:
             pubdate=None,
             indexer_id=int(entry["indexer_id"]),  # type: ignore[call-overload]
             categories=(),
-            grabs=None,
             tvdbid=None,
             imdbid=None,
             tmdbid=None,
-            tvmazeid=None,
         ),
         indexer_priority=0,
         parsed=parse_release(title, kind),  # type: ignore[arg-type]

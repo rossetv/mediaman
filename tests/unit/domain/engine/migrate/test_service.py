@@ -17,7 +17,6 @@ import requests
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import on_disk, store
-from mediaman.domain.engine.metadata.tmdb import FindResult
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.service import ArrTarget
 from mediaman.domain.setup import adopt_run
@@ -66,7 +65,6 @@ class FakeSonarr:
 
     def __init__(self, root, count: int, extra: list[dict] | None = None) -> None:
         self.root, self.count, self.extra = root, count, extra or []
-        self.notes: list[str] = []
 
     def blocklist(self):
         # One refused release per series, and one that names its series by TVDB id alone.
@@ -118,7 +116,6 @@ class FakeRadarr:
 
     def __init__(self, root, count: int, with_files: int, tmdb: bool = True) -> None:
         self.root, self.count, self.with_files, self.tmdb = root, count, with_files, tmdb
-        self.notes: list[str] = []
 
     def blocklist(self):
         return [
@@ -443,7 +440,7 @@ def test_nothing_is_deleted_only_while_an_import_is_being_applied(tmp_path, monk
         pass
 
     def watch(phase, done, total):
-        held.append(library_still_in_arr(conn))
+        held.append(library_still_in_arr())
 
     def restart_at_the_third(phase, done, total):
         watch(phase, done, total)
@@ -452,12 +449,12 @@ def test_nothing_is_deleted_only_while_an_import_is_being_applied(tmp_path, monk
 
     with pytest.raises(Restarted):
         service.apply(conn, SECRET_KEY, None, RADARR, restart_at_the_third)
-    during_a_cut_off_import, after_it = set(held), library_still_in_arr(conn)
+    during_a_cut_off_import, after_it = set(held), library_still_in_arr()
     held.clear()
     service.apply(conn, SECRET_KEY, SONARR, None, watch)
 
     assert (during_a_cut_off_import, set(held)) == ({True}, {True})
-    assert (after_it, library_still_in_arr(conn)) == (False, False)
+    assert (after_it, library_still_in_arr()) == (False, False)
     conn.close()
 
 
@@ -1038,7 +1035,7 @@ def test_apply_leaves_the_write_lock_free_while_tmdb_is_asked_and_between_batche
     class Tmdb:
         def find_by_tvdb(self, tvdb_id):
             asked.append(_locked(db))
-            return FindResult(series_tmdb_id=80002)
+            return 80002
 
     monkeypatch.setattr(service, "tmdb_client", lambda conn, key: Tmdb())
     # A batch ends after its time whatever its count: here, after every title.

@@ -40,7 +40,7 @@ from mediaman.web.repository import activity
 from mediaman.web.repository.history import Filters, Viewer, history_page
 from mediaman.web.routes.history import _build_item
 from tests.helpers.fake_engine import FakeEngine
-from tests.unit.domain.engine.search.everyday_home import NOW, Home, post
+from tests.unit.domain.engine.search.everyday_home import NOW, post
 from tests.unit.domain.engine.search.test_few import (
     _all_arrive,
     _episodes,
@@ -90,19 +90,11 @@ def conn(db_path, monkeypatch):
     made.close()
 
 
-@pytest.fixture
-def home(conn, monkeypatch, tmp_path):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    made = Home(conn, monkeypatch, tmp_path)
-    yield made
-    made.close()
-
-
 def _live(home) -> LiveEngine:
     runner, _, grabber = home.parts
     parts = RuntimeParts(
-        mode="on", connect=lambda: home.conn, runner=runner, grabber=grabber, watcher=None,
-        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+        connect=lambda: home.conn, runner=runner, grabber=grabber, watcher=None,
+        client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     return LiveEngine(parts, clock=home.clock)
 

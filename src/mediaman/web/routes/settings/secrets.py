@@ -1,14 +1,11 @@
 """Settings secrets: the canonical secret, sensitive and all-known key sets, the "unchanged"
-and "delete" write sentinels, and pure masking helpers. Nothing here decrypts, encrypts or
+and "delete" write sentinels, and a pure masking helper. Nothing here decrypts, encrypts or
 touches the DB, so it is safe to import anywhere. Reads of the settings table live in
 mediaman.web.repository.settings.
 """
 
 from __future__ import annotations
 
-from mediaman.web.repository.settings import (
-    INTERNAL_KEYS as INTERNAL_KEYS,
-)
 from mediaman.web.repository.settings import (
     SECRET_CLEAR_SENTINEL as SECRET_CLEAR_SENTINEL,
 )
@@ -25,7 +22,6 @@ _KEPT_SECRETS = frozenset({"sonarr_api_key", "radarr_api_key", "nzbget_password"
 ALL_KEYS: frozenset[str] = (SECRET_FIELDS - _KEPT_SECRETS) | frozenset(
     {
         "plex_url",
-        "plex_public_url",
         "plex_libraries",
         "mailgun_domain",
         "mailgun_from_address",
@@ -43,10 +39,6 @@ ALL_KEYS: frozenset[str] = (SECRET_FIELDS - _KEPT_SECRETS) | frozenset(
         "scan_time",
         "scan_timezone",
         "library_sync_interval",
-        "min_age_days",
-        "inactivity_days",
-        "grace_days",
-        "dry_run",
         "disk_thresholds",
         "eviction_mode",
         "keep_free_gb",
@@ -87,7 +79,6 @@ ALL_KEYS: frozenset[str] = (SECRET_FIELDS - _KEPT_SECRETS) | frozenset(
 SENSITIVE_KEYS: frozenset[str] = frozenset(
     {
         "plex_url",
-        "plex_public_url",
         "mailgun_domain",
         "mailgun_from_address",
         "mail_provider",
@@ -102,10 +93,6 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "base_url",
         # Which company people's history goes to.
         "ai_provider",
-        "min_age_days",
-        "inactivity_days",
-        "grace_days",
-        "dry_run",
         "plex_libraries",
         "disk_thresholds",
         "eviction_mode",
@@ -137,18 +124,10 @@ def has_sensitive_key_changes(body: dict[str, object]) -> bool:
     return False
 
 
-def mask_secrets(settings: dict[str, object]) -> dict[str, object]:
-    out = dict(settings)
-    for key in SECRET_FIELDS:
-        if out.get(key):
-            out[key] = SECRET_PLACEHOLDER
-    return out
-
-
 def mask_encrypted_keys(settings: dict[str, object], enc_keys: set[str]) -> dict[str, object]:
-    """Return a copy of settings with every encrypted-on-disk key showing '****'. Unlike
-    mask_secrets it takes a precomputed key set, so GET /api/settings need not decrypt
-    secrets only to discard the plaintext.
+    """Return a copy of settings with every encrypted-on-disk key showing '****'. It takes
+    a precomputed key set, so GET /api/settings need not decrypt secrets only to discard the
+    plaintext.
     """
     out = dict(settings)
     for key in enc_keys & SECRET_FIELDS & ALL_KEYS:

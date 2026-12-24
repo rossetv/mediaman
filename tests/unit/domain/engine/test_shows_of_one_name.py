@@ -21,12 +21,13 @@ from mediaman.domain.engine.decide.whose import Show, Told
 from mediaman.domain.engine.importing.run import Folder, Importer, Result
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
 from tests.helpers.fake_engine import FakeEngine
+from tests.helpers.status_store import InMemoryStatusStore
 
 NOW = datetime(2026, 7, 10, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -57,8 +58,7 @@ class _Indexer:
             NewznabItem(
                 title=name, guid=f"guid-{name}", link="https://dl.example.invalid/get",
                 size=2 * 1024**3, pubdate=NOW - timedelta(hours=3), indexer_id=self.id,
-                categories=(5040,), grabs=None, tvdbid=None, imdbid=None, tmdbid=None,
-                tvmazeid=None,
+                categories=(5040,), tvdbid=None, imdbid=None, tmdbid=None,
             )
             for name in self.names
         ]  # fmt: skip

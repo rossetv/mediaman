@@ -3,14 +3,12 @@
 Covers:
 - api_keep_show is rate-limited (returns 429 when limit exceeded)
 - upsert_kept_show + set_protected_state + log_audit roll back atomically
-- keep_submit and keep_forever handle token replay atomically
 - fetch_suggestion_by_id returns a typed SuggestionDetail dataclass
 - unsubscribe_confirm writes a subscriber.opted_out security event
 """
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
@@ -18,7 +16,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
@@ -26,8 +23,6 @@ from mediaman.domain.scheduled_actions import token_hash
 from mediaman.main import create_app
 from mediaman.platform.crypto import generate_keep_token, generate_unsubscribe_token
 from mediaman.platform.db import init_db, set_connection
-from mediaman.web.routes.keep import _KEEP_POST_LIMITER
-from mediaman.web.routes.keep import router as keep_router
 from mediaman.web.routes.kept_show import _KEEP_SHOW_LIMITER
 from mediaman.web.routes.kept_show import router as kept_show_router
 from mediaman.web.routes.newsletter import _UNSUB_LIMITER
@@ -58,21 +53,6 @@ def _kept_show_app(conn: sqlite3.Connection) -> TestClient:
     return TestClient(app, raise_server_exceptions=True)
 
 
-def _keep_app(conn: sqlite3.Connection) -> TestClient:
-    """Minimal app for the public keep route (no admin auth required)."""
-    mock_templates = MagicMock()
-    mock_templates.TemplateResponse.side_effect = lambda req, tmpl, ctx: HTMLResponse(
-        json.dumps({k: str(v) for k, v in ctx.items() if k != "item"}), 200
-    )
-    app = FastAPI()
-    app.include_router(keep_router)
-    app.state.config = Config(secret_key=_SECRET)
-    app.state.db = conn
-    app.state.templates = mock_templates
-    set_connection(conn)
-    return TestClient(app, raise_server_exceptions=True)
-
-
 def _make_full_app(db_path, secret_key) -> tuple[object, object]:
     """Full create_app() for routes that need middleware (subscribers, unsubscribe)."""
     conn = init_db(str(db_path))
@@ -87,11 +67,9 @@ def _make_full_app(db_path, secret_key) -> tuple[object, object]:
 def _reset_rate_limiters():
     """Reset all rate limiters touched by this file before and after each test."""
     _KEEP_SHOW_LIMITER.reset()
-    _KEEP_POST_LIMITER.reset()
     _UNSUB_LIMITER.reset()
     yield
     _KEEP_SHOW_LIMITER.reset()
-    _KEEP_POST_LIMITER.reset()
     _UNSUB_LIMITER.reset()
 
 
@@ -249,22 +227,6 @@ class TestKeepShowTransactionAtomicity:
         assert resp.status_code in (400, 409)
         row = conn.execute("SELECT * FROM kept_shows WHERE show_rating_key = 'show1'").fetchone()
         assert row is None
-
-
-class TestKeepLinksConsumeNothing:
-    """An old keep link's posts keep nothing, so they use up no token either."""
-
-    def test_a_post_twice_answers_alike_and_records_no_token(self, conn):
-        action_id = _insert_deletion_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-        client = _keep_app(conn)
-
-        answers = [client.post(f"/keep/{token}", data={"duration": "30 days"}) for _ in (1, 2)]
-
-        assert [r.status_code for r in answers] == [410, 410]
-        assert not conn.execute(
-            "SELECT 1 FROM keep_tokens_used WHERE token_hash = ?", (token_hash(token),)
-        ).fetchone()
 
 
 class TestFetchSuggestionByIdReturnsDataclass:

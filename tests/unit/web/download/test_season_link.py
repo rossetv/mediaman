@@ -16,7 +16,6 @@ from mediaman.shared.time import now_utc
 from mediaman.web.routes.download import (
     reset_download_caches,
     reset_download_limiters,
-    reset_used_tokens,
 )
 from mediaman.web.routes.download import router as download_router
 from tests.helpers.factories import insert_audit_log
@@ -32,7 +31,6 @@ _TVDB = 269613
 def engine(monkeypatch):
     reset_download_caches()
     reset_download_limiters()
-    reset_used_tokens()
     fake = FakeEngine(now=NOW)
     fake.know_show(SHOW.tmdb_id, "Fargo", tvdb_id=_TVDB, seasons={0: [PAST], 1: [PAST], 2: [PAST]})
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")

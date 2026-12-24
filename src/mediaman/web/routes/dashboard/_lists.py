@@ -80,14 +80,6 @@ def _row(
     }
 
 
-def _copy_check(cfg: EvictionConfig, evictable: list[Candidate]) -> str:
-    """Whether a copy of each title to go was looked for: all, some, none, or not_required."""
-    if not cfg.evict_only_recoverable:
-        return "not_required"
-    checked = sum(c.status == "reclaimable" for c in evictable)
-    return "all" if checked == len(evictable) else "none" if not checked else "some"
-
-
 def _disk_line(
     d: DiskFigures, state: str, evictable: list[Candidate], shown: int, facts: dict[str, TitleFacts]
 ) -> dict[str, Any]:
@@ -143,7 +135,6 @@ def reclaimable_lines(
         _disk_line(d, states[d.disk.disk_key], evictable[d.disk.disk_key], shown, facts)
         for d in disks
     ]
-    every = [c for line in evictable.values() for c in line]
     # What the meter counts: a held, untrusted or stopped disk, or one at its limit, counts none.
     by_key = {line["key"]: line for line in lines}
     counted = [(d, by_key[d.disk.disk_key]) for d in disks if d.reclaimable_bytes]
@@ -151,7 +142,6 @@ def reclaimable_lines(
     return {
         "mode": cfg.mode,
         "would_be": st.would_be,
-        "copy_check": _copy_check(cfg, every),
         "summary": {
             "titles": sum(line["titles"] for _, line in counted),
             "bytes": reclaimable,
@@ -159,7 +149,6 @@ def reclaimable_lines(
         },
         "disks": lines,
         "not_reclaimable": [_row(c, facts.get(c.media_item_id)) for c in skipped],
-        "not_reclaimable_total": sum(c.status == "not_reclaimable" for d in disks for c in d.line),
     }
 
 
@@ -314,13 +303,12 @@ def evicted_list(
             "size_bytes": r.space_bytes,
             "size": format_bytes(r.space_bytes),
             "at": r.created_at,
-            "poster_url": _poster(r.plex_rating_key),
+            "poster_url": "",
             "last_watched_at": place.last_watched_at if place else None,
             "minutes_in": place.minutes_in if place else None,
             "redownload": _redownload_payload(stored, r.title),
         }
-        if not item["poster_url"]:
-            needing_poster.append((len(items), r.title))
+        needing_poster.append((len(items), r.title))
         items.append((r, item))
         if len(items) >= _EVICTED_MAX:
             break

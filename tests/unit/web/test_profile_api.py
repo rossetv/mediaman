@@ -13,7 +13,7 @@ from mediaman.main import create_app
 from mediaman.platform.db import set_connection
 from mediaman.platform.rate_limit import limiters
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_LIMITER,
     _SESSIONS_LIST_LIMITER,
     _SESSIONS_REVOKE_LIMITER,

@@ -16,14 +16,15 @@ from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer, Result
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search.context import load_context
+from tests.helpers.grabbers import grabber_for
+from tests.helpers.status_store import InMemoryStatusStore
 from tests.unit.domain.engine.grab.test_grabber import ISO, NOW
 
 NAMES = 80
@@ -126,7 +127,7 @@ class _World:
         item = NewznabItem(
             title=name, guid=f"guid-{name}", link=f"https://dl.example.invalid/{name}",
             size=2 * 1024**3, pubdate=NOW, indexer_id=next(iter(self.slots)), categories=(),
-            grabs=None, tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
+            tvdbid=None, imdbid=None, tmdbid=None,
         )  # fmt: skip
         return evaluate(build_candidate(item, ctx), ctx, blocklisted=False, free_bytes=None), ctx
 
@@ -134,7 +135,7 @@ class _World:
         """Grabs the release and imports it; the file's row."""
         self.n += 1
         status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
-        grabber = Grabber(
+        grabber = grabber_for(
             _Client(), self.slots, status, connect=lambda: self.conn, clock=lambda: NOW,
             pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _s: None),
         )  # fmt: skip

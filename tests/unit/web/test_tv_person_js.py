@@ -3,18 +3,15 @@ what it says of how many titles there are."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "tv_person_harness.js"
 
 
 def _run(scenario: str):
-    result = run_node(HARNESS, scenario, node_args=("--expose-internals",), timeout=60)
-    assert result.returncode == 0, result.stderr
-    out = json.loads(result.stdout)
+    out = run_harness(HARNESS, scenario, node_args=("--expose-internals",), timeout=60)
     assert out["errors"] == []
     return out
 

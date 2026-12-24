@@ -3,22 +3,16 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from itertools import pairwise
 from pathlib import Path
+
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "swell_harness.js"
 
 
 def _run(scenario: str, **opts) -> dict:
-    result = subprocess.run(
-        ["node", str(HARNESS), scenario, json.dumps(opts)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return run_harness(HARNESS, scenario, json.dumps(opts))
 
 
 def _peaks(values: list[float]) -> int:

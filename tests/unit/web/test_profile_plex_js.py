@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from pathlib import Path
-from typing import Any
 
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "profile_plex_harness.js"
 
 
-def _run(scenario: str) -> Any:
-    result = run_node(HARNESS, scenario, timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, timeout=60)
 
 
 def test_linking_goes_from_open_plex_to_is_this_you_to_linked() -> None:

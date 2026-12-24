@@ -162,6 +162,5 @@ class DiskReads[T]:
 
 
 # Apart, so that the folders an admin types in Settings cannot take the panel's slots.
-library_disk_reads: DiskReads[dict[str, int]] = DiskReads(16)
 media_root_reads: DiskReads[dict[str, int]] = DiskReads(1)
 settings_disk_reads: DiskReads[dict[str, float]] = DiskReads(4)

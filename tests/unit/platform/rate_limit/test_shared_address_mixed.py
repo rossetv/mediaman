@@ -54,18 +54,17 @@ def test_several_network_addresses_are_named_as_a_list(warnings) -> None:
     assert "172.19.0.0, 172.20.0.0 and 172.21.0.0," in said
 
 
-def test_the_gateway_among_network_addresses_keeps_its_proxy_hint(warnings) -> None:
+def test_the_gateway_is_named_together_with_a_network_address(warnings) -> None:
     for _ in range(ENOUGH):
         get_client_ip(_request(GATEWAY))
         get_client_ip(_request(NETWORKS[0]))
 
     (said,) = warnings()
-    assert f"{GATEWAY}, the default gateway" in said
-    assert f"base address of a network it is on ({NETWORKS[0]})" in said
+    assert f"{GATEWAY} and {NETWORKS[0]}," in said
     assert "MEDIAMAN_TRUSTED_PROXIES" in said
 
 
-def test_several_unlisted_proxies_are_named_in_the_plural(warnings) -> None:
+def test_several_unlisted_proxies_are_all_named(warnings) -> None:
     for _ in range(ENOUGH):
         for network in NETWORKS[:2]:
             get_client_ip(
@@ -76,5 +75,5 @@ def test_several_unlisted_proxies_are_named_in_the_plural(warnings) -> None:
             )
 
     (said,) = warnings()
-    assert "172.19.0.0 and 172.20.0.0, which send X-Forwarded-For" in said
-    assert "List those proxies in MEDIAMAN_TRUSTED_PROXIES" in said
+    assert "172.19.0.0 and 172.20.0.0," in said
+    assert "MEDIAMAN_TRUSTED_PROXIES" in said

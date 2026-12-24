@@ -130,7 +130,7 @@ def _addresses():
                 template,
             )
     for asked in ("?q=paper", "?q=salt"):
-        yield from (f"{p}{asked}" for p in ("/api/search", "/api/watch/search", "/search"))
+        yield from (f"{p}{asked}" for p in ("/api/watch/search", "/search"))
     yield "/api/download/status?service=radarr&tmdb_id=501"
 
 

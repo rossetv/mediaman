@@ -34,7 +34,7 @@ import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import NamedTuple, Protocol
+from typing import Protocol
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
@@ -73,7 +73,6 @@ from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import asking, presence
 from mediaman.platform.db import get_db
-from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
@@ -168,12 +167,6 @@ class SendTo(Protocol):
     def categories(self) -> Mapping[str, str]: ...
 
 
-class _Fixed(NamedTuple):
-    client: DownloadClient
-    client_id: int | None
-    categories: Mapping[str, str]
-
-
 @dataclass(frozen=True)
 class _Waiting:
     """A grab whose NZB is fetched and not yet in the client."""
@@ -190,7 +183,6 @@ class _Waiting:
 class Grabber:
     def __init__(
         self,
-        client: DownloadClient | None,
         indexers: Mapping[int, IndexerSlot],
         status: IndexerStatusService,
         *,
@@ -198,30 +190,16 @@ class Grabber:
         pacer: HostPacer | None = None,
         clock: Callable[[], datetime] = now_utc,
         resend_interval: float = RESEND_INTERVAL_S,
-        client_id: int | None = None,
         on_sent: Callable[[], None] | None = None,
-        send_to: Callable[[], SendTo] | None = None,
-        look_in: Callable[[], DownloadClient | None] | None = None,
-        categories: Mapping[str, str] = DEFAULT_CATEGORIES,
+        send_to: Callable[[], SendTo],
+        look_in: Callable[[], DownloadClient | None],
     ) -> None:
-        """*client_id* is the download client's row in ``engine_download_clients``, written
-        on each grab so the grab can be looked for in that client later. *on_sent* is called
-        after the client took a grab (to wake the watcher); its failure is logged and goes no
-        further. With *send_to*, each grab and resend asks it where to go, so a changed
-        client is followed; it raises ``EngineUnavailable`` while nothing may be sent. *look_in*
-        gives the client saved now even then, to look for what was sent and take it back.
-        Without it, *client* is used; *categories* names its category for each kind of
-        library."""
-        if send_to is None:
-            if client is None:
-                raise ValueError("a grabber needs a client or send_to")
-            fixed = _Fixed(client, client_id, categories)
-
-            def send_to() -> SendTo:
-                return fixed
-
+        """Each grab and resend asks *send_to* where to go, so a changed client is followed; it
+        raises ``EngineUnavailable`` while nothing may be sent. *look_in* gives the client saved
+        now even then, to look for what was sent and take it back. *on_sent* is called after the
+        client took a grab (to wake the watcher); its failure is logged and goes no further."""
         self._send_to = send_to
-        self._look_in = look_in or (lambda: send_to().client)
+        self._look_in = look_in
         self._on_sent = on_sent
         self._indexers = indexers
         self._status = status

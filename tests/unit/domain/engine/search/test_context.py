@@ -71,8 +71,6 @@ def test_a_show_reads_as_wanted_evicted_filed_and_downloading_episodes(conn):
     store.add_alias(conn, "series", sid, "Example Show Alt", "tmdb")
     store.add_alias(conn, "series", sid, "Example Show Part Two", "tmdb", season_number=2)
     wanted.mark_evicted(conn, "series", sid, 2, ISO)
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (ep[1, 3],))
-    conn.commit()
     state.begin_grab(
         conn, tracking_id="track-1", kind="tv", title_id=sid, release_title="Example.Show.S01E01",
         origin="backlog", now=ISO, episode_ids=[ep[1, 1]],
@@ -83,7 +81,7 @@ def test_a_show_reads_as_wanted_evicted_filed_and_downloading_episodes(conn):
     assert ctx.names == ("Example Show",)
     assert ctx.aliases == ("Example Show Alt",)
     assert ctx.tvdb_id == 4242
-    assert ctx.wanted == {ep[1, 1], ep[1, 2]}
+    assert ctx.wanted == {ep[1, 1], ep[1, 2], ep[1, 3]}
     assert ctx.evicted == {ep[2, 1], ep[2, 2]}
     assert ctx.active == {ep[1, 1]}
     assert ctx.standings[ep[1, 2]].quality == q.HDTV_720P

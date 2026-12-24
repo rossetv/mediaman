@@ -8,22 +8,19 @@ from __future__ import annotations
 
 import json
 import re
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.web.bundles import BUNDLES
-from mediaman.web.models.settings import SettingsUpdate
-from tests.helpers.node_batch import run_node
+from tests.helpers.node_batch import run_harness
 
 HARNESS = Path(__file__).parent / "js" / "settings_harness.js"
 
 
-def _run(scenario: str, *args: str) -> dict:
-    result = run_node(HARNESS, scenario, *args, timeout=60)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+_run = partial(run_harness, HARNESS, timeout=60)
 
 
 def test_leaving_row_goes_when_its_height_closes_and_hands_focus_on() -> None:
@@ -265,7 +262,7 @@ def test_a_newsletter_sent_in_the_background_is_followed_and_its_outcome_told_in
         )
     # a send the server named is followed by its name, so a newer send's outcome is not taken
     assert out["named"]["urls"] == ["/api/newsletter/send/status?send_id=a%20b"] * 2
-    assert out["sent"]["urls"] == ["/api/newsletter/send/status"] * 2
+    assert out["sent"]["urls"] == ["/api/newsletter/send/status?send_id=s1"] * 2
     for case, seen in out.items():
         assert seen["disabled"] is False, case
         assert "undefined" not in seen["shown"], case
@@ -329,14 +326,6 @@ def test_the_save_bar_is_hidden_when_its_slide_away_ends_and_not_before() -> Non
 
 def test_a_save_from_a_card_gives_the_focus_back_only_for_a_key_press() -> None:
     assert _run("saveFrom") == {"pointer": False, "keyboard": True}
-
-
-def test_an_address_for_tvs_from_a_page_left_open_is_not_refused() -> None:
-    # Nothing reads it any more, so what such a page sends is never a reason to refuse the save.
-    for sent in ("http://localhost", "watch.example.org", "https://u:p@watch.example.org/x?y"):
-        assert SettingsUpdate(tv_address=sent).tv_address == sent
-    long = "https://watch.example.org/" + "x" * 5000
-    assert SettingsUpdate(tv_address=long).tv_address == long
 
 
 def test_a_refused_save_brings_the_refused_field_out_from_under_the_bar() -> None:
@@ -678,8 +667,7 @@ def test_a_librarys_folder_survives_every_redraw_and_only_a_cleared_one_is_sent_
     None
 ):
     out = _run("diskRows")
-    # the threshold nothing reads is kept as stored: none for a library that never had one
-    assert out["firstSave"] == {"1": {"path": "/a", "threshold": 0}}
+    assert out["firstSave"] == {"1": {"path": "/a"}}
     assert out["afterAnotherPill"] == "/a"
     assert out["typedBeforeSaving"] == out["selectedAgain"] == "/b"
     assert out["restored"] == "/a"
@@ -687,9 +675,9 @@ def test_a_librarys_folder_survives_every_redraw_and_only_a_cleared_one_is_sent_
     assert out["afterFailure"] == "/new"
     assert out["late"] == "/a"
     # nothing is sent of a library whose folder was not changed
-    assert out["deselectedSave"] == {"2": {"path": "/b", "threshold": 0}}
-    assert out["clearedSave"] == {"1": {"path": "", "threshold": 0}}
-    assert out["afterFailureSave"] == {"2": {"path": "/new", "threshold": 0}}
+    assert out["deselectedSave"] == {"2": {"path": "/b"}}
+    assert out["clearedSave"] == {"1": {"path": ""}}
+    assert out["afterFailureSave"] == {"2": {"path": "/new"}}
     for untouched in (
         "afterAnotherPillSave",
         "discardedSave",
@@ -700,14 +688,14 @@ def test_a_librarys_folder_survives_every_redraw_and_only_a_cleared_one_is_sent_
         assert out[untouched] is None
 
 
-def test_a_stored_threshold_nothing_reads_is_sent_back_with_a_changed_folder() -> None:
+def test_a_changed_folder_is_sent_without_the_number_an_older_entry_holds() -> None:
     out = _run("keptThreshold")
-    assert out == {"1": {"path": "/new", "threshold": 80}}
+    assert out == {"1": {"path": "/new"}}
 
 
 def test_thresholds_stored_as_no_object_do_not_stop_the_page_saving() -> None:
     out = _run("strayThresholds")
-    saved = {"base_url": "b", "disk_thresholds": {"1": {"path": "/a", "threshold": 0}}}
+    saved = {"base_url": "b", "disk_thresholds": {"1": {"path": "/a"}}}
     assert out == {"odd": saved, "5": saved, "true": saved}
 
 
@@ -763,7 +751,7 @@ def test_an_undo_that_lets_no_more_be_evicted_is_sent_over_what_the_lost_save_st
     assert sent == {
         "keep_free_gb": 14,
         "base_url": "a",
-        "disk_thresholds": {"1": {"path": "/a", "threshold": 80}},
+        "disk_thresholds": {"1": {"path": "/a"}},
     }
     # 4 was selected by another page
     assert (out["pills"], out["told"], out["on"]) == (["1", "4"], "", False)
@@ -799,7 +787,7 @@ def test_an_edit_a_lost_save_sent_that_is_not_put_back_is_sent_again() -> None:
     assert sent == {
         "keep_free_gb": 20,
         "base_url": "b",
-        "disk_thresholds": {"1": {"path": "/b", "threshold": 80}},
+        "disk_thresholds": {"1": {"path": "/b"}},
     }
     assert (out["told"], out["on"]) == ("", False)
 
@@ -1219,7 +1207,7 @@ def test_a_save_shows_what_another_page_stored_and_keeps_what_is_being_typed() -
     assert out["next"] == {
         "plex_libraries": ["1", "2", "4"],
         "plex_libraries_base": ["1", "2"],
-        "disk_thresholds": {"1": {"path": "/typed", "threshold": 60}},
+        "disk_thresholds": {"1": {"path": "/typed"}},
     }
     assert out["discarded"] == [["1", "2", "4"], "/b"]
 
@@ -1227,7 +1215,7 @@ def test_a_save_shows_what_another_page_stored_and_keeps_what_is_being_typed() -
 def test_thresholds_stored_as_no_object_are_mended_by_the_next_save_of_a_folder() -> None:
     out = _run("mendThresholds")
     assert out["refused"] == {"on": True, "says": "why it was refused"}
-    assert out["sent"] == {"disk_thresholds": {"1": {"path": "/a", "threshold": 0}}}
+    assert out["sent"] == {"disk_thresholds": {"1": {"path": "/a"}}}
     assert out["on"] is False
 
 
@@ -1236,7 +1224,7 @@ def test_a_folder_typed_during_a_save_outlives_a_library_chosen_during_it() -> N
     assert out["shown"] == "/a"
     assert out["unsaved"] is True
     assert out["next"] == {
-        "disk_thresholds": {"1": {"path": "/a", "threshold": 0}},
+        "disk_thresholds": {"1": {"path": "/a"}},
         "plex_libraries": ["1", "2"],
         "plex_libraries_base": ["1"],
     }

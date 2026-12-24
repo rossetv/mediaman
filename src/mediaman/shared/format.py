@@ -1,6 +1,6 @@
 """Shared formatting helpers.
 
-Byte sizes, relative time strings, and ISO-timestamp normalisation in a
+Byte sizes, dates, and ISO-timestamp normalisation in a
 single place so callers don't drift across subtle variants.
 
 Stdlib only (json, re, datetime), no I/O, no imports from other mediaman
@@ -11,7 +11,6 @@ intra-package import.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from datetime import UTC, datetime
 
 from mediaman.shared.time import now_utc
@@ -22,7 +21,6 @@ _AUDIT_TITLE_RE = re.compile(
 )
 # Only this wording carries a "— reason" tail; a title may itself hold an em dash.
 _AUDIT_NOT_DELETED_RE = re.compile(r"^Not deleted(?: yet)?:\s+(.+?)\s+\u2014\s+.*$")
-_AUDIT_RK_RE = re.compile(r"\[rk:([^\]]+)\]")
 
 #: Hard cap on the length of a string fed to _AUDIT_TITLE_RE.
 #: The non-greedy ``(.+?)`` followed by optional groups can exhibit
@@ -86,17 +84,6 @@ def title_from_audit_detail(detail: str | None, *, strict: bool = False) -> str:
     return "Unknown" if strict else capped
 
 
-def rk_from_audit_detail(detail: str | None) -> str | None:
-    """Extract the ``plex_rating_key`` from an ``[rk:...]`` tag in a detail string.
-
-    Returns ``None`` if *detail* is empty or contains no ``[rk:…]`` tag.
-    """
-    if not detail:
-        return None
-    m = _AUDIT_RK_RE.search(detail)
-    return m.group(1) if m else None
-
-
 def ensure_tz(dt: datetime | None) -> datetime:
     """Return *dt* in UTC, treating naive datetimes as UTC.
 
@@ -155,17 +142,6 @@ def _one_place(value: float) -> str:
 def minutes_left(seconds: float) -> int:
     """Whole minutes in *seconds* of a download's time left, as a clock counts them: 0 under a minute."""
     return int(max(0, seconds) // 60)
-
-
-def time_left(minutes: int) -> str:
-    """*minutes* left as mediaman says it everywhere: "<1m left", "20 min left",
-    "1 h left", "1 h 5 min left"."""
-    if minutes < 1:
-        return "<1m left"
-    if minutes < 60:
-        return f"{minutes} min left"
-    hours, rest = divmod(minutes, 60)
-    return f"{hours} h {rest} min left" if rest else f"{hours} h left"
 
 
 #: English month names — used to keep formatted dates locale-stable
@@ -270,36 +246,6 @@ def calendar_days_until(target: datetime, now: datetime) -> int:
     0 means later today, 1 means tomorrow.
     """
     return (target.astimezone(UTC).date() - now.astimezone(UTC).date()).days
-
-
-def relative_day_label(
-    target: datetime,
-    *,
-    now: datetime,
-    today: str = "today",
-    tomorrow: str = "tomorrow",
-    future: Callable[[int], str],
-    past: Callable[[int], str] | None = None,
-) -> str:
-    """Render *target* relative to *now* as a short English phrase.
-
-    Callers supply the label producers.  ``future(days)`` produces the
-    label for "in N days"; ``past`` (optional) for "N days ago".  When
-    ``past`` is ``None``, past dates collapse to the ``today`` label —
-    a passed-deadline still renders as "Expires today" / "Deletes today".
-    """
-    delta = calendar_days_until(target, now)
-    if delta == 1:
-        return tomorrow
-    if delta > 0:
-        return future(delta)
-    # delta <= 0 from here. A past date renders via ``past`` when one was
-    # supplied; otherwise (and for delta == 0) it collapses to ``today``.
-    # Testing ``past is None`` here narrows the type for the call below
-    # without a runtime ``assert``.
-    if delta < 0 and past is not None:
-        return past(-delta)
-    return today
 
 
 def days_ago(value: str | None) -> str:

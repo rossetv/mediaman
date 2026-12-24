@@ -15,14 +15,14 @@ import pytest
 
 from mediaman.domain.auth.session_store import create_session, validate_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.users import (
+from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.users.rate_limits import (
     _PASSWORD_CHANGE_IP_LIMITER,
     _PASSWORD_CHANGE_LIMITER,
     _REAUTH_LIMITER,
     _USER_CREATE_LIMITER,
     _USER_MGMT_LIMITER,
 )
-from mediaman.web.routes.users import router as users_router
 
 
 def _build(app_factory, authed_client, conn, *, with_reauth: bool = True):
@@ -57,12 +57,12 @@ class TestUserCreateRateLimit:
             # Different usernames to avoid 409 conflicts
             client.post(
                 "/api/users",
-                json={"username": f"user{i:03d}", "password": "ValidPass!99"},
+                json={"username": f"user{i:03d}", "password": "ValidPass!99", "role": "admin"},
             )
 
         resp = client.post(
             "/api/users",
-            json={"username": "throttled_user", "password": "ValidPass!99"},
+            json={"username": "throttled_user", "password": "ValidPass!99", "role": "admin"},
         )
         assert resp.status_code == 429
         assert resp.json()["ok"] is False
@@ -71,7 +71,7 @@ class TestUserCreateRateLimit:
 def test_duplicate_username_409_carries_message(app_factory, authed_client, conn):
     _USER_CREATE_LIMITER.reset()
     client, _ = _build(app_factory, authed_client, conn)
-    body = {"username": "dupuser", "password": "ValidPass!99"}
+    body = {"username": "dupuser", "password": "ValidPass!99", "role": "admin"}
     assert client.post("/api/users", json=body).status_code == 200
     resp = client.post("/api/users", json=body)
     assert resp.status_code == 409

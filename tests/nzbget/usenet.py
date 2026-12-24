@@ -118,10 +118,6 @@ class Usenet:
         self.posts[len(self.posts) + 1] = post
         return post
 
-    def take_down(self, post: Post) -> None:
-        """Have the indexer list it no more; what is on its way still downloads."""
-        self.posts = {(-n if p is post and n > 0 else n): p for n, p in self.posts.items()}
-
     def film(self, tmdb_id: int, title: str, year: int, minutes: int) -> dict[str, str]:
         """Have TMDB hold a film; what its releases are found by."""
         imdb = f"tt{tmdb_id:07d}"

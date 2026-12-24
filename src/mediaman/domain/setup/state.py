@@ -17,11 +17,10 @@ from typing import Any
 
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
-from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.mail.provider import REQUIRED_SETTINGS, chosen_provider
 from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.progress import SOURCE_KEY, read_progress
-from mediaman.platform.storage import _FORBIDDEN_ROOTS
+from mediaman.platform.storage import _FORBIDDEN_ROOTS, configured_delete_roots
 from mediaman.shared import arr_move
 from mediaman.shared.settings_reader import get_setting, get_string_setting
 from mediaman.shared.time import now_utc
@@ -156,10 +155,10 @@ def _delete(conn: sqlite3.Connection) -> dict[str, Any]:
 
     ticked = set(adopt_run.chosen_libraries(conn))
     folders = list(dict.fromkeys(p for lib, (_, p) in _folders(conn).items() if lib in ticked))
-    # A folder no delete root may be, or one the variable's separators would cut in two.
+    # A folder no delete root may be, or one with a ":" or "," the variable cannot carry plainly.
     if any(f in _FORBIDDEN_ROOTS or ":" in f or "," in f for f in folders):
         return {"state": "cannot", "line": None}
-    configured = read_delete_allowed_roots_setting(conn, quiet=True)
+    configured = configured_delete_roots()
     usable = [
         os.path.normpath(root)
         for root in configured
@@ -172,7 +171,8 @@ def _delete(conn: sqlite3.Connection) -> dict[str, Any]:
         return {"state": "ok", "line": None}
     if not folders:
         return {"state": "none", "line": None}
-    line = "MEDIAMAN_DELETE_ROOTS: " + ":".join(dict.fromkeys([*usable, *lacking]))
+    kept = [root for root in usable if "," not in root]
+    line = "MEDIAMAN_DELETE_ROOTS: " + ":".join(dict.fromkeys([*kept, *lacking]))
     return {"state": "some" if len(lacking) < len(folders) else "none", "line": line}
 
 

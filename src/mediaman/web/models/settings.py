@@ -1,8 +1,7 @@
 """Settings-update payload models.
 
 ``SettingsUpdate`` is the canonical schema for the admin settings page
-— every key the UI can persist must be declared here.  ``DiskThresholds``
-is a smaller helper used for the per-path scanner thresholds.
+— every key the UI can persist must be declared here.
 
 ``_validate_url`` lives here because ``SettingsUpdate`` is its only
 caller; if a future model needs URL validation it should be promoted
@@ -20,7 +19,6 @@ from pydantic import (
     Field,
     ValidationInfo,
     field_validator,
-    model_validator,
 )
 
 from mediaman.bootstrap.validators import validate_scan_day, validate_scan_time
@@ -31,11 +29,9 @@ from mediaman.domain.ai.models import (
     EFFORT_LEVELS,
     OPENAI,
     OPENAI_MODELS,
-    current_model,
 )
 from mediaman.domain.ai.options import OPTIONS as AI_OPTIONS
 from mediaman.domain.ai.options import PICKS_EVERY_DAYS
-from mediaman.domain.library.scanner.runner import DAY_SETTING_RANGES
 from mediaman.domain.mail.ses import ACCESS_KEY_ID_RE
 from mediaman.domain.mail.smtp import SMTP_HOST_RE
 from mediaman.platform.http.url_safety import AWS_REGION_PATTERN
@@ -78,17 +74,6 @@ def _validate_url(v: str | None) -> str | None:
     return v
 
 
-# Field -> (label on the Settings page, lowest, highest), matching the min and
-# max the page's inputs offer.
-_DAY_SETTING_LABELS = {
-    "min_age_days": "Minimum age",
-    "inactivity_days": "Watch inactivity",
-    "grace_days": "Grace period",
-}
-_DAY_SETTING_BOUNDS: dict[str, tuple[str, int, int]] = {
-    key: (label, *DAY_SETTING_RANGES[key]) for key, label in _DAY_SETTING_LABELS.items()
-}
-
 #: How a refusal names each AI option, as the AI features card does.
 _AI_OPTION_LABELS = {
     "ai_picks_per_person": "Picks for each person",
@@ -102,58 +87,9 @@ _AI_OPTION_LABELS = {
 _PICKS_EVERY_REFUSAL = "New picks must be made daily, every 3 days or weekly"
 
 
-# Keys once saved here and still sent by an older page; they are dropped, not refused.
-_RETIRED_KEYS = frozenset(
-    {
-        "server_memory_gb",
-        "server_cores",
-        "sonarr_url",
-        "sonarr_public_url",
-        "sonarr_api_key",
-        "radarr_url",
-        "radarr_public_url",
-        "radarr_api_key",
-        "nzbget_url",
-        "nzbget_public_url",
-        "nzbget_username",
-        "nzbget_password",
-        "auto_abandon_enabled",
-        "import_retry_enabled",
-        "import_fix_folder",
-    }
-)
-
-
 def _ai_option_range(key: str) -> str:
     _, low, high = AI_OPTIONS[key]
     return f"{_AI_OPTION_LABELS[key]} must be between {low} and {high}"
-
-
-class DiskThresholds(BaseModel):
-    """Per-path disk-space warning thresholds, expressed as integer percentages.
-
-    Keys are filesystem paths (e.g. ``"/media"``); values are the usage
-    percentage (0–100) at which a warning should be surfaced.
-
-    ``max_length=64`` on the ``thresholds`` dict caps the number of
-    libraries an admin can configure in one request — an admin
-    typically tracks 5–10 libraries; 64 is a generous bound that still
-    refuses a payload of millions of bogus paths designed to OOM the
-    JSON parser.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    thresholds: dict[str, int] = Field(default_factory=dict, max_length=64)
-
-    @field_validator("thresholds")
-    @classmethod
-    def validate_thresholds(cls, v: dict[str, int]) -> dict[str, int]:
-        for path, pct in v.items():
-            _reject_crlf(path)
-            if not isinstance(pct, int) or not (0 <= pct <= 100):
-                raise ValueError(f"threshold for {path!r} must be an integer in 0–100, got {pct!r}")
-        return v
 
 
 class SettingsUpdate(BaseModel):
@@ -173,7 +109,6 @@ class SettingsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plex_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    plex_public_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
     plex_token: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     plex_libraries: Annotated[
         list[Annotated[str, Field(max_length=_HOST_MAX)]] | None,
@@ -200,11 +135,9 @@ class SettingsUpdate(BaseModel):
     smtp_password: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     smtp_from_address: Annotated[str | None, Field(max_length=_MAX_EMAIL_LEN)] = None
 
-    tmdb_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     tmdb_read_token: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
 
     openai_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
-    openai_web_search_enabled: bool | None = None
     # Allowlisted model identifier; validated by ``validate_openai_model``.
     openai_model: Annotated[str | None, Field(max_length=32)] = None
     # The same allowlist, or "" for the main model.
@@ -245,10 +178,6 @@ class SettingsUpdate(BaseModel):
     # ComodRivadavia``).  64 is a generous cap.
     scan_timezone: Annotated[str | None, Field(max_length=64)] = None
     library_sync_interval: int | None = None
-    min_age_days: int | None = None
-    inactivity_days: int | None = None
-    grace_days: int | None = None
-    dry_run: bool | None = None
     eviction_mode: Literal["on", "off"] | None = None
     keep_free_gb: Annotated[int | None, Field(ge=1, le=1000)] = None
     daily_limit_gb: Annotated[int | None, Field(ge=10, le=10000)] = None
@@ -275,16 +204,10 @@ class SettingsUpdate(BaseModel):
         list[Literal["email", "address", "delete"]] | None, Field(max_length=3)
     ] = None
 
-    # Never stored or read: a settings page left open from an earlier version still sends them.
-    older_tvs_enabled: bool | None = None
-    older_tvs_http: bool | None = None
-    tv_address: str | None = None
     google_cast_enabled: bool | None = None
-    docker_proxy_url: str | None = None
 
     @field_validator(
         "plex_url",
-        "plex_public_url",
         "base_url",
         mode="before",
     )
@@ -294,20 +217,11 @@ class SettingsUpdate(BaseModel):
             return _validate_url(v)
         return v
 
-    @model_validator(mode="before")
-    @classmethod
-    def drop_retired_keys(cls, data: object) -> object:
-        """A page open since before a setting went still sends it."""
-        if isinstance(data, dict):
-            return {k: v for k, v in data.items() if k not in _RETIRED_KEYS}
-        return data
-
     @field_validator(
         "plex_token",
         "mailgun_api_key",
         "ses_secret_access_key",
         "smtp_password",
-        "tmdb_api_key",
         "tmdb_read_token",
         "openai_api_key",
         "anthropic_api_key",
@@ -458,8 +372,6 @@ class SettingsUpdate(BaseModel):
         offered = (
             ANTHROPIC_MODELS if (info.field_name or "").startswith("anthropic") else OPENAI_MODELS
         )
-        # A page opened before a model was replaced still posts the old name; save the new one.
-        v = current_model(v)
         if v not in offered:
             raise ValueError(f"the model must be one of {list(offered)}")
         return v
@@ -520,30 +432,6 @@ class SettingsUpdate(BaseModel):
         if not (0 <= iv <= 1440):
             raise ValueError("library_sync_interval must be between 0 and 1440 minutes")
         return iv
-
-    @field_validator(*_DAY_SETTING_BOUNDS, mode="before")
-    @classmethod
-    def emptied_day_setting_names_its_range(cls, v: object, info: ValidationInfo) -> object:
-        """An emptied field is refused with the range it takes, not as a number that cannot be read."""
-        if isinstance(v, str) and not v.strip():
-            label, low, high = _DAY_SETTING_BOUNDS[info.field_name or ""]
-            raise ValueError(f"{label} must be between {low} and {high} days")
-        return v
-
-    @field_validator(*_DAY_SETTING_BOUNDS, mode="after")
-    @classmethod
-    def validate_day_settings(cls, v: int | None, info: ValidationInfo) -> int | None:
-        """Bound the cleanup day settings to the range the Settings page offers.
-
-        The message names the setting and its range because the page shows it
-        as the reason a save was refused.
-        """
-        if v is None:
-            return v
-        label, low, high = _DAY_SETTING_BOUNDS[info.field_name or ""]
-        if not (low <= v <= high):
-            raise ValueError(f"{label} must be between {low} and {high} days")
-        return v
 
     @field_validator(*DAILY_LIMITS, mode="after")
     @classmethod

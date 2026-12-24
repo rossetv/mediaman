@@ -13,16 +13,6 @@ from collections.abc import Iterator
 MOVE_STARTED = "migrate.arr_started"
 MOVE_APPLIED = "migrate.arr_applied"
 
-#: What an older version saved of the other apps.
-ARR_SETTING_KEYS = (
-    "sonarr_url",
-    "sonarr_public_url",
-    "sonarr_api_key",
-    "radarr_url",
-    "radarr_public_url",
-    "radarr_api_key",
-)
-
 #: What a person is told where a delete is refused for it.
 MOVE_IN_FIRST = "Nothing was deleted: a library is being brought in. Try again when that is done."
 
@@ -88,6 +78,6 @@ def applying_an_import() -> Iterator[None]:
             _applying -= 1
 
 
-def library_still_in_arr(conn: sqlite3.Connection) -> bool:
+def library_still_in_arr() -> bool:
     """Whether an import from another app is being applied in this process right now."""
     return _applying > 0

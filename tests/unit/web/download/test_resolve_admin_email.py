@@ -13,14 +13,14 @@ from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.auth.password_hash import get_user_email as _resolve_admin_email
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
+from mediaman.domain.media_actions.requests import (
+    DOWNLOAD_ADMIN_LIMITER,
+    DOWNLOAD_IP_LIMITER,
+    _download_dedup,
+)
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.search import (
-    _DOWNLOAD_ADMIN_LIMITER,
-    _DOWNLOAD_IP_LIMITER,
-    _download_dedup,
-)
 from tests.helpers.fake_engine import FakeEngine
 
 
@@ -64,8 +64,8 @@ def _app_with_db(db_path, secret_key):
 
 @pytest.fixture(autouse=True)
 def _reset_limiters():
-    _DOWNLOAD_ADMIN_LIMITER.reset()
-    _DOWNLOAD_IP_LIMITER.reset()
+    DOWNLOAD_ADMIN_LIMITER.reset()
+    DOWNLOAD_IP_LIMITER.reset()
     _download_dedup.clear()
 
 

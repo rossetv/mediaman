@@ -14,7 +14,6 @@ from mediaman.domain.engine.metadata.tvmaze import (
     TvmazeClient,
     TvmazeError,
     TvmazeNotFoundError,
-    TvmazeRateLimitedError,
     TvmazeResponseError,
 )
 from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited
@@ -77,14 +76,7 @@ def test_lookup_by_tvdb_id_follows_the_redirect_to_the_show(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     hit = _served(monkeypatch, {LOOKUP: SHOW_URL, SHOW_URL: SHOW})
-    show = TvmazeClient().lookup(tvdb_id=7001)
-    assert (show.tvmaze_id, show.title, show.tvdb_id, show.imdb_id, show.year) == (
-        77,
-        "Harbour Lights",
-        7001,
-        "tt0000042",
-        2020,
-    )
+    assert TvmazeClient().lookup(tvdb_id=7001) == 77
     assert hit == [LOOKUP, SHOW_URL]
 
 
@@ -166,11 +158,10 @@ def test_a_404_is_not_found() -> None:
         client.lookup(tvdb_id=1)
 
 
-def test_rate_limit_keeps_retry_after() -> None:
+def test_a_reached_request_limit_is_said_plainly() -> None:
     client, _ = _client(SafeHTTPRateLimited(429, "slow", "https://api.tvmaze.com/x", 7.0))
-    with pytest.raises(TvmazeRateLimitedError) as caught:
+    with pytest.raises(TvmazeError, match="request limit"):
         client.episodes(77)
-    assert caught.value.retry_after == 7.0
 
 
 def test_other_failures_are_typed() -> None:
@@ -205,15 +196,6 @@ def test_an_airstamp_is_stored_in_utc_and_a_bare_date_stays_a_date() -> None:
 def test_an_episode_that_starts_in_the_small_hours_is_known_for_one(starts, after) -> None:
     client, _ = _client([{"season": 1, "number": 1, "airdate": "2020-01-05", "airtime": starts}])
     assert client.episodes(77)[0].episodes[0].after_midnight is after
-
-
-def test_a_show_has_its_average_runtime_else_its_runtime() -> None:
-    client, _ = _client({**SHOW, "averageRuntime": 47, "runtime": 60})
-    assert client.lookup(tvdb_id=7001).runtime_minutes == 47
-    client, _ = _client({**SHOW, "averageRuntime": None, "runtime": 60})
-    assert client.lookup(tvdb_id=7001).runtime_minutes == 60
-    client, _ = _client(SHOW)
-    assert client.lookup(tvdb_id=7001).runtime_minutes is None
 
 
 def test_no_answer_is_not_told_as_a_refusal_by_the_guard() -> None:
