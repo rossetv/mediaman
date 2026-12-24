@@ -10,6 +10,8 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/watch
 const HREF = '/watch/play/41?resume=1&from=/';
 const ANSWER = { playlist: '/api/watch/hover/x/index.m3u8', start_s: 600 };
 
+const ranges = (list) => ({ length: list.length, start: (i) => list[i][0], end: (i) => list[i][1] });
+
 /* A page with the row's [data-hls] element and two cards' pictures. *opts*: loaded (hls.js is
    there already), unsupported, playFails, noRow. */
 function load(opts = {}) {
@@ -20,6 +22,10 @@ function load(opts = {}) {
     if (tag === 'video') {
       n.currentTime = 0;
       n.muted = false;
+      n.paused = false;
+      n.seeking = false;
+      n.readyState = 4;
+      n.buffered = ranges([]);
       n.play = () => { played.push(n.muted); return opts.playFails ? Promise.reject(new Error('NotAllowedError')) : Promise.resolve(); };
       n.pause = () => { n.paused = true; };
       n.load = () => {};
@@ -39,7 +45,7 @@ function load(opts = {}) {
 
   class Hls {
     static isSupported() { return !opts.unsupported; }
-    constructor(config) { this.config = config; this.on_ = {}; this.destroyed = 0; this.loadStopped = 0; hlses.push(this); }
+    constructor(config) { this.config = { nudgeOffset: 0.1, ...config }; this.on_ = {}; this.destroyed = 0; this.loadStopped = 0; hlses.push(this); }
     on(name, fn) { this.on_[name] = fn; }
     loadSource(url) { this.source = url; }
     attachMedia(video) { this.media = video; }
@@ -302,6 +308,75 @@ const scenarios = {
     await h.tick(1000);
     gone.push(h.said.gone);
     return gone;
+  },
+  async still() {
+    const h = load();
+    h.start();
+    await h.answer();
+    await h.scriptCame();
+    await h.parsed();
+    const video = h.video();
+    video.buffered = ranges([[600, 612]]);
+    await h.fire('playing', 600);
+    const places = [];
+    for (let i = 0; i < 4; i += 1) {
+      await h.tick(1500);
+      places.push(Number(video.currentTime.toFixed(1)));
+      /* The step's own seek says the time again. */
+      await h.fire('timeupdate');
+    }
+    const told = h.said.playing;
+    await h.tick(2000);
+    return { places, told, gone: h.said.gone };
+  },
+  async stillThenMoves() {
+    const h = load();
+    h.start();
+    await h.answer();
+    await h.scriptCame();
+    await h.parsed();
+    h.video().buffered = ranges([[600, 612]]);
+    await h.fire('playing', 600);
+    await h.tick(1500);
+    await h.fire('timeupdate', 600.4);
+    return h.said.playing;
+  },
+  async keepsMoving() {
+    const h = load();
+    await h.moving();
+    const video = h.video();
+    video.buffered = ranges([[600, 700]]);
+    let steps = 0;
+    for (let i = 1; i <= 8; i += 1) {
+      const place = video.currentTime;
+      await h.tick(1000);
+      if (video.currentTime !== place) steps += 1;
+      await h.fire('timeupdate', 600.3 + i);
+    }
+    return steps;
+  },
+  async leftStill() {
+    const cases = {
+      paused: (v) => { v.paused = true; },
+      starved: (v) => { v.readyState = 2; },
+      nothingPast: (v) => { v.buffered = ranges([[600, 601.5]]); },
+      frozen: (v, player) => { player.freeze(); },
+    };
+    const out = {};
+    for (const [name, make] of Object.entries(cases)) {
+      const h = load();
+      const player = h.start();
+      await h.answer();
+      await h.scriptCame();
+      await h.parsed();
+      const video = h.video();
+      video.buffered = ranges([[600, 612]]);
+      await h.fire('playing', 600);
+      make(video, player);
+      await h.tick(7000);
+      out[name] = video.currentTime;
+    }
+    return out;
   },
   async endsAtOnce() {
     const h = load();

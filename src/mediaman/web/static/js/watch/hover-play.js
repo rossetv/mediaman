@@ -16,6 +16,7 @@
   var URL_BASE = '/api/watch/hover';
   var PLAY_RE = /^\/watch\/play\/([0-9]{1,18})(?:\?(.*))?$/;
   var STUCK_MS = 8000;   // without a picture that moves
+  var FROZEN_MS = 1500;  // without one, before it is stepped on
   var BUFFER_S = 10;     // a hover is short, so it downloads little
 
   var current = null;    // the stop of the one playing
@@ -57,6 +58,8 @@
     var id = null;        // once the server has been asked
     var ctrl = new AbortController();
     var timer = null;
+    var still = null;     // the look for a frozen picture
+    var steps = 0;        // steps on given to one
     var hls = null;
     var video = null;
 
@@ -65,6 +68,7 @@
       done = true;
       if (current === stop) current = null;
       clearTimeout(timer);
+      clearTimeout(still);
       ctrl.abort();
       if (video) video.pause();
       // destroy() would blank the picture.
@@ -95,10 +99,35 @@
       timer = setTimeout(gone, STUCK_MS);
     }
 
+    function look() {
+      clearTimeout(still);
+      if (steps < 2) still = setTimeout(unfreeze, FROZEN_MS);
+    }
+
+    /* WebKit can freeze what hls.js plays after its seek to the saved place (video-dev/hls.js#8177):
+       it says it plays, with plenty loaded past a picture that stays still, and hls.js steps on
+       only over a hole. */
+    function unfreeze() {
+      var b = video.buffered;
+      var now = video.currentTime;
+      if (!video.paused && (video.seeking || video.readyState >= 3)) {
+        for (var i = 0; i < b.length; i++) {
+          if (b.start(i) <= now + 1 && b.end(i) > now + 2) {
+            video.currentTime = now + hls.config.nudgeOffset;
+            at = video.currentTime; // the step is not the picture moving
+            steps += 1;
+            break;
+          }
+        }
+      }
+      look();
+    }
+
     function advanced() {
       if (done || !played || !(video.currentTime > at)) return;
       at = video.currentTime;
       wait();
+      look();
       if (told) return;
       told = true;
       if (opts.onPlaying) opts.onPlaying();
@@ -145,6 +174,7 @@
         if (done) return;
         var playing = video.play();
         if (playing) playing.catch(gone);
+        look();
       });
       hls.loadSource(answer.playlist);
       hls.attachMedia(video);

@@ -142,6 +142,24 @@ def test_a_picture_that_keeps_moving_is_left_alone_and_eight_still_seconds_end_i
     assert _run("keepsGoing") == [0, 1]
 
 
+def test_a_picture_that_says_it_plays_and_stays_still_is_stepped_on_twice_at_most() -> None:
+    out = _run("still")
+    # The step's own seek is no playing, and does not put off the end of a picture that stays still.
+    assert out == {"places": [600.1, 600.2, 600.2, 600.2], "told": 0, "gone": 1}
+
+
+def test_a_picture_that_moves_on_after_its_step_is_playing() -> None:
+    assert _run("stillThenMoves") == 1
+
+
+def test_a_picture_that_keeps_moving_is_never_stepped_on() -> None:
+    assert _run("keepsMoving") == 0
+
+
+def test_a_picture_that_is_paused_starved_or_frozen_is_not_stepped_on() -> None:
+    assert _run("leftStill") == {"paused": 600, "starved": 600, "nothingPast": 600, "frozen": 600}
+
+
 def test_a_segment_answered_as_gone_ends_the_hover_without_waiting_for_hls() -> None:
     assert _run("segmentGone") == {"gone": 1, "destroyed": [1], **STOPPED}
 
