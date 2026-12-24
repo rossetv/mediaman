@@ -114,9 +114,6 @@ class TicketStore:
         conn = self._db()
         if self._ready.get(id(conn)) is not conn:
             conn.execute(_TABLE)
-            columns = {row[1] for row in conn.execute("PRAGMA table_info(cast_tickets)")}
-            if "stream_id" not in columns:
-                conn.execute("ALTER TABLE cast_tickets ADD COLUMN stream_id TEXT")
             for statement in _INDEXES:
                 conn.execute(statement)
             conn.commit()
