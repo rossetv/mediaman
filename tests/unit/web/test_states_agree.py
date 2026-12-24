@@ -123,9 +123,9 @@ def _downloading(w: World) -> None:
 def _no_room(w: World) -> None:
     w.fake.hold(w.grab(), NO_ROOM)
     w.conn.execute(
-        "INSERT INTO eviction_notices (disk_key, kind, for_title, updated_at)"
-        " VALUES ('/library', 'making_room', ?, '2026-01-01')",
-        (NAMES[w.key],),
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key, updated_at)"
+        " VALUES ('/library', 'making_room', ?, ?, '2026-01-01')",
+        (NAMES[w.key], f"{w.key.kind}:{w.key.tmdb_id}"),
     )
 
 

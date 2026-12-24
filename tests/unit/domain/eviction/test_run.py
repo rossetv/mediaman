@@ -1759,7 +1759,7 @@ def test_a_download_behind_a_title_bigger_than_the_daily_limit_is_not_told_as_wa
     assert [(held["title"], held["need"]) for held in json.loads(notice["held"])] == [
         ("Big", 6 * GB)
     ]
-    assert not Space(conn, disk.engine).waits(TitleKey("movie", 9), "Big", "ref")
+    assert not Space(conn, disk.engine).waits(TitleKey("movie", 9), "ref")
 
 
 @pytest.mark.parametrize(

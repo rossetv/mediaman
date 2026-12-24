@@ -328,7 +328,7 @@ class EngineView(DownloadView):
             return False
         if not self._space:
             self._space.append(Space(get_db(), self.engine))
-        return self._space[0].waits(item.key, item.title, item.ref)
+        return self._space[0].waits(item.key, item.ref)
 
     def waits_its_turn(self, kind: str, tmdb_id: int) -> bool:
         items = [i for i in self._items(kind, tmdb_id) if i.status is not QueueStatus.SEARCHING]
