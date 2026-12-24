@@ -382,6 +382,8 @@ def test_the_first_title_card_splits_no_word_at_large_text(browser, tmp_path, wi
         for n, name in enumerate(_NAMES, start=900)
     ]
 
+    rows = {"rows": [{"id": "popular_movies", "items": items}]}
+
     def read(route) -> None:
         state = route.fetch().json()
         state["library"]["read"] = True
@@ -389,8 +391,7 @@ def test_the_first_title_card_splits_no_word_at_large_text(browser, tmp_path, wi
 
     for app, page in _part_way(browser, tmp_path, "setup_library", width):
         page.route("**/api/setup/state", read)
-        rows = {"rows": [{"id": "popular_movies", "items": items}]}
-        page.route("**/api/watch/discover", lambda route, rows=rows: route.fulfill(json=rows))
+        page.route("**/api/watch/discover", lambda route: route.fulfill(json=rows))
         page.goto(f"{app.url}/setup")
         expect(page.locator(".fs-title")).to_have_count(6, timeout=30000)
         assert page.eval_on_selector(".fs-titles", _COLUMNS) == 3
@@ -404,10 +405,7 @@ def test_the_first_title_card_splits_no_word_at_large_text(browser, tmp_path, wi
         _shot(page, f"title-{width}-large")
 
 
-_AWAY = (
-    "The library folder /volume1/household/media/{} isn’t connected, so nothing is downloaded"
-    " for it. Check its disk."
-)
+_AWAY = "The library folder {} isn’t connected, so nothing is downloaded for it. Check its disk."
 
 
 def _save_libraries(app: WatchApp, page) -> None:
@@ -435,7 +433,8 @@ def test_a_folder_to_see_to_is_said_in_the_plex_row_and_over_no_form(
         if not response.ok:
             route.fulfill(response=response)
             return
-        said = [_AWAY.format(kind) for kind in ("films", "television")]
+        # As the server does, of the folders that were chosen.
+        said = [_AWAY.format(c["folder"]) for c in route.request.post_data_json["libraries"][:2]]
         route.fulfill(response=response, json={**response.json(), "said": said})
 
     for app, page in _part_way(browser, tmp_path, "setup_libraries", width):
@@ -444,7 +443,8 @@ def test_a_folder_to_see_to_is_said_in_the_plex_row_and_over_no_form(
         _save_libraries(app, page)
 
         row = page.locator("#fs-row-plex")
-        expect(row).to_contain_text("…/media/television", timeout=20000)
+        expect(row).to_contain_text("…/setup-media/tv", timeout=20000)
+        expect(row.locator(".fs-msg").first).not_to_contain_text("pytest")
         expect(page.locator(".ui-toast")).to_have_count(0)
         assert page.evaluate(_OVERFLOW) <= 0
         _shot(page, f"folders-{width}-large")
@@ -466,5 +466,7 @@ def test_empty_folders_hold_setup_up_for_nothing_and_their_message_soon_goes(
         said = page.locator(".ui-toast")
         expect(said).to_contain_text("empty now")
         expect(said).not_to_contain_text("/")
+        # It fades in, and the row it came from folds away.
+        page.wait_for_timeout(700)
         _shot(page, f"empty-{width}-large")
         expect(said).to_have_count(0, timeout=8000)
