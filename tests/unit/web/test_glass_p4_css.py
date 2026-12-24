@@ -195,7 +195,6 @@ CHIPS = [
     (".ttl-rating", (".ttl-rating", ".ttl-rating--imdb")),
     (".ttl-rating", (".ttl-rating", ".ttl-rating--meta")),
     (".ttl-rating", (".ttl-rating", ".ttl-rating--rt")),
-    (".watch-btn--keep.is-kept", (".watch-btn--keep", ".watch-btn--keep.is-kept")),
 ]
 
 

@@ -43,7 +43,6 @@
   --danger:  #ff453a;   /* fills, dots, glows and bars */
   --danger-text: #ff7a72;   /* red text: keeps 4.5:1 on the dark surfaces and on the red tints */
   --danger-text-flat: #ff7a72;   /* the same red, for a spot inside a panel that lifts --danger-text */
-  --danger-soft: #ffb4ae;   /* danger-toned text on a dark scrim */
   /* Solid red darkened so white text on it keeps 4.5:1 or better. */
   --danger-solid:        #d70015;
   --danger-solid-hover:  #bf0013;
@@ -84,9 +83,6 @@
     -12px 0 30px -6px color-mix(in srgb, var(--purple) 55%, transparent),
     12px 0 30px -6px color-mix(in srgb, var(--pink) 45%, transparent);
 
-  /* Dims the page behind a dialog. */
-  --scrim-modal: rgba(0,0,0,.7);
-
   /* Spacing (the bar's height, --nav-h, is set in _nav.css) */
   --pad:     max(clamp(20px,4vw,40px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   --section: clamp(36px,6vw,72px);
@@ -113,7 +109,6 @@
   --z-modal-backdrop: 100;
   --z-modal:          110;
   --z-confirm:        200;
-  --z-toast:          210;
 
   /* Semantic rgba helpers.
      These four literals appeared across 30+ selectors with no shared name;
@@ -142,23 +137,22 @@
      .12 is the canonical destructive chip background per existing usage. */
   --rgba-danger-bg: rgba(255,69,58,.12);
 
-  /* Warning (yellow) chip background — .pill--queued.
+  /* Warning (yellow) chip background.
      .18 matches the chip-pill convention used across
      the orange/purple/yellow semantic tints. */
   --rgba-warning-bg: rgba(255,214,10,.18);
 
-  /* Purple chip background — .pill--anime, .badge-anime alias.
+  /* Purple chip background.
      .18 chip-pill convention. */
   --rgba-purple-bg: rgba(191,90,242,.18);
 
-  /* Orange chip background — .pill--movie, .badge-movie alias.
+  /* Orange chip background.
      .18 chip-pill convention. */
   --rgba-orange-bg: rgba(255,159,10,.18);
 
   /* Hover steps of the chip backgrounds, and the faint danger wash a text
      button takes on hover. */
   --rgba-accent-bg-hover:  rgba(41,151,255,.24);
-  --rgba-success-bg-hover: rgba(48,209,88,.22);
   --rgba-danger-bg-hover:  rgba(255,69,58,.2);
   --rgba-danger-bg-soft:   rgba(255,69,58,.1);
 

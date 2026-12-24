@@ -541,7 +541,6 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-back:hover { background: var(--s2); color: var(--t1); }
 }
 .space-back:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: 50%; }
-.space-pin { margin-left: 8px; font-size: calc(12rem / 17); font-weight: 400; color: var(--t3); }
 .space-all {
   display: flex;
   align-items: center;
@@ -632,7 +631,6 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-heavy__row.is-old { pointer-events: none; }
 .space-heavy.is-in .space-heavy__slot { animation: space-rise var(--dur-slow) var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 28ms); }
 @keyframes space-rise { from { opacity: 0; transform: translateY(6px); } }
-.space-heavy__size--none { font-size: calc(12rem / 17); color: var(--t3); }
 .space-line { display: block; height: 4px; margin-top: 6px; border-radius: var(--r-pill); background: var(--hair); overflow: hidden; }
 .space-line__fill { display: block; height: 100%; border-radius: inherit; background-color: var(--c); transform: scaleX(var(--share)); transform-origin: 0 50%; transition: transform var(--dur-draw) var(--ease-out); }
 .space-line__fill.space-hatch { background-color: color-mix(in srgb, var(--c) 26%, transparent); }
@@ -837,7 +835,6 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-item .watch-keep { min-height: 44px; }
   .space-item .watch-keep::before { inset: 4px 0; }
   .space-list-head .btn { min-height: 44px; }
-  .space-pin { display: none; }
 }
 @media (max-width: 479.98px) {
   /* The long figure wraps inside its own column, so a name and its count never give way to it. */

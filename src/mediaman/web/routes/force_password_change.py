@@ -58,7 +58,6 @@ class _Refusal(NamedTuple):
     field: str | None = None
     issues: list[str] | None = None
     rules: list[str] | None = None
-    locked: bool = False
 
 
 def _throttled(limiter: RateLimiter, actor: str) -> _Refusal:
@@ -79,7 +78,6 @@ def _render(
             "issues": refusal.issues or [],
             "field": refusal.field,
             "rules": refusal.rules or [],
-            "locked": refusal.locked,
             "next": safe_return_path(next_page) or "",
         },
     )
@@ -233,7 +231,7 @@ def force_change_submit(
         # Read after the try, so that the one that sets the lock says so.
         lock = change_lock(conn, username)
         if lock is not None:
-            return refuse(_Refusal(lock_words(lock), "old_password", locked=True))
+            return refuse(_Refusal(lock_words(lock), "old_password"))
         return refuse(_Refusal("Current password is incorrect.", "old_password"))
 
     response = RedirectResponse(safe_return_path(next_page) or LANDING_PATH, status_code=302)
