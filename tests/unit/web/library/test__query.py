@@ -1,7 +1,7 @@
 """Tests for mediaman.web.routes.library._query.
 
 Direct unit tests against fetch_library, count_titles, and the private
-helper functions (days_ago, type_css, protection_label). No HTTP
+helper functions (days_ago, protection_label). No HTTP
 client — these are pure DB-query helpers.
 """
 
@@ -19,13 +19,15 @@ from mediaman.domain.library.scanner.repository import (
     fetch_protected_media_ids,
 )
 from mediaman.domain.library.scanner.repository.scheduled_actions import record_removed_files
+from mediaman.domain.scheduled_actions.days_left import days_left
 from mediaman.platform.db import init_db, set_connection
+from mediaman.shared.time import parse_iso_strict_utc
 from mediaman.web.repository.library_query import (
     _match,
     count_titles,
+    fetch_display_rows,
     fetch_library,
     protection_label,
-    type_css,
 )
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
 
@@ -100,29 +102,6 @@ def _insert_tv_season(
     )
 
 
-class TestTypeCss:
-    def test_movie_returns_type_mov(self):
-        assert type_css("movie") == "type-mov"
-
-    def test_tv_season_returns_type_tv(self):
-        assert type_css("tv_season") == "type-tv"
-
-    def test_season_returns_type_tv(self):
-        assert type_css("season") == "type-tv"
-
-    def test_tv_returns_type_tv(self):
-        assert type_css("tv") == "type-tv"
-
-    def test_anime_returns_type_anime(self):
-        assert type_css("anime") == "type-anime"
-
-    def test_anime_season_returns_type_anime(self):
-        assert type_css("anime_season") == "type-anime"
-
-    def test_unknown_type_returns_type_mov(self):
-        assert type_css("unknown") == "type-mov"
-
-
 class TestProtectionLabel:
     def test_none_action_returns_none(self):
         assert protection_label(None, None) is None
@@ -184,7 +163,7 @@ class TestFetchLibrary:
         assert total == 1
         item = items[0]
         assert item["title"] == "Severance"
-        assert item["type_label"] == "2 seasons"
+        assert item["season_count"] == 2
 
     def test_search_filter_narrows_results(self, db_path):
         conn = init_db(str(db_path))
@@ -499,8 +478,8 @@ class TestFetchLibrary:
         for sid, days in (("a1", 5), ("a2", 40), ("a3", 10)):
             _snooze(conn, sid, datetime.now(UTC) + timedelta(days=days, hours=1))
         (row,) = fetch_library(conn, q="Pilot")[0]
-        assert (row["type_label"], row["protected"], row["protection_label"]) == (
-            "2 seasons",
+        assert (row["season_count"], row["protected"], row["protection_label"]) == (
+            2,
             True,
             "Kept for 10 more days",
         )
@@ -719,18 +698,16 @@ def _insert_season(conn, media_id: str, show: str, key: str, size: int = 10) -> 
 
 
 class TestPendingDeletion:
-    def test_row_carries_the_pending_deletion_date_and_days(self, db_path):
+    def test_row_carries_the_pending_deletion_date(self, db_path):
         conn = init_db(str(db_path))
         set_connection(conn)
         _insert_movie(conn, "m1")
         _insert_movie(conn, "m2")
         _schedule_deletion(conn, "m1", 5.5)
-        items, _ = fetch_library(conn)
+        items = fetch_display_rows(conn)
         by_id = {i["id"]: i for i in items}
         assert by_id["m1"]["deletion_at"] is not None
-        assert by_id["m1"]["deletion_days"] in (5, 6)
         assert by_id["m2"]["deletion_at"] is None
-        assert by_id["m2"]["deletion_days"] is None
 
     def test_a_deletion_past_its_date_is_still_to_come(self, db_path):
         conn = init_db(str(db_path))
@@ -738,10 +715,9 @@ class TestPendingDeletion:
         _insert_movie(conn, "m1")
         _schedule_deletion(conn, "m1", -2)
 
-        items, _ = fetch_library(conn)
+        items = fetch_display_rows(conn)
 
         assert items[0]["deletion_at"] is not None
-        assert items[0]["deletion_days"] == -2
 
     def test_used_and_deleting_actions_do_not_count(self, db_path):
         conn = init_db(str(db_path))
@@ -751,7 +727,7 @@ class TestPendingDeletion:
         ):
             _insert_movie(conn, f"m{i}")
             _schedule_deletion(conn, f"m{i}", days, **kw)
-        items, _ = fetch_library(conn)
+        items = fetch_display_rows(conn)
         assert all(i["deletion_at"] is None for i in items)
 
     @pytest.mark.parametrize("left", [[], ["/m/b.mkv"]])
@@ -766,7 +742,7 @@ class TestPendingDeletion:
         )
         record_removed_files(conn, 1, {"/m/a.mkv"}, 1, {"/m/a.mkv": 1}, left)
 
-        items, _ = fetch_library(conn)
+        items = fetch_display_rows(conn)
 
         assert (items[0]["deletion_at"] is not None) is bool(left)
 
@@ -778,7 +754,7 @@ class TestPendingDeletion:
         _schedule_deletion(conn, "m1", 5.5)
         _schedule_deletion(conn, "s1", 5.5)
         conn.execute("UPDATE settings SET value = '[\"2\"]' WHERE key = 'plex_libraries'")
-        items, _ = fetch_library(conn)
+        items = fetch_display_rows(conn)
         assert [i["deletion_at"] for i in items] == [None, None]
 
     def test_show_row_takes_its_soonest_season(self, db_path):
@@ -788,9 +764,9 @@ class TestPendingDeletion:
         _insert_season(conn, "s2", "Show", "k1")
         _schedule_deletion(conn, "s1", 9.5)
         _schedule_deletion(conn, "s2", 2.5)
-        items, _ = fetch_library(conn)
+        items = fetch_display_rows(conn)
         assert len(items) == 1
-        assert items[0]["deletion_days"] in (2, 3)
+        assert days_left(parse_iso_strict_utc(items[0]["deletion_at"]), datetime.now(UTC)) in (2, 3)
 
     def test_deletion_sorts_put_unscheduled_rows_last(self, db_path):
         conn = init_db(str(db_path))
