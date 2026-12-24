@@ -516,6 +516,13 @@ def _keep_show(other, media_id):
         )
 
 
+def _drop_row(other, media_id):
+    from mediaman.domain.library.scanner.repository import delete_actions_for_media_items
+
+    with other:
+        delete_actions_for_media_items(other, [media_id])
+
+
 class TestChangeDuringPass:
     @pytest.mark.usefixtures("removal_on_this_thread")
     @pytest.mark.parametrize("change", [_keep_forever, _keep_show])
@@ -1332,6 +1339,7 @@ class TestKeepAndClearAroundARemoval:
         assert [tuple(a) for a in audits] == [("deleted", 500)]
 
 
+@pytest.mark.usefixtures("removal_on_this_thread")
 class TestKeepBetweenClaimAndRemoval:
     """A keep landing while the pass checks the disk after its claim must stop the removal."""
 
@@ -1387,6 +1395,19 @@ class TestKeepBetweenClaimAndRemoval:
         assert (folder / "Movie.mkv").exists()
         assert result == {"deleted": 0, "reclaimed_bytes": 0}
         assert self._row(conn, "m1") == ("protected_forever", "pending")
+        assert "deleted" not in _audits(conn, "m1")
+
+    def test_clear_after_the_claim_leaves_the_media(self, conn, db_path, tmp_path, monkeypatch):
+        folder = self._movie(conn, tmp_path, monkeypatch)
+        other = init_db(str(db_path))
+        done = self._change_once_claimed(monkeypatch, other, folder / "Movie.mkv", "m1", _drop_row)
+
+        result = DeletionExecutor(conn=conn).execute(only=scheduled_ids(conn))
+
+        assert done == ["m1"]
+        assert (folder / "Movie.mkv").exists()
+        assert result["deleted"] == 0
+        assert self._row(conn, "m1") is None
         assert "deleted" not in _audits(conn, "m1")
 
     def test_keep_on_a_co_located_item_after_the_claim_leaves_the_shared_folder(
