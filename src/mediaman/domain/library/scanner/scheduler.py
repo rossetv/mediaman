@@ -411,7 +411,7 @@ def make_daily_picks(conn: sqlite3.Connection, secret_key: str) -> int:
     from mediaman.shared.settings_reader import ConfigDecryptError, get_bool_setting
     from mediaman.shared.time import now_utc
 
-    if not get_bool_setting(conn, "suggestions_enabled", default=True) or is_scan_running(conn):
+    if not get_bool_setting(conn, "suggestions_enabled", default=True) or is_scan_running():
         return 0
     if paused_until(conn, now_utc()) is not None:
         return 0

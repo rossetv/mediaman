@@ -685,21 +685,43 @@ def close_db() -> None:
             _thread_local.conn = None
 
 
-def is_scan_running(conn: sqlite3.Connection) -> bool:
-    row = conn.execute("SELECT 1 FROM scan_runs WHERE finished_at IS NULL LIMIT 1").fetchone()
-    return row is not None
+# The app is one process, so memory says whether a scan runs; its row only records it.
+_scan_start_lock = threading.Lock()
+_running_scan: int | None = None
+
+
+def is_scan_running() -> bool:
+    return _running_scan is not None
+
+
+def release_scan_run(run_id: int) -> None:
+    """Stop counting *run_id* as running; does nothing if another run is the running one."""
+    global _running_scan
+    if _running_scan == run_id:
+        _running_scan = None
+
+
+def _close_open_rows(conn: sqlite3.Connection, error: str) -> int:
+    return conn.execute(
+        "UPDATE scan_runs SET finished_at=?, status='error', error=? WHERE finished_at IS NULL",
+        (now_iso(), error),
+    ).rowcount
 
 
 def start_scan_run(conn: sqlite3.Connection) -> int | None:
     """Begin a scan run. Returns the run id, or None if one is already running."""
-    # One statement, so that of two starts at the same instant only one inserts.
-    with conn:
-        cursor = conn.execute(
-            "INSERT INTO scan_runs (started_at, status) SELECT ?, 'running'"
-            " WHERE NOT EXISTS (SELECT 1 FROM scan_runs WHERE finished_at IS NULL)",
-            (now_iso(),),
-        )
-    return cursor.lastrowid if cursor.rowcount else None
+    global _running_scan
+    with _scan_start_lock:
+        if is_scan_running():
+            return None
+        with conn:
+            if _close_open_rows(conn, "the scan was interrupted"):
+                logger.warning("scan.interrupted_run_closed")
+            cursor = conn.execute(
+                "INSERT INTO scan_runs (started_at, status) VALUES (?, 'running')", (now_iso(),)
+            )
+        _running_scan = cursor.lastrowid
+        return cursor.lastrowid
 
 
 def finish_scan_run(
@@ -708,19 +730,21 @@ def finish_scan_run(
     status: str,
     error: str | None = None,
 ) -> None:
-    """Complete a scan run row."""
-    with conn:
-        conn.execute(
-            "UPDATE scan_runs SET finished_at=?, status=?, error=? WHERE id=?",
-            (now_iso(), status, error, run_id),
-        )
+    """Complete a scan run row. The run counts as over even if that cannot be written."""
+    try:
+        with conn:
+            conn.execute(
+                "UPDATE scan_runs SET finished_at=?, status=?, error=? WHERE id=?",
+                (now_iso(), status, error, run_id),
+            )
+    finally:
+        release_scan_run(run_id)
 
 
 def close_open_scan_runs(conn: sqlite3.Connection) -> None:
     """Close the runs a stopped app left open. Only for the app's start: it would close a
     running scan's row too."""
+    global _running_scan
+    _running_scan = None
     with conn:
-        conn.execute(
-            "UPDATE scan_runs SET finished_at=?, status='error', error=? WHERE finished_at IS NULL",
-            (now_iso(), "the app stopped during the scan"),
-        )
+        _close_open_rows(conn, "the app stopped during the scan")

@@ -23,6 +23,7 @@ from mediaman.platform.db import (
     get_db,
     is_scan_running,
     open_thread_connection,
+    release_scan_run,
     start_scan_run,
 )
 from mediaman.platform.http import SafeHTTPError
@@ -70,14 +71,6 @@ def trigger_scan(
     if run_id is None:
         return {"status": "already_running", **_running_for(conn)}
 
-    security_event(
-        conn,
-        event="scan.triggered",
-        actor=admin,
-        ip=get_client_ip(request),
-        detail={"run_id": run_id},
-    )
-
     db_path = request.app.state.db_path
     secret_key = request.app.state.config.secret_key
 
@@ -103,11 +96,24 @@ def trigger_scan(
             except (sqlite3.Error, OSError):
                 logger.exception("Could not mark the failed scan run as finished")
         finally:
+            release_scan_run(run_id)  # also when no connection could close the row
             if thread_conn is not None:
                 thread_conn.close()
 
     thread = threading.Thread(target=run, name="manual-scan-worker", daemon=True)
-    thread.start()
+    # Until the thread runs, nothing else would let the run go.
+    try:
+        security_event(
+            conn,
+            event="scan.triggered",
+            actor=admin,
+            ip=get_client_ip(request),
+            detail={"run_id": run_id},
+        )
+        thread.start()
+    except BaseException:
+        release_scan_run(run_id)
+        raise
     return {"status": "started", "message": _ON_DEMAND}
 
 
@@ -128,17 +134,18 @@ def _running_for(conn: sqlite3.Connection) -> dict[str, int]:
 @router.get("/api/scan/status")
 def scan_status(admin: str = Depends(get_current_admin)) -> dict[str, object]:
     conn = get_db()
-    running = is_scan_running(conn)
-    if running:
+    if is_scan_running():
         return {"running": True, **_running_for(conn)}
     row = conn.execute("SELECT status, error FROM scan_runs ORDER BY id DESC LIMIT 1").fetchone()
     if row is None or (row["status"] == "done" and not row["error"]):
         return {"running": False}
+    # A row still open with no scan running is one whose end could not be written.
+    status = "error" if row["status"] == "running" else row["status"]
     reason = SCAN_EARLIER_REASONS.get(row["error"], row["error"])
-    if row["status"] == "error" and reason not in SCAN_FAILURE_REASONS:
+    if status == "error" and reason not in SCAN_FAILURE_REASONS:
         # The stored error text can be an exception message; show a fixed one.
         reason = "see the server log for details"
-    return {"running": False, "status": row["status"], "reason": reason}
+    return {"running": False, "status": status, "reason": reason}
 
 
 @router.post("/api/scan/clear-scheduled")

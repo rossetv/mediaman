@@ -735,4 +735,4 @@ def test_a_scan_that_dies_of_anything_blocks_no_later_one(db_path, monkeypatch):
     with pytest.raises(Died):
         scan_jobs._run_scheduled_scan("k")
 
-    assert not is_scan_running(conn)
+    assert not is_scan_running()

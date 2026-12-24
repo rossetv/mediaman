@@ -102,6 +102,44 @@ class TestScanWorkerFailure:
         assert row["finished_at"] is not None
         assert client.post("/api/scan/trigger").json()["status"] == "started"
 
+    def test_a_worker_that_never_reaches_the_database_blocks_no_later_scan(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        import sqlite3
+        import threading
+
+        from mediaman.web.routes import scan as scan_mod
+
+        app = _app(app_factory, conn, db_path)
+        client = authed_client(app, conn)
+        failing = sqlite3.OperationalError("unable to open database file")
+        with patch.object(scan_mod, "open_thread_connection", side_effect=failing):
+            client.post("/api/scan/trigger")
+            for t in threading.enumerate():
+                if t.name == "manual-scan-worker":
+                    t.join(timeout=10)
+
+        assert client.get("/api/scan/status").json()["running"] is False
+        assert client.post("/api/scan/trigger").json()["status"] == "started"
+
+    def test_a_thread_that_cannot_start_blocks_no_later_scan(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        import threading
+
+        real_start = threading.Thread.start
+
+        def start(thread):
+            if thread.name == "manual-scan-worker":
+                raise RuntimeError("can't start new thread")
+            real_start(thread)
+
+        client = authed_client(_app(app_factory, conn, db_path), conn)
+        with patch.object(threading.Thread, "start", start), pytest.raises(RuntimeError):
+            client.post("/api/scan/trigger")
+
+        assert client.post("/api/scan/trigger").json()["status"] == "started"
+
 
 class TestScanPlexFailure:
     """A scan that could not use Plex says why, as the library sync does, not only "see the log"."""
@@ -159,16 +197,28 @@ class TestScanStatusRunning:
     ):
         from datetime import datetime, timedelta
 
+        from mediaman.platform.db import start_scan_run
+
         began = (datetime.now(UTC) - timedelta(seconds=95)).isoformat()
-        conn.execute(
-            "INSERT INTO scan_runs (started_at, status) VALUES (?, 'running')",
-            (began,),
-        )
+        start_scan_run(conn)
+        conn.execute("UPDATE scan_runs SET started_at = ?", (began,))
         conn.commit()
         client = authed_client(_app(app_factory, conn, db_path), conn)
         body = client.get("/api/scan/status").json()
         assert body["running"] is True
         assert 95 <= body["elapsed_seconds"] <= 100
+
+    def test_an_open_row_no_scan_stands_behind_is_told_as_a_failed_scan(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        conn.execute("INSERT INTO scan_runs (started_at, status) VALUES ('t', 'running')")
+        conn.commit()
+        client = authed_client(_app(app_factory, conn, db_path), conn)
+
+        body = client.get("/api/scan/status").json()
+
+        assert (body["running"], body["status"]) == (False, "error")
+        assert body["reason"]
 
 
 class TestScanSkippedNoPlex:

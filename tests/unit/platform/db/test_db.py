@@ -267,8 +267,8 @@ class TestJobRunHelpers:
     def test_is_scan_running_false_when_empty(self, db_path):
         from mediaman.platform.db import is_scan_running
 
-        conn = init_db(str(db_path))
-        assert is_scan_running(conn) is False
+        init_db(str(db_path))
+        assert is_scan_running() is False
 
     def test_start_scan_run_returns_id(self, db_path):
         from mediaman.platform.db import start_scan_run
@@ -283,7 +283,7 @@ class TestJobRunHelpers:
 
         conn = init_db(str(db_path))
         start_scan_run(conn)
-        assert is_scan_running(conn) is True
+        assert is_scan_running() is True
 
     def test_start_scan_run_returns_none_when_already_running(self, db_path):
         from mediaman.platform.db import start_scan_run
@@ -299,9 +299,9 @@ class TestJobRunHelpers:
 
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
-        assert is_scan_running(conn) is True
+        assert is_scan_running() is True
         finish_scan_run(conn, run_id, "done")
-        assert is_scan_running(conn) is False
+        assert is_scan_running() is False
 
     def test_finish_scan_run_on_error_still_releases_lock(self, db_path):
         """A crashed run (finished with 'error') must release the lock."""
@@ -310,28 +310,51 @@ class TestJobRunHelpers:
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
         finish_scan_run(conn, run_id, "error", "something went wrong")
-        assert is_scan_running(conn) is False
+        assert is_scan_running() is False
 
     def test_two_starts_at_the_same_instant_give_one_scan(self, db_path):
         from mediaman.platform.db import open_thread_connection, start_scan_run
 
-        first = init_db(str(db_path))
-        first.execute("BEGIN IMMEDIATE")
-        first.execute("INSERT INTO scan_runs (started_at, status) VALUES ('t', 'running')")
-        second: list[int | None] = []
+        holder = init_db(str(db_path))
+        holder.execute("BEGIN IMMEDIATE")
+        got: list[int | None] = []
 
         def press() -> None:
             conn = open_thread_connection(str(db_path))
-            second.append(start_scan_run(conn))
+            got.append(start_scan_run(conn))
             conn.close()
 
-        thread = threading.Thread(target=press)
-        thread.start()
-        thread.join(0.1)  # held back by the first start's write lock
-        first.commit()
-        thread.join(5)
+        threads = [threading.Thread(target=press) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        threads[1].join(0.1)  # both are inside start_scan_run, held back by the write lock
+        holder.commit()
+        for thread in threads:
+            thread.join(5)
 
-        assert second == [None]
+        assert len(got) == 2
+        assert got.count(None) == 1
+
+    def test_a_run_whose_end_could_not_be_written_blocks_no_later_one(self, db_path, caplog):
+        from mediaman.platform.db import finish_scan_run, start_scan_run
+
+        conn = init_db(str(db_path))
+        first = start_scan_run(conn)
+        conn.execute(
+            "CREATE TRIGGER full BEFORE UPDATE ON scan_runs"
+            " BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            finish_scan_run(conn, first, "done")
+        conn.execute("DROP TRIGGER full")
+
+        assert start_scan_run(conn)
+        closed = conn.execute(
+            "SELECT status, finished_at FROM scan_runs WHERE id = ?", (first,)
+        ).fetchone()
+        assert closed["status"] == "error"
+        assert closed["finished_at"]
+        assert "scan.interrupted_run_closed" in caplog.text
 
 
 class TestSchemaV18KeepTokensUsed:
