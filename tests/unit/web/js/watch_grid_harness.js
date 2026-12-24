@@ -136,6 +136,12 @@ function load(opts = {}) {
   return p;
 }
 
+/* The status line the view that holds a grid gives it to say things in. */
+function sayIn(p, host) {
+  const line = host.appendChild(build(p.doc, ['p', { role: 'status' }]));
+  return (text) => { line.textContent = text; };
+}
+
 /* A grid alone on the page, as another view holds one. */
 function lone(opts, pages) {
   const p = load();
@@ -143,7 +149,7 @@ function lone(opts, pages) {
   const host = p.doc.querySelector('#watch-page').appendChild(build(p.doc, ['div', { class: 'results' }]));
   p.asked = [];
   p.list = p.grid.list(host, {
-    title: 'Action', total: null, next: pages ? 'p0' : null,
+    title: 'Action', total: null, next: pages ? 'p0' : null, say: sayIn(p, host),
     fetchPage: (next) => { p.asked.push(next); const page = pages.shift(); return page instanceof Promise ? page : page.status ? Promise.reject(Object.assign(new Error('no'), page)) : Promise.resolve({ cards: page.cards.map(make), next: page.next, count: page.count }); },
     ...opts, cards: (opts.cards || []).map(make),
   });
@@ -234,7 +240,7 @@ const scenarios = {
     const p = load({ motion: true });
     const host = p.doc.querySelector('#watch-page').appendChild(build(p.doc, ['div', {}]));
     p.browse.hidden = true;
-    const list = p.grid.list(host, { title: 'x', total: 3, cards: [1, 2, 3].map(p.card), next: null });
+    const list = p.grid.list(host, { title: 'x', total: 3, cards: [1, 2, 3].map(p.card), next: null, say: sayIn(p, host) });
     list.set({ cards: [3, 1, 4].map(p.card), next: null }, { move: true });
     const said = p.anims.map((a) => [a.node.querySelector('[data-title-ref]').getAttribute('data-title-ref'), a.frames[0].transform, a.frames[0].opacity === undefined ? null : a.frames[0].opacity]);
     const gone = host.querySelectorAll('.is-gone').length;
@@ -660,7 +666,7 @@ const scenarios = {
     p.listeners = () => ['scroll', 'resize'].map((t) => p.heard(t));
     const before = p.listeners();
     const host = p.doc.querySelector('#watch-page').appendChild(build(p.doc, ['div', {}]));
-    const list = p.grid.list(host, { title: 'x', cards: [1].map(p.card), next: null });
+    const list = p.grid.list(host, { title: 'x', cards: [1].map(p.card), next: null, say: sayIn(p, host) });
     const during = p.listeners();
     list.stop();
     return { grew: during.map((n, i) => n > before[i]), after: p.listeners().map((n, i) => n - before[i]) };

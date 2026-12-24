@@ -843,7 +843,7 @@
      its preview alone, as in a row of cards. */
   function card(t, bare) {
     var search = window.MMWatch.search;
-    var node = isHeld(t) ? search.heldCard(Object.assign({}, t, { ref: refOf(t) }), true) : search.tmdbCard(t);
+    var node = search.tmdbCard(isHeld(t) ? Object.assign({}, t, { ref: refOf(t) }) : t);
     if (t.in_library && t.kind === 'show' && t.season_count) {
       core.caption(node.querySelector('.watch-card__sub'), 'TV · ' + core.plural(t.season_count, 'season'));
     }

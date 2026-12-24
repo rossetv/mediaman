@@ -35,7 +35,6 @@
   var AHEAD_MOST = 10;
   /* How long the server's refusal of what is asked ahead holds. */
   var AHEAD_REFUSED_MS = 60000;
-  /* How long after a close the next press of a double click can still come. */
   /* How long a trailer's player has to answer once its frame has loaded, and how long a frame
      that never loads is waited for, before the trailer is taken to have failed. */
   var TRAILER_STUCK_MS = 8000;
@@ -1405,7 +1404,6 @@
       // What its preview says of it stays.
       toArray(body.children).slice(1).concat(toArray(body.querySelectorAll('.ttl__ratings-wait, .ttl__credit'))).forEach(function (n) { n.remove(); });
       body.appendChild(failedBox(err));
-      cur.failed = true;
       if (isAdmin) loadFacts(cur);
       return;
     }
@@ -1449,7 +1447,6 @@
       if (cur.data && cur.data.draft) {
         box.remove();
         sectionsToCome();
-        cur.failed = false;
       } else renderLoading();
       titleEl.focus({ preventScroll: true });
       load(cur);

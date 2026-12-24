@@ -264,17 +264,17 @@ const seasonsOf = (...each) => each.map((s, i) => Object.assign(
 /* Season 1 kept forever, Seasons 2 and 3 not kept. */
 const SEASONS = seasonsOf({ keep: FOREVER }, null, null);
 
-/* The dialog, opened as the title page does (*seasonId*: the season its line names, '' when
-   none; undefined opens it from its card). */
-async function keepDialog({ seasons, showKept, seasonId, duration }) {
+/* The dialog, opened as the title page does (*pick*: a season then ticked in it, '' for none;
+   undefined opens it from its card). */
+async function keepDialog({ seasons, showKept, pick, duration }) {
   const p = load();
   let now = seasons;
   p.replies['get /api/show/77/seasons'] = () => Promise.resolve({ show_title: 'Night Shift', show_kept: showKept || null, seasons: now });
   p.serve(ROWS);
-  if (seasonId === undefined) press(p, 'show:77', 'keep', duration || '30 days');
+  if (pick === undefined) press(p, 'show:77', 'keep', duration || '30 days');
   else {
     p.ctx.MMWatch.admin.keep({ id: 's1', is_tv: true, show_rk: '77', has_rk: true, show_title: 'Night Shift',
-      kept: false, season_id: seasonId }, duration || '30 days');
+      kept: false }, duration || '30 days');
   }
   await settle();
   const list = p.doc.getElementById('keep-season-list');
@@ -282,7 +282,7 @@ async function keepDialog({ seasons, showKept, seasonId, duration }) {
   p.doc.addEventListener('mm:watch-admin', (e) => phases.push(e.detail.phase));
   const box = (id) => list.querySelectorAll('input').find((n) => n.id === 'keep-' + (id === 'all' ? 'all-seasons' : 'season-' + id));
   const set = (id) => list.querySelectorAll('[data-keep-set]').find((n) => n.getAttribute('data-keep-set') === id);
-  return Object.assign(p, {
+  const opened = Object.assign(p, {
     ticked: () => list.querySelectorAll('input').filter((n) => n.checked).map((n) => n.id.replace(/^keep-(season-)?/, '')),
     tick(id, on) { const n = box(id); n.checked = on; (n.listeners.change || []).forEach((fn) => fn({ target: n })); },
     set,
@@ -297,6 +297,8 @@ async function keepDialog({ seasons, showKept, seasonId, duration }) {
     sent: () => p.calls.filter((c) => c[0] !== 'get').map((c) => [c[1], c[2] && (c[2].duration || c[2].days || ''), c[2] && (c[2].season_ids || c[2].media_item_id || '')]),
     told: () => p.toasts.map((t) => t.message),
   });
+  if (pick) opened.tick(pick, true);
+  return opened;
 }
 
 const scenarios = {
@@ -643,7 +645,7 @@ const scenarios = {
     const rows = async (said) => {
       const p = load();
       p.replies['get /api/show/77/seasons'] = () => deferred().promise;
-      p.ctx.MMWatch.admin.keep({ id: 's1', is_tv: true, show_rk: '77', has_rk: true, show_title: 'Night Shift', season_id: '', ...said }, '30 days');
+      p.ctx.MMWatch.admin.keep({ id: 's1', is_tv: true, show_rk: '77', has_rk: true, show_title: 'Night Shift', ...said }, '30 days');
       await settle();
       return p.doc.querySelectorAll('#keep-season-list .keep-season-item--skel').length;
     };
@@ -675,7 +677,7 @@ const scenarios = {
   },
 
   async keepLeavingSeason() {
-    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, pick: 's3' });
     const ticked = p.ticked();
     await p.confirm();
     const out = { ticked, sent: p.sent(), told: p.told() };
@@ -688,7 +690,7 @@ const scenarios = {
   async keepNothingPicked() {
     const none = seasonsOf(null, null, null);
     const out = {};
-    for (const [name, opts] of [['other', { seasonId: '', seasons: none }], ['kept', { seasonId: '', seasons: SEASONS }]]) {
+    for (const [name, opts] of [['other', { pick: '', seasons: none }], ['kept', { pick: '', seasons: SEASONS }]]) {
       const p = await keepDialog(opts);
       out[name] = { ticked: p.ticked() };
       await p.confirm();
@@ -715,7 +717,7 @@ const scenarios = {
   },
 
   async keepChanged() {
-    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, pick: 's3' });
     p.tick('s3', false);
     const only = { s1: !!p.set('s1'), s2: !!p.set('s2'), all: !!p.set('all') };
     click(p.doc, p.doc.querySelectorAll('.keep-dur-btn').find((b) => b.dataset.dur === '90 days'));
@@ -723,7 +725,7 @@ const scenarios = {
     click(p.doc, p.set('s1'));
     const pressed = p.set('s1').getAttribute('aria-pressed');
     await p.confirm();
-    const back = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
+    const back = await keepDialog({ seasons: SEASONS, pick: 's3' });
     click(back.doc, back.set('s1'));
     back.tick('s1', false);
     back.tick('s1', true);
@@ -732,39 +734,39 @@ const scenarios = {
   },
 
   async keepRemoved() {
-    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, pick: 's3' });
     p.tick('s1', false);
     await p.confirm();
-    const only = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, { keep: until(5) }), seasonId: '' });
+    const only = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, { keep: until(5) }), pick: '' });
     only.tick('s1', false);
     await only.confirm();
     return { sent: p.sent(), told: p.told(), undo: p.toasts[0].undo, only: [only.sent(), only.told()] };
   },
 
   async keepWholeShow() {
-    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, pick: 's3' });
     p.tick('all', true);
     const ticked = p.ticked();
     await p.confirm();
-    const kept = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, { keep: until(60) }), seasonId: '' });
+    const kept = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, { keep: until(60) }), pick: '' });
     kept.tick('all', true);
     await kept.confirm();
     return { ticked, sent: p.sent(), told: p.told(), allKept: [kept.sent(), kept.errors.length] };
   },
 
   async keepShowUnticked() {
-    const forever = await keepDialog({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, { keep: until(40) }, null), seasonId: '', duration: '7 days' });
+    const forever = await keepDialog({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, { keep: until(40) }, null), pick: '', duration: '7 days' });
     const ticked = forever.ticked();
     forever.tick('s3', false);
     await forever.confirm();
-    const days = await keepDialog({ showKept: until(12), seasons: seasonsOf({ keep: until(3) }, { keep: until(40) }, { keep: until(12) }, null), seasonId: '', duration: '7 days' });
+    const days = await keepDialog({ showKept: until(12), seasons: seasonsOf({ keep: until(3) }, { keep: until(40) }, { keep: until(12) }, null), pick: '', duration: '7 days' });
     days.tick('s4', false);
     await days.confirm();
     return { ticked, forever: [forever.sent(), forever.told()], days: days.sent() };
   },
 
   async keepShowChanged() {
-    const p = await keepDialog({ showKept: until(12), seasons: seasonsOf({ keep: FOREVER }, { keep: until(12) }, null), seasonId: '' });
+    const p = await keepDialog({ showKept: until(12), seasons: seasonsOf({ keep: FOREVER }, { keep: until(12) }, null), pick: '' });
     await p.confirm();
     const untouched = [p.sent(), p.errors.length];
     const seasonSet = !!p.set('s1') || !!p.set('s2');
@@ -774,7 +776,7 @@ const scenarios = {
   },
 
   async keepPartFails() {
-    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, pick: 's3' });
     p.tick('s2', true);
     p.replies['postForm /api/media/s2/keep'] = () => Promise.reject(new Error('no'));
     p.reload(seasonsOf({ keep: FOREVER }, null, { keep: until(30) }));
@@ -788,7 +790,7 @@ const scenarios = {
   },
 
   async keepUndoRetired() {
-    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, pick: 's3' });
     await p.confirm();
     p.reload(seasonsOf({ keep: FOREVER }, null, { keep: until(30) }));
     press(p, 'show:77', 'keep', '30 days');
@@ -796,9 +798,9 @@ const scenarios = {
     p.tick('s2', false);
     p.tick('s3', false);
     await p.confirm();
-    const always = await keepDialog({ seasons: SEASONS, seasonId: 's3', duration: 'forever' });
+    const always = await keepDialog({ seasons: SEASONS, pick: 's3', duration: 'forever' });
     await always.confirm();
-    const plain = await keepDialog({ seasons: seasonsOf(null, null), seasonId: '', duration: 'forever' });
+    const plain = await keepDialog({ seasons: seasonsOf(null, null), pick: '', duration: 'forever' });
     plain.tick('s2', true);
     await plain.confirm();
     plain.toasts[0].action.onClick();
@@ -808,25 +810,25 @@ const scenarios = {
 
   async keepSaysWhatItRead() {
     const out = {};
-    const one = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, { keep: until(5) }, null), seasonId: '' });
+    const one = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, { keep: until(5) }, null), pick: '' });
     one.tick('s3', true);
     click(one.doc, one.set('s1'));
     one.tick('s2', false);
     await one.confirm();
     out.seasons = one.posts();
-    const all = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, null), seasonId: '' });
+    const all = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, null), pick: '' });
     all.tick('all', true);
     await all.confirm();
     out.all = all.posts();
-    const end = await keepDialog({ showKept: until(12), seasons: seasonsOf({ keep: until(12) }, null), seasonId: '' });
+    const end = await keepDialog({ showKept: until(12), seasons: seasonsOf({ keep: until(12) }, null), pick: '' });
     end.tick('s2', false);
     await end.confirm();
     out.end = end.posts();
-    const none = await keepDialog({ showKept: until(12), seasons: seasonsOf({ keep: until(12) }, null), seasonId: '' });
+    const none = await keepDialog({ showKept: until(12), seasons: seasonsOf({ keep: until(12) }, null), pick: '' });
     click(none.doc, none.button('keep-dialog-remove'));
     await settle();
     out.removeAll = none.posts();
-    const own = await keepDialog({ seasons: seasonsOf({ keep: until(5) }, null), seasonId: '' });
+    const own = await keepDialog({ seasons: seasonsOf({ keep: until(5) }, null), pick: '' });
     click(own.doc, own.button('keep-dialog-remove'));
     await settle();
     out.removeOwn = own.posts();
@@ -845,12 +847,12 @@ const scenarios = {
       return { sent: p.posts().length, errors: p.errors, phases: p.phases, told: p.told(), ...p.state() };
     };
     const out = {
-      season: await run({ seasons: seasonsOf({ keep: until(5) }, null, null), seasonId: 's2' }, 'postForm /api/media/s2/keep', (p) => p.tick('s1', false)),
-      all: await run({ seasons: seasonsOf(null, null, null), seasonId: '' }, 'post /api/show/77/keep', (p) => p.tick('all', true)),
-      end: await run({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null, null), seasonId: '' }, 'post /api/show/77/remove', (p) => p.tick('s3', false)),
-      drop: await run({ seasons: seasonsOf({ keep: until(5) }, { keep: until(5) }, null), seasonId: '' }, 'post /api/media/s1/unprotect', (p) => p.tick('s1', false)),
+      season: await run({ seasons: seasonsOf({ keep: until(5) }, null, null), pick: 's2' }, 'postForm /api/media/s2/keep', (p) => p.tick('s1', false)),
+      all: await run({ seasons: seasonsOf(null, null, null), pick: '' }, 'post /api/show/77/keep', (p) => p.tick('all', true)),
+      end: await run({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null, null), pick: '' }, 'post /api/show/77/remove', (p) => p.tick('s3', false)),
+      drop: await run({ seasons: seasonsOf({ keep: until(5) }, { keep: until(5) }, null), pick: '' }, 'post /api/media/s1/unprotect', (p) => p.tick('s1', false)),
     };
-    const rm = await keepDialog({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null, null), seasonId: '' });
+    const rm = await keepDialog({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null, null), pick: '' });
     rm.replies['post /api/show/77/remove'] = keepChanged;
     rm.reload(now);
     click(rm.doc, rm.button('keep-dialog-remove'));
@@ -938,7 +940,7 @@ const scenarios = {
     film.serve(ROWS);
     press(film, 'id:m1', 'keep', '30 days');
     await settle();
-    const season = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
+    const season = await keepDialog({ seasons: SEASONS, pick: 's3' });
     await season.confirm();
     return { film: await run(film), season: await run(season) };
   },
@@ -970,7 +972,7 @@ const scenarios = {
   },
 
   async seasonUndone() {
-    const p = await keepDialog({ seasons: seasonsOf(null, null), seasonId: '' });
+    const p = await keepDialog({ seasons: seasonsOf(null, null), pick: '' });
     p.tick('s2', true);
     await p.confirm();
     p.toasts[0].action.onClick();
@@ -979,13 +981,13 @@ const scenarios = {
   },
 
   async seasonUndoChangedMeanwhile() {
-    const p = await keepDialog({ seasons: seasonsOf(null, null), seasonId: '' });
+    const p = await keepDialog({ seasons: seasonsOf(null, null), pick: '' });
     p.tick('s2', true);
     await p.confirm();
     p.replies['post /api/media/s2/unprotect'] = keepChanged;
     p.toasts[0].action.onClick();
     await settle();
-    const unsaid = await keepDialog({ seasons: seasonsOf(null, null), seasonId: '' });
+    const unsaid = await keepDialog({ seasons: seasonsOf(null, null), pick: '' });
     unsaid.tick('s2', true);
     unsaid.replies['postForm /api/media/s2/keep'] = () => Promise.resolve({ ok: true });
     await unsaid.confirm();
@@ -1001,7 +1003,7 @@ const scenarios = {
       ['all', null, (p) => p.tick('all', true)],
       ['show', FOREVER, (p) => p.tick('s3', false)],
     ]) {
-      const p = await keepDialog({ seasons: seasonsOf(null, null, null), seasonId: 's1' });
+      const p = await keepDialog({ seasons: seasonsOf(null, null, null), pick: 's1' });
       await p.confirm();
       p.replies['get /api/show/77/seasons'] = () => Promise.resolve({ show_title: 'Night Shift', show_kept: showKept, seasons: kept });
       const reply = deferred();
@@ -1012,7 +1014,7 @@ const scenarios = {
       await p.confirm();
       out[name] = p.toasts[0].dismissed;
     }
-    const removeAll = await keepDialog({ seasons: seasonsOf(null, null), seasonId: 's1' });
+    const removeAll = await keepDialog({ seasons: seasonsOf(null, null), pick: 's1' });
     await removeAll.confirm();
     removeAll.reload(seasonsOf({ keep: until(30) }, null));
     await removeAll.reopen();
@@ -1038,7 +1040,7 @@ const scenarios = {
   },
 
   async undoWithTheDialogOpen() {
-    const p = await keepDialog({ seasons: seasonsOf(null, null), seasonId: 's1' });
+    const p = await keepDialog({ seasons: seasonsOf(null, null), pick: 's1' });
     await p.confirm();
     p.reload(seasonsOf({ keep: until(30) }, null));
     await p.reopen();
@@ -1060,7 +1062,7 @@ const scenarios = {
   },
 
   async undoWaitsForASave() {
-    const p = await keepDialog({ seasons: seasonsOf(null, null), seasonId: 's1' });
+    const p = await keepDialog({ seasons: seasonsOf(null, null), pick: 's1' });
     await p.confirm();
     p.reload(seasonsOf({ keep: until(30) }, null));
     await p.reopen();
@@ -1077,7 +1079,7 @@ const scenarios = {
   },
 
   async removeAllWaitsForAnUndo() {
-    const p = await keepDialog({ seasons: seasonsOf(null, null), seasonId: 's1' });
+    const p = await keepDialog({ seasons: seasonsOf(null, null), pick: 's1' });
     await p.confirm();
     p.reload(seasonsOf({ keep: until(30) }, { keep: until(30) }));
     await p.reopen();
@@ -1096,7 +1098,7 @@ const scenarios = {
   },
 
   async undoAnnouncedAtOnce() {
-    const p = await keepDialog({ seasons: seasonsOf(null, null), seasonId: 's1' });
+    const p = await keepDialog({ seasons: seasonsOf(null, null), pick: 's1' });
     await p.confirm();
     await p.reopen();
     p.replies['postForm /api/media/s2/keep'] = () => deferred().promise;
@@ -1109,12 +1111,12 @@ const scenarios = {
   },
 
   async clickedUnfocused() {
-    const p = await keepDialog({ seasons: seasonsOf({ keep: until(30) }, null), seasonId: 's2' });
+    const p = await keepDialog({ seasons: seasonsOf({ keep: until(30) }, null), pick: 's2' });
     p.replies['postForm /api/media/s2/keep'] = () => deferred().promise;
     p.doc.body.focus();
     click(p.doc, p.button('keep-dialog-confirm'));
     const keep = p.doc.activeElement.id;
-    const r = await keepDialog({ seasons: seasonsOf({ keep: until(30) }, null), seasonId: 's2' });
+    const r = await keepDialog({ seasons: seasonsOf({ keep: until(30) }, null), pick: 's2' });
     r.doc.body.focus();
     r.answerConfirm(false);
     click(r.doc, r.button('keep-dialog-remove'));
@@ -1132,11 +1134,11 @@ const scenarios = {
       await settle();
       return ids;
     };
-    const none = { seasons: seasonsOf(null, null), seasonId: '' };
+    const none = { seasons: seasonsOf(null, null), pick: '' };
     return {
       some: await announced(none, async (d) => { d.tick('s2', true); await d.confirm(); d.toasts[0].action.onClick(); }),
       show: await announced(none, async (d) => { d.tick('all', true); await d.confirm(); }),
-      end: await announced({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null), seasonId: '' },
+      end: await announced({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null), pick: '' },
         async (d) => { click(d.doc, d.button('keep-dialog-remove')); }),
     };
   },
@@ -1178,11 +1180,11 @@ const scenarios = {
   },
 
   async failedKeepDropsNothing() {
-    const p = await keepDialog({ seasons: seasonsOf({ keep: until(5) }, null), seasonId: 's2' });
+    const p = await keepDialog({ seasons: seasonsOf({ keep: until(5) }, null), pick: 's2' });
     p.tick('s1', false);
     p.replies['postForm /api/media/s2/keep'] = serverError;
     await p.confirm();
-    const show = await keepDialog({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null, null), seasonId: '' });
+    const show = await keepDialog({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null, null), pick: '' });
     show.tick('s3', false);
     show.replies['post /api/show/77/remove'] = serverError;
     await show.confirm();
@@ -1192,15 +1194,15 @@ const scenarios = {
   },
 
   async partSavedIsAnnounced() {
-    const p = await keepDialog({ seasons: seasonsOf(null, null), seasonId: 's1' });
+    const p = await keepDialog({ seasons: seasonsOf(null, null), pick: 's1' });
     p.tick('s2', true);
     p.replies['postForm /api/media/s2/keep'] = serverError;
     await p.confirm();
-    const rm = await keepDialog({ seasons: seasonsOf({ keep: until(5) }, { keep: until(5) }), seasonId: '' });
+    const rm = await keepDialog({ seasons: seasonsOf({ keep: until(5) }, { keep: until(5) }), pick: '' });
     rm.replies['post /api/media/s2/unprotect'] = serverError;
     click(rm.doc, rm.button('keep-dialog-remove'));
     await settle();
-    const no = await keepDialog({ seasons: seasonsOf({ keep: until(5) }, null), seasonId: '' });
+    const no = await keepDialog({ seasons: seasonsOf({ keep: until(5) }, null), pick: '' });
     no.replies['post /api/media/s1/unprotect'] = serverError;
     click(no.doc, no.button('keep-dialog-remove'));
     await settle();
@@ -1210,13 +1212,13 @@ const scenarios = {
 
   async keepShowShortened() {
     const seasons = seasonsOf({ keep: FOREVER }, { keep: until(90) }, { keep: OWN_FOREVER }, { keep: until(3) }, null);
-    const p = await keepDialog({ showKept: FOREVER, seasons, seasonId: '', duration: '7 days' });
+    const p = await keepDialog({ showKept: FOREVER, seasons, pick: '', duration: '7 days' });
     click(p.doc, p.set('all'));
     await p.confirm();
-    const days = await keepDialog({ showKept: until(60), seasons: seasonsOf({ keep: until(60) }, { keep: until(40) }, { keep: until(7) }), seasonId: '', duration: '7 days' });
+    const days = await keepDialog({ showKept: until(60), seasons: seasonsOf({ keep: until(60) }, { keep: until(40) }, { keep: until(7) }), pick: '', duration: '7 days' });
     click(days.doc, days.set('all'));
     await days.confirm();
-    const own = await keepDialog({ showKept: FOREVER, seasons: seasonsOf({ keep: OWN_FOREVER }), seasonId: '', duration: '7 days' });
+    const own = await keepDialog({ showKept: FOREVER, seasons: seasonsOf({ keep: OWN_FOREVER }), pick: '', duration: '7 days' });
     click(own.doc, own.set('all'));
     await own.confirm();
     return { forever: p.sent(), told: p.told(), days: days.sent(), own: [own.sent(), own.errors] };
@@ -1353,7 +1355,7 @@ const scenarios = {
 
   // The read that fails after a keep of some of a show's seasons says nothing of the others.
   async showKeepThenReadFails() {
-    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, pick: 's3' });
     p.failReads();
     await p.confirm();
     return { kept: keptNow(p, 'show:77'), del: adminOf(p, 'show:77').delete, busy: look(p, 'show:77').busy };

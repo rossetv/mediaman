@@ -329,7 +329,7 @@ def test_the_way_to_what_you_like_promises_own_picks_only_where_they_can_be_made
         "off": "What you like",
         "paused": "What you like",
     }
-    assert {tuple(v["went"]) for v in out.values()} == {("profile/taste",)}
+    assert {tuple(c["from"] for c in v["checkins"]) for v in out.values()} == {("link",)}
     # Not the thumb a card is liked with: this tunes the picks, it likes none of them.
     assert {v["icon"] for v in out.values()} == {"#i-sliders"}
 

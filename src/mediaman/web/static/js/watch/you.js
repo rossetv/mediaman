@@ -15,7 +15,7 @@
  *                                *title* and *body* are words, or give them for *to*
  *   MM.you.insert(html)          puts a group's fragment in the pane and gives back its root
  *   mm:you-shown, mm:you-hidden  on document, with detail {group, view}, view being the path
- *   MMTaste.openCheckin({from, at})
+ *   MMTaste.openCheckin({from})
  *                                opens What you like, the check-in over Watch, loading it first:
  *                                profile/taste, as a path, a link or a row of the pane, opens it too
  *   MM.history.address           {read(), write(params, 'push'|'replace')}: Activity's filters, in h
