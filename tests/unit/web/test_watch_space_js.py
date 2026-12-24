@@ -407,6 +407,13 @@ def test_the_question_before_a_delete_names_what_the_library_holds_and_only_that
     assert body["shown"]["13"] == {"season": 3, "bytes": 10 * 1024**3}
 
 
+def test_a_yes_deletes_what_was_named_though_the_row_was_drawn_again_meanwhile():
+    out = _run("deleteConfirmedAfterTheRowWasDrawnAgain")
+    assert out["redrawn"] is True
+    assert out["posts"] == [["/api/media/11/delete", ["12"], ["11", "12"]]]
+    assert out["toasts"] == ["Deleted Dockside."]
+
+
 @pytest.mark.parametrize(
     ("scenario", "said"),
     [

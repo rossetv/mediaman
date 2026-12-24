@@ -853,16 +853,19 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
         return run(go)
 
-    def slow_reading(seconds: float) -> Response:
-        """The next reading of the disks takes *seconds*, as the first does on some servers."""
+    held = threading.Event()
+
+    def hold_reading() -> Response:
+        """Hold the next reading of the disks until released, as a slow server's first one lasts."""
         from mediaman.web.routes.dashboard import _data as dashboard_data
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             real = dashboard_data.available
+            held.clear()
 
             def late(*args: Any, **kwargs: Any) -> Any:
                 dashboard_data.available = real
-                time.sleep(seconds)
+                held.wait(60)
                 return real(*args, **kwargs)
 
             dashboard_data.available = late
@@ -870,8 +873,13 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
         return run(go)
 
+    def release_reading() -> JSONResponse:
+        held.set()  # not through run(), which would forget the reading under way
+        return JSONResponse({})
+
     app.add_api_route("/_watch/season", season, methods=["GET"])
-    app.add_api_route("/_watch/slow_reading", slow_reading, methods=["GET"])
+    app.add_api_route("/_watch/hold_reading", hold_reading, methods=["GET"])
+    app.add_api_route("/_watch/release_reading", release_reading, methods=["GET"])
     app.add_api_route("/_watch/plex_tv", plex_tv, methods=["GET"])
     app.add_api_route("/_watch/download", download, methods=["GET"])
     app.add_api_route("/_watch/play", play, methods=["GET"])

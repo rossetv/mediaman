@@ -2115,6 +2115,7 @@
     slot.style.setProperty('--i', i);
     slot.__key = keyOf(item);
     slot.__json = JSON.stringify(item);
+    slot.__ids = item.media_ids || [];
     slot.append(heavyRow(k, item, max));
     if (item.tag !== 'kept' && (item.media_ids || []).length) {
       var del = el('button', 'space-heavy__del');
@@ -2376,13 +2377,24 @@
       confirmLabel: 'Delete',
       confirmVariant: 'danger'
     }).then(function (ok) {
-      if (!ok || !slot.isConnected) { if (del && del.isConnected) del.focus({ preventScroll: true }); return; }
+      if (!ok) { if (del && del.isConnected) del.focus({ preventScroll: true }); return; }
+      /* The row may have been drawn again since it was pressed, even under another season's id:
+         what is said goes to the one standing for the title now. */
+      function standing() {
+        var rows = toArray(panes.storage.querySelectorAll('.space-layer:not(.is-off) .space-heavy__slot'));
+        slot = rows.filter(function (x) {
+          return !x.__going && x.__ids.some(function (id) { return ids.indexOf(id) >= 0; });
+        })[0] || slot;
+        del = slot.querySelector('.space-heavy__del');
+      }
+      standing();
       busyRow(slot, true);
-      var list = slot.parentNode;
       ids.forEach(function (id) { adminSays('busy', id); });
       function leave() {
+        standing();
+        var list = slot.parentNode;
         ids.forEach(function (id) { adminSays('done', id); });
-        forget(k, keyOf(item));
+        forget(k, slot.__key);
         var lost = slot.contains(document.activeElement) || document.activeElement === document.body;
         var beside = keyBeside(slot, []);
         if (slot.isConnected && !slot.__going) slotLeaves(slot);
@@ -2401,11 +2413,12 @@
           core.sayNotDeleted(item.title, err);
           return;
         }
+        standing();
         // The seasons the server deleted before it stopped are not to be asked again.
         var gone = (err && err.data && err.data.deleted) || [];
         ids.forEach(function (id) { adminSays(gone.indexOf(String(id)) >= 0 ? 'done' : 'failed', id); });
         busyRow(slot, false);
-        if (gone.length) forget(k, keyOf(item));
+        if (gone.length) forget(k, slot.__key);
         // Should the row go with the refresh, the focus passes on from it.
         if (del && del.isConnected && (backedOut(err) || document.activeElement === document.body)) del.focus({ preventScroll: true });
         if (slot.isConnected && document.activeElement === document.body) slot.querySelector('.space-heavy__row').focus({ preventScroll: true });

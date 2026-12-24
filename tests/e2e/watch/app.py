@@ -108,9 +108,12 @@ class WatchApp:
         """One more season of *show*, which no page is told of."""
         self._call("/_watch/season", show=show)
 
-    def slow_reading(self, seconds: float) -> None:
-        """Have the next reading of the disks take *seconds*."""
-        self._call("/_watch/slow_reading", seconds=seconds)
+    def hold_reading(self) -> None:
+        """Hold the next reading of the disks until ``release_reading``."""
+        self._call("/_watch/hold_reading")
+
+    def release_reading(self) -> None:
+        self._call("/_watch/release_reading")
 
     def stop_link(self, email: str, what: str = "weekly") -> str:
         """The address that a mail to *email* ends with, which stops the mails of *what*."""

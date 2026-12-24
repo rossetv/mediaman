@@ -980,6 +980,28 @@ scenarios.deleteAsksWhatIsThereNow = async () => {
   return { waiting, asked: p.asked.map((a) => a.body), posts: p.posts().filter((c) => c[1].endsWith('/delete')) };
 };
 
+/* A poll draws the row again, under a new season's id, while the question is open. */
+scenarios.deleteConfirmedAfterTheRowWasDrawnAgain = async () => {
+  const show = (first, ids) => heavyItem(first, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ids, seasons: ids.length });
+  const p = await page((s) => { s.heavy.tv = [show(11, ['11', '12'])]; });
+  let yes;
+  p.answers.push(new Promise((resolve) => { yes = resolve; }));
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="tv"]'));
+  await settled(p);
+  const row = p.one('.space-heavy__slot');
+  await p.click(p.one('.space-heavy__del'));
+  p.server.heavy.tv = [show(13, ['13', '11', '12'])];
+  p.server.stats.lines = 2;
+  await p.later(15000);
+  await settled(p);
+  const redrawn = !row.isConnected;
+  yes(true);
+  await settle();
+  await settled(p);
+  return { redrawn, posts: p.posts().filter((c) => c[1].endsWith('/delete')).map((c) => [c[1], c[2].seasons, Object.keys(c[2].shown)]), toasts: p.toasts.map((t) => t.message) };
+};
+
 /* What the row then says, what was asked of the person and what was posted. */
 async function pressedInVain(setup, then = async () => {}) {
   const p = await page((s) => { s.heavy.movie = [heavyItem(1, 'Sundial')]; });

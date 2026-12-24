@@ -1356,6 +1356,7 @@ def test_storage_a_season_come_since_the_list_is_in_the_question_before_a_delete
 ) -> None:
     page = _open(browser, watch_state)
     try:
+        sent = _deletes_answer(page, [])
         _panel(page)
         page.click(".space-cat[data-k='tv']")
         rows = ".space-layer[data-layer='tv'] .space-heavy__slot.can-delete"
@@ -1364,11 +1365,18 @@ def test_storage_a_season_come_since_the_list_is_in_the_question_before_a_delete
         slot = page.locator(rows).first
         show = slot.locator(".space-heavy__row b").inner_text()
         listed = int(re.search(r"(\d+) season", slot.inner_text())[1])  # type: ignore[index]
+        row = slot.element_handle()
         watch_state.add_season(show)
         slot.hover()
         slot.locator(".space-heavy__del").click()
         page.wait_for_selector(".ui-confirm-card")
         assert f"all {listed + 1} seasons" in _text(page, ".ui-confirm-card")
+        page.clock.run_for(16_000)  # a poll, which draws the row again under the question
+        page.wait_for_function("row => !row.isConnected", arg=row)
+        page.click(".ui-confirm-card .btn--danger")
+        page.wait_for_selector(f".ui-toast:has-text('Deleted {show}.')")
+        (body,) = sent
+        assert len(body["shown"]) == listed + 1
         assert page.errors == []  # type: ignore[attr-defined]
     finally:
         capture.close(page)
@@ -1377,24 +1385,25 @@ def test_storage_a_season_come_since_the_list_is_in_the_question_before_a_delete
 def test_storage_lists_whose_first_reading_is_slow_load_on_and_then_fill(
     browser: Any, watch_state: WatchApp
 ) -> None:
-    # Past the 5 s an ask waits, and past the quiet the page's load is told by.
-    watch_state.slow_reading(12)
-    page = _open(browser, watch_state, clock=False)
+    watch_state.hold_reading()
     try:
-        page.evaluate(
-            """() => new MutationObserver(() => {
-                if (/Couldn.t load/.test(document.querySelector('.space').textContent))
-                    window.saidItCouldNot = true;
-            }).observe(document.querySelector('.space'), {subtree: true, childList: true,
-                characterData: true})"""
-        )
-        page.click(".space-meter")
-        page.click("#space-tab-reclaimable")
-        page.wait_for_selector("#space-reclaimable .space-item", timeout=40_000)
-        assert page.evaluate("() => !!window.saidItCouldNot") is False
-        assert page.errors == []  # type: ignore[attr-defined]
+        page = _open(browser, watch_state, clock=False)
+        try:
+            # Refused, as the reading is held: the list is now one that did not come.
+            with page.expect_response(
+                lambda got: "/api/dashboard/reclaimable" in got.url and got.status == 503
+            ):
+                page.click(".space-meter")
+                page.click("#space-tab-reclaimable")
+            page.wait_for_selector("#space-reclaimable .space-skel")
+            assert "Couldn’t load" not in _text(page, ".space")
+            watch_state.release_reading()
+            page.wait_for_selector("#space-reclaimable .space-item")
+            assert page.errors == []  # type: ignore[attr-defined]
+        finally:
+            capture.close(page)
     finally:
-        capture.close(page)
+        watch_state.release_reading()
 
 
 def test_storage_a_list_at_its_end_stays_whole_above_the_toast_of_a_delete(
