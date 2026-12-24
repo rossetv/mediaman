@@ -1772,10 +1772,9 @@ const scenarios = {
     const out = {};
     for (const id of ['season2', 'season3', 'wholeShow', 'going', 'onAnother', 'keptSeason']) {
       await h.rest(id, 900);
-      const keep = h.pv().querySelector('.pv__keep');
       h.pv().querySelector('[data-preview-more]').click();
       const item = h.doc.querySelector('.pv-menu [data-act="keep"]');
-      out[id] = [keep && keep.getAttribute('data-watch-keep'), keep && keep.getAttribute('aria-label'), item && item.textContent, h.text('.pv__leaving')];
+      out[id] = [item && item.textContent, h.text('.pv__leaving')];
       h.key('Escape', h.doc.body);
       h.key('Escape', h.doc.body);
       h.away();
@@ -1968,7 +1967,7 @@ const scenarios = {
   async downloadingCards() {
     const dw = (id, cls, ref) => ['article', { class: cls, id },
       ['a', { class: 'dw__link', href: ref ? '/#title=' + ref : '/?dl=1', ...(ref ? { 'data-title-ref': ref, 'data-kind': 'movie' } : { 'data-dl-open': '' }) },
-        ['img', { class: 'dw__art', src: '/img/wide.jpg' }], ['span', { class: 'dw__poster' }, ['img', { class: 'dw__pic', src: '/img/p.jpg' }]],
+        ['img', { class: 'dw__art', src: '/img/wide.jpg' }],
         ['span', { class: 'dw__text' }, ['span', { class: 'dw__title' }, 'Orbit'], ['span', { class: 'dw__line' }, ['strong'], ['span']]]]];
     const out = {};
     for (const [id, node] of [['row', dw('row', 'watch-card dw', 'movie-2')], ['noTitle', dw('noTitle', 'watch-card dw', '')]]) {

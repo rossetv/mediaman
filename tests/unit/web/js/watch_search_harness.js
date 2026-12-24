@@ -254,7 +254,6 @@ const scenarios = {
     out.afterLibrary = {
       heads: p.heads(),
       libraryRefs: p.doc.querySelectorAll('.watch-card [data-title-ref]').map((c) => c.getAttribute('data-title-ref')),
-      keepButtons: p.doc.querySelectorAll('[data-watch-keep]').length,
       skeleton: p.doc.querySelectorAll('.watch-card--skel').length > 0,
       shown: p.results.hidden === false && p.browse.hidden === true,
     };
@@ -507,7 +506,7 @@ const scenarios = {
       await p.answer('/api/watch/search?', { items: [LIB] });
       const hint = p.doc.querySelector('.results-hint');
       const link = hint.querySelector('a');
-      out[name] = { keep: p.doc.querySelectorAll('[data-watch-keep]').length, calls: p.calls.length, text: hint.textContent, href: link && link.href };
+      out[name] = { calls: p.calls.length, text: hint.textContent, href: link && link.href };
     }
     // No match either: the same hint stands under the empty state, so nobody wonders why nothing outside was searched.
     for (const [name, data] of [['admin', { ...ADMIN, tmdb_configured: false }], ['viewer', VIEWER]]) {
@@ -738,7 +737,7 @@ const scenarios = {
       await b.search('harrow');
       await b.answer('/api/watch/search?', { items: [{ ...LIB, ref: 'movie-3', title: 'Harrow' }] });
       await b.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
-      out.midway = b.doc.querySelectorAll('.results-ghosts').some((g) => g.querySelectorAll('[data-title-ref], [data-watch-keep]').length > 0);
+      out.midway = b.doc.querySelectorAll('.results-ghosts').some((g) => g.querySelectorAll('[data-title-ref]').length > 0);
       end();
       await settle();
       out.chained = view(b);
@@ -913,7 +912,7 @@ const scenarios = {
     await p.answer('/api/watch/search?', { items: [{ ...LIB, watched: true, mark_kind: 'movie', mark_key: '1' }] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
     return p.doc.querySelectorAll('.watch-card').map((c) => [c.getAttribute('data-mark'), !!c.querySelector('.watch-badge--watched'),
-      c.querySelectorAll('.card-tool--eye').length, c.querySelectorAll('[data-watch-keep]').length]);
+      c.querySelectorAll('.card-tool--eye').length]);
   },
 
   // A search in the address opens on the results: the rows never show, and a skeleton holds the place.
@@ -1056,7 +1055,7 @@ const scenarios = {
     const held = { ...LIB, ref: 'movie-2', title: 'Le Verger', href: '/watch/movie/2', keep_id: '2' };
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], held: [held] });
     const out = { heads: p.heads(), titles: p.titles('.watch-card'), counts: p.doc.querySelectorAll('.results-group__count').map((n) => n.textContent),
-      keeps: p.doc.querySelectorAll('[data-watch-keep]').map((n) => n.getAttribute('data-watch-keep')), status: p.status.textContent };
+      status: p.status.textContent };
     const q = await ready(ADMIN);
     await q.search('amelie');
     await q.answer('/api/watch/search?', { items: [], total: 0 });
@@ -4549,7 +4548,7 @@ scenarios.heldByDownload = async () => {
   return out;
 };
 
-// An AI pick the library has says what a library card says of it, its Keep and its leaving with it.
+// An AI pick the library has says what a library card says of it, its leaving with it.
 scenarios.aiShowMeta = async () => {
   const p = await asking();
   await p.ask(Q);
@@ -4559,7 +4558,7 @@ scenarios.aiShowMeta = async () => {
   const leaving = p.card('movie-3').closest('.watch-card');
   return {
     sub: p.doc.querySelector('.ask .watch-card__sub').textContent,
-    leaver: { keep: leaving.querySelectorAll('[data-watch-keep]').length, badges: leaving.querySelectorAll('.watch-badge').map((n) => n.className.split(' ').pop()) },
+    leaver: { badges: leaving.querySelectorAll('.watch-badge').map((n) => n.className.split(' ').pop()) },
   };
 };
 

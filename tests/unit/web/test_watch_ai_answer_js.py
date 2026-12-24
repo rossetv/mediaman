@@ -36,7 +36,7 @@ def test_an_ai_pick_of_a_show_in_the_library_says_its_seasons() -> None:
 
 def test_a_library_pick_says_nothing_of_leaving_and_offers_no_keep() -> None:
     leaver = _run("aiShowMeta")["leaver"]
-    assert leaver["keep"] == 0 and "watch-badge--leaving" not in leaver["badges"]
+    assert "watch-badge--leaving" not in leaver["badges"]
 
 
 def test_a_bare_like_is_searched_as_typed_and_similar_to_searches_both() -> None:

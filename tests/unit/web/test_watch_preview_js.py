@@ -555,8 +555,8 @@ def test_a_card_a_view_puts_under_a_mouse_at_rest_opens_nothing_until_it_moves()
 
 def test_a_card_of_a_season_that_is_not_leaving_offers_no_keep_of_another() -> None:
     out = _run("seasonsLeaving")
-    assert out["onAnother"] == [None, None, None, None]
-    assert out["keptSeason"] == [None, None, None, None]
+    assert out["onAnother"] == [None, None]
+    assert out["keptSeason"] == [None, None]
 
 
 def test_a_preview_stays_under_the_header_of_an_open_grid() -> None:

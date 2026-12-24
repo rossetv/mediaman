@@ -596,14 +596,6 @@ def test_a_persons_card_goes_with_the_title_it_stands_on() -> None:
     assert out["closed"] == [True, False]
 
 
-SECOND = ["3020", "Keep Brightwater, Season 2", "Season 2 leaves in 9 days."]
-THIRD = ["3030", "Keep Brightwater, Season 3", "Season 3 leaves in 2 days."]
-
-
-def _keeps(shown: list) -> list:
-    return [*shown[:2], shown[2] and shown[2].split(" Keep")[0]]
-
-
 def test_the_director_leads_to_their_titles_and_back() -> None:
     assert _run("directorLink") == {
         "text": "DirectorAda Rimmington",

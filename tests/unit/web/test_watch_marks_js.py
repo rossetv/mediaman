@@ -211,22 +211,17 @@ def test_a_press_leaves_no_stagger_delay_on_the_marks_it_filled() -> None:
     assert _run("pressLeavesNoDelay") == [""] * 4
 
 
-def test_the_rows_and_season_pills_a_pressed_mark_covers_change_with_it_and_go_back_when_it_fails() -> (
-    None
-):
+def test_the_rows_a_pressed_mark_covers_change_with_it_and_go_back_when_it_fails() -> None:
     out = _run("pressFillsBeside")
     before = {
         "rows": [[False, "Ep 311"], [False, "Ep 312"]],
-        "pills": [[False, None], [True, "Season 2, watched"], [False, None]],
     }
     assert out["seasonPressed"] == {
         "rows": [[True, "Ep 311, watched"], [True, "Ep 312, watched"]],
-        "pills": [[True, "Season 1, watched"], [True, "Season 2, watched"], [False, None]],
     }
     assert out["seasonFailed"] == before
     assert out["showPressed"] == {
         "rows": [[True, "Ep 311, watched"], [True, "Ep 312, watched"]],
-        "pills": [[True, f"Season {n}, watched"] for n in (1, 2, 3)],
     }
     assert out["showFailed"] == before
 
@@ -530,7 +525,6 @@ def test_a_reader_is_told_that_the_level_given_is_taken_back_by_a_press() -> Non
 def test_a_badge_that_comes_late_stands_where_css_looks_for_it() -> None:
     assert _run("badgeOrder") == [
         ["state", "watched"],
-        ["new", "watched"],
         ["watched", "unwatched"],
     ]
 

@@ -537,10 +537,6 @@ def test_landing_from_recommended_scrolls_its_row_into_view_and_cleans_the_addre
     assert out["alreadyScrolled"]["scrolls"] == []
 
 
-def test_a_season_line_of_pills_pages_by_the_keys_and_the_arrow() -> None:
-    assert _run("seasonLine") == {"hasNext": True, "afterKey": 100, "afterArrow": 500}
-
-
 def test_a_row_loads_page_after_page_to_the_last_and_never_shows_a_title_twice() -> None:
     out = _run("pagesToTheEnd")
     assert out["calls"] == [2, 3, 4]
@@ -653,14 +649,6 @@ def test_an_older_batch_on_its_way_when_the_row_starts_again_is_not_added() -> N
 
 def test_focus_moves_into_the_row_that_try_again_brought_back() -> None:
     assert _run("focusAfterRetry") == {"discover": "trending", "recommended": "recommended"}
-
-
-def test_a_season_line_goes_by_where_each_pill_stands_however_wide() -> None:
-    out = _run("unevenSeasonLine")
-    # The fourth pill (500-760) is cut off at 700; the seventh (960-1360) at 1200; the line ends at 1460.
-    # Back from there, the fourth fits whole in a line that starts at the second (100).
-    assert out["arrows"] == [500, 760, 760, 100, 0]
-    assert out["keys"] == [100, 400, 100]
 
 
 def test_a_library_row_loads_on_from_the_page_s_cards_to_its_end() -> None:

@@ -17,9 +17,6 @@
   .watch-card.has-tool-row.has-three-tools .watch-card__sub { padding-right: 86px; }
 }
 
-/* What an outlined thumb is filled with: the surface it stands on. */
-.ttl { --card-rest: var(--s1); }
-
 /* Level with the caption's first line, at its end. The percentage is of the card's width, so it
    finds the poster's foot at every size. */
 .card-tools {

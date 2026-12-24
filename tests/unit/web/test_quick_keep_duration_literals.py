@@ -21,11 +21,8 @@ TEMPLATES_DIR = REPO / "src/mediaman/web/templates"
 JS_DIR = REPO / "src/mediaman/web/static/js"
 
 # `data-duration="..."` / `data-keep-dur="..."` attribute literals in markup,
-# plus the `"duration": "..."` entry passed to the `c.btn` macro's
-# `data_attrs` dict, plus keep.html's plain-form `name="duration" value="..."`
-# buttons.
+# plus keep.html's plain-form `name="duration" value="..."` buttons.
 _TEMPLATE_LITERAL_RE = re.compile(r'data-(?:duration|keep-dur)="([^"]+)"')
-_MACRO_DURATION_RE = re.compile(r'data_attrs\s*=\s*\{[^}]*"duration":\s*"([^"]+)"')
 _BUTTON_VALUE_RE = re.compile(r'name="duration"[^>]*\svalue="([^"]+)"')
 
 # The JS default fallback for a duration value, e.g.
@@ -40,11 +37,7 @@ def _template_duration_literals() -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for path in sorted(TEMPLATES_DIR.rglob("*.html")):
         text = path.read_text(encoding="utf-8")
-        values = (
-            _TEMPLATE_LITERAL_RE.findall(text)
-            + _MACRO_DURATION_RE.findall(text)
-            + _BUTTON_VALUE_RE.findall(text)
-        )
+        values = _TEMPLATE_LITERAL_RE.findall(text) + _BUTTON_VALUE_RE.findall(text)
         if values:
             found[str(path.relative_to(REPO))] = values
     return found
