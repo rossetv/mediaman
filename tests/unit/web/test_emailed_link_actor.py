@@ -12,7 +12,6 @@ from mediaman.domain.engine import current
 from mediaman.domain.scheduled_actions import token_hash
 from mediaman.platform.crypto import generate_download_token, generate_keep_token
 from mediaman.shared.time import now_utc
-from mediaman.web.routes.download import reset_used_tokens
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
 from mediaman.web.routes.keep import _KEEP_POST_LIMITER
@@ -23,7 +22,6 @@ from tests.helpers.fake_engine import FakeEngine
 
 @pytest.fixture(autouse=True)
 def _clear():
-    reset_used_tokens()
     _DOWNLOAD_LIMITER_POST.reset()
     _KEEP_POST_LIMITER.reset()
 

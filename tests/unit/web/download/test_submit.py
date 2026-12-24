@@ -16,7 +16,7 @@ from mediaman.platform.crypto import generate_download_token, validate_poll_toke
 from mediaman.platform.db import init_db, reset_connection, set_connection
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
-from mediaman.web.routes.download import _tokens, reset_used_tokens
+from mediaman.web.routes.download import _tokens
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
 from tests.helpers.fake_engine import FakeEngine
@@ -27,7 +27,6 @@ SHOW = TitleKey("tv", 601)
 
 @pytest.fixture(autouse=True)
 def engine(monkeypatch):
-    reset_used_tokens()
     _DOWNLOAD_LIMITER_POST.reset()
     fake = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
     fake.know_movie(FILM.tmdb_id, "Dune", year=2021)
@@ -109,7 +108,6 @@ def test_a_used_link_stays_used_after_a_restart(app_factory, conn, secret_key, d
     app = _app(app_factory, conn)
     conn.close()
     reset_connection()
-    reset_used_tokens()
     reopened = init_db(str(db_path))
     set_connection(reopened)
     app.state.db = reopened
