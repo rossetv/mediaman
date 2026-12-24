@@ -215,8 +215,9 @@ def test_a_click_leaves_the_video_on_its_frame_while_the_player_is_on_its_way(
     page = home()
     _playing(page, FILM)
     _moves_on(page)
-    # Answered with nothing, the page stays as it is while its player has not come.
-    page.route(re.compile(r"/watch/play/\d+"), lambda route: route.fulfill(status=204))
+    # Held back on the window, after the page's own listeners have seen a click that leaves it.
+    # A route answering for the player loses the stop request now and then in WebKit.
+    page.evaluate("() => addEventListener('click', (e) => e.preventDefault())")
 
     page.locator(".pv .pv__picture").click()
     _until_all_stopped(page, watch_state)
