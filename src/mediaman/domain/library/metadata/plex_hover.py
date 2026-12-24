@@ -41,6 +41,9 @@ _JUST_ENDED_SECONDS = 10.0
 # Far above what two seconds of the preset weigh.
 _SEGMENT_MAX_BYTES = 4 * 1024 * 1024
 _STOPS_REMEMBERED = 64
+# A start given up unanswered may still open its session: its stop is sent again for this long.
+LATE_STOP_SECONDS = 60.0
+_LATE_REMEMBERED = 16
 HOVER_ID_PATTERN = r"^[A-Za-z0-9_-]{22,64}$"
 
 
@@ -66,6 +69,8 @@ class Hover:
     #: Empty until the start is through.
     playlist: str = ""
     last_read: float = 0.0
+    #: When its start is given up, on the manager's clock.
+    deadline: float = math.inf
     ended: bool = False
     reads: set[SegmentRead] = field(default_factory=set)
 
@@ -88,6 +93,8 @@ class HoverStreams:
         self._stops: set[threading.Thread] = set()
         # rating key -> when a hover of it that had reached Plex was last ended.
         self._just_ended: dict[str, float] = {}
+        # session id -> until when the stop of a start given up unanswered is sent again.
+        self._late: dict[str, float] = {}
         self._real_starts = 0
         self._closed = False
         manager.giving_way = self._giving_way
@@ -125,6 +132,10 @@ class HoverStreams:
                     give_back = hover.session_id
                     if give_back:
                         self._note_ended(hover)
+                        if not hover.playlist and self.now() >= hover.deadline:
+                            self._late[give_back] = self.now() + LATE_STOP_SECONDS
+                            while len(self._late) > _LATE_REMEMBERED:
+                                del self._late[next(iter(self._late))]
                     if self._live.get(hover_id) is hover:
                         del self._live[hover_id]
             if give_back:
@@ -156,6 +167,7 @@ class HoverStreams:
             )
 
         hover.rating_key = rating_key
+        hover.deadline = deadline
         hover.session_id = session_id = manager.new_session_id()
         # Short segments from the place itself: the first comes in about a second, and the
         # playlist still spans the whole title, so the browser starts at the place.
@@ -231,13 +243,18 @@ class HoverStreams:
         self._release(ended)
 
     def reap(self) -> int:
-        """End the hovers nothing has read for a while; return how many."""
+        """End the hovers nothing has read for a while, and send again the stops of the starts
+        given up unanswered; return how many hovers were ended."""
         with self._lock:
             now = self.now()
             ended = self._take(
                 lambda h: h not in self._opening and now - h.last_read >= IDLE_SECONDS
             )
+            late = list(self._late)
+            self._late = {sid: until for sid, until in self._late.items() if now < until}
         self._release(ended)
+        for session_id in late:
+            self._send_stop(session_id)
         return len(ended)
 
     def close(self) -> None:
@@ -247,6 +264,8 @@ class HoverStreams:
             ended = self._take(lambda h: True)
             # The process may end before these starts are through.
             ended += [([], h.session_id) for h in self._opening if h.session_id]
+            ended += [([], session_id) for session_id in self._late]
+            self._late.clear()
         self._release(ended)
 
     def wait(self, budget: float) -> None:

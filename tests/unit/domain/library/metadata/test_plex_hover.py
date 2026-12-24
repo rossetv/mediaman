@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 import pytest
+import requests
 
 from mediaman.domain.library.metadata import plex_stream
 from mediaman.domain.library.metadata.plex_hover import (
     IDLE_SECONDS,
+    START_SECONDS,
     HoverGone,
     HoverStreams,
     HoverTaken,
@@ -68,7 +71,19 @@ class HoverPlex:
         self.fail = False
         #: How many of the decisions to come are answered 400.
         self.refusals = 0
+        #: Set, a start is not answered in time: it is run, then the call gives up.
+        self.too_slow: Callable[[], None] | None = None
+        #: Sessions Plex has yet to open.
+        self.opening: list[str] = []
         self.master = "session/{}/base/index.m3u8"
+
+    def open_late(self) -> None:
+        """What Plex was still opening is open now."""
+        self.open.update(self.opening)
+        self.opening.clear()
+
+    def stops(self) -> int:
+        return sum(action == "stop" for action, _ in self.calls)
 
     def hold(self, action: str) -> Held:
         held = Held()
@@ -89,6 +104,10 @@ class HoverPlex:
             return FakeResponse(400)
         session = params.get("session", "")
         if path == f"{TRANSCODE}/start.m3u8":
+            if self.too_slow:
+                self.opening.append(session)
+                self.too_slow()
+                raise requests.ReadTimeout
             self.open.add(session)
             return FakeResponse(200, f"#EXTM3U\n{self.master.format(session)}\n".encode())
         if path == f"{TRANSCODE}/stop":
@@ -398,6 +417,89 @@ def test_a_start_plex_takes_too_long_over_is_given_up(hovers, plex, clock):
     hover.join()
 
     assert isinstance(hover.error, PlexError)
+
+
+def _given_up(hovers, plex, clock, n: int = 1, meanwhile: Callable[[], None] | None = None) -> None:
+    """A hover whose start Plex does not answer in time."""
+
+    def too_slow() -> None:
+        if meanwhile:
+            meanwhile()
+        clock.now += START_SECONDS + 1
+
+    plex.too_slow = too_slow
+    with pytest.raises((PlexError, HoverGone)):
+        _hover(hovers, n=n)
+    plex.too_slow = None
+    hovers.wait(5)
+
+
+@pytest.mark.parametrize("stopped_meanwhile", [False, True], ids=["waited for", "left meanwhile"])
+def test_a_session_plex_opens_after_its_start_was_given_up_is_stopped(
+    hovers, plex, clock, stopped_meanwhile
+):
+    leave = (lambda: hovers.stop("alice", _id(1))) if stopped_meanwhile else None
+    _given_up(hovers, plex, clock, meanwhile=leave)
+    plex.open_late()
+
+    clock.now += 5
+    hovers.reap()
+    hovers.wait(5)
+
+    assert plex.open == set()
+
+
+def test_the_stop_of_a_given_up_start_is_sent_again_for_about_a_minute_only(hovers, plex, clock):
+    _given_up(hovers, plex, clock)
+
+    for _ in range(14):
+        clock.now += 5
+        hovers.reap()
+    hovers.wait(5)
+    sent = plex.stops()
+    hovers.reap()
+    hovers.wait(5)
+
+    assert sent > 10
+    assert plex.stops() == sent
+
+
+def test_only_so_many_given_up_starts_are_remembered(hovers, plex, clock):
+    for n in range(20):
+        _given_up(hovers, plex, clock, n=n)
+    sent = plex.stops()
+
+    hovers.reap()
+    hovers.wait(5)
+
+    assert plex.stops() - sent == 16
+
+
+def test_shutdown_stops_a_given_up_start_once_more_and_forgets_it(hovers, plex, clock):
+    _given_up(hovers, plex, clock)
+    plex.open_late()
+
+    hovers.close()
+    hovers.wait(5)
+    assert plex.open == set()
+
+    sent = plex.stops()
+    hovers.reap()
+    hovers.wait(5)
+    assert plex.stops() == sent
+
+
+def test_a_start_plex_answered_is_not_stopped_again(hovers, plex):
+    plex.refusals = 1
+    with pytest.raises(PlexError):
+        _hover(hovers)
+    hovers.wait(5)
+    sent = plex.stops()
+
+    hovers.reap()
+    hovers.wait(5)
+
+    assert plex.stops() == sent == 1
 
 
 def test_two_segments_are_read_at_once_and_no_more_and_an_end_gives_them_up(hovers, plex):
