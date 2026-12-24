@@ -17,6 +17,7 @@
   var byId = core.byId;
   var toArray = core.toArray;
   var safePath = core.safePath;
+  var pageData = core.pageData;
 
   var DISCOVER_URL = '/api/watch/discover';
   var RECOMMENDED_URL = '/api/watch/recommended';
@@ -398,8 +399,6 @@
     button.setAttribute('data-narrow', 'In 59 min');
     return button;
   }
-
-  function noKey(payload) { return payload.my_refresh.reason === 'not_configured'; }
 
   function ownButton() { return rec && rec.section.querySelector('[data-own-refresh]'); }
 
@@ -830,7 +829,7 @@
       var taste = el('button', 'rec-line__taste');
       taste.type = 'button';
       taste.appendChild(icon('i-sliders', 'rec-line__taste-ico'));
-      taste.appendChild(el('span', 'rec-line__taste-word'));
+      taste.appendChild(el('span', 'rec-line__taste-word', 'What you like'));
       taste.appendChild(icon('i-chevron-right', 'rec-line__taste-chev'));
       taste.addEventListener('click', function () {
         if (window.MMTaste) window.MMTaste.openCheckin({ from: 'link' });
@@ -839,11 +838,6 @@
       line.appendChild(taste);
     }
     return line;
-  }
-
-  function drawTaste(line) {
-    var taste = line.querySelector('.rec-line__taste');
-    if (taste) taste.querySelector('.rec-line__taste-word').textContent = 'What you like';
   }
 
   /* While picks are made the line's words are for a screen reader alone, and others change beside
@@ -903,7 +897,6 @@
     line.classList.toggle('is-taste', state !== 'busy' && rec.payload.taste_updating === true);
     if (rec.payload.taste_updating === true) followTaste();
     waitStrips();
-    drawTaste(line);
     if (state === 'none') {
       var focused = button && document.activeElement === button;
       if (button) button.remove();
@@ -1399,11 +1392,6 @@
       if (watch.detail) watch.detail.underTitle(show);
       else show();
     });
-  }
-
-  function pageData() {
-    var island = byId('watch-page-data');
-    try { return JSON.parse(island ? island.textContent : '{}') || {}; } catch (e) { return {}; }
   }
 
   document.addEventListener('mm:title-changed', function (e) { updateBadges(e.detail); });

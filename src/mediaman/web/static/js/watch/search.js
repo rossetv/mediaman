@@ -628,11 +628,6 @@
   /* A key of an input method. Safari sends the one that ends it after the end. */
   function composing(e) { return e.isComposing || e.keyCode === 229; }
 
-  function readPageData() {
-    var node = byId('watch-page-data');
-    try { return JSON.parse(node ? node.textContent : '{}') || {}; } catch (e) { return {}; }
-  }
-
   function initSearch() {
     var input = byId('watch-search');
     var clear = byId('watch-search-clear');
@@ -649,7 +644,7 @@
     var page = byId('watch-page');
     var address = window.MMWatch.address;
     var explore = window.MMWatch.explore;
-    var data = readPageData();
+    var data = core.pageData();
     var can = data.can_download || {};
     var outTitle = 'Not in your library';
 
@@ -970,7 +965,6 @@
     function drawTonight(knows) {
       if (!evening) {
         evening = window.MMWatch.tonight.make({
-          who: knows.account,
           hidden: knows.tonightHidden,
           option: option,
           pick: pick,
