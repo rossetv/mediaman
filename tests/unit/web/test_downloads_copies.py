@@ -36,6 +36,7 @@ from mediaman.web.repository import activity
 from mediaman.web.repository.history import Filters, Viewer, history_page, viewer_for
 from mediaman.web.routes import downloads_act, downloads_copies
 from mediaman.web.routes.history import _build_item
+from tests.unit.domain.engine.conftest import home  # noqa: F401 - fixture
 from tests.unit.domain.engine.search.everyday_home import NOW, post
 from tests.unit.domain.engine.search.test_by_hand import (  # noqa: F401 - fixtures
     LARGE,
@@ -45,7 +46,6 @@ from tests.unit.domain.engine.search.test_by_hand import (  # noqa: F401 - fixtu
     _key,
     _live,
     conn,
-    home,
 )
 
 _LIMITERS = (downloads_copies._LOOK_LIMITER, downloads_act._ITEM_ACTION_LIMITER)
