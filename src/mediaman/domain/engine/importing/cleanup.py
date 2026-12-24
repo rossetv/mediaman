@@ -214,17 +214,21 @@ def remove_job(
 
     *sharer* tells who else has files in the folder, asked only when that matters. One that
     is shared stays: with another finished job only this job's entry goes, so that the last
-    of them takes the folder; otherwise the entry stays too."""
+    of them takes the folder, unless the client would delete with it a folder that is not
+    surely the job's own; otherwise the entry stays too."""
     try:
-        by_client = _client_deletes(client, job)
+        by_client = _client_deletes(client, job, job.output_path)
         shared = (
             sharer()
             if job.in_history and job.output_path is not None and not by_client
             else Sharer.NOBODY
         )
+        entry_alone = shared is Sharer.FINISHED and (
+            not job.removal_deletes_files or _client_deletes(client, job, job.dest_dir)
+        )
     except DownloadClientError as exc:
         return Cleaned(Outcome.FAILED, str(exc))
-    if shared is Sharer.FINISHED and not job.removal_deletes_files:
+    if entry_alone:
         return remove_history(client, job, recorded=True)
     if shared is not Sharer.NOBODY:
         return Cleaned(Outcome.KEPT, SHARED)
@@ -237,13 +241,13 @@ def remove_job(
     return remove_history(client, job, recorded=True)
 
 
-def _client_deletes(client: DownloadClient, job: DownloadJob) -> bool:
-    """Whether the client deletes the job's folder with its history entry, and the folder is
+def _client_deletes(client: DownloadClient, job: DownloadJob, path: str | None) -> bool:
+    """Whether the client deletes the folder at *path* with the job's history entry, and it is
     surely the job's own: ``<InterDir>/<name>.#<job id>``, as NZBGet names one no other job
     shares. A folder anywhere else could be a category mapped onto the library."""
-    if not job.removal_deletes_files or not job.output_path:
+    if not job.removal_deletes_files or not path:
         return False
-    folder = PurePosixPath(job.output_path)
+    folder = PurePosixPath(path)
     inter = client.inter_dir()
     return (
         bool(inter)
