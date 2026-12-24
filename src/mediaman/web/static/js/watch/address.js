@@ -364,7 +364,7 @@
     if (was && ref) openedOn[over && was.under ? was.under : was.id] = ref[1];
     var at = (was ? was.at : 0) + (over ? 0 : 1);
     // Nor does the sheet's of a title's page (js/title/sheet.js), which goes with the title.
-    var sheet = (window.history.state || {}).mmSheet === 1;
+    var sheet = !!(window.history.state || {}).mmSheet;
     var stack = was ? was.stack.filter(function (s) { return s.name !== 'preview'; }) : [];
     var open = stack.some(function (s) { return s.name === name; });
     if (sheet) window.history.replaceState(null, '', window.location.href);

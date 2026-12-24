@@ -272,7 +272,10 @@ def test_unsaved_changes_are_asked_about_on_the_way_back_to_a_title() -> None:
 
 
 def test_a_view_opened_from_a_title_s_sheet_leaves_no_entry_of_the_sheet() -> None:
-    assert _run("fromATitlesSheet") == {"entries": 3, "back": True, "sheet": None}
+    out = _run("fromATitlesSheet")
+    assert (out["entries"], out["back"], out["sheet"]) == (3, True, None)
+    # One press leads to where the page stood before that sheet, however it is counted.
+    assert out["reloaded"] == [True, 1]
 
 
 def test_a_narrow_pane_titles_an_open_settings_section_by_its_own_name_and_follows_the_width() -> (

@@ -582,7 +582,14 @@ const scenarios = {
     await p.settle();
     const entries = p.tab.entries.length;
     await p.click('up');
-    return { entries, back: p.at() === at, sheet: p.ctx.history.state.mmSheet || null };
+    // Loaded again with its sheet open, a page stands on that sheet's entry, and its next sheet counts on from it.
+    const q = open('/');
+    q.ctx.MMWatch.address.push(null, '/#title=movie-1');
+    for (const n of [1, 2]) q.ctx.history.pushState({ ...q.ctx.history.state, mmSheet: n }, '', at);
+    q.you.go('settings/files/title-movie-1', { from: 'Quarry' });
+    await q.settle();
+    await q.click('up');
+    return { entries, back: p.at() === at, sheet: p.ctx.history.state.mmSheet || null, reloaded: [q.at() === at, q.ctx.history.state.mmSheet] };
   },
   // A press that starts in the panel and ends on the veil is a drag, not a way out; one on the veil is.
   async veilDrag() {
