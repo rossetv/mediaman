@@ -15,14 +15,6 @@ SHARED_ONLY = "category = 'trending'"
 
 
 @dataclass(frozen=True, slots=True)
-class SuggestionRow:
-    id: int
-    title: str
-    media_type: str
-    tmdb_id: int | None
-
-
-@dataclass(frozen=True, slots=True)
 class SuggestionDetail:
     id: int
     title: str
@@ -64,21 +56,6 @@ def fetch_suggestion_by_id(conn: sqlite3.Connection, suggestion_id: int) -> Sugg
         batch_id=row["batch_id"],
         downloaded_at=row["downloaded_at"],
         created_at=row["created_at"],
-    )
-
-
-def fetch_suggestion_header(conn: sqlite3.Connection, suggestion_id: int) -> SuggestionRow | None:
-    row = conn.execute(
-        f"SELECT id, title, media_type, tmdb_id FROM suggestions WHERE id = ? AND {SHARED_ONLY}",
-        (suggestion_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    return SuggestionRow(
-        id=row["id"],
-        title=row["title"],
-        media_type=row["media_type"],
-        tmdb_id=row["tmdb_id"],
     )
 
 
