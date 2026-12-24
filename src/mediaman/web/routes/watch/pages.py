@@ -1361,7 +1361,7 @@ def watch_shell(
     ]
     asked_waiting = has_any(conn, username, libraries, index, continuing)
     later = [_ASKED_ROW, *([_RECOMMENDED_ROW] if picks_on else [])] + (
-        [(shelf[0], shelf[1]) for shelf in catalog.SHELVES] if tmdb_configured else []
+        [catalog.SHELVES[0][:2]] if tmdb_configured else []
     )
     # What ?all= may name. Not set up, the page has no row of its own to open, but an admin still
     # has what the scans found.
