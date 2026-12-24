@@ -432,10 +432,6 @@ def _fails(duel, n, why) -> list[int]:
     return failures.release_failed(duel.conn, grab, why, now=ISO, next_release=lambda _unit: None)
 
 
-def _is_due(duel, after: timedelta) -> bool:
-    return duel.unit in [d.unit for d in planner.due_searches(duel.conn, NOW + after)]
-
-
 def test_downloads_that_were_another_shows_count_as_failures_of_the_season(duel):
     proved = f"{state.OTHER_SHOW}Cooking Duel (2010), not Cooking Duel (2005)"
     gave = [_fails(duel, n, proved if n % 2 else MAYBE) for n in range(state.FAILURE_CAP)]

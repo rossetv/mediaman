@@ -570,13 +570,10 @@ def _download_client(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> 
 
 # --- the library a person brings in at setup -------------------------------------------------
 
-#: The Sonarr and Radarr a first run is pointed at: their own hosts, so the library each holds
-#: stays apart from the stand-in's. Each holds a show and two films, made up.
-IMPORT_SONARR = "http://lib-sonarr.test:8989"
-IMPORT_RADARR = "http://lib-radarr.test:7878"
-#: Where each keeps its titles, under the app's data folder; a test makes the folders or not.
 #: Where Plex says the Films library's files are, under the app's data folder.
 PLEX_FILMS = "e2e-roots/plex-films"
+#: Where Sonarr and Radarr each keep their titles, under the app's data folder; a test makes the
+#: folders or not.
 IMPORT_ROOTS = {"sonarr": "e2e-roots/shows", "radarr": "e2e-roots/films"}
 
 
