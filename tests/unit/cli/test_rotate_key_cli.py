@@ -238,15 +238,10 @@ class TestRotateKeyCli:
         assert _values(old_db) == before
 
 
-def test_a_configured_engine_at_another_schema_version_exits_one_without_a_traceback(
-    old_db, monkeypatch, capsys
-):
+def test_a_database_too_old_to_step_up_exits_one_without_a_traceback(old_db, monkeypatch, capsys):
     conn = sqlite3.connect(old_db / "mediaman.db")
-    conn.execute(
-        "INSERT INTO engine_root_folders (kind, path, added_at) VALUES ('movie', '/media/films', 'x')"
-    )
-    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
-    conn.commit()
+    conn.execute("DROP TABLE asks")
+    conn.execute("PRAGMA user_version = 36")
     conn.close()
     _env(monkeypatch, old_db, previous=OLD_KEY)
 
@@ -255,4 +250,4 @@ def test_a_configured_engine_at_another_schema_version_exits_one_without_a_trace
 
     assert excinfo.value.code == 1
     err = capsys.readouterr().err
-    assert "engine schema changed" in err and "Traceback" not in err
+    assert "schema version 36" in err and "Traceback" not in err

@@ -37,15 +37,15 @@ _ROOT_KINDS_FOR = {"series": frozenset({"tv", "anime"}), "movie": frozenset({"mo
 
 _SERIES_FIELDS = frozenset(
     {
-        "tvdb_id", "imdb_id", "tvmaze_id", "sort_title", "year", "original_language", "status",
+        "tvdb_id", "imdb_id", "tvmaze_id", "year", "original_language", "status",
         "numbering_source", "plex_library_id", "root_folder_id", "path", "profile_id",
-        "profile_overrides", "monitored", "added_by", "runtime_minutes",
+        "profile_overrides", "monitored", "runtime_minutes",
     }
 )  # fmt: skip
 _MOVIE_FIELDS = frozenset(
     {
-        "imdb_id", "sort_title", "year", "original_language", "plex_library_id", "root_folder_id",
-        "path", "profile_id", "profile_overrides", "monitored", "added_by", "runtime_minutes",
+        "imdb_id", "year", "original_language", "plex_library_id", "root_folder_id",
+        "path", "profile_id", "profile_overrides", "monitored", "runtime_minutes",
         "release_date",
     }
 )  # fmt: skip

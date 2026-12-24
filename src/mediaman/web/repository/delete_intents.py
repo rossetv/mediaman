@@ -105,7 +105,6 @@ def open_intent_files(conn: sqlite3.Connection, media_item_id: str) -> dict[str,
 def _record_delete_intent(
     conn: sqlite3.Connection,
     media_item_id: str,
-    target_kind: str,
     target_id: str,
     files: Mapping[str, IntentFile] | None = None,
 ) -> int:
@@ -126,11 +125,10 @@ def _record_delete_intent(
         )
         cur = conn.execute(
             "INSERT INTO delete_intents "
-            "(media_item_id, target_kind, target_id, started_at, files) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "(media_item_id, target_id, started_at, files) "
+            "VALUES (?, ?, ?, ?)",
             (
                 media_item_id,
-                target_kind,
                 str(target_id),
                 now,
                 None if files is None else _files_json(files),

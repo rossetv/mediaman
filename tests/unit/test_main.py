@@ -57,7 +57,7 @@ def test_an_argument_is_refused_before_anything_starts(data_dir, uvicorn_run, mo
     assert "mediaman-create-user" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("version", [1, 35])
+@pytest.mark.parametrize("version", [1, 35, 36])
 def test_an_old_database_stops_startup_before_uvicorn_with_no_traceback(
     data_dir, uvicorn_run, capsys, version
 ):
@@ -71,7 +71,7 @@ def test_an_old_database_stops_startup_before_uvicorn_with_no_traceback(
     assert excinfo.value.code == 1
     assert uvicorn_run == []
     err = capsys.readouterr().err
-    assert f"at schema version {version}" in err
+    assert f"schema version {version}" in err
     assert "Traceback" not in err
     assert db.read_bytes() == before
     # SQLite may leave empty -wal/-shm files beside a WAL database it reads.
@@ -82,9 +82,10 @@ def test_an_old_database_stops_startup_before_uvicorn_with_no_traceback(
     }
 
 
-@pytest.mark.parametrize("version", [0, 36])
-def test_a_current_database_reaches_uvicorn(data_dir, uvicorn_run, version):
-    _stamp(data_dir / "mediaman.db", version)
+def test_a_current_database_reaches_uvicorn(data_dir, uvicorn_run):
+    from mediaman.platform.db import init_db
+
+    init_db(str(data_dir / "mediaman.db")).close()
 
     main.cli_main()
 
@@ -155,32 +156,6 @@ def test_startup_shortens_the_gil_switch_interval(data_dir, uvicorn_run, monkeyp
     assert len(uvicorn_run) == 1
     assert len(intervals) == 1
     assert intervals[0] < 0.005
-
-
-def test_a_configured_engine_at_another_schema_version_stops_startup_with_no_traceback(
-    data_dir, uvicorn_run, capsys
-):
-    from mediaman.platform.db import init_db
-
-    conn = init_db(str(data_dir / "mediaman.db"))
-    conn.execute(
-        "INSERT INTO engine_root_folders (kind, path, added_at) VALUES ('movie', '/media/films', 'x')"
-    )
-    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
-    conn.commit()
-    conn.close()
-
-    with pytest.raises(SystemExit) as excinfo:
-        main.cli_main()
-
-    assert excinfo.value.code == 1
-    assert uvicorn_run == []
-    err = capsys.readouterr().err
-    assert "engine schema changed" in err and "migration" in err
-    assert "Traceback" not in err
-    check = sqlite3.connect(data_dir / "mediaman.db")
-    assert check.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 1
-    check.close()
 
 
 # A real start up to the server, which then logs what a running one would, with made-up secrets.

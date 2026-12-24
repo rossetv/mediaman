@@ -250,8 +250,8 @@ def test_a_season_about_to_be_deleted_is_not_added_to_even_for_an_admin(
     _in_library(db, 2)
     if how == "intent":
         db.execute(
-            "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at)"
-            " VALUES ('502', 'sonarr', '9', '2026-01-01')"
+            "INSERT INTO delete_intents (media_item_id, target_id, started_at)"
+            " VALUES ('502', '9', '2026-01-01')"
         )
         db.commit()
     else:

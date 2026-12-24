@@ -197,8 +197,7 @@ def _exists(conn, media_id) -> bool:
 
 def _intent(conn):
     row = conn.execute(
-        "SELECT target_kind, target_id, last_error, confirmed_at FROM delete_intents"
-        " ORDER BY id DESC"
+        "SELECT target_id, last_error, confirmed_at FROM delete_intents ORDER BY id DESC"
     ).fetchone()
     return None if row is None else tuple(row)
 
@@ -239,8 +238,8 @@ def test_a_film_is_forgotten_by_the_engine_and_its_files_removed(conn, root, mon
     assert not any(os.path.exists(p) for p in paths)
     assert engine.states([FILM])[FILM].evicted
     assert not _exists(conn, "m1")
-    kind, target, error, confirmed = _intent(conn)
-    assert (kind, target, error) == ("engine", f"movie:{FILM.tmdb_id}:", None)
+    target, error, confirmed = _intent(conn)
+    assert (target, error) == (f"movie:{FILM.tmdb_id}:", None)
     assert confirmed is not None
 
 
@@ -326,7 +325,7 @@ def test_a_seasons_files_the_engine_gives_back_go_even_where_plex_lists_fewer(
 
     assert not os.path.exists(first)
     assert not os.path.exists(second)
-    assert _intent(conn)[1] == f"tv:{SHOW.tmdb_id}:1"
+    assert _intent(conn)[0] == f"tv:{SHOW.tmdb_id}:1"
 
 
 def test_with_no_delete_folders_nothing_is_forgotten_or_removed(conn, root, monkeypatch):

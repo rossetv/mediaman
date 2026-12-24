@@ -496,15 +496,17 @@ class TestReadyzLogging:
 
 
 @pytest.mark.parametrize(
-    ("summary", "ended"),
+    ("summary", "ended", "said"),
     [
-        ({}, ("done", None)),
-        ({"left_out_notes": ["A was not scanned"]}, ("done", "A was not scanned")),
-        ({"failed_reason": "none read"}, ("error", "none read")),
-        ({"skipped_reason": "Plex not configured"}, ("skipped", "Plex not configured")),
+        ({}, "done", None),
+        ({"left_out_notes": ["A was not scanned"]}, "done", "A was not scanned"),
+        ({"failed_reason": "none read"}, "error", "none read"),
+        ({"skipped_reason": "Plex not configured"}, "skipped", "Plex not configured"),
     ],
 )
-def test_a_scheduled_scan_ends_as_it_went(db_path, monkeypatch, summary, ended):
+def test_a_scheduled_scan_ends_as_it_went_and_the_log_says_why(
+    db_path, monkeypatch, caplog, summary, ended, said
+):
     from mediaman.bootstrap import scan_jobs
     from mediaman.platform.db import init_db
 
@@ -516,7 +518,9 @@ def test_a_scheduled_scan_ends_as_it_went(db_path, monkeypatch, summary, ended):
 
     scan_jobs._run_scheduled_scan("k")
 
-    assert tuple(conn.execute("SELECT status, error FROM scan_runs").fetchone()) == ended
+    assert conn.execute("SELECT status FROM scan_runs").fetchone()[0] == ended
+    logged = [r.getMessage() for r in caplog.records if "Scheduled scan ended" in r.getMessage()]
+    assert (len(logged) == 1 and said in logged[0]) if said else logged == []
 
 
 def test_the_scheduled_eviction_pass_takes_its_turn_after_a_sync_due_at_the_same_moment(

@@ -54,17 +54,16 @@ def _app(app_factory, conn):
 
 class TestRecordDeleteIntent:
     def test_record_creates_pending_row(self, conn):
-        intent_id = _record_delete_intent(conn, "m1", "radarr", 101)
+        intent_id = _record_delete_intent(conn, "m1", 101)
         row = conn.execute("SELECT * FROM delete_intents WHERE id = ?", (intent_id,)).fetchone()
         assert row is not None
         assert row["media_item_id"] == "m1"
-        assert row["target_kind"] == "radarr"
         assert row["target_id"] == "101"
         assert row["completed_at"] is None
         assert row["started_at"] is not None
 
     def test_complete_sets_completed_at(self, conn):
-        intent_id = _record_delete_intent(conn, "m1", "radarr", 101)
+        intent_id = _record_delete_intent(conn, "m1", 101)
         _complete_delete_intent(conn, intent_id)
         row = conn.execute(
             "SELECT completed_at FROM delete_intents WHERE id = ?", (intent_id,)
@@ -119,7 +118,7 @@ class TestReconcilePendingDeleteIntents:
     def test_reconcile_clears_intent_when_item_already_gone(self, conn):
         """If the media row is already gone the intent is just completed."""
         # Insert an intent without a corresponding media_items row.
-        intent_id = _record_delete_intent(conn, "ghost-m1", "radarr", 99)
+        intent_id = _record_delete_intent(conn, "ghost-m1", 99)
         resolved = reconcile_pending_delete_intents(conn)
         assert resolved >= 1
         row = conn.execute(
@@ -130,7 +129,7 @@ class TestReconcilePendingDeleteIntents:
     def test_interrupted_intent_is_failed_and_keeps_the_media_row(self, conn):
         """A delete cut off before it was confirmed is not booked as deleted."""
         _insert_movie(conn, "m2")
-        intent_id = _record_delete_intent(conn, "m2", "radarr", "none")
+        intent_id = _record_delete_intent(conn, "m2", "none")
 
         assert reconcile_pending_delete_intents(conn) == 1
 
@@ -148,7 +147,7 @@ class TestReconcilePendingDeleteIntents:
 
     def test_interrupted_intent_is_failed_when_verification_cannot_tell(self, conn):
         _insert_movie(conn, "m2")
-        _record_delete_intent(conn, "m2", "radarr", "none")
+        _record_delete_intent(conn, "m2", "none")
 
         assert reconcile_pending_delete_intents(conn, verify_gone=lambda _i: None) == 1
 
@@ -158,7 +157,7 @@ class TestReconcilePendingDeleteIntents:
     def test_interrupted_intent_is_booked_deleted_when_verified_gone(self, conn):
         _insert_movie(conn, "m2")
         _remove_files(conn, "m2")
-        _record_delete_intent(conn, "m2", "radarr", "none")
+        _record_delete_intent(conn, "m2", "none")
 
         assert reconcile_pending_delete_intents(conn, verify_gone=lambda _i: True) == 1
 
@@ -175,7 +174,7 @@ class TestReconcilePendingDeleteIntents:
     def test_a_title_verified_gone_leaves_the_held_library_index_at_once(self, conn):
         _insert_movie(conn, "m2")
         _remove_files(conn, "m2")
-        _record_delete_intent(conn, "m2", "radarr", "none")
+        _record_delete_intent(conn, "m2", "none")
         assert library_movies(conn) == {550: "movie-m2"}
 
         reconcile_pending_delete_intents(conn, verify_gone=lambda _i: True)
@@ -188,7 +187,7 @@ class TestReconcilePendingDeleteIntents:
         kept = tmp_path / "Test Movie (2020).mkv"
         kept.write_bytes(b"x")
         _insert_movie(conn, "m2", tracked_files=[{"path": str(kept), "size": 1}])
-        intent_id = _record_delete_intent(conn, "m2", "radarr", "101")
+        intent_id = _record_delete_intent(conn, "m2", "101")
 
         assert reconcile_pending_delete_intents(conn, verify_gone=lambda _i: True) == 1
 
@@ -208,7 +207,7 @@ class TestReconcilePendingDeleteIntents:
         root.mkdir()
         gone = [{"path": str(root / "Test Movie" / "movie.mkv"), "size": 1}]
         _insert_movie(conn, "m2", tracked_files=gone)
-        intent_id = _record_delete_intent(conn, "m2", "radarr", "101")
+        intent_id = _record_delete_intent(conn, "m2", "101")
 
         reconcile_pending_delete_intents(
             conn, verify_gone=lambda _i: True, delete_roots=[str(root)]
@@ -227,7 +226,7 @@ class TestReconcilePendingDeleteIntents:
         (root / "other.mkv").write_bytes(b"x")
         gone = [{"path": str(root / "Test Movie" / "movie.mkv"), "size": 1}]
         _insert_movie(conn, "m2", tracked_files=gone)
-        _record_delete_intent(conn, "m2", "radarr", "101")
+        _record_delete_intent(conn, "m2", "101")
 
         reconcile_pending_delete_intents(
             conn, verify_gone=lambda _i: True, delete_roots=[str(root)]
@@ -245,7 +244,7 @@ class TestReconcilePendingDeleteIntents:
             {"path": str(left), "size": 1},
         ]
         _insert_tv_season(conn, "s2", tracked_files=files)
-        _record_delete_intent(conn, "s2", "sonarr", "202")
+        _record_delete_intent(conn, "s2", "202")
 
         assert reconcile_pending_delete_intents(conn, verify_gone=lambda _i: True) == 1
 
@@ -255,7 +254,7 @@ class TestReconcilePendingDeleteIntents:
     def test_verified_gone_is_booked_when_the_tracked_files_are_gone_locally(self, conn, tmp_path):
         gone = [{"path": str(tmp_path / "gone.mkv"), "size": 1}]
         _insert_movie(conn, "m2", tracked_files=gone)
-        _record_delete_intent(conn, "m2", "radarr", "101")
+        _record_delete_intent(conn, "m2", "101")
 
         assert reconcile_pending_delete_intents(conn, verify_gone=lambda _i: True) == 1
 
@@ -264,7 +263,7 @@ class TestReconcilePendingDeleteIntents:
     def test_intent_started_after_the_cutoff_is_left_for_its_request(self, conn):
         """A run overlapping live requests must not fail a delete still in flight."""
         _insert_movie(conn, "m2")
-        intent_id = _record_delete_intent(conn, "m2", "radarr", "none")
+        intent_id = _record_delete_intent(conn, "m2", "none")
 
         assert (
             reconcile_pending_delete_intents(conn, started_before="2000-01-01T00:00:00+00:00") == 0
@@ -404,7 +403,7 @@ class TestReconcilePendingDeleteIntents:
 
     def test_an_item_whose_delete_was_closed_goes_when_plex_drops_it(self, conn):
         _insert_movie(conn)
-        _complete_delete_intent(conn, _record_delete_intent(conn, "m1", "radarr", "42"))
+        _complete_delete_intent(conn, _record_delete_intent(conn, "m1", "42"))
         plex_library = conn.execute("SELECT plex_library_id FROM media_items").fetchone()[0]
 
         remove_orphans(conn, {f"other-{i}" for i in range(5)}, {plex_library})
@@ -413,7 +412,7 @@ class TestReconcilePendingDeleteIntents:
 
     def test_reconcile_is_idempotent(self, conn):
         """Running reconcile twice is safe; second run resolves nothing new."""
-        _record_delete_intent(conn, "gone-m3", "radarr", 42)
+        _record_delete_intent(conn, "gone-m3", 42)
 
         first = reconcile_pending_delete_intents(conn)
         second = reconcile_pending_delete_intents(conn)
@@ -425,7 +424,7 @@ class TestReconcilePendingDeleteIntents:
     def test_reconcile_retries_an_intent_whose_cleanup_failed(self, conn):
         """A crashed intent whose reconcile errors stays pending for the next run."""
         _insert_movie(conn, "m4")
-        _record_delete_intent(conn, "m4", "radarr", "none")
+        _record_delete_intent(conn, "m4", "none")
 
         with patch("mediaman.shared.audit.log_audit", side_effect=sqlite3.OperationalError("busy")):
             assert reconcile_pending_delete_intents(conn) == 0
@@ -487,7 +486,7 @@ class TestFailedDeleteSurvivesRestart:
     def test_intent_left_pending_with_an_error_by_older_versions_is_not_booked_deleted(self, conn):
         _insert_movie(conn)
         insert_scheduled_action(conn, media_item_id="m1", action=ACTION_PROTECTED_FOREVER)
-        intent_id = _record_delete_intent(conn, "m1", "radarr", 101)
+        intent_id = _record_delete_intent(conn, "m1", 101)
         conn.execute("UPDATE delete_intents SET last_error = 'HTTP 500' WHERE id = ?", (intent_id,))
         conn.commit()
 
@@ -495,11 +494,10 @@ class TestFailedDeleteSurvivesRestart:
         assert reconcile_pending_delete_intents(conn) == 0
 
 
-def _intent(conn, kind: str, target_id: str, media_id: str):
-    intent_id = _record_delete_intent(conn, media_id, kind, target_id)
+def _intent(conn, target_id: str, media_id: str):
+    intent_id = _record_delete_intent(conn, media_id, target_id)
     return conn.execute(
-        "SELECT id, media_item_id, target_kind, target_id, last_error "
-        "FROM delete_intents WHERE id = ?",
+        "SELECT id, media_item_id, target_id, last_error FROM delete_intents WHERE id = ?",
         (intent_id,),
     ).fetchone()
 
@@ -519,24 +517,24 @@ class TestVerifyGoneOfAnEngineDelete:
         return path
 
     def test_files_left_on_disk_are_not_gone(self, conn, film):
-        assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is False
+        assert build_verify_gone(conn)(_intent(conn, "movie:550:", "m1")) is False
 
     def test_files_off_the_disk_are_gone(self, conn, film):
         film.unlink()
 
-        assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is True
+        assert build_verify_gone(conn)(_intent(conn, "movie:550:", "m1")) is True
 
     def test_with_no_delete_folders_it_cannot_tell(self, conn, film, monkeypatch):
         film.unlink()
         monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS")
 
-        assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is None
+        assert build_verify_gone(conn)(_intent(conn, "movie:550:", "m1")) is None
 
     def test_with_no_files_recorded_it_cannot_tell(self, conn, film):
         conn.execute("UPDATE media_items SET tracked_files = NULL")
         conn.commit()
 
-        assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is None
+        assert build_verify_gone(conn)(_intent(conn, "movie:550:", "m1")) is None
 
 
 class TestReconcilingAnEngineDeleteCutShort:
@@ -564,7 +562,7 @@ class TestReconcilingAnEngineDeleteCutShort:
         assert paths
         # The delete already unlinked them: they are not on disk.
         _insert_movie(conn, tracked_files=[{"path": p, "size": 100} for p in paths])
-        _record_delete_intent(conn, "m1", "engine", "movie:550:")
+        _record_delete_intent(conn, "m1", "movie:550:")
         return engine
 
     def _reconcile(self, conn) -> int:
@@ -701,7 +699,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
 
         _insert_movie(conn)
         _remove_files(conn, "m1")
-        _record_delete_intent(conn, "m1", "engine", "movie:550:")
+        _record_delete_intent(conn, "m1", "movie:550:")
 
         with patch("mediaman.platform.db.get_db", return_value=conn):
             app_factory._reconcile_delete_intents_in_background("9999-01-01T00:00:00+00:00")
@@ -719,7 +717,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
 
         _insert_movie(conn)
         _remove_files(conn, "m1")
-        _record_delete_intent(conn, "m1", "engine", "movie:550:")
+        _record_delete_intent(conn, "m1", "movie:550:")
         monkeypatch.setattr(current, "_published", [None])
         # The engine, which starts beside the job, comes up while it waits.
         monkeypatch.setattr(app_factory.time, "sleep", lambda _s: current.publish(library))
@@ -751,7 +749,7 @@ class TestReconcileBeforeAScan:
     """Every scan closes the intents left open since the app started, none in flight."""
 
     def _leave_open(self, conn, *, hours):
-        intent_id = _record_delete_intent(conn, "gone", "radarr", "42")
+        intent_id = _record_delete_intent(conn, "gone", "42")
         conn.execute(
             "UPDATE delete_intents SET started_at = ? WHERE id = ?",
             ((now_utc() - timedelta(hours=hours)).isoformat(), intent_id),
@@ -796,7 +794,7 @@ class TestReconcileBeforeAScan:
     @pytest.mark.usefixtures("engine_on")
     def test_two_reconciles_at_once_close_an_intent_once(self, conn, gone):
         _insert_movie(conn)
-        _record_delete_intent(conn, "m1", "radarr", "42")
+        _record_delete_intent(conn, "m1", "42")
 
         def verify(_intent):
             reconcile_pending_delete_intents(conn, verify_gone=lambda _i: gone)
@@ -814,7 +812,7 @@ def test_reconciling_a_verified_gone_season_drops_its_episodes_progress(conn):
     _add_progress(conn, "ep1", "s1")
     _add_progress(conn, "ep2", "s1")
     _add_progress(conn, "other-ep", "s2")
-    _record_delete_intent(conn, "s1", "sonarr", "none")
+    _record_delete_intent(conn, "s1", "none")
 
     assert reconcile_pending_delete_intents(conn, verify_gone=lambda _i: True) == 1
 
@@ -846,7 +844,7 @@ def test_finishing_a_season_delete_drops_its_episodes_progress(conn):
         conn,
         snapshot,
         media_id="s1",
-        intent_id=_record_delete_intent(conn, "s1", "sonarr", "202"),
+        intent_id=_record_delete_intent(conn, "s1", "202"),
         audit_detail="Deleted: The Show",
         actor="admin",
     )

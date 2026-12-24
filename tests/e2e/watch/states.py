@@ -84,7 +84,6 @@ _SEEDED = timedelta(days=100)
 
 # The rows a state owns; wiped before each state. Children before the rows they point at.
 _TABLES = (
-    "pending_unmonitors",
     "scheduled_actions",
     "kept_shows",
     "copy_checks",

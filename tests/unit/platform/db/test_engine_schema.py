@@ -1,23 +1,14 @@
-"""The engine tables: created on every open, additive, and their constraints hold."""
+"""The engine tables: their constraints hold, and a new library has a profile to go by."""
 
 from __future__ import annotations
 
-import re
 import sqlite3
 
 import pytest
 
 from mediaman.domain.engine.decide.profiles import profile_from_row
 from mediaman.domain.engine.release import quality
-from mediaman.platform.db import engine_schema, init_db
-from mediaman.platform.db.engine_schema import (
-    ENGINE_CONFIG_TABLES,
-    ENGINE_SCHEMA_HASHES,
-    ENGINE_SCHEMA_VERSION,
-    EngineSchemaChangedError,
-    engine_schema_hash,
-)
-from mediaman.platform.db.schema_definition import SCHEMA
+from mediaman.platform.db import init_db
 
 ENGINE_TABLES = {
     "engine_root_folders",
@@ -42,7 +33,6 @@ ENGINE_TABLES = {
     "engine_blocklist",
     "engine_wanted_attempts",
     "engine_plex_scans",
-    "engine_shadow_decisions",
     "engine_events",
     "engine_meta",
 }
@@ -93,25 +83,6 @@ def test_init_db_creates_every_engine_table(conn):
     assert _tables(conn) >= ENGINE_TABLES
 
 
-def test_existing_db_without_engine_tables_gains_them_and_keeps_rows(db_path):
-    old = sqlite3.connect(db_path)
-    old.executescript(SCHEMA)
-    old.execute(
-        "INSERT INTO settings (key, value, updated_at) VALUES ('k', 'v', ?)",
-        (NOW,),
-    )
-    old.commit()
-    assert not (ENGINE_TABLES & _tables(old))
-    old.close()
-
-    conn = init_db(str(db_path))
-    try:
-        assert _tables(conn) >= ENGINE_TABLES
-        assert conn.execute("SELECT value FROM settings WHERE key='k'").fetchone()[0] == "v"
-    finally:
-        conn.close()
-
-
 def test_init_db_twice_keeps_engine_rows(db_path):
     first = init_db(str(db_path))
     _series(first)
@@ -123,32 +94,6 @@ def test_init_db_twice_keeps_engine_rows(db_path):
         assert second.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 1
     finally:
         second.close()
-
-
-def test_categories_saved_before_downloads_went_to_them_become_the_ones_used(db_path):
-    conn = init_db(str(db_path))
-    # As a database from before: its downloads went to the default names whatever was saved.
-    conn.execute("DELETE FROM engine_meta WHERE key = 'client_categories_in_use'")
-    conn.execute(
-        "INSERT INTO engine_download_clients (kind, name, url, category_movie, category_tv)"
-        " VALUES ('nzbget', 'Box', 'http://nzb.example', 'films', '')"
-    )
-    conn.commit()
-    conn.close()
-    saved = "SELECT category_movie, category_tv, category_anime FROM engine_download_clients"
-
-    conn = init_db(str(db_path))
-    assert tuple(conn.execute(saved).fetchone()) == ("mm-movies", "", None)
-    conn.execute("UPDATE engine_download_clients SET category_movie = 'films'")
-    conn.commit()
-    conn.close()
-
-    # Only once: a name saved from then on is the one used, and stays.
-    conn = init_db(str(db_path))
-    try:
-        assert conn.execute(saved).fetchone()[0] == "films"
-    finally:
-        conn.close()
 
 
 def test_second_active_grab_item_for_an_episode_is_refused(conn):
@@ -373,116 +318,6 @@ def test_looking_up_rows_by_a_foreign_key_uses_an_index(conn, table, column):
     assert any("USING" in row[-1] and "INDEX" in row[-1] for row in plan), plan
 
 
-# === Schema version ===
-
-
-def _engine_rows_with_links(conn: sqlite3.Connection) -> None:
-    sid = _series(conn)
-    ep = _episode(conn, sid)
-    mv = _movie(conn)
-    g = _grab(conn, "t1")
-    conn.execute("INSERT INTO engine_grab_items (grab_id, episode_id) VALUES (?, ?)", (g, ep))
-    fid = conn.execute(
-        "INSERT INTO engine_movie_files (movie_id, relative_path, added_at) VALUES (?, 'f.mkv', ?)",
-        (mv, NOW),
-    ).lastrowid
-    conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (fid, mv))
-
-
-def _older_engine_db(db_path) -> None:
-    """A database whose engine tables were built by a schema with no version stamp."""
-    old = sqlite3.connect(db_path)
-    old.executescript(SCHEMA)
-    old.executescript(
-        "CREATE TABLE engine_series (id INTEGER PRIMARY KEY, tmdb_id INTEGER, title TEXT,"
-        " added_at TEXT, retired_column TEXT);"
-        "INSERT INTO engine_series (tmdb_id, title, added_at) VALUES (1, 'Old', 'x');"
-        "CREATE TABLE engine_plex_scans (id INTEGER PRIMARY KEY, folder TEXT);"
-        "CREATE TABLE engine_retired_table (id INTEGER PRIMARY KEY);"
-    )
-    old.execute("INSERT INTO settings (key, value, updated_at) VALUES ('k', 'v', ?)", (NOW,))
-    old.commit()
-    old.close()
-
-
-def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
-    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
-
-
-def test_engine_tables_from_an_unversioned_schema_are_rebuilt(db_path):
-    _older_engine_db(db_path)
-    conn = init_db(str(db_path))
-    try:
-        assert "retired_column" not in _columns(conn, "engine_series")
-        assert "section_id" in _columns(conn, "engine_plex_scans")
-        assert "engine_retired_table" not in _tables(conn)
-        assert _count(conn, "engine_series") == 0
-        assert conn.execute("SELECT value FROM settings WHERE key='k'").fetchone()[0] == "v"
-        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
-    finally:
-        conn.close()
-
-
-def _meta(conn: sqlite3.Connection, key: str) -> str | None:
-    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
-    return None if row is None else row[0]
-
-
-def test_a_version_change_before_switch_on_rebuilds_tables_with_linked_rows(db_path):
-    conn = init_db(str(db_path))
-    _engine_rows_with_links(conn)
-    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
-    conn.commit()
-    conn.close()
-
-    conn = init_db(str(db_path))
-    try:
-        for table in ("engine_series", "engine_grabs", "engine_grab_items", "engine_movies"):
-            assert _count(conn, table) == 0
-        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
-    finally:
-        conn.close()
-
-
-def test_a_version_change_after_switch_on_is_refused_and_keeps_every_row(db_path):
-    conn = init_db(str(db_path))
-    _engine_rows_with_links(conn)
-    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', ?)", (NOW,))
-    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
-    conn.commit()
-    conn.close()
-
-    with pytest.raises(EngineSchemaChangedError, match="migration"):
-        init_db(str(db_path))
-
-    check = sqlite3.connect(db_path)
-    try:
-        assert _count(check, "engine_series") == 1
-        assert _count(check, "engine_grab_items") == 1
-        assert _meta(check, "schema_version") == "0"
-    finally:
-        check.close()
-
-
-def test_a_switched_on_database_at_the_current_version_opens_and_keeps_rows(db_path):
-    conn = init_db(str(db_path))
-    _engine_rows_with_links(conn)
-    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', ?)", (NOW,))
-    conn.commit()
-    conn.close()
-
-    conn = init_db(str(db_path))
-    try:
-        assert _count(conn, "engine_series") == 1
-    finally:
-        conn.close()
-
-
-def test_a_fresh_database_is_stamped_with_the_engine_version(conn):
-    assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
-    assert _meta(conn, "switched_on_at") is None
-
-
 def _profile_names(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     rows = conn.execute("SELECT kind, name FROM engine_quality_profiles ORDER BY kind, name")
     return [(r[0], r[1]) for r in rows]
@@ -539,115 +374,6 @@ def test_an_engine_that_was_switched_on_keeps_exactly_its_own_profiles(db_path):
         conn.close()
 
 
-def _count_all(path, tables) -> dict[str, int]:
-    check = sqlite3.connect(path)
-    try:
-        return {t: _count(check, t) for t in tables}
-    finally:
-        check.close()
-
-
-def _downgrade_version(conn: sqlite3.Connection) -> None:
-    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
-    conn.commit()
-
-
-def test_a_version_change_with_an_indexer_row_is_refused_and_keeps_every_row(db_path):
-    conn = init_db(str(db_path))
-    conn.execute(
-        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
-        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
-        (NOW,),
-    )
-    _series(conn)
-    _downgrade_version(conn)
-    conn.close()
-    before = _count_all(db_path, ("engine_indexers", "engine_series"))
-
-    with pytest.raises(EngineSchemaChangedError, match="migration"):
-        init_db(str(db_path))
-
-    assert _count_all(db_path, ("engine_indexers", "engine_series")) == before
-    assert before["engine_indexers"] == 1
-
-
-@pytest.mark.parametrize("table", sorted(ENGINE_CONFIG_TABLES))
-def test_a_row_in_any_config_table_counts_as_set_up(db_path, table):
-    conn = init_db(str(db_path))
-    conn.execute("PRAGMA foreign_keys=OFF")
-    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})") if r[3] and r[4] is None]
-    values = {"kind": "movie", "min_quality": "a", "cutoff_quality": "a", "max_quality": "a"}
-    row = [values.get(c, "1" if c != "id" else None) for c in cols if c != "id"]
-    names = [c for c in cols if c != "id"]
-    conn.execute(
-        f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' for _ in names)})", row
-    )
-    _downgrade_version(conn)
-    conn.close()
-
-    with pytest.raises(EngineSchemaChangedError):
-        init_db(str(db_path))
-
-
-def test_a_version_change_with_only_state_rows_rebuilds(db_path):
-    conn = init_db(str(db_path))
-    _engine_rows_with_links(conn)
-    _downgrade_version(conn)
-    conn.close()
-
-    conn = init_db(str(db_path))
-    try:
-        assert _count(conn, "engine_series") == 0
-        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
-    finally:
-        conn.close()
-
-
-def test_a_version_change_with_only_the_profiles_a_new_database_gets_rebuilds_them(db_path):
-    conn = init_db(str(db_path))
-    added = _profile_names(conn)
-    _downgrade_version(conn)
-    conn.close()
-
-    conn = init_db(str(db_path))
-    try:
-        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
-        assert _profile_names(conn) == added
-    finally:
-        conn.close()
-
-
-def test_the_engine_ddl_matches_the_hash_recorded_for_its_version():
-    assert engine_schema_hash() == ENGINE_SCHEMA_HASHES.get(ENGINE_SCHEMA_VERSION), (
-        "ENGINE_SCHEMA changed. Bump ENGINE_SCHEMA_VERSION and record the new hash"
-        f" ({engine_schema_hash()}) in ENGINE_SCHEMA_HASHES. If the engine may already be"
-        " switched on or configured, also write a migration step from the old version."
-    )
-
-
-def test_adding_a_column_without_a_bump_changes_the_hash(monkeypatch):
-    before = engine_schema_hash()
-    monkeypatch.setattr(
-        engine_schema,
-        "ENGINE_SCHEMA",
-        engine_schema.ENGINE_SCHEMA.replace(
-            "path TEXT NOT NULL UNIQUE,", "path TEXT NOT NULL UNIQUE,\n    note TEXT,", 1
-        ),
-    )
-    assert engine_schema_hash() != before
-    assert engine_schema_hash() != ENGINE_SCHEMA_HASHES[ENGINE_SCHEMA_VERSION]
-
-
-def test_editing_only_whitespace_or_comments_keeps_the_hash(monkeypatch):
-    before = engine_schema_hash()
-    monkeypatch.setattr(
-        engine_schema,
-        "ENGINE_SCHEMA",
-        engine_schema.ENGINE_SCHEMA.replace("(\n    key TEXT", "(  -- a note\n\n  key   TEXT", 1),
-    )
-    assert engine_schema_hash() == before
-
-
 def test_every_set_null_foreign_key_column_has_an_index(conn):
     missing = []
     for (table,) in conn.execute(
@@ -663,179 +389,6 @@ def test_every_set_null_foreign_key_column_has_an_index(conn):
             if not indexed:
                 missing.append((table, fk["from"]))
     assert missing == []
-
-
-def _drop_series_evicted_whole(conn: sqlite3.Connection) -> None:
-    # SQLite up to at least 3.50 drops a last column by cutting back to the nearest comma
-    # in the raw text, here one inside the comment above it, so the table is rebuilt.
-    # Foreign keys go off first, or dropping the old table would cascade to the seasons.
-    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'engine_series'").fetchone()[0]
-    indexes = [
-        r[0]
-        for r in conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type = 'index'"
-            " AND tbl_name = 'engine_series' AND sql IS NOT NULL"
-        )
-    ]
-    sql = re.sub(r"--[^\n]*", "", sql)
-    sql = sql[: sql.index(",", sql.rindex("last_refreshed_at"))] + "\n)"
-    columns = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(engine_series)"))
-    columns = columns.replace(", evicted_whole", "")
-    conn.commit()
-    conn.execute("PRAGMA foreign_keys=OFF")
-    try:
-        with conn:
-            conn.execute(sql.replace("engine_series", "engine_series_v5", 1))
-            conn.execute(
-                f"INSERT INTO engine_series_v5 ({columns}) SELECT {columns} FROM engine_series"
-            )
-            conn.execute("DROP TABLE engine_series")
-            conn.execute("ALTER TABLE engine_series_v5 RENAME TO engine_series")
-            for index in indexes:
-                conn.execute(index)
-    finally:
-        conn.execute("PRAGMA foreign_keys=ON")
-
-
-def _undo_version_6(conn: sqlite3.Connection) -> None:
-    conn.execute("DROP TABLE engine_events")
-    conn.execute("DROP INDEX idx_engine_episodes_air_date")
-    # Added at a start after the version steps, so no database of version 5 ever had it.
-    conn.execute("ALTER TABLE engine_movies DROP COLUMN release_years")
-    conn.execute("ALTER TABLE engine_movies DROP COLUMN release_date")
-    _drop_series_evicted_whole(conn)
-
-
-def _as_version_4(conn: sqlite3.Connection) -> None:
-    """Make the open database look as the last release before the shadow table left it."""
-    conn.execute("DROP TABLE engine_shadow_decisions")
-    _undo_version_6(conn)
-    conn.execute("UPDATE engine_meta SET value = '4' WHERE key = 'schema_version'")
-    conn.commit()
-
-
-def test_a_configured_version_4_database_is_migrated_and_keeps_its_settings(db_path):
-    conn = init_db(str(db_path))
-    conn.execute(
-        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
-        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
-        (NOW,),
-    )
-    _as_version_4(conn)
-    conn.close()
-
-    conn = init_db(str(db_path))
-    try:
-        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
-        assert _count(conn, "engine_indexers") == 1
-        conn.execute(
-            "INSERT INTO engine_shadow_decisions (kind, title_id, title, release_title, guid,"
-            " indexer_id, quality, size_bytes, reason, origin, first_decided_at, decided_at)"
-            " VALUES ('movie', 1, 'Example', 'Example.2020', 'g', 1, 'q', 1, 'r', 'o', ?, ?)",
-            (NOW, NOW),
-        )
-    finally:
-        conn.close()
-
-
-def test_a_version_older_than_the_oldest_step_is_still_refused_when_configured(db_path):
-    conn = init_db(str(db_path))
-    conn.execute(
-        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
-        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
-        (NOW,),
-    )
-    conn.execute("UPDATE engine_meta SET value = '3' WHERE key = 'schema_version'")
-    conn.commit()
-    conn.close()
-
-    with pytest.raises(EngineSchemaChangedError, match="migration"):
-        init_db(str(db_path))
-
-
-def _as_version_5(conn: sqlite3.Connection) -> None:
-    """Make the open database look as the last release before the events table left it."""
-    _undo_version_6(conn)
-    conn.execute("UPDATE engine_meta SET value = '5' WHERE key = 'schema_version'")
-    conn.commit()
-
-
-def test_a_configured_version_5_database_is_migrated_and_keeps_its_data(db_path):
-    conn = init_db(str(db_path))
-    conn.execute(
-        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
-        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
-        (NOW,),
-    )
-    conn.execute(
-        "INSERT INTO engine_shadow_decisions (kind, title_id, title, release_title, guid,"
-        " indexer_id, quality, size_bytes, reason, origin, first_decided_at, decided_at)"
-        " VALUES ('movie', 1, 'Example', 'Example.2020', 'g', 1, 'q', 1, 'r', 'o', ?, ?)",
-        (NOW, NOW),
-    )
-    _movie(conn)
-    _as_version_5(conn)
-    conn.close()
-
-    conn = init_db(str(db_path))
-    try:
-        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
-        assert _count(conn, "engine_indexers") == 1
-        assert _count(conn, "engine_shadow_decisions") == 1
-        assert conn.execute("SELECT release_date FROM engine_movies").fetchall()[0][0] is None
-        assert "idx_engine_episodes_air_date" in {
-            r[1] for r in conn.execute("PRAGMA index_list(engine_episodes)")
-        }
-        conn.execute(
-            "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title)"
-            " VALUES (?, 'failed', 'r', 'tv', 1, 'Example')",
-            (NOW,),
-        )
-        names = {r[1] for r in conn.execute("PRAGMA index_list(engine_events)")}
-        assert {"idx_engine_events_at", "idx_engine_events_title"} <= names
-    finally:
-        conn.close()
-
-
-def test_a_version_5_show_evicted_as_a_whole_is_marked_so_by_the_migration(db_path):
-    conn = init_db(str(db_path))
-    for tmdb_id, policy, evicted in ((1, "none", NOW), (2, "none", None), (3, "all", NOW)):
-        series = conn.execute(
-            "INSERT INTO engine_series (tmdb_id, title, monitor_new, added_at)"
-            " VALUES (?, 'Show', ?, ?)",
-            (tmdb_id, policy, NOW),
-        ).lastrowid
-        conn.execute(
-            "INSERT INTO engine_seasons (series_id, season_number, evicted_at) VALUES (?, 1, ?)",
-            (series, evicted),
-        )
-    _as_version_5(conn)
-    conn.close()
-
-    conn = init_db(str(db_path))
-    try:
-        rows = conn.execute("SELECT tmdb_id, evicted_whole FROM engine_series ORDER BY 1")
-        assert [tuple(r) for r in rows] == [(1, 1), (2, 0), (3, 0)]
-    finally:
-        conn.close()
-
-
-def test_the_migrated_tables_are_the_ones_a_new_database_gets(db_path, tmp_path):
-    migrated = init_db(str(db_path))
-    _as_version_5(migrated)
-    migrated.close()
-    migrated = init_db(str(db_path))
-    fresh = init_db(str(tmp_path / "fresh.db"))
-    try:
-
-        def shape(c, table):
-            return [tuple(r) for r in c.execute(f"PRAGMA table_info({table})")]
-
-        for table in ("engine_events", "engine_movies", "engine_series"):
-            assert shape(migrated, table) == shape(fresh, table)
-    finally:
-        migrated.close()
-        fresh.close()
 
 
 def test_events_are_numbered_without_reuse_after_the_newest_is_deleted(conn):

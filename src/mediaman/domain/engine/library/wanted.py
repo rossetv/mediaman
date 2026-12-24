@@ -193,7 +193,6 @@ def mark_evicted(
     season: int | None,
     now: str,
     *,
-    audit_id: int | None = None,
     files: Collection[int] | None = None,
 ) -> list[int]:
     """Record an eviction: set evicted_at, unmonitor and clear the file link, in one transaction.
@@ -210,9 +209,9 @@ def mark_evicted(
         if kind == "movie":
             link, ids = _cleared_link(files)
             cur = conn.execute(
-                "UPDATE engine_movies SET evicted_at = ?, evicted_by_audit_id = ?, monitored = 0,"
+                "UPDATE engine_movies SET evicted_at = ?, monitored = 0,"
                 f" file_id = {link} WHERE id = ?",
-                (now, audit_id, *ids, title_id),
+                (now, *ids, title_id),
             )
             if cur.rowcount == 0:
                 raise LookupError(f"no movie {title_id}")
@@ -220,7 +219,7 @@ def mark_evicted(
         if conn.execute("SELECT 1 FROM engine_series WHERE id = ?", (title_id,)).fetchone() is None:
             raise LookupError(f"no series {title_id}")
         assert season is not None  # checked above
-        _evict_season(conn, title_id, season, now, audit_id, files)
+        _evict_season(conn, title_id, season, now, files)
         return _season_grabs(conn, title_id, [season])
 
 
@@ -237,7 +236,6 @@ def _evict_season(
     series_id: int,
     season: int,
     now: str,
-    audit_id: int | None,
     files: Collection[int] | None,
 ) -> None:
     conn.execute(
@@ -245,9 +243,9 @@ def _evict_season(
         (series_id, season),
     )
     conn.execute(
-        "UPDATE engine_seasons SET evicted_at = ?, evicted_by_audit_id = ?, monitored = 0"
+        "UPDATE engine_seasons SET evicted_at = ?, monitored = 0"
         " WHERE series_id = ? AND season_number = ?",
-        (now, audit_id, series_id, season),
+        (now, series_id, season),
     )
     # An unlisted episode keeps whether it was had or wanted, which asking again cannot learn
     # from the source. The season's eviction is what stops any search meanwhile.
@@ -308,7 +306,6 @@ def evict_series(
     series_id: int,
     now: str,
     *,
-    audit_id: int | None = None,
     files: Collection[int] | None = None,
 ) -> list[int]:
     """Evict every season of a series, and every season the source adds later, in one
@@ -322,7 +319,7 @@ def evict_series(
             raise LookupError(f"no series {series_id}")
         seasons = _seasons_of(conn, series_id)
         for season in seasons:
-            _evict_season(conn, series_id, season, now, audit_id, files)
+            _evict_season(conn, series_id, season, now, files)
         conn.execute(
             "UPDATE engine_series SET monitor_new = 'none', evicted_whole = 1 WHERE id = ?",
             (series_id,),
@@ -421,8 +418,7 @@ def redownload(
     with own_transaction(conn):
         if kind == "movie":
             cur = conn.execute(
-                "UPDATE engine_movies SET evicted_at = NULL, evicted_by_audit_id = NULL,"
-                " monitored = 1 WHERE id = ?",
+                "UPDATE engine_movies SET evicted_at = NULL, monitored = 1 WHERE id = ?",
                 (title_id,),
             )
             if cur.rowcount == 0:
@@ -448,7 +444,7 @@ def _redownload_season(conn: sqlite3.Connection, series_id: int, season: int, no
     conn.execute(_ONLY_WHAT_IS_ASKED, (series_id,))
     conn.execute(_NOT_ALONE, (f"{ALONE}{series_id}:{season}",))
     cur = conn.execute(
-        "UPDATE engine_seasons SET evicted_at = NULL, evicted_by_audit_id = NULL, monitored = 1"
+        "UPDATE engine_seasons SET evicted_at = NULL, monitored = 1"
         " WHERE series_id = ? AND season_number = ?",
         (series_id, season),
     )
@@ -482,7 +478,7 @@ def redownload_series(
         for season in have if seasons is None else seasons:
             if season == 0 and seasons is None:
                 conn.execute(
-                    "UPDATE engine_seasons SET evicted_at = NULL, evicted_by_audit_id = NULL"
+                    "UPDATE engine_seasons SET evicted_at = NULL"
                     " WHERE series_id = ? AND season_number = 0",
                     (series_id,),
                 )
