@@ -57,35 +57,39 @@
     said.textContent = said.textContent.replace(/^\d+/, linksOf(lead).length);
   }
 
-  /* *link*'s card leaves the foot, and the lead to the first one left there. Returns what puts
-     both back, and a card to give the focus to. */
+  /* *link*'s card leaves the foot, and the lead to the first one left there; with none left the
+     foot goes too. Returns what puts it back, and a card to give the focus to. */
   function drop(lead, link) {
     var dock = lead.querySelector('.watch-lead__dock');
     var left = linksOf(lead).filter(function (a) { return a !== link; });
-    if (!left.length) {
-      dock.remove();
-      lead.removeAttribute('data-lead-dock');
-      return { beside: null, undo: function () {
-        lead.appendChild(dock);
-        lead.setAttribute('data-lead-dock', '');
-      } };
-    }
     var led = link.getAttribute('aria-current') === 'true';
-    if (led) take(lead, left[0], true);
+    if (led && left.length) take(lead, left[0], true);
     var at = Number(link.getAttribute('data-lead'));
     var made = lead.querySelector('template[data-lead-of="' + at + '"]');
     var card = link.closest('.watch-lead__th');
     var row = card.parentNode;
     made.remove();
     card.remove();
-    count(lead);
-    return { beside: left[0], undo: function () {
-      var next = linksOf(lead).filter(function (a) { return Number(a.getAttribute('data-lead')) > at; })[0];
+    if (left.length) count(lead);
+    else {
+      dock.remove();
+      lead.removeAttribute('data-lead-dock');
+    }
+    return { beside: left[0] || null, undo: function () {
+      // Every other card may have gone since, and the foot with them.
+      if (!dock.parentNode) {
+        lead.appendChild(dock);
+        lead.setAttribute('data-lead-dock', '');
+      }
+      var there = linksOf(lead);
+      var next = there.filter(function (a) { return Number(a.getAttribute('data-lead')) > at; })[0];
+      // One card alone is the lead's: another may have taken it while this one was out.
+      if (there.some(function (a) { return a.getAttribute('aria-current') === 'true'; })) link.removeAttribute('aria-current');
       row.insertBefore(card, next ? next.closest('.watch-lead__th') : null);
       dock.appendChild(made);
       count(lead);
       // Not over a title chosen since.
-      if (led && left[0].getAttribute('aria-current') === 'true') take(lead, link, true);
+      if (led && left[0] && left[0].getAttribute('aria-current') === 'true') take(lead, link, true);
     } };
   }
 

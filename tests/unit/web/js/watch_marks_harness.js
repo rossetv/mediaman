@@ -1699,6 +1699,23 @@ const scenarios = {
     await p.undo(0);
     return { gone, back: leadNow(p) };
   },
+  // Every title dismissed, which empties the foot, then each brought back.
+  async dockDismissAll() {
+    const orders = { first: [0, 1, 2], last: [2, 1, 0] };
+    const out = {};
+    for (const [name, order] of Object.entries(orders)) {
+      const p = await dismissedFromFoot(NEXT, 'movie-1', { next: () => new Promise(() => {}) });
+      for (const [ref] of NEXT.slice(1)) { p.dismissed(ref); await settle(); }
+      const steps = [];
+      for (const n of order) {
+        await p.undo(n);
+        const last = p.toasts[p.toasts.length - 1];
+        steps.push({ foot: leadNow(p).foot, said: last.message });
+      }
+      out[name] = { steps, end: leadNow(p) };
+    }
+    return out;
+  },
   // The lead was replaced since, by the server's after its own Dismiss.
   async dockUndoAfterAnotherLead() {
     const sent = [leadPage([NEXT[2]]), leadPage([NEXT[1], NEXT[2]], NEXT[2])];

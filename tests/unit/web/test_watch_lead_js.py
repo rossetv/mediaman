@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "watch_marks_harness.js"
@@ -64,3 +66,20 @@ def test_an_undone_title_that_was_not_in_the_lead_does_not_take_it() -> None:
     out = _run("dockUndoKeepsTheLead")
     assert out["fetched"] == 1
     assert out["back"] == _foot("Fieldwork", ALL, "Fieldwork")
+
+
+@pytest.mark.parametrize(
+    ("order", "feet"),
+    [
+        ("first", [ALL[:1], ALL[:2], ALL]),
+        ("last", [ALL[2:], ALL[1:], ALL]),
+    ],
+)
+def test_after_every_title_was_dismissed_each_undo_brings_its_card_back_in_its_place(
+    order: str, feet: list[list[str]]
+) -> None:
+    out = _run("dockDismissAll")[order]
+    assert [step["foot"] for step in out["steps"]] == feet
+    assert all("is back in Continue watching" in step["said"] for step in out["steps"])
+    assert out["end"]["count"] == "3 you’re in the middle of"
+    assert len(out["end"]["current"]) <= 1
