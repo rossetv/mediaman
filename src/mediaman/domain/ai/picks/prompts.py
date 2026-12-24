@@ -275,7 +275,6 @@ def parse_recommendations(
             reason,
             [*sent, *(other for other in picked if other and other != raw_title.strip())],
             own_titles=own_spellings(because_of, originals or {}),
-            shared=category == "trending",
             loved=loved,
         )
 
